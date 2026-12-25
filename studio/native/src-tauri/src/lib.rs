@@ -1,12 +1,125 @@
+#[cfg(not(target_os = "ios"))]
+use std::ffi::OsStr;
+#[cfg(not(target_os = "ios"))]
+use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "ios"))]
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod platform;
 
 pub const LAUNCHER_URL: &str = "tauri://localhost/?switch=1";
+pub const LOCAL_STUDIO_URL: &str = "http://localhost:3000";
+pub const KB_CREATE_INSTALL_COMMAND: &str = "curl -fsSL https://kblabs.ru/install.sh | sh";
 const MIN_ZOOM: f64 = 0.7;
 const MAX_ZOOM: f64 = 1.6;
 const ZOOM_STEP: f64 = 0.1;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalInstallerInfo {
+    pub installed: bool,
+    pub binary_path: Option<String>,
+    pub install_command: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalStartResult {
+    pub ok: bool,
+    pub message: String,
+    pub studio_url: String,
+}
+
+/// Strictly allowlist canonical `kb-create` product preset IDs.
+pub fn validate_local_preset(preset: &str) -> Result<&'static str, &'static str> {
+    match preset {
+        "ai-control-plane" => Ok("ai-control-plane"),
+        "custom-plugins" => Ok("custom-plugins"),
+        "git-release" => Ok("git-release"),
+        "team-gateway" => Ok("team-gateway"),
+        "minimal" => Ok("minimal"),
+        _ => Err("Unsupported local preset ID"),
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn local_install_args(preset: &'static str) -> [&'static str; 4] {
+    ["install", "--preset", preset, "--no-open"]
+}
+
+#[cfg(not(target_os = "ios"))]
+fn find_kb_create_binary_in(home: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(home_dir) = home {
+        let local_bin = home_dir.join(".local").join("bin").join("kb-create");
+        if local_bin.is_file() {
+            return Some(local_bin);
+        }
+    }
+
+    if let Some(paths) = path_var {
+        for dir in std::env::split_paths(paths) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            let candidate = dir.join("kb-create");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+/// Locate the `kb-create` binary in `$HOME/.local/bin/kb-create` first, then `PATH`.
+#[cfg(not(target_os = "ios"))]
+pub fn find_kb_create_binary() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let path_var = std::env::var_os("PATH");
+    find_kb_create_binary_in(home.as_deref(), path_var.as_deref())
+}
+
+#[cfg(not(target_os = "ios"))]
+fn kb_create_log_path_hint() -> String {
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(data_home)
+            .join("kb-create")
+            .join("logs")
+            .join("kb-create.jsonl")
+            .display()
+            .to_string();
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("kb-create")
+            .join("logs")
+            .join("kb-create.jsonl")
+            .display()
+            .to_string();
+    }
+    "~/.local/share/kb-create/logs/kb-create.jsonl".to_string()
+}
+
+#[cfg(not(target_os = "ios"))]
+fn tail_output(bytes: &[u8], max_lines: usize, max_chars: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    let joined = lines[start..].join("\n");
+    if joined.chars().count() <= max_chars {
+        return joined;
+    }
+    let skip = joined.chars().count().saturating_sub(max_chars);
+    joined.chars().skip(skip).collect()
+}
 
 /// Validate and normalize a user-supplied Studio server URL.
 /// Only `http://` and `https://` URLs without embedded credentials are permitted.
@@ -152,6 +265,98 @@ fn set_locale(app: tauri::AppHandle, locale: String) -> std::result::Result<(), 
     Ok(())
 }
 
+#[tauri::command]
+fn check_local_installer() -> LocalInstallerInfo {
+    #[cfg(not(target_os = "ios"))]
+    {
+        let found = find_kb_create_binary();
+        LocalInstallerInfo {
+            installed: found.is_some(),
+            binary_path: found.map(|p| p.display().to_string()),
+            install_command: KB_CREATE_INSTALL_COMMAND.to_string(),
+        }
+    }
+    #[cfg(target_os = "ios")]
+    {
+        LocalInstallerInfo {
+            installed: false,
+            binary_path: None,
+            install_command: KB_CREATE_INSTALL_COMMAND.to_string(),
+        }
+    }
+}
+
+#[tauri::command]
+async fn start_local_studio(preset: String) -> std::result::Result<LocalStartResult, String> {
+    let valid_preset = validate_local_preset(&preset).map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "ios")]
+    {
+        let _ = valid_preset;
+        return Err("Starting a local KB Labs instance is only supported on desktop.".to_string());
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    {
+        let binary_path = find_kb_create_binary().ok_or_else(|| {
+            format!(
+                "kb-create is not installed. Run `{KB_CREATE_INSTALL_COMMAND}` and check again."
+            )
+        })?;
+        let log_hint = kb_create_log_path_hint();
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let output = Command::new(&binary_path)
+                .args(local_install_args(valid_preset))
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|err| {
+                    format!(
+                        "Failed to start {} ({err}). Check logs at {log_hint} (or ~/.kb/logs/kb-create.jsonl).",
+                        binary_path.display()
+                    )
+                })?;
+
+            if !output.status.success() {
+                let stderr_tail = tail_output(&output.stderr, 12, 1200);
+                let stdout_tail = tail_output(&output.stdout, 12, 1200);
+                let detail = if !stderr_tail.is_empty() {
+                    stderr_tail
+                } else {
+                    stdout_tail
+                };
+                let status_label = output
+                    .status
+                    .code()
+                    .map(|c| format!("exit code {c}"))
+                    .unwrap_or_else(|| "terminated by signal".to_string());
+                if detail.is_empty() {
+                    return Err(format!(
+                        "kb-create failed ({status_label}). Check logs at {log_hint} (or ~/.kb/logs/kb-create.jsonl)."
+                    ));
+                }
+                return Err(format!(
+                    "kb-create failed ({status_label}): {detail}\nLogs: {log_hint} (or ~/.kb/logs/kb-create.jsonl)."
+                ));
+            }
+
+            let message = if valid_preset == "minimal" {
+                "Minimal CLI setup completed.".to_string()
+            } else {
+                "Local Studio started.".to_string()
+            };
+
+            Ok(LocalStartResult {
+                ok: true,
+                message,
+                studio_url: LOCAL_STUDIO_URL.to_string(),
+            })
+        })
+        .await
+        .map_err(|err| format!("Local startup task failed: {err}"))?
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let platform = platform::platform_id();
@@ -160,7 +365,11 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![set_locale])
+        .invoke_handler(tauri::generate_handler![
+            set_locale,
+            check_local_installer,
+            start_local_studio
+        ])
         .setup(move |app| {
             if let Some(menu) = platform::build_menu(app)? {
                 app.set_menu(menu)?;
@@ -293,5 +502,88 @@ mod tests {
         assert_eq!(clamp_zoom(0.5), 0.7);
         assert_eq!(clamp_zoom(2.0), 1.6);
         assert_eq!(clamp_zoom(1.1000000000000001), 1.1);
+    }
+
+    // case: S-411.2
+    #[test]
+    fn validate_local_preset_accepts_only_canonical_ids() {
+        for preset in [
+            "ai-control-plane",
+            "custom-plugins",
+            "git-release",
+            "team-gateway",
+            "minimal",
+        ] {
+            assert_eq!(validate_local_preset(preset), Ok(preset));
+        }
+
+        for rejected in [
+            "",
+            "unknown",
+            "minimal; rm -rf /",
+            "../x",
+            "ai-control-plane ",
+            "AI-CONTROL-PLANE",
+        ] {
+            assert!(
+                validate_local_preset(rejected).is_err(),
+                "expected preset {rejected:?} to be rejected"
+            );
+        }
+    }
+
+    // case: S-411.2
+    #[cfg(not(target_os = "ios"))]
+    #[test]
+    fn local_install_args_use_confirmed_non_interactive_flags() {
+        assert_eq!(
+            local_install_args("ai-control-plane"),
+            ["install", "--preset", "ai-control-plane", "--no-open"]
+        );
+    }
+
+    // case: S-411.3
+    #[cfg(not(target_os = "ios"))]
+    #[test]
+    fn find_kb_create_binary_in_checks_local_bin_then_path() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("kb-launcher-test-{unique}"));
+        let home_bin = root.join("home").join(".local").join("bin");
+        let path_bin = root.join("path-bin");
+        fs::create_dir_all(&home_bin).expect("create home bin");
+        fs::create_dir_all(&path_bin).expect("create path bin");
+
+        let path_candidate = path_bin.join("kb-create");
+        fs::write(&path_candidate, b"#!/bin/sh\n").expect("write path binary");
+        assert_eq!(
+            find_kb_create_binary_in(
+                Some(&root.join("home")),
+                Some(path_bin.as_os_str())
+            ),
+            Some(path_candidate)
+        );
+
+        let home_candidate = home_bin.join("kb-create");
+        fs::write(&home_candidate, b"#!/bin/sh\n").expect("write home binary");
+        assert_eq!(
+            find_kb_create_binary_in(
+                Some(&root.join("home")),
+                Some(path_bin.as_os_str())
+            ),
+            Some(home_candidate)
+        );
+
+        assert_eq!(
+            find_kb_create_binary_in(Some(&root.join("empty-home")), None),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

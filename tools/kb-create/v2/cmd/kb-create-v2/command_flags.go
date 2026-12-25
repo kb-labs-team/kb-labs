@@ -47,6 +47,8 @@ var flagCatalog = map[string]flagDefinition{
 	"doctor-input":                        {Name: "doctor-input", Usage: "path to manifest-derived doctor JSON"},
 	"scenario":                            {Name: "scenario", Usage: "built-in install scenario ID"},
 	"scenario-answers":                    {Name: "scenario-answers", Usage: "JSON object of scenario answers", Secret: true},
+	"preset":                              {Name: "preset", Usage: "product preset: ai-control-plane, custom-plugins, git-release, team-gateway, minimal"},
+	"no-open":                             {Name: "no-open", Usage: "do not automatically open Studio in a browser after install", Kind: boolFlag},
 	"resume":                              {Name: "resume", Usage: "resume persisted non-secret scenario answers", Kind: boolFlag},
 	"fix":                                 {Name: "fix", Usage: "apply manifest-declared safe defaults", Kind: boolFlag},
 	"recover":                             {Name: "recover", Usage: "recover the administrator account", Kind: boolFlag},

@@ -33,12 +33,12 @@ import (
 )
 
 type installCommandInput struct {
-	Index, RequestFile, ConfigFile, ScenarioID, Answers, SecretEnv, Executable string
-	TelemetryEndpoint                                                          string
-	Direct                                                                     directRequest
-	Resume, JSON, TelemetryConsent                                             bool
-	BootstrapRegistrationWindow                                                bool
-	Arguments                                                                  []string
+	Index, RequestFile, ConfigFile, ScenarioID, Answers, Preset, SecretEnv, Executable string
+	TelemetryEndpoint                                                                  string
+	Direct                                                                             directRequest
+	Resume, JSON, TelemetryConsent, NoOpen, UseProductUI                               bool
+	BootstrapRegistrationWindow                                                        bool
+	Arguments                                                                          []string
 }
 
 func executeInstall(ctx context.Context, installInput installCommandInput, deps commandDependencies) (applyCommandResult, *diag.Diag) {
@@ -76,14 +76,24 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 	var interactiveReview bool
 	var hadRoot, hadOwnership, savedStateThisRun bool
 	var savedScenarioID string
+	var selectedPresetID string
+	var selectedPresetTitle string
+	var usedProductUI bool
 	hadSavedStates := map[string]bool{}
 	effectiveSecretEnv := input.SecretEnv
+	if strings.TrimSpace(input.ScenarioID) != "" && strings.TrimSpace(input.Preset) != "" {
+		return applyCommandResult{}, withErrorDocLink(contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "cannot specify both --preset and --scenario", "Pass either --preset <id> or --scenario <id>, not both, then retry.", nil))
+	}
 	if input.ConfigFile != "" || input.RequestFile != "" {
+		if presetDef, ok := scenario.LookupPreset(input.Preset); ok {
+			selectedPresetID = presetDef.ID
+			selectedPresetTitle = presetDef.Title
+		}
 		started = time.Now()
 		var failure *diag.Diag
 		resolved, failure = resolvePlan(planInput{
 			Operation: "install", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile,
-			Direct: input.Direct, ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume,
+			Direct: input.Direct, ScenarioID: input.ScenarioID, Answers: input.Answers, Preset: input.Preset, Resume: input.Resume,
 			Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments,
 		})
 		if failure != nil {
@@ -132,10 +142,7 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		}
 		source, err := catalog.LoadFile(index)
 		if err != nil {
-			return applyCommandResult{}, indexFailure(err, "supply a valid immutable V2 release index")
-		}
-		if _, err := fmt.Fprintln(out, "Set up KB Labs. Local access is enabled by default; it only accepts connections from this computer."); err != nil {
-			return applyCommandResult{}, progressWriteFailure(err, "install")
+			return applyCommandResult{}, withErrorDocLink(indexFailure(err, "supply a valid immutable V2 release index"))
 		}
 		inputReader := deps.InstallInput
 		if inputReader == nil {
@@ -143,6 +150,22 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		}
 		reviewInput = inputReader
 		interactiveReview = isTerminalReader(inputReader)
+		preCheckProductUI := input.UseProductUI ||
+			strings.TrimSpace(input.Preset) != "" ||
+			os.Getenv("KB_CREATE_PRODUCT_UI") == "1" ||
+			(interactiveReview &&
+				input.Index == "" &&
+				input.ScenarioID == "" &&
+				!input.Resume &&
+				input.Direct.Components == nil &&
+				input.Direct.GatewayURL == "" &&
+				input.SecretEnv == "" &&
+				input.Answers == "")
+		if !preCheckProductUI {
+			if _, err := fmt.Fprintln(out, "Set up KB Labs. Local access is enabled by default; it only accepts connections from this computer."); err != nil {
+				return applyCommandResult{}, progressWriteFailure(err, "install")
+			}
+		}
 		hadRoot = pathExists(root)
 		hadOwnership = pathExists(filepath.Join(root, "ownership.json"))
 		if interactiveReview {
@@ -186,58 +209,133 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		if err != nil {
 			return applyCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "the installed component selection could not be read", "check the active install receipt, then rerun `kb-create install`", err)
 		}
-		terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
-			PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
-		if interactiveReview {
-			terminal.GatewayURL = input.Direct.GatewayURL
-			terminal.CheckGatewayPort = func(gatewayURL string) error {
-				return checkInteractiveGatewayPort(root, gatewayURL)
-			}
-			var secretFailure *diag.Diag
-			effectiveSecretEnv, secretFailure = resolveInteractiveSecretEnv(effectiveSecretEnv, pendingSecrets, terminal)
-			if secretFailure != nil {
-				return applyCommandResult{}, secretFailure
-			}
-			terminal.Resume = input.Resume
-			terminal.SaveState = func(def scenario.Scenario, state scenario.State) error {
-				if saveErr := scenario.SaveState(root, def, state); saveErr != nil {
-					return saveErr
+		shouldUseProductUI := input.UseProductUI ||
+			strings.TrimSpace(input.Preset) != "" ||
+			os.Getenv("KB_CREATE_PRODUCT_UI") == "1" ||
+			(interactiveReview &&
+				input.Index == "" &&
+				input.ScenarioID == "" &&
+				!input.Resume &&
+				input.Direct.Components == nil &&
+				input.Direct.GatewayURL == "" &&
+				input.SecretEnv == "" &&
+				input.Answers == "")
+
+		var request contracts.InstallRequest
+		var resolvedViaPlan bool
+		if shouldUseProductUI {
+			usedProductUI = true
+			productInteractive := interactiveReview || os.Getenv("KB_CREATE_PRODUCT_UI") == "1"
+			if strings.TrimSpace(input.Preset) != "" && !productInteractive {
+				if presetDef, ok := scenario.LookupPreset(input.Preset); ok {
+					selectedPresetID = presetDef.ID
+					selectedPresetTitle = presetDef.Title
 				}
-				savedScenarioID = def.ID
-				savedStateThisRun = true
-				return nil
+				direct := input.Direct
+				direct.PlatformRoot = root
+				started = time.Now()
+				var failure *diag.Diag
+				resolved, failure = resolvePlan(planInput{
+					Operation: "install", Index: input.Index, Direct: direct,
+					ScenarioID: input.ScenarioID, Answers: input.Answers, Preset: input.Preset, Resume: input.Resume,
+					Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments,
+				})
+				if failure != nil {
+					return applyCommandResult{}, withErrorDocLink(failure)
+				}
+				resolvedViaPlan = true
+			} else {
+				productRes, prodErr := wizard.RequestProduct(source, root, wizard.ProductIO{
+					In:               inputReader,
+					Out:              out,
+					PlatformChannel:  input.Direct.PlatformChannel,
+					ServiceProfile:   input.Direct.ServiceProfile,
+					GatewayURL:       input.Direct.GatewayURL,
+					ProjectRoot:      input.Direct.ProjectRoot,
+					PresetID:         input.Preset,
+					PendingSecrets:   pendingSecrets,
+					SkipRequirements: skipRequirements,
+					CheckGatewayPort: func(gatewayURL string) error {
+						return checkInteractiveGatewayPort(root, gatewayURL)
+					},
+				})
+				if prodErr != nil {
+					if errors.Is(prodErr, wizard.ErrCancelled) {
+						_, _ = fmt.Fprintln(out, "Installation cancelled. No changes were applied.")
+						return applyCommandResult{}, diag.New("KB_INSTALL_OPERATION_CANCELLED", "The operation was cancelled.", diag.WithHint("rerun `kb-create` when you are ready to set up KB Labs"))
+					}
+					var validation *contracts.RequestValidationError
+					if errors.As(prodErr, &validation) {
+						return applyCommandResult{}, withErrorDocLink(validation.Diagnostic())
+					}
+					var diagnostic *diag.Diag
+					if errors.As(prodErr, &diagnostic) {
+						return applyCommandResult{}, withErrorDocLink(diagnostic)
+					}
+					return applyCommandResult{}, withErrorDocLink(contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create`.", prodErr))
+				}
+				request = productRes.Request
+				selectedPresetID = productRes.Preset.ID
+				selectedPresetTitle = productRes.Preset.Title
+				// Product UI already rendered and confirmed the summary card.
+				interactiveReview = false
+			}
+		} else {
+			terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
+				PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
+			if interactiveReview {
+				terminal.GatewayURL = input.Direct.GatewayURL
+				terminal.CheckGatewayPort = func(gatewayURL string) error {
+					return checkInteractiveGatewayPort(root, gatewayURL)
+				}
+				var secretFailure *diag.Diag
+				effectiveSecretEnv, secretFailure = resolveInteractiveSecretEnv(effectiveSecretEnv, pendingSecrets, terminal)
+				if secretFailure != nil {
+					return applyCommandResult{}, withErrorDocLink(secretFailure)
+				}
+				terminal.Resume = input.Resume
+				terminal.SaveState = func(def scenario.Scenario, state scenario.State) error {
+					if saveErr := scenario.SaveState(root, def, state); saveErr != nil {
+						return saveErr
+					}
+					savedScenarioID = def.ID
+					savedStateThisRun = true
+					return nil
+				}
+			}
+			request, err = wizard.RequestScenario(source, root, input.ScenarioID, input.Direct.ProjectRoot, terminal)
+			if err != nil {
+				var validation *contracts.RequestValidationError
+				if errors.As(err, &validation) {
+					return applyCommandResult{}, withErrorDocLink(validation.Diagnostic())
+				}
+				var diagnostic *diag.Diag
+				if errors.As(err, &diagnostic) {
+					return applyCommandResult{}, withErrorDocLink(diagnostic)
+				}
+				return applyCommandResult{}, withErrorDocLink(contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err))
 			}
 		}
-		request, err := wizard.RequestScenario(source, root, input.ScenarioID, input.Direct.ProjectRoot, terminal)
-		if err != nil {
-			var validation *contracts.RequestValidationError
-			if errors.As(err, &validation) {
-				return applyCommandResult{}, validation.Diagnostic()
+		if !resolvedViaPlan {
+			effectiveDirect := input.Direct
+			if interactiveReview || usedProductUI {
+				effectiveDirect.GatewayURL = ""
+				effectiveDirect.Components = nil
 			}
-			var diagnostic *diag.Diag
-			if errors.As(err, &diagnostic) {
-				return applyCommandResult{}, diagnostic
+			request, err = mergeDirectRequest(request, effectiveDirect)
+			if err != nil {
+				var validation *contracts.RequestValidationError
+				if errors.As(err, &validation) {
+					return applyCommandResult{}, withErrorDocLink(validation.Diagnostic())
+				}
+				return applyCommandResult{}, withErrorDocLink(contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the direct install fields and rerun `kb-create install`.", err))
 			}
-			return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
-		}
-		effectiveDirect := input.Direct
-		if interactiveReview {
-			effectiveDirect.GatewayURL = ""
-			effectiveDirect.Components = nil
-		}
-		request, err = mergeDirectRequest(request, effectiveDirect)
-		if err != nil {
-			var validation *contracts.RequestValidationError
-			if errors.As(err, &validation) {
-				return applyCommandResult{}, validation.Diagnostic()
+			started = time.Now()
+			var failure *diag.Diag
+			resolved, failure = resolvePlan(planInput{Operation: "install", Index: input.Index, Request: &request, Direct: input.Direct, Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable)})
+			if failure != nil {
+				return applyCommandResult{}, withErrorDocLink(failure)
 			}
-			return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the direct install fields and rerun `kb-create install`.", err)
-		}
-		started = time.Now()
-		var failure *diag.Diag
-		resolved, failure = resolvePlan(planInput{Operation: "install", Index: input.Index, Request: &request, Direct: input.Direct, Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable)})
-		if failure != nil {
-			return applyCommandResult{}, failure
 		}
 	}
 	plan := resolved.Plan
@@ -245,23 +343,29 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 	if selectionFailure != nil {
 		return applyCommandResult{}, selectionFailure
 	}
-	if _, err := fmt.Fprintf(out, "  ✓ Resolve (%s)\n", time.Since(started).Round(time.Millisecond)); err != nil {
-		return applyCommandResult{}, progressWriteFailure(err, "install")
-	}
-	if _, err := fmt.Fprintf(out, "\nPlan: platform %s at %s, %d artifacts", plan.ServiceGraph.PlatformVersion, root, len(plan.Artifacts)); err != nil {
-		return applyCommandResult{}, progressWriteFailure(err, "install")
-	}
-	if plan.Request.ProjectRoot != "" {
-		if _, err := fmt.Fprintf(out, "; project %s", plan.Request.ProjectRoot); err != nil {
+	if usedProductUI {
+		if _, err := fmt.Fprintf(out, "\nSetting up KB Labs…\n"); err != nil {
 			return applyCommandResult{}, progressWriteFailure(err, "install")
 		}
-	}
-	if _, err := fmt.Fprintln(out); err != nil {
-		return applyCommandResult{}, progressWriteFailure(err, "install")
-	}
-	for _, artifact := range plan.Artifacts {
-		if _, err := fmt.Fprintf(out, "  - %s %s (%s)\n", artifact.ID, artifact.Version, artifact.Kind); err != nil {
+	} else {
+		if _, err := fmt.Fprintf(out, "  ✓ Resolve (%s)\n", time.Since(started).Round(time.Millisecond)); err != nil {
 			return applyCommandResult{}, progressWriteFailure(err, "install")
+		}
+		if _, err := fmt.Fprintf(out, "\nPlan: platform %s at %s, %d artifacts", plan.ServiceGraph.PlatformVersion, root, len(plan.Artifacts)); err != nil {
+			return applyCommandResult{}, progressWriteFailure(err, "install")
+		}
+		if plan.Request.ProjectRoot != "" {
+			if _, err := fmt.Fprintf(out, "; project %s", plan.Request.ProjectRoot); err != nil {
+				return applyCommandResult{}, progressWriteFailure(err, "install")
+			}
+		}
+		if _, err := fmt.Fprintln(out); err != nil {
+			return applyCommandResult{}, progressWriteFailure(err, "install")
+		}
+		for _, artifact := range plan.Artifacts {
+			if _, err := fmt.Fprintf(out, "  - %s %s (%s)\n", artifact.ID, artifact.Version, artifact.Kind); err != nil {
+				return applyCommandResult{}, progressWriteFailure(err, "install")
+			}
 		}
 	}
 	if interactiveReview {
@@ -292,17 +396,54 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 	result, failure := executeApply(ctx, applyCommandInput{Resolved: &resolved, Arguments: input.Arguments, SecretEnv: effectiveSecretEnv,
 		PendingSecrets: pendingSecrets,
 		Executable:     input.Executable, Progress: deps.Runtime.Progress, TelemetryEndpoint: input.TelemetryEndpoint, TelemetryConsent: input.TelemetryConsent,
+		TelemetryPreset: selectedPresetID, TelemetryEntry: "cli",
 		AllowBootstrapRegistration: !bootstrapCompleted}, deps)
 	if failure != nil {
-		return applyCommandResult{}, failure
+		return applyCommandResult{}, withErrorDocLink(failure)
 	}
 	if plan.Request.ScenarioID != "" {
 		_ = scenario.DeleteState(root, plan.Request.ScenarioID)
+	}
+	if selectedPresetID != "" {
+		_ = scenario.SaveOnboardingMetadata(root, scenario.OnboardingMetadata{
+			Preset: selectedPresetID,
+			Title:  selectedPresetTitle,
+		})
 	}
 	if result.Shim != nil && !result.Shim.Linked {
 		if _, err := fmt.Fprintf(out, "The kb command is owned by %s; run %s to use this platform.\n", result.Shim.Owner, shim.Target(root)); err != nil {
 			return applyCommandResult{}, progressWriteFailure(err, "install")
 		}
+	}
+	if usedProductUI {
+		if projectRegistrationRequired(plan.Request.ProjectRoot, existingSelection) && result.ProjectRegistrationNotice == "" {
+			registered, regErr := deps.ProjectRegistrar(root, plan.Request.ProjectRoot)
+			if regErr != nil {
+				return applyCommandResult{}, withErrorDocLink(projectRegistrationFailure(root, plan.Request.ProjectRoot, regErr))
+			}
+			result.Receipt, regErr = recordProjectIdentity(root, plan.Request.ProjectRoot, registered)
+			if regErr != nil {
+				return applyCommandResult{}, withErrorDocLink(contracts.NewDiag(contracts.CodeReceiptUnavailable, "The project is registered, but its identity could not be recorded in the active receipt.", "Run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", root)+"` and inspect the installation before retrying.", regErr))
+			}
+		}
+		studioURL := resolveInstalledStudioURL(root, result.Receipt)
+		hasStudio := studioURL != ""
+		mcpURL := ""
+		if studioURL != "" {
+			projectToken := "<id>"
+			if result.Receipt.ProjectID != "" {
+				projectToken = result.Receipt.ProjectID
+			}
+			mcpURL = strings.TrimRight(studioURL, "/") + "/api/v1/projects/" + projectToken + "/mcp"
+		}
+		opened := false
+		if hasStudio && !browserOpenSuppressed(input.NoOpen) && deps.OpenBrowser != nil {
+			if openErr := deps.OpenBrowser(studioURL); openErr == nil {
+				opened = true
+			}
+		}
+		_ = renderProductSuccessCard(out, studioURL, hasStudio, mcpURL, opened)
+		return result, nil
 	}
 	if plan.Request.ProjectRoot == "" {
 		if _, err := fmt.Fprintf(out, "\nKB Labs is installed at %s.\nNext: register a project with `%s`.\n", root, contracts.ShellCommand("kb", "project", "add", "<path>")); err != nil {
@@ -438,7 +579,7 @@ func installJSON(ctx context.Context, input installCommandInput, deps commandDep
 		input.Direct.PlatformRoot = root
 	}
 	resolved, failure := resolvePlan(planInput{Operation: "install", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile, Direct: input.Direct,
-		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable,
+		ScenarioID: input.ScenarioID, Answers: input.Answers, Preset: input.Preset, Resume: input.Resume, Executable: input.Executable,
 		KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments})
 	if failure != nil {
 		return finishInstallStreamFailure(writer, failure)
@@ -474,6 +615,14 @@ func installJSON(ctx context.Context, input installCommandInput, deps commandDep
 		return streamCompletion{ExitStatus: writer.ExitStatus()}, nil
 	}
 	request := result.Receipt.Plan.Request
+	if strings.TrimSpace(input.Preset) != "" {
+		if preset, ok := scenario.LookupPreset(input.Preset); ok {
+			_ = scenario.SaveOnboardingMetadata(request.PlatformRoot, scenario.OnboardingMetadata{
+				Preset: preset.ID,
+				Title:  preset.Title,
+			})
+		}
+	}
 	if projectRegistrationRequired(request.ProjectRoot, existingSelection) && result.ProjectRegistrationNotice == "" {
 		registered, err := deps.ProjectRegistrar(request.PlatformRoot, request.ProjectRoot)
 		if err != nil {
@@ -533,6 +682,7 @@ func finishInstallStreamFailure(writer *stream.Writer, failure *diag.Diag) (stre
 func executeApplyPlanJSON(ctx context.Context, input installCommandInput, resolved resolvedPlan, deps commandDependencies) (applyCommandResult, *diag.Diag) {
 	return executeApply(ctx, applyCommandInput{Resolved: &resolved, Arguments: input.Arguments, SecretEnv: input.SecretEnv,
 		Executable: input.Executable, TelemetryEndpoint: input.TelemetryEndpoint, TelemetryConsent: input.TelemetryConsent,
+		TelemetryPreset:            input.Preset,
 		AllowBootstrapRegistration: input.BootstrapRegistrationWindow}, deps)
 }
 

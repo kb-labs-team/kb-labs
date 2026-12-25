@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"os"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -20,10 +22,29 @@ type Event struct {
 	ErrorCode    string `json:"errorCode,omitempty"`
 	Channel      string `json:"channel,omitempty"`
 	Source       string `json:"source,omitempty"`
+	Preset       string `json:"preset,omitempty"`
+	Entry        string `json:"entry,omitempty"`
 	Components   int    `json:"components"`
 	DurationMS   int64  `json:"durationMs"`
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
+}
+
+// IsDisabledByEnv reports whether standard opt-out variables disable telemetry.
+func IsDisabledByEnv() bool {
+	if dnt, ok := os.LookupEnv("DO_NOT_TRACK"); ok {
+		trimmed := strings.TrimSpace(dnt)
+		if trimmed != "" && trimmed != "0" && !strings.EqualFold(trimmed, "false") {
+			return true
+		}
+	}
+	if kb, ok := os.LookupEnv("KB_TELEMETRY"); ok {
+		trimmed := strings.TrimSpace(kb)
+		if trimmed == "0" || strings.EqualFold(trimmed, "false") || strings.EqualFold(trimmed, "off") {
+			return true
+		}
+	}
+	return false
 }
 
 func New(operation, outcome, errorCode, channel, source string, components int, elapsed time.Duration) Event {
@@ -33,7 +54,7 @@ func New(operation, outcome, errorCode, channel, source string, components int, 
 // Send is deliberately best-effort. A telemetry outage must never fail an
 // install/update/recovery operation, and the endpoint only receives Event.
 func Send(endpoint string, consent bool, event Event) {
-	if !consent || endpoint == "" {
+	if !consent || endpoint == "" || IsDisabledByEnv() {
 		return
 	}
 	body, err := json.Marshal(event)
