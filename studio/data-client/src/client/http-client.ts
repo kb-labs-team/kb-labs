@@ -16,16 +16,29 @@ export class HttpClient {
     this.baseUrl = baseUrl;
     this.client = axios.create({
       baseURL: baseUrl,
+      xsrfCookieName: 'kb_csrf',
+      xsrfHeaderName: 'X-CSRF-Token',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     });
 
-    // Axios request interceptor: add X-Request-Id
+    // Axios request interceptor: add X-Request-Id and browser CSRF header on mutations
     this.client.interceptors.request.use((config) => {
       if (!config.headers['X-Request-Id']) {
         config.headers['X-Request-Id'] = ulid();
+      }
+      const method = (config.method ?? 'get').toUpperCase();
+      if (
+        typeof document !== 'undefined'
+        && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+        && !config.headers['X-CSRF-Token']
+      ) {
+        const csrfMatch = document.cookie.match(/(?:^|;\s*)kb_csrf=([^;]+)/);
+        if (csrfMatch?.[1]) {
+          config.headers['X-CSRF-Token'] = decodeURIComponent(csrfMatch[1]);
+        }
       }
       return config;
     });

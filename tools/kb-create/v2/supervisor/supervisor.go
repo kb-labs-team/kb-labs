@@ -32,12 +32,18 @@ type Supervisor struct {
 	// launcher redirects to the supervisor log.
 	Log io.Writer
 
+	// Optional hooks for unit testing async restart & rollback semantics.
+	QueryActiveWork func(context.Context) ([]host.ActiveWorkItem, error)
+	RestartHost     func(context.Context) (host.Info, host.Runner, error)
+	VerifyHost      func(ctx context.Context, info host.Info, priorBootID, targetConfigRevision string) (newBootID, activeConfigRevision string, err error)
+
 	// mu guards Runner and exit; a control restart holds it for the whole swap
 	// so the exit watcher never mistakes an intended stop for a death.
 	mu       sync.Mutex
 	exit     ExitRecord
 	identity Record
 	changed  chan struct{}
+	async    asyncRestartState
 }
 
 // A host child that dies unexpectedly is restarted at most MaxRestarts times
@@ -109,9 +115,19 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	s.changed = make(chan struct{}, 1)
 	s.mu.Lock()
+	s.async.lifecycleCtx = ctx
 	s.recordStart(started.PID)
 	s.mu.Unlock()
-	server := &control.Server{Runner: s.Runner, State: s.State, Version: s.Version, Restart: s.restart}
+	server := &control.Server{
+		Runner:               s.Runner,
+		State:                s.State,
+		Version:              s.Version,
+		Restart:              s.restart,
+		PrepareRestart:       s.prepareRestart,
+		CommitRestart:        s.commitRestart,
+		GetRestartOperation:  s.getRestartOperation,
+		LastRestartOperation: s.lastRestartOperation,
+	}
 	if err := server.Start(); err != nil {
 		_, _ = s.Runner.Stop(context.Background())
 		return contracts.NewDiag("KB_HOST_CONTROL_UNAVAILABLE", "The launcher control channel is unavailable.", "Start the launcher or the desktop shell.", err)

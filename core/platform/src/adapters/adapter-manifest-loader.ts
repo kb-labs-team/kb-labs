@@ -3,6 +3,7 @@
  * The single package adapter-manifest loader used by config, discovery and marketplace.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
@@ -42,10 +43,45 @@ function packageNameFromSpec(spec: string): string {
   return parts.slice(0, spec.startsWith('@') ? 2 : 1).join('/');
 }
 
+function resolveLockfileAdapterPackageRoot(name: string, platformRoot: string): string | undefined {
+  const lockPath = path.join(platformRoot, '.kb', 'marketplace.lock');
+  if (!existsSync(lockPath)) {return undefined;}
+  try {
+    const parsed = JSON.parse(readFileSync(lockPath, 'utf8')) as unknown;
+    if (!isRecord(parsed)) {return undefined;}
+    const adapters = isRecord(parsed.adapters) ? parsed.adapters : undefined;
+    const installed = isRecord(parsed.installed) ? parsed.installed : undefined;
+    const entry = adapters?.[name] ?? installed?.[name];
+    if (!isRecord(entry) || entry.enabled === false) {return undefined;}
+    const rel = typeof entry.resolvedPath === 'string'
+      ? entry.resolvedPath
+      : typeof entry.link === 'string'
+        ? entry.link
+        : undefined;
+    if (!rel) {return undefined;}
+    const root = path.resolve(platformRoot);
+    const candidate = path.resolve(root, rel);
+    const relativePath = path.relative(root, candidate);
+    if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+      return undefined;
+    }
+    if (existsSync(path.join(candidate, 'package.json'))) {
+      return candidate;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export function resolveInstalledAdapterPackageRoot(spec: string, platformRoot: string): string {
   const name = packageNameFromSpec(spec);
   if (!name) {throw new Error(`Invalid adapter package specifier: ${spec}`);}
-  return path.resolve(platformRoot, 'node_modules', name);
+  const nodeModulesRoot = path.resolve(platformRoot, 'node_modules', name);
+  if (existsSync(path.join(nodeModulesRoot, 'package.json'))) {
+    return nodeModulesRoot;
+  }
+  return resolveLockfileAdapterPackageRoot(name, platformRoot) ?? nodeModulesRoot;
 }
 
 async function resolvePackageRoot(source: AdapterManifestSource): Promise<string> {

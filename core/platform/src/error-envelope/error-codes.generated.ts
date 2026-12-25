@@ -56,6 +56,7 @@ export type CatalogErrorCode =
   | "KB_CONFIG_LLM_QUOTA"
   | "KB_CONFIG_LOAD_FAILED"
   | "KB_CONFIG_OVERLAY_NOT_FOUND"
+  | "KB_CONFIG_READ_ONLY"
   | "KB_CONFIG_SECRET_MISSING"
   | "KB_CONFIG_SECRET_PLAINTEXT"
   | "KB_CONFIG_UNKNOWN_KEY"
@@ -179,6 +180,7 @@ export type CatalogErrorCode =
   | "KB_PLUGIN_SDK_INCOMPATIBLE"
   | "KB_PLUGIN_SETTINGS_INVALID"
   | "KB_PLUGIN_SETTINGS_SCHEMA_INVALID"
+  | "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN"
   | "KB_PLUGIN_TIMEOUT"
   | "KB_PROJECT_ALREADY_REGISTERED"
   | "KB_PROJECT_DECLARATION_INVALID"
@@ -215,6 +217,7 @@ export type CatalogErrorCode =
   | "KB_RELEASE_TOKEN_MISSING"
   | "KB_RELEASE_TREE_DIRTY"
   | "KB_RELEASE_VERSION_CONFLICT"
+  | "KB_RESTART_UNAVAILABLE"
   | "KB_RESTART_WORK_IN_FLIGHT"
   | "KB_RUNNER_LAND_BASE_REPORT_TRACKED"
   | "KB_RUNNER_SCHEDULER_ALREADY_RUNNING"
@@ -370,6 +373,7 @@ export interface CatalogTemplateParameters {
   "KB_CONFIG_LLM_QUOTA": { "provider": string };
   "KB_CONFIG_LOAD_FAILED": Record<never, never>;
   "KB_CONFIG_OVERLAY_NOT_FOUND": Record<never, never>;
+  "KB_CONFIG_READ_ONLY": Record<never, never>;
   "KB_CONFIG_SECRET_MISSING": { "variable": string };
   "KB_CONFIG_SECRET_PLAINTEXT": { "example": string; "path": string };
   "KB_CONFIG_UNKNOWN_KEY": { "path": string; "suggestion": string };
@@ -493,6 +497,7 @@ export interface CatalogTemplateParameters {
   "KB_PLUGIN_SDK_INCOMPATIBLE": { "installed": string; "plugin": string; "required": string };
   "KB_PLUGIN_SETTINGS_INVALID": { "path": string };
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": { "plugin": string };
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": { "path": string };
   "KB_PLUGIN_TIMEOUT": { "plugin": string };
   "KB_PROJECT_ALREADY_REGISTERED": { "path": string };
   "KB_PROJECT_DECLARATION_INVALID": { "expected": string; "field": string };
@@ -529,6 +534,7 @@ export interface CatalogTemplateParameters {
   "KB_RELEASE_TOKEN_MISSING": Record<never, never>;
   "KB_RELEASE_TREE_DIRTY": Record<never, never>;
   "KB_RELEASE_VERSION_CONFLICT": { "package": string; "version": string };
+  "KB_RESTART_UNAVAILABLE": Record<never, never>;
   "KB_RESTART_WORK_IN_FLIGHT": { "interruptCommand": string };
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": { "nextCommand": string; "paths": string };
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": { "nextCommand": string };
@@ -684,6 +690,7 @@ export interface CatalogProducerInputFor {
   "KB_CONFIG_LLM_QUOTA": CatalogProducerCommon & ({ details: { "provider": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "provider": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "provider"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "provider"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CONFIG_LOAD_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CONFIG_OVERLAY_NOT_FOUND": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_CONFIG_READ_ONLY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CONFIG_SECRET_MISSING": CatalogProducerCommon & ({ details: { "variable": string; "secretName"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "variable": string; "secretName"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "variable"?: string; "secretName"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "variable"?: string; "secretName"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CONFIG_SECRET_PLAINTEXT": CatalogProducerCommon & ({ details: { "example": string; "path": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "example"?: string; "path": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "example": string; "path"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "example"?: string; "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CONFIG_UNKNOWN_KEY": CatalogProducerCommon & ({ details: { "path": string; "suggestion": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string; "suggestion"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "path"?: string; "suggestion": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string; "suggestion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -807,6 +814,7 @@ export interface CatalogProducerInputFor {
   "KB_PLUGIN_SDK_INCOMPATIBLE": CatalogProducerCommon & ({ details: { "installed": string; "plugin": string; "required": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "installed": string; "plugin": string; "required": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "installed"?: string; "plugin"?: string; "required"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "installed"?: string; "plugin"?: string; "required"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_SETTINGS_INVALID": CatalogProducerCommon & ({ details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "path": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": CatalogProducerCommon & ({ details: { "plugin": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "plugin": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": CatalogProducerCommon & ({ details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "path"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_TIMEOUT": CatalogProducerCommon & ({ details: { "plugin": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "plugin": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PROJECT_ALREADY_REGISTERED": CatalogProducerCommon & ({ details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "path"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PROJECT_DECLARATION_INVALID": CatalogProducerCommon & ({ details: { "expected": string; "field": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "expected": string; "field": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "expected"?: string; "field": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "expected"?: string; "field"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -843,6 +851,7 @@ export interface CatalogProducerInputFor {
   "KB_RELEASE_TOKEN_MISSING": CatalogProducerCommon & ({ details?: { "check"?: string; "classification"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "check"?: string; "classification"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "check"?: string; "classification"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "classification"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_TREE_DIRTY": CatalogProducerCommon & ({ details?: { "check"?: string; "classification"?: string; "changes"?: string; "toolGenerated"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "check"?: string; "classification"?: string; "changes"?: string; "toolGenerated"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "check"?: string; "classification"?: string; "changes"?: string; "toolGenerated"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "classification"?: string; "changes"?: string; "toolGenerated"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_VERSION_CONFLICT": CatalogProducerCommon & ({ details: { "package": string; "version": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "package": string; "version": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "package"?: string; "version"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "version"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_RESTART_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RESTART_WORK_IN_FLIGHT": CatalogProducerCommon & ({ details: { "interruptCommand": string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "interruptCommand"?: string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "interruptCommand": string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message: string; hint?: never } | { details: { "interruptCommand"?: string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": CatalogProducerCommon & ({ details: { "nextCommand": string; "paths": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "nextCommand"?: string; "paths": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string; "paths"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string; "paths"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": CatalogProducerCommon & ({ details: { "nextCommand": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "nextCommand"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1000,6 +1009,7 @@ export interface CatalogDetailsFor {
   "KB_CONFIG_LLM_QUOTA": { "provider": string };
   "KB_CONFIG_LOAD_FAILED": Record<string, never>;
   "KB_CONFIG_OVERLAY_NOT_FOUND": Record<string, never>;
+  "KB_CONFIG_READ_ONLY": Record<string, never>;
   "KB_CONFIG_SECRET_MISSING": { "variable": string; "secretName"?: string };
   "KB_CONFIG_SECRET_PLAINTEXT": { "example": string; "path": string };
   "KB_CONFIG_UNKNOWN_KEY": { "path": string; "suggestion": string };
@@ -1123,6 +1133,7 @@ export interface CatalogDetailsFor {
   "KB_PLUGIN_SDK_INCOMPATIBLE": { "installed": string; "plugin": string; "required": string };
   "KB_PLUGIN_SETTINGS_INVALID": { "path": string };
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": { "plugin": string };
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": { "path": string };
   "KB_PLUGIN_TIMEOUT": { "plugin": string };
   "KB_PROJECT_ALREADY_REGISTERED": { "path": string };
   "KB_PROJECT_DECLARATION_INVALID": { "expected": string; "field": string };
@@ -1159,6 +1170,7 @@ export interface CatalogDetailsFor {
   "KB_RELEASE_TOKEN_MISSING": { "check"?: string; "classification"?: string };
   "KB_RELEASE_TREE_DIRTY": { "check"?: string; "classification"?: string; "changes"?: string; "toolGenerated"?: string };
   "KB_RELEASE_VERSION_CONFLICT": { "package": string; "version": string };
+  "KB_RESTART_UNAVAILABLE": Record<string, never>;
   "KB_RESTART_WORK_IN_FLIGHT": { "interruptCommand": string; "items": readonly { "kind": string; "id": string; "owningService": string }[] };
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": { "nextCommand": string; "paths": string };
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": { "nextCommand": string };
@@ -1384,6 +1396,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_CONFIG_LLM_QUOTA": ["provider"],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": ["variable"],
   "KB_CONFIG_SECRET_PLAINTEXT": ["example","path"],
   "KB_CONFIG_UNKNOWN_KEY": ["path","suggestion"],
@@ -1507,6 +1520,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
   "KB_PLUGIN_SETTINGS_INVALID": ["path"],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": ["plugin"],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": ["path"],
   "KB_PLUGIN_TIMEOUT": ["plugin"],
   "KB_PROJECT_ALREADY_REGISTERED": ["path"],
   "KB_PROJECT_DECLARATION_INVALID": ["expected","field"],
@@ -1543,6 +1557,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_RELEASE_TOKEN_MISSING": [],
   "KB_RELEASE_TREE_DIRTY": [],
   "KB_RELEASE_VERSION_CONFLICT": ["package","version"],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": ["interruptCommand"],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["nextCommand","paths"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": ["nextCommand"],
@@ -1698,6 +1713,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_CONFIG_LLM_QUOTA": ["provider"],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": ["variable"],
   "KB_CONFIG_SECRET_PLAINTEXT": ["path"],
   "KB_CONFIG_UNKNOWN_KEY": ["path"],
@@ -1821,6 +1837,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
   "KB_PLUGIN_SETTINGS_INVALID": ["path"],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": ["plugin"],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": ["path"],
   "KB_PLUGIN_TIMEOUT": ["plugin"],
   "KB_PROJECT_ALREADY_REGISTERED": ["path"],
   "KB_PROJECT_DECLARATION_INVALID": ["expected","field"],
@@ -1857,6 +1874,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_RELEASE_TOKEN_MISSING": [],
   "KB_RELEASE_TREE_DIRTY": [],
   "KB_RELEASE_VERSION_CONFLICT": ["package","version"],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": [],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["paths"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": [],
@@ -2012,6 +2030,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_CONFIG_LLM_QUOTA": [],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": [],
   "KB_CONFIG_SECRET_PLAINTEXT": ["example"],
   "KB_CONFIG_UNKNOWN_KEY": ["suggestion"],
@@ -2135,6 +2154,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_PLUGIN_SDK_INCOMPATIBLE": [],
   "KB_PLUGIN_SETTINGS_INVALID": ["path"],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": [],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": [],
   "KB_PLUGIN_TIMEOUT": [],
   "KB_PROJECT_ALREADY_REGISTERED": [],
   "KB_PROJECT_DECLARATION_INVALID": ["field"],
@@ -2171,6 +2191,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_RELEASE_TOKEN_MISSING": [],
   "KB_RELEASE_TREE_DIRTY": [],
   "KB_RELEASE_VERSION_CONFLICT": [],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": ["interruptCommand"],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["nextCommand"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": ["nextCommand"],
@@ -2326,6 +2347,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_CONFIG_LLM_QUOTA": ["provider"],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": ["variable"],
   "KB_CONFIG_SECRET_PLAINTEXT": ["example","path"],
   "KB_CONFIG_UNKNOWN_KEY": ["path","suggestion"],
@@ -2449,6 +2471,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
   "KB_PLUGIN_SETTINGS_INVALID": ["path"],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": ["plugin"],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": ["path"],
   "KB_PLUGIN_TIMEOUT": ["plugin"],
   "KB_PROJECT_ALREADY_REGISTERED": ["path"],
   "KB_PROJECT_DECLARATION_INVALID": ["expected","field"],
@@ -2485,6 +2508,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_RELEASE_TOKEN_MISSING": [],
   "KB_RELEASE_TREE_DIRTY": [],
   "KB_RELEASE_VERSION_CONFLICT": ["package","version"],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": ["interruptCommand"],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["nextCommand","paths"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": ["nextCommand"],
@@ -2640,6 +2664,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_CONFIG_LLM_QUOTA": ["provider"],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": ["variable"],
   "KB_CONFIG_SECRET_PLAINTEXT": ["path"],
   "KB_CONFIG_UNKNOWN_KEY": ["path"],
@@ -2763,6 +2788,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
   "KB_PLUGIN_SETTINGS_INVALID": ["path"],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": ["plugin"],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": ["path"],
   "KB_PLUGIN_TIMEOUT": ["plugin"],
   "KB_PROJECT_ALREADY_REGISTERED": ["path"],
   "KB_PROJECT_DECLARATION_INVALID": ["expected","field"],
@@ -2799,6 +2825,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_RELEASE_TOKEN_MISSING": [],
   "KB_RELEASE_TREE_DIRTY": [],
   "KB_RELEASE_VERSION_CONFLICT": ["package","version"],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": [],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["paths"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": [],
@@ -2954,6 +2981,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_CONFIG_LLM_QUOTA": [],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": [],
   "KB_CONFIG_SECRET_PLAINTEXT": ["example"],
   "KB_CONFIG_UNKNOWN_KEY": ["suggestion"],
@@ -3077,6 +3105,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_PLUGIN_SDK_INCOMPATIBLE": [],
   "KB_PLUGIN_SETTINGS_INVALID": ["path"],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": [],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": [],
   "KB_PLUGIN_TIMEOUT": [],
   "KB_PROJECT_ALREADY_REGISTERED": [],
   "KB_PROJECT_DECLARATION_INVALID": ["field"],
@@ -3113,6 +3142,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_RELEASE_TOKEN_MISSING": [],
   "KB_RELEASE_TREE_DIRTY": [],
   "KB_RELEASE_VERSION_CONFLICT": [],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": ["interruptCommand"],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["nextCommand"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": ["nextCommand"],
@@ -3268,6 +3298,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_CONFIG_LLM_QUOTA": [],
   "KB_CONFIG_LOAD_FAILED": [],
   "KB_CONFIG_OVERLAY_NOT_FOUND": [],
+  "KB_CONFIG_READ_ONLY": [],
   "KB_CONFIG_SECRET_MISSING": ["secretName"],
   "KB_CONFIG_SECRET_PLAINTEXT": [],
   "KB_CONFIG_UNKNOWN_KEY": [],
@@ -3391,6 +3422,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_PLUGIN_SDK_INCOMPATIBLE": [],
   "KB_PLUGIN_SETTINGS_INVALID": [],
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": [],
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": [],
   "KB_PLUGIN_TIMEOUT": [],
   "KB_PROJECT_ALREADY_REGISTERED": [],
   "KB_PROJECT_DECLARATION_INVALID": [],
@@ -3427,6 +3459,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_RELEASE_TOKEN_MISSING": ["check","classification"],
   "KB_RELEASE_TREE_DIRTY": ["check","classification","changes","toolGenerated"],
   "KB_RELEASE_VERSION_CONFLICT": [],
+  "KB_RESTART_UNAVAILABLE": [],
   "KB_RESTART_WORK_IN_FLIGHT": ["items"],
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": ["paths"],
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": [],
@@ -3582,6 +3615,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_CONFIG_LLM_QUOTA": { "provider": string };
   "KB_CONFIG_LOAD_FAILED": Record<never, never>;
   "KB_CONFIG_OVERLAY_NOT_FOUND": Record<never, never>;
+  "KB_CONFIG_READ_ONLY": Record<never, never>;
   "KB_CONFIG_SECRET_MISSING": { "variable": string };
   "KB_CONFIG_SECRET_PLAINTEXT": { "path": string };
   "KB_CONFIG_UNKNOWN_KEY": { "path": string };
@@ -3705,6 +3739,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_PLUGIN_SDK_INCOMPATIBLE": { "installed": string; "plugin": string; "required": string };
   "KB_PLUGIN_SETTINGS_INVALID": { "path": string };
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": { "plugin": string };
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": { "path": string };
   "KB_PLUGIN_TIMEOUT": { "plugin": string };
   "KB_PROJECT_ALREADY_REGISTERED": { "path": string };
   "KB_PROJECT_DECLARATION_INVALID": { "expected": string; "field": string };
@@ -3741,6 +3776,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_RELEASE_TOKEN_MISSING": Record<never, never>;
   "KB_RELEASE_TREE_DIRTY": Record<never, never>;
   "KB_RELEASE_VERSION_CONFLICT": { "package": string; "version": string };
+  "KB_RESTART_UNAVAILABLE": Record<never, never>;
   "KB_RESTART_WORK_IN_FLIGHT": Record<never, never>;
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": { "paths": string };
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": Record<never, never>;
@@ -3896,6 +3932,7 @@ export interface CatalogHintTemplateParameters {
   "KB_CONFIG_LLM_QUOTA": Record<never, never>;
   "KB_CONFIG_LOAD_FAILED": Record<never, never>;
   "KB_CONFIG_OVERLAY_NOT_FOUND": Record<never, never>;
+  "KB_CONFIG_READ_ONLY": Record<never, never>;
   "KB_CONFIG_SECRET_MISSING": Record<never, never>;
   "KB_CONFIG_SECRET_PLAINTEXT": { "example": string };
   "KB_CONFIG_UNKNOWN_KEY": { "suggestion": string };
@@ -4019,6 +4056,7 @@ export interface CatalogHintTemplateParameters {
   "KB_PLUGIN_SDK_INCOMPATIBLE": Record<never, never>;
   "KB_PLUGIN_SETTINGS_INVALID": { "path": string };
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": Record<never, never>;
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": Record<never, never>;
   "KB_PLUGIN_TIMEOUT": Record<never, never>;
   "KB_PROJECT_ALREADY_REGISTERED": Record<never, never>;
   "KB_PROJECT_DECLARATION_INVALID": { "field": string };
@@ -4055,6 +4093,7 @@ export interface CatalogHintTemplateParameters {
   "KB_RELEASE_TOKEN_MISSING": Record<never, never>;
   "KB_RELEASE_TREE_DIRTY": Record<never, never>;
   "KB_RELEASE_VERSION_CONFLICT": Record<never, never>;
+  "KB_RESTART_UNAVAILABLE": Record<never, never>;
   "KB_RESTART_WORK_IN_FLIGHT": { "interruptCommand": string };
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": { "nextCommand": string };
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": { "nextCommand": string };
@@ -4210,6 +4249,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_CONFIG_LLM_QUOTA": Record<never, never>;
   "KB_CONFIG_LOAD_FAILED": Record<never, never>;
   "KB_CONFIG_OVERLAY_NOT_FOUND": Record<never, never>;
+  "KB_CONFIG_READ_ONLY": Record<never, never>;
   "KB_CONFIG_SECRET_MISSING": Record<never, never>;
   "KB_CONFIG_SECRET_PLAINTEXT": Record<never, never>;
   "KB_CONFIG_UNKNOWN_KEY": Record<never, never>;
@@ -4333,6 +4373,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_PLUGIN_SDK_INCOMPATIBLE": Record<never, never>;
   "KB_PLUGIN_SETTINGS_INVALID": Record<never, never>;
   "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": Record<never, never>;
+  "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN": Record<never, never>;
   "KB_PLUGIN_TIMEOUT": Record<never, never>;
   "KB_PROJECT_ALREADY_REGISTERED": Record<never, never>;
   "KB_PROJECT_DECLARATION_INVALID": Record<never, never>;
@@ -4369,6 +4410,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_RELEASE_TOKEN_MISSING": Record<never, never>;
   "KB_RELEASE_TREE_DIRTY": Record<never, never>;
   "KB_RELEASE_VERSION_CONFLICT": Record<never, never>;
+  "KB_RESTART_UNAVAILABLE": Record<never, never>;
   "KB_RESTART_WORK_IN_FLIGHT": Record<never, never>;
   "KB_RUNNER_LAND_BASE_REPORT_TRACKED": Record<never, never>;
   "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": Record<never, never>;

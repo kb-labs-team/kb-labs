@@ -365,46 +365,50 @@ export function ApiTokensPage() {
       </UICard>
 
       <h2 className={styles.sectionHeading}>{t('auth.tokens.sectionHeading', undefined, 'Your tokens')}</h2>
-      {tokens.length === 0 ? (
-        <UIEmptyState
-          title={t('auth.tokens.emptyTitle', undefined, 'No API tokens')}
-          description={t('auth.tokens.emptyDescription', undefined, 'Create a token above to authenticate agents or CI jobs.')}
-        />
-      ) : (
-        <ul className={styles.tokenList}>
-          {tokens.map((token) => (
-            <li key={token.tokenId} className={styles.tokenRow}>
-              <div className={styles.tokenRowMeta}>
-                <div className={styles.tokenRowTop}>
-                  <span className={styles.tokenName}>{token.name}</span>
-                  {token.profileId && <UITag>{token.profileId}</UITag>}
-                  {token.purpose && <UITag>{token.purpose.toUpperCase()}</UITag>}
-                  {token.allowedProjectIds && token.allowedProjectIds.length > 0 && (
-                    <UITag>{token.allowedProjectIds.join(', ')}</UITag>
-                  )}
-                  {token.allowedPermissions !== undefined && token.allowedPermissions !== null && (
-                    <UITag>{t('auth.tokens.permsCount', { count: token.allowedPermissions.length }, '{count} perms')}</UITag>
-                  )}
+      <div className={styles.panel}>
+        {tokens.length === 0 ? (
+          <div className={styles.emptyPanel}>
+            <UIEmptyState
+              title={t('auth.tokens.emptyTitle', undefined, 'No API tokens')}
+              description={t('auth.tokens.emptyDescription', undefined, 'Create a token above to authenticate agents or CI jobs.')}
+            />
+          </div>
+        ) : (
+          <ul className={styles.tokenList}>
+            {tokens.map((token) => (
+              <li key={token.tokenId} className={styles.tokenRow}>
+                <div className={styles.tokenRowMeta}>
+                  <div className={styles.tokenRowTop}>
+                    <span className={styles.tokenName}>{token.name}</span>
+                    {token.profileId && <UITag>{token.profileId}</UITag>}
+                    {token.purpose && <UITag>{token.purpose.toUpperCase()}</UITag>}
+                    {token.allowedProjectIds && token.allowedProjectIds.length > 0 && (
+                      <UITag>{token.allowedProjectIds.join(', ')}</UITag>
+                    )}
+                    {token.allowedPermissions !== undefined && token.allowedPermissions !== null && (
+                      <UITag>{t('auth.tokens.permsCount', { count: token.allowedPermissions.length }, '{count} perms')}</UITag>
+                    )}
+                  </div>
+                  <span className={styles.tokenExpiry}>
+                    {token.expiresAt ? (
+                      <>{t('auth.tokens.expires', undefined, 'expires')} <UITimestamp value={token.expiresAt} mode="compact" /></>
+                    ) : (
+                      t('auth.tokens.noExpiry', undefined, 'no expiry')
+                    )}
+                  </span>
                 </div>
-                <span className={styles.tokenExpiry}>
-                  {token.expiresAt ? (
-                    <>{t('auth.tokens.expires', undefined, 'expires')} <UITimestamp value={token.expiresAt} mode="compact" /></>
-                  ) : (
-                    t('auth.tokens.noExpiry', undefined, 'no expiry')
-                  )}
-                </span>
-              </div>
-              {token.revokedAt ? (
-                <UIStatusMark tone="error" label={t('auth.tokens.revoked', undefined, 'Revoked')} />
-              ) : (
-                <UIButton size="small" danger onClick={() => setRevokeTarget(token)}>
-                  {t('auth.tokens.revoke', undefined, 'Revoke')}
-                </UIButton>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                {token.revokedAt ? (
+                  <UIStatusMark tone="error" label={t('auth.tokens.revoked', undefined, 'Revoked')} />
+                ) : (
+                  <UIButton size="small" danger onClick={() => setRevokeTarget(token)}>
+                    {t('auth.tokens.revoke', undefined, 'Revoke')}
+                  </UIButton>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <UIConfirmModal
         open={revokeTarget !== null}

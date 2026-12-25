@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KBError } from '@kb-labs/studio-data-client';
 import type { DataSources, ProjectPluginEntry } from '@kb-labs/studio-data-client';
@@ -34,7 +35,9 @@ function renderPage(sources: Partial<DataSources>) {
   return render(
     <QueryClientProvider client={queryClient}>
       <DataSourcesContext.Provider value={sources as DataSources}>
-        <ProjectContextProvider><ProjectPluginsPage /></ProjectContextProvider>
+        <MemoryRouter>
+          <ProjectContextProvider><ProjectPluginsPage /></ProjectContextProvider>
+        </MemoryRouter>
       </DataSourcesContext.Provider>
     </QueryClientProvider>,
   );

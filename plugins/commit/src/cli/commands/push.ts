@@ -3,10 +3,10 @@
  * Push commits to remote
  */
 
-import { defineCommand, useLoader, findRepoRoot, handleError, type PluginCommandContextV3 } from '@kb-labs/sdk';
+import { defineCommand, useConfig, useLoader, findRepoRoot, handleError, type PluginCommandContextV3 } from '@kb-labs/sdk';
 import type { CommandResult } from '@kb-labs/sdk';
 import { pushCommits } from '../../core/index.js';
-import type { PushOutput } from '../../contracts/index.js';
+import { resolveCommitConfig, type CommitPluginConfig, type PushOutput } from '../../contracts/index.js';
 
 type PushInput = {
   force?: boolean;
@@ -29,7 +29,12 @@ export default defineCommand({
       pushLoader.start();
       let result;
       try {
-        result = await pushCommits(cwd, { force: input.force });
+        const fileConfig = await useConfig<Partial<CommitPluginConfig>>();
+        const config = resolveCommitConfig(fileConfig ?? {});
+        result = await pushCommits(cwd, {
+          force: input.force,
+          protectedBranches: config.git?.protectedBranches,
+        });
       } catch (err) {
         pushLoader.fail('Push failed');
         return handleError(err);

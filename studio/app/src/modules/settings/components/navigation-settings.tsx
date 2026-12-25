@@ -105,132 +105,142 @@ export function NavigationSettings() {
 
   return (
     <>
-      <section className={styles.section}>
-        <h2>{t('settings.navigation.sectionsHeading', undefined, 'Sections')}</h2>
-        <p>{t('settings.navigation.sectionsDescription', undefined, 'Reorder built-in sections or add personal sections inside Apps. Empty sections are omitted.')}</p>
-        {orderedSections.map((section, index) => {
-          const custom = customSectionById.get(section.id);
-          const sectionLabel = custom ? section.label : t(`nav.sections.${section.id}`, undefined, section.label);
-          return (
-            <div key={section.id} className={styles.sectionRow}>
-              <div className={styles.sectionRowLabel}>
-                {custom ? (
-                  <UIInput
-                    aria-label={t('settings.navigation.sectionNamePlaceholder', undefined, 'Section name')}
-                    value={custom.label}
-                    placeholder={t('settings.navigation.sectionNamePlaceholder', undefined, 'Section name')}
-                    onChange={(label) => renameCustomSection(custom.id, label)}
-                  />
-                ) : (
-                  <span>{sectionLabel}</span>
-                )}
-              </div>
-              <div className={styles.sectionRowControls}>
-                <UIButton
-                  size="small"
-                  aria-label={t('settings.navigation.moveSectionUp', { label: sectionLabel }, 'Move {label} up')}
-                  icon={<UIIcon name="ArrowUpOutlined" />}
-                  disabled={index === 0}
-                  onClick={() => moveSection(index, -1)}
-                />
-                <UIButton
-                  size="small"
-                  aria-label={t('settings.navigation.moveSectionDown', { label: sectionLabel }, 'Move {label} down')}
-                  icon={<UIIcon name="ArrowDownOutlined" />}
-                  disabled={index === orderedSections.length - 1}
-                  onClick={() => moveSection(index, 1)}
-                />
-                {custom && (
+      <section className={styles.panelSection}>
+        <div className={styles.panelSectionHeader}>
+          <h2>{t('settings.navigation.sectionsHeading', undefined, 'Sections')}</h2>
+          <p>{t('settings.navigation.sectionsDescription', undefined, 'Reorder built-in sections or add personal sections inside Apps. Empty sections are omitted.')}</p>
+        </div>
+        <div className={styles.panel}>
+          {orderedSections.map((section, index) => {
+            const custom = customSectionById.get(section.id);
+            const sectionLabel = custom ? section.label : t(`nav.sections.${section.id}`, undefined, section.label);
+            return (
+              <div key={section.id} className={styles.sectionRow}>
+                <div className={styles.sectionRowLabel}>
+                  {custom ? (
+                    <UIInput
+                      aria-label={t('settings.navigation.sectionNamePlaceholder', undefined, 'Section name')}
+                      value={custom.label}
+                      placeholder={t('settings.navigation.sectionNamePlaceholder', undefined, 'Section name')}
+                      onChange={(label) => renameCustomSection(custom.id, label)}
+                    />
+                  ) : (
+                    <span>{sectionLabel}</span>
+                  )}
+                </div>
+                <div className={styles.sectionRowControls}>
                   <UIButton
                     size="small"
-                    danger
-                    aria-label={t('settings.navigation.deleteSectionAria', { label: sectionLabel }, 'Delete section {label}')}
-                    icon={<UIIcon name="DeleteOutlined" />}
-                    onClick={() => setDeleteSectionTarget({ id: custom.id, label: sectionLabel })}
+                    aria-label={t('settings.navigation.moveSectionUp', { label: sectionLabel }, 'Move {label} up')}
+                    icon={<UIIcon name="ArrowUpOutlined" />}
+                    disabled={index === 0}
+                    onClick={() => moveSection(index, -1)}
                   />
-                )}
+                  <UIButton
+                    size="small"
+                    aria-label={t('settings.navigation.moveSectionDown', { label: sectionLabel }, 'Move {label} down')}
+                    icon={<UIIcon name="ArrowDownOutlined" />}
+                    disabled={index === orderedSections.length - 1}
+                    onClick={() => moveSection(index, 1)}
+                  />
+                  {custom && (
+                    <UIButton
+                      size="small"
+                      danger
+                      aria-label={t('settings.navigation.deleteSectionAria', { label: sectionLabel }, 'Delete section {label}')}
+                      icon={<UIIcon name="DeleteOutlined" />}
+                      onClick={() => setDeleteSectionTarget({ id: custom.id, label: sectionLabel })}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
-        <div className={styles.actions}>
-          <UIButton icon={<UIIcon name="PlusOutlined" />} onClick={addCustomSection}>
-            {t('settings.navigation.addSection', undefined, 'Add section')}
-          </UIButton>
+            );
+          })}
+          <div className={styles.panelRowFooter}>
+            <UIButton icon={<UIIcon name="PlusOutlined" />} onClick={addCustomSection}>
+              {t('settings.navigation.addSection', undefined, 'Add section')}
+            </UIButton>
+          </div>
         </div>
       </section>
 
-      <section className={styles.section}>
-        <h2>{t('settings.navigation.appsHeading', undefined, 'Apps')}</h2>
-        <p>{t('settings.navigation.appsDescription', undefined, "Choose each App's section, pin it to the rail, or hide it from Apps. Changes are stored locally.")}</p>
-        {availableItems.length === 0 && (
-          <div className={styles.empty}>{t('settings.navigation.emptyApps', undefined, 'No contributed Apps available.')}</div>
-        )}
-        {availableItems.length > 0 && (
-          <div className={`${styles.appRow} ${styles.appRowHeader}`} aria-hidden="true">
-            <span>{t('settings.navigation.headerApp', undefined, 'App')}</span>
-            <span>{t('settings.navigation.headerSection', undefined, 'Section')}</span>
-            <span>{t('settings.navigation.headerPin', undefined, 'Pin')}</span>
-            <span>{t('settings.navigation.headerHide', undefined, 'Hide')}</span>
-          </div>
-        )}
-        {availableItems.map((item) => {
-          const declaredLabel = BUILTIN_SECTION_LABELS.get(item.section) ?? 'Other';
-          const localizedDeclaredLabel = t(`nav.sections.${item.section}`, undefined, declaredLabel);
-          const override = nav.placement[item.key];
-          const selectValue = override && validSectionIds.has(override)
-            ? override
-            : DEFAULT_SECTION_VALUE;
-          const isPinned = nav.pinnedKeys.includes(item.key);
-          const isHidden = nav.hidden.includes(item.key);
-
-          return (
-            <div key={item.key} className={styles.appRow}>
-              <div className={styles.appRowInfo}>
-                <span className={styles.appRowTitle}>{item.label}</span>
-                {isHidden && <span className={styles.muted}>{t('settings.navigation.hiddenFromApps', undefined, 'Hidden from Apps')}</span>}
-              </div>
-              <div className={styles.appRowControls}>
-                <UISelect
-                  aria-label={t('settings.navigation.sectionForApp', { label: item.label }, 'Section for {label}')}
-                  className={styles.appRowSelect}
-                  value={selectValue}
-                  onChange={(value) => {
-                    if (typeof value === 'string') {
-                      setAppPlacement(item.key, value);
-                    }
-                  }}
-                  options={[
-                    {
-                      value: DEFAULT_SECTION_VALUE,
-                      label: t('settings.navigation.defaultSection', { section: localizedDeclaredLabel }, 'Default ({section})'),
-                    },
-                    ...orderedSections.map((section) => ({
-                      value: section.id,
-                      label: customSectionById.has(section.id)
-                        ? section.label
-                        : t(`nav.sections.${section.id}`, undefined, section.label),
-                    })),
-                  ]}
-                />
-                <UICheckbox
-                  checked={isPinned}
-                  onChange={(checked) => togglePin(item.key, checked)}
-                >
-                  {t('settings.navigation.headerPin', undefined, 'Pin')}
-                  <span className={styles.srOnly}>{` ${t('settings.navigation.pinSrOnly', { label: item.label }, '{label} to sidebar')}`}</span>
-                </UICheckbox>
-                <UICheckbox
-                  checked={isHidden}
-                  onChange={(checked) => toggleHidden(item.key, checked)}
-                >
-                  {t('settings.navigation.headerHide', undefined, 'Hide')}
-                  <span className={styles.srOnly}>{` ${t('settings.navigation.hideSrOnly', { label: item.label }, '{label}')}`}</span>
-                </UICheckbox>
-              </div>
+      <section className={styles.panelSection}>
+        <div className={styles.panelSectionHeader}>
+          <h2>{t('settings.navigation.appsHeading', undefined, 'Apps')}</h2>
+          <p>{t('settings.navigation.appsDescription', undefined, "Choose each App's section, pin it to the rail, or hide it from Apps. Changes are stored locally.")}</p>
+        </div>
+        <div className={styles.panel}>
+          {availableItems.length === 0 && (
+            <div className={styles.panelEmpty}>{t('settings.navigation.emptyApps', undefined, 'No contributed Apps available.')}</div>
+          )}
+          {availableItems.length > 0 && (
+            <div className={`${styles.appRow} ${styles.appRowHeader}`} aria-hidden="true">
+              <span>{t('settings.navigation.headerApp', undefined, 'App')}</span>
+              <span>{t('settings.navigation.headerSection', undefined, 'Section')}</span>
+              <span>{t('settings.navigation.headerPin', undefined, 'Pin')}</span>
+              <span>{t('settings.navigation.headerHide', undefined, 'Hide')}</span>
             </div>
-          );
-        })}
+          )}
+          {availableItems.map((item) => {
+            const declaredLabel = BUILTIN_SECTION_LABELS.get(item.section) ?? 'Other';
+            const localizedDeclaredLabel = t(`nav.sections.${item.section}`, undefined, declaredLabel);
+            const override = nav.placement[item.key];
+            const selectValue = override && validSectionIds.has(override)
+              ? override
+              : DEFAULT_SECTION_VALUE;
+            const isPinned = nav.pinnedKeys.includes(item.key);
+            const isHidden = nav.hidden.includes(item.key);
+
+            return (
+              <div key={item.key} className={styles.appRow}>
+                <div className={styles.appRowInfo}>
+                  <span className={styles.appRowTitle}>{item.label}</span>
+                  {isHidden && <span className={styles.muted}>{t('settings.navigation.hiddenFromApps', undefined, 'Hidden from Apps')}</span>}
+                </div>
+                <div className={styles.appRowControls}>
+                  <UISelect
+                    aria-label={t('settings.navigation.sectionForApp', { label: item.label }, 'Section for {label}')}
+                    className={styles.appRowSelect}
+                    value={selectValue}
+                    onChange={(value) => {
+                      if (typeof value === 'string') {
+                        setAppPlacement(item.key, value);
+                      }
+                    }}
+                    options={[
+                      {
+                        value: DEFAULT_SECTION_VALUE,
+                        label: t('settings.navigation.defaultSection', { section: localizedDeclaredLabel }, 'Default ({section})'),
+                      },
+                      ...orderedSections.map((section) => ({
+                        value: section.id,
+                        label: customSectionById.has(section.id)
+                          ? section.label
+                          : t(`nav.sections.${section.id}`, undefined, section.label),
+                      })),
+                    ]}
+                  />
+                  <UICheckbox
+                    className={styles.appRowCheckbox}
+                    checked={isPinned}
+                    onChange={(checked) => togglePin(item.key, checked)}
+                  >
+                    {t('settings.navigation.headerPin', undefined, 'Pin')}
+                    <span className={styles.srOnly}>{` ${t('settings.navigation.pinSrOnly', { label: item.label }, '{label} to sidebar')}`}</span>
+                  </UICheckbox>
+                  <UICheckbox
+                    className={styles.appRowCheckbox}
+                    checked={isHidden}
+                    onChange={(checked) => toggleHidden(item.key, checked)}
+                  >
+                    {t('settings.navigation.headerHide', undefined, 'Hide')}
+                    <span className={styles.srOnly}>{` ${t('settings.navigation.hideSrOnly', { label: item.label }, '{label}')}`}</span>
+                  </UICheckbox>
+                </div>
+              </div>
+            );
+          })}
+        </div>
         {hasCustomizations && (
           <div className={styles.actions}>
             <UIButton danger onClick={() => setResetOpen(true)}>

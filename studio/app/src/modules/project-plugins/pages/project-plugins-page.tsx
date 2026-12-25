@@ -7,6 +7,7 @@
  */
 
 import * as React from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   UIEmptyState,
   UIButton,
@@ -27,9 +28,16 @@ import type { ProjectPluginEntry } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjectContext } from '@/providers/project-context-provider';
+import { useRegistryV2 } from '@/providers/registry-v2-provider';
+import {
+  canOpenPluginSettings,
+  resolvePluginSettingsTarget,
+} from '@/modules/plugins/utils/plugin-settings-navigation';
 
 export function ProjectPluginsPage() {
   const { t } = useLocale();
+  const navigate = useNavigate();
+  const { registry } = useRegistryV2();
   const { projectId } = useProjectContext();
   const [spec, setSpec] = React.useState('');
   const { projectPlugins: source } = useDataSources();
@@ -118,11 +126,21 @@ export function ProjectPluginsPage() {
     {
       key: 'actions',
       title: '',
-      width: 120,
+      width: 220,
       render: (_value, plugin) => (
-        <UIButton variant="text" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
-          {t('plugins.projectPlugins.uninstall', undefined, 'Uninstall')}
-        </UIButton>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {canOpenPluginSettings(plugin.settingsMeta) && (
+            <UIButton
+              variant="text"
+              onClick={() => navigate(resolvePluginSettingsTarget(plugin.id, plugin.settingsMeta!, registry.plugins))}
+            >
+              {t('plugins.projectPlugins.settings', undefined, 'Settings')}
+            </UIButton>
+          )}
+          <UIButton variant="text" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
+            {t('plugins.projectPlugins.uninstall', undefined, 'Uninstall')}
+          </UIButton>
+        </div>
       ),
     },
   ];

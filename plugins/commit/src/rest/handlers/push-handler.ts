@@ -31,7 +31,12 @@ export default defineHandler({
       const scopeCwd = resolveScopePath(ctx.cwd, scope, config.scope?.scopes);
 
       // Push commits (git runs FROM scopeCwd)
-      const result = await pushCommits(scopeCwd, { remote, force, scope });
+      const result = await pushCommits(scopeCwd, {
+        remote,
+        force,
+        scope,
+        protectedBranches: config.git?.protectedBranches,
+      });
 
       // After successful push, save to history and clear the plan
       if (result.success && plan) {

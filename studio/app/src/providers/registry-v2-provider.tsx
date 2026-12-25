@@ -34,7 +34,7 @@ const EMPTY_REGISTRY: StudioRegistryV2 = {
   plugins: [],
 };
 
-const RegistryV2Context = React.createContext<RegistryV2ContextValue>({
+export const RegistryV2Context = React.createContext<RegistryV2ContextValue>({
   registry: EMPTY_REGISTRY,
   registryUrl: '',
   refreshRegistry: async () => undefined,

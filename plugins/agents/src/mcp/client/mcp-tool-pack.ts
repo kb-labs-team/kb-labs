@@ -239,8 +239,22 @@ export class MCPToolPack implements ToolPack {
       throw new Error('MCPToolPack: client not initialized');
     }
 
-    const response = await this.client.listTools(undefined, { timeout: 5000 });
-    const serverTools = response.tools;
+    const serverTools: Awaited<ReturnType<Client['listTools']>>['tools'] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const response = await this.client.listTools(cursor ? { cursor } : undefined, { timeout: 5000 });
+      serverTools.push(...response.tools);
+      if (serverTools.length >= 2000) {
+        break;
+      }
+      const nextCursor = response.nextCursor;
+      if (!nextCursor || seenCursors.has(nextCursor)) {
+        break;
+      }
+      seenCursors.add(nextCursor);
+      cursor = nextCursor;
+    }
     const allowlist = this.config.allowedTools;
 
     this._tools = [];

@@ -50,6 +50,10 @@ Read [S-106](../../../../docs/qa/scenarios/S-106-studio-user-administration.md).
 
 For settings, group by the outcome a person controls. Place the current value, scope, consequence and validation together. Keep the save action with its group or the form it submits. Separate destructive actions from routine saves. On narrow layouts stack label, field and help in that order. Preserve existing save semantics.
 
+- **Platform adapters (`/admin/platform/adapters`):** Group capabilities by human mental model (`AI & Models`, `Data & Storage`, `Observability & Notifications`) inside `L1` hairline panels with clickable `≥56px` rows ending in a quiet `›` chevron (avoid columns of repeated `Configure` buttons and sub-`44px` mobile touch targets). Keep `0` primary buttons on the overview list. Open a focused `UIDrawer` / mobile bottom sheet (`44px` equal-width footer buttons, concise `Save` CTA) with humanized labels, same-locale explanations, read-only secret presence dots, and styled `L2` `Advanced (JSON)` accordions. Show a restrained Pending Restart bar when staged changes await activation.
+- **Plugin settings (`/marketplace/settings`):** Wrap each schema section in a matching `L1` panel. Use compact horizontal rows for toggles, short numbers, and short enums, and stacked rows for long text or tag-chip editors. Keep provenance notes quiet and inline (`Inherited from platform` / `Customized` + `Reset to inherited`), and reveal a sticky floating unsaved-changes bar (`Discard` + single inverse primary `Save changes`) only when dirty.
+- **Platform vs project scope in shell chrome:** Omit project breadcrumb suffixes on platform-scoped admin routes (`/admin/platform/*`) so platform-wide changes are never misread as project-scoped.
+
 ## Inspect runs and logs
 
 Give the selected run, result and failing step priority. Use a compact timeline or ordered rows for steps and a continuous reading area for output. Align time, source and message as in the KB Labs site terminal. Keep filters local to their results. Preserve timestamps and copyable content. Avoid one card per log line or automatically scrolling people away from the passage they are reading.

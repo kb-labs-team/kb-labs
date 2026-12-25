@@ -57,7 +57,7 @@ export interface IConfig {
    * @param profileId - Profile identifier (defaults to 'default' or KB_PROFILE env var)
    * @returns Product-specific config or undefined if not found
    */
-  getConfig(productId: string, profileId?: string): Promise<any>;
+  getConfig(productId?: string, profileId?: string): Promise<any>;
 
   /**
    * Get raw kb.config.json data.

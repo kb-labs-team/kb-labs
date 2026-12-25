@@ -223,7 +223,9 @@ export default defineCommand({
       if (withPush) {
         const pushLoader = useLoader('Pushing commits...');
         pushLoader.start();
-        const pushResult = await pushCommits(scopeCwd);
+        const pushResult = await pushCommits(scopeCwd, {
+          protectedBranches: config.git?.protectedBranches,
+        });
 
         if (pushResult.success) {
           pushed = true;

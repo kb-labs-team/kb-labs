@@ -12,6 +12,7 @@ import {
   UIButton,
   UIConfirmModal,
   UIEmptyState,
+  UIIcon,
   UIInput,
   UIPage,
   UIPageHeader,
@@ -21,7 +22,9 @@ import {
   UITable,
   UITimestamp,
 } from '@kb-labs/studio-ui-kit';
+import { useAuth } from '@/auth/auth-provider';
 import { RequirePermission } from '@/auth/guards';
+import { getStudioAccess } from '@/auth/studio-access';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
 
@@ -303,6 +306,53 @@ function InvitesList() {
 
 export function AdminInvitesPage({ embedded = false }: { embedded?: boolean }) {
   const { t } = useLocale();
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+
+  if (access.isMachine) {
+    const isLocal = auth.status === 'authenticated' && (
+      auth.user.namespaceId === 'local' || auth.user.accessMode === 'local'
+    );
+    const content = (
+      <>
+        <UIPageHeader
+          title={t('admin.invites.title', undefined, 'Invites')}
+          description={t(
+            'admin.invites.description',
+            undefined,
+            'Send and manage invitations for new teammates joining your workspace.',
+          )}
+        />
+        <section className={`${styles.panel} ${styles.noticePanel}`}>
+          <div className={styles.noticeHeader}>
+            <UIIcon name="lock" size="sm" />
+            <h2 className={styles.noticeTitle}>
+              {isLocal
+                ? t('admin.invites.securedModeTitle', undefined, 'Secured mode required')
+                : t('admin.invites.humanAccountTitle', undefined, 'Human account required')}
+            </h2>
+          </div>
+          <p className={styles.noticeDescription}>
+            {isLocal
+              ? t(
+                  'admin.invites.securedModeDescription',
+                  undefined,
+                  'Invitations issue one-time activation links or SSO access grants for new teammates. Secured mode is required to verify accounts and enforce sign-in policies.',
+                )
+              : t(
+                  'admin.invites.humanAccountDescription',
+                  undefined,
+                  'Sign in with a human administrator account to create or revoke invitations.',
+                )}
+          </p>
+        </section>
+      </>
+    );
+    return embedded
+      ? <section aria-label={t('admin.invites.ariaLabel', undefined, 'Invites')}>{content}</section>
+      : <UIPage width="narrow">{content}</UIPage>;
+  }
+
   return (
     <RequirePermission permission="invites:read">
       {embedded ? <section aria-label={t('admin.invites.ariaLabel', undefined, 'Invites')}><InvitesList /></section> : <UIPage><InvitesList /></UIPage>}

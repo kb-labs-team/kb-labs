@@ -2,6 +2,30 @@
 
 ## 2026-12-25
 
+### Platform-owned MCP server registry and external MCP connect
+
+- **Platform ownership over MCP configuration and onboarding:** Outbound MCP server definitions (platform defaults at `<platformRoot>/.kb/mcp-servers.json`, project overrides reusing `<projectStateDir>/agents/mcp-servers.json`) and inbound *Connect external agent* onboarding (client snippets + project-scoped PAT minting) belong to the platform (`@kb-labs/core-config`, `@kb-labs/host-app` `/api/v1/platform/mcp/*`, Studio Shell `/admin/platform/mcp`).
+- **Zero platform leakage inside plugins:** `ExternalMcpConnect.tsx`, `McpSettings.tsx`, and `external-mcp-config.ts` are removed from `@kb-labs/agents`. Plugins never read `kb_csrf` cookies or call `/api/auth/*` / `/api/v1/admin/rbac/catalog` directly. `AgentProjectSettings` keeps only agent-domain tabs (`Skills`, `Instructions`, `Command permissions`) plus a quiet link panel to Platform MCP settings. In-chat `McpProposals` (`S-374.4`) and built-in activation confirmation (`S-374.9`) remain fully enforced.
+
+Cases: S-374, S-413. See [ADR-0066](../adr/0066-platform-owned-mcp-registry-and-external-connect.md).
+
+### Execution-scoped plugin settings and opt-in user preferences
+
+- **Three-level layering without coupling plugins to scopes:** Plugin configuration resolves `manifest → generated → platform → local → container → project → overlay → user`. Plugins continue calling `await useConfig<T>()` with no scope awareness; execution-scoped `AsyncLocalStorage` snapshots deliver the resolved section (with user overrides stripped for cron, webhook, automation, machine, and app principals). Changes apply live to warm `kb-project-runtime` processes without restarting `kb-host`.
+- **Custom reservation vs schema-driven Studio UI:** Plugins may reserve their own Studio Settings view via `manifest.studio.settings: { pageId, query? }` (for example `@kb-labs/agents`). Otherwise Studio renders a schema-driven form at `/plugins/settings?pluginId=...` with provenance badges, tag editing for `string[]`, reset-to-inherited, optimistic concurrency (`expectedRevision`), and a `zod-json-editor` fallback for Zod-only schemas.
+- **RBAC boundary:** Shared project settings (`scope: "project"`) are visible and editable only with `projects:read ∧ plugins:write ∧ plugin:<id>:access` (`developer` and `viewer` never see shared settings, even read-only, and receive `403 KB_AUTH_FORBIDDEN`). Personal preferences (`scope: "user"`) are deny-by-default opt-in via concrete scalar dotted paths in `manifest.settings.userOverridable`, scoped strictly to `(tenantId, projectId, pluginId, userId)`. Personal entities (such as personal MCP servers) remain separate durable entities outside JSONC settings.
+
+Cases: S-417, S-418. See [ADR-0064](../adr/0064-execution-scoped-plugin-settings-and-user-preferences.md).
+
+### Staged platform adapter configuration and managed async host restart
+
+- **Reconciling `S-183`:** Low-level core configuration (`generated`, `execution`, `host`, `core`) remains strictly read-only on `/admin/platform/configuration`. `/admin/platform/adapters` is capability-driven (`adapters.writable`, `restartMode: "launcher" | "manual" | "none"`): editable on writable local/self-hosted installations and honestly read-only on externally managed or GitOps deployments.
+- **Secret reference hygiene:** Credential fields (`secret: true`) accept only full allowlisted `${ENV_VAR}` references with read-only `Set` / `Not set` badges and doctor hints. Plaintext secrets, homegrown secret stores, and arbitrary host env probes (e.g. `${HOME}`) are rejected. Switching providers clears prior provider options/credentials.
+- **Staged activation & two-phase async restart:** Studio adapter edits write exclusively to `.kb/kb.config.staged.jsonc` without mutating live `kb.config.jsonc` until activation. Under `kb-create` supervision (`restartMode: "launcher"`), restart executes `prepare → 202 Accepted → commit → verify (bootId + activeConfigRevision + /ready) → finalize`, enforces `active-work-control` checks (`409 KB_RESTART_WORK_IN_FLIGHT`, fail-closed), shares the lifecycle operation lock, and performs automatic config-only rollback to `last-known-good` on startup/readiness failure (`rolled-back`, or `failed` with `kb-create doctor` guidance on double failure).
+- **RBAC & owner protection:** Platform adapter reads require `platform-settings:read`; mutations and restart/status require `platform-settings:write` + verified human `browser-operator` session + `Origin` + `X-CSRF-Token` on single-tenant/installation-authorized hosts. `kbl_pat_*`, `kbl_app_*`, `project-admin`, `developer`, and tenant-scoped `org-admin` on shared multi-tenant hosts are denied. `authProvider` and `gateway.auth.*` remain protected (`409 KB_AUTH_OWNER_PROTECTED` for secondary `org-admin`, audited).
+
+Cases: S-183, S-419, S-420, S-421. See [ADR-0065](../adr/0065-staged-adapter-config-and-async-host-restart.md).
+
 ### Unified RBAC and scoped agent tokens in `local` mode
 
 Superseding the "local mode is a no-op" wording in the authentication gate decision and qualifying the 2026-12-20 token-management and D49 local MCP notes:

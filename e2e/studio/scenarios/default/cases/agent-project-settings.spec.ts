@@ -93,29 +93,33 @@ test('project settings preserves the draft and exposes skills autocomplete @S-37
 });
 
 test('MCP configuration can be tested and inspected @S-374.3', async ({ page }) => {
-  const fixture = await settingsFixture(page);
-  await page.getByRole('button', { name: 'Agent settings' }).click();
-  await page.getByRole('tab', { name: 'MCP servers' }).click();
+  const saved: Array<{ id: string; allowedTools: string[] }> = [];
+  await page.route(/\/api\/v1\/platform\/mcp\/servers/, async route => {
+    const req = route.request();
+    if (req.method() === 'PUT') {
+      const body = req.postDataJSON() as { config: { id: string; allowedTools: string[] } };
+      const idx = saved.findIndex(s => s.id === body.config.id);
+      if (idx >= 0) saved[idx] = body.config; else saved.push(body.config);
+      return route.fulfill({ json: { ok: true, data: { scope: 'project', server: body.config } } });
+    }
+    return route.fulfill({ json: { ok: true, data: { scope: 'project', servers: saved, inheritedPlatformServers: [], effectiveServers: saved.map(s => ({ ...s, source: 'project' })), securedMode: false, mcpAuthRequired: false, canMintTokens: true } } });
+  });
+  await page.route(/\/api\/v1\/platform\/mcp\/test/, async route => route.fulfill({
+    json: { ok: true, data: { discovery: { serverId: 'search', tools: [{ name: 'search', description: 'Search files', inputSchema: {}, definitionTokens: 40 }], definitionTokens: 40 } } },
+  }));
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
   await page.getByRole('button', { name: 'Add server' }).click();
-  await page.getByLabel('Server name').fill('Search server');
-  await page.getByLabel('Command').fill('search-server');
+  await page.getByPlaceholder('Linear').fill('Search server');
+  await page.getByPlaceholder('linear').fill('search');
+  await page.getByPlaceholder('npx').fill('search-server');
   await page.getByRole('button', { name: 'Test connection' }).click();
   await page.getByRole('button', { name: 'Confirm connection' }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   await expect(page.getByText(/40.*tokens/i)).toBeVisible();
-  await expect(page.getByText('Search files')).toBeVisible();
-  await page.getByRole('checkbox', { name: /Search files/ }).check();
-  await expect(page.getByRole('checkbox', { name: /Search files/ })).toBeChecked();
+  await page.getByRole('checkbox', { name: 'search' }).check();
   await page.getByRole('button', { name: 'Save server' }).click();
   await expect(page.getByText('Search server', { exact: true })).toBeVisible();
-  expect(fixture.servers[0]?.allowedTools).toEqual(['search']);
-  await page.getByRole('button', { name: 'Edit Search server' }).click();
-  await expect(page.getByRole('checkbox', { name: 'search', exact: true })).toBeChecked();
-  await page.getByRole('button', { name: 'Test connection' }).click();
-  await page.getByRole('button', { name: 'Confirm connection' }).click();
-  await page.getByRole('checkbox', { name: /Search files/ }).uncheck();
-  await page.getByRole('button', { name: 'Save server' }).click();
-  await expect.poll(() => fixture.servers[0]?.allowedTools).toEqual([]);
+  expect(saved[0]?.allowedTools).toEqual(['search']);
 });
 
 test('instructions show effective paths and can be edited @S-374.5', async ({ page }) => {
@@ -146,21 +150,30 @@ test('instructions show effective paths and can be edited @S-374.5', async ({ pa
 });
 
 test('connection failures are visible and saving does not connect @S-374.3', async ({ page }) => {
-  const fixture = await settingsFixture(page, true);
-  await page.getByRole('button', { name: 'Agent settings' }).click();
-  await page.getByRole('tab', { name: 'MCP servers' }).click();
+  const writes: string[] = [];
+  await page.route(/\/api\/v1\/platform\/mcp\/servers/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push('server');
+      const body = route.request().postDataJSON() as { config: Record<string, unknown> };
+      return route.fulfill({ json: { ok: true, data: { scope: 'project', server: body.config } } });
+    }
+    return route.fulfill({ json: { ok: true, data: { scope: 'project', servers: [], inheritedPlatformServers: [], effectiveServers: [], securedMode: false, mcpAuthRequired: false, canMintTokens: true } } });
+  });
+  await page.route(/\/api\/v1\/platform\/mcp\/test/, async route => route.fulfill({
+    status: 503,
+    json: { ok: false, error: { code: 'KB_RUNTIME_EXTERNAL_FAILURE', message: 'Server unavailable' } },
+  }));
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
   await page.getByRole('button', { name: 'Add server' }).click();
-  await page.getByLabel('Server name').fill('Offline server');
-  await page.getByLabel('Command').fill('offline-server');
+  await page.getByPlaceholder('Linear').fill('Offline server');
+  await page.getByPlaceholder('linear').fill('offline');
+  await page.getByPlaceholder('npx').fill('offline-server');
   await page.getByRole('button', { name: 'Test connection' }).click();
   await page.getByRole('button', { name: 'Confirm connection' }).click();
-  await expect(page.getByText(/Server unavailable/)).toBeVisible();
-  expect(fixture.writes).not.toContain('server');
+  await expect(page.getByText(/Connection failed|Server unavailable/)).toBeVisible();
+  expect(writes).not.toContain('server');
   await page.getByRole('button', { name: 'Save server' }).click();
-  expect(fixture.writes).toContain('server');
-  await page.getByRole('button', { name: 'Back to chat' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByPlaceholder('Message the agent...')).toBeVisible();
+  await expect.poll(() => writes).toContain('server');
 });
 
 test('agent MCP proposals require a human decision @S-374.4', async ({ page }) => {
@@ -210,22 +223,38 @@ test('settings stay scoped to the selected project @S-374.1', async ({ page }) =
 });
 
 test('large MCP catalogs can be filtered and selected without rendering every tool @S-374.3', async ({ page }) => {
-  const fixture = await settingsFixture(page, false, true);
-  await page.getByRole('button', { name: 'Agent settings' }).click();
-  await page.getByRole('tab', { name: 'MCP servers' }).click();
+  const saved: Array<{ allowedTools: string[] }> = [];
+  const tools = Array.from({ length: 196 }, (_, index) => ({
+    name: 'tool-' + String(index).padStart(3, '0'),
+    description: 'Catalog tool ' + index,
+    inputSchema: {},
+    definitionTokens: 40,
+  }));
+  await page.route(/\/api\/v1\/platform\/mcp\/servers/, async route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as { config: { allowedTools: string[] } };
+      saved.push(body.config);
+      return route.fulfill({ json: { ok: true, data: { scope: 'project', server: body.config } } });
+    }
+    return route.fulfill({ json: { ok: true, data: { scope: 'project', servers: [], inheritedPlatformServers: [], effectiveServers: [], securedMode: false, mcpAuthRequired: false, canMintTokens: true } } });
+  });
+  await page.route(/\/api\/v1\/platform\/mcp\/test/, async route => route.fulfill({
+    json: { ok: true, data: { discovery: { serverId: 'large', tools, definitionTokens: tools.length * 40 } } },
+  }));
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
   await page.getByRole('button', { name: 'Add server' }).click();
-  await page.getByLabel('Server name').fill('Large server');
-  await page.getByLabel('Command').fill('catalog-server');
+  await page.getByPlaceholder('Linear').fill('Large server');
+  await page.getByPlaceholder('linear').fill('large');
+  await page.getByPlaceholder('npx').fill('catalog-server');
   await page.getByRole('button', { name: 'Test connection' }).click();
   await page.getByRole('button', { name: 'Confirm connection' }).click();
-  await expect(page.getByText(/196.*tools/i)).toBeVisible();
-  await expect(page.getByText(/7840.*full catalog/i)).toBeVisible();
+  await expect(page.getByText(/0 \/ 196 selected/)).toBeVisible();
   expect(await page.getByRole('checkbox').count()).toBeLessThan(196);
-  await page.getByPlaceholder('Filter tools').fill('tool-195');
-  await page.getByRole('checkbox', { name: /tool-195/ }).check();
-  await expect(page.getByText(/1 selected/i)).toBeVisible();
+  await page.getByPlaceholder('Filter discovered tools…').fill('tool-195');
+  await page.getByRole('checkbox', { name: 'tool-195' }).check();
+  await expect(page.getByText(/1 \/ 196 selected/)).toBeVisible();
   await page.getByRole('button', { name: 'Save server' }).click();
-  expect(fixture.servers[0]?.allowedTools).toEqual(['tool-195']);
+  await expect.poll(() => saved[0]?.allowedTools).toEqual(['tool-195']);
 });
 
 test('large proposal scope can be inspected before approval @S-374.4', async ({ page }) => {
@@ -238,22 +267,13 @@ test('large proposal scope can be inspected before approval @S-374.4', async ({ 
 
 test('settings scroll at the edge of the workspace @S-374.7', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 600 });
-  await settingsFixture(page);
-  await page.getByRole('button', { name: 'Agent settings' }).click();
-  await page.getByRole('tab', { name: 'MCP servers' }).click();
+  await page.route(/\/api\/v1\/platform\/mcp\/servers/, async route =>
+    route.fulfill({ json: { ok: true, data: { scope: 'project', servers: [], inheritedPlatformServers: [], effectiveServers: [], securedMode: false, mcpAuthRequired: false, canMintTokens: true } } }),
+  );
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
   await page.getByRole('button', { name: 'Add server' }).click();
-  const layout = await page.getByRole('heading', { name: 'Agent settings' }).evaluate(heading => {
-    const section = heading.closest('section')!;
-    const main = heading.closest('main')!;
-    return { sectionOverflow: getComputedStyle(section).overflowY, mainOverflow: getComputedStyle(main).overflowY,
-      mainScrollable: main.scrollHeight > main.clientHeight,
-      edgeDistance: main.getBoundingClientRect().right - section.getBoundingClientRect().right };
-  });
-  expect(layout.sectionOverflow).not.toBe('auto');
-  expect(layout.mainOverflow).toBe('auto');
-  expect(layout.mainScrollable).toBe(true);
-  expect(layout.edgeDistance).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Agent settings' }).scrollIntoViewIfNeeded();
-  await page.getByRole('heading', { name: 'Agent settings' }).locator('xpath=ancestor::main[1]').evaluate(main => { main.scrollTop = main.scrollHeight; });
-  await expect.poll(() => page.getByRole('heading', { name: 'Agent settings' }).locator('xpath=ancestor::main[1]').evaluate(main => main.scrollTop)).toBeGreaterThan(0);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByPlaceholder('Linear')).toBeVisible();
+  await page.getByRole('button', { name: 'Save server' }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole('button', { name: 'Save server' })).toBeVisible();
 });

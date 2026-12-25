@@ -9,7 +9,7 @@ import {
   type IServiceTransport,
 } from "@kb-labs/core-platform";
 import { requireProjectContext, resolveDeploymentTopology } from "@kb-labs/core-runtime";
-import { loadEffectiveConfig } from "@kb-labs/core-config";
+import { loadEffectiveConfig, readLivePlatformConfigRevision } from "@kb-labs/core-config";
 import {
   createInMemoryDocumentDatabase,
   createInMemoryKVStore,
@@ -68,7 +68,7 @@ import {
 import { loadGatewayConfig } from "./config.js";
 import { assertDeploymentAuth, resolveAccess, resolveBootstrapTenantId } from "./access.js";
 import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
-import { createServer, type UserAuthServerDeps } from "./server.js";
+import { createServer, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
 import { HostRegistry } from "./hosts/registry.js";
 import { registerPressureLimits } from "./pressure/index.js";
 import type { WebhookManifestEntry } from "./webhook/router.js";
@@ -137,6 +137,8 @@ export interface GatewayEmbedOptions {
   ) => Promise<boolean>;
   /** Callback invoked once ADR-0063 stores and PolicyPDP are initialized so embedding host routes share them. */
   onUserAuthReady?: (userAuth: UserAuthServerDeps) => void;
+  /** Optional host-supplied bootId, activeConfigRevision, and live admin capabilities metadata (ADR-0065). */
+  platformAdmin?: GatewayPlatformAdminOptions;
 }
 
 /** Select the config root using the same scope contract for preflight and startup. */
@@ -758,6 +760,9 @@ export async function startGateway(
     }));
   }
 
+  const liveRevision = await readLivePlatformConfigRevision(platformRoot)
+    .then((snap) => snap.revision)
+    .catch(() => undefined);
   const server = await createServer(
     { ...config, port: listenPort },
     cache,
@@ -777,6 +782,10 @@ export async function startGateway(
     (await loadEffectiveConfig({ platformRoot }))?.data,
     options.stateDaemonSecret,
     options.internalSecret,
+    {
+      ...options.platformAdmin,
+      activeConfigRevision: options.platformAdmin?.activeConfigRevision ?? liveRevision,
+    },
   );
 
   // 11. Listen

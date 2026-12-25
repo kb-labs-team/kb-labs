@@ -83,6 +83,8 @@ export const qk = {
   projectPlugins: {
     all: ['projectPlugins'] as const,
     list: (projectId: string) => [...qk.projectPlugins.all, projectId] as const,
+    settings: (projectId: string, pluginId: string, scope: 'project' | 'user') =>
+      [...qk.projectPlugins.all, projectId, 'settings', pluginId, scope] as const,
   },
 
   workflows: {
@@ -115,6 +117,10 @@ export const qk = {
   platform: {
     all: ['platform'] as const,
     config: () => [...qk.platform.all, 'config'] as const,
+    adapters: () => [...qk.platform.all, 'adapters'] as const,
+    restartOperation: (operationId: string) => [...qk.platform.all, 'restart', operationId] as const,
+    mcpServers: (scope: string, projectId?: string) =>
+      [...qk.platform.all, 'mcp-servers', scope, projectId ?? ''] as const,
   },
 } as const;
 

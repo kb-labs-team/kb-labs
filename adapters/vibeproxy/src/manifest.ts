@@ -38,6 +38,8 @@ export const manifest: AdapterManifest = {
     },
     apiKey: {
       type: "string",
+      secret: true,
+      env: "VIBEPROXY_API_KEY",
       default: "any-string",
       description: "API key (any string works for local VibeProxy)",
     },

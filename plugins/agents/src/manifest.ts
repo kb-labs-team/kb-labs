@@ -451,14 +451,6 @@ export const manifest = {
         handler: './rest/handlers/project-settings-handler.js#saveInstructionHandler', security: ['none'] },
       { method: 'GET', path: '/settings/instructions/effective', description: 'effectiveInstructionHandler',
         handler: './rest/handlers/project-settings-handler.js#effectiveInstructionHandler', security: ['none'] },
-      { method: 'GET', path: '/settings/mcp/servers', description: 'mcpServersHandler',
-        handler: './rest/handlers/project-settings-handler.js#mcpServersHandler', security: ['none'] },
-      { method: 'PUT', path: '/settings/mcp/servers', description: 'saveMcpServerHandler',
-        handler: './rest/handlers/project-settings-handler.js#saveMcpServerHandler', security: ['none'] },
-      { method: 'DELETE', path: '/settings/mcp/servers/:id', description: 'removeMcpServerHandler',
-        handler: './rest/handlers/project-settings-handler.js#removeMcpServerHandler', security: ['none'] },
-      { method: 'POST', path: '/settings/mcp/test', description: 'testMcpServerHandler',
-        handler: './rest/handlers/project-settings-handler.js#testMcpServerHandler', security: ['none'] },
       { method: 'GET', path: '/settings/mcp/proposals', description: 'mcpProposalsHandler',
         handler: './rest/handlers/project-settings-handler.js#mcpProposalsHandler', security: ['none'] },
       { method: 'POST', path: '/settings/mcp/proposals/:id/approve', description: 'approveMcpProposalHandler',
@@ -731,6 +723,7 @@ export const manifest = {
     remoteName: 'agentPlugin',
     navigation: { section: 'work' as const },
     panel: { entry: './NavigationPanel', attentionEntry: './Attention' },
+    settings: { pageId: 'agent.overview', query: { view: 'settings' } },
     pages: [
       {
         id: 'agent.overview',

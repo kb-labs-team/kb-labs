@@ -34,6 +34,14 @@ import type { PluginI18nManifest } from './i18n.js';
  * Each page is a Module Federation remote React component.
  * Plugin owns the entire page — full React, UIKit, hooks.
  */
+/** Optional reference to an existing declared Studio page used for custom plugin settings. */
+export interface StudioSettingsRef {
+  /** Declared StudioPageEntry.id to navigate to for custom plugin settings. */
+  pageId: string;
+  /** Optional query parameters applied when opening the custom settings page. */
+  query?: Record<string, string>;
+}
+
 export interface StudioConfig {
   /** Schema version (always 2) */
   version: 2;
@@ -46,6 +54,8 @@ export interface StudioConfig {
   /** Plugin-level navigation hint inside Studio Apps */
   navigation?: StudioNavigationConfig;
   panel?: StudioPanelEntry;
+  /** Optional pointer to an existing declared page that owns plugin settings UI. */
+  settings?: StudioSettingsRef;
 }
 
 /** Optional remote modules for contextual navigation. */
@@ -755,10 +765,14 @@ export interface ManifestV3 {
   /**
    * Optional schema and defaults for values stored under `plugins.<configSection>`.
    * `schema` may be an inline JSON Schema or a SchemaRef resolved by the host.
+   * `userOverridable` opts specific concrete scalar dotted paths into per-user
+   * overrides (deny-by-default; no wildcards or parent object replacement).
    */
   settings?: {
     schema: Record<string, unknown> | SchemaRef;
     defaults?: Record<string, unknown>;
+    /** Concrete scalar dotted paths explicitly allowed for per-user customization (ADR-0064). */
+    userOverridable?: readonly string[];
   };
 
   /** Display metadata */

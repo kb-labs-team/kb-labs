@@ -372,6 +372,7 @@ export type {
   StudioPageEntry,
   StudioMenuEntry,
   StudioPanelEntry,
+  StudioSettingsRef,
   StudioPanelDestination,
   StudioPanelProps,
   StudioAttention,

@@ -23,6 +23,8 @@ export const manifest: AdapterManifest = {
   configSchema: {
     botToken: {
       type: 'string',
+      secret: true,
+      env: 'TELEGRAM_BOT_TOKEN',
       description: 'Telegram Bot API token (from @BotFather)',
     },
     chatId: {

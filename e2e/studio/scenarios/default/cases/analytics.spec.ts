@@ -229,29 +229,52 @@ if (hasFixtures('KB_STUDIO_ADMIN_TOKEN', 'KB_STUDIO_MEMBER_TOKEN')) {
 test('Supported platform settings persist and validate @S-183.1 @S-183.2 @S-183.3 @S-183.4 @S-183.5', async ({ page, request }) => {
   const adminToken = requireFixture('KB_STUDIO_ADMIN_TOKEN')
   const memberToken = requireFixture('KB_STUDIO_MEMBER_TOKEN')
-  await page.goto(`${GATEWAY}/settings`)
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
-  await expect(page.getByLabel('platform.execution.mode')).toBeVisible()
-  await expect(page.getByLabel('platform.core.workflows.maxConcurrent')).toBeVisible()
-  await expect(page.getByLabel(/adapter bindings/i)).toHaveCount(0)
-  await page.getByLabel('platform.execution.mode').selectOption('worker-pool')
-  await page.getByRole('button', { name: 'Save settings' }).click()
-  await page.reload()
-  await expect(page.getByLabel('platform.execution.mode')).toHaveValue('worker-pool')
-  await page.getByLabel('platform.core.workflows.maxConcurrent').fill('4')
-  await page.getByRole('button', { name: 'Save settings' }).click()
-  await page.reload()
-  await expect(page.getByLabel('platform.core.workflows.maxConcurrent')).toHaveValue('4')
-  await page.getByLabel('platform.execution.mode').fill('turbo')
-  await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByText(/platform\.execution\.mode/i)).toBeVisible()
-  await expect(page.getByLabel('platform.execution.mode')).toHaveValue('worker-pool')
 
-  const mutation = await request.put(`${GATEWAY}/api/v1/settings/platform.execution.mode`, {
-    headers: { Authorization: `Bearer ${memberToken}` }, data: { value: 'inline' },
+  // S-183.1: /admin/platform/configuration remains read-only while /admin/platform/adapters exposes editable options.
+  await page.goto(`${GATEWAY}/admin/platform/configuration`)
+  await expect(page.getByRole('heading', { name: 'Configuration', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Save/i })).toHaveCount(0)
+
+  await page.goto(`${GATEWAY}/admin/platform/adapters`)
+  await expect(page.getByRole('heading', { name: 'Adapters', exact: true })).toBeVisible()
+  await page.getByText('Language Model').click()
+  const temperatureField = page.getByLabel('llm.temperature')
+  await expect(temperatureField).toBeVisible()
+
+  // S-183.2: Edit a supported scalar adapter option, save, reload, and verify pending restart banner.
+  await temperatureField.fill('0.6')
+  await page.getByRole('button', { name: 'Save llm' }).click()
+  await expect(page.getByText('Pending restart')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Pending restart')).toBeVisible()
+  await page.getByText('Language Model').click()
+  await expect(page.getByLabel('llm.temperature')).toHaveValue('0.6')
+
+  // S-183.3: Edit a second supported scalar adapter option without losing the first.
+  const maxTokensField = page.getByLabel('llm.maxTokens')
+  await maxTokensField.fill('2048')
+  await page.getByRole('button', { name: 'Save llm' }).click()
+  await page.reload()
+  await page.getByText('Language Model').click()
+  await expect(page.getByLabel('llm.temperature')).toHaveValue('0.6')
+  await expect(page.getByLabel('llm.maxTokens')).toHaveValue('2048')
+
+  // S-183.4: Invalid value returns 400 KB_CONFIG_INVALID and keeps previous valid staged value intact.
+  const invalidRes = await request.patch(`${GATEWAY}/api/v1/admin/platform/adapters`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+    data: { slot: 'llm', options: { temperature: 'hot' } },
+  })
+  expect(invalidRes.status()).toBe(400)
+  expect((await invalidRes.json()).error?.code).toBe('KB_CONFIG_INVALID')
+  await page.reload()
+  await expect(page.getByLabel('llm.temperature')).toHaveValue('0.6')
+
+  // S-183.5: Member without platform-settings:write cannot mutate platform adapters.
+  const mutation = await request.patch(`${GATEWAY}/api/v1/admin/platform/adapters`, {
+    headers: { Authorization: `Bearer ${memberToken}` },
+    data: { slot: 'llm', options: { temperature: 0.2 } },
   })
   expect([401, 403]).toContain(mutation.status())
-  expect(adminToken).toBeTruthy()
 })
 }
 

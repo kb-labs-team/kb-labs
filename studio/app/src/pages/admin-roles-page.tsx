@@ -1008,11 +1008,6 @@ function RolesMatrix() {
                   <div>
                     <div className={styles.sectionTitleRow}>
                       <h3 className={styles.sectionTitle}>{t('admin.roles.platformPermissionsTitle', undefined, 'Platform permissions')}</h3>
-                      {isImmutable && (
-                        <UITag variant="neutral">
-                          <UIIcon name="lock" /> {t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
-                        </UITag>
-                      )}
                     </div>
                     <p className={styles.sectionSubtitle}>
                       {t(
@@ -1076,11 +1071,6 @@ function RolesMatrix() {
                   <div>
                     <div className={styles.sectionTitleRow}>
                       <h3 className={styles.sectionTitle}>{t('admin.roles.pluginAccessTitle', undefined, 'Plugin access & capabilities')}</h3>
-                      {isImmutable && (
-                        <UITag variant="neutral">
-                          <UIIcon name="lock" /> {t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
-                        </UITag>
-                      )}
                     </div>
                     <p className={styles.sectionSubtitle}>
                       {t(

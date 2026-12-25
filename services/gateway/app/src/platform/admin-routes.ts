@@ -1,10 +1,48 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { createHash } from 'node:crypto';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { sendAuthError } from '../auth/error-response.js';
+
+export interface PlatformAdminCapabilities {
+  adapters: {
+    writable: boolean;
+    reason?: string;
+  };
+  restartMode: 'launcher' | 'manual' | 'none';
+}
+
+export interface PlatformPendingRestart {
+  required: boolean;
+  baseRevision?: string;
+  stagedRevision?: string;
+  changedPaths: string[];
+}
+
+export interface PlatformRestartOperationSummary {
+  operationId: string;
+  status: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  targetConfigRevision?: string;
+  activeConfigRevision?: string;
+  rolledBack?: boolean;
+  failureReason?: string;
+  nextCommand?: string;
+}
+
+export interface PlatformAdminMeta {
+  capabilities: PlatformAdminCapabilities;
+  pendingRestart: PlatformPendingRestart;
+  lastRestartOperation: PlatformRestartOperationSummary | null;
+}
 
 interface AdminRouteOptions {
   platformConfig: Record<string, unknown> | undefined;
   executionMode: string;
+  bootId?: string;
+  activeConfigRevision?: string;
+  getAdminMeta?: () => Promise<PlatformAdminMeta>;
   getDocument: () => { paths?: Record<string, unknown> };
 }
 
@@ -20,7 +58,28 @@ const SAFE_NUMERIC_OPTIONS = new Set(['timeoutMs', 'maxRetries', 'maxConnections
 const SAFE_BOOLEAN_OPTIONS = new Set(['enabled', 'streaming']);
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']);
 
-function configSnapshot(config: Record<string, unknown> | undefined, executionMode: string) {
+function defaultConfigRevision(config: Record<string, unknown> | undefined): string {
+  return createHash('sha256').update(JSON.stringify(config ?? {})).digest('hex').slice(0, 16);
+}
+
+function defaultAdminMeta(): PlatformAdminMeta {
+  return {
+    capabilities: {
+      adapters: { writable: false, reason: 'unavailable' },
+      restartMode: 'none',
+    },
+    pendingRestart: { required: false, changedPaths: [] },
+    lastRestartOperation: null,
+  };
+}
+
+function configSnapshot(
+  config: Record<string, unknown> | undefined,
+  executionMode: string,
+  bootId: string,
+  activeConfigRevision: string,
+  meta: PlatformAdminMeta,
+) {
   const platform = record(config?.platform);
   const adapters: Record<string, string | string[] | null> = {};
   const packageName = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9._-]+)*$/;
@@ -57,10 +116,15 @@ function configSnapshot(config: Record<string, unknown> | undefined, executionMo
   return {
     schema: 'kb.platform.config/1',
     ts: new Date().toISOString(),
+    bootId,
+    activeConfigRevision,
     adapters,
     adapterOptions,
     execution: { mode: executionMode },
     redacted: redacted.sort(),
+    capabilities: meta.capabilities,
+    pendingRestart: meta.pendingRestart,
+    lastRestartOperation: meta.lastRestartOperation,
   };
 }
 
@@ -73,6 +137,9 @@ function authorize(request: FastifyRequest, reply: FastifyReply) {
 }
 
 export function registerGatewayAdminRoutes(app: FastifyInstance, options: AdminRouteOptions): void {
+  const bootId = options.bootId ?? 'unknown';
+  const activeConfigRevision = options.activeConfigRevision ?? defaultConfigRevision(options.platformConfig);
+
   app.get('/api/v1/admin/platform/config', {
     schema: {
       tags: ['Administration'],
@@ -82,18 +149,79 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: AdminR
         type: 'object',
         properties: {
           schema: { type: 'string' }, ts: { type: 'string' },
+          bootId: { type: 'string' },
+          activeConfigRevision: { type: 'string' },
           adapters: { type: 'object', additionalProperties: true },
           adapterOptions: { type: 'object', additionalProperties: true },
           execution: { type: 'object', properties: { mode: { type: 'string' } }, required: ['mode'] },
           redacted: { type: 'array', items: { type: 'string' } },
+          capabilities: {
+            type: 'object',
+            properties: {
+              adapters: {
+                type: 'object',
+                properties: {
+                  writable: { type: 'boolean' },
+                  reason: { type: 'string' },
+                },
+                required: ['writable'],
+              },
+              restartMode: { type: 'string', enum: ['launcher', 'manual', 'none'] },
+            },
+            required: ['adapters', 'restartMode'],
+          },
+          pendingRestart: {
+            type: 'object',
+            properties: {
+              required: { type: 'boolean' },
+              baseRevision: { type: 'string' },
+              stagedRevision: { type: 'string' },
+              changedPaths: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['required', 'changedPaths'],
+          },
+          lastRestartOperation: {
+            anyOf: [
+              { type: 'null' },
+              {
+                type: 'object',
+                properties: {
+                  operationId: { type: 'string' },
+                  status: { type: 'string' },
+                  startedAt: { type: 'string' },
+                  updatedAt: { type: 'string' },
+                  finishedAt: { type: 'string' },
+                  targetConfigRevision: { type: 'string' },
+                  activeConfigRevision: { type: 'string' },
+                  rolledBack: { type: 'boolean' },
+                  failureReason: { type: 'string' },
+                  nextCommand: { type: 'string' },
+                },
+                required: ['operationId', 'status', 'startedAt', 'updatedAt'],
+              },
+            ],
+          },
         },
-        required: ['schema', 'ts', 'adapters', 'adapterOptions', 'execution', 'redacted'],
+        required: [
+          'schema',
+          'ts',
+          'bootId',
+          'activeConfigRevision',
+          'adapters',
+          'adapterOptions',
+          'execution',
+          'redacted',
+          'capabilities',
+          'pendingRestart',
+          'lastRestartOperation',
+        ],
       } },
     },
   }, async (request, reply) => {
     const denied = authorize(request, reply);
     if (denied) { return denied; }
-    return configSnapshot(options.platformConfig, options.executionMode);
+    const meta = options.getAdminMeta ? await options.getAdminMeta() : defaultAdminMeta();
+    return configSnapshot(options.platformConfig, options.executionMode, bootId, activeConfigRevision, meta);
   });
 
   app.get('/api/v1/admin/routes', {

@@ -432,6 +432,23 @@
   background: var(--bg-hover);
 }
 
+/* Keep unchecked read-only / disabled permission boxes clearly legible in light & dark themes. */
+.matrixCardBody .permissionRow :global(.ant-checkbox-wrapper.ant-checkbox-wrapper-disabled .ant-checkbox-disabled:not(.ant-checkbox-checked)),
+.matrixCardBody .capabilityRow :global(.ant-checkbox-wrapper.ant-checkbox-wrapper-disabled .ant-checkbox-disabled:not(.ant-checkbox-checked)) {
+  opacity: 0.85;
+}
+
+.matrixCardBody .permissionRow :global(.ant-checkbox-wrapper.ant-checkbox-wrapper-disabled .ant-checkbox-disabled:not(.ant-checkbox-checked) .ant-checkbox-inner),
+.matrixCardBody .capabilityRow :global(.ant-checkbox-wrapper.ant-checkbox-wrapper-disabled .ant-checkbox-disabled:not(.ant-checkbox-checked) .ant-checkbox-inner) {
+  background-color: transparent;
+  border-color: var(--border-control, rgba(9, 9, 11, 0.22));
+}
+
+:global([data-theme='dark']) .matrixCardBody .permissionRow :global(.ant-checkbox-wrapper.ant-checkbox-wrapper-disabled .ant-checkbox-disabled:not(.ant-checkbox-checked) .ant-checkbox-inner),
+:global([data-theme='dark']) .matrixCardBody .capabilityRow :global(.ant-checkbox-wrapper.ant-checkbox-wrapper-disabled .ant-checkbox-disabled:not(.ant-checkbox-checked) .ant-checkbox-inner) {
+  border-color: var(--border-control, rgba(255, 255, 255, 0.26));
+}
+
 .capabilityHint {
   display: block;
   margin-top: 2px;

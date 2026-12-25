@@ -6,13 +6,14 @@ import { RequireAuth, RequirePermission } from './auth/guards';
 import { getStudioAccess } from './auth/studio-access';
 import {
   AdministrationPage,
-  UserAdministrationGuard,
   HumanOnlyGuard,
   AccountGuard,
   RoleManagementGuard,
   TokenManagementGuard,
 } from './modules/admin/administration-page';
+import { ForbiddenPage } from './auth/guards';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
+import { PlatformMcpPage } from './modules/admin/platform-mcp-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
 import { RegistryV2Provider, useRegistryV2 } from './providers/registry-v2-provider';
@@ -682,6 +683,18 @@ function Layout() {
   );
 }
 
+function McpAccessGuard({ children }: { children: React.ReactNode }) {
+  const auth = useAuth();
+  if (auth.status === 'loading') {
+    return null;
+  }
+  const access = getStudioAccess(auth);
+  if (!access.canViewMcp) {
+    return <ForbiddenPage />;
+  }
+  return <>{children}</>;
+}
+
 export const router = createBrowserRouter([
   // Public routes (no auth required)
   {
@@ -728,12 +741,15 @@ export const router = createBrowserRouter([
       {
         path: PLATFORM_ADMIN_PATHS.APPS,
         element: (
-          <HumanOnlyGuard>
-            <RequirePermission permission="platform-settings:read">
-              <AdminPlatformAppsPage />
-            </RequirePermission>
-          </HumanOnlyGuard>
+          <RequirePermission permission="platform-settings:read">
+            <AdminPlatformAppsPage />
+          </RequirePermission>
         ),
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: PLATFORM_ADMIN_PATHS.MCP,
+        element: <McpAccessGuard><PlatformMcpPage /></McpAccessGuard>,
         errorElement: <ErrorBoundary />,
       },
       {
@@ -763,7 +779,7 @@ export const router = createBrowserRouter([
       },
       {
         path: '/admin/users',
-        element: <UserAdministrationGuard permission="users:read"><AdminUsersPage /></UserAdministrationGuard>,
+        element: <AdminUsersPage />,
         errorElement: <ErrorBoundary />,
       },
       {
@@ -773,7 +789,7 @@ export const router = createBrowserRouter([
       },
       {
         path: '/admin/invites',
-        element: <UserAdministrationGuard permission="invites:read"><AdminInvitesPage /></UserAdministrationGuard>,
+        element: <AdminInvitesPage />,
         errorElement: <ErrorBoundary />,
       },
       {

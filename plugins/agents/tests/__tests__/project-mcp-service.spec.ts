@@ -14,14 +14,17 @@ import { once } from 'node:events';
 
 const roots: string[] = [];
 const previousHome = process.env.KB_HOME;
+const previousPlatformRoot = process.env.KB_PLATFORM_ROOT;
 afterEach(async () => {
   if (previousHome === undefined) { delete process.env.KB_HOME; } else { process.env.KB_HOME = previousHome; }
+  if (previousPlatformRoot === undefined) { delete process.env.KB_PLATFORM_ROOT; } else { process.env.KB_PLATFORM_ROOT = previousPlatformRoot; }
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'agent-mcp-'));
   roots.push(root);
   process.env.KB_HOME = join(root, 'home');
+  delete process.env.KB_PLATFORM_ROOT;
   await mkdir(join(root, 'project'));
   return { root, service: new ProjectMcpService(join(root, 'project')) };
 }
@@ -252,5 +255,127 @@ describe('project MCP settings', () => {
     expect(await service.list()).toEqual([config]);
     await service.remove(config.id);
     expect(await service.list()).toEqual([]);
+  });
+  // ADR-0066: platform MCP inheritance
+  it('inherits platform MCP servers from KB_PLATFORM_ROOT and lets project overrides win by id', async () => {
+    const { root, service } = await fixture();
+    const platformRoot = join(root, 'platform');
+    await mkdir(join(platformRoot, '.kb'), { recursive: true });
+    process.env.KB_PLATFORM_ROOT = platformRoot;
+
+    // Missing platform file is ignored gracefully.
+    expect(await service.list()).toEqual([]);
+
+    const platformShared = {
+      id: 'shared',
+      name: 'Platform Shared',
+      transport: 'http' as const,
+      url: 'http://127.0.0.1:4100/mcp',
+      enabled: true,
+      allowedTools: ['platform_read'],
+    };
+    const platformOnly = {
+      id: 'platform-only',
+      name: 'Platform Only',
+      transport: 'stdio' as const,
+      command: 'node',
+      args: ['platform.js'],
+      enabled: true,
+      allowedTools: ['info'],
+    };
+    await writeFile(
+      join(platformRoot, '.kb', 'mcp-servers.json'),
+      JSON.stringify({ servers: [platformShared, platformOnly] }),
+      'utf8',
+    );
+
+    expect(await service.list()).toEqual([platformShared, platformOnly]);
+
+    // Overriding a platform server via save() writes only to project state (as an add).
+    const projectOverride = {
+      ...platformShared,
+      name: 'Project Shared Override',
+      allowedTools: ['project_read'],
+    };
+    await service.save(projectOverride);
+    expect(await service.list()).toEqual([projectOverride, platformOnly]);
+
+    // Another project still sees the unmodified platform defaults.
+    const otherProject = join(root, 'other-project');
+    await mkdir(otherProject);
+    expect(await new ProjectMcpService(otherProject).list()).toEqual([platformShared, platformOnly]);
+
+    // Removing the project override restores the inherited platform server.
+    await service.remove('shared');
+    expect(await service.list()).toEqual([platformShared, platformOnly]);
+
+    // Proposal operations stay strictly scoped to project state.
+    await expect(service.propose('remove', 'platform-only')).rejects.toThrow('Server state changed');
+  });
+
+  it('handles Host-initialized project files without proposals and caches discovery for inherited platform servers', async () => {
+    const { root, service } = await fixture();
+    const platformRoot = join(root, 'platform');
+    await mkdir(join(platformRoot, '.kb'), { recursive: true });
+    process.env.KB_PLATFORM_ROOT = platformRoot;
+
+    // Simulate a Host-written project file lacking `proposals` key.
+    const stateFile = join(root, 'home', 'projects');
+    await service.list();
+    const { resolveRuntimeStatePath } = await import('@kb-labs/sdk');
+    const file = resolveRuntimeStatePath(join(root, 'project'), ['agents', 'mcp-servers.json']);
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, JSON.stringify({ servers: [] }), 'utf8');
+    void stateFile;
+
+    const proposal = await service.propose('add', 'proj-new', {
+      id: 'proj-new',
+      name: 'Proj New',
+      transport: 'stdio',
+      command: 'echo',
+      enabled: true,
+      allowedTools: [],
+    });
+    expect(proposal.status).toBe('pending');
+
+    // Write an inherited platform HTTP server and verify test() + tools() succeed.
+    const server = createServer(async (req, res) => {
+      if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+      let body = '';
+      for await (const chunk of req) { body += String(chunk); }
+      if (!body.trim()) { res.writeHead(204).end(); return; }
+      const rpc = JSON.parse(body) as { id?: number; method: string };
+      if (rpc.id === undefined) { res.writeHead(202).end(); return; }
+      const result = rpc.method === 'initialize'
+        ? { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'plat', version: '1' } }
+        : { tools: [{ name: 'plat_ping', description: 'Ping', inputSchema: { type: 'object', properties: {} } }] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') { throw new Error('No address'); }
+    try {
+      await writeFile(
+        join(platformRoot, '.kb', 'mcp-servers.json'),
+        JSON.stringify({
+          servers: [{
+            id: 'plat-http',
+            name: 'Platform HTTP',
+            transport: 'http',
+            url: `http://127.0.0.1:${address.port}/mcp`,
+            enabled: true,
+            allowedTools: ['plat_ping'],
+          }],
+        }),
+        'utf8',
+      );
+      const discovery = await service.test('plat-http', { securedMode: false });
+      expect(discovery.tools.map(t => t.name)).toEqual(['plat_ping']);
+      const cached = await service.tools('plat-http');
+      expect(cached.tools.map(t => t.name)).toEqual(['plat_ping']);
+    } finally {
+      server.close();
+    }
   });
 });

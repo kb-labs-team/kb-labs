@@ -1,5 +1,5 @@
 import { promises as fs, realpathSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath } from '@kb-labs/sdk';
 import { z } from 'zod';
@@ -59,34 +59,135 @@ function resolveReferences(values?: Record<string, string>): Record<string, stri
   return resolved;
 }
 
+async function readPlatformServers(): Promise<McpServerConfig[]> {
+  const platformRoot = process.env.KB_PLATFORM_ROOT;
+  if (!platformRoot) { return []; }
+  const platformFile = join(platformRoot, '.kb', 'mcp-servers.json');
+  try {
+    const raw = JSON.parse(await fs.readFile(platformFile, 'utf8')) as { servers?: unknown };
+    if (!Array.isArray(raw.servers)) { return []; }
+    const servers: McpServerConfig[] = [];
+    for (const entry of raw.servers) {
+      const parsed = configSchema.safeParse(entry);
+      if (parsed.success) { servers.push(parsed.data); }
+    }
+    return servers;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return []; }
+    throw error;
+  }
+}
+
+const LOCK_STALE_MS = 15_000;
+const LOCK_WAIT_TIMEOUT_MS = 10_000;
+const LOCK_RETRY_MS = 20;
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) { return false; }
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+async function readLockOwner(lockPath: string): Promise<{ pid?: number; token?: string } | null> {
+  try {
+    const raw = JSON.parse(await fs.readFile(lockPath, 'utf8')) as unknown;
+    return raw && typeof raw === 'object' ? (raw as { pid?: number; token?: string }) : null;
+  } catch { return null; }
+}
+
+async function withFileLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+  const lockPath = `${filePath}.lock`;
+  const token = randomUUID();
+  await fs.mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+  const deadline = Date.now() + LOCK_WAIT_TIMEOUT_MS;
+  while (true) {
+    try {
+      const handle = await fs.open(lockPath, 'wx', 0o600);
+      try { await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() })); }
+      finally { await handle.close(); }
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
+      const owner = await readLockOwner(lockPath);
+      const stat = await fs.stat(lockPath).catch(() => null);
+      const isExpired = stat ? Date.now() - stat.mtimeMs > LOCK_STALE_MS : false;
+      const isDeadOwner = owner?.pid !== undefined && !isProcessAlive(owner.pid);
+      if (owner && (isDeadOwner || isExpired)) {
+        const recheck = await readLockOwner(lockPath);
+        if (recheck?.token === owner.token && recheck?.pid === owner.pid) {
+          await fs.unlink(lockPath).catch(() => undefined);
+          continue;
+        }
+      }
+      if (Date.now() >= deadline) { throw new Error(`Timed out waiting for MCP registry lock: ${lockPath}`); }
+      await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS));
+    }
+  }
+  try { return await fn(); }
+  finally {
+    const current = await readLockOwner(lockPath);
+    if (current?.token === token) { await fs.unlink(lockPath).catch(() => undefined); }
+  }
+}
+
+function normalizeState(raw: unknown): State {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { servers: [], proposals: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const servers: McpServerConfig[] = [];
+  if (Array.isArray(obj.servers)) {
+    for (const entry of obj.servers) {
+      const parsed = configSchema.safeParse(entry);
+      if (parsed.success) { servers.push(parsed.data); }
+    }
+  }
+  const proposals = Array.isArray(obj.proposals) ? (obj.proposals as McpProposal[]) : [];
+  const discoveries =
+    obj.discoveries && typeof obj.discoveries === 'object' && !Array.isArray(obj.discoveries)
+      ? (obj.discoveries as Record<string, { config: string; discovery: McpDiscovery }>)
+      : undefined;
+  return { servers, proposals, ...(discoveries ? { discoveries } : {}) };
+}
+
 export class ProjectMcpService {
   private readonly file: string;
   constructor(private readonly root: string) {
     this.file = resolveRuntimeStatePath(root, ['agents', 'mcp-servers.json']);
   }
   private async read(): Promise<State> {
-    try { return JSON.parse(await fs.readFile(this.file, 'utf8')) as State; }
+    try { return normalizeState(JSON.parse(await fs.readFile(this.file, 'utf8'))); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return { servers: [], proposals: [] }; }
       throw error;
     }
   }
   private mutate<T>(change: (state: State) => T): Promise<T> {
-    const operation = (writes.get(this.file) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-      const state = await this.read();
-      const result = change(state);
-      await fs.mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
-      const temp = this.file + '.' + randomUUID() + '.tmp';
-      await fs.writeFile(temp, JSON.stringify(state), { mode: 0o600 });
-      await fs.rename(temp, this.file);
-      return result;
-    });
+    const operation = (writes.get(this.file) ?? Promise.resolve()).catch(() => undefined).then(() =>
+      withFileLock(this.file, async () => {
+        const state = await this.read();
+        const result = change(state);
+        await fs.mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
+        const temp = this.file + '.' + randomUUID() + '.tmp';
+        await fs.writeFile(temp, JSON.stringify(state), { mode: 0o600 });
+        await fs.rename(temp, this.file);
+        return result;
+      }));
     const tail = operation.then(() => undefined, () => undefined);
     writes.set(this.file, tail);
     void tail.then(() => { if (writes.get(this.file) === tail) { writes.delete(this.file); } });
     return operation;
   }
-  async list(): Promise<McpServerConfig[]> { await writes.get(this.file); return (await this.read()).servers; }
+  async list(): Promise<McpServerConfig[]> {
+    await writes.get(this.file);
+    const projectServers = (await this.read()).servers;
+    const platformServers = await readPlatformServers();
+    if (!platformServers.length) { return projectServers; }
+    const merged = new Map<string, McpServerConfig>();
+    for (const server of platformServers) { merged.set(server.id, server); }
+    for (const server of projectServers) { merged.set(server.id, server); }
+    return [...merged.values()];
+  }
   builtinEndpoint(): BuiltinMcpEndpoint | undefined {
     try {
       return buildBuiltinMcpEndpoint(deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
@@ -133,7 +234,8 @@ export class ProjectMcpService {
     });
   }
   async save(config: McpServerConfig): Promise<McpServerConfig> {
-    const existing = (await this.list()).some(s => s.id === config.id);
+    await writes.get(this.file);
+    const existing = (await this.read()).servers.some(s => s.id === config.id);
     const proposal = await this.propose(existing ? 'update' : 'add', config.id, config);
     await this.approve(proposal.id);
     return configSchema.parse(config);
@@ -178,11 +280,13 @@ export class ProjectMcpService {
     });
     return { serverId: config.id, tools, definitionTokens: tools.reduce((total, tool) => total + tool.definitionTokens, 0) };
   }
-  private cacheDiscovery(config: McpServerConfig, discovery: McpDiscovery): Promise<void> {
-    return this.mutate(state => {
-      if (!state.servers.some(s => s.id === config.id && JSON.stringify(s) === JSON.stringify(config))) { return; }
+  private async cacheDiscovery(config: McpServerConfig, discovery: McpDiscovery): Promise<void> {
+    const effective = await this.list();
+    const serialized = JSON.stringify(config);
+    if (!effective.some(s => s.id === config.id && JSON.stringify(s) === serialized)) { return; }
+    await this.mutate(state => {
       state.discoveries ??= {};
-      state.discoveries[config.id] = { config: JSON.stringify(config), discovery };
+      state.discoveries[config.id] = { config: serialized, discovery };
     });
   }
   async testConfig(config: McpServerConfig, opts?: { securedMode?: boolean }): Promise<McpDiscovery> {
@@ -222,8 +326,8 @@ export class ProjectMcpService {
   }
   async tools(id: string): Promise<McpDiscovery> {
     await writes.get(this.file);
-    const state = await this.read();
-    const config = state.servers.find(s => s.id === id);
+    const [state, effective] = await Promise.all([this.read(), this.list()]);
+    const config = effective.find(s => s.id === id);
     const cached = state.discoveries?.[id];
     if (!config || !cached || cached.config !== JSON.stringify(config)) { throw new Error('Test the server to discover its tools first'); }
     return cached.discovery;

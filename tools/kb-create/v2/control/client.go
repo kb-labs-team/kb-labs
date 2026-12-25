@@ -60,6 +60,24 @@ func (c *Client) Restart(ctx context.Context, interrupt bool) (RestartResponse, 
 	return out, c.do(ctx, http.MethodPost, "/v1/host/restart", RestartRequest{Interrupt: interrupt}, &out)
 }
 
+// PrepareRestart calls POST /v1/host/restart/prepare.
+func (c *Client) PrepareRestart(ctx context.Context, input PrepareRestartRequest) (PrepareRestartResponse, error) {
+	var out PrepareRestartResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/host/restart/prepare", input, &out)
+}
+
+// CommitRestart calls POST /v1/host/restart/commit.
+func (c *Client) CommitRestart(ctx context.Context, input CommitRestartRequest) (CommitRestartResponse, error) {
+	var out CommitRestartResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/host/restart/commit", input, &out)
+}
+
+// GetRestartOperation calls GET /v1/host/restart/{id}.
+func (c *Client) GetRestartOperation(ctx context.Context, operationID string) (RestartOperationResponse, error) {
+	var out RestartOperationResponse
+	return out, c.do(ctx, http.MethodGet, "/v1/host/restart/"+operationID, nil, &out)
+}
+
 // RequestUpdate calls POST /v1/update-request.
 func (c *Client) RequestUpdate(ctx context.Context, input UpdateRequestInput) (UpdateRequestResponse, error) {
 	var out UpdateRequestResponse

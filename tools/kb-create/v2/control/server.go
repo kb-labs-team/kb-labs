@@ -26,10 +26,14 @@ const maxBodyBytes = 4096
 // Server is the launcher control channel. It binds 127.0.0.1 on a random port,
 // requires a bearer token on every request, and sets no CORS headers.
 type Server struct {
-	Runner  host.Runner
-	State   host.State
-	Version string
-	Restart func(context.Context, bool) (RestartResponse, error)
+	Runner               host.Runner
+	State                host.State
+	Version              string
+	Restart              func(context.Context, bool) (RestartResponse, error)
+	PrepareRestart       func(context.Context, PrepareRestartRequest) (PrepareRestartResponse, error)
+	CommitRestart        func(context.Context, CommitRestartRequest) (CommitRestartResponse, error)
+	GetRestartOperation  func(context.Context, string) (RestartOperation, bool, error)
+	LastRestartOperation func() *RestartOperation
 
 	token     string
 	address   string
@@ -107,6 +111,9 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("POST /v1/host/restart", s.restart)
+	mux.HandleFunc("POST /v1/host/restart/prepare", s.prepareRestart)
+	mux.HandleFunc("POST /v1/host/restart/commit", s.commitRestart)
+	mux.HandleFunc("GET /v1/host/restart/{id}", s.getRestartOperation)
 	mux.HandleFunc("POST /v1/update-request", s.updateRequest)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusNotFound, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "Unknown control endpoint.", "Use GET /v1/status, POST /v1/host/restart or POST /v1/update-request.", nil))
@@ -152,7 +159,18 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		s.failWith(w, err)
 		return
 	}
-	s.write(w, http.StatusOK, StatusResponse{OK: true, Protocol: ProtocolVersion, Launcher: LauncherInfo{Version: s.Version, PID: os.Getpid(), StartedAt: s.startedAt}, Host: hostStatus, UpdateRequests: QueueSummary{Pending: s.queue.Pending()}})
+	var lastOp *RestartOperation
+	if s.LastRestartOperation != nil {
+		lastOp = s.LastRestartOperation()
+	}
+	s.write(w, http.StatusOK, StatusResponse{
+		OK:                   true,
+		Protocol:             ProtocolVersion,
+		Launcher:             LauncherInfo{Version: s.Version, PID: os.Getpid(), StartedAt: s.startedAt},
+		Host:                 hostStatus,
+		UpdateRequests:       QueueSummary{Pending: s.queue.Pending()},
+		LastRestartOperation: lastOp,
+	})
 }
 
 func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +205,85 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	s.write(w, http.StatusOK, RestartResponse{OK: true, Protocol: ProtocolVersion, Stopped: stopped, Host: info})
 }
 
+func (s *Server) prepareRestart(w http.ResponseWriter, r *http.Request) {
+	if s.PrepareRestart == nil {
+		s.fail(w, http.StatusNotImplemented, contracts.NewDiag("KB_HOST_CONTROL_UNAVAILABLE", "Two-phase async restart is not enabled on this launcher.", "Use POST /v1/host/restart or update kb-create.", nil))
+		return
+	}
+	var input PrepareRestartRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		s.fail(w, http.StatusBadRequest, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "The prepare restart request body is not valid.", "Send an empty object or {\"interrupt\":true}.", err))
+		return
+	}
+	response, err := s.PrepareRestart(r.Context(), input)
+	if err != nil {
+		s.failWith(w, err)
+		return
+	}
+	s.write(w, http.StatusOK, response)
+}
+
+func (s *Server) commitRestart(w http.ResponseWriter, r *http.Request) {
+	if s.CommitRestart == nil {
+		s.fail(w, http.StatusNotImplemented, contracts.NewDiag("KB_HOST_CONTROL_UNAVAILABLE", "Two-phase async restart is not enabled on this launcher.", "Use POST /v1/host/restart or update kb-create.", nil))
+		return
+	}
+	var input CommitRestartRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&input); err != nil || strings.TrimSpace(input.OperationID) == "" {
+		s.fail(w, http.StatusBadRequest, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "The commit restart request body is not valid.", "Send {\"operationId\":\"...\"}.", err))
+		return
+	}
+	response, err := s.CommitRestart(r.Context(), input)
+	if err != nil {
+		s.failWith(w, err)
+		return
+	}
+	s.write(w, http.StatusAccepted, response)
+}
+
+func (s *Server) getRestartOperation(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		s.fail(w, http.StatusBadRequest, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "Missing restart operation ID.", "Pass an operation ID returned by /v1/host/restart/prepare.", nil))
+		return
+	}
+	var op RestartOperation
+	var found bool
+	var err error
+	if s.GetRestartOperation != nil {
+		op, found, err = s.GetRestartOperation(r.Context(), id)
+	} else {
+		op, found, err = readRestartOperationFile(s.State.RestartOperation(), id)
+	}
+	if err != nil {
+		s.failWith(w, err)
+		return
+	}
+	if !found {
+		s.fail(w, http.StatusNotFound, contracts.NewDiag("KB_RUNTIME_RESOURCE_NOT_FOUND", "Restart operation not found.", "Inspect GET /v1/status for the latest restart operation.", nil))
+		return
+	}
+	s.write(w, http.StatusOK, RestartOperationResponse{OK: true, Protocol: ProtocolVersion, Operation: op})
+}
+
+func readRestartOperationFile(path, id string) (RestartOperation, bool, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return RestartOperation{}, false, nil
+	}
+	if err != nil {
+		return RestartOperation{}, false, err
+	}
+	var op RestartOperation
+	if err := json.Unmarshal(data, &op); err != nil {
+		return RestartOperation{}, false, err
+	}
+	if op.OperationID != id {
+		return RestartOperation{}, false, nil
+	}
+	return op, true, nil
+}
+
 func (s *Server) updateRequest(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
 	decoder.DisallowUnknownFields()
@@ -217,7 +314,7 @@ func (s *Server) failWith(w http.ResponseWriter, err error) {
 	var typed *diag.Diag
 	if errors.As(err, &typed) {
 		status := http.StatusInternalServerError
-		if typed.Code == contracts.CodeHostAlreadyRunning || typed.Code == contracts.CodeOperationInProgress {
+		if typed.Code == contracts.CodeHostAlreadyRunning || typed.Code == contracts.CodeOperationInProgress || typed.Code == contracts.CodeRestartWorkInFlight {
 			status = http.StatusConflict
 		}
 		s.fail(w, status, typed)

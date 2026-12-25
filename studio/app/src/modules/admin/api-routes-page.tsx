@@ -94,20 +94,40 @@ export function ApiRoutesPage() {
             <UIButton variant="text" onClick={() => { setPath(''); setMethod(''); }}>
               {t('admin.apiRoutes.clearFilters', undefined, 'Clear filters')}
             </UIButton>
+            {allRoutes.length > 0 && (
+              <span className={styles.routeCount}>
+                {t('admin.apiRoutes.routeCount', { count: filtered.length }, '{count} routes')}
+              </span>
+            )}
           </div>
           {allRoutes.length === 0 ? (
-            <UITypographyText type="secondary">
-              {t('admin.apiRoutes.empty', undefined, 'No API routes available.')}
-            </UITypographyText>
+            <div className={styles.panel}>
+              <div className={styles.emptyPanel}>
+                <UITypographyText type="secondary">
+                  {t('admin.apiRoutes.empty', undefined, 'No API routes available.')}
+                </UITypographyText>
+              </div>
+            </div>
           ) : filtered.length === 0 ? (
-            <UIEmptyState
-              title={t('admin.apiRoutes.noMatchesTitle', undefined, 'No matching routes')}
-              description={t('admin.apiRoutes.noMatchesDescription', undefined, 'Adjust or clear the path and method filters.')}
-            />
-          ) : view === 'tree' ? <RouteGroups groups={groupApiRoutes(filtered)} />
-          : <div className={styles.routeList}>
-              {filtered.map(route => <RouteRow key={route.method + route.url} route={route} />)}
-            </div>}
+            <div className={styles.panel}>
+              <div className={styles.emptyPanel}>
+                <UIEmptyState
+                  title={t('admin.apiRoutes.noMatchesTitle', undefined, 'No matching routes')}
+                  description={t('admin.apiRoutes.noMatchesDescription', undefined, 'Adjust or clear the path and method filters.')}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className={styles.panel}>
+              {view === 'tree' ? (
+                <RouteGroups groups={groupApiRoutes(filtered)} />
+              ) : (
+                <div className={styles.routeList}>
+                  {filtered.map(route => <RouteRow key={route.method + route.url} route={route} />)}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
     </UIPage>

@@ -1,7 +1,7 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import { ProjectMcpService, type McpServerConfig } from '../../mcp/project-service.js';
 import { effectiveInstructions, listInstructionFiles, listSkillSettings, readInstructionFile, setSkillEnabled, writeInstructionFile } from '../../workspace/project-settings.js';
-import { assertHumanOperator, assertSafeMcpTarget, isSecuredMode } from './operator-gate.js';
+import { assertHumanOperator, assertProjectPluginsWrite, assertSafeMcpTarget, isSecuredMode } from './operator-gate.js';
 
 function stringValue(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value) { throw new Error(`Provide ${label}.`); }
@@ -16,10 +16,14 @@ function body(input: RestInput): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 export const skillsHandler = defineHandler({
-  async execute(ctx: PluginContextV3) { return { skills: listSkillSettings(ctx.cwd) }; },
+  async execute(ctx: PluginContextV3) {
+    assertProjectPluginsWrite(ctx);
+    return { skills: listSkillSettings(ctx.cwd) };
+  },
 });
 export const skillHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertProjectPluginsWrite(ctx);
     const name = param(input, 'name');
     const skill = listSkillSettings(ctx.cwd).find(item => item.name === name);
     if (!skill) { throw new Error('Skill not found.'); }
@@ -30,6 +34,7 @@ export const skillHandler = defineHandler({
 export const setSkillHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     const name = param(input, 'name');
     const enabled = body(input).enabled;
     if (typeof enabled !== 'boolean') { throw new Error('Provide enabled.'); }
@@ -39,17 +44,20 @@ export const setSkillHandler = defineHandler({
 });
 export const instructionsHandler = defineHandler({
   async execute(ctx: PluginContextV3) {
+    assertProjectPluginsWrite(ctx);
     return { files: listInstructionFiles(ctx.cwd).map(({ path, exists, tokenEstimate }) => ({ path, exists, tokenEstimate })) };
   },
 });
 export const instructionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertProjectPluginsWrite(ctx);
     return readInstructionFile(ctx.cwd, stringValue((input.query as Record<string, unknown> | undefined)?.path, 'path'));
   },
 });
 export const saveInstructionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     const data = body(input);
     if (typeof data.content !== 'string') { throw new Error('Provide content.'); }
     return writeInstructionFile(ctx.cwd, stringValue(data.path, 'path'), data.content);
@@ -57,6 +65,7 @@ export const saveInstructionHandler = defineHandler({
 });
 export const effectiveInstructionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertProjectPluginsWrite(ctx);
     const path = (input.query as Record<string, unknown> | undefined)?.path;
     if (path !== undefined && typeof path !== 'string') { throw new Error('Invalid path.'); }
     return effectiveInstructions(ctx.cwd, path);
@@ -64,6 +73,7 @@ export const effectiveInstructionHandler = defineHandler({
 });
 export const mcpServersHandler = defineHandler({
   async execute(ctx: PluginContextV3) {
+    assertProjectPluginsWrite(ctx);
     const service = new ProjectMcpService(ctx.cwd);
     const servers = await service.list();
     const builtin = service.builtinEndpoint();
@@ -85,6 +95,7 @@ export const mcpServersHandler = defineHandler({
 export const saveMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     const config = body(input).config as McpServerConfig;
     if (!config || typeof config !== 'object') { throw new Error('Provide server configuration.'); }
     assertSafeMcpTarget(config, { securedMode: isSecuredMode(ctx) });
@@ -94,6 +105,7 @@ export const saveMcpServerHandler = defineHandler({
 export const removeMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     await new ProjectMcpService(ctx.cwd).remove(param(input, 'id'));
     return { removed: true };
   },
@@ -101,6 +113,7 @@ export const removeMcpServerHandler = defineHandler({
 export const testMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     const securedMode = isSecuredMode(ctx);
     const data = body(input);
     const service = new ProjectMcpService(ctx.cwd);
@@ -119,11 +132,15 @@ export const testMcpServerHandler = defineHandler({
   },
 });
 export const mcpProposalsHandler = defineHandler({
-  async execute(ctx: PluginContextV3) { return { proposals: await new ProjectMcpService(ctx.cwd).proposals() }; },
+  async execute(ctx: PluginContextV3) {
+    assertProjectPluginsWrite(ctx);
+    return { proposals: await new ProjectMcpService(ctx.cwd).proposals() };
+  },
 });
 export const approveMcpProposalHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     const id = param(input, 'id');
     const service = new ProjectMcpService(ctx.cwd);
     const proposal = (await service.proposals()).find(item => item.id === id);
@@ -136,6 +153,7 @@ export const approveMcpProposalHandler = defineHandler({
 export const declineMcpProposalHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     assertHumanOperator(ctx);
+    assertProjectPluginsWrite(ctx);
     return { proposal: await new ProjectMcpService(ctx.cwd).decline(param(input, 'id')) };
   },
 });

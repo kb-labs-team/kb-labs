@@ -1,0 +1,341 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.noticePanel {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+}
+
+.noticeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.noticeTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.noticeText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.noticeActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+
+.statusDotWarning {
+  background: var(--status-warning-dot, var(--warning));
+}
+
+.statusDotSuccess {
+  background: var(--status-success-dot, var(--success));
+}
+
+.statusDotError {
+  background: var(--status-error-dot, var(--error));
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.groupList {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.slotRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.slotRow:last-child {
+  border-bottom: none;
+}
+
+.slotRow:hover {
+  background: var(--bg-hover);
+}
+
+.slotRow:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+
+.rowChevron {
+  transition: transform 140ms ease;
+  flex-shrink: 0;
+}
+
+.slotRow:hover .rowChevron {
+  transform: translateX(2px);
+}
+
+.slotMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.slotName {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.slotDesc {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.slotRight {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.slotMeta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.providerName {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-primary);
+}
+
+.providerEmpty {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+
+.statusHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.drawerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.drawerDesc {
+  margin: -8px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.drawerSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.drawerSection:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.drawerRowInline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.drawerRowInline:last-child {
+  border-bottom: none;
+}
+
+.fieldLabel {
+  display: block;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.fieldDesc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.fieldMeta {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.secretStatusLine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.advancedDetails {
+  background: var(--surface-subtle, var(--bg-primary));
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.advancedDetails summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  user-select: none;
+  list-style: none;
+  padding: 10px 12px;
+}
+
+.advancedDetails summary::-webkit-details-marker {
+  display: none;
+}
+
+.advancedDetails summary:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.disclosureChevron {
+  transition: transform 160ms ease;
+  flex-shrink: 0;
+}
+
+.advancedDetails[open] .disclosureChevron {
+  transform: rotate(90deg);
+}
+
+.advancedBody {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.monoTextarea {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.codeHint {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--surface-subtle, var(--bg-hover));
+  color: var(--text-primary);
+}
+
+@media (max-width: 720px) {
+  .noticePanel {
+    flex-direction: column;
+  }
+
+  .slotRow {
+    align-items: center;
+    gap: 12px;
+  }
+
+  .slotRight {
+    gap: 8px;
+  }
+
+  .slotMeta {
+    align-items: flex-end;
+  }
+
+  .drawerFooter {
+    width: 100%;
+  }
+
+  .drawerFooter > * {
+    flex: 1;
+    min-height: 44px;
+  }
+}

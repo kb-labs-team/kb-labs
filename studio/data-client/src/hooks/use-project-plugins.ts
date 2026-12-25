@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { KBError } from '../errors/kb-error';
 import { qk } from '../query-keys';
-import type { ProjectPluginsDataSource } from '../sources/project-plugins-source';
+import type {
+  PatchPluginSettingsInput,
+  PluginSettingsScope,
+  ProjectPluginsDataSource,
+} from '../sources/project-plugins-source';
 import type { MarketplaceRegistryDataSource } from '../sources/marketplace-registry-source';
 
 export function useProjectPlugins(source: ProjectPluginsDataSource, projectId: string | null) {
@@ -10,6 +15,50 @@ export function useProjectPlugins(source: ProjectPluginsDataSource, projectId: s
     queryFn: () => source.listPlugins(projectId as string),
     refetchInterval: 10_000,
     staleTime: 5_000,
+  });
+}
+
+export function usePluginSettings(
+  source: ProjectPluginsDataSource,
+  projectId: string | null,
+  pluginId: string | null,
+  scope: PluginSettingsScope,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: qk.projectPlugins.settings(projectId ?? '', pluginId ?? '', scope),
+    enabled: Boolean(enabled && projectId && pluginId && source.getPluginSettings),
+    queryFn: () => source.getPluginSettings!(projectId as string, pluginId as string, scope),
+    staleTime: 10_000,
+    retry: (failureCount, error) =>
+      failureCount < 1
+      && !(
+        error instanceof KBError
+        && typeof error.status === 'number'
+        && error.status >= 400
+        && error.status < 500
+      ),
+  });
+}
+
+export function usePatchPluginSettings(source: ProjectPluginsDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PatchPluginSettingsInput) => {
+      if (!source.patchPluginSettings) {
+        throw new Error('Plugin settings API is unavailable.');
+      }
+      return source.patchPluginSettings(input);
+    },
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData(
+        qk.projectPlugins.settings(variables.projectId, variables.pluginId, variables.scope),
+        data,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: qk.projectPlugins.settings(variables.projectId, variables.pluginId, variables.scope),
+      });
+    },
   });
 }
 

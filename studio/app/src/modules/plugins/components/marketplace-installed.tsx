@@ -23,6 +23,11 @@ import {
   type KindFilter,
 } from '../model/marketplace-catalog';
 import { PackageRow, resolvePackageIcon } from './marketplace-package-row';
+import {
+  canOpenPluginSettings,
+  resolveEffectivePluginSettingsMeta,
+  resolvePluginSettingsTarget,
+} from '../utils/plugin-settings-navigation';
 import { runMarketplaceOperation } from './marketplace-operation';
 import { MarketplaceRemovalDialog, type MarketplaceRemovalRequest } from './marketplace-removal-dialog';
 import styles from './marketplace.module.css';
@@ -54,6 +59,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   const [pendingIds, setPendingIds] = useState(new Set<string>());
   const [removing, setRemoving] = useState<MarketplaceRemovalRequest | null>(null);
   const catalog = new Map(gatewayCatalogItems(metadata.data?.manifests ?? []).map(item => [item.identity, item]));
+  const manifestById = new Map((metadata.data?.manifests ?? []).map(entry => [entry.pluginId, entry.manifest]));
   const merged = new Map<string, MarketplaceInstalledPackage>();
   for (const item of platformInventory.data ?? []) {
     merged.set(item.id, item);
@@ -123,6 +129,26 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
             const description = getPluginDescription(item.id);
             const registered = registry.plugins.find(plugin => plugin.pluginId === item.id);
             const openPath = item.enabled ? registered?.pages.find(page => !page.route.includes(':'))?.route : undefined;
+            const manifest = manifestById.get(item.id);
+            const manifestSettings = manifest
+              ? {
+                  ...(manifest.studio?.settings?.pageId ? { customPageId: manifest.studio.settings.pageId } : {}),
+                  ...(manifest.studio?.settings?.query ? { customQuery: manifest.studio.settings.query } : {}),
+                  hasSchema: Boolean(manifest.configSection && manifest.settings?.schema),
+                  hasUserOverridable: Boolean(manifest.settings?.userOverridable?.length),
+                }
+              : undefined;
+            const effectiveSettingsMeta = resolveEffectivePluginSettingsMeta({
+              pluginId: item.id,
+              settingsMeta: item.settingsMeta,
+              registryPlugins: registry.plugins,
+              manifestSettings,
+              permissions: auth.status === 'authenticated' ? auth.permissions : undefined,
+              authEnabled: auth.status === 'authenticated' && Boolean(auth.enforcePluginAccess),
+            });
+            const settingsPath = item.enabled && canOpenPluginSettings(effectiveSettingsMeta)
+              ? resolvePluginSettingsTarget(item.id, effectiveSettingsMeta, registry.plugins)
+              : undefined;
             const icon = resolvePackageIcon(catalog.get(item.id)?.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
             const canMutate = item.scope === 'platform'
               ? canWritePlatform && Boolean(marketplaceInventory.enablePlatformPackage && marketplaceInventory.disablePlatformPackage)
@@ -135,6 +161,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
               {...(description ? { description } : {})}
               scope={item.scope === 'platform' ? 'Platform' : 'Project'} source={item.source} enabled={item.enabled} pending={pendingIds.has(item.id)}
               detailPath={`/marketplace/installed/plugin/${encodeURIComponent(item.id)}?returnTo=${encodeURIComponent(returnTo)}`}
+              {...(settingsPath ? { settingsPath } : {})}
               {...(openPath ? { openPath } : {})}
               {...(canMutate ? { onToggle: (checked: boolean) => { void toggle(item, checked); } } : {})}
               {...(canRemove ? { onRemove: () => setRemoving({ identity: item.id, name, kind: 'plugin', scope: item.scope }) } : {})} />;

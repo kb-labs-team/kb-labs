@@ -4,6 +4,7 @@ import type { AuthState } from './auth-provider';
 export interface StudioAccess {
   canAdminister: boolean;
   canViewPlatform: boolean;
+  canViewMcp: boolean;
   canViewUsers: boolean;
   canViewInvites: boolean;
   canViewRoles?: boolean;
@@ -25,6 +26,7 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
   const caps = auth.status === 'authenticated' ? auth.user.capabilities : undefined;
 
   const canViewPlatform = authenticated && has('platform-settings:read');
+  const canViewMcp = canViewPlatform || (authenticated && has('plugins:write'));
   const canViewUsers = authenticated && !isMachine && has('users:read');
   const canViewInvites = authenticated && !isMachine && has('invites:read');
   const canManageRoles =
@@ -41,10 +43,12 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
   return {
     canAdminister:
       canViewPlatform ||
+      canViewMcp ||
       canViewUsers ||
       canViewInvites ||
       canManageRoles,
     canViewPlatform,
+    canViewMcp,
     canViewUsers,
     canViewInvites,
     ...(canManageRoles ? { canViewRoles: true, canManageRoles: true } : {}),

@@ -1,4 +1,4 @@
-import { Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useHealthStatus, usePlatformConfig } from '@kb-labs/studio-data-client';
 import {
@@ -7,13 +7,21 @@ import {
 import { useDataSources } from '@/providers/data-sources-provider';
 import { getConfigurationRows } from './platform-view-data';
 import { PLATFORM_ADMIN_PATHS } from './platform-paths';
+import { PlatformAdaptersEditor } from './platform-adapters-editor';
+import {
+  formatConfigValueWithUnit,
+  humanizeConfigPath,
+  humanizeHealthCheckId,
+  humanizeHealthStatus,
+} from './humanize-config';
 import styles from './platform-views.module.css';
 
-function PlatformOverview({ mode, adapters }: {
+function PlatformOverview({ mode, adapters, pendingRestart }: {
   mode: string;
   adapters: Record<string, string | string[] | null>;
+  pendingRestart?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const { system } = useDataSources();
   const health = useHealthStatus(system);
   const snapshot = health.data?.snapshot;
@@ -22,86 +30,130 @@ function PlatformOverview({ mode, adapters }: {
 
   return (
     <section className={styles.section}>
+      {pendingRestart && (
+        <UIAlert
+          variant="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t('admin.platform.pendingRestartTitle', undefined, 'Pending restart')}
+          description={
+            <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS}>
+              {t('admin.platform.reviewPendingRestart', undefined, 'Review staged adapter changes and restart host')}
+            </Link>
+          }
+        />
+      )}
       <h2>{t('admin.platform.installation', undefined, 'Installation')}</h2>
-      <dl className={styles.details}>
-        <div><dt>{t('admin.platform.executionMode', undefined, 'Execution mode')}</dt><dd>{mode}</dd></div>
-        <div><dt>{t('admin.platform.configuredBindings', undefined, 'Configured bindings')}</dt><dd>{count}</dd></div>
-        <div>
-          <dt>{t('admin.platform.health', undefined, 'Health')}</dt>
-          <dd>
-            {health.isLoading
-              ? t('admin.platform.loadingValue', undefined, 'Loading…')
-              : snapshot?.status ?? t('admin.platform.unavailable', undefined, 'Unavailable')}
-          </dd>
-        </div>
-      </dl>
+      <div className={styles.panel}>
+        <dl className={styles.details}>
+          <div><dt>{t('admin.platform.executionMode', undefined, 'Execution mode')}</dt><dd>{mode}</dd></div>
+          <div><dt>{t('admin.platform.configuredBindings', undefined, 'Configured bindings')}</dt><dd className={styles.tabular}>{count}</dd></div>
+          <div>
+            <dt>{t('admin.platform.health', undefined, 'Health')}</dt>
+            <dd>
+              {health.isLoading
+                ? t('admin.platform.loadingValue', undefined, 'Loading…')
+                : snapshot?.status
+                  ? (
+                      <span className={styles.checkStatus} data-status={snapshot.status === 'healthy' ? 'ok' : snapshot.status === 'degraded' ? 'warn' : 'error'}>
+                        <UIIcon
+                          name={snapshot.status === 'healthy' ? 'check-circle' : snapshot.status === 'degraded' ? 'alert-triangle' : 'x-circle'}
+                          size="sm"
+                          color={snapshot.status === 'healthy' ? 'success' : snapshot.status === 'degraded' ? 'warning' : 'error'}
+                        />
+                        {humanizeHealthStatus(snapshot.status, locale)}
+                      </span>
+                    )
+                  : t('admin.platform.unavailable', undefined, 'Unavailable')}
+            </dd>
+          </div>
+        </dl>
+      </div>
       <h2 className={styles.checkHeading}>{t('admin.platform.gatewayChecks', undefined, 'Gateway checks')}</h2>
       {health.isLoading ? <p>{t('admin.platform.loadingChecks', undefined, 'Loading health checks…')}</p>
         : !snapshot ? <p>{t('admin.platform.checksUnavailable', undefined, 'Health checks unavailable.')}</p>
         : snapshot.checks.length === 0 ? <p>{t('admin.platform.noChecks', undefined, 'No health checks reported.')}</p> : (
-          <ul className={styles.checks}>
-            {snapshot.checks.map(check => (
-              <li key={check.id}>
-                <span className={styles.checkName}>{check.id}</span>
-                <span className={styles.checkStatus} data-status={check.status}>
-                  {check.status === 'ok' ? <UIIcon name="check-circle" size="sm" color="success" />
-                    : check.status === 'warn' ? <UIIcon name="alert-triangle" size="sm" color="warning" /> : <UIIcon name="x-circle" size="sm" color="error" />}
-                  {check.status}
-                </span>
-                {check.latencyMs !== undefined && (
-                  <span className={styles.latency}>
-                    {t('admin.platform.latencyMs', { value: check.latencyMs }, '{value} ms')}
+          <div className={styles.panel}>
+            <ul className={styles.checks}>
+              {snapshot.checks.map(check => (
+                <li key={check.id}>
+                  <span className={styles.checkName}>{humanizeHealthCheckId(check.id, locale)}</span>
+                  <span className={styles.checkStatus} data-status={check.status}>
+                    {check.status === 'ok' ? <UIIcon name="check-circle" size="sm" color="success" />
+                      : check.status === 'warn' ? <UIIcon name="alert-triangle" size="sm" color="warning" /> : <UIIcon name="x-circle" size="sm" color="error" />}
+                    {humanizeHealthStatus(check.status, locale)}
                   </span>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {check.latencyMs !== undefined && (
+                    <span className={styles.latency}>
+                      {t('admin.platform.latencyMs', { value: check.latencyMs }, '{value} ms')}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
     </section>
   );
 }
 
-function AdapterBindings({ adapters }: { adapters: Record<string, string | string[] | null> }) {
-  const { t } = useLocale();
-  const entries = Object.entries(adapters);
-  return (
-    <section className={styles.section}>
-      <h2>{t('admin.platform.configuredBindings', undefined, 'Configured bindings')}</h2>
-      {entries.length === 0 ? <p>{t('admin.platform.noBindings', undefined, 'No adapter bindings configured.')}</p> : (
-        <dl className={styles.details}>
-          {entries.map(([name, binding]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>
-                {binding === null
-                  ? t('admin.platform.disabled', undefined, 'Disabled')
-                  : Array.isArray(binding) ? binding.join(', ') : binding}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </section>
-  );
-}
-
 function Configuration({ options, redacted }: { options: Record<string, unknown>; redacted: string[] }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const rows = getConfigurationRows(options, redacted);
-  const withheld = redacted.length > 0 || rows.some(row => row.value === 'Withheld');
+  const visibleRows = rows.filter((row) => row.value !== 'Withheld');
+  const withheldRows = rows.filter((row) => row.value === 'Withheld');
+
   return (
     <section className={styles.section}>
       <h2>{t('admin.platform.readOnlyOptions', undefined, 'Read-only options')}</h2>
-      {withheld && <p>{t('admin.platform.someWithheld', undefined, 'Some values were withheld.')}</p>}
-      {rows.length === 0 ? <p>{t('admin.platform.noOptions', undefined, 'No adapter options configured.')}</p> : (
-        <dl className={styles.details}>
-          {rows.map(row => (
-            <div key={row.path}>
-              <dt>{row.path}</dt>
-              <dd>{row.value === 'Withheld' ? t('admin.platform.withheld', undefined, 'Withheld') : row.value}</dd>
-            </div>
-          ))}
-        </dl>
+      {visibleRows.length === 0 ? (
+        <p className={styles.mutedNote}>{t('admin.platform.noOptions', undefined, 'No adapter options configured.')}</p>
+      ) : (
+        <div className={styles.panel}>
+          <dl className={styles.details}>
+            {visibleRows.map(row => (
+              <div key={row.path}>
+                <dt>{humanizeConfigPath(row.path, locale)}</dt>
+                <dd className={styles.tabular}>{formatConfigValueWithUnit(row.path, row.value, locale)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      {withheldRows.length > 0 && (
+        <details className={styles.disclosure}>
+          <summary>
+            <span>
+              {t(
+                'admin.platform.withheldParamsTitle',
+                { count: withheldRows.length },
+                'Withheld parameters ({count})',
+              )}
+            </span>
+            <UIIcon name="chevron-right" size="sm" color="tertiary" className={styles.disclosureChevron} />
+          </summary>
+          <div className={styles.disclosureBody}>
+            <p className={styles.mutedNote}>
+              {t(
+                'admin.platform.withheldParamsDesc',
+                undefined,
+                'Sensitive paths and internal connection settings are withheld from this read-only view. Manage active providers on the Adapters page.',
+              )}{' '}
+              <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.inlineLink}>
+                {t('admin.platform.configureAdaptersLink', undefined, 'Open Adapters →')}
+              </Link>
+            </p>
+            <ul className={styles.withheldList}>
+              {withheldRows.map(row => (
+                <li key={row.path}>
+                  <span>{humanizeConfigPath(row.path, locale)}</span>
+                  <code>{row.path}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
       )}
     </section>
   );
@@ -133,18 +185,20 @@ export function PlatformOverviewPage() {
       ? t('admin.platform.configurationTitle', undefined, 'Configuration')
       : t('admin.platform.overviewTitle', undefined, 'Platform overview');
   const description = tabKey === 'adapters'
-    ? t('admin.platform.adaptersDescription', undefined, 'Inspect the installation’s configured adapter bindings.')
+    ? t('admin.platform.adaptersDescription', undefined, 'Configure installed platform adapters and activate staged changes.')
     : tabKey === 'configuration'
       ? t('admin.platform.configurationDescription', undefined, 'Inspect safe, read-only installation options.')
       : t('admin.platform.overviewDescription', undefined, 'Inspect the installation and its configured adapters.');
-  const content = data && (tabKey === 'adapters' ? <AdapterBindings adapters={data.adapters} />
-    : tabKey === 'configuration' ? <Configuration options={data.adapterOptions} redacted={data.redacted} />
-    : <PlatformOverview mode={data.execution.mode} adapters={data.adapters} />);
+  const content = tabKey === 'adapters'
+    ? <PlatformAdaptersEditor />
+    : data && (tabKey === 'configuration' ? <Configuration options={data.adapterOptions} redacted={data.redacted} />
+      : <PlatformOverview mode={data.execution.mode} adapters={data.adapters} pendingRestart={data.pendingRestart?.required} />);
 
+  const pageWidth = tabKey === 'adapters' || tabKey === 'configuration' ? 'narrow' : 'default';
   return (
-    <UIPage>
+    <UIPage width={pageWidth}>
       <UIPageHeader title={title} description={description} />
-      {state ?? content}
+      {tabKey === 'adapters' ? content : (state ?? content)}
     </UIPage>
   );
 }

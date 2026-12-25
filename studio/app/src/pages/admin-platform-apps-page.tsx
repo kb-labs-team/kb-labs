@@ -10,6 +10,7 @@ import {
   UIConfirmModal,
   UIEmptyState,
   UIField,
+  UIIcon,
   UIInput,
   UIPage,
   UIPageHeader,
@@ -20,6 +21,7 @@ import {
 } from '@kb-labs/studio-ui-kit';
 import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import { useAuth } from '../auth/auth-provider';
+import { getStudioAccess } from '../auth/studio-access';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
@@ -120,7 +122,7 @@ function buildGatewaySnippet(revealed: RevealedApp): string {
   ].join('\n');
 }
 
-export function AdminPlatformAppsPage() {
+function PlatformAppsContent() {
   const { t } = useLocale();
   const auth = useAuth();
   const canWrite = auth.status === 'authenticated' && (
@@ -451,70 +453,74 @@ export function AdminPlatformAppsPage() {
         {t('admin.apps.sectionHeading', undefined, 'Registered apps')}
       </h2>
 
-      {apps.length === 0 ? (
-        <UIEmptyState
-          title={t('admin.apps.emptyTitle', undefined, 'No platform apps')}
-          description={t(
-            'admin.apps.emptyDescription',
-            undefined,
-            'Register an app above to mint a scoped kbl_app_* credential.',
-          )}
-        />
-      ) : (
-        <ul className={styles.tokenList}>
-          {apps.map((app) => {
-            const caps = listGrantedCapabilities(app.manifestPermissions);
-            const isRevoked = app.revokedAt !== undefined;
-            const isExpired = !isRevoked && app.expiresAt !== undefined && app.expiresAt <= Date.now();
-            const scopeLabel = app.projectId === '_platform'
-              ? t('admin.apps.platformScopeTag', undefined, 'Platform-wide')
-              : app.projectId;
-            return (
-              <li key={app.appId} className={styles.tokenRow}>
-                <div className={styles.tokenRowMeta}>
-                  <div className={styles.tokenRowTop}>
-                    <span className={styles.tokenName}>{app.name}</span>
-                    <UITag>{app.appId}</UITag>
-                    <UITag>{scopeLabel}</UITag>
-                    {caps.map((cap) => (
-                      <UITag key={cap} variant="info">{cap}</UITag>
-                    ))}
-                  </div>
-                  <span className={styles.tokenExpiry}>
-                    {t('admin.apps.issuedLabel', undefined, 'issued')}{' '}
-                    <UITimestamp value={app.issuedAt} mode="compact" />
-                    {' · '}
-                    {app.expiresAt ? (
-                      <>
-                        {t('admin.apps.expiresLabel', undefined, 'expires')}{' '}
-                        <UITimestamp value={app.expiresAt} mode="compact" />
-                      </>
-                    ) : (
-                      t('admin.apps.noExpiry', undefined, 'no expiry')
-                    )}
-                  </span>
-                </div>
-                <div className={styles.tokenRowTop}>
-                  {isRevoked ? (
-                    <UIStatusMark tone="error" label={t('admin.apps.statusRevoked', undefined, 'Revoked')} />
-                  ) : isExpired ? (
-                    <UIStatusMark tone="warning" label={t('admin.apps.statusExpired', undefined, 'Expired')} />
-                  ) : (
-                    <>
-                      <UIStatusMark tone="success" label={t('admin.apps.statusActive', undefined, 'Active')} />
-                      {canWrite && (
-                        <UIButton size="small" danger onClick={() => setRevokeTarget(app)}>
-                          {t('admin.apps.revoke', undefined, 'Revoke')}
-                        </UIButton>
+      <div className={styles.panel}>
+        {apps.length === 0 ? (
+          <div className={styles.emptyPanel}>
+            <UIEmptyState
+              title={t('admin.apps.emptyTitle', undefined, 'No platform apps')}
+              description={t(
+                'admin.apps.emptyDescription',
+                undefined,
+                'Register an app above to mint a scoped kbl_app_* credential.',
+              )}
+            />
+          </div>
+        ) : (
+          <ul className={styles.tokenList}>
+            {apps.map((app) => {
+              const caps = listGrantedCapabilities(app.manifestPermissions);
+              const isRevoked = app.revokedAt !== undefined;
+              const isExpired = !isRevoked && app.expiresAt !== undefined && app.expiresAt <= Date.now();
+              const scopeLabel = app.projectId === '_platform'
+                ? t('admin.apps.platformScopeTag', undefined, 'Platform-wide')
+                : app.projectId;
+              return (
+                <li key={app.appId} className={styles.tokenRow}>
+                  <div className={styles.tokenRowMeta}>
+                    <div className={styles.tokenRowTop}>
+                      <span className={styles.tokenName}>{app.name}</span>
+                      <UITag>{app.appId}</UITag>
+                      <UITag>{scopeLabel}</UITag>
+                      {caps.map((cap) => (
+                        <UITag key={cap} variant="info">{cap}</UITag>
+                      ))}
+                    </div>
+                    <span className={styles.tokenExpiry}>
+                      {t('admin.apps.issuedLabel', undefined, 'issued')}{' '}
+                      <UITimestamp value={app.issuedAt} mode="compact" />
+                      {' · '}
+                      {app.expiresAt ? (
+                        <>
+                          {t('admin.apps.expiresLabel', undefined, 'expires')}{' '}
+                          <UITimestamp value={app.expiresAt} mode="compact" />
+                        </>
+                      ) : (
+                        t('admin.apps.noExpiry', undefined, 'no expiry')
                       )}
-                    </>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                    </span>
+                  </div>
+                  <div className={styles.tokenRowTop}>
+                    {isRevoked ? (
+                      <UIStatusMark tone="error" label={t('admin.apps.statusRevoked', undefined, 'Revoked')} />
+                    ) : isExpired ? (
+                      <UIStatusMark tone="warning" label={t('admin.apps.statusExpired', undefined, 'Expired')} />
+                    ) : (
+                      <>
+                        <UIStatusMark tone="success" label={t('admin.apps.statusActive', undefined, 'Active')} />
+                        {canWrite && (
+                          <UIButton size="small" danger onClick={() => setRevokeTarget(app)}>
+                            {t('admin.apps.revoke', undefined, 'Revoke')}
+                          </UIButton>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
 
       <UIConfirmModal
         open={revokeTarget !== null}
@@ -534,4 +540,53 @@ export function AdminPlatformAppsPage() {
       />
     </UIPage>
   );
+}
+
+export function AdminPlatformAppsPage() {
+  const { t } = useLocale();
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+
+  if (access.isMachine) {
+    const isLocal = auth.status === 'authenticated' && (
+      auth.user.namespaceId === 'local' || auth.user.accessMode === 'local'
+    );
+    return (
+      <UIPage width="narrow">
+        <UIPageHeader
+          title={t('admin.apps.title', undefined, 'Platform apps')}
+          description={t(
+            'admin.apps.description',
+            undefined,
+            'Register machine applications with scoped platform capabilities and manage their credentials.',
+          )}
+        />
+        <section className={`${styles.panel} ${styles.noticePanel}`}>
+          <div className={styles.noticeHeader}>
+            <UIIcon name="lock" size="sm" />
+            <h2 className={styles.noticeTitle}>
+              {isLocal
+                ? t('admin.apps.securedModeTitle', undefined, 'Secured mode required')
+                : t('admin.apps.humanAccountTitle', undefined, 'Human account required')}
+            </h2>
+          </div>
+          <p className={styles.noticeDescription}>
+            {isLocal
+              ? t(
+                  'admin.apps.securedModeDescription',
+                  undefined,
+                  'Platform apps issue scoped credentials for external services calling Gateway endpoints. Secured mode is required so app ownership, revocation, and audit history are tied to verified user accounts.',
+                )
+              : t(
+                  'admin.apps.humanAccountDescription',
+                  undefined,
+                  'Sign in with a human administrator account to register or revoke platform apps and manage their credentials.',
+                )}
+          </p>
+        </section>
+      </UIPage>
+    );
+  }
+
+  return <PlatformAppsContent />;
 }

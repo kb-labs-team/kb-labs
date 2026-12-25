@@ -4,35 +4,38 @@ title: Studio — change a supported platform setting
 persona: team-admin
 area: studio
 priority: P1
-status: active
+status: planned
 release: false
-modes: [secured]
+modes: [local, secured]
 surfaces: [studio, api]
 ---
 
 ## Goal
 
-An administrator edits a supported platform setting in Studio, sees the saved
-value after reload, and receives a field-level validation error without losing
-the last valid value.
+An administrator edits supported platform adapter options in Studio, sees the
+staged value persist across reload with a pending-restart indicator, receives a
+field-level validation error without losing the last valid value, and keeps
+low-level core platform sections read-only (ADR-0065).
 
 ## Prerequisites
 
-- [ ] An administrator and a member account in secured mode.
-- [ ] A supported platform setting schema and Settings write API.
+- [ ] A writable installation with an administrator (`org-admin` or `system:owner` in `secured` mode) and a `developer`/`member` account without `platform-settings:write`.
+- [ ] At least one bound adapter with declared scalar options in its `configSchema` (for example `llm` bound to `@kb-labs/adapters-openai` or `@kb-labs/adapters-vibeproxy`).
 
 ## Steps
 
 | # | Action | Expected |
 |---|---|---|
-| S-183.1 | Open Studio **Administration → Platform settings** as an administrator | The page exposes editable fields only for the supported core settings `platform.execution.mode` and `platform.core.workflows.maxConcurrent`; adapter bindings and read-only platform status are not editable here. |
-| S-183.2 | Set `platform.execution.mode` to `worker-pool`, save, reload Platform settings and inspect the saved value | Studio confirms the save and shows `worker-pool` after reload; subsequent plugin command execution uses the worker-pool backend. |
-| S-183.3 | Set `platform.core.workflows.maxConcurrent` to `4`, save, and reload Platform settings | Studio confirms the save and shows `4` after reload; the workflow scheduler allows at most four concurrent workflow runs. |
-| S-183.4 | Submit an invalid value such as `turbo` for `platform.execution.mode` | The field shows a validation error naming `platform.execution.mode`; the previously saved `worker-pool` value remains in storage and after reload. |
-| S-183.5 | Sign in as a member without `platform-settings:write`, open personal Settings, then send a direct settings mutation request | Personal Settings offers no platform write control, and the mutation request is denied without changing either saved setting. |
+| S-183.1 | Open Studio **Administration → Platform → Configuration** (`/admin/platform/configuration`) and **Adapters** (`/admin/platform/adapters`) as an administrator | `/admin/platform/configuration` remains safely read-only (`generated`, `execution`, `host`, and `core` are not editable here). On a writable installation, `/admin/platform/adapters` exposes editable bindings and declared scalar options for supported adapters. |
+| S-183.2 | On `/admin/platform/adapters`, edit a supported scalar adapter option (for example `llm.temperature` or `llm.model`), save, and reload the page | Studio confirms the staged save, preserves the pending value after reload, and displays a **Pending restart** indicator without disrupting the running host. |
+| S-183.3 | Edit a second supported scalar adapter option (for example `llm.maxTokens`), save, and reload `/admin/platform/adapters` | Both staged changes persist cleanly without losing the first change or mutating unrelated configuration sections. |
+| S-183.4 | Submit an invalid value (such as an out-of-range number or wrong type) for a declared adapter option | The API returns `400 KB_CONFIG_INVALID` naming the offending field path, the form displays the field-level validation error, and the previously saved valid staged value remains intact after reload. |
+| S-183.5 | Sign in as a `developer` or `member` without `platform-settings:write`, open personal Settings, then send a direct platform adapter mutation request | Personal Settings remain available independently with no platform write controls; `/admin/platform/adapters` is denied (`403 KB_AUTH_FORBIDDEN`), and the direct mutation request returns `403 KB_AUTH_FORBIDDEN` without modifying configuration. |
 
 ## Pass criteria
 
 Personal preferences remain available independently of platform permissions.
-The platform editor and its write API remain planned. S-362 covers navigation
-to existing administration tools.
+Low-level platform configuration stays read-only on `/admin/platform/configuration`,
+while supported adapter edits follow the staged activation contract in ADR-0065
+(`S-419`, `S-420`, `S-421`). S-362 covers navigation to existing administration
+tools.

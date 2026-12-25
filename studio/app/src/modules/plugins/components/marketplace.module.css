@@ -60,7 +60,7 @@
 
 .row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 120px 184px;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: 12px;
   padding: 12px 8px;
@@ -242,6 +242,7 @@
 .rowMeta {
   color: var(--text-secondary);
   line-height: 18px;
+  white-space: nowrap;
 }
 
 .rowSource::before {
@@ -255,6 +256,7 @@
   justify-content: flex-end;
   gap: 8px;
   margin-left: 12px;
+  flex-shrink: 0;
 }
 
 .row .description {
