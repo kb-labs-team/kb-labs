@@ -28,6 +28,7 @@ describe('Marketplace', () => {
       permissions?: string[];
       withPlatformMutations?: boolean;
       registryError?: unknown;
+      registryStatus?: { configured?: boolean; trustedInstallAvailable: boolean };
     },
   ) {
     const enablePlatformPackage = vi.fn().mockResolvedValue({ id: 'pkg', enabled: true, scope: 'platform' });
@@ -52,7 +53,7 @@ describe('Marketplace', () => {
       plugins: { getPlugins: vi.fn().mockResolvedValue({ manifests: [] }) },
       marketplaceRegistry: {
         listPackages,
-        getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: false }),
+        getStatus: vi.fn().mockResolvedValue(options?.registryStatus ?? { configured: true, trustedInstallAvailable: false }),
       },
     } as unknown as DataSources;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -327,5 +328,17 @@ describe('Marketplace', () => {
     expect(await screen.findByText('Installed')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Manage' })).toBeDefined();
     expect(screen.queryByRole('button', { name: /Install/i })).toBeNull();
+  });
+
+  // case: S-342.13
+  it('shows a calm not-configured notice without error alert or catalog fetch when Registry is not configured', async () => {
+    const { listPackages } = renderMarketplace('/marketplace?tab=discover', [], {
+      registryStatus: { configured: false, trustedInstallAvailable: false },
+    });
+    expect(await screen.findByText(/Marketplace Registry is not configured/i)).toBeDefined();
+    expect(screen.getByText(/kb config/i)).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Registry unavailable')).toBeNull();
+    expect(listPackages).not.toHaveBeenCalled();
   });
 });

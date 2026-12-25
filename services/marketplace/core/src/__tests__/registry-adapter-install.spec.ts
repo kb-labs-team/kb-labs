@@ -321,4 +321,29 @@ describe('Registry adapter installation', () => {
     expect(await fs.readFile(path.join(packageRoot, 'dist/manifest.js'), 'utf8')).toBe(originalManifest);
     expect(await readMarketplaceLock(root, new DiagnosticCollector())).toEqual(priorLock);
   });
+
+  // case: S-342.13
+  it('returns unconfigured status and empty catalog when only an npm source is configured', async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-npm-only-service-'));
+    const npmSource: MarketplaceSource = {
+      kind: 'npm',
+      resolveIdentity: async () => ({ status: 'not-found-unowned' }),
+      resolve: async () => { throw new Error('unused'); },
+      install: async () => { throw new Error('unused'); },
+      remove: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [npmSource],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    expect(service.registryCatalogStatus()).toEqual({ configured: false, trustedInstallAvailable: false });
+    await expect(service.listRegistryCatalogPackages()).resolves.toEqual({ packages: [], configured: false });
+    await expect(service.installAdapter('@kb-labs/adapters-cache@1.0.0'))
+      .rejects.toMatchObject({ envelope: { code: 'KB_CONFIG_INVALID' } });
+  });
 });

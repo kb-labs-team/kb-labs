@@ -91,6 +91,7 @@
     "sourceUnavailable": "Источник «{name}» недоступен",
     "sourceConfigError": "Ошибка конфигурации источника «{name}»",
     "registryTrustNotice": "Для установки из реестра на этом хосте требуются доверенный URL реестра и ключ подписи.",
+    "registryNotConfiguredNotice": "Marketplace Registry не настроен — показаны установленные пакеты Gateway. Укажите marketplace.sources через kb config, чтобы открыть каталог Registry.",
     "reviewLoadError": "Не удалось загрузить сведения о пакете для проверки перед установкой.",
     "loading": "Загрузка пакетов…",
     "emptySearch": "По вашему запросу пакеты не найдены.",

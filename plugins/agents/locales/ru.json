@@ -10,7 +10,7 @@
       "agent.overview": { "title": "Агент" }
     },
     "menus": {
-      "agent": { "label": "Агент" }
+      "agent": { "label": "Агент", "shortLabel": "Агент" }
     }
   },
   "ui": {

@@ -666,18 +666,30 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     return lock;
   }
 
-  registryCatalogStatus(): { trustedInstallAvailable: boolean } {
-    return { trustedInstallAvailable: this.hasTrustedRegistryInstallSource() };
+  registryCatalogStatus(): { configured: boolean; trustedInstallAvailable: boolean } {
+    return {
+      configured: Boolean(this.registryCatalog),
+      trustedInstallAvailable: this.hasTrustedRegistryInstallSource(),
+    };
   }
 
-  listRegistryCatalogPackages(query?: string) {
-    if (!this.registryCatalog) { return Promise.reject(this.registryCatalogConfigurationError()); }
+  listRegistryCatalogPackages(query?: string): Promise<Array<Awaited<ReturnType<MarketplaceRegistryCatalog['listPackages']>>[number]> | { packages: []; configured: false }> {
+    if (!this.registryCatalog) {
+      if (this.hasValidNonRegistrySource()) {
+        return Promise.resolve({ packages: [], configured: false });
+      }
+      return Promise.reject(this.registryCatalogConfigurationError());
+    }
     return this.registryCatalog.listPackages(query);
   }
 
   getRegistryCatalogPackage(handle: string, name: string) {
     if (!this.registryCatalog) { return Promise.reject(this.registryCatalogConfigurationError()); }
     return this.registryCatalog.getPackage(handle, name);
+  }
+
+  private hasValidNonRegistrySource(): boolean {
+    return this.sources.some(source => source.kind === 'npm');
   }
 
   private hasTrustedRegistryInstallSource(): boolean {

@@ -91,6 +91,7 @@
     "sourceUnavailable": "{name} unavailable",
     "sourceConfigError": "{name} configuration error",
     "registryTrustNotice": "Registry installation requires a trusted Registry URL and signing key on this host.",
+    "registryNotConfiguredNotice": "Marketplace Registry is not configured — showing installed Gateway packages. Configure marketplace.sources with kb config to browse Registry packages.",
     "reviewLoadError": "Could not load package details for installation review.",
     "loading": "Loading packages…",
     "emptySearch": "No packages match your search.",
