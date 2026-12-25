@@ -99,7 +99,7 @@
 }
 
 .disclosureChevron {
-  transition: transform 160ms ease;
+  transition: transform var(--motion-fast) var(--ease-out);
 }
 
 .disclosure[open] .disclosureChevron {

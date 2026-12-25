@@ -95,7 +95,7 @@
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-primary);
   cursor: pointer;
-  transition: background-color 140ms ease;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .slotRow:last-child {
@@ -112,7 +112,7 @@
 }
 
 .rowChevron {
-  transition: transform 140ms ease;
+  transition: transform var(--motion-fast) var(--ease-out);
   flex-shrink: 0;
 }
 
@@ -275,7 +275,7 @@
 }
 
 .disclosureChevron {
-  transition: transform 160ms ease;
+  transition: transform var(--motion-fast) var(--ease-out);
   flex-shrink: 0;
 }
 

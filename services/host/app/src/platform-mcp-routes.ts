@@ -580,7 +580,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           }
           return sendEnvelope(
             reply,
-            createErrorEnvelope("KB_RUNTIME_EXTERNAL_FAILURE", {
+            createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
               message: error instanceof Error ? error.message : "MCP connection failed.",
             }),
           );

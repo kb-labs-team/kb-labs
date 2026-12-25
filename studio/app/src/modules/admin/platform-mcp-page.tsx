@@ -203,7 +203,11 @@ export function PlatformMcpPage() {
   const sources = useDataSources();
   const { projectId } = useProjectContext();
   const projectsQuery = useProjects(sources.projects);
-  const currentProject = (projectsQuery.data ?? []).find((project) => project.id === projectId);
+  const projects = React.useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
+  const [connectProjectId, setConnectProjectId] = React.useState<string | null>(null);
+  const effectiveConnectProjectId = connectProjectId ?? projectId ?? projects[0]?.id ?? null;
+  const currentProject = projects.find((project) => project.id === projectId);
+  const connectProject = projects.find((project) => project.id === effectiveConnectProjectId);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const canManagePlatform = access.canViewPlatform;
@@ -234,7 +238,9 @@ export function PlatformMcpPage() {
   const projectBuiltinQuery = usePlatformMcpServers(
     sources.platform,
     'project',
-    activeTab === 'connect' && queryScope === 'platform' ? projectId : null,
+    activeTab === 'connect' && (queryScope === 'platform' || effectiveConnectProjectId !== projectId)
+      ? effectiveConnectProjectId
+      : null,
   );
   const saveMutation = useSavePlatformMcpServer(sources.platform);
   const removeMutation = useRemovePlatformMcpServer(sources.platform);
@@ -242,9 +248,12 @@ export function PlatformMcpPage() {
 
   const snapshot = mcpQuery.data;
   const securedMode = snapshot?.securedMode ?? false;
-  const builtin = snapshot?.builtin ?? projectBuiltinQuery.data?.builtin;
-  const mcpAuthRequired = snapshot?.mcpAuthRequired ?? projectBuiltinQuery.data?.mcpAuthRequired ?? true;
-  const canMintTokens = snapshot?.canMintTokens ?? projectBuiltinQuery.data?.canMintTokens ?? false;
+  const builtin =
+    activeTab === 'connect' && effectiveConnectProjectId !== projectId
+      ? projectBuiltinQuery.data?.builtin
+      : (projectBuiltinQuery.data?.builtin ?? snapshot?.builtin);
+  const mcpAuthRequired = projectBuiltinQuery.data?.mcpAuthRequired ?? snapshot?.mcpAuthRequired ?? true;
+  const canMintTokens = projectBuiltinQuery.data?.canMintTokens ?? snapshot?.canMintTokens ?? false;
 
   const projectOverrides = React.useMemo(
     () => new Map((snapshot?.servers ?? []).map((s) => [s.id, s])),
@@ -324,7 +333,7 @@ export function PlatformMcpPage() {
     setRevealedToken(null);
     setFallbackCopy(null);
     setMintError(null);
-  }, [projectId, activeTab]);
+  }, [effectiveConnectProjectId, activeTab]);
 
   // Load role profiles and RBAC catalog through Studio's own authClient when on Connect tab.
   React.useEffect(() => {
@@ -601,7 +610,7 @@ export function PlatformMcpPage() {
   };
 
   const canSubmitMint =
-    Boolean(projectId)
+    Boolean(effectiveConnectProjectId)
     && (
       tokenScopeMode === 'all'
       || (tokenScopeMode === 'role' && Boolean(selectedRoleId))
@@ -610,7 +619,7 @@ export function PlatformMcpPage() {
 
   const handleMintToken = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!projectId || !canSubmitMint) {
+    if (!effectiveConnectProjectId || !canSubmitMint) {
       return;
     }
     const gen = ++mintGenerationRef.current;
@@ -620,7 +629,7 @@ export function PlatformMcpPage() {
     try {
       const body: Record<string, unknown> = {
         name: tokenName.trim() || 'MCP External Agent',
-        allowedProjectIds: [projectId],
+        allowedProjectIds: [effectiveConnectProjectId],
         purpose: 'mcp',
       };
       if (tokenScopeMode === 'role') {
@@ -916,17 +925,51 @@ export function PlatformMcpPage() {
         </div>
       ) : (
         <div style={{ marginTop: 16 }}>
-          {!projectId || !builtin ? (
+          {projects.length > 1 && (
+            <div className={styles.toolbar}>
+              <UIField label={t('admin.mcp.connectProjectLabel', undefined, 'Project')} htmlFor="mcp-connect-project">
+                <UISelect
+                  id="mcp-connect-project"
+                  value={effectiveConnectProjectId ?? undefined}
+                  onChange={(value) => setConnectProjectId(String(value))}
+                  options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                />
+              </UIField>
+            </div>
+          )}
+          {!effectiveConnectProjectId ? (
             <section className={styles.panel}>
               <div className={styles.emptyState}>
                 <UIEmptyState
-                  title={t('admin.mcp.selectProjectTitle', undefined, 'Select a project')}
+                  title={t('admin.mcp.selectProjectTitle', undefined, 'No projects available')}
                   description={t(
                     'admin.mcp.selectProjectDescription',
                     undefined,
-                    'Choose an active project from the switcher to generate its external MCP endpoint and scoped access token.',
+                    'Register a project to generate its external MCP endpoint and scoped access token.',
                   )}
                 />
+              </div>
+            </section>
+          ) : !builtin ? (
+            <section className={styles.panel}>
+              <div className={styles.panelBody}>
+                {projectBuiltinQuery.isLoading || mcpQuery.isLoading ? (
+                  <UISkeleton active paragraph={{ rows: 3 }} />
+                ) : (
+                  <UIAlert
+                    variant="error"
+                    message={t('admin.mcp.connectEndpointUnavailableTitle', undefined, 'Could not load MCP endpoint')}
+                    description={
+                      projectBuiltinQuery.error instanceof Error
+                        ? projectBuiltinQuery.error.message
+                        : t(
+                            'admin.mcp.connectEndpointUnavailableDesc',
+                            undefined,
+                            'Check that Gateway and Host are running, then retry.',
+                          )
+                    }
+                  />
+                )}
               </div>
             </section>
           ) : (
@@ -940,8 +983,8 @@ export function PlatformMcpPage() {
                     <p className={styles.panelDesc}>
                       {t(
                         'admin.mcp.connectClientDesc',
-                        { project: currentProject?.name ?? projectId },
-                        `Connect an external client to ${currentProject?.name ?? projectId} using environment variable references instead of plaintext secrets.`,
+                        { project: connectProject?.name ?? effectiveConnectProjectId },
+                        `Connect an external client to ${connectProject?.name ?? effectiveConnectProjectId} using environment variable references instead of plaintext secrets.`,
                       )}
                     </p>
                   </div>
