@@ -145,7 +145,7 @@ async function setup(options: { useUnifiedPdp?: boolean } = {}) {
   await memberships.addMembership({
     userId: user.userId,
     tenantId: TENANT_ID,
-    groupId: 'org-member',
+    groupId: 'tenant-member',
   });
   await roles.ensureBuiltInRoles(TENANT_ID);
   await policyRevisions.ensureRevision(TENANT_ID);
@@ -158,7 +158,7 @@ async function setup(options: { useUnifiedPdp?: boolean } = {}) {
     permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.WORKFLOWS_READ],
   });
 
-  await projectMemberships.setProjectVisibility(TENANT_ID, 'proj-alpha', 'open');
+  await projectMemberships.setProjectVisibility(TENANT_ID, 'proj-alpha', 'organization');
 
   await projectMemberships.setMembership({
     tenantId: TENANT_ID,

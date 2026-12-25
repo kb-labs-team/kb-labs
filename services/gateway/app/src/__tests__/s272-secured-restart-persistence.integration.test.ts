@@ -48,7 +48,11 @@ import {
   createEmailPasswordProvider,
   createPasswordPolicy,
   createRateLimiter,
-  createStubPDP,
+  createPolicyPDP,
+  RolesStore,
+  RoleBindingsStore,
+  ProjectMembershipsStore,
+  PolicyRevisionsStore,
   createTenantResolver,
   createUserAuthService,
   ensureBootstrapAdmin,
@@ -245,7 +249,15 @@ async function startSecuredInstance(
     }),
   );
 
-  const pdp = createStubPDP({ memberships });
+  const pdp = createPolicyPDP({
+    users,
+    roles: new RolesStore(docs),
+    roleBindings: new RoleBindingsStore(docs),
+    projectMemberships: new ProjectMembershipsStore(docs),
+    policyRevisions: new PolicyRevisionsStore(docs),
+    legacyMemberships: memberships,
+    apiTokens,
+  });
   const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.test' });
   const rateLimiter = createRateLimiter(kv);
   const oauthState = new OAuthStateStore(kv);
@@ -617,7 +629,16 @@ describe('S-272.1 — secured-mode state and auth persistence across restart', (
       headers: { host: HOST, authorization: `Bearer ${activeTokenCreated.token}` },
     });
     expect(activeMeAfterRestart.statusCode).toBe(200);
-    expect(unwrapData(activeMeAfterRestart.json())).toEqual(adminProfile);
+    expect(unwrapData(activeMeAfterRestart.json())).toEqual({
+      ...adminProfile,
+      principalKind: 'pat',
+      capabilities: {
+        manageApiTokens: false,
+        manageRoles: false,
+        manageSessions: false,
+        manageUsers: false,
+      },
+    });
 
     const activePermsAfterRestart = await instance2.app.inject({
       method: 'GET',
@@ -673,7 +694,7 @@ describe('S-272.1 — secured-mode state and auth persistence across restart', (
       revision: DOC_PAYLOAD.revision,
     });
 
-    // 5. Persisted KV entry returns its exact original value (both via admin session and active API token).
+    // 5. Persisted KV entry returns its exact original value via admin session, while the persisted active PAT remains blocked from generic /platform/v1/* adapter dispatch.
     const kvGetRes = await instance2.app.inject({
       method: 'POST',
       url: '/platform/v1/kvStore/get',
@@ -689,13 +710,8 @@ describe('S-272.1 — secured-mode state and auth persistence across restart', (
       headers: { host: HOST, authorization: `Bearer ${activeTokenCreated.token}` },
       payload: { args: [DOC_COLLECTION, insertedDoc.id] },
     });
-    expect(docGetWithToken.statusCode, docGetWithToken.body).toBe(200);
-    expect(unwrapData<PersistedNoteDoc | null>(docGetWithToken.json())).toMatchObject({
-      id: insertedDoc.id,
-      title: DOC_PAYLOAD.title,
-      body: DOC_PAYLOAD.body,
-      revision: DOC_PAYLOAD.revision,
-    });
+    expect(docGetWithToken.statusCode, docGetWithToken.body).toBe(403);
+    expect(docGetWithToken.json().error.code).toBe('KB_AUTH_FORBIDDEN');
 
     const kvGetWithToken = await instance2.app.inject({
       method: 'POST',
@@ -703,8 +719,8 @@ describe('S-272.1 — secured-mode state and auth persistence across restart', (
       headers: { host: HOST, authorization: `Bearer ${activeTokenCreated.token}` },
       payload: { args: [KV_KEY] },
     });
-    expect(kvGetWithToken.statusCode, kvGetWithToken.body).toBe(200);
-    expect(unwrapData<typeof KV_VALUE | null>(kvGetWithToken.json())).toEqual(KV_VALUE);
+    expect(kvGetWithToken.statusCode, kvGetWithToken.body).toBe(403);
+    expect(kvGetWithToken.json().error.code).toBe('KB_AUTH_FORBIDDEN');
 
     // 6. Both completed workflow run records return their exact original IDs and contents.
     const reloadedDocsRun = await instance2.workflowStateStoreDocs.getRun(docsRun.id);

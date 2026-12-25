@@ -480,20 +480,22 @@ export async function createServer(
       config.projectRequestTimeoutMs ?? 30_000,
       { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: access.authEnabled },
       projectWsServer,
-      userAuth
-        ? {
-            pdp: userAuth.pdp,
-            internalSecret: effectiveInternalSecret,
-            eventBus: userAuth.eventBus,
-            users: userAuth.users,
-            sessions: userAuth.sessions,
-            apiTokens: userAuth.apiTokens,
-            catalog: userAuth.catalog,
-            localMcpAuth: config.access?.localMcpAuth ?? "required",
-            getManifests:
-              !userAuth.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
-          }
-        : undefined,
+      {
+        localMcpAuth: config.access?.localMcpAuth ?? "required",
+        ...(userAuth
+          ? {
+              pdp: userAuth.pdp,
+              internalSecret: effectiveInternalSecret,
+              eventBus: userAuth.eventBus,
+              users: userAuth.users,
+              sessions: userAuth.sessions,
+              apiTokens: userAuth.apiTokens,
+              catalog: userAuth.catalog,
+              getManifests:
+                !userAuth.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
+            }
+          : {}),
+      },
     );
     gatewayLogger.info(
       "Project routing enabled: /api/v1/projects/{projectId}/{serviceId}/*",

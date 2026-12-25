@@ -21,7 +21,7 @@ function headersFor(tenantId: string): Record<string, string> {
       userId: `user-${tenantId}`,
       namespaceId: tenantId,
       tier: 'pro',
-      permissions: ['workflow:read', 'workflow:write'],
+      permissions: ['workflows:read', 'workflows:write'],
     },
     SECRET,
   );

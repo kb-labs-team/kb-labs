@@ -13,6 +13,7 @@ import { createHmac } from 'node:crypto';
 import bcryptjs from 'bcryptjs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import {
   PLATFORM_AUDIT_COLLECTION,
   PlatformAuditStore,
@@ -27,6 +28,7 @@ import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import {
   ApiTokensStore,
+  BUILTIN_ROLE_IDS,
   CredentialsStore,
   InvitesStore,
   MembershipsStore,
@@ -37,7 +39,11 @@ import {
   UsersStore,
   createEmailPasswordProvider,
   createPasswordPolicy,
-  createStubPDP,
+  createPolicyPDP,
+  RolesStore,
+  RoleBindingsStore,
+  ProjectMembershipsStore,
+  PolicyRevisionsStore,
   createTenantResolver,
   createUserAuthService,
   type JwtConfig,
@@ -138,7 +144,19 @@ async function createSecuredHarness(): Promise<Harness> {
     }),
   );
 
-  const pdp = createStubPDP({ memberships });
+  const roles = new RolesStore(docs);
+  const roleBindings = new RoleBindingsStore(docs);
+  const projectMemberships = new ProjectMembershipsStore(docs);
+  const policyRevisions = new PolicyRevisionsStore(docs);
+  const pdp = createPolicyPDP({
+    users,
+    roles,
+    roleBindings,
+    projectMemberships,
+    policyRevisions,
+    legacyMemberships: memberships,
+    apiTokens,
+  });
   const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.test' });
   const userAuthService = createUserAuthService({
     providers,
@@ -263,6 +281,37 @@ async function createSecuredHarness(): Promise<Harness> {
     userId: admin.userId,
     providerId: 'email-password',
     hash: await bcryptjs.hash('AdminPass123!', 4),
+  });
+
+  await roles.ensureBuiltInRoles(TENANT_ID);
+  const memberRole = await roles.createRole({
+    tenantId: TENANT_ID,
+    slug: 's393-ci-reader',
+    title: 'S393 CI Reader',
+    scope: 'organization',
+    permissions: [
+      PERMISSIONS.ACCOUNT_READ,
+      PERMISSIONS.ACCOUNT_WRITE,
+      PERMISSIONS.PROJECTS_READ,
+      PERMISSIONS.WORKFLOWS_READ,
+      PERMISSIONS.PLUGINS_READ,
+    ],
+  });
+  await roleBindings.addBinding({
+    tenantId: TENANT_ID,
+    userId: member.userId,
+    roleId: memberRole.roleId,
+    scopeType: 'organization',
+    originType: 'manual',
+    grantedBy: 'test-bootstrap',
+  });
+  await roleBindings.addBinding({
+    tenantId: TENANT_ID,
+    userId: admin.userId,
+    roleId: BUILTIN_ROLE_IDS.ORG_ADMIN,
+    scopeType: 'organization',
+    originType: 'manual',
+    grantedBy: 'test-bootstrap',
   });
 
   return {

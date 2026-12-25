@@ -378,7 +378,13 @@ describe("kb-host project routing", () => {
       adapters: lockedAdapters,
     }));
     const previousKbHome = process.env.KB_HOME;
+    const previousInternalSecret = process.env.GATEWAY_INTERNAL_SECRET;
+    const previousStateDaemonSecret = process.env.KB_STATE_DAEMON_SECRET;
+    const internalSecret = "host-test-gateway-internal-secret";
+    const stateDaemonSecret = "host-test-state-daemon-secret";
     process.env.KB_HOME = kbHome;
+    process.env.GATEWAY_INTERNAL_SECRET = internalSecret;
+    process.env.KB_STATE_DAEMON_SECRET = stateDaemonSecret;
     let projectRuntime: RuntimeProcess | undefined;
     let releaseFirstLaunch: () => void = () => {};
     const firstLaunchGate = new Promise<void>((resolve) => {
@@ -408,6 +414,8 @@ describe("kb-host project routing", () => {
                 KB_PLATFORM_ROOT: installedPlatformRoot,
                 KB_HOME: kbHome,
                 KB_MCP_AUTH_MODE: "local",
+                GATEWAY_INTERNAL_SECRET: internalSecret,
+                KB_STATE_DAEMON_SECRET: stateDaemonSecret,
                 KB_GATEWAY_URL: `http://127.0.0.1:${running!.gatewayPort}`,
                 KB_STATE_DAEMON_URL: running!.internalUrl("state-daemon"),
               },
@@ -606,6 +614,10 @@ describe("kb-host project routing", () => {
       } finally {
         if (previousKbHome === undefined) {delete process.env.KB_HOME;}
         else {process.env.KB_HOME = previousKbHome;}
+        if (previousInternalSecret === undefined) {delete process.env.GATEWAY_INTERNAL_SECRET;}
+        else {process.env.GATEWAY_INTERNAL_SECRET = previousInternalSecret;}
+        if (previousStateDaemonSecret === undefined) {delete process.env.KB_STATE_DAEMON_SECRET;}
+        else {process.env.KB_STATE_DAEMON_SECRET = previousStateDaemonSecret;}
       }
     }
   }, 25_000);
@@ -670,6 +682,12 @@ describe("kb-host project routing", () => {
     }));
 
     const previousKbHome = process.env.KB_HOME;
+    const previousInternalSecret = process.env.GATEWAY_INTERNAL_SECRET;
+    const previousStateDaemonSecret = process.env.KB_STATE_DAEMON_SECRET;
+    const internalSecret = "host-test-gateway-internal-secret";
+    const stateDaemonSecret = "host-test-state-daemon-secret";
+    process.env.GATEWAY_INTERNAL_SECRET = internalSecret;
+    process.env.KB_STATE_DAEMON_SECRET = stateDaemonSecret;
     const packedRoot = await mkdtemp(join(tmpdir(), "kb-commit-host-tarball-"));
     let tarballServer: ReturnType<typeof createServer> | undefined;
     try {
@@ -774,6 +792,8 @@ describe("kb-host project routing", () => {
             KB_PLATFORM_ROOT: installedPlatformRoot,
             KB_HOME: kbHome,
             KB_MCP_AUTH_MODE: "local",
+            GATEWAY_INTERNAL_SECRET: internalSecret,
+            KB_STATE_DAEMON_SECRET: stateDaemonSecret,
             KB_GATEWAY_URL: `http://127.0.0.1:${running!.gatewayPort}`,
             KB_STATE_DAEMON_URL: running!.internalUrl("state-daemon"),
           },
@@ -823,6 +843,10 @@ describe("kb-host project routing", () => {
         } finally {
           if (previousKbHome === undefined) {delete process.env.KB_HOME;}
           else {process.env.KB_HOME = previousKbHome;}
+          if (previousInternalSecret === undefined) {delete process.env.GATEWAY_INTERNAL_SECRET;}
+          else {process.env.GATEWAY_INTERNAL_SECRET = previousInternalSecret;}
+          if (previousStateDaemonSecret === undefined) {delete process.env.KB_STATE_DAEMON_SECRET;}
+          else {process.env.KB_STATE_DAEMON_SECRET = previousStateDaemonSecret;}
           await rm(packedRoot, { recursive: true, force: true });
         }
       }
@@ -1198,7 +1222,6 @@ describe("kb-host project routing", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: "Bearer caller-token",
         // A client must not be able to speak to the runtime as the host.
         "x-kb-runtime-token": "forged",
         "x-kb-project-id": "prj_forged",
@@ -1209,9 +1232,22 @@ describe("kb-host project routing", () => {
     expect(echoed.method).toBe("POST");
     expect(echoed.search).toBe("?limit=5&sort=asc");
     expect(JSON.parse(echoed.body)).toEqual({ hello: "world" });
-    expect(echoed.received.authorization).toBe("Bearer caller-token");
     expect(echoed.received.projectHeader).toBe(a.id);
     expect(echoed.received.tokenHeader).toMatch(/^[0-9a-f]{64}$/);
+
+    // Unrecognized Authorization headers in local mode fail closed with 401 (S-103.9).
+    const rejected = await subject.fetchGateway(
+      `/api/v1/projects/${a.id}/rest/items?limit=5&sort=asc`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer caller-token",
+        },
+        body: JSON.stringify({ hello: "world" }),
+      },
+    );
+    expect(rejected.status).toBe(401);
   });
 
   it("keeps runtime addresses and secrets out of the public health payload", async () => {
@@ -1281,7 +1317,9 @@ describe("kb-host project routing", () => {
       },
       probe: async () => false,
     };
-    const subject = await host({}, { launcher });
+    const subject = await host({}, { launcher }, {
+      gateway: { access: { mode: "local", localMcpAuth: "optional" } },
+    });
     const response = await subject.fetchGateway("/api/v1/projects/prj_0000000000000000/mcp", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
