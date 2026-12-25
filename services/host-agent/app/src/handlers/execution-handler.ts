@@ -44,7 +44,22 @@ import {
   requireAttachedEnvironmentProvider,
   StdioExecutionTransport,
 } from '@kb-labs/plugin-execution-factory/construct';
-import { createAdapter as createDockerEnvironmentAdapter } from '@kb-labs/adapters-environment-docker';
+const DOCKER_ENV_ADAPTER_PKG = '@kb-labs/adapters-environment-docker';
+
+async function loadDockerEnvironmentProvider(config: {
+  defaultImage?: string;
+  runtimeCommand: string[];
+}): Promise<IEnvironmentProvider> {
+  try {
+    const mod = (await import(DOCKER_ENV_ADAPTER_PKG)) as {
+      createAdapter: (cfg: { defaultImage?: string; runtimeCommand: string[] }) => IEnvironmentProvider;
+    };
+    return mod.createAdapter(config);
+  } catch (err) {
+    throw containerUnavailableError(err);
+  }
+}
+
 import { noopUI } from '@kb-labs/plugin-contracts';
 import type { PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import { isDigestPinnedContainerImage } from '../enroll.js';
@@ -656,10 +671,10 @@ export class ExecutionHandler {
 
       const provider: IEnvironmentProvider =
         this.opts.environmentProvider ??
-        createDockerEnvironmentAdapter({
+        (await loadDockerEnvironmentProvider({
           ...(containerImage ? { defaultImage: containerImage } : {}),
           runtimeCommand: ['node', '/kb-runtime/bootstrap.js'],
-        });
+        }));
 
       let attached: ReturnType<typeof requireAttachedEnvironmentProvider>;
       try {

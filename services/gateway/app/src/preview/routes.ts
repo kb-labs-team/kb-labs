@@ -213,7 +213,6 @@ function registrableDomainOf(hostname: string): string {
 export function validatePreviewDomainIsolation(
   previewDomain: string,
   studioDomain?: string,
-  options?: { readonly authEnabled?: boolean },
 ): string {
   const normalizedPreview = normalizeHostname(previewDomain);
   if (!normalizedPreview || normalizedPreview.includes('/') || normalizedPreview.includes(' ')) {
@@ -310,9 +309,8 @@ export class PreviewTunnelManager {
     previewDomain: string,
     studioDomain?: string,
     now: () => number = Date.now,
-    options?: { readonly authEnabled?: boolean },
   ) {
-    this.previewDomain = validatePreviewDomainIsolation(previewDomain, studioDomain, options);
+    this.previewDomain = validatePreviewDomainIsolation(previewDomain, studioDomain);
     this.now = now;
   }
 

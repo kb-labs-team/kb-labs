@@ -388,7 +388,7 @@ export class HostLogShipper {
       const remaining = Math.max(10, deadline - this.now());
       await Promise.race([
         this.flushOnce(),
-        new Promise<void>((resolve) => setTimeout(resolve, remaining)),
+        new Promise<void>((resolve) => { setTimeout(resolve, remaining); }),
       ]);
     }
   }
@@ -405,7 +405,7 @@ export class HostLogShipper {
       const remaining = Math.max(10, deadline - this.now());
       await Promise.race([
         this.flushOnce(),
-        new Promise<void>((resolve) => setTimeout(resolve, remaining)),
+        new Promise<void>((resolve) => { setTimeout(resolve, remaining); }),
       ]);
       if (this.consecutiveFailures > 0) {
         break;

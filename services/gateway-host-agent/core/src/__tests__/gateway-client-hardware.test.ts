@@ -39,7 +39,7 @@ describe('GatewayClient hardware passport handshake', () => {
 
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/hosts/connect' });
     servers.push(wss);
-    await new Promise<void>((resolve) => wss.once('listening', resolve));
+    await new Promise<void>((resolve) => { wss.once('listening', resolve); });
     const { port } = wss.address() as AddressInfo;
 
     const receivedHello = new Promise<Record<string, unknown>>((resolve) => {

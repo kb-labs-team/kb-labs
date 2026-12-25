@@ -52,7 +52,9 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
+    "@kb-labs/adapters-log-document": "workspace:*",
     "@kb-labs/adapters-service-transport-http": "workspace:*",
+    "@kb-labs/adapters-sqlite": "workspace:*",
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/shared-testing": "workspace:*",
     "@kb-labs/shared-testing-e2e": "workspace:*",

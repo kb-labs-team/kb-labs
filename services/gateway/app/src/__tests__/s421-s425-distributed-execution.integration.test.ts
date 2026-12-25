@@ -1184,7 +1184,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
     // Missing studioDomain in secured mode must fail closed with KB_HOST_EXPOSURE_REFUSED
     let missingStudioErr: unknown;
     try {
-      validatePreviewDomainIsolation('kbpreview.dev', undefined, { authEnabled: true });
+      validatePreviewDomainIsolation('kbpreview.dev', undefined);
     } catch (err) {
       missingStudioErr = err;
     }
@@ -1256,9 +1256,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
     expect(deniedNoPdp.statusCode).toBe(403);
 
     // With authoritative unified PDP: TTL bounds enforced and lifecycle works
-    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', Date.now, {
-      authEnabled: true,
-    });
+    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', Date.now);
     const pdp = makeUnifiedPdp({
       'operator-1': [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId('@kb-labs/preview')],
     });
@@ -1360,9 +1358,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
     const pdp = makeUnifiedPdp({
       'operator-1': [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId('@kb-labs/preview')],
     });
-    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', () => nowMs, {
-      authEnabled: true,
-    });
+    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', () => nowMs);
     const previewApp = Fastify({ logger: false });
     apps.push(previewApp);
     registerPreviewDomainHook(previewApp, manager, {
@@ -1511,7 +1507,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
   // case: S-424.2
   it('requires studioDomain in all modes, rejects multi-label public-suffix collisions, and verifies hostId assignment', async () => {
     // Missing studioDomain must fail even when authEnabled is false
-    expect(() => validatePreviewDomainIsolation('kbpreview.dev', undefined, { authEnabled: false })).toThrowError(
+    expect(() => validatePreviewDomainIsolation('kbpreview.dev', undefined)).toThrowError(
       ErrorEnvelopeError,
     );
     expect(() => validatePreviewDomainIsolation('kbpreview.dev', '')).toThrowError(ErrorEnvelopeError);
@@ -1566,9 +1562,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
     const pdp = makeUnifiedPdp({
       'operator-1': [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId('@kb-labs/preview')],
     });
-    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', Date.now, {
-      authEnabled: true,
-    });
+    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', Date.now);
     const previewApp = Fastify({ logger: false });
     apps.push(previewApp);
     previewApp.addHook('preHandler', async (request) => {
@@ -2121,9 +2115,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
     const cache = new InMemoryCache();
     let residency: 'local-only' | 'prefer-cloud' = 'prefer-cloud';
     const previewProxy = vi.fn(async () => ({ proxied: true }));
-    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.ru', Date.now, {
-      authEnabled: true,
-    });
+    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.ru', Date.now);
     const pdp = makeUnifiedPdp({
       'operator-1': [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId('@kb-labs/preview')],
     });
@@ -2690,7 +2682,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
         assignedProjectIds: ['proj-online'],
       });
       if (!claimed) {
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise<void>((r) => { setTimeout(r, 10); });
       }
     }
     expect(claimed).not.toBeNull();
@@ -2717,9 +2709,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
 
   // case: S-424.1
   it('emits details.path on duplicate preview subdomain conflict', async () => {
-    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', Date.now, {
-      authEnabled: false,
-    });
+    const manager = new PreviewTunnelManager('kbpreview.dev', 'studio.kblabs.app', Date.now);
     const app = Fastify({ logger: false });
     apps.push(app);
     app.addHook('preHandler', async (request) => {

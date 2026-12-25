@@ -12,7 +12,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import {
   redactLogText,
   sanitizeUntrustedLogMeta,
@@ -1104,20 +1104,26 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
       let draining = false;
       let drainRequested = false;
       let sendQueue = Promise.resolve();
-      let unsubBus: (() => void) | undefined;
-      let unsubReader: (() => void) | undefined;
-      let heartbeat: ReturnType<typeof setInterval> | undefined;
-      let backupPoll: ReturnType<typeof setInterval> | undefined;
+      const streamHandles: {
+        unsubBus?: () => void;
+        unsubReader?: () => void;
+        heartbeat?: ReturnType<typeof setInterval>;
+        backupPoll?: ReturnType<typeof setInterval>;
+      } = {};
 
       const cleanup = (): void => {
         if (closed) {
           return;
         }
         closed = true;
-        if (heartbeat) clearInterval(heartbeat);
-        if (backupPoll) clearInterval(backupPoll);
-        unsubBus?.();
-        unsubReader?.();
+        if (streamHandles.heartbeat) {
+          clearInterval(streamHandles.heartbeat);
+        }
+        if (streamHandles.backupPoll) {
+          clearInterval(streamHandles.backupPoll);
+        }
+        streamHandles.unsubBus?.();
+        streamHandles.unsubReader?.();
       };
 
       // Register cleanup BEFORE subscribing or awaiting anything.
@@ -1156,7 +1162,7 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
                 missed = await persistence!.queryAfterSeq!(cursor, replayFilter, replayPageSize);
               } catch {
                 // Retry once after brief backoff; never silently skip committed records.
-                await new Promise((resolve) => setTimeout(resolve, 50));
+                await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
                 if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
                   return;
                 }
@@ -1236,19 +1242,19 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
         enqueueUnsequenced(rec);
       };
 
-      unsubBus = eventBus.subscribe(handleIncoming);
+      streamHandles.unsubBus = eventBus.subscribe(handleIncoming);
       try {
-        unsubReader = platform.logs?.subscribe(handleIncoming, replayFilter);
+        streamHandles.unsubReader = platform.logs?.subscribe(handleIncoming, replayFilter);
       } catch {
         // Streaming ring buffer may be disabled; eventBus still delivers ingested host records.
       }
 
-      heartbeat = setInterval(() => {
+      streamHandles.heartbeat = setInterval(() => {
         if (!closed && !reply.raw.writableEnded && !reply.raw.destroyed) {
           reply.raw.write(': keepalive\n\n');
         }
       }, 20_000);
-      heartbeat.unref?.();
+      streamHandles.heartbeat.unref?.();
 
       if (canOrderedDrain) {
         if (parsedAfterSeq === undefined) {
@@ -1276,10 +1282,10 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
           cleanup();
           return;
         }
-        backupPoll = setInterval(() => {
+        streamHandles.backupPoll = setInterval(() => {
           triggerDrain();
         }, 2_000);
-        backupPoll.unref?.();
+        streamHandles.backupPoll.unref?.();
       }
     },
   );

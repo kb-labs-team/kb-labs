@@ -352,7 +352,7 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
   const hasOAuthCreds = Boolean(config.clientId && config.clientSecret);
   let previousAccessToken: string | undefined;
   let previousRefreshToken: string | undefined;
-  let logShipper: HostLogShipper | undefined;
+  const logShipperRef: { current?: HostLogShipper } = {};
 
   const tokenManager = hasOAuthCreds
     ? new TokenManager({
@@ -383,10 +383,10 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
           rootLogger.error('Token refresh permanently failed, exiting', undefined, {
             reasonCode: 'token_refresh_failed',
           });
-          logShipper?.enqueueLifecycle('fatal', 'host-agent.stopped', {
+          logShipperRef.current?.enqueueLifecycle('fatal', 'host-agent.stopped', {
             reasonCode: 'token_refresh_failed',
           });
-          void (logShipper ? logShipper.shutdown(1_500) : Promise.resolve()).finally(() => {
+          void (logShipperRef.current ? logShipperRef.current.shutdown(1_500) : Promise.resolve()).finally(() => {
             process.exit(1);
           });
         },
@@ -403,12 +403,13 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
     throw new Error('No authentication token available for host agent.');
   };
 
-  logShipper = new HostLogShipper({
+  const logShipper = new HostLogShipper({
     gatewayUrl: config.gatewayUrl,
     hostId: config.hostId,
     getMachineToken: getToken,
     getActiveSecrets,
   });
+  logShipperRef.current = logShipper;
   const startedAt = Date.now();
   logShipper.enqueueLifecycle('info', 'host-agent.starting');
 
@@ -656,7 +657,7 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
       if (leaseWorker) {
         await Promise.race([
           leaseWorker.stop().catch(() => {}),
-          new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 2_000)),
+          new Promise<void>((resolveDelay) => { setTimeout(resolveDelay, 2_000); }),
         ]);
       }
       executionHandler.stop();

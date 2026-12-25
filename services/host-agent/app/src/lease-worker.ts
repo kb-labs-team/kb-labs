@@ -279,10 +279,13 @@ export class PullLeaseWorker {
     let inFlight = false;
     let currentLeaseExpiresAt = lease.leaseExpiresAt;
     let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-    let renewTimer: ReturnType<typeof setInterval>;
+    const timers: { renew?: ReturnType<typeof setInterval> } = {};
 
     const clearTimers = (): void => {
-      clearInterval(renewTimer);
+      if (timers.renew) {
+        clearInterval(timers.renew);
+        timers.renew = undefined;
+      }
       if (deadlineTimer !== null) {
         clearTimeout(deadlineTimer);
         deadlineTimer = null;
@@ -310,7 +313,7 @@ export class PullLeaseWorker {
       deadlineTimer.unref?.();
     };
 
-    renewTimer = setInterval(() => {
+    timers.renew = setInterval(() => {
       if (inFlight || fenced || settled || controller.signal.aborted) {
         return;
       }
@@ -387,7 +390,7 @@ export class PullLeaseWorker {
         }
       })();
     }, renewIntervalMs);
-    renewTimer.unref?.();
+    timers.renew.unref?.();
     armDeadlineTimer(currentLeaseExpiresAt);
 
     let execution: LeaseTaskExecutionResult;
@@ -450,7 +453,7 @@ export class PullLeaseWorker {
       } catch (err) {
         lastCompleteError = err instanceof Error ? err : new Error(String(err));
         if (attempt < MAX_COMPLETE_ATTEMPTS && baseRetryDelayMs > 0) {
-          await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, baseRetryDelayMs * attempt));
+          await new Promise<void>((resolveDelay) => { setTimeout(resolveDelay, baseRetryDelayMs * attempt); });
         }
         continue;
       }
@@ -475,7 +478,7 @@ export class PullLeaseWorker {
 
       lastCompleteError = new Error(`Lease complete failed: HTTP ${res.status}`);
       if (attempt < MAX_COMPLETE_ATTEMPTS && baseRetryDelayMs > 0) {
-        await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, baseRetryDelayMs * attempt));
+        await new Promise<void>((resolveDelay) => { setTimeout(resolveDelay, baseRetryDelayMs * attempt); });
       }
     }
 

@@ -4041,9 +4041,15 @@ importers:
         specifier: '>=8.23.0'
         version: 8.23.0
     devDependencies:
+      '@kb-labs/adapters-log-document':
+        specifier: workspace:*
+        version: link:../../../adapters/log-document
       '@kb-labs/adapters-service-transport-http':
         specifier: workspace:*
         version: link:../../../adapters/service-transport-http
+      '@kb-labs/adapters-sqlite':
+        specifier: workspace:*
+        version: link:../../../adapters/sqlite
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
@@ -4204,9 +4210,6 @@ importers:
 
   services/host-agent/app:
     dependencies:
-      '@kb-labs/adapters-environment-docker':
-        specifier: workspace:*
-        version: link:../../../adapters/environment-docker
       '@kb-labs/core-extension-store':
         specifier: workspace:*
         version: link:../../../core/extension-store
@@ -4244,6 +4247,9 @@ importers:
         specifier: workspace:*
         version: link:../../../core/plugin-runtime
     devDependencies:
+      '@kb-labs/adapters-environment-docker':
+        specifier: workspace:*
+        version: link:../../../adapters/environment-docker
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
@@ -4997,6 +5003,12 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@kb-labs/adapters-log-document':
+        specifier: workspace:*
+        version: link:../../../adapters/log-document
+      '@kb-labs/adapters-sqlite':
+        specifier: workspace:*
+        version: link:../../../adapters/sqlite
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit

@@ -945,7 +945,7 @@ describe('S-421 / S-422 kb-node enrollment, hardware passport, and pull-lease wo
       renewIntervalMs: 20,
       executeTask: async (_task, signal) => {
         expect(signal).toBeInstanceOf(AbortSignal);
-        await new Promise((resolve) => setTimeout(resolve, 75));
+        await new Promise<void>((resolve) => { setTimeout(resolve, 75); });
         expect(signal?.aborted).toBe(false);
         return { result: { ok: true } };
       },
@@ -1505,7 +1505,7 @@ describe('S-421 / S-422 kb-node enrollment, hardware passport, and pull-lease wo
       getMachineToken: () => 'kbl_machine_ml',
       renewIntervalMs: 15,
       executeTask: async (_task, signal) => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise<void>((resolve) => { setTimeout(resolve, 100); });
         expect(signal?.aborted).toBe(false);
         return { result: { extended: true } };
       },

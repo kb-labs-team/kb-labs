@@ -295,7 +295,6 @@ export async function createServer(
         distributedExecution.previewDomain,
         distributedExecution.studioDomain,
         distributedExecution.now,
-        { authEnabled: access.authEnabled },
       )
     : undefined;
   const bodyLimitBytes = 1024 * 1024;

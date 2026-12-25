@@ -58,12 +58,21 @@ describe('REST /api/v1/logs ScopedLogReader isolation & field overwrite safety',
   });
 
   afterEach(() => {
-    if (prevProjectId === undefined) delete process.env.KB_PROJECT_ID;
-    else process.env.KB_PROJECT_ID = prevProjectId;
-    if (prevSecured === undefined) delete process.env.KB_SECURED_MODE;
-    else process.env.KB_SECURED_MODE = prevSecured;
-    if (prevSecret === undefined) delete process.env.GATEWAY_INTERNAL_SECRET;
-    else process.env.GATEWAY_INTERNAL_SECRET = prevSecret;
+    if (prevProjectId === undefined) {
+      delete process.env.KB_PROJECT_ID;
+    } else {
+      process.env.KB_PROJECT_ID = prevProjectId;
+    }
+    if (prevSecured === undefined) {
+      delete process.env.KB_SECURED_MODE;
+    } else {
+      process.env.KB_SECURED_MODE = prevSecured;
+    }
+    if (prevSecret === undefined) {
+      delete process.env.GATEWAY_INTERNAL_SECRET;
+    } else {
+      process.env.GATEWAY_INTERNAL_SECRET = prevSecret;
+    }
   });
 
   // case: S-421.5
