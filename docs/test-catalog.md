@@ -986,7 +986,7 @@
 
 **`plugins/agents/tests/__tests__/access-profile-and-security.spec.ts`**
 
-- **S-411.3 / S-384.1 thread access profiles and P0 security fixes**
+- **S-413.3 / S-384.1 thread access profiles and P0 security fixes**
   - enforces read-only and dev access profiles ahead of full tool policy
   - prevents tampering or deleting controls.json from widening an authoritative thread profile
   - propagates explicit securedMode to ProjectMcpService.activePacks() even with stripped env
@@ -1070,7 +1070,7 @@
 
 **`plugins/agents/tests/__tests__/backends/codex-cli-runner.spec.ts`**
 
-- **S-411.4 CodexCliRunner (deterministic mock CLI)**
+- **S-413.4 CodexCliRunner (deterministic mock CLI)**
   - hides all CLI backends in secured mode and rejects CLI execution before spawn
   - forwards only allowlisted env vars and rejects execute under ask/auto before spawn
   - runs plan/read-only with stdin prompt, sanitized env, normalized events, and split-secret redaction
@@ -1277,7 +1277,7 @@
 
 **`plugins/agents/tests/__tests__/external-mcp-config.spec.ts`**
 
-- **S-411.1 / S-411.2 Studio External MCP Connect renderer**
+- **S-413.1 / S-413.2 Studio External MCP Connect renderer**
   - matches CLI formats across all supported vendors in local and secured modes
   - flattens platform permissions, Tier-1 plugin access, and Tier-2 plugin capabilities from RBAC catalog payload
 
@@ -2837,7 +2837,7 @@
 
 **`cli/commands/src/__tests__/cli/mcp-config.test.ts`**
 
-- **S-411.1 external MCP client renderer**
+- **S-413.1 external MCP client renderer**
   - renders local configs and safe CLI commands without Authorization headers
   - renders secured configs with client-native fields and single-quoted env-var refs
 
