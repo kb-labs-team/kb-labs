@@ -15,7 +15,7 @@ import { promises as fs } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { BaseDocument, IDocumentDatabase } from '@kb-labs/sdk';
+import type { BaseDocument, IDocumentDatabase } from '@kb-labs/sdk/adapters';
 
 export const THREAD_ACCESS_PROFILE_IDS = ['all', 'dev', 'read-only'] as const;
 export type ThreadAccessProfileId = (typeof THREAD_ACCESS_PROFILE_IDS)[number];
