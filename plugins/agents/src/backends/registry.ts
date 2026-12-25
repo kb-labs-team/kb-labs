@@ -1,5 +1,5 @@
 /**
- * Backend registry and safe local-only binary presence detection (`S-411.4`).
+ * Backend registry and safe local-only binary presence detection (`S-413.4`).
  *
  * Security invariant: never probes host PATH or binaries in `securedMode`,
  * and never executes `--version` during discovery.

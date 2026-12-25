@@ -1,5 +1,5 @@
 /**
- * Execution backend contracts for `@kb-labs/agents` (`S-411.4`).
+ * Execution backend contracts for `@kb-labs/agents` (`S-413.4`).
  *
  * Separates backend selection from LLM tier routing and Tool Policy so Studio,
  * REST, and tests share one versioned capability contract per runner.

@@ -5,10 +5,10 @@ import {
   renderMcpClientConfig,
 } from '../../commands/system/mcp/render-config';
 
-describe('S-411.1 external MCP client renderer', () => {
+describe('S-413.1 external MCP client renderer', () => {
   const url = 'https://hub.example.com/api/v1/projects/proj-alpha/mcp';
 
-  // case: S-411.1
+  // case: S-413.1
   it('renders local configs and safe CLI commands without Authorization headers', () => {
     for (const client of EXTERNAL_MCP_CLIENTS) {
       const setup = renderExternalMcpSetup(client, url, false);
@@ -28,7 +28,7 @@ describe('S-411.1 external MCP client renderer', () => {
     }
   });
 
-  // case: S-411.1
+  // case: S-413.1
   it('renders secured configs with client-native fields and single-quoted env-var refs', () => {
     const claude = renderExternalMcpSetup('claude', url, true);
     expect(JSON.parse(claude.config).mcpServers['kb-labs']).toEqual({

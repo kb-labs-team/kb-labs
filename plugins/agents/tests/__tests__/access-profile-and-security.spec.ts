@@ -29,8 +29,8 @@ afterEach(() => {
   }
 });
 
-describe('S-411.3 / S-384.1 thread access profiles and P0 security fixes', () => {
-  // case: S-411.3
+describe('S-413.3 / S-384.1 thread access profiles and P0 security fixes', () => {
+  // case: S-413.3
   it('enforces read-only and dev access profiles ahead of full tool policy', async () => {
     const readTool = await authorizeTool(
       { name: 'fs_read', readOnly: true, capability: 'filesystem', input: {}, accessProfile: 'read-only' },
@@ -61,7 +61,7 @@ describe('S-411.3 / S-384.1 thread access profiles and P0 security fixes', () =>
     expect(devMcpMutate.allowed).toBe(false);
   });
 
-  // case: S-411.3
+  // case: S-413.3
   it('prevents tampering or deleting controls.json from widening an authoritative thread profile', async () => {
     const projectRoot = makeTempDir('kb-profile-proj-');
     const stateDir = makeTempDir('kb-profile-state-');
@@ -128,7 +128,7 @@ describe('S-411.3 / S-384.1 thread access profiles and P0 security fixes', () =>
     }
   });
 
-  // case: S-411.3
+  // case: S-413.3
   it('isolates threads by tenantId in createProjectThreadService', async () => {
     const root = makeTempDir('kb-thread-tenant-');
     const managerA = new SessionManager(root, 'tenant-a');
@@ -143,7 +143,7 @@ describe('S-411.3 / S-384.1 thread access profiles and P0 security fixes', () =>
     await expect(serviceA.info({ threadId: sessB.id })).rejects.toThrow();
   });
 
-  // case: S-411.3
+  // case: S-413.3
   it('rejects delegated api-token callers from human operator gates used by CLI --approve', () => {
     const fakeCtx = {
       cwd: '/tmp',

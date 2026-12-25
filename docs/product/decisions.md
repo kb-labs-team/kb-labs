@@ -13,7 +13,7 @@ Superseding the "local mode is a no-op" wording in the authentication gate decis
 - **Authenticated external MCP by default in `local` mode:** `gateway.access.localMcpAuth` defaults to `'required'` (may be set to `'optional'` explicitly in config). When `'required'`, external MCP requests must present a valid scoped `kbl_pat_*` token; unauthenticated calls return `401`.
 - **Secured-only identity lifecycle preserved:** Login, passwords, OAuth, recovery, sessions, users, invites, and project visibility/membership administration remain strictly `secured`-only (`S-362.1`–`S-362.3`). Studio exposes **Roles** (`/admin/roles`) under **Administration → Access** and personal **API tokens** (`/account/tokens`) under **Settings → Account** (and the profile menu), plus direct project-scoped PAT minting in **Connect external agent**.
 
-Cases: S-103.9–S-103.11, S-253.6–S-253.7, S-362.13, S-411.1–S-411.2. See [ADR-0063](../adr/0063-pluggable-auth-adapters-and-project-rbac.md).
+Cases: S-103.9–S-103.11, S-253.6–S-253.7, S-362.13, S-413.1–S-413.2. See [ADR-0063](../adr/0063-pluggable-auth-adapters-and-project-rbac.md).
 
 ### Canonical product terminology: Marketplace, Apps, Plugins, and Adapters
 

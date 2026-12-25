@@ -1,5 +1,5 @@
 /**
- * Authoritative thread-bound access profiles for `@kb-labs/agents` (`S-411.3`).
+ * Authoritative thread-bound access profiles for `@kb-labs/agents` (`S-413.3`).
  *
  * Security invariants:
  *  - Authoritative grants live outside the repository checkout (platform document DB
