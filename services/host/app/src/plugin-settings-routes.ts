@@ -184,8 +184,8 @@ function projectUserSchema(
     let leafSchema: Record<string, unknown> | undefined;
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i]!;
-      const props = isRecord(src?.properties) ? src.properties : undefined;
-      const next = props && isRecord(props[seg]) ? props[seg] : undefined;
+      const props: Record<string, unknown> | undefined = isRecord(src?.properties) ? src.properties : undefined;
+      const next: Record<string, unknown> | undefined = props && isRecord(props[seg]) ? (props[seg] as Record<string, unknown>) : undefined;
       if (!next) {
         leafSchema = undefined;
         break;
@@ -254,7 +254,7 @@ function mapConfigError(error: unknown): ErrorEnvelope {
     }
     if (error.code === "KB_CONFIG_SECRET_PLAINTEXT") {
       return createErrorEnvelope("KB_CONFIG_SECRET_PLAINTEXT", {
-        details: { path: (error.details as { path?: string }).path ?? "" },
+        details: { path: (error.details as { path?: string }).path ?? "", example: "${ENV_VAR}" },
         message: error.message,
       });
     }
@@ -520,8 +520,9 @@ export function createPluginSettingsRoutes(options: PluginSettingsRoutesOptions)
 
         try {
           const context = await resolveProjectExecutionContext(registry, projectId);
-          const registration: ProjectRegistration | undefined = registry.openRegistration
-            ? await registry.openRegistration(projectId, context.projectRoot)
+          const regOps = registry as Partial<Pick<import("@kb-labs/core-project-registry").ProjectRegistry, "openRegistration" | "withActiveRegistration">>;
+          const registration: ProjectRegistration | undefined = regOps.openRegistration
+            ? await regOps.openRegistration(projectId, context.projectRoot)
             : undefined;
           const payload = await buildResponsePayload({
             projectId,
@@ -692,8 +693,9 @@ export function createPluginSettingsRoutes(options: PluginSettingsRoutesOptions)
         try {
           let payload;
           const context = await resolveProjectExecutionContext(registry, projectId);
-          if (registry.openRegistration && registry.withActiveRegistration) {
-            const registration = await registry.openRegistration(projectId, context.projectRoot);
+          const regOps = registry as Partial<Pick<import("@kb-labs/core-project-registry").ProjectRegistry, "openRegistration" | "withActiveRegistration">>;
+          if (regOps.openRegistration && regOps.withActiveRegistration) {
+            const registration = await regOps.openRegistration(projectId, context.projectRoot);
             if (body.registrationId && registration.registrationId !== body.registrationId) {
               throw new ConfigWriteError(
                 "KB_CONFIG_CONFLICT",
@@ -701,7 +703,7 @@ export function createPluginSettingsRoutes(options: PluginSettingsRoutesOptions)
                 { path: projectId },
               );
             }
-            payload = await registry.withActiveRegistration(registration, () =>
+            payload = await regOps.withActiveRegistration(registration, () =>
               executePatch(registration.registrationId),
             );
           } else {

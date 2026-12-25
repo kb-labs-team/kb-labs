@@ -220,7 +220,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
     pdp: UnifiedPolicyDecisionPoint | undefined,
     action: string,
     resource:
-      | { type: "platform"; scope: "platform" }
+      | { type: "platform"; scope: "organization" }
       | { type: "project"; projectId: string; scope: "project" },
   ): Promise<boolean> {
     if (pdp) {
@@ -247,7 +247,13 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
     const auth = requestAuthContext(request);
     const rbac = options.getRbac?.();
     if (!auth && (options.authEnabled || rbac?.pdp || (write && !isLoopbackIp(request.ip)))) {
-      sendEnvelope(reply, createErrorEnvelope("KB_AUTH_REQUIRED", { message: "Authentication required." }));
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_REQUIRED", {
+          details: { gatewayUrl: request.url },
+          message: "Authentication required.",
+        }),
+      );
       return null;
     }
 
@@ -290,7 +296,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
       const required = write ? PERMISSIONS.PLATFORM_SETTINGS_WRITE : PERMISSIONS.PLATFORM_SETTINGS_READ;
       const allowed = await checkRbacAction(principal, auth, rbac?.pdp, required, {
         type: "platform",
-        scope: "platform",
+        scope: "organization",
       });
       if (!allowed) {
         sendEnvelope(
@@ -342,7 +348,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           auth,
           rbac?.pdp,
           PERMISSIONS.PLATFORM_SETTINGS_WRITE,
-          { type: "platform", scope: "platform" },
+          { type: "platform", scope: "organization" },
         );
     if (!canPluginsWrite && !canPlatformWrite) {
       sendEnvelope(
@@ -428,7 +434,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             canMintTokens,
           });
         } catch (error) {
-          return sendEnvelope(reply, projectErrorEnvelope(error, projectId));
+          return sendEnvelope(reply, projectErrorEnvelope(error));
         }
       },
     );
@@ -477,7 +483,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               }),
             );
           }
-          return sendEnvelope(reply, projectErrorEnvelope(error, projectId));
+          return sendEnvelope(reply, projectErrorEnvelope(error));
         }
       },
     );
@@ -504,7 +510,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             : await removeMcpServerFromFile((await resolveProjectFile(projectId!)).filePath, serverId);
           return sendData(reply, { scope, ...(projectId ? { projectId } : {}), id: serverId, removed });
         } catch (error) {
-          return sendEnvelope(reply, projectErrorEnvelope(error, projectId));
+          return sendEnvelope(reply, projectErrorEnvelope(error));
         }
       },
     );

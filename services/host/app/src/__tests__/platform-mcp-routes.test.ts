@@ -41,11 +41,12 @@ async function setupHost(opts: { authEnabled?: boolean; permissions?: string[]; 
   } as unknown as IProjectRegistry;
 
   const app = Fastify();
-  const permissions = new Set(opts.permissions ?? [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE, PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE]);
+  const permissions = opts.permissions ?? [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE, PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE];
   const authContext: AuthContext = {
     type: 'user',
-    source: opts.source ?? 'session',
-    tenantId: 'default',
+    source: opts.source ?? 'browser-session',
+    namespaceId: 'default',
+    tier: 'pro',
     userId: 'u-1',
     permissions,
   };
@@ -55,7 +56,6 @@ async function setupHost(opts: { authEnabled?: boolean; permissions?: string[]; 
     userId: 'u-1',
     isOwner: true,
     assurance: 'browser-operator',
-    permissions,
   };
 
   app.addHook('onRequest', async (request) => {
@@ -270,12 +270,13 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
     } as unknown as IProjectRegistry;
 
     const app = Fastify();
-    const permissions = new Set([PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE]);
+    const permissions = [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE];
     app.addHook('onRequest', async (request) => {
       (request as typeof request & { authContext?: AuthContext; principal?: AuthenticatedPrincipal }).authContext = {
         type: 'user',
-        source: 'session',
-        tenantId: 'default',
+        source: 'browser-session',
+        namespaceId: 'default',
+    tier: 'pro',
         userId: 'u-1',
         permissions,
       };
@@ -285,7 +286,6 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
         userId: 'u-1',
         isOwner: false,
         assurance: 'browser-operator',
-        permissions,
       };
     });
     const pdpCalls: Array<{ action: string; projectId?: string }> = [];

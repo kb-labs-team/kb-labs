@@ -10,7 +10,7 @@ import {
 function makeDescriptor(overrides: Partial<PluginContextDescriptor> = {}): PluginContextDescriptor {
   return {
     hostType: 'rest',
-    hostContext: { host: 'rest', method: 'GET', path: '/test', securedMode: true },
+    hostContext: { host: 'rest', method: 'GET', path: '/test', requestId: 'req-1', traceId: 'trace-1', securedMode: true },
     permissions: {},
     pluginId: '@kb-labs/commit',
     pluginVersion: '1.0.0',
@@ -142,7 +142,7 @@ describe('execution-scoped plugin config (ADR-0065)', () => {
     const cronCtx = createPluginContextV3({
       descriptor: makeDescriptor({
         hostType: 'cron',
-        hostContext: { host: 'cron', jobId: 'daily', schedule: '0 0 * * *' },
+        hostContext: { host: 'cron', cronId: 'daily', schedule: '0 0 * * *', scheduledAt: '2026-12-25T00:00:00.000Z' },
         caller: {
           authenticated: true,
           principalId: 'cron-1',

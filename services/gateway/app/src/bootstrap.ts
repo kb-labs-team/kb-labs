@@ -1096,11 +1096,11 @@ export async function startGateway(
     (await loadEffectiveConfig({ platformRoot }))?.data,
     options.stateDaemonSecret,
     options.internalSecret,
+    distributedExecution,
     {
       ...options.platformAdmin,
       activeConfigRevision: options.platformAdmin?.activeConfigRevision ?? liveRevision,
     },
-    distributedExecution,
   );
 
   // 11. Listen

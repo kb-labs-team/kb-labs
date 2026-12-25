@@ -1,43 +1,57 @@
+.tabBody {
+  margin-top: 16px;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  margin-bottom: 14px;
+}
+
+.connectTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 16px;
 }
 
-.scopeGroup {
+.connectProjectSelect {
+  min-width: 200px;
+  max-width: 280px;
+}
+
+.endpointChip {
   display: inline-flex;
   align-items: center;
-  padding: 2px;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
   border: 1px solid var(--border-primary);
   border-radius: 8px;
   background: var(--bg-secondary);
+  max-width: 100%;
+  min-width: 0;
 }
 
-.scopeButton {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
+.endpointChipLabel {
+  font-size: 11.5px;
   font-weight: 500;
-  line-height: 18px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  cursor: pointer;
+  color: var(--text-tertiary);
   white-space: nowrap;
-  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
-.scopeButton:hover {
+.endpointChipUrl {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 18px;
   color: var(--text-primary);
-}
-
-.scopeButton[aria-pressed='true'] {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .scopeNote {
@@ -89,23 +103,41 @@
   padding: 16px;
 }
 
+.panelBodyStack {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .builtinActions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 12px;
 }
 
-.builtinUrl {
-  margin: 10px 0 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--bg-tertiary);
+.endpointRow {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  min-width: 0;
+}
+
+.endpointUrl {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   line-height: 18px;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .list {
@@ -281,89 +313,40 @@
   font-variant-numeric: tabular-nums;
 }
 
-.clientTabs {
+.tokenForm {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 14px;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.clientTab {
-  appearance: none;
-  border: 1px solid var(--border-primary);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  padding: 6px 12px;
-  border-radius: 7px;
-  cursor: pointer;
+.tokenTopGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: end;
 }
 
-.clientTab:hover {
-  color: var(--text-primary);
-}
-
-.clientTab[aria-pressed='true'] {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border-color: var(--text-tertiary);
-}
-
-.snippetBlock {
-  margin-top: 12px;
-}
-
-.snippetHeader {
+.tokenFooter {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.snippetLabel {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.snippetPre {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-tertiary);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-primary);
-  overflow-x: auto;
-  white-space: pre;
-}
-
-.snippetCommand {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-tertiary);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.tokenGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex-wrap: wrap;
   gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.tokenFooterHint {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-tertiary);
 }
 
 .tokenRevealed {
-  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
 }
 
 .fallbackBox {
@@ -377,18 +360,6 @@
   color: var(--text-tertiary);
 }
 
-.permList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 200px;
-  overflow-y: auto;
-  padding: 10px 12px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-
 @media (max-width: 720px) {
   .row {
     flex-direction: column;
@@ -400,7 +371,15 @@
   }
 
   .formGrid,
-  .tokenGrid {
+  .tokenTopGrid {
     grid-template-columns: 1fr;
+  }
+
+  .endpointChip {
+    width: 100%;
+  }
+
+  .endpointChipUrl {
+    flex: 1;
   }
 }

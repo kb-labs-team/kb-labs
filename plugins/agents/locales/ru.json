@@ -113,7 +113,7 @@
     "settings.platformMcpTitle": "MCP и внешние агенты",
     "settings.platformMcpDescription": "MCP-серверы и подключение внешних агентов настраиваются на уровне платформы.",
     "settings.openPlatformMcp": "MCP-серверы →",
-    "settings.openConnectExternal": "Подключить внешний агент →",
+    "settings.openConnectExternal": "Подключить агента →",
     "settings.skillsHint": "Включённые навыки появляются в поле ввода после символа $.",
     "settings.skillsEmpty": "Навыки проекта пока не добавлены",
     "settings.skillsEmptyBefore": "Разместите инструкции в файле ",
@@ -464,7 +464,7 @@
     "slash.branch.description": "Создать ветку диалога",
     "slash.help.description": "Список доступных команд",
 
-    "page.connectExternalMcp": "Подключить внешний агент",
+    "page.connectExternalMcp": "Подключить агента",
     "page.runnerLabel": "Раннер",
 
     "workspace.profileLabel": "Профиль доступа",

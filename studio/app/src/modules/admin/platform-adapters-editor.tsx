@@ -303,7 +303,7 @@ export function PlatformAdaptersEditor() {
   const slotById = new Map(snapshot.slots.map((s) => [s.slot, s]));
   const selectedSlot = selectedSlotId ? slotById.get(selectedSlotId) ?? null : null;
 
-  const groupedSlots = CAPABILITY_GROUPS.map((group) => ({
+  const groupedSlots: Array<{ key: string; slots: PlatformAdapterSlotEntry[] }> = CAPABILITY_GROUPS.map((group) => ({
     key: group.key,
     slots: group.slots
       .map((id) => slotById.get(id))

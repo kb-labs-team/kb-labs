@@ -117,10 +117,10 @@ describe('platform adapters & async host restart routes (ADR-0066)', () => {
       implements: 'ILLM',
       networkRequired: true,
       configSchema: {
-        apiKey: { type: 'string', secret: true, env: 'OPENAI_API_KEY' },
-        model: { type: 'string' },
-        temperature: { type: 'number', minimum: 0, maximum: 2 },
-        maxTokens: { type: 'number', integer: true, minimum: 1 },
+        apiKey: { type: 'string' as const, secret: true, env: 'OPENAI_API_KEY' },
+        model: { type: 'string' as const },
+        temperature: { type: 'number' as const, minimum: 0, maximum: 2 },
+        maxTokens: { type: 'number' as const, integer: true, minimum: 1 },
       },
     };
     const vibeproxyManifest = {
@@ -136,9 +136,9 @@ describe('platform adapters & async host restart routes (ADR-0066)', () => {
       implements: 'ILLM',
       networkRequired: true,
       configSchema: {
-        apiKey: { type: 'string', secret: true, env: 'VIBEPROXY_API_KEY' },
-        baseURL: { type: 'string' },
-        model: { type: 'string' },
+        apiKey: { type: 'string' as const, secret: true, env: 'VIBEPROXY_API_KEY' },
+        baseURL: { type: 'string' as const },
+        model: { type: 'string' as const },
       },
     };
     const telegramManifest = {
@@ -154,8 +154,8 @@ describe('platform adapters & async host restart routes (ADR-0066)', () => {
       implements: 'INotifierChannel',
       networkRequired: true,
       configSchema: {
-        botToken: { type: 'string', secret: true, env: 'TELEGRAM_BOT_TOKEN' },
-        chatId: { type: 'string' },
+        botToken: { type: 'string' as const, secret: true, env: 'TELEGRAM_BOT_TOKEN' },
+        chatId: { type: 'string' as const },
       },
     };
     await writeFakeAdapter(platformRoot, '@kb-labs/adapters-openai', openaiManifest);

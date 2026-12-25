@@ -73,7 +73,7 @@ describe("live execution-scoped config resolver (ADR-0065)", () => {
       createPluginContextV3({
         descriptor: {
           hostType: "rest",
-          hostContext: { host: "rest", method: "GET", path: "/x", securedMode: true },
+          hostContext: { host: "rest", method: "GET", path: "/x", requestId: `req-${userId}`, traceId: `trace-${userId}`, securedMode: true },
           permissions: {},
           pluginId: "@kb-labs/commit",
           pluginVersion: "1.0.0",

@@ -2,14 +2,15 @@
  * @module @kb-labs/studio-app/modules/admin/platform-mcp-page
  *
  * Studio Shell-owned Platform & Project MCP management page (ADR-0067):
- *   - Tab `servers`: Platform / Project scope switcher, built-in KB Labs MCP
- *     activation with explicit confirmation (`S-374.9`), server list with
- *     clear inheritance provenance, scrollable form/JSON drawer (`S-374.7`),
+ *   - Tab `servers`: Platform / Project scope switcher (`UISegmented`), built-in
+ *     KB Labs MCP activation with explicit confirmation (`S-374.9`), server list
+ *     with clear inheritance provenance, scrollable form/JSON drawer (`S-374.7`),
  *     confirmed connection testing (`S-374.3`), and searchable/paginated
  *     allowlist for large catalogs (`>32` tools).
  *   - Tab `connect`: External coding agent onboarding snippets (`S-413.1`,
- *     `S-413.2`) + project-scoped PAT minting via Studio's own `authClient`
- *     and `useAuth()` (zero `document.cookie` / `kb_csrf` access in plugins).
+ *     `S-413.2`) rendered strictly with UI Kit `UISegmented`, `UICodeBlock`,
+ *     `UICopyButton`, and grouped `McpPermissionPicker` + project-scoped PAT
+ *     minting via Studio's own `authClient`.
  */
 
 import * as React from 'react';
@@ -18,7 +19,9 @@ import {
   UIAlert,
   UIButton,
   UICheckbox,
+  UICodeBlock,
   UIConfirmModal,
+  UICopyButton,
   UIDrawer,
   UIEmptyState,
   UIField,
@@ -27,6 +30,7 @@ import {
   UIMessage,
   UIPage,
   UIPageHeader,
+  UISegmented,
   UISelect,
   UISkeleton,
   UIStatusMark,
@@ -56,11 +60,18 @@ import {
   generateExternalMcpConfig,
   type ExternalMcpClient,
 } from './external-mcp-config';
+import {
+  McpPermissionPicker,
+  normalizeCatalogPermissions,
+  type NormalizedPermissionOption,
+  type RawRbacCatalog,
+} from './mcp-permission-picker';
 import styles from './platform-mcp-page.module.css';
 
 const TOOLS_PAGE_SIZE = 20;
 
 type McpTabKey = 'servers' | 'connect';
+type TokenScopeMode = 'role' | 'permissions' | 'all';
 
 interface TokenRoleOption {
   id: string;
@@ -76,45 +87,49 @@ interface TokenProfilesPayload {
   roles?: TokenRoleOption[];
 }
 
-interface CatalogPermissionItem {
-  id?: string;
-  permissionId?: string;
-  title?: string;
+function pluralRule(count: number, locale: string): 'one' | 'few' | 'many' | 'other' {
+  try {
+    const rule = new Intl.PluralRules(locale === 'ru' ? 'ru' : 'en').select(count);
+    if (rule === 'one' || rule === 'few' || rule === 'many') {
+      return rule;
+    }
+    return 'other';
+  } catch {
+    return count === 1 ? 'one' : 'other';
+  }
 }
 
-interface RawRbacCatalog {
-  platformPermissions?: CatalogPermissionItem[];
-  plugins?: Array<{
-    pluginId: string;
-    accessPermission?: CatalogPermissionItem;
-    accessPermissionId?: string;
-    capabilities?: CatalogPermissionItem[];
-  }>;
+function formatPermissionCount(
+  count: number,
+  locale: string,
+  t: ReturnType<typeof useLocale>['t'],
+): string {
+  const rule = pluralRule(count, locale);
+  if (rule === 'one') {
+    return t('admin.mcp.permCountOne', { count }, `${count} permission`);
+  }
+  if (rule === 'few') {
+    return t('admin.mcp.permCountFew', { count }, `${count} permissions`);
+  }
+  return t('admin.mcp.permCountMany', { count }, `${count} permissions`);
 }
 
-function flattenCatalogPermissions(catalog: RawRbacCatalog): Array<{ value: string; label: string }> {
-  const out: Array<{ value: string; label: string }> = [];
-  const seen = new Set<string>();
-  const push = (id: string | undefined, label?: string) => {
-    if (!id || id === '*' || seen.has(id)) {
-      return;
-    }
-    seen.add(id);
-    out.push({ value: id, label: label ? `${label} (${id})` : id });
-  };
-  for (const p of catalog.platformPermissions ?? []) {
-    push(p.id ?? p.permissionId, p.title);
+function formatAllowedToolsCount(
+  count: number,
+  locale: string,
+  t: ReturnType<typeof useLocale>['t'],
+): string {
+  if (count === 0) {
+    return t('admin.mcp.noToolsSelected', undefined, 'No tools allowed');
   }
-  for (const plugin of catalog.plugins ?? []) {
-    push(
-      plugin.accessPermissionId ?? plugin.accessPermission?.id ?? plugin.accessPermission?.permissionId,
-      `${plugin.pluginId} access`,
-    );
-    for (const cap of plugin.capabilities ?? []) {
-      push(cap.id ?? cap.permissionId, `${plugin.pluginId}: ${cap.title ?? cap.id ?? cap.permissionId}`);
-    }
+  const rule = pluralRule(count, locale);
+  if (rule === 'one') {
+    return t('admin.mcp.allowedToolCountOne', { count }, `${count} allowed tool`);
   }
-  return out;
+  if (rule === 'few') {
+    return t('admin.mcp.allowedToolCountFew', { count }, `${count} allowed tools`);
+  }
+  return t('admin.mcp.allowedToolCount', { count }, `${count} allowed tools`);
 }
 
 function parseLinesToMap(text: string): Record<string, string> | undefined {
@@ -184,20 +199,8 @@ function emptyServerDraft(securedMode: boolean): PlatformMcpServerConfig {
   };
 }
 
-async function copyTextSafe(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    return false;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function PlatformMcpPage() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const auth = useAuth();
   const access = getStudioAccess(auth);
   const sources = useDataSources();
@@ -285,7 +288,7 @@ export function PlatformMcpPage() {
 
   const builtinEnabled = displayedServers.some((item) => item.server.id === 'kb-labs' && item.server.enabled);
 
-  // Clipboard fallback state
+  // Clipboard fallback state (for restricted contexts where Clipboard API & execCommand fail)
   const [fallbackCopy, setFallbackCopy] = React.useState<{ label: string; text: string } | null>(null);
 
   // Built-in activation confirmation modal (S-374.9)
@@ -316,16 +319,22 @@ export function PlatformMcpPage() {
 
   // External Connect tab state (S-413.2)
   const [selectedClient, setSelectedClient] = React.useState<ExternalMcpClient>('claude');
-  const [tokenName, setTokenName] = React.useState('MCP External Agent');
-  const [tokenScopeMode, setTokenScopeMode] = React.useState<'role' | 'permissions' | 'all'>('role');
+  const [tokenName, setTokenName] = React.useState('');
+  const [tokenScopeMode, setTokenScopeMode] = React.useState<TokenScopeMode>('role');
   const [selectedRoleId, setSelectedRoleId] = React.useState('');
   const [selectedPermissions, setSelectedPermissions] = React.useState<string[]>([]);
   const [tokenRoles, setTokenRoles] = React.useState<TokenRoleOption[]>([]);
-  const [catalogPermissions, setCatalogPermissions] = React.useState<Array<{ value: string; label: string }>>([]);
+  const [rawCatalog, setRawCatalog] = React.useState<RawRbacCatalog | null>(null);
+  const [catalogUnavailable, setCatalogUnavailable] = React.useState(false);
   const [mintingToken, setMintingToken] = React.useState(false);
   const [mintError, setMintError] = React.useState<string | null>(null);
   const [revealedToken, setRevealedToken] = React.useState<string | null>(null);
   const mintGenerationRef = React.useRef(0);
+
+  const catalogPermissions: NormalizedPermissionOption[] = React.useMemo(
+    () => (rawCatalog ? normalizeCatalogPermissions(rawCatalog, locale) : []),
+    [rawCatalog, locale],
+  );
 
   // Clear revealed secrets & clipboard fallbacks whenever project or tab changes.
   React.useEffect(() => {
@@ -354,16 +363,15 @@ export function PlatformMcpPage() {
         // Optional in local setups lacking profiles endpoint.
       }
       try {
-        const res = await fetch('/api/v1/admin/rbac/catalog', { credentials: 'include' });
-        if (res.ok) {
-          const payload = (await res.json()) as { data?: RawRbacCatalog } & RawRbacCatalog;
-          const catalog = payload.data ?? payload;
-          if (!cancelled) {
-            setCatalogPermissions(flattenCatalogPermissions(catalog));
-          }
+        const catalog = await authClient.fetch<RawRbacCatalog>('/v1/admin/rbac/catalog');
+        if (!cancelled) {
+          setRawCatalog(catalog);
+          setCatalogUnavailable(false);
         }
       } catch {
-        // Keep empty list if unavailable.
+        if (!cancelled) {
+          setCatalogUnavailable(true);
+        }
       }
     })();
     return () => {
@@ -488,16 +496,6 @@ export function PlatformMcpPage() {
       setEditorMode('form');
     } catch {
       setFormError(t('admin.mcp.invalidJson', undefined, 'Fix invalid JSON before switching to form view.'));
-    }
-  };
-
-  const handleCopy = async (label: string, text: string) => {
-    const ok = await copyTextSafe(text);
-    if (ok) {
-      setFallbackCopy(null);
-      UIMessage.success(t('admin.mcp.copiedToast', { label }, `${label} copied.`));
-    } else {
-      setFallbackCopy({ label, text });
     }
   };
 
@@ -628,7 +626,7 @@ export function PlatformMcpPage() {
     setRevealedToken(null);
     try {
       const body: Record<string, unknown> = {
-        name: tokenName.trim() || 'MCP External Agent',
+        name: tokenName.trim() || t('admin.mcp.defaultTokenName', undefined, 'MCP token'),
         allowedProjectIds: [effectiveConnectProjectId],
         purpose: 'mcp',
       };
@@ -746,8 +744,8 @@ export function PlatformMcpPage() {
         activeKey={activeTab}
         onChange={handleTabChange}
         items={[
-          { key: 'servers', label: t('admin.mcp.tabServers', undefined, 'MCP servers') },
-          { key: 'connect', label: t('admin.mcp.tabConnect', undefined, 'Connect external agent') },
+          { key: 'servers', label: t('admin.mcp.tabServers', undefined, 'MCP servers'), children: null },
+          { key: 'connect', label: t('admin.mcp.tabConnect', undefined, 'Connect external agent'), children: null },
         ]}
       />
 
@@ -760,7 +758,7 @@ export function PlatformMcpPage() {
               { label: fallbackCopy.label },
               `Clipboard access is unavailable. Copy ${fallbackCopy.label} manually below:`,
             )}
-            description={<pre className={styles.snippetPre}>{fallbackCopy.text}</pre>}
+            description={<UICodeBlock code={fallbackCopy.text} wrappable={false} copyable={false} />}
             closable
             onClose={() => setFallbackCopy(null)}
           />
@@ -768,27 +766,21 @@ export function PlatformMcpPage() {
       )}
 
       {activeTab === 'servers' ? (
-        <div style={{ marginTop: 16 }}>
+        <div className={styles.tabBody}>
           {canManagePlatform && projectId && (
             <div className={styles.toolbar}>
-              <div className={styles.scopeGroup} role="group" aria-label={t('admin.mcp.scopeAriaLabel', undefined, 'MCP scope')}>
-                <button
-                  type="button"
-                  className={styles.scopeButton}
-                  aria-pressed={queryScope === 'platform'}
-                  onClick={() => handleScopeChange('platform')}
-                >
-                  {t('admin.mcp.scopePlatform', undefined, 'Platform')}
-                </button>
-                <button
-                  type="button"
-                  className={styles.scopeButton}
-                  aria-pressed={queryScope === 'project'}
-                  onClick={() => handleScopeChange('project')}
-                >
-                  {t('admin.mcp.scopeProject', { project: currentProject?.name ?? projectId }, `Project: ${currentProject?.name ?? projectId}`)}
-                </button>
-              </div>
+              <UISegmented
+                aria-label={t('admin.mcp.scopeAriaLabel', undefined, 'MCP scope')}
+                value={queryScope}
+                onChange={(val) => handleScopeChange(val === 'project' ? 'project' : 'platform')}
+                options={[
+                  { value: 'platform', label: t('admin.mcp.scopePlatform', undefined, 'Platform') },
+                  {
+                    value: 'project',
+                    label: t('admin.mcp.scopeProject', { project: currentProject?.name ?? projectId }, `Project: ${currentProject?.name ?? projectId}`),
+                  },
+                ]}
+              />
             </div>
           )}
 
@@ -809,22 +801,36 @@ export function PlatformMcpPage() {
                     )}
                   </p>
                 </div>
-                <div className={styles.builtinUrl}>{builtin.url}</div>
-                <div className={styles.builtinActions} style={{ marginTop: 12 }}>
+                <div className={styles.endpointRow}>
+                  <code className={styles.endpointUrl}>{builtin.url}</code>
+                  <UICopyButton
+                    value={builtin.url}
+                    size="small"
+                    aria-label={t('admin.mcp.copyEndpointAria', undefined, 'Copy MCP endpoint URL')}
+                    onCopyError={() =>
+                      setFallbackCopy({
+                        label: t('admin.mcp.endpointLabel', undefined, 'MCP endpoint'),
+                        text: builtin.url,
+                      })
+                    }
+                  />
+                </div>
+                <div className={styles.builtinActions}>
                   <UIButton variant="default" onClick={() => setBuiltinModalOpen(true)}>
                     {t('admin.mcp.connectBuiltin', undefined, 'Connect built-in KB Labs MCP')}
                   </UIButton>
-                  <UIButton
-                    variant="text"
-                    onClick={() =>
-                      void handleCopy(
-                        t('admin.mcp.mcpConfigLabel', undefined, 'MCP config'),
-                        buildBuiltinMcpClipboardJson(builtin.url),
-                      )
+                  <UICopyButton
+                    variant="default"
+                    size="middle"
+                    value={() => buildBuiltinMcpClipboardJson(builtin.url)}
+                    label={t('admin.mcp.copyMcpConfig', undefined, 'Copy MCP config')}
+                    onCopyError={() =>
+                      setFallbackCopy({
+                        label: t('admin.mcp.mcpConfigLabel', undefined, 'MCP config'),
+                        text: buildBuiltinMcpClipboardJson(builtin.url),
+                      })
                     }
-                  >
-                    {t('admin.mcp.copyMcpConfig', undefined, 'Copy MCP config')}
-                  </UIButton>
+                  />
                 </div>
               </div>
             </section>
@@ -833,7 +839,7 @@ export function PlatformMcpPage() {
           <section className={styles.panel}>
             {mcpQuery.isLoading ? (
               <div className={styles.panelBody}>
-                <UISkeleton active paragraph={{ rows: 3 }} />
+                <UISkeleton active lines={3} />
               </div>
             ) : mcpQuery.isError ? (
               <div className={styles.panelBody}>
@@ -865,7 +871,7 @@ export function PlatformMcpPage() {
                           <span className={styles.rowName}>{server.name}</span>
                           <UITag>{server.transport.toUpperCase()}</UITag>
                           <UIStatusMark
-                            tone={server.enabled ? 'success' : 'neutral'}
+                            tone={server.enabled ? 'success' : 'default'}
                             label={
                               server.enabled
                                 ? t('admin.mcp.statusEnabled', undefined, 'Enabled')
@@ -878,11 +884,7 @@ export function PlatformMcpPage() {
                           <span>·</span>
                           <span>{provenanceLabel(provenance)}</span>
                           <span>·</span>
-                          <span>
-                            {server.allowedTools.length > 0
-                              ? t('admin.mcp.allowedToolCount', { count: server.allowedTools.length }, `${server.allowedTools.length} allowed tools`)
-                              : t('admin.mcp.noToolsSelected', undefined, 'No tools allowed')}
-                          </span>
+                          <span>{formatAllowedToolsCount(server.allowedTools.length, locale, t)}</span>
                         </div>
                       </div>
                       <div className={styles.rowActions}>
@@ -924,19 +926,42 @@ export function PlatformMcpPage() {
           </section>
         </div>
       ) : (
-        <div style={{ marginTop: 16 }}>
-          {projects.length > 1 && (
-            <div className={styles.toolbar}>
-              <UIField label={t('admin.mcp.connectProjectLabel', undefined, 'Project')} htmlFor="mcp-connect-project">
-                <UISelect
-                  id="mcp-connect-project"
-                  value={effectiveConnectProjectId ?? undefined}
-                  onChange={(value) => setConnectProjectId(String(value))}
-                  options={projects.map((p) => ({ value: p.id, label: p.name }))}
-                />
-              </UIField>
+        <div className={styles.tabBody}>
+          {(projects.length > 1 || builtin) && (
+            <div className={styles.connectTopBar}>
+              {projects.length > 1 && (
+                <div className={styles.connectProjectSelect}>
+                  <UISelect
+                    id="mcp-connect-project"
+                    aria-label={t('admin.mcp.connectProjectLabel', undefined, 'Project')}
+                    value={effectiveConnectProjectId ?? undefined}
+                    onChange={(value) => setConnectProjectId(String(value))}
+                    options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                  />
+                </div>
+              )}
+              {builtin && (
+                <div className={styles.endpointChip}>
+                  <span className={styles.endpointChipLabel}>
+                    {t('admin.mcp.endpointLabel', undefined, 'Endpoint')}
+                  </span>
+                  <code className={styles.endpointChipUrl}>{builtin.url}</code>
+                  <UICopyButton
+                    value={builtin.url}
+                    size="small"
+                    aria-label={t('admin.mcp.copyEndpointAria', undefined, 'Copy MCP endpoint URL')}
+                    onCopyError={() =>
+                      setFallbackCopy({
+                        label: t('admin.mcp.endpointLabel', undefined, 'MCP endpoint'),
+                        text: builtin.url,
+                      })
+                    }
+                  />
+                </div>
+              )}
             </div>
           )}
+
           {!effectiveConnectProjectId ? (
             <section className={styles.panel}>
               <div className={styles.emptyState}>
@@ -954,7 +979,7 @@ export function PlatformMcpPage() {
             <section className={styles.panel}>
               <div className={styles.panelBody}>
                 {projectBuiltinQuery.isLoading || mcpQuery.isLoading ? (
-                  <UISkeleton active paragraph={{ rows: 3 }} />
+                  <UISkeleton active lines={3} />
                 ) : (
                   <UIAlert
                     variant="error"
@@ -989,70 +1014,38 @@ export function PlatformMcpPage() {
                     </p>
                   </div>
                 </div>
-                <div className={styles.panelBody}>
-                  <div className={styles.clientTabs} role="group" aria-label={t('admin.mcp.clientAriaLabel', undefined, 'External MCP client')}>
-                    {EXTERNAL_MCP_CLIENTS.map((client) => (
-                      <button
-                        key={client.id}
-                        type="button"
-                        className={styles.clientTab}
-                        aria-pressed={selectedClient === client.id}
-                        onClick={() => setSelectedClient(client.id)}
-                      >
-                        {client.label}
-                      </button>
-                    ))}
-                  </div>
+                <div className={styles.panelBodyStack}>
+                  <UISegmented
+                    aria-label={t('admin.mcp.clientAriaLabel', undefined, 'External MCP client')}
+                    value={selectedClient}
+                    onChange={(val) => setSelectedClient(val as ExternalMcpClient)}
+                    options={EXTERNAL_MCP_CLIENTS.map((client) => ({
+                      value: client.id,
+                      label: client.label,
+                    }))}
+                  />
 
                   {generated && (
                     <>
-                      <p className={styles.fieldHint}>
-                        {t('admin.mcp.configPathHint', { path: generated.configPathHint }, `Config file: ${generated.configPathHint}`)}
-                      </p>
-
                       {generated.command && (
-                        <div className={styles.snippetBlock}>
-                          <div className={styles.snippetHeader}>
-                            <span className={styles.snippetLabel}>
-                              {t('admin.mcp.cliCommandLabel', undefined, 'One-line CLI command')}
-                            </span>
-                            <UIButton
-                              variant="text"
-                              size="small"
-                              onClick={() =>
-                                void handleCopy(
-                                  t('admin.mcp.cliCommandLabel', undefined, 'CLI command'),
-                                  generated.command!,
-                                )
-                              }
-                            >
-                              {t('admin.mcp.copy', undefined, 'Copy')}
-                            </UIButton>
-                          </div>
-                          <pre className={styles.snippetCommand}>{generated.command}</pre>
-                        </div>
+                        <UICodeBlock
+                          title={t('admin.mcp.cliCommandLabel', undefined, 'CLI command')}
+                          language="bash"
+                          code={generated.command}
+                          defaultWrap
+                          wrappable={false}
+                          copyable
+                        />
                       )}
 
-                      <div className={styles.snippetBlock}>
-                        <div className={styles.snippetHeader}>
-                          <span className={styles.snippetLabel}>
-                            {t('admin.mcp.configSnippetLabel', undefined, 'Configuration snippet')}
-                          </span>
-                          <UIButton
-                            variant="text"
-                            size="small"
-                            onClick={() =>
-                              void handleCopy(
-                                t('admin.mcp.configSnippetLabel', undefined, 'Configuration snippet'),
-                                generated.config,
-                              )
-                            }
-                          >
-                            {t('admin.mcp.copy', undefined, 'Copy')}
-                          </UIButton>
-                        </div>
-                        <pre className={styles.snippetPre}>{generated.config}</pre>
-                      </div>
+                      <UICodeBlock
+                        title={generated.configPathHint}
+                        language={generated.format}
+                        code={generated.config}
+                        maxHeight={220}
+                        wrappable={false}
+                        copyable
+                      />
                     </>
                   )}
                 </div>
@@ -1084,74 +1077,75 @@ export function PlatformMcpPage() {
                       )}
                     />
                   ) : (
-                    <form onSubmit={(e) => void handleMintToken(e)}>
-                      <div className={styles.tokenGrid}>
-                        <UIField label={t('admin.mcp.tokenNameLabel', undefined, 'Token name')}>
+                    <form className={styles.tokenForm} onSubmit={(e) => void handleMintToken(e)}>
+                      <div className={styles.tokenTopGrid}>
+                        <UIField label={t('admin.mcp.tokenNameLabel', undefined, 'Token name')} htmlFor="mcp-token-name">
                           <UIInput
+                            id="mcp-token-name"
                             value={tokenName}
                             onChange={setTokenName}
-                            placeholder="MCP External Agent"
+                            placeholder={t('admin.mcp.tokenNamePlaceholder', undefined, 'e.g. Claude Code')}
                           />
                         </UIField>
                         <UIField label={t('admin.mcp.tokenScopeLabel', undefined, 'Permissions scope')}>
-                          <UISelect
+                          <UISegmented
                             value={tokenScopeMode}
-                            onChange={(value) => setTokenScopeMode(value as 'role' | 'permissions' | 'all')}
+                            onChange={(value) => setTokenScopeMode(value as TokenScopeMode)}
                             options={[
-                              { value: 'role', label: t('admin.mcp.scopeRole', undefined, 'Role snapshot') },
-                              { value: 'permissions', label: t('admin.mcp.scopePermissions', undefined, 'Explicit permissions') },
-                              { value: 'all', label: t('admin.mcp.scopeAll', undefined, 'All my project permissions') },
+                              { value: 'role', label: t('admin.mcp.scopeRole', undefined, 'By role') },
+                              { value: 'permissions', label: t('admin.mcp.scopePermissions', undefined, 'Custom') },
+                              { value: 'all', label: t('admin.mcp.scopeAll', undefined, 'Full access') },
                             ]}
                           />
                         </UIField>
                       </div>
 
                       {tokenScopeMode === 'role' && tokenRoles.length > 0 && (
-                        <div style={{ marginTop: 12 }}>
-                          <UIField label={t('admin.mcp.selectRoleLabel', undefined, 'Role')}>
-                            <UISelect
-                              value={selectedRoleId}
-                              onChange={(value) => setSelectedRoleId(String(value))}
-                              options={tokenRoles.map((role) => ({
-                                value: role.roleId || role.id,
-                                label: role.title || role.slug,
-                              }))}
+                        <UIField label={t('admin.mcp.selectRoleLabel', undefined, 'Role')} htmlFor="mcp-token-role">
+                          <UISelect
+                            id="mcp-token-role"
+                            fullWidth
+                            value={selectedRoleId}
+                            onChange={(value) => setSelectedRoleId(String(value))}
+                            options={tokenRoles.map((role) => ({
+                              value: role.roleId || role.id,
+                              label: `${role.title || role.slug} · ${formatPermissionCount(role.permissions.length, locale, t)}`,
+                            }))}
+                          />
+                        </UIField>
+                      )}
+
+                      {tokenScopeMode === 'permissions' && (
+                        <UIField label={t('admin.mcp.selectPermissionsLabel', undefined, 'Allowed permissions')}>
+                          {catalogUnavailable ? (
+                            <UIAlert
+                              variant="info"
+                              message={t(
+                                'admin.mcp.catalogUnavailable',
+                                undefined,
+                                'Individual permission selection is unavailable for this account. Choose a role instead.',
+                              )}
                             />
-                          </UIField>
-                        </div>
+                          ) : (
+                            <McpPermissionPicker
+                              options={catalogPermissions}
+                              selected={selectedPermissions}
+                              onChange={setSelectedPermissions}
+                            />
+                          )}
+                        </UIField>
                       )}
 
-                      {tokenScopeMode === 'permissions' && catalogPermissions.length > 0 && (
-                        <div style={{ marginTop: 12 }}>
-                          <UIField label={t('admin.mcp.selectPermissionsLabel', undefined, 'Allowed permissions')}>
-                            <div className={styles.permList}>
-                              {catalogPermissions.map((perm) => (
-                                <UICheckbox
-                                  key={perm.value}
-                                  checked={selectedPermissions.includes(perm.value)}
-                                  onChange={(checked) => {
-                                    setSelectedPermissions((prev) =>
-                                      checked
-                                        ? [...new Set([...prev, perm.value])]
-                                        : prev.filter((item) => item !== perm.value),
-                                    );
-                                  }}
-                                >
-                                  {perm.label}
-                                </UICheckbox>
-                              ))}
-                            </div>
-                          </UIField>
-                        </div>
-                      )}
+                      {mintError && <UIAlert variant="error" message={mintError} />}
 
-                      {mintError && (
-                        <div style={{ marginTop: 12 }}>
-                          <UIAlert variant="error" message={mintError} />
-                        </div>
-                      )}
-
-                      <div style={{ marginTop: 14 }}>
+                      <div className={styles.tokenFooter}>
+                        <span className={styles.tokenFooterHint}>
+                          {tokenScopeMode === 'all'
+                            ? t('admin.mcp.scopeAllHint', undefined, 'Token inherits all of your permissions in this project.')
+                            : tokenScopeMode === 'permissions' && selectedPermissions.length === 0
+                              ? t('admin.mcp.selectAtLeastOnePerm', undefined, 'Select at least one permission to continue.')
+                              : ''}
+                        </span>
                         <UIButton variant="primary" htmlType="submit" loading={mintingToken} disabled={!canSubmitMint}>
                           {t('admin.mcp.createToken', undefined, 'Create MCP token')}
                         </UIButton>
@@ -1162,23 +1156,29 @@ export function PlatformMcpPage() {
                           <UIAlert
                             variant="warning"
                             message={t('admin.mcp.tokenRevealedTitle', undefined, 'Copy this token now — it is shown only once')}
-                            description={
-                              <>
-                                <pre className={styles.snippetPre} style={{ marginTop: 8 }}>
-                                  {`export KB_MCP_TOKEN=${revealedToken}`}
-                                </pre>
-                                <div style={{ marginTop: 8 }}>
-                                  <UIButton
-                                    variant="default"
-                                    size="small"
-                                    onClick={() => void handleCopy('KB_MCP_TOKEN', revealedToken)}
-                                  >
-                                    {t('admin.mcp.copyToken', undefined, 'Copy token')}
-                                  </UIButton>
-                                </div>
-                              </>
-                            }
                           />
+                          <UICodeBlock
+                            title="KB_MCP_TOKEN"
+                            language="bash"
+                            code={`export KB_MCP_TOKEN=${revealedToken}`}
+                            defaultWrap
+                            wrappable={false}
+                            copyable
+                          />
+                          <div>
+                            <UICopyButton
+                              variant="default"
+                              size="small"
+                              value={revealedToken}
+                              label={t('admin.mcp.copyToken', undefined, 'Copy token')}
+                              onCopyError={() =>
+                                setFallbackCopy({
+                                  label: 'KB_MCP_TOKEN',
+                                  text: revealedToken,
+                                })
+                              }
+                            />
+                          </div>
                         </div>
                       )}
                     </form>
@@ -1201,24 +1201,15 @@ export function PlatformMcpPage() {
         width={620}
       >
         <div className={styles.editorModeRow}>
-          <div className={styles.scopeGroup} role="group" aria-label={t('admin.mcp.editorModeLabel', undefined, 'Editor mode')}>
-            <button
-              type="button"
-              className={styles.scopeButton}
-              aria-pressed={editorMode === 'form'}
-              onClick={() => handleSwitchEditorMode('form')}
-            >
-              {t('admin.mcp.modeForm', undefined, 'Form')}
-            </button>
-            <button
-              type="button"
-              className={styles.scopeButton}
-              aria-pressed={editorMode === 'json'}
-              onClick={() => handleSwitchEditorMode('json')}
-            >
-              JSON
-            </button>
-          </div>
+          <UISegmented
+            aria-label={t('admin.mcp.editorModeLabel', undefined, 'Editor mode')}
+            value={editorMode}
+            onChange={(val) => handleSwitchEditorMode(val === 'json' ? 'json' : 'form')}
+            options={[
+              { value: 'form', label: t('admin.mcp.modeForm', undefined, 'Form') },
+              { value: 'json', label: 'JSON' },
+            ]}
+          />
           <UISwitch
             checked={draft.enabled}
             onChange={(checked) => {

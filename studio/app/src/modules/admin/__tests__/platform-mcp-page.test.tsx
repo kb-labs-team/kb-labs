@@ -211,12 +211,14 @@ describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
   });
 
   // case: S-413.2
-  it('renders external agent onboarding snippets on connect tab', async () => {
+  it('renders external agent onboarding snippets on connect tab with UI Kit controls', async () => {
     renderPage({ initialEntry: '/admin/platform/mcp?tab=connect&scope=project' });
 
     await waitFor(() => expect(screen.getByText('External coding agent setup')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    expect(screen.getByText('Endpoint')).toBeTruthy();
+    fireEvent.click(screen.getByText('Codex CLI'));
     expect(screen.getByText(/bearer_token_env_var = "KB_MCP_TOKEN"/)).toBeTruthy();
+    expect(screen.getByText('~/.codex/config.toml')).toBeTruthy();
     expect(screen.getByText('Create MCP token')).toBeTruthy();
   });
 });

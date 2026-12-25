@@ -877,11 +877,21 @@ export async function createHostConfig(
         getActiveConfigRevision: async () => activeConfigRevision,
       });
 
+      const resolveGatewayOrigin = (): string => {
+        const explicit = process.env.KB_GATEWAY_URL?.trim();
+        if (explicit) {
+          return explicit;
+        }
+        const rawPort = Number(process.env.GATEWAY_PORT);
+        const port = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 4000;
+        return `http://127.0.0.1:${port}`;
+      };
+
       const platformMcpRoutes = createPlatformMcpRoutes({
         platformRoot: ctx.platformRoot,
         registry,
         authEnabled,
-        getGatewayOrigin: () => process.env.KB_GATEWAY_URL,
+        getGatewayOrigin: resolveGatewayOrigin,
         getRbac: () =>
           hostRbacDeps
             ? {

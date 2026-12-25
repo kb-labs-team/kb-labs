@@ -4,7 +4,7 @@ import { getCommands, getPluginPaletteItems } from '../commands';
 
 const config = {
   navigate: vi.fn(), resolvedTheme: 'light' as const, toggleTheme: vi.fn(), refreshRegistry: vi.fn(), invalidateCache: vi.fn(),
-  access: { canAdminister: false, canViewPlatform: false, canViewUsers: false, canViewInvites: false, isMachine: false },
+  access: { canAdminister: false, canViewPlatform: false, canViewMcp: false, canViewUsers: false, canViewInvites: false, isMachine: false },
 };
 
 describe('Command palette destinations', () => {

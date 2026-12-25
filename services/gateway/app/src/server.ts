@@ -274,8 +274,8 @@ export async function createServer(
   platformConfig?: Record<string, unknown>,
   stateDaemonSecret?: string,
   internalSecret?: string,
-  platformAdmin?: GatewayPlatformAdminOptions,
   distributedExecution?: DistributedExecutionServerOptions,
+  platformAdmin?: GatewayPlatformAdminOptions,
 ) {
   const effectiveInternalSecret = internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
   const bootId = platformAdmin?.bootId ?? randomUUID();

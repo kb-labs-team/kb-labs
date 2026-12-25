@@ -286,7 +286,13 @@ async function authorizePlatformAdminRead(
     if (!options.authEnabled) {
       return buildHostPrincipalFromRequest(request, "local");
     }
-    sendEnvelope(reply, createErrorEnvelope("KB_AUTH_REQUIRED", { message: "Authentication required." }));
+    sendEnvelope(
+      reply,
+      createErrorEnvelope("KB_AUTH_REQUIRED", {
+        details: { gatewayUrl: request.url },
+        message: "Authentication required.",
+      }),
+    );
     return null;
   }
 
@@ -341,7 +347,13 @@ async function authorizePlatformAdminMutation(
     if (!options.authEnabled) {
       return buildHostPrincipalFromRequest(request, "local");
     }
-    sendEnvelope(reply, createErrorEnvelope("KB_AUTH_REQUIRED", { message: "Authentication required." }));
+    sendEnvelope(
+      reply,
+      createErrorEnvelope("KB_AUTH_REQUIRED", {
+        details: { gatewayUrl: request.url },
+        message: "Authentication required.",
+      }),
+    );
     return null;
   }
 
@@ -383,7 +395,7 @@ async function authorizePlatformAdminMutation(
     const decision = await rbac.pdp.authorize({
       principal,
       action: PERMISSIONS.PLATFORM_SETTINGS_WRITE,
-      resource: { type: "platform", scope: "installation" },
+      resource: { type: "platform", scope: "organization" },
       ...(options.authEnabled ? { minimumAssurance: "browser-operator" as const } : {}),
     });
     if (!decision.allow) {
@@ -519,10 +531,10 @@ async function resolveSchemaForBinding(
 
 async function recordAudit(
   rbac: PlatformAdaptersRbacDeps | undefined,
-  activity: ActivityService | undefined,
+  _activity: ActivityService | undefined,
   principal: AuthenticatedPrincipal,
   action: string,
-  outcome: "allowed" | "denied",
+  outcome: "allow" | "deny",
   metadata: Record<string, unknown>,
 ): Promise<void> {
   const actorId =
@@ -535,16 +547,8 @@ async function recordAudit(
       actorId,
       action,
       outcome,
-      metadata,
+      details: metadata,
     }).catch(() => {});
-  }
-  if (activity && outcome === "allowed") {
-    await activity.record({
-      kind: action,
-      actorId,
-      summary: action,
-      metadata,
-    } as never).catch(() => {});
   }
 }
 
@@ -557,12 +561,14 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
       if (!principal) {
         return;
       }
-      const [live, staged, capabilities, lastRestartOperation, installed] = await Promise.all([
+      const installed: readonly DiscoveredAdapterInfo[] = options.listInstalledAdapters
+        ? await options.listInstalledAdapters().catch(() => [] as DiscoveredAdapterInfo[])
+        : [];
+      const [live, staged, capabilities, lastRestartOperation] = await Promise.all([
         readLivePlatformConfigRevision(options.platformRoot),
         readStagedPlatformConfig(options.platformRoot),
         resolvePlatformAdminCapabilities(options),
         options.launcherClient.readLastRestartOperation().catch(() => null),
-        options.listInstalledAdapters ? options.listInstalledAdapters().catch(() => []) : Promise.resolve([]),
       ]);
 
       const slots = await Promise.all(
@@ -620,7 +626,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
       // S-419.5: authProvider and gateway.auth.* are strictly protected from the general adapter editor.
       if (isAuthProtectedTarget(body)) {
         const isOwner = principal.kind === "human" && Boolean(principal.isOwner);
-        await recordAudit(rbac, options.activity, principal, "platform.adapters.auth_protected_denied", "denied", {
+        await recordAudit(rbac, options.activity, principal, "platform.adapters.auth_protected_denied", "deny", {
           slot: typeof body.slot === "string" ? body.slot : undefined,
           path: typeof body.path === "string" ? body.path : undefined,
         });
@@ -705,7 +711,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
           manifestSchema: manifestSchema as Parameters<typeof stagePlatformAdapterPatch>[0]["manifestSchema"],
         });
 
-        await recordAudit(rbac, options.activity, principal, "platform.adapters.stage", "allowed", {
+        await recordAudit(rbac, options.activity, principal, "platform.adapters.stage", "allow", {
           slot,
           bindingChanged: body.binding !== undefined,
           optionKeys: body.options ? Object.keys(body.options).sort() : [],
@@ -745,7 +751,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
       }
       await discardStagedPlatformConfig(options.platformRoot);
       const live = await readLivePlatformConfigRevision(options.platformRoot);
-      await recordAudit(options.getRbac?.(), options.activity, principal, "platform.adapters.discard_staged", "allowed", {
+      await recordAudit(options.getRbac?.(), options.activity, principal, "platform.adapters.discard_staged", "allow", {
         activeRevision: live.revision,
       });
       return sendData(reply, {
@@ -793,7 +799,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
         });
         const op = prepared.operation;
 
-        await recordAudit(options.getRbac?.(), options.activity, principal, "platform.host.restart", "allowed", {
+        await recordAudit(options.getRbac?.(), options.activity, principal, "platform.host.restart", "allow", {
           operationId: op.operationId,
           interrupt,
           deduplicated: prepared.deduplicated,
