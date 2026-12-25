@@ -5,7 +5,7 @@
 
 import { defineCommand, useLoader, findRepoRoot, handleError, type PluginCommandContextV3 } from '@kb-labs/sdk';
 import type { CommandResult } from '@kb-labs/sdk';
-import { pushCommits } from '../../core/index.js';
+import { pushCommits, shouldRequireVaultPush } from '../../core/index.js';
 import type { PushOutput } from '../../contracts/index.js';
 
 type PushInput = {
@@ -29,7 +29,10 @@ export default defineCommand({
       pushLoader.start();
       let result;
       try {
-        result = await pushCommits(cwd, { force: input.force });
+        result = await pushCommits(cwd, {
+          force: input.force,
+          requireVaultPush: shouldRequireVaultPush(ctx),
+        });
       } catch (err) {
         pushLoader.fail('Push failed');
         return handleError(err);

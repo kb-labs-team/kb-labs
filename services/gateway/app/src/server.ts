@@ -19,11 +19,21 @@ import {
   type ILogger,
   type IServiceTransport,
 } from "@kb-labs/core-platform";
-import type { IDocumentDatabase, IDocumentTransaction, IEventBus, IKVStore } from "@kb-labs/core-platform/adapters";
-import { PERMISSIONS, permissionSetAllows, type IdentityProviderDeps } from "@kb-labs/core-contracts";
+import type { BaseDocument, IDocumentDatabase, IDocumentTransaction, IEventBus, IKVStore } from "@kb-labs/core-platform/adapters";
+import {
+  PERMISSIONS,
+  permissionSetAllows,
+  type AuthenticatedPrincipal,
+  type HumanAssurance,
+  type IdentityProviderDeps,
+} from "@kb-labs/core-contracts";
 import type { GatewayConfig } from "@kb-labs/gateway-contracts";
 import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
-import type { IEntityRegistry, ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
+import type {
+  IEntityRegistry,
+  PluginCallerDescriptor,
+  ProjectServiceDeclaration,
+} from "@kb-labs/plugin-contracts";
 import { HostDescriptorSchema, HostListResponseSchema, HostRegistrationSchema } from "@kb-labs/gateway-contracts";
 import {
   AuthService,
@@ -53,6 +63,7 @@ import {
   type SecurityAuditStore,
   type SessionsStore,
   type TenantResolver,
+  type UnifiedPolicyDecisionPoint,
   type UserIdentitiesStore,
   type UsersStore,
 } from "@kb-labs/gateway-auth";
@@ -60,6 +71,7 @@ import { resolveAccess } from "./access.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
 import { sendAuthError } from "./auth/error-response.js";
 import { isLocalOperatorRequest } from "./auth/health-route.js";
+import { authContextToPrincipal } from "./auth/session-assurance.js";
 import { authRejectionEnvelope, extractBearerToken, gatewayRequestUrl } from "./auth/tokens.js";
 import { registerAuthHealthRoute } from "./auth/health-route.js";
 import {
@@ -79,10 +91,14 @@ import { registerPlatformRoutes } from "./platform/routes.js";
 import { registerGatewayAdminRoutes } from "./platform/admin-routes.js";
 import { registerAggregatedDocsRoutes } from "./docs/routes.js";
 import { HostRegistry } from "./hosts/registry.js";
+import {
+  mintLogExportPermit,
+  registerHostLogRoutes,
+} from "./hosts/log-ingest-routes.js";
 import { attachGatewayWs, type SocketWsUpstream } from "./ws/gateway-ws.js";
 import { GatewayObservabilityCollector } from "./observability/collector.js";
 import { gatewayObservabilityHealthResponseSchema } from "./observability/health-response-schema.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { registerGatewayUxBoundary } from './ux-boundary.js';
 import { registerInternalRoutes } from "./internal/routes.js";
 import {
@@ -91,6 +107,19 @@ import {
   createPressureOnResponse,
 } from "./pressure/index.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
+import {
+  ExecutionLeaseQueue,
+  ExecutionMeteringJournal,
+  LeaseOwnershipError,
+  StaleLeaseEpochError,
+  buildAdminNodeOnboardingBundle,
+} from "@kb-labs/gateway-core";
+import {
+  PreviewTunnelManager,
+  registerPreviewDomainHook,
+  registerPreviewRoutes,
+  type PreviewProxyHandler,
+} from "./preview/routes.js";
 import {
   createStudioStatic,
   createStudioUrlRewriter,
@@ -203,6 +232,23 @@ export function resolveTrustProxy(raw: string | undefined): boolean | string | s
   return value;
 }
 
+export interface DistributedExecutionServerOptions {
+  readonly docs?: IDocumentDatabase;
+  readonly leaseQueue?: ExecutionLeaseQueue;
+  readonly meteringJournal?: ExecutionMeteringJournal;
+  readonly controlPlaneExecutor?: (payload: Record<string, unknown>) => Promise<unknown>;
+  readonly previewDomain?: string;
+  readonly studioDomain?: string;
+  readonly previewProxy?: PreviewProxyHandler;
+  readonly now?: () => number;
+  readonly docsUrl?: string;
+  readonly projectExists?: (tenantId: string, projectId: string) => Promise<boolean>;
+  readonly resolveProjectResidency?: (
+    projectId: string,
+    namespaceId: string,
+  ) => Promise<'local-only' | 'prefer-local' | 'prefer-cloud' | undefined>;
+}
+
 export async function createServer(
   config: GatewayConfig,
   cache: ICache,
@@ -222,6 +268,7 @@ export async function createServer(
   platformConfig?: Record<string, unknown>,
   stateDaemonSecret?: string,
   internalSecret?: string,
+  distributedExecution?: DistributedExecutionServerOptions,
 ) {
   const effectiveInternalSecret = internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
   const gatewayLogger = createHttpLogger(logger, {
@@ -241,6 +288,15 @@ export async function createServer(
     : config;
   const studioStatic = studioEnabled
     ? await createStudioStatic(config)
+    : undefined;
+  const leaseQueue = distributedExecution?.leaseQueue;
+  const previewManager = distributedExecution?.previewDomain
+    ? new PreviewTunnelManager(
+        distributedExecution.previewDomain,
+        distributedExecution.studioDomain,
+        distributedExecution.now,
+        { authEnabled: access.authEnabled },
+      )
     : undefined;
   const bodyLimitBytes = 1024 * 1024;
   const app = Fastify({
@@ -267,6 +323,22 @@ export async function createServer(
   // Cookie parsing must run before the gate so secured cookie sessions are
   // visible when the global auth hook validates the request.
   await app.register(fastifyCookie);
+
+  // Isolated preview domain tunnel (`S-424`): intercept requests targeting
+  // `*.<previewDomain>` before Studio/auth hooks so Studio cookies never leak.
+  if (previewManager && distributedExecution?.previewDomain) {
+    registerPreviewDomainHook(app, previewManager, {
+      previewDomain: distributedExecution.previewDomain,
+      studioDomain: distributedExecution.studioDomain,
+      authEnabled: access.authEnabled,
+      pdp: userAuth?.pdp,
+      cache,
+      jwtConfig,
+      previewProxy: distributedExecution.previewProxy,
+      now: distributedExecution.now,
+      resolveProjectResidency: distributedExecution.resolveProjectResidency,
+    });
+  }
 
   // Install the deny-by-default gate before OpenAPI, observability, Studio,
   // proxy, project, and plugin routes are registered.
@@ -983,11 +1055,15 @@ export async function createServer(
       );
     }
     const hostRegistry = registry ?? new HostRegistry(cache);
-    const parseHostEnrollmentBody = (body: unknown): { ok: true; data: { namespaceId?: string; ttlMs?: number } } | { ok: false; message: string } => {
+    const parseHostEnrollmentBody = (
+      body: unknown,
+    ):
+      | { ok: true; data: { namespaceId?: string; ttlMs?: number; projectIds?: string[] } }
+      | { ok: false; message: string } => {
       if (body === null || body === undefined) { return { ok: true, data: {} }; }
       if (typeof body !== 'object' || Array.isArray(body)) { return { ok: false, message: 'Request body must be an object.' }; }
       const record = body as Record<string, unknown>;
-      const data: { namespaceId?: string; ttlMs?: number } = {};
+      const data: { namespaceId?: string; ttlMs?: number; projectIds?: string[] } = {};
       if (record.namespaceId !== undefined) {
         if (typeof record.namespaceId !== 'string' || record.namespaceId.length === 0) {
           return { ok: false, message: 'namespaceId must be a non-empty string.' };
@@ -1000,11 +1076,20 @@ export async function createServer(
         }
         data.ttlMs = record.ttlMs;
       }
+      if (record.projectIds !== undefined) {
+        if (
+          !Array.isArray(record.projectIds) ||
+          record.projectIds.some((id) => typeof id !== 'string' || id.trim() === '')
+        ) {
+          return { ok: false, message: 'projectIds must be an array of non-empty strings.' };
+        }
+        data.projectIds = record.projectIds.map((id) => id.trim());
+      }
       return { ok: true, data };
     };
     scope.post(
       "/hosts/enrollments",
-      { schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { namespaceId: { type: 'string', minLength: 1 }, ttlMs: { type: 'integer', minimum: 1, maximum: 24 * 60 * 60 * 1000 } }, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
+      { schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { namespaceId: { type: 'string', minLength: 1 }, ttlMs: { type: 'integer', minimum: 1, maximum: 24 * 60 * 60 * 1000 }, projectIds: { type: 'array', items: { type: 'string', minLength: 1 } } }, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1045,6 +1130,7 @@ export async function createServer(
           namespaceId: requestedNs ?? auth.namespaceId,
           createdBy: auth.userId,
           ...(parsed.data.ttlMs === undefined ? {} : { ttlMs: parsed.data.ttlMs }),
+          ...(parsed.data.projectIds === undefined ? {} : { projectIds: parsed.data.projectIds }),
         });
         return reply.code(201).send({ ok: true, data: enrollment });
       },
@@ -1052,7 +1138,7 @@ export async function createServer(
 
     scope.post(
       "/hosts/register",
-      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] }, projectId: { type: 'string' }, projectIds: { type: 'array', items: { type: 'string' } } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
+      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] }, projectId: { type: 'string' }, projectIds: { type: 'array', items: { type: 'string' } }, hardware: { type: 'object', additionalProperties: true }, drainingAt: { type: 'number' }, leaseEpoch: { type: 'integer', minimum: 0 } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
       async (request, reply) => {
         const parsed = HostRegistrationSchema.safeParse(request.body);
         if (!parsed.success) {
@@ -1062,6 +1148,7 @@ export async function createServer(
         }
 
         const bearer = extractBearerToken(request.headers.authorization);
+        let registrationData = parsed.data;
         if (bearer?.startsWith('kbl_enroll_')) {
           const enrollment = await hostRegistry.consumeEnrollmentToken(bearer, parsed.data.namespaceId);
           if (!enrollment) {
@@ -1070,6 +1157,21 @@ export async function createServer(
               error: authRejectionEnvelope('invalid', gatewayRequestUrl(request), String(request.id)),
             });
           }
+          // Ignore client-supplied project assignments (and lease/drain state) on enrollment;
+          // only an allowlist explicitly bound on the enrollment token (or admin PATCH) assigns projects.
+          const {
+            projectId: _ignoredProjectId,
+            projectIds: _ignoredProjectIds,
+            drainingAt: _ignoredDrainingAt,
+            leaseEpoch: _ignoredLeaseEpoch,
+            ...safeEnrollmentData
+          } = parsed.data;
+          registrationData = {
+            ...safeEnrollmentData,
+            ...(enrollment.projectIds && enrollment.projectIds.length > 0
+              ? { projectIds: enrollment.projectIds }
+              : {}),
+          };
         } else if (request.authContext) {
           if (
             request.authContext.source === 'api-token' ||
@@ -1120,7 +1222,7 @@ export async function createServer(
           }
         }
 
-        const result = await hostRegistry.register(parsed.data);
+        const result = await hostRegistry.register(registrationData);
         return reply.code(201).send({
           hostId: result.descriptor.hostId,
           machineToken: result.machineToken,
@@ -1144,6 +1246,42 @@ export async function createServer(
             ? hosts.filter((h) => h.hostId === auth.userId)
             : hosts,
         };
+      },
+    );
+
+    // Admin onboarding bundle (S-421.1): secret-free copy-paste instructions
+    scope.get(
+      "/hosts/onboarding",
+      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Get secret-free node onboarding bundle", hide: true } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        if (auth.source === 'api-token' || auth.source === 'platform-app' || auth.source === 'host-runner') {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+              cause: `Credential source "${auth.source}" cannot access host onboarding instructions.`,
+            }),
+          });
+        }
+        if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+          return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+        }
+        const rawLocale =
+          typeof (request.query as { locale?: unknown } | undefined)?.locale === 'string'
+            ? (request.query as { locale: string }).locale
+            : (typeof request.headers['accept-language'] === 'string' ? request.headers['accept-language'] : '');
+        const locale: 'en' | 'ru' = rawLocale.trim().toLowerCase().startsWith('ru') ? 'ru' : 'en';
+        const bundle = buildAdminNodeOnboardingBundle({
+          gatewayPublicUrl: resolvePublicUrl(config.port),
+          namespaceId: auth.namespaceId,
+          locale,
+          ...(distributedExecution?.docsUrl ? { docsUrl: distributedExecution.docsUrl } : {}),
+        });
+        return reply.code(200).send({ ok: true, data: bundle });
       },
     );
 
@@ -1207,6 +1345,1411 @@ export async function createServer(
       },
     );
 
+    // Replace project assignments for a host (S-421.2)
+    scope.patch<{ Params: { hostId: string } }>(
+      "/hosts/:hostId/projects",
+      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Assign projects to a host", hide: true } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        if (auth.source === 'api-token' || auth.source === 'platform-app' || auth.source === 'host-runner') {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+              cause: `Credential source "${auth.source}" cannot modify host project assignments.`,
+            }),
+          });
+        }
+        if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+          return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+        }
+        const body = request.body as { projectIds?: unknown } | undefined;
+        if (
+          !body ||
+          !Array.isArray(body.projectIds) ||
+          body.projectIds.some((id) => typeof id !== 'string' || id.trim() === '')
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'projectIds' },
+              message: 'projectIds must be an array of non-empty strings.',
+            }),
+          });
+        }
+        const projectIds = body.projectIds.map((id) => id.trim());
+        const { hostId } = request.params;
+        const performAssignmentUpdate = async () => {
+          const previousHost = await hostRegistry.get(hostId, auth.namespaceId);
+          if (!previousHost) {
+            return { mutation: null, removedProjectIds: [] as string[] };
+          }
+          const previousProjectIds = new Set<string>(previousHost.projectIds ?? []);
+          if (previousHost.projectId) {
+            previousProjectIds.add(previousHost.projectId);
+          }
+          const nextProjectIds = new Set<string>(projectIds);
+          const removedProjectIds = [...previousProjectIds].filter((id) => !nextProjectIds.has(id));
+          const mutation = await hostRegistry.setProjectAssignments(hostId, auth.namespaceId, projectIds);
+          return { mutation, removedProjectIds };
+        };
+        const updated = leaseQueue
+          ? (
+              await leaseQueue.updateAndFenceProjects(
+                auth.namespaceId,
+                hostId,
+                performAssignmentUpdate,
+              )
+            ).mutation
+          : (await performAssignmentUpdate()).mutation;
+        if (!updated) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              message: `Host "${hostId}" not found.`,
+            }),
+          });
+        }
+        globalDispatcher.updateProjectAssignments(hostId, auth.namespaceId, updated.projectIds ?? []);
+        return reply.code(200).send({ ok: true, data: updated });
+      },
+    );
+
+    // Drain a host and fail over sticky interactive leases (S-421.3)
+    scope.post<{ Params: { hostId: string } }>(
+      "/hosts/:hostId/drain",
+      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Drain an active execution host", hide: true } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        if (auth.source === 'api-token' || auth.source === 'platform-app' || auth.source === 'host-runner') {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+              cause: `Credential source "${auth.source}" cannot drain hosts.`,
+            }),
+          });
+        }
+        if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+          return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+        }
+        const { hostId } = request.params;
+        const host = await hostRegistry.get(hostId, auth.namespaceId);
+        if (!host) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              message: `Host "${hostId}" not found.`,
+            }),
+          });
+        }
+        const body = (request.body ?? {}) as {
+          s3SnapshotKey?: unknown;
+          workspaceRevision?: unknown;
+          projectSnapshots?: unknown;
+        };
+        let projectSnapshots:
+          | Record<string, { s3SnapshotKey?: string; workspaceRevision?: string }>
+          | undefined;
+        if (body.projectSnapshots !== undefined) {
+          if (
+            typeof body.projectSnapshots !== 'object' ||
+            body.projectSnapshots === null ||
+            Array.isArray(body.projectSnapshots)
+          ) {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                details: { field: 'projectSnapshots' },
+                message: 'projectSnapshots must be an object keyed by projectId.',
+              }),
+            });
+          }
+          const normalized: Record<string, { s3SnapshotKey?: string; workspaceRevision?: string }> = {};
+          for (const [projId, entry] of Object.entries(body.projectSnapshots)) {
+            if (
+              !projId.trim() ||
+              typeof entry !== 'object' ||
+              entry === null ||
+              Array.isArray(entry)
+            ) {
+              return reply.code(400).send({
+                ok: false,
+                error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                  details: { field: 'projectSnapshots' },
+                  message: `Invalid snapshot entry for project "${projId}".`,
+                }),
+              });
+            }
+            const rec = entry as Record<string, unknown>;
+            const snap: { s3SnapshotKey?: string; workspaceRevision?: string } = {};
+            if (rec.s3SnapshotKey !== undefined) {
+              if (typeof rec.s3SnapshotKey !== 'string' || rec.s3SnapshotKey.trim() === '') {
+                return reply.code(400).send({
+                  ok: false,
+                  error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                    details: { field: `projectSnapshots.${projId}.s3SnapshotKey` },
+                    message: 's3SnapshotKey must be a non-empty string.',
+                  }),
+                });
+              }
+              snap.s3SnapshotKey = rec.s3SnapshotKey;
+            }
+            if (rec.workspaceRevision !== undefined) {
+              if (typeof rec.workspaceRevision !== 'string' || rec.workspaceRevision.trim() === '') {
+                return reply.code(400).send({
+                  ok: false,
+                  error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                    details: { field: `projectSnapshots.${projId}.workspaceRevision` },
+                    message: 'workspaceRevision must be a non-empty string.',
+                  }),
+                });
+              }
+              snap.workspaceRevision = rec.workspaceRevision;
+            }
+            normalized[projId] = snap;
+          }
+          projectSnapshots = normalized;
+        }
+        const updated = await hostRegistry.setDraining(hostId, auth.namespaceId, true);
+        globalDispatcher.setDraining(hostId, auth.namespaceId, true);
+        const drainResult = leaseQueue
+          ? await leaseQueue.drainHost({
+              namespaceId: auth.namespaceId,
+              hostId,
+              ...(typeof body.s3SnapshotKey === 'string' ? { s3SnapshotKey: body.s3SnapshotKey } : {}),
+              ...(typeof body.workspaceRevision === 'string' ? { workspaceRevision: body.workspaceRevision } : {}),
+              ...(projectSnapshots ? { projectSnapshots } : {}),
+            })
+          : { draining: true as const, requeuedTaskIds: [] as string[], releasedProjectIds: [] as string[] };
+        return reply.code(200).send({
+          ok: true,
+          data: {
+            host: updated,
+            ...drainResult,
+          },
+        });
+      },
+    );
+
+    registerHostLogRoutes(scope, {
+      cache,
+      jwtConfig,
+      logger: gatewayLogger,
+      hostRegistry,
+      authEnabled: access.authEnabled,
+      leaseQueue,
+      projectExists: distributedExecution?.projectExists,
+      resolveProjectResidency: distributedExecution?.resolveProjectResidency,
+      pdp: userAuth?.pdp,
+    });
+
+    // Pull-lease claim for an assigned execution node (S-421.2)
+    scope.post<{ Params: { hostId: string } }>(
+      "/hosts/:hostId/leases/claim",
+      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Claim next queued execution lease for host", hide: true } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        const { hostId } = request.params;
+        if (auth.source === 'host-runner') {
+          if (auth.userId !== hostId) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: 'host lease claim' },
+                cause: 'A host runner can only claim leases for itself.',
+              }),
+            });
+          }
+        } else {
+          if (auth.source === 'api-token' || auth.source === 'platform-app') {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+                cause: `Credential source "${auth.source}" cannot claim host leases.`,
+              }),
+            });
+          }
+          if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+            return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+          }
+        }
+        if (!leaseQueue) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              correlationId: String(request.id),
+              message: 'Execution lease queue is not enabled.',
+            }),
+          });
+        }
+
+        const isUnifiedPdp = (
+          pdp?: IPolicyDecisionPoint,
+        ): pdp is UnifiedPolicyDecisionPoint =>
+          Boolean(
+            pdp &&
+              'enumerateScopedPermissions' in pdp &&
+              typeof pdp.enumerateScopedPermissions === 'function',
+          );
+
+        let observedDraining = false;
+        let observedMissingHost = false;
+
+        const lease = await leaseQueue.claimNextForHost({
+          namespaceId: auth.namespaceId,
+          hostId,
+          assignedProjectIds: [],
+          resolveClaimContext: async () => {
+            const liveHost = await hostRegistry.get(hostId, auth.namespaceId);
+            if (!liveHost) {
+              observedMissingHost = true;
+              return null;
+            }
+            const liveDraining =
+              liveHost.drainingAt !== undefined ||
+              liveHost.status === 'draining' ||
+              globalDispatcher.isDraining(hostId, auth.namespaceId);
+            if (liveDraining) {
+              observedDraining = true;
+              globalDispatcher.setDraining(hostId, auth.namespaceId, true);
+              return {
+                assignedProjectIds: [],
+                isDraining: true,
+                ...(liveHost.drainingAt !== undefined ? { drainingAt: liveHost.drainingAt } : {}),
+              };
+            }
+            const assignedProjectIds = new Set<string>(liveHost.projectIds ?? []);
+            if (liveHost.projectId) {
+              assignedProjectIds.add(liveHost.projectId);
+            }
+            const eligibleProjectIds: string[] = [];
+            for (const pid of assignedProjectIds) {
+              if (distributedExecution?.resolveProjectResidency) {
+                const residency = await distributedExecution.resolveProjectResidency(
+                  pid,
+                  auth.namespaceId,
+                );
+                if (residency === 'local-only') {
+                  continue;
+                }
+              }
+              eligibleProjectIds.push(pid);
+            }
+            return {
+              assignedProjectIds: eligibleProjectIds,
+              isDraining: false,
+            };
+          },
+          authorizeClaim: async (task) => {
+            if (!access.authEnabled) {
+              return { allow: true };
+            }
+            if (!userAuth || !isUnifiedPdp(userAuth.pdp)) {
+              return { allow: false, reason: 'missing_queued_authority' };
+            }
+            const payloadObj =
+              typeof task.payload === 'object' &&
+              task.payload !== null &&
+              !Array.isArray(task.payload)
+                ? (task.payload as Record<string, unknown>)
+                : undefined;
+            const rawQueuedBy =
+              payloadObj &&
+              typeof payloadObj.queuedBy === 'object' &&
+              payloadObj.queuedBy !== null &&
+              !Array.isArray(payloadObj.queuedBy)
+                ? (payloadObj.queuedBy as Record<string, unknown>)
+                : undefined;
+            if (
+              !payloadObj ||
+              !rawQueuedBy ||
+              typeof rawQueuedBy.userId !== 'string' ||
+              rawQueuedBy.userId.trim() === '' ||
+              typeof rawQueuedBy.principalType !== 'string' ||
+              rawQueuedBy.principalType.trim() === '' ||
+              typeof rawQueuedBy.queuedAt !== 'number' ||
+              !Number.isFinite(rawQueuedBy.queuedAt) ||
+              !Array.isArray(rawQueuedBy.submittedPermissionsCeiling) ||
+              rawQueuedBy.submittedPermissionsCeiling.some((p) => typeof p !== 'string') ||
+              !Array.isArray(rawQueuedBy.requiredPermissions) ||
+              rawQueuedBy.requiredPermissions.some((p) => typeof p !== 'string')
+            ) {
+              return { allow: false, reason: 'missing_queued_authority' };
+            }
+
+            const initiatorUserId = rawQueuedBy.userId;
+            const principalType = rawQueuedBy.principalType as PluginCallerDescriptor['principalType'];
+            const principalId =
+              typeof rawQueuedBy.principalId === 'string' && rawQueuedBy.principalId.trim() !== ''
+                ? rawQueuedBy.principalId
+                : initiatorUserId;
+            const source = typeof rawQueuedBy.source === 'string' ? rawQueuedBy.source : undefined;
+            const assurance =
+              typeof rawQueuedBy.assurance === 'string'
+                ? (rawQueuedBy.assurance as HumanAssurance)
+                : undefined;
+            const tokenId =
+              typeof rawQueuedBy.tokenId === 'string' && rawQueuedBy.tokenId.trim() !== ''
+                ? rawQueuedBy.tokenId
+                : undefined;
+            const patAllowedProjectIds = Array.isArray(rawQueuedBy.patAllowedProjectIds)
+              ? (rawQueuedBy.patAllowedProjectIds.filter((id): id is string => typeof id === 'string'))
+              : rawQueuedBy.patAllowedProjectIds === null
+                ? null
+                : undefined;
+            const patAllowedPermissions = Array.isArray(rawQueuedBy.patAllowedPermissions)
+              ? (rawQueuedBy.patAllowedPermissions.filter((p): p is string => typeof p === 'string'))
+              : rawQueuedBy.patAllowedPermissions === null
+                ? null
+                : undefined;
+            const submittedPermissionsCeiling = rawQueuedBy.submittedPermissionsCeiling as string[];
+            const requiredPermissions = rawQueuedBy.requiredPermissions as string[];
+            const queuedAt = rawQueuedBy.queuedAt;
+
+            const user = await userAuth.users.getById(initiatorUserId);
+            if (!user || user.status !== 'active' || user.tenantId !== task.namespaceId) {
+              return { allow: false, reason: 'initiator_inactive' };
+            }
+
+            let reconstructedPrincipal: AuthenticatedPrincipal;
+            if (source === 'api-token' || principalType === 'pat') {
+              if (!tokenId) {
+                return { allow: false, reason: 'revoked_api_token' };
+              }
+              const activeToken = await userAuth.apiTokens.findActiveById(tokenId, task.namespaceId);
+              if (!activeToken || activeToken.userId !== initiatorUserId) {
+                return { allow: false, reason: 'revoked_api_token' };
+              }
+              if (
+                Array.isArray(activeToken.allowedProjectIds) &&
+                !activeToken.allowedProjectIds.includes(task.projectId)
+              ) {
+                return { allow: false, reason: 'pat_project_forbidden' };
+              }
+              if (
+                Array.isArray(patAllowedProjectIds) &&
+                !patAllowedProjectIds.includes(task.projectId)
+              ) {
+                return { allow: false, reason: 'pat_project_forbidden' };
+              }
+              reconstructedPrincipal = {
+                kind: 'pat',
+                tokenId: activeToken.tokenId,
+                ownerUserId: user.userId,
+                tenantId: task.namespaceId,
+                allowedProjectIds: activeToken.allowedProjectIds ?? patAllowedProjectIds ?? null,
+                allowedPermissions: activeToken.allowedPermissions ?? patAllowedPermissions ?? null,
+                assurance: 'none',
+              };
+            } else if (source === 'proxy-session' || principalType === 'proxy-session') {
+              if (Date.now() - queuedAt >= userAuth.accessTtlSec * 1000) {
+                return { allow: false, reason: 'proxy_session_expired' };
+              }
+              reconstructedPrincipal = {
+                kind: 'proxy-session',
+                userId: user.userId,
+                providerNamespaceId: `${task.namespaceId}:proxy`,
+                tenantId: task.namespaceId,
+                assurance: 'none',
+              };
+            } else if (
+              source === 'recovery-session'
+            ) {
+              return { allow: false, reason: 'recovery_session_forbidden' };
+            } else if (
+              source === 'browser-session' ||
+              source === 'cli-session' ||
+              principalType === 'user'
+            ) {
+              const sessionFamilyId =
+                typeof rawQueuedBy.sessionFamilyId === 'string' &&
+                rawQueuedBy.sessionFamilyId.trim() !== ''
+                  ? rawQueuedBy.sessionFamilyId.trim()
+                  : undefined;
+              if (!sessionFamilyId) {
+                return { allow: false, reason: 'missing_session_family' };
+              }
+              const activeFamily = await userAuth.sessions.hasActiveFamily(
+                sessionFamilyId,
+                initiatorUserId,
+              );
+              if (!activeFamily) {
+                return { allow: false, reason: 'revoked_session' };
+              }
+              reconstructedPrincipal = {
+                kind: 'human',
+                userId: user.userId,
+                sessionFamilyId,
+                ...(tokenId ? { tokenId } : {}),
+                tenantId: task.namespaceId,
+                source:
+                  source === 'browser-session'
+                    ? 'browser-session'
+                    : 'cli-session',
+                assurance:
+                  assurance ??
+                  (source === 'browser-session' ? 'browser-operator' : 'human-session'),
+              };
+            } else if (principalType === 'machine') {
+              reconstructedPrincipal = {
+                kind: 'machine',
+                machineId: principalId,
+                tenantId: task.namespaceId,
+                ...(tokenId ? { tokenId } : {}),
+                projectId: task.projectId,
+                allowedPermissions: submittedPermissionsCeiling,
+              };
+            } else {
+              return { allow: false, reason: 'unsupported_queued_principal' };
+            }
+
+            const scoped = await userAuth.pdp.enumerateScopedPermissions(reconstructedPrincipal, {
+              projectId: task.projectId,
+            });
+            for (const requiredPerm of requiredPermissions) {
+              if (
+                !permissionSetAllows(scoped.permissions, requiredPerm) ||
+                !permissionSetAllows(submittedPermissionsCeiling, requiredPerm)
+              ) {
+                return { allow: false, reason: `missing_permission:${requiredPerm}` };
+              }
+            }
+
+            const effectivePermissions: string[] = [];
+            for (const perm of submittedPermissionsCeiling) {
+              if (permissionSetAllows(scoped.permissions, perm)) {
+                effectivePermissions.push(perm);
+              }
+            }
+            for (const perm of scoped.permissions) {
+              if (
+                permissionSetAllows(submittedPermissionsCeiling, perm) &&
+                !effectivePermissions.includes(perm)
+              ) {
+                effectivePermissions.push(perm);
+              }
+            }
+
+            const existingDescriptor =
+              typeof payloadObj.descriptor === 'object' &&
+              payloadObj.descriptor !== null &&
+              !Array.isArray(payloadObj.descriptor)
+                ? (payloadObj.descriptor as Record<string, unknown>)
+                : {};
+            const caller: PluginCallerDescriptor = {
+              authenticated: true,
+              principalType,
+              principalId,
+              ...(source ? { source: source as PluginCallerDescriptor['source'] } : {}),
+              ...(assurance ? { assurance } : {}),
+              userId: user.userId,
+              tenantId: task.namespaceId,
+              projectId: task.projectId,
+              permissions: effectivePermissions,
+              policyRevision: scoped.policyRevision,
+            };
+
+            return {
+              allow: true,
+              payload: {
+                ...payloadObj,
+                descriptor: {
+                  ...existingDescriptor,
+                  caller,
+                },
+              },
+            };
+          },
+        });
+
+        if (observedMissingHost) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              message: `Host "${hostId}" not found.`,
+            }),
+          });
+        }
+        if (observedDraining) {
+          return reply.code(200).send({ ok: true, data: { lease: null, draining: true } });
+        }
+        if (lease) {
+          const verifiedForLogExport = Boolean(
+            lease.projectId &&
+              distributedExecution?.projectExists &&
+              distributedExecution?.resolveProjectResidency &&
+              (await distributedExecution.projectExists(auth.namespaceId, lease.projectId).catch(() => false)),
+          );
+          const residency = verifiedForLogExport
+            ? await distributedExecution!
+                .resolveProjectResidency!(lease.projectId, auth.namespaceId)
+                .catch(() => 'local-only' as const)
+            : undefined;
+          const permit = mintLogExportPermit(residency);
+          return reply.code(200).send({
+            ok: true,
+            data: { lease: { ...lease, ...permit } },
+          });
+        }
+        return reply.code(200).send({ ok: true, data: { lease } });
+      },
+    );
+
+    // Pull-lease heartbeat renewal (S-421.2)
+    scope.post<{ Params: { hostId: string; leaseId: string } }>(
+      "/hosts/:hostId/leases/:leaseId/renew",
+      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Renew an active execution lease", hide: true } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        const { hostId, leaseId } = request.params;
+        if (auth.source === 'host-runner') {
+          if (auth.userId !== hostId) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: 'host lease renew' },
+                cause: 'A host runner can only renew leases for itself.',
+              }),
+            });
+          }
+        } else {
+          if (auth.source === 'api-token' || auth.source === 'platform-app') {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+                cause: `Credential source "${auth.source}" cannot renew host leases.`,
+              }),
+            });
+          }
+          if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+            return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+          }
+        }
+        const body = request.body as {
+          epoch?: unknown;
+          projectId?: unknown;
+          durationMs?: unknown;
+        } | undefined;
+        if (!body || typeof body.epoch !== 'number' || !Number.isInteger(body.epoch) || body.epoch < 0) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'epoch' },
+              message: 'epoch must be a non-negative integer.',
+            }),
+          });
+        }
+        if (typeof body.projectId !== 'string' || body.projectId.trim() === '') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'projectId' },
+              message: 'projectId must be a non-empty string.',
+            }),
+          });
+        }
+        if (
+          body.durationMs !== undefined &&
+          (typeof body.durationMs !== 'number' || !Number.isFinite(body.durationMs) || body.durationMs <= 0)
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'durationMs' },
+              message: 'durationMs must be a positive finite number.',
+            }),
+          });
+        }
+        const projectId = body.projectId.trim();
+        if (!leaseQueue) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              correlationId: String(request.id),
+              message: 'Execution lease queue is not enabled.',
+            }),
+          });
+        }
+        const host = await hostRegistry.get(hostId, auth.namespaceId);
+        if (!host) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              message: `Host "${hostId}" not found.`,
+            }),
+          });
+        }
+        const assignedProjectIds = new Set<string>(host.projectIds ?? []);
+        if (host.projectId) {
+          assignedProjectIds.add(host.projectId);
+        }
+        if (!assignedProjectIds.has(projectId)) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: 'host project assignment' },
+              message: `Host "${hostId}" is not currently assigned to project "${projectId}".`,
+            }),
+          });
+        }
+        if (distributedExecution?.resolveProjectResidency) {
+          const residency = await distributedExecution.resolveProjectResidency(
+            projectId,
+            auth.namespaceId,
+          );
+          if (residency === 'local-only') {
+            return reply.code(409).send({
+              ok: false,
+              error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+                correlationId: String(request.id),
+                details: { path: `projects/${projectId}/executionResidency` },
+                message: `Project "${projectId}" is locked to local-only residency; remote lease renewal is refused.`,
+              }),
+            });
+          }
+        }
+        try {
+          const renewed = await leaseQueue.renewLease({
+            leaseId,
+            epoch: body.epoch,
+            namespaceId: auth.namespaceId,
+            hostId,
+            projectId,
+            ...(typeof body.durationMs === 'number' ? { durationMs: body.durationMs } : {}),
+          });
+          const verifiedForLogExport = Boolean(
+            projectId &&
+              distributedExecution?.projectExists &&
+              distributedExecution?.resolveProjectResidency &&
+              (await distributedExecution.projectExists(auth.namespaceId, projectId).catch(() => false)),
+          );
+          const residency = verifiedForLogExport
+            ? await distributedExecution!
+                .resolveProjectResidency!(projectId, auth.namespaceId)
+                .catch(() => 'local-only' as const)
+            : undefined;
+          const permit = mintLogExportPermit(residency);
+          return reply.code(200).send({ ok: true, data: { ...renewed, ...permit } });
+        } catch (err) {
+          if (err instanceof LeaseOwnershipError) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                correlationId: String(request.id),
+                message: err.message,
+              }),
+            });
+          }
+          if (err instanceof StaleLeaseEpochError) {
+            return reply.code(409).send({
+              ok: false,
+              error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+                correlationId: String(request.id),
+                details: { path: `leases/${leaseId}/epoch` },
+                message: err.message,
+                hint: 'Lease epoch is stale; discard this lease and claim the latest lease.',
+              }),
+            });
+          }
+          if (err instanceof Error && err.message.startsWith('Unknown leaseId')) {
+            return reply.code(404).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+                correlationId: String(request.id),
+                message: err.message,
+              }),
+            });
+          }
+          throw err;
+        }
+      },
+    );
+
+    // Pull-lease completion with monotonic epoch fencing (S-421.2, S-421.3)
+    scope.post<{ Params: { hostId: string; leaseId: string } }>(
+      "/hosts/:hostId/leases/:leaseId/complete",
+      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Complete a claimed execution lease", hide: true } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        const { hostId, leaseId } = request.params;
+        if (auth.source === 'host-runner') {
+          if (auth.userId !== hostId) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: 'host lease complete' },
+                cause: 'A host runner can only complete leases for itself.',
+              }),
+            });
+          }
+        } else {
+          if (auth.source === 'api-token' || auth.source === 'platform-app') {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+                cause: `Credential source "${auth.source}" cannot complete host leases.`,
+              }),
+            });
+          }
+          if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+            return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+          }
+        }
+        const body = request.body as {
+          epoch?: unknown;
+          projectId?: unknown;
+          s3SnapshotKey?: string;
+          workspaceRevision?: string;
+          result?: unknown;
+        } | undefined;
+        if (!body || typeof body.epoch !== 'number' || !Number.isInteger(body.epoch) || body.epoch < 0) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'epoch' },
+              message: 'epoch must be a non-negative integer.',
+            }),
+          });
+        }
+        if (typeof body.projectId !== 'string' || body.projectId.trim() === '') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'projectId' },
+              message: 'projectId must be a non-empty string.',
+            }),
+          });
+        }
+        const projectId = body.projectId.trim();
+        if (!leaseQueue) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              correlationId: String(request.id),
+              message: 'Execution lease queue is not enabled.',
+            }),
+          });
+        }
+        const host = await hostRegistry.get(hostId, auth.namespaceId);
+        if (!host) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              message: `Host "${hostId}" not found.`,
+            }),
+          });
+        }
+        const assignedProjectIds = new Set<string>(host.projectIds ?? []);
+        if (host.projectId) {
+          assignedProjectIds.add(host.projectId);
+        }
+        if (!assignedProjectIds.has(projectId)) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: 'host project assignment' },
+              message: `Host "${hostId}" is not currently assigned to project "${projectId}".`,
+            }),
+          });
+        }
+        if (distributedExecution?.resolveProjectResidency) {
+          const residency = await distributedExecution.resolveProjectResidency(
+            projectId,
+            auth.namespaceId,
+          );
+          if (residency === 'local-only') {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+            correlationId: String(request.id),
+            details: { path: `projects/${projectId}/executionResidency` },
+            message: `Project "${projectId}" is locked to local-only residency; remote lease completion is refused.`,
+          }),
+        });
+          }
+        }
+        try {
+          const priorLeased = distributedExecution?.meteringJournal
+            ? (
+                await leaseQueue.listTasks({
+                  namespaceId: auth.namespaceId,
+                  projectId,
+                  status: 'leased',
+                  assignedHostId: hostId,
+                })
+              ).find((t) => t.leaseId === leaseId)
+            : undefined;
+          const completed = await leaseQueue.commitLeaseResult({
+            leaseId,
+            epoch: body.epoch,
+            namespaceId: auth.namespaceId,
+            hostId,
+            projectId,
+            ...(typeof body.s3SnapshotKey === 'string' ? { s3SnapshotKey: body.s3SnapshotKey } : {}),
+            ...(typeof body.workspaceRevision === 'string' ? { workspaceRevision: body.workspaceRevision } : {}),
+            result: body.result,
+          });
+          if (distributedExecution?.meteringJournal) {
+            const leasedAtMs =
+              completed.leasedAt ?? priorLeased?.leasedAt ?? completed.createdAt;
+            const completedAtMs = Math.max(
+              leasedAtMs,
+              completed.completedAt ?? completed.updatedAt,
+            );
+            await distributedExecution.meteringJournal.recordLeaseComputeUsage({
+              idempotencyKey: `lease:${leaseId}:${body.epoch}`,
+              tenantId: auth.namespaceId,
+              projectId,
+              leaseId,
+              taskId: completed.taskId,
+              leasedAtMs,
+              completedAtMs,
+              metadata: {
+                hostId,
+                epoch: body.epoch,
+              },
+            });
+          }
+          return reply.code(200).send({ ok: true, data: completed });
+        } catch (err) {
+          if (err instanceof LeaseOwnershipError) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                correlationId: String(request.id),
+                message: err.message,
+              }),
+            });
+          }
+          if (err instanceof StaleLeaseEpochError) {
+            return reply.code(409).send({
+              ok: false,
+              error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+                correlationId: String(request.id),
+                details: { path: `leases/${leaseId}/epoch` },
+                message: err.message,
+                hint: 'Lease epoch is stale; discard this result and claim the latest lease.',
+              }),
+            });
+          }
+          if (err instanceof Error && err.message.startsWith('Unknown leaseId')) {
+            return reply.code(404).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+                correlationId: String(request.id),
+                message: err.message,
+              }),
+            });
+          }
+          throw err;
+        }
+      },
+    );
+
+    // Shared workspace snapshot storage across assigned execution nodes (`P1-3`)
+    const SNAPSHOTS_COLLECTION = 'execution_workspace_snapshots';
+    const snapshotDocs = distributedExecution?.docs ?? userAuth?.docs;
+    const inMemorySnapshots = new Map<string, Record<string, unknown>>();
+    let snapshotsCollectionReady: Promise<void> | undefined;
+    const ensureSnapshotsCollection = async (): Promise<void> => {
+      if (!snapshotDocs) {
+        return;
+      }
+      if (!snapshotsCollectionReady) {
+        snapshotsCollectionReady = snapshotDocs.ensureCollection(SNAPSHOTS_COLLECTION, {
+          indexes: [
+            { path: 'key', unique: true },
+            { path: ['namespaceId', 'projectId'] },
+          ],
+        });
+      }
+      await snapshotsCollectionReady;
+    };
+
+    interface SnapshotDoc extends BaseDocument {
+      key: string;
+      namespaceId: string;
+      projectId: string;
+      revision: string;
+      s3SnapshotKey: string;
+      manifest: Record<string, unknown>;
+    }
+
+    const isSafeSnapshotKeySegment = (value: string): boolean =>
+      value.length > 0 &&
+      value !== '.' &&
+      value !== '..' &&
+      !value.includes('/') &&
+      !value.includes('\\') &&
+      !value.includes('\0');
+
+    const isSafeSnapshotFilePath = (relPath: string): boolean => {
+      if (!relPath || relPath.includes('\0') || relPath.includes('\\') || relPath.startsWith('/')) {
+        return false;
+      }
+      const segments = relPath.split('/');
+      for (const seg of segments) {
+        if (
+          !seg ||
+          seg === '.' ||
+          seg === '..' ||
+          seg === '.git' ||
+          seg === '.kb' ||
+          seg === 'node_modules'
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const authorizeSnapshotRequest = async (
+      request: { authContext?: { source?: string; userId: string; namespaceId: string; permissions: string[] }; id: unknown },
+      reply: { code: (status: number) => { send: (body: unknown) => unknown } },
+      hostId: string,
+      projectId: string,
+      revision: string,
+    ): Promise<{ namespaceId: string } | null> => {
+      const auth = request.authContext;
+      if (!auth) {
+        sendAuthError(reply as Parameters<typeof sendAuthError>[0], 401);
+        return null;
+      }
+      if (auth.source === 'host-runner') {
+        if (auth.userId !== hostId) {
+          reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: 'host snapshot access' },
+              cause: 'A host runner can only access snapshots for itself.',
+            }),
+          });
+          return null;
+        }
+      } else {
+        if (auth.source === 'api-token' || auth.source === 'platform-app') {
+          reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+              cause: `Credential source "${auth.source}" cannot access host snapshots.`,
+            }),
+          });
+          return null;
+        }
+        if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+          sendAuthError(reply as Parameters<typeof sendAuthError>[0], 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+          return null;
+        }
+      }
+      if (!isSafeSnapshotKeySegment(projectId) || !isSafeSnapshotKeySegment(revision)) {
+        reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            correlationId: String(request.id),
+            details: { field: 'projectId/revision' },
+            message: 'Invalid snapshot projectId or revision segment.',
+          }),
+        });
+        return null;
+      }
+      const host = await hostRegistry.get(hostId, auth.namespaceId);
+      if (!host) {
+        reply.code(404).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+            correlationId: String(request.id),
+            message: `Host "${hostId}" not found.`,
+          }),
+        });
+        return null;
+      }
+      const assignedProjectIds = new Set<string>(host.projectIds ?? []);
+      if (host.projectId) {
+        assignedProjectIds.add(host.projectId);
+      }
+      if (!assignedProjectIds.has(projectId)) {
+        reply.code(403).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            correlationId: String(request.id),
+            details: { permission: 'host project assignment' },
+            message: `Host "${hostId}" is not currently assigned to project "${projectId}".`,
+          }),
+        });
+        return null;
+      }
+      if (distributedExecution?.resolveProjectResidency) {
+        const residency = await distributedExecution.resolveProjectResidency(
+          projectId,
+          auth.namespaceId,
+        );
+        if (residency === 'local-only') {
+          reply.code(409).send({
+            ok: false,
+            error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+              correlationId: String(request.id),
+              details: { path: `projects/${projectId}/executionResidency` },
+              message: `Project "${projectId}" is locked to local-only residency; shared workspace snapshots are refused.`,
+            }),
+          });
+          return null;
+        }
+      }
+      return { namespaceId: auth.namespaceId };
+    };
+
+    scope.put<{ Params: { hostId: string; projectId: string; revision: string } }>(
+      "/hosts/:hostId/snapshots/:projectId/:revision",
+      {
+        bodyLimit: 50 * 1024 * 1024,
+        config: { ux: 'raw' },
+        schema: {
+          tags: ["Hosts"],
+          summary: "Upload a shared workspace snapshot manifest for a project revision",
+          hide: true,
+        },
+      },
+      async (request, reply) => {
+        const { hostId, projectId, revision } = request.params;
+        const authorized = await authorizeSnapshotRequest(request, reply, hostId, projectId, revision);
+        if (!authorized) {
+          return;
+        }
+
+        const body = request.body as { manifest?: unknown; cleanSource?: unknown } | undefined;
+        const query = request.query as { cleanSource?: unknown } | undefined;
+        const isCleanSource = body?.cleanSource === true || query?.cleanSource === 'true';
+        const manifest =
+          body && typeof body.manifest === 'object' && body.manifest !== null && !Array.isArray(body.manifest)
+            ? (body.manifest as Record<string, unknown>)
+            : undefined;
+        if (
+          !manifest ||
+          manifest.version !== 1 ||
+          manifest.projectId !== projectId ||
+          manifest.revision !== revision ||
+          !Array.isArray(manifest.files)
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              correlationId: String(request.id),
+              details: { field: 'manifest' },
+              message: 'Invalid snapshot manifest payload.',
+            }),
+          });
+        }
+
+        const validatedFiles: Array<{ path: string; contentBase64: string }> = [];
+        const seenPaths = new Set<string>();
+        for (const rawEntry of manifest.files) {
+          if (typeof rawEntry !== 'object' || rawEntry === null || Array.isArray(rawEntry)) {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                correlationId: String(request.id),
+                details: { field: 'manifest.files' },
+                message: 'Each snapshot file entry must be an object.',
+              }),
+            });
+          }
+          const entry = rawEntry as Record<string, unknown>;
+          if (typeof entry.path !== 'string' || !isSafeSnapshotFilePath(entry.path)) {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                correlationId: String(request.id),
+                details: { field: 'manifest.files[].path' },
+                message: `Unsafe or excluded snapshot entry path "${String(entry.path ?? '')}".`,
+              }),
+            });
+          }
+          if (seenPaths.has(entry.path)) {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                correlationId: String(request.id),
+                details: { field: 'manifest.files[].path' },
+                message: `Duplicate snapshot entry path "${entry.path}".`,
+              }),
+            });
+          }
+          seenPaths.add(entry.path);
+          if (typeof entry.contentBase64 !== 'string') {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                correlationId: String(request.id),
+                details: { field: 'manifest.files[].contentBase64' },
+                message: `Snapshot entry "${entry.path}" must include string contentBase64.`,
+              }),
+            });
+          }
+          validatedFiles.push({ path: entry.path, contentBase64: entry.contentBase64 });
+        }
+
+        const sorted = [...validatedFiles].sort((a, b) =>
+          a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+        );
+        const hash = createHash('sha256');
+        for (const file of sorted) {
+          const content = Buffer.from(file.contentBase64, 'base64');
+          hash.update(`${file.path}\0${content.length}\0`);
+          hash.update(content);
+          hash.update('\0');
+        }
+        const expected = `rev_${hash.digest('hex')}`;
+        if (expected !== revision) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              correlationId: String(request.id),
+              details: { field: 'manifest.revision' },
+              message: `Snapshot revision mismatch: expected "${expected}", received "${revision}".`,
+            }),
+          });
+        }
+
+        const s3SnapshotKey = `projects/${projectId}/${revision}.json`;
+        const key = `${authorized.namespaceId}::${projectId}::${revision}`;
+        if (snapshotDocs) {
+          await ensureSnapshotsCollection();
+          await snapshotDocs.updateOne<SnapshotDoc>(
+            SNAPSHOTS_COLLECTION,
+            { key: { $eq: key } },
+            {
+              $set: {
+                key,
+                namespaceId: authorized.namespaceId,
+                projectId,
+                revision,
+                s3SnapshotKey,
+                manifest,
+              },
+            },
+            { upsert: true },
+          );
+        } else {
+          inMemorySnapshots.set(key, manifest);
+        }
+
+        if (isCleanSource && leaseQueue) {
+          await leaseQueue.setProjectCleanSource(authorized.namespaceId, projectId, {
+            s3SnapshotKey,
+            workspaceRevision: revision,
+          });
+        }
+
+        return reply.code(200).send({
+          ok: true,
+          data: {
+            s3SnapshotKey,
+            revision,
+            ...(isCleanSource ? { cleanSource: true } : {}),
+          },
+        });
+      },
+    );
+
+    scope.put<{ Params: { projectId: string }; Body: { revision?: unknown } }>(
+      "/api/v1/projects/:projectId/clean-source",
+      {
+        config: { ux: 'raw' },
+        schema: {
+          tags: ["Projects"],
+          summary: "Promote a verified snapshot revision as the project's immutable clean-source baseline",
+          hide: true,
+        },
+      },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        if (
+          auth.source === 'host-runner' ||
+          auth.source === 'api-token' ||
+          auth.source === 'platform-app' ||
+          auth.source === 'recovery-session'
+        ) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              correlationId: String(request.id),
+              details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+              cause: `Credential source "${auth.source}" cannot promote clean-source baselines.`,
+            }),
+          });
+        }
+
+        const { projectId } = request.params;
+        const revision =
+          request.body && typeof request.body === 'object' && typeof request.body.revision === 'string'
+            ? request.body.revision.trim()
+            : '';
+        if (!isSafeSnapshotKeySegment(projectId) || !isSafeSnapshotKeySegment(revision)) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              correlationId: String(request.id),
+              details: { field: 'projectId/revision' },
+              message: 'Invalid clean-source projectId or revision segment.',
+            }),
+          });
+        }
+
+        // Resolve target-project authorization via UnifiedPolicyDecisionPoint (`P1-11`, `ADR-0063` §4.2).
+        const hasUnifiedPdp = (
+          pdp?: IPolicyDecisionPoint,
+        ): pdp is UnifiedPolicyDecisionPoint =>
+          Boolean(
+            pdp &&
+              'enumerateScopedPermissions' in pdp &&
+              typeof pdp.enumerateScopedPermissions === 'function',
+          );
+        let effectivePermissions = auth.permissions;
+        if (hasUnifiedPdp(userAuth?.pdp)) {
+          const principal = request.principal ?? authContextToPrincipal(auth);
+          const scoped = await userAuth.pdp.enumerateScopedPermissions(principal, { projectId });
+          effectivePermissions = scoped.permissions;
+        } else if (access.authEnabled) {
+          return sendAuthError(reply, 403, PERMISSIONS.PROJECTS_WRITE);
+        }
+        if (
+          !permissionSetAllows(effectivePermissions, PERMISSIONS.PROJECTS_WRITE) &&
+          !permissionSetAllows(effectivePermissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)
+        ) {
+          return sendAuthError(reply, 403, PERMISSIONS.PROJECTS_WRITE);
+        }
+        if (distributedExecution?.resolveProjectResidency) {
+          const residency = await distributedExecution.resolveProjectResidency(
+            projectId,
+            auth.namespaceId,
+          );
+          if (residency === 'local-only') {
+            return reply.code(409).send({
+              ok: false,
+              error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+                correlationId: String(request.id),
+                details: { path: `projects/${projectId}/executionResidency` },
+                message: `Project "${projectId}" is locked to local-only residency; cloud clean-source promotion is refused.`,
+              }),
+            });
+          }
+        }
+        const key = `${auth.namespaceId}::${projectId}::${revision}`;
+        let manifest: Record<string, unknown> | undefined;
+        if (snapshotDocs) {
+          await ensureSnapshotsCollection();
+          const [doc] = await snapshotDocs.find<SnapshotDoc>(
+            SNAPSHOTS_COLLECTION,
+            { key: { $eq: key } },
+            { limit: 1 },
+          );
+          manifest = doc?.manifest;
+        } else {
+          manifest = inMemorySnapshots.get(key);
+        }
+        if (!manifest) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              correlationId: String(request.id),
+              message: `Snapshot "${projectId}/${revision}" not found.`,
+            }),
+          });
+        }
+        const s3SnapshotKey = `projects/${projectId}/${revision}.json`;
+        if (!leaseQueue) {
+          return reply.code(503).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE', {
+              correlationId: String(request.id),
+              message: 'Execution lease queue is unavailable.',
+            }),
+          });
+        }
+        await leaseQueue.setProjectCleanSource(auth.namespaceId, projectId, {
+          s3SnapshotKey,
+          workspaceRevision: revision,
+        });
+        return reply.code(200).send({
+          ok: true,
+          data: {
+            projectId,
+            s3SnapshotKey,
+            workspaceRevision: revision,
+          },
+        });
+      },
+    );
+
+    scope.get<{ Params: { hostId: string; projectId: string; revision: string } }>(
+      "/hosts/:hostId/snapshots/:projectId/:revision",
+      {
+        config: { ux: 'raw' },
+        schema: {
+          tags: ["Hosts"],
+          summary: "Download a shared workspace snapshot manifest for a project revision",
+          hide: true,
+        },
+      },
+      async (request, reply) => {
+        const { hostId, projectId, revision } = request.params;
+        const authorized = await authorizeSnapshotRequest(request, reply, hostId, projectId, revision);
+        if (!authorized) {
+          return;
+        }
+
+        const key = `${authorized.namespaceId}::${projectId}::${revision}`;
+        let manifest: Record<string, unknown> | undefined;
+        if (snapshotDocs) {
+          await ensureSnapshotsCollection();
+          const [doc] = await snapshotDocs.find<SnapshotDoc>(
+            SNAPSHOTS_COLLECTION,
+            { key: { $eq: key } },
+            { limit: 1 },
+          );
+          manifest = doc?.manifest;
+        } else {
+          manifest = inMemorySnapshots.get(key);
+        }
+        if (!manifest) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+              correlationId: String(request.id),
+              message: `Snapshot "${projectId}/${revision}" not found.`,
+            }),
+          });
+        }
+        return reply.code(200).send({
+          ok: true,
+          data: { manifest },
+        });
+      },
+    );
+
     // Execute endpoint — public API for CLI/Studio clients (auth required)
     registerExecuteRoutes(
       scope as unknown as Parameters<typeof registerExecuteRoutes>[0],
@@ -1217,8 +2760,26 @@ export async function createServer(
         catalog: userAuth?.catalog,
         getManifests:
           !userAuth?.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
+        leaseQueue,
+        controlPlaneExecutor: distributedExecution?.controlPlaneExecutor,
+        resolveProjectResidency: distributedExecution?.resolveProjectResidency,
+        projectExists: distributedExecution?.projectExists,
       },
     );
+
+    // Preview tunnel control-plane routes (S-424)
+    if (previewManager) {
+      registerPreviewRoutes(
+        scope as unknown as Parameters<typeof registerPreviewRoutes>[0],
+        previewManager,
+        {
+          authEnabled: access.authEnabled,
+          pdp: userAuth?.pdp,
+          hostRegistry,
+          resolveProjectResidency: distributedExecution?.resolveProjectResidency,
+        },
+      );
+    }
 
     const sharedLlmBudgetGuard = access.authEnabled
       ? createLlmBudgetGuard({ kv: (platform as { kvStore?: { incr: (k: string, d: number) => Promise<number>; expire: (k: string, ttl: number) => Promise<boolean>; ttl: (k: string) => Promise<number | null> } }).kvStore })
@@ -1235,7 +2796,10 @@ export async function createServer(
     registerTelemetryRoutes(
       scope as unknown as Parameters<typeof registerTelemetryRoutes>[0],
       logger,
-      { platformApps: userAuth?.platformApps },
+      {
+        platformApps: userAuth?.platformApps,
+        resolveProjectResidency: distributedExecution?.resolveProjectResidency,
+      },
     );
 
     // Unified Platform API — single dispatch for any adapter (auth required)

@@ -235,3 +235,140 @@ test('kb-workflow stays pinned to replicas: 1 (ADR-0037)', () => {
   assert.ok(deployBlock, 'kb-workflow must define deploy block');
   assert.match(deployBlock, /^      replicas:\s*1\s*$/m, 'kb-workflow deploy.replicas must be 1');
 });
+
+function parseProxyHeaders(block) {
+  const map = new Map();
+  for (const line of block.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = /^proxy_set_header\s+(\S+)\s+(.+);$/.exec(trimmed);
+    if (match) {
+      map.set(match[1], match[2].trim());
+    }
+  }
+  return map;
+}
+
+/**
+ * Emulates nginx ngx_http_proxy_module inheritance:
+ * if a location defines ANY proxy_set_header directive, ALL server-level
+ * proxy_set_header directives are discarded for that location (`P1-10`).
+ */
+function evaluateEffectiveNginxLocationHeaders(nginxSource) {
+  const results = [];
+  const serverRegex = /server\s*\{/g;
+  let match;
+  while ((match = serverRegex.exec(nginxSource)) !== null) {
+    let depth = 1;
+    let idx = match.index + match[0].length;
+    const start = idx;
+    while (idx < nginxSource.length && depth > 0) {
+      const ch = nginxSource[idx];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') depth -= 1;
+      idx += 1;
+    }
+    const serverBody = nginxSource.slice(start, idx - 1);
+    const serverNameMatch = /server_name\s+([^;]+);/.exec(serverBody);
+    const serverName = serverNameMatch ? serverNameMatch[1].trim() : 'unknown';
+
+    const locations = [];
+    let strippedServerBody = '';
+    const locRegex = /location\s+(\S+)\s*\{/g;
+    let lastEnd = 0;
+    let locMatch;
+    while ((locMatch = locRegex.exec(serverBody)) !== null) {
+      strippedServerBody += serverBody.slice(lastEnd, locMatch.index);
+      let lDepth = 1;
+      let lIdx = locMatch.index + locMatch[0].length;
+      const lStart = lIdx;
+      while (lIdx < serverBody.length && lDepth > 0) {
+        const ch = serverBody[lIdx];
+        if (ch === '{') lDepth += 1;
+        else if (ch === '}') lDepth -= 1;
+        lIdx += 1;
+      }
+      locations.push({ path: locMatch[1], body: serverBody.slice(lStart, lIdx - 1) });
+      lastEnd = lIdx;
+      locRegex.lastIndex = lIdx;
+    }
+    strippedServerBody += serverBody.slice(lastEnd);
+    const serverHeaders = parseProxyHeaders(strippedServerBody);
+    for (const loc of locations) {
+      const locHeaders = parseProxyHeaders(loc.body);
+      results.push({
+        serverName,
+        path: loc.path,
+        effective: locHeaders.size > 0 ? locHeaders : serverHeaders,
+      });
+    }
+  }
+  return results;
+}
+
+// case: S-425.4
+test('kb-studio cloud container is hardened, same-origin, and paired with single-origin nginx template', () => {
+  const services = parseTopLevelSection(composeRaw, 'services');
+  const studioBlock = services.get('kb-studio');
+  assert.ok(studioBlock, 'missing service kb-studio');
+
+  const studioEnv = extractEnvLines(studioBlock);
+  assert.ok(
+    studioEnv.includes('KB_API_BASE_URL=${KB_STUDIO_API_BASE_URL:-/api/v1}'),
+    'kb-studio must default KB_API_BASE_URL to same-origin /api/v1',
+  );
+  assert.ok(
+    !studioEnv.some((entry) => entry === 'KB_API_BASE_URL=http://kb-gateway:4000/api/v1'),
+    'kb-studio must never leak internal http://kb-gateway:4000 into browser runtime config',
+  );
+  assert.match(studioBlock, /^    read_only:\s*true\s*$/m);
+  assert.match(studioBlock, /^      - ALL\s*$/m);
+  assert.match(studioBlock, /^      - no-new-privileges:true\s*$/m);
+
+  const dockerfileRaw = readFileSync(new URL('../../studio/app/Dockerfile', import.meta.url), 'utf8');
+  assert.match(dockerfileRaw, /^ENV KB_API_BASE_URL=\/api\/v1\s*$/m);
+  assert.match(dockerfileRaw, /^USER kb\s*$/m);
+
+  // Verify the evaluator itself catches broken nginx header inheritance.
+  const brokenSample = `
+    server {
+      server_name broken.example;
+      proxy_set_header X-Internal-Secret "";
+      location /api/ {
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_pass http://kb-gateway:4000;
+      }
+    }
+  `;
+  const [brokenLoc] = evaluateEffectiveNginxLocationHeaders(brokenSample);
+  assert.equal(brokenLoc.effective.has('X-Internal-Secret'), false);
+
+  const nginxRaw = readFileSync(
+    new URL('../../infra/nginx/cloud-gateway-studio.conf.tmpl', import.meta.url),
+    'utf8',
+  );
+  const effectiveLocations = evaluateEffectiveNginxLocationHeaders(nginxRaw);
+  assert.equal(effectiveLocations.length, 6, 'expected 6 explicit location blocks across primary + preview servers');
+  for (const loc of effectiveLocations) {
+    const label = `${loc.serverName} ${loc.path}`;
+    assert.equal(loc.effective.get('Host'), '$host', `${label} must preserve Host`);
+    assert.equal(loc.effective.get('X-Forwarded-Host'), '$host', `${label} must forward Host`);
+    assert.equal(loc.effective.get('X-Forwarded-Proto'), '$scheme', `${label} must forward scheme`);
+    assert.equal(loc.effective.get('X-Internal-Secret'), '""', `${label} must strip X-Internal-Secret`);
+    assert.equal(loc.effective.get('X-KB-Auth-User-Id'), '""', `${label} must strip X-KB-Auth-User-Id`);
+    assert.equal(loc.effective.get('X-KB-Auth-Permissions'), '""', `${label} must strip X-KB-Auth-Permissions`);
+    if (
+      loc.path === '/hosts/' ||
+      loc.path === '/api/' ||
+      loc.serverName.includes('KB_PREVIEW_DOMAIN')
+    ) {
+      assert.equal(loc.effective.get('Upgrade'), '$http_upgrade', `${label} must forward Upgrade`);
+      assert.equal(loc.effective.get('Connection'), '$connection_upgrade', `${label} must forward Connection`);
+    }
+  }
+  assert.match(nginxRaw, /location \/hosts\/ \{[\s\S]*?client_max_body_size 55m;[\s\S]*?proxy_pass http:\/\/kb-gateway:4000;/);
+  assert.match(nginxRaw, /location \/api\/ \{[\s\S]*?proxy_buffering off;[\s\S]*?proxy_pass http:\/\/kb-gateway:4000;/);
+  assert.match(nginxRaw, /location \/auth\/ \{[\s\S]*?proxy_pass http:\/\/kb-gateway:4000;/);
+  assert.match(nginxRaw, /location \/plugins\/ \{[\s\S]*?proxy_pass http:\/\/kb-gateway:4000;/);
+  assert.match(nginxRaw, /server_name \*\.\$\{KB_PREVIEW_DOMAIN\};[\s\S]*?location \/ \{[\s\S]*?proxy_pass http:\/\/kb-gateway:4000;/);
+});

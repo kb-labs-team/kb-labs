@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { SnapshotStorage } from '../../history/index.js';
 import { ContextHistory, DEFAULT_CONTEXT_SETTINGS } from '../../core/planning/context-history.js';
 import { readContextReport } from '../../core/planning/context-snapshot.js';
@@ -12,7 +12,7 @@ import { eventUsage, summarizeUsage } from '../session-usage.js';
 async function load(ctx: PluginContextV3, input: RestInput) {
   const params = input.params as Record<string, unknown> | undefined;
   const id = validSessionId(params?.sessionId);
-  const manager = new SessionManager(ctx.cwd, ctx.tenantId);
+  const manager = createProjectSessionManager(ctx);
   const session = await manager.loadSession(id);
   if (!session) { throw new Error('Session not found'); }
   return { id, params, manager, session, turns: await manager.getTurns(id) };
@@ -47,7 +47,7 @@ export const proposeCompactionHandler = defineHandler({
     const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
     const instructions = (input.body as { instructions?: unknown } | undefined)?.instructions;
     if (instructions !== undefined && typeof instructions !== 'string') { throw new Error('Invalid instructions'); }
-    return proposeSessionCompaction(ctx.cwd, id, instructions);
+    return proposeSessionCompaction(ctx.cwd, id, instructions, ctx);
   },
 });
 export const decideCompactionHandler = defineHandler({
@@ -57,7 +57,7 @@ export const decideCompactionHandler = defineHandler({
     const proposalId = validSessionId(params?.proposalId);
     const apply = (input.body as { apply?: unknown } | undefined)?.apply;
     if (typeof apply !== 'boolean') { throw new Error('Provide an apply decision'); }
-    return decideSessionCompaction(ctx.cwd, id, proposalId, apply);
+    return decideSessionCompaction(ctx.cwd, id, proposalId, apply, ctx);
   },
 });
 export const usageHandler = defineHandler({

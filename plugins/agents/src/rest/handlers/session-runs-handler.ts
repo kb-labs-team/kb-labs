@@ -1,5 +1,5 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { resolveLiveSessionRun } from '../session-transport.js';
 import { SessionControls } from '../session-controls.js';
 import { buildRunTree, findRunNode } from '../run-tree.js';
@@ -8,7 +8,7 @@ import { validSessionId } from './session-organization-handler.js';
 async function load(ctx: PluginContextV3, input: RestInput) {
   const params = input.params as Record<string, unknown> | undefined;
   const sessionId = validSessionId(params?.sessionId);
-  const manager = new SessionManager(ctx.cwd, ctx.tenantId);
+  const manager = createProjectSessionManager(ctx);
   if (!await manager.loadSession(sessionId)) { throw new Error('Session not found'); }
   const events = await manager.getSessionEvents(sessionId);
   const controls = await SessionControls.read(ctx.cwd, sessionId);

@@ -23,6 +23,16 @@ To keep navigation, Home `/`, Marketplace, and documentation consistent across E
 - **Apps (`Приложения`)**: UI-bearing Studio workspace extensions that users open and pin in Studio navigation (a subset of installed packages; CLI-only plugins such as Mind/Review and Adapters live in Marketplace, not the Apps rail).
 - **Plugins / Adapters (`Плагины` / `Адаптеры`)**: concrete package kinds managed inside Marketplace.
 
+### Distributed execution plane, project-assigned nodes, and transparent plugin containment (post-Release-1)
+
+- **Post-Release-1 scope (`release: false`):** Release 1 `local` mode remains untouched with zero embedded node, queue, or pull-lease overhead. All distributed execution cases (`S-420`–`S-425`) stay outside Release 1 gating until explicitly promoted.
+- **Project-assigned nodes without user-facing "Space" UI:** Admins assign outbound-connected `kb-node` workers (carrying a hardware passport of CPU/RAM/Disk/GPU) to projects. End-users see only Projects, Agent Sessions, Workflows, Preview, and Commit — never "Space" bars, `Sleep/Wake` toggles, or `CPU/GPU` pickers. Interactive `ctx.cwd` uses sticky single-node affinity with S3 revision failover on `drain`/loss; clean-ref `workflow`/`cron` runs fan out across assigned nodes.
+- **Zero stack-guessing & physical capsule split:** The platform does not infer tech stacks or run implicit buildpacks; remote runtime materialization may pass `installDeps: false` to skip automatic `pnpm install`. On `kb-node`, the project's command runtime keeps a persistent writable rootfs/dockerd volume, while every plugin invocation executes in its own immutable `--read-only --cap-drop=ALL` OS cell with fail-closed mount projection and read-only overlays for `.git/hooks`, `.git/config`, and `.kb`. Plugins keep zero cloud/node branching (`0` `if (isCloud)`) and `git.push` / Draft PR credentials stay exclusively in the Control Plane.
+- **Transparent Studio trust & no iframes:** Studio avoids `<iframe sandbox>` plugin wrappers; both `studio/app/server.js` and `services/gateway/app/src/studio/static.ts` move to strict `'self'` CSP (self-hosted fonts, nonce/same-origin bootstrap config, `HttpOnly; Secure; SameSite=Strict` cookies) backed by a transparent Trust Matrix and Permission Diff Gate on plugin updates.
+- **Explicit preview plugin & execution residency:** Live previews go through `@kb-labs/preview` (CLI/MCP tool/Workflow step/`Apps → Preview`) over a separate registrable preview domain with RBAC and TTL. Execution preference supports `local-only` (hard lock excluding cloud registration, sync, and telemetry; never uploading `.kb/**` or `.kb/kb.config.local.jsonc`), `prefer-local`, and `prefer-cloud` (prompting on cloud outage instead of silently falling back locally).
+
+See [ADR-0064](../adr/0064-distributed-execution-plane-and-project-nodes.md). Cases: S-420, S-421, S-422, S-423, S-424, S-425.
+
 ## 2026-12-23
 
 ### Local plugin install/link ergonomics and unified `package.json` version

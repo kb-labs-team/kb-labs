@@ -4,7 +4,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import type { Turn } from '../../contracts/index.js';
 import { agentSessionNotFound } from './session-errors.js';
 
@@ -33,7 +33,7 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
 
       ctx.platform.logger.info(`[get-session-turns] cwd: ${ctx.cwd}, sessionId: ${sessionId}`);
       ctx.platform.logger.info(`[get-session-turns] turnsPath: ${sessionManager.getTurnsPath(sessionId)}`);

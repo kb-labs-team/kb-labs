@@ -247,11 +247,20 @@ services:
       - "${KB_STUDIO_HOST_PORT:-3002}:3000"
     environment:
       - NODE_ENV=production
-      - KB_API_BASE_URL=http://kb-gateway:4000/api/v1
+      - KB_API_BASE_URL=${KB_STUDIO_API_BASE_URL:-/api/v1}
+      - KB_GATEWAY_ORIGIN=${KB_STUDIO_GATEWAY_ORIGIN:-http://kb-gateway:4000}
+      - KB_STUDIO_ENABLE_DEV_PROXY=${KB_STUDIO_ENABLE_DEV_PROXY:-false}
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     mem_limit: ${KB_STUDIO_MEM_LIMIT:-256m}
     cpus: ${KB_STUDIO_CPUS:-0.5}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "Promise.all([fetch('http://127.0.0.1:3000/'),fetch('http://127.0.0.1:3000/health')]).then(rs=>process.exit(rs.every(r=>r.ok)?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

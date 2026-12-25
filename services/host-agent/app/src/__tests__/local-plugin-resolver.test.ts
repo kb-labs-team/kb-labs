@@ -104,4 +104,32 @@ describe('LocalPluginResolver', () => {
     plugins = await resolver.listPlugins();
     expect(plugins.length).toBe(1);
   });
+
+  // case: S-421.1
+  it('resolve honors explicit projectRootsById inside allowedPaths and rejects escaping mappings', async () => {
+    const projectDir = join(testDir, 'proj-alpha');
+    const pluginDir = join(projectDir, 'my-plugin');
+    const outsideDir = createTestDir();
+    try {
+      writeManifest(pluginDir, '@kb-labs/alpha-plugin');
+
+      const resolver = new LocalPluginResolver(
+        [projectDir],
+        { approvedPins: [] },
+        undefined,
+        {
+          'proj-alpha': projectDir,
+          'proj-escape': outsideDir,
+        },
+      );
+      const resolved = await resolver.resolve('@kb-labs/alpha-plugin', 'dist/handler.js', 'proj-alpha');
+      expect(resolved.pluginRoot).toBe(pluginDir);
+
+      await expect(
+        resolver.resolve('@kb-labs/alpha-plugin', 'dist/handler.js', 'proj-escape'),
+      ).rejects.toThrow(/escapes allowedPaths/i);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
 });

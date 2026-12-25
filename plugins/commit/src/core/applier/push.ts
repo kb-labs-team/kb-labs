@@ -7,6 +7,36 @@ import type { PushResult } from '../../contracts/index.js';
 import type { PushOptions } from '../types';
 import { getCurrentBranch, isProtectedBranch } from '../analyzer/git-status';
 
+export interface PushCommitsOptions extends PushOptions {
+  /** Fail closed before git fetch/push when no vaultPush delegate is supplied. */
+  requireVaultPush?: boolean;
+}
+
+export interface VaultPushPolicyContext {
+  readonly mode?: 'local' | 'secured';
+  readonly runtimeMode?: 'local' | 'secured';
+  readonly executionHostType?: 'local' | 'cloud';
+}
+
+/**
+ * Determine whether git push must delegate through the Control-Plane vault push
+ * bridge. Cloud execution nodes never allow `KB_ALLOW_LOCAL_GIT_PUSH` bypass.
+ */
+export function shouldRequireVaultPush(ctx?: VaultPushPolicyContext): boolean {
+  if (
+    ctx?.executionHostType === 'cloud' ||
+    process.env.KB_EXECUTION_HOST_TYPE === 'cloud' ||
+    process.env.KB_DISTRIBUTED_EXECUTION === 'true'
+  ) {
+    return true;
+  }
+  const allowLocalPush = process.env.KB_ALLOW_LOCAL_GIT_PUSH === 'true';
+  if (allowLocalPush) {
+    return false;
+  }
+  return ctx?.runtimeMode === 'secured' || ctx?.mode === 'secured' || process.env.KB_SECURED_MODE === 'true';
+}
+
 /**
  * Push commits to remote repository
  *
@@ -14,7 +44,7 @@ import { getCurrentBranch, isProtectedBranch } from '../analyzer/git-status';
  * @param options - Push options
  * @returns Push result
  */
-export async function pushCommits(cwd: string, options?: PushOptions): Promise<PushResult> {
+export async function pushCommits(cwd: string, options?: PushCommitsOptions): Promise<PushResult> {
   const git: SimpleGit = simpleGit(cwd);
   const remote = options?.remote || 'origin';
 
@@ -33,8 +63,24 @@ export async function pushCommits(cwd: string, options?: PushOptions): Promise<P
       };
     }
 
-    // Check how many commits ahead of remote
-    const commitsToPush = await countCommitsToPush(git, remote, branch);
+    const requiresVaultPush =
+      options?.requireVaultPush === true ||
+      process.env.KB_EXECUTION_HOST_TYPE === 'cloud' ||
+      process.env.KB_DISTRIBUTED_EXECUTION === 'true';
+    if (requiresVaultPush && !options?.vaultPush) {
+      return {
+        success: false,
+        remote,
+        branch,
+        commitsPushed: 0,
+        error: 'Refusing unauthenticated local git push without a vault push delegate.',
+      };
+    }
+
+    // Check how many commits ahead of remote (skip unauthenticated fetch when delegating)
+    const commitsToPush = await countCommitsToPush(git, remote, branch, {
+      skipFetch: Boolean(options?.vaultPush),
+    });
 
     if (commitsToPush === 0) {
       return {
@@ -43,6 +89,19 @@ export async function pushCommits(cwd: string, options?: PushOptions): Promise<P
         branch,
         commitsPushed: 0,
       };
+    }
+
+    if (options?.vaultPush) {
+      const delegated = await options.vaultPush({
+        cwd,
+        remote,
+        branch,
+        force: Boolean(options.force),
+        commitsToPush,
+      });
+      return delegated.error
+        ? { ...delegated, error: redactSecrets(cleanGitError(delegated.error)) }
+        : delegated;
     }
 
     // Push to remote
@@ -57,7 +116,7 @@ export async function pushCommits(cwd: string, options?: PushOptions): Promise<P
     };
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
-    const message = cleanGitError(raw);
+    const message = redactSecrets(cleanGitError(raw));
     const branch = await getCurrentBranch(cwd).catch(() => 'unknown');
 
     return {
@@ -68,6 +127,13 @@ export async function pushCommits(cwd: string, options?: PushOptions): Promise<P
       error: message,
     };
   }
+}
+
+function redactSecrets(message: string): string {
+  return message
+    .replace(/(\bhttps?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+    .replace(/\b(Bearer\s+)[^\s]+/gi, '$1[REDACTED]')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+)\b/g, '[REDACTED]');
 }
 
 function cleanGitError(message: string): string {
@@ -84,11 +150,14 @@ function cleanGitError(message: string): string {
 async function countCommitsToPush(
   git: SimpleGit,
   remote: string,
-  branch: string
+  branch: string,
+  options?: { skipFetch?: boolean }
 ): Promise<number> {
   try {
-    // First fetch to ensure we have latest remote refs
-    await git.fetch(remote, branch);
+    if (!options?.skipFetch) {
+      // First fetch to ensure we have latest remote refs
+      await git.fetch(remote, branch);
+    }
 
     // Count commits between remote and local
     const result = await git.raw([

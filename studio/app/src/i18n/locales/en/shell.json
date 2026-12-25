@@ -253,6 +253,7 @@
     },
     "settingsTabs": {
       "appearance": "Appearance",
+      "execution": "Execution",
       "navigation": "Navigation",
       "privacy": "Data & Privacy",
       "experimental": "Experimental",

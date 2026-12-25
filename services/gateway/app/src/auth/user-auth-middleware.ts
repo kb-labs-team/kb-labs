@@ -643,6 +643,7 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       assurance,
       userId: payload.userId,
       tokenId: payload.jti,
+      ...(payload.familyId ? { sessionFamilyId: payload.familyId } : {}),
       namespaceId: payload.tenantId,
       tier: 'free',
       permissions: scoped.permissions,

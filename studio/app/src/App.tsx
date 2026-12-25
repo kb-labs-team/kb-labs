@@ -13,6 +13,7 @@ import { router } from './router';
 import { DevToolsProvider } from './providers/devtools-provider';
 import { DevToolsPanel } from './components/devtools/devtools-panel';
 import { ProjectContextProvider } from './providers/project-context-provider';
+import { CloudOutageFallbackHost } from './modules/settings/components/cloud-outage-fallback-host';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -40,6 +41,7 @@ export function App() {
                     <DevToolsPanel />
                   </DevToolsProvider>
                 </DataSourcesProvider>
+                <CloudOutageFallbackHost />
               </ProjectContextProvider>
             </QueryClientProvider>
           </AuthProvider>

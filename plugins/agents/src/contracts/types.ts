@@ -303,6 +303,9 @@ export interface TwoTierMemoryConfig {
  */
 export interface AgentConfig {
   workingDir: string;
+  tenantId?: string;
+  projectId?: string;
+  documentDatabase?: import('@kb-labs/sdk').IDocumentDatabase;
   sessionStorageDir?: string;
   maxIterations: number;
   temperature: number;

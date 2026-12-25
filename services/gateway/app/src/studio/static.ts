@@ -18,6 +18,7 @@
  * The handler runs as an early `onRequest` hook so the SPA shell and its
  * assets are reachable before login; it never answers reserved gateway paths.
  */
+import { createHash } from "node:crypto";
 import { readFile, stat, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -61,6 +62,83 @@ const MIME: Readonly<Record<string, string>> = {
 
 /** rspack emits `[name].[contenthash:8].ext` in production builds. */
 const HASHED_ASSET = /[.-][0-9a-f]{8,}\.[A-Za-z0-9]+$/;
+
+export function deriveConnectOrigins(rawUrls: readonly (string | undefined)[]): string[] {
+  const origins: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string): void => {
+    if (!seen.has(value)) {
+      seen.add(value);
+      origins.push(value);
+    }
+  };
+  for (const raw of rawUrls) {
+    if (typeof raw !== "string") {
+      continue;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || !/^(?:https?|wss?):\/\//i.test(trimmed)) {
+      continue;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      // Ignore malformed URLs — runtime config falls back safely.
+      continue;
+    }
+    if (parsed.protocol === "http:") {
+      add(parsed.origin);
+      add(`ws://${parsed.host}`);
+    } else if (parsed.protocol === "https:") {
+      add(parsed.origin);
+      add(`wss://${parsed.host}`);
+    } else if (parsed.protocol === "ws:") {
+      add(parsed.origin);
+      add(`http://${parsed.host}`);
+    } else if (parsed.protocol === "wss:") {
+      add(parsed.origin);
+      add(`https://${parsed.host}`);
+    }
+  }
+  return origins;
+}
+
+/**
+ * Build the strict self-origin Content-Security-Policy header for Studio HTML and assets.
+ */
+export function buildStudioCspHeader(options?: {
+  scriptSha256?: string;
+  connectOrigins?: readonly string[];
+}): string {
+  const scriptSrc = options?.scriptSha256
+    ? `'self' 'sha256-${options.scriptSha256}'`
+    : "'self'";
+  const extraConnect: string[] = [];
+  const seen = new Set<string>(["'self'"]);
+  for (const origin of options?.connectOrigins ?? []) {
+    const trimmed = origin.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      extraConnect.push(trimmed);
+    }
+  }
+  const connectSrc = ["'self'", ...extraConnect].join(" ");
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc}`,
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
+    "img-src 'self' data: blob:",
+    `connect-src ${connectSrc}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ].join("; ");
+}
 
 export class StudioAssetsMissingError extends Error {
   readonly envelope: ErrorEnvelope;
@@ -219,9 +297,25 @@ export async function createStudioStatic(
     runtimeConfig.KB_EVENTS_BASE_URL = studio.eventsBaseUrl;
   }
   // `<` is escaped so a configured value can never close the script element.
-  const configScript = `<script>window.__KB_STUDIO_CONFIG__ = ${JSON.stringify(
+  const inlineScriptBody = `window.__KB_STUDIO_CONFIG__ = ${JSON.stringify(
     runtimeConfig,
-  ).replace(/</g, "\\u003c")};</script>`;
+  ).replace(/</g, "\\u003c")};`;
+  const configScript = `<script>${inlineScriptBody}</script>`;
+  const scriptSha256 = createHash("sha256")
+    .update(inlineScriptBody, "utf8")
+    .digest("base64");
+  const connectOrigins = deriveConnectOrigins([
+    studio.apiBaseUrl,
+    studio.eventsBaseUrl,
+  ]);
+  const cspHeader = buildStudioCspHeader({ scriptSha256, connectOrigins });
+
+  const applySecurityHeaders = (reply: FastifyReply): FastifyReply =>
+    reply
+      .header("Content-Security-Policy", cspHeader)
+      .header("X-Content-Type-Options", "nosniff")
+      .header("X-Frame-Options", "DENY")
+      .header("Referrer-Policy", "strict-origin-when-cross-origin");
 
   const sendIndex = async (
     request: FastifyRequest,
@@ -231,7 +325,7 @@ export async function createStudioStatic(
       "</head>",
       () => `${configScript}</head>`,
     );
-    return reply
+    return applySecurityHeaders(reply)
       .code(200)
       .header("Content-Type", MIME[".html"])
       .header("Cache-Control", "no-cache")
@@ -255,7 +349,7 @@ export async function createStudioStatic(
       if (file) {
         const { target, real } = file;
         const data = await readFile(real);
-        return reply
+        return applySecurityHeaders(reply)
           .code(200)
           .header(
             "Content-Type",

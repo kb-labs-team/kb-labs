@@ -1,0 +1,144 @@
+# Single-origin reverse-proxy template for cloud KB Labs deployments (S-425.4, ADR-0064).
+#
+# Topology:
+# - Primary Studio & Control-Plane domain (${KB_STUDIO_DOMAIN}):
+#     /hosts/*   -> kb-gateway:4000 (WSS /hosts/connect + 50 MiB workspace snapshots)
+#     /api/*     -> kb-gateway:4000 (unbuffered NDJSON /api/v1/execute, SSE, WS, /api/auth/*)
+#     /auth/*    -> kb-gateway:4000 (OAuth/OIDC callbacks)
+#     /plugins/* -> kb-gateway:4000 (dynamic Module Federation plugin UI bundles)
+#     /*         -> kb-studio:3000  (stateless non-root read-only SPA container)
+#   This preserves strict connect-src 'self' and SameSite=Strict host-only cookies while
+#   allowing zero-downtime Studio rollouts without restarting kb-gateway or dropping
+#   outbound kb-node WSS connections.
+# - Isolated preview wildcard domain (*.${KB_PREVIEW_DOMAIN}):
+#     Separate registrable domain routing preview traffic through kb-gateway:4000 (S-424).
+#
+# NOTE (nginx proxy_set_header inheritance — P1-10):
+# In nginx, defining ANY proxy_set_header directive inside a location block discards ALL
+# server-level proxy_set_header directives for that location. Every location block below
+# therefore declares the COMPLETE forwarding and internal-header stripping policy explicitly.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${KB_STUDIO_DOMAIN};
+
+    ssl_certificate     ${KB_STUDIO_TLS_CERT};
+    ssl_certificate_key ${KB_STUDIO_TLS_KEY};
+
+    # Outbound kb-node WSS control plane + 50 MiB workspace snapshot PUT/GET.
+    location /hosts/ {
+        client_max_body_size 55m;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_pass http://kb-gateway:4000;
+    }
+
+    # REST API, unbuffered NDJSON /api/v1/execute, SSE, WS, and /api/auth/* aliases.
+    location /api/ {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_pass http://kb-gateway:4000;
+    }
+
+    # OAuth / OIDC callbacks.
+    location /auth/ {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_pass http://kb-gateway:4000;
+    }
+
+    # Dynamic Module Federation plugin UI bundles served by backend.
+    location /plugins/ {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_pass http://kb-gateway:4000;
+    }
+
+    # Stateless Studio SPA container — independent rollouts with zero WSS churn.
+    location / {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_pass http://kb-studio:3000;
+    }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name *.${KB_PREVIEW_DOMAIN};
+
+    ssl_certificate     ${KB_PREVIEW_TLS_CERT};
+    ssl_certificate_key ${KB_PREVIEW_TLS_KEY};
+
+    # Keep preview domain completely isolated from Studio cookies and internal headers.
+    location / {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_pass http://kb-gateway:4000;
+    }
+}

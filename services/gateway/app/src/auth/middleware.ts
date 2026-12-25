@@ -155,6 +155,32 @@ function isHostRunnerAllowedRoute(method: string, routePath: string, hostId: str
   if ((method === 'GET' || method === 'DELETE') && routePath === ownHostPath) {
     return true;
   }
+  if (method === 'POST' && routePath === `${ownHostPath}/leases/claim`) {
+    return true;
+  }
+  if (method === 'POST' && routePath === `${ownHostPath}/logs`) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
+    routePath.startsWith(`${ownHostPath}/leases/`) &&
+    (routePath.endsWith('/complete') || routePath.endsWith('/renew'))
+  ) {
+    const suffix = routePath.endsWith('/complete') ? '/complete' : '/renew';
+    const leaseSegment = routePath.slice(`${ownHostPath}/leases/`.length, -suffix.length);
+    if (leaseSegment.length > 0 && !leaseSegment.includes('/')) {
+      return true;
+    }
+  }
+  if (
+    (method === 'PUT' || method === 'GET') &&
+    routePath.startsWith(`${ownHostPath}/snapshots/`)
+  ) {
+    const parts = routePath.slice(`${ownHostPath}/snapshots/`.length).split('/');
+    if (parts.length === 2 && parts[0]!.length > 0 && parts[1]!.length > 0) {
+      return true;
+    }
+  }
   if (/^\/api\/v1\/projects\/[^/]+\/mcp(?:\/.*)?$/.test(routePath)) {
     return true;
   }

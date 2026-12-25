@@ -58,6 +58,8 @@ export interface PluginContextDescriptor {
   projectId?: string;
   /** Security mode enforced by the host for this execution. */
   readonly mode?: 'local' | 'secured';
+  /** Trusted host type where this execution runs (local vs cloud execution node). */
+  readonly executionHostType?: 'local' | 'cloud';
   /** Authenticated user identity resolved by the host. */
   readonly userId?: string;
   /** JSON-serializable caller RBAC identity and granted permissions (ADR-0063 §5.2). */

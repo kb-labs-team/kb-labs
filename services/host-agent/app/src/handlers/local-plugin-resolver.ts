@@ -12,13 +12,22 @@
  * @see ADR-0017: Workspace Agent Architecture (INV-1: plugin executes where files are)
  */
 
-import { resolve, normalize, join, sep, basename } from 'node:path';
+import { resolve, normalize, join, sep, basename, isAbsolute } from 'node:path';
 import { readdir, readFile, stat, lstat, realpath } from 'node:fs/promises';
 import { openCatalog } from '@kb-labs/core-registry';
 import { createExtensionStore, resolveEntryDir } from '@kb-labs/core-extension-store';
 import { canonicalizeProjectPath, deriveProjectId } from '@kb-labs/core-project-registry';
-import { getHandlerPermissions, isManifestV3, type MarketplaceLock, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
+import { getHandlerPermissions, isManifestV3, type ManifestV3, type MarketplaceLock, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import { resolveCliHandlerPath } from '@kb-labs/core-platform';
+import {
+  buildPluginRuntimeProvenancePayload,
+  cleanupImmutableStagedDir,
+  isSha256Sri,
+  parseTrustedEd25519PublicKey,
+  stageImmutablePluginRuntimeTree,
+  verifyEd25519Signature,
+  verifyPluginInMarketplaceLock,
+} from '../provenance.js';
 
 export interface ResolvedPlugin {
   pluginRoot: string;
@@ -40,8 +49,29 @@ export interface MarketplaceExecutionRequest {
   input: unknown;
 }
 
+export interface ResolvedCloudPlugin extends ResolvedPlugin {
+  exactEntryRoot: string;
+  sourcePluginRoot: string;
+  relativeHandlerPath: string;
+  stagingHolderDir: string;
+  stagedPluginRoot: string;
+  runtimeTreeIntegrity: string;
+}
+
 export interface HostMarketplacePolicy {
-  approvedPins: Array<{ package: string; version: string; integrity: string }>;
+  approvedPins: Array<{
+    package: string;
+    version: string;
+    integrity: string;
+    treeIntegrity?: string;
+    signature?: string;
+    signatureSubject?: string;
+  }>;
+}
+
+export interface CloudProvenanceOptions {
+  trustedPublicKeyPem?: string;
+  marketplaceLockPath?: string;
 }
 
 export interface ResolvedMarketplaceExecution extends ResolvedPlugin {
@@ -62,7 +92,217 @@ export class LocalPluginResolver {
   constructor(
     private readonly allowedPaths: string[],
     private readonly marketplacePolicy: HostMarketplacePolicy = { approvedPins: [] },
+    private readonly extensionStoreRoot?: string,
+    private readonly projectRootsById?: Readonly<Record<string, string>>,
+    private readonly provenanceOptions?: CloudProvenanceOptions,
   ) {}
+
+  private async resolveVerifiedStoreEntry(
+    pluginId: string,
+    version: string,
+    integrity: string,
+  ): Promise<{ pluginRoot: string; exactEntryRoot: string; manifest: ManifestV3 }> {
+    const store = createExtensionStore(
+      this.extensionStoreRoot ? { root: this.extensionStoreRoot } : undefined,
+    );
+    const stored = await store.lookup({
+      name: pluginId,
+      version,
+      expectedIntegrity: integrity,
+    });
+    if (!stored || stored.entry.kind !== 'plugin' || stored.entry.name !== pluginId || stored.entry.version !== version) {
+      throw new Error(`Pinned Marketplace plugin is not present in the local extension store: ${pluginId}@${version}`);
+    }
+    const expectedEntryDir = resolveEntryDir(store.root, pluginId, version);
+    const expectedEntryInfo = await lstat(expectedEntryDir);
+    if (!expectedEntryInfo.isDirectory() || expectedEntryInfo.isSymbolicLink()) {
+      throw new Error('Marketplace store entry is not a canonical directory');
+    }
+    const storeEntriesRoot = await realpath(store.entriesDir);
+    const exactEntryRoot = join(storeEntriesRoot, basename(expectedEntryDir));
+    if (await realpath(expectedEntryDir) !== exactEntryRoot
+      || resolve(stored.entryDir) !== resolve(expectedEntryDir)
+      || await realpath(stored.entryDir) !== exactEntryRoot) {
+      throw new Error('Marketplace store entry does not match the exact pinned version directory');
+    }
+    const metadataPath = join(expectedEntryDir, 'entry.json');
+    const metadataInfo = await lstat(metadataPath);
+    if (!metadataInfo.isFile() || metadataInfo.isSymbolicLink()
+      || await realpath(metadataPath) !== join(exactEntryRoot, 'entry.json')) {
+      throw new Error('Marketplace store metadata is not inside the exact pinned version directory');
+    }
+    const manifest = stored.entry.manifest;
+    if (!manifest || !isManifestV3(manifest) || manifest.id !== pluginId || manifest.version !== version) {
+      throw new Error(`Stored plugin manifest does not match the project pin: ${pluginId}@${version}`);
+    }
+    const pluginRoot = await realpath(stored.packageRoot);
+    if (!pluginRoot.startsWith(exactEntryRoot + sep)) {
+      throw new Error('Marketplace package root is outside the exact pinned extension store entry');
+    }
+    return { pluginRoot, exactEntryRoot, manifest };
+  }
+
+  /**
+   * Resolve an approved, Ed25519-signed, fully staged cloud plugin directly
+   * from the extension store without trusting local store metadata as
+   * provenance or tying lookup to `deriveProjectId(allowedPath)` (`P0-6`).
+   */
+  async resolveVerifiedCloudPlugin(
+    pluginId: string,
+    handlerRef: string,
+    expectedVersion?: string,
+  ): Promise<ResolvedCloudPlugin> {
+    if (!pluginId.trim() || !handlerRef.trim()) {
+      throw new Error('Verified cloud plugin execution requires non-empty pluginId and handlerRef');
+    }
+    const normalizedExpectedVersion = expectedVersion?.trim();
+    if (!normalizedExpectedVersion || normalizedExpectedVersion === '0.0.0') {
+      throw new Error(
+        `Verified cloud plugin execution requires an authorized pluginVersion for "${pluginId}"`,
+      );
+    }
+
+    const matchingPins = this.marketplacePolicy.approvedPins.filter(
+      (pin) =>
+        pin.package === pluginId &&
+        pin.version === normalizedExpectedVersion &&
+        Boolean(pin.integrity?.trim()),
+    );
+    const uniquePinKeys = new Set(
+      matchingPins.map(
+        (pin) =>
+          `${pin.version}\0${pin.integrity}\0${pin.treeIntegrity ?? ''}\0${pin.signature ?? ''}`,
+      ),
+    );
+    if (uniquePinKeys.size === 0) {
+      throw new Error(
+        `Cloud plugin is not approved by Host Agent pin policy: ${pluginId}@${normalizedExpectedVersion}`,
+      );
+    }
+    if (uniquePinKeys.size > 1) {
+      throw new Error(
+        `Cloud plugin pin policy is ambiguous for package: ${pluginId}@${normalizedExpectedVersion}`,
+      );
+    }
+    const pin = matchingPins[0]!;
+
+    if (
+      handlerRef.includes('\0') ||
+      handlerRef.includes('\\') ||
+      isAbsolute(handlerRef)
+    ) {
+      throw new Error(`Invalid handlerRef (path traversal): ${handlerRef}`);
+    }
+    const normalized = normalize(handlerRef);
+    if (
+      normalized === '.' ||
+      normalized.startsWith('..') ||
+      normalized.includes(`..${sep}`) ||
+      isAbsolute(normalized)
+    ) {
+      throw new Error(`Invalid handlerRef (path traversal): ${handlerRef}`);
+    }
+
+    const publicKeyPem =
+      this.provenanceOptions?.trustedPublicKeyPem?.trim() ||
+      process.env.KB_TRUSTED_ARTIFACT_PUBLIC_KEY?.trim() ||
+      '';
+    const trustedKey = parseTrustedEd25519PublicKey(publicKeyPem);
+
+    // Zero fallback to local store metadata: require explicit signed treeIntegrity.
+    if (!isSha256Sri(pin.treeIntegrity)) {
+      throw new Error(
+        `Verified cloud plugin requires an approved sha256 treeIntegrity digest in pin policy for ${pluginId}@${pin.version}`,
+      );
+    }
+    const pinSignature = pin.signature?.trim();
+    if (!pinSignature) {
+      throw new Error(
+        `Verified cloud plugin requires an Ed25519 signature in pin policy for ${pluginId}@${pin.version}`,
+      );
+    }
+
+    const store = createExtensionStore(
+      this.extensionStoreRoot ? { root: this.extensionStoreRoot } : undefined,
+    );
+    const lockPath =
+      this.provenanceOptions?.marketplaceLockPath?.trim() ||
+      process.env.KB_MARKETPLACE_LOCK_PATH?.trim() ||
+      join(this.extensionStoreRoot ?? store.root, 'marketplace.lock');
+
+    const lockEntry = await verifyPluginInMarketplaceLock(
+      lockPath,
+      pluginId,
+      pin.version,
+      pin.integrity,
+      trustedKey,
+    );
+
+    verifyEd25519Signature(
+      buildPluginRuntimeProvenancePayload({
+        package: pluginId,
+        version: pin.version,
+        integrity: pin.integrity,
+        artifactSha256: lockEntry.artifactSha256,
+        treeIntegrity: pin.treeIntegrity,
+      }),
+      pinSignature,
+      trustedKey,
+      `approvedPluginPin ${pluginId}@${pin.version}`,
+    );
+
+    const { pluginRoot, exactEntryRoot } = await this.resolveVerifiedStoreEntry(
+      pluginId,
+      pin.version,
+      pin.integrity,
+    );
+
+    const staged = await stageImmutablePluginRuntimeTree({
+      exactEntryRoot,
+      pluginRoot,
+      pluginId,
+    });
+    try {
+      if (staged.runtimeTreeIntegrity !== pin.treeIntegrity) {
+        throw new Error(
+          `Installed plugin tree integrity mismatch for ${pluginId}@${pin.version}: expected ${pin.treeIntegrity}, got ${staged.runtimeTreeIntegrity}`,
+        );
+      }
+
+      const candidateHandler = resolve(staged.stagedPluginRoot, normalized);
+      let distRoot: string;
+      let realHandler: string;
+      try {
+        distRoot = await realpath(resolve(staged.stagedPluginRoot, 'dist'));
+        realHandler = await realpath(candidateHandler);
+      } catch {
+        throw new Error(`Verified cloud plugin handler not found: ${candidateHandler}`);
+      }
+      const handlerInfo = await stat(realHandler);
+      if (
+        !distRoot.startsWith(staged.stagedPluginRoot + sep) ||
+        !realHandler.startsWith(distRoot + sep) ||
+        !handlerInfo.isFile()
+      ) {
+        throw new Error('Verified cloud plugin handler is not a regular file inside the installed package dist directory');
+      }
+
+      const relativeHandlerPath = normalized.split(sep).join('/');
+      return {
+        pluginRoot: staged.stagedPluginRoot,
+        sourcePluginRoot: pluginRoot,
+        exactEntryRoot,
+        handlerPath: realHandler,
+        relativeHandlerPath,
+        stagingHolderDir: staged.stagingHolderDir,
+        stagedPluginRoot: staged.stagedPluginRoot,
+        runtimeTreeIntegrity: staged.runtimeTreeIntegrity,
+      };
+    } catch (err) {
+      await cleanupImmutableStagedDir(staged.stagingHolderDir);
+      throw err;
+    }
+  }
 
   /** Resolve an approved Marketplace command without installing or trusting client paths. */
   async resolveMarketplace(request: MarketplaceExecutionRequest): Promise<ResolvedMarketplaceExecution> {
@@ -107,37 +347,11 @@ export class LocalPluginResolver {
       throw new Error(`Marketplace plugin pin is not approved by Host Agent policy: ${request.pluginId}@${pin.version}`);
     }
 
-    const store = createExtensionStore();
-    const stored = await store.lookup({
-      name: request.pluginId,
-      version: pin.version,
-      expectedIntegrity: pin.integrity,
-    });
-    if (!stored || stored.entry.kind !== 'plugin' || stored.entry.name !== request.pluginId || stored.entry.version !== pin.version) {
-      throw new Error(`Pinned Marketplace plugin is not present in the local extension store: ${request.pluginId}@${pin.version}`);
-    }
-    const expectedEntryDir = resolveEntryDir(store.root, request.pluginId, pin.version);
-    const expectedEntryInfo = await lstat(expectedEntryDir);
-    if (!expectedEntryInfo.isDirectory() || expectedEntryInfo.isSymbolicLink()) {
-      throw new Error('Marketplace store entry is not a canonical directory');
-    }
-    const storeEntriesRoot = await realpath(store.entriesDir);
-    const exactEntryRoot = join(storeEntriesRoot, basename(expectedEntryDir));
-    if (await realpath(expectedEntryDir) !== exactEntryRoot
-      || resolve(stored.entryDir) !== resolve(expectedEntryDir)
-      || await realpath(stored.entryDir) !== exactEntryRoot) {
-      throw new Error('Marketplace store entry does not match the exact pinned version directory');
-    }
-    const metadataPath = join(expectedEntryDir, 'entry.json');
-    const metadataInfo = await lstat(metadataPath);
-    if (!metadataInfo.isFile() || metadataInfo.isSymbolicLink()
-      || await realpath(metadataPath) !== join(exactEntryRoot, 'entry.json')) {
-      throw new Error('Marketplace store metadata is not inside the exact pinned version directory');
-    }
-    const manifest = stored.entry.manifest;
-    if (!manifest || !isManifestV3(manifest) || manifest.id !== request.pluginId || manifest.version !== pin.version) {
-      throw new Error(`Stored plugin manifest does not match the project pin: ${request.pluginId}@${pin.version}`);
-    }
+    const { pluginRoot, manifest } = await this.resolveVerifiedStoreEntry(
+      request.pluginId,
+      pin.version,
+      pin.integrity,
+    );
     const commands = manifest.cli?.commands.filter((command) => command.path === request.commandPath) ?? [];
     if (commands.length !== 1) {
       throw new Error(`Marketplace command is missing or ambiguous: ${request.commandPath}`);
@@ -147,10 +361,6 @@ export class LocalPluginResolver {
     const [handlerReference, exportName] = command.handler.split('#', 2);
     if (!handlerReference || command.handler.split('#').length > 2 || (command.handler.includes('#') && !exportName)) {
       throw new Error(`Marketplace command has an invalid handler declaration: ${request.commandPath}`);
-    }
-    const pluginRoot = await realpath(stored.packageRoot);
-    if (!pluginRoot.startsWith(exactEntryRoot + sep)) {
-      throw new Error('Marketplace package root is outside the exact pinned extension store entry');
     }
     const resolvedHandler = resolveCliHandlerPath(pluginRoot, command.handler);
     const realHandler = await realpath(resolvedHandler);
@@ -208,26 +418,49 @@ export class LocalPluginResolver {
     let expectedProjectRoot: string | undefined;
     if (typeof projectId === 'string' && projectId.trim() !== '') {
       const targetProjectId = projectId.trim();
-      const matchingRoots: string[] = [];
-      for (const configuredPath of this.allowedPaths) {
-        try {
-          const canonical = await canonicalizeProjectPath(configuredPath);
-          if (deriveProjectId(canonical) === targetProjectId) {
-            matchingRoots.push(canonical);
+      const mappedRoot = this.projectRootsById?.[targetProjectId];
+      if (mappedRoot !== undefined) {
+        const canonicalMapped = await canonicalizeProjectPath(mappedRoot);
+        let insideAllowed = false;
+        for (const configuredPath of this.allowedPaths) {
+          try {
+            const canonicalAllowed = await canonicalizeProjectPath(configuredPath);
+            if (canonicalMapped === canonicalAllowed || canonicalMapped.startsWith(canonicalAllowed + sep)) {
+              insideAllowed = true;
+              break;
+            }
+          } catch {
+            // Ignore inaccessible allowed paths during containment check.
           }
-        } catch {
-          // Stale or inaccessible workspace path cannot satisfy project binding.
         }
+        if (!insideAllowed) {
+          throw new Error(
+            `Mapped project root escapes allowedPaths for project "${targetProjectId}"`,
+          );
+        }
+        expectedProjectRoot = canonicalMapped;
+      } else {
+        const matchingRoots: string[] = [];
+        for (const configuredPath of this.allowedPaths) {
+          try {
+            const canonical = await canonicalizeProjectPath(configuredPath);
+            if (deriveProjectId(canonical) === targetProjectId) {
+              matchingRoots.push(canonical);
+            }
+          } catch {
+            // Stale or inaccessible workspace path cannot satisfy project binding.
+          }
+        }
+        const uniqueRoots = [...new Set(matchingRoots)];
+        if (uniqueRoots.length !== 1) {
+          throw new Error(
+            uniqueRoots.length === 0
+              ? `Project is not managed by this Host Agent: ${targetProjectId}`
+              : `Project binding is ambiguous on this Host Agent: ${targetProjectId}`,
+          );
+        }
+        expectedProjectRoot = uniqueRoots[0]!;
       }
-      const uniqueRoots = [...new Set(matchingRoots)];
-      if (uniqueRoots.length !== 1) {
-        throw new Error(
-          uniqueRoots.length === 0
-            ? `Project is not managed by this Host Agent: ${targetProjectId}`
-            : `Project binding is ambiguous on this Host Agent: ${targetProjectId}`,
-        );
-      }
-      expectedProjectRoot = uniqueRoots[0]!;
     }
 
     const entry = this.cache.get(pluginId);

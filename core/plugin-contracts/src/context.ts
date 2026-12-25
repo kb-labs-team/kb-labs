@@ -81,6 +81,12 @@ export interface PluginContextV3<TConfig = unknown> {
    */
   readonly tenantId?: string;
 
+  /** Trusted security mode enforced by the host for this execution. */
+  readonly runtimeMode?: 'local' | 'secured';
+
+  /** Trusted host type where this execution runs (local vs cloud execution node). */
+  readonly executionHostType?: 'local' | 'cloud';
+
   /**
    * Current working directory
    */

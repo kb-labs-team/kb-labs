@@ -368,6 +368,18 @@
     "platformWriteRequired": "Требуется разрешение на запись в платформу.",
     "pluginWriteRequired": "Требуется разрешение на запись плагинов."
   },
+  "trust": {
+    "title": "Модель доверия плагинов",
+    "enforcedLabel": "Изолируется",
+    "enforcedText": "серверные обработчики выполняются в OS-изоляции (OS cell containment) по правилам manifest.json.",
+    "notIsolatedLabel": "Не изолируется",
+    "notIsolatedText": "UI-виджеты в Studio работают в одном origin браузера без <iframe sandbox>. Устанавливайте только доверенные UI-плагины.",
+    "diffAria": "Изменения разрешений при обновлении",
+    "diffHeading": "Изменения разрешений",
+    "addedWarning": "Обновление запрашивает новые разрешения ({count})",
+    "removedLabel": "Удалены",
+    "approveCheckbox": "Я понимаю и подтверждаю выдачу новых разрешений"
+  },
   "remove": {
     "title": "Удалить {name}?",
     "confirmPrefix": "Удалить ",

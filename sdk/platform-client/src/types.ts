@@ -8,6 +8,10 @@ export interface KBPlatformOptions {
   endpoint: string;
   /** Bearer token for auth */
   apiKey: string;
+  /** Project execution residency policy for sender-side egress enforcement */
+  executionResidency?: 'local-only' | 'prefer-local' | 'prefer-cloud';
+  /** Optional project ID associated with this client */
+  projectId?: string;
   /** Default tags applied to all telemetry events */
   defaultTags?: Record<string, string>;
   /** Error handler for non-critical failures (telemetry flush, etc.) */

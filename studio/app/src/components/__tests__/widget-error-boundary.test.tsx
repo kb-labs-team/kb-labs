@@ -11,7 +11,7 @@ function renderFailure(error: Error) {
     widgetId: 'summary',
     children: null,
   });
-  boundary.state = { hasError: true, failure: normalizeStudioFailure(error), copied: false };
+  boundary.state = { hasError: true, failure: normalizeStudioFailure(error) };
   return render(boundary.render());
 }
 

@@ -506,3 +506,10 @@ export type {
   ExchangeRecoveryCodeOptions,
   ExchangeRecoveryCodeResult,
 } from './recover-owner.js';
+
+export { authorizePausedRunContinuation } from './continuation-auth.js';
+export type {
+  PausedRunContinuationInput,
+  PausedRunContinuationDeps,
+  PausedRunContinuationResult,
+} from './continuation-auth.js';

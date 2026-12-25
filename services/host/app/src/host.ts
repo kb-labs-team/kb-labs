@@ -22,8 +22,10 @@ import {
 import {
   GATEWAY_SERVICE_NETWORK,
   AdapterConfigError,
+  ErrorEnvelopeError,
   catalogEnvironmentVariables,
   createConfiguredActivityService,
+  createErrorEnvelope,
   resolveServiceListenAddress,
   toErrorEnvelope,
   type IDocumentDatabase,
@@ -32,6 +34,7 @@ import {
 import { createInMemoryDocumentDatabase } from "@kb-labs/core-platform/inmemory";
 import {
   createProjectRegistry,
+  isProjectRegistryError,
   resolvePlatformDataRoot,
 } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry, ProjectRegistry } from "@kb-labs/core-project-registry";
@@ -706,8 +709,10 @@ export async function createHostConfig(
       // internal loopback address so `/api/v1/plugins` never opens a second
       // writer of `.kb/marketplace.lock`.
       const authEnabled = settings.auth !== "off";
+      const configuredDocsAdapter =
+        ctx.platform.getAdapter<IDocumentDatabase>("documentDatabase");
       const sharedDocs =
-        ctx.platform.getAdapter<IDocumentDatabase>("documentDatabase") ??
+        configuredDocsAdapter ??
         createInMemoryDocumentDatabase();
       let hostRbacDeps: HostRbacDeps | undefined;
       const getRbac = () => hostRbacDeps;
@@ -829,11 +834,29 @@ export async function createHostConfig(
         {
           configScope: GATEWAY_CONFIG_SCOPE,
           documentDatabase: sharedDocs,
+          persistentDocumentDatabase: Boolean(configuredDocsAdapter),
           projectExists: async (_tenantId, projectId) => {
             try {
               return Boolean(await registry.getById(projectId));
             } catch {
               return false;
+            }
+          },
+          resolveProjectResidency: async (projectId) => {
+            try {
+              const found = await registry.getById(projectId);
+              return found ? (found.project.executionResidency ?? "prefer-local") : undefined;
+            } catch (error) {
+              if (isProjectRegistryError(error) && error.code === "KB_PROJECT_UNKNOWN") {
+                return undefined;
+              }
+              throw new ErrorEnvelopeError(
+                createErrorEnvelope("KB_CONFIG_CONFLICT", {
+                  details: { path: `projects/${projectId}/executionResidency` },
+                  message:
+                    "Failed to verify project execution residency; refusing remote egress (fail-closed).",
+                }),
+              );
             }
           },
           onUserAuthReady: (userAuth: UserAuthServerDeps) => {

@@ -46,6 +46,8 @@ export interface MaterializeWorkspaceRequest {
   namespace?: string;
   sourceRef?: string;
   basePath?: string;
+  /** Override adapter-default dependency installation for this materialization (e.g. false to disable stack-guessing on remote nodes). */
+  installDeps?: boolean;
   metadata?: Record<string, unknown>;
   /** Optional callback for lifecycle progress updates */
   onProgress?: (event: WorkspaceProgressEvent) => void;

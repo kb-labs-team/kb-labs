@@ -21,6 +21,7 @@ import {
   type CatalogItem, type KindFilter, type SourceFilter,
 } from '../model/marketplace-catalog';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
+import { permissionLabels } from '../model/marketplace-permissions';
 import { PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import styles from './marketplace.module.css';
 
@@ -165,9 +166,24 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     }
   }
 
+  function resolveInstalledPermissions(item: CatalogItem): string[] | undefined {
+    const descriptor = getKindDescriptor(item.kind);
+    const inventory = descriptor.targetScope === 'project' ? installedPlugins : installedAdapters;
+    const entry = inventory.data?.find(installed => installed.id === item.identity);
+    if (!entry) return undefined;
+    if (item.kind === 'plugin' && item.source !== 'gateway') {
+      const manifestEntry = gateway.data?.manifests.find(
+        m => m.pluginId === item.identity && Boolean(entry.version) && m.manifest.version === entry.version,
+      );
+      if (manifestEntry) return permissionLabels(manifestEntry.manifest.permissions);
+    }
+    return [];
+  }
+
   async function install(item: CatalogItem) {
     if (reviewing) return;
     setReviewError(null);
+    const previousPermissions = resolveInstalledPermissions(item);
     if (item.source === 'registry') {
       const summary = registry.data?.find(entry => entry.identity === item.identity);
       if (!summary) return;
@@ -181,6 +197,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
           kind: item.kind, identity: pkg.meta.identity, name: item.name, version: pkg.meta.version,
           source: 'registry', trusted,
           ...(pkg.meta.permissions ? { permissions: pkg.meta.permissions } : {}),
+          ...(previousPermissions !== undefined ? { previousPermissions } : {}),
         });
       } catch {
         setReviewError(t('plugins.discover.reviewLoadError', undefined, 'Could not load package details for installation review.'));
@@ -192,6 +209,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     setRequest({
       kind: item.kind, identity: item.identity, name: item.name, version: item.version, source: item.source,
       ...(item.permissions ? { permissions: item.permissions } : {}),
+      ...(previousPermissions !== undefined ? { previousPermissions } : {}),
     });
   }
 
@@ -264,7 +282,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                     size="small"
                     variant="primary"
                     aria-label={t('plugins.discover.updateAria', { name: item.name, version: item.version }, 'Update {name} to v{version}')}
-                    disabled={!state.permitted || !projectId}
+                    disabled={!state.permitted || (getKindDescriptor(item.kind).targetScope === 'project' && !projectId) || (item.source === 'registry' && !trusted)}
                     loading={updatingId === item.identity}
                     onClick={() => { void handleUpdate(item); }}
                   >

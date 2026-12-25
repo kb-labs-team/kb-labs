@@ -13,6 +13,7 @@ import {
   TokenManagementGuard,
 } from './modules/admin/administration-page';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
+import { NodesAdminPage } from './modules/admin/nodes-admin-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
 import { RegistryV2Provider, useRegistryV2 } from './providers/registry-v2-provider';
@@ -73,7 +74,7 @@ import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { adminNavigation } from './modules/admin/admin-navigation';
 import { buildSettingsNavigation } from './modules/settings/settings-navigation';
-import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
+import { Cpu, Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
 import { workflowRoutes, workflowNavigation } from './modules/workflow/routes';
 import { getStudioEnv } from './config/env';
@@ -100,6 +101,7 @@ const settingsSection: NavigationItem = {
   path: undefined,
   children: [
     { key: 'appearance', path: '/settings', label: 'Appearance', icon: <Palette size={16} /> },
+    { key: 'execution', path: '/settings/execution', label: 'Execution', icon: <Cpu size={16} /> },
     { key: 'navigation', path: '/settings/navigation', label: 'Navigation', icon: <ListTree size={16} /> },
     { key: 'privacy', path: '/settings/privacy', label: 'Data & Privacy', icon: <Shield size={16} /> },
     { key: 'experimental', path: '/settings/experimental', label: 'Experimental', icon: <FlaskConical size={16} /> },
@@ -734,6 +736,10 @@ export const router = createBrowserRouter([
             </RequirePermission>
           </HumanOnlyGuard>
         ),
+      },
+      {
+        path: PLATFORM_ADMIN_PATHS.NODES,
+        element: <RequirePermission permission="platform-settings:read"><NodesAdminPage /></RequirePermission>,
         errorElement: <ErrorBoundary />,
       },
       {

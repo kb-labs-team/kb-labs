@@ -57,7 +57,8 @@
           "maxAgeFatal": 2592000000,
           "maxAgeError": 1209600000,
           "maxAgeWarn": 604800000,
-          "maxAgeInfo": 1800000,
+          "maxAgeLifecycle": 604800000,
+          "maxAgeInfo": 259200000,
           "maxAgeDebug": 1800000,
           "cleanupIntervalMs": 300000
         }

@@ -59,6 +59,24 @@ describe('HostCallDispatcher', () => {
     it('removeConnection on unknown host is a no-op', () => {
       expect(() => dispatcher.removeConnection('ghost', 'ns-1')).not.toThrow();
     });
+
+    it('preserves administrative draining state across disconnect until explicitly cleared', () => {
+      const { socket } = makeMockSocket();
+      dispatcher.registerConnection('host-a', 'ns-1', socket, ['execution']);
+      dispatcher.setDraining('host-a', 'ns-1', true);
+
+      dispatcher.removeConnection('host-a', 'ns-1');
+      expect(dispatcher.isDraining('host-a', 'ns-1')).toBe(true);
+
+      // Reconnecting must NOT silently clear draining
+      dispatcher.registerConnection('host-a', 'ns-1', makeMockSocket().socket, ['execution']);
+      expect(dispatcher.isDraining('host-a', 'ns-1')).toBe(true);
+      expect(dispatcher.firstHost('ns-1')).toBeUndefined();
+
+      dispatcher.setDraining('host-a', 'ns-1', false);
+      expect(dispatcher.isDraining('host-a', 'ns-1')).toBe(false);
+      expect(dispatcher.firstHost('ns-1')).toBe('host-a');
+    });
   });
 
   describe('call', () => {

@@ -250,6 +250,14 @@ export interface LogRecord {
   plugin?: string;
   serviceId?: string;
   instanceId?: string;
+  nodeId?: string;
+  projectId?: string;
+  logOrigin?: string;
+  logKind?: string;
+  leaseId?: string;
+  leaseEpoch?: number;
+  dispatchAttemptId?: string;
+  redactedByRbac?: boolean;
   operation?: string;
   reasonCode?: string;
   diagnosticDomain?: string;
@@ -281,6 +289,8 @@ export interface LogQuery {
   level?: string; // trace|debug|info|warn|error|fatal (comma-separated)
   plugin?: string;
   service?: string;
+  nodeId?: string;
+  projectId?: string;
   traceId?: string;
   requestId?: string;
   reasonCode?: string;
@@ -290,6 +300,7 @@ export interface LogQuery {
   search?: string; // Text search in msg field
   limit?: number; // Max records (default 100, max 1000)
   offset?: number; // Pagination offset
+  scanCursor?: number; // Continuation cursor for incomplete filtered scans
 }
 
 /**
@@ -300,6 +311,9 @@ export interface LogQueryResponse {
   data: {
     logs: LogRecord[];
     total: number;
+    hasMore?: boolean;
+    incomplete?: boolean;
+    nextScanCursor?: number;
     filters: LogQuery;
     bufferStats: {
       size: number;
@@ -350,12 +364,13 @@ export interface LogSummarizeRequest {
   filters?: {
     level?: string;
     plugin?: string;
+    nodeId?: string;
     runId?: string;
     traceId?: string;
     executionId?: string;
   };
   /** Group logs by field */
-  groupBy?: 'trace' | 'execution' | 'plugin';
+  groupBy?: 'trace' | 'execution' | 'plugin' | 'node';
 }
 
 /**

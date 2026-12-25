@@ -331,6 +331,7 @@ export type {
   PluginRbacPermissionDecl,
   PluginRbacConfig,
   ManifestRbacValidationResult,
+  HandlerWorkspaceMode,
 } from "./manifest.js";
 export { normalizeServiceCommandInput } from './service-command-invocation.js';
 export type { ServiceCommandInputSources, ServiceCommandInputResult } from './service-command-invocation.js';
@@ -344,6 +345,7 @@ export {
   isServiceManifest,
   getHandlerPath,
   getHandlerPermissions,
+  getHandlerWorkspaceMode,
   getSurfaceRequiredPermissions,
   validateManifestRbacDeclarations,
   resolvePluginBasePath,

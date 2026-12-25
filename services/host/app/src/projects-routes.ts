@@ -32,15 +32,19 @@ import {
   type ProjectRuntimeInfo,
   type ProjectRuntimeState,
   type ProjectSummary,
+  type ProjectView,
 } from "@kb-labs/core-contracts";
 import {
   addProject,
+  assertCloudSyncAllowed,
+  isAllowedCloudMetadataSyncPath,
+  isProjectExecutionResidency,
   isProjectRegistryError,
-  listProjects,
   projectErrorEnvelope,
   showProject,
+  toProjectSummary,
 } from "@kb-labs/core-project-registry";
-import { createErrorEnvelope, type IDocumentDatabase } from "@kb-labs/core-platform";
+import { createErrorEnvelope, ErrorEnvelopeError, type IDocumentDatabase } from "@kb-labs/core-platform";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { HostRoutes } from "@kb-labs/gateway-app";
 import {
@@ -267,6 +271,13 @@ function runtimeInfoFor(
   };
 }
 
+function toSummaryWithResidency(view: ProjectView): ProjectSummary {
+  const summary = toProjectSummary(view);
+  return view.project.executionResidency !== undefined
+    ? { ...summary, executionResidency: view.project.executionResidency }
+    : summary;
+}
+
 function toEntry(
   manager: ProjectRuntimeManager,
   summary: ProjectSummary,
@@ -367,10 +378,10 @@ export function createProjectsRoutes(
     return rawAuth ? permissionSetAllows(rawAuth.permissions, PERMISSIONS.PROJECTS_READ) : false;
   }
 
-  async function requireProjectPermission(
+  async function requireAnyProjectPermission(
     request: FastifyRequest,
     reply: FastifyReply,
-    permission: string,
+    permissions: readonly string[],
     projectId?: string,
   ): Promise<boolean> {
     const rbac = options.getRbac?.();
@@ -381,37 +392,49 @@ export function createProjectsRoutes(
     const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
     const principal = buildHostPrincipalFromRequest(request, tenantId);
     if (rbac) {
-      const decision = await rbac.pdp.authorize({
-        principal,
-        action: permission,
-        resource: projectId
-          ? { type: "project", projectId, scope: "project" }
-          : { type: "project", scope: "organization" },
-      });
-      if (!decision.allow) {
-        sendEnvelope(
-          reply,
-          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
-            details: { permission },
-            message: projectId
-              ? `Caller lacks "${permission}" on project "${projectId}".`
-              : `Caller lacks "${permission}".`,
-          }),
-        );
-        return false;
+      for (const permission of permissions) {
+        const decision = await rbac.pdp.authorize({
+          principal,
+          action: permission,
+          resource: projectId
+            ? { type: "project", projectId, scope: "project" }
+            : { type: "project", scope: "organization" },
+        });
+        if (decision.allow) {
+          return true;
+        }
       }
-      return true;
-    }
-    if (!rawAuth || !permissionSetAllows(rawAuth.permissions, permission)) {
+      const primary = permissions[0] ?? PERMISSIONS.PROJECTS_WRITE;
       sendEnvelope(
         reply,
         createErrorEnvelope("KB_AUTH_FORBIDDEN", {
-          details: { permission },
+          details: { permission: primary },
+          message: projectId
+            ? `Caller lacks "${permissions.join('" or "')}" on project "${projectId}".`
+            : `Caller lacks "${permissions.join('" or "')}".`,
         }),
       );
       return false;
     }
-    return true;
+    if (rawAuth && permissions.some((permission) => permissionSetAllows(rawAuth.permissions, permission))) {
+      return true;
+    }
+    sendEnvelope(
+      reply,
+      createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+        details: { permission: permissions[0] ?? PERMISSIONS.PROJECTS_WRITE },
+      }),
+    );
+    return false;
+  }
+
+  async function requireProjectPermission(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    permission: string,
+    projectId?: string,
+  ): Promise<boolean> {
+    return requireAnyProjectPermission(request, reply, [permission], projectId);
   }
 
   async function resolveTenantUser(
@@ -799,9 +822,10 @@ export function createProjectsRoutes(
     });
 
     app.get("/api/v1/projects", async (request, reply) => {
-      const { projects } = await listProjects(registry);
+      const { projects } = await registry.list();
       const visible: ProjectSummary[] = [];
-      for (const summary of projects) {
+      for (const view of projects) {
+        const summary = toSummaryWithResidency(view);
         if (await canReadProject(request, summary.id)) {
           visible.push(summary);
         }
@@ -813,13 +837,103 @@ export function createProjectsRoutes(
       "/api/v1/projects/:id",
       async (request, reply) => {
         try {
-          const summary = await showProject(registry, request.params.id);
+          const summary = toSummaryWithResidency(await registry.get(request.params.id));
           if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_READ, summary.id))) {
             return reply;
           }
           return sendData(reply, toEntry(manager, summary));
         } catch (error) {
           return sendEnvelope(reply, projectErrorEnvelope(error));
+        }
+      },
+    );
+
+    app.patch<{ Params: { projectId: string }; Body: { executionResidency?: unknown } }>(
+      "/api/v1/projects/:projectId/execution-residency",
+      async (request, reply) => {
+        if (!checkCookieCsrfIfPresent(request, reply)) {
+          return reply;
+        }
+        const { projectId } = request.params;
+        if (
+          !(await requireAnyProjectPermission(
+            request,
+            reply,
+            [PERMISSIONS.PROJECTS_WRITE, PERMISSIONS.PLATFORM_SETTINGS_WRITE],
+            projectId,
+          ))
+        ) {
+          return reply;
+        }
+        const executionResidency = request.body?.executionResidency;
+        if (executionResidency !== null && !isProjectExecutionResidency(executionResidency)) {
+          return sendEnvelope(
+            reply,
+            invalidBody("executionResidency", 'must be "local-only", "prefer-local", "prefer-cloud", or null'),
+          );
+        }
+        if (typeof registry.setExecutionResidency !== "function") {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_CONFIG_CONFLICT", {
+              templateValues: { path: "projects.json" },
+              message: "The active project registry does not support updating execution residency.",
+            }),
+          );
+        }
+        try {
+          await registry.setExecutionResidency(projectId, executionResidency);
+          return sendData(reply, { projectId, executionResidency });
+        } catch (error) {
+          return sendEnvelope(reply, projectErrorEnvelope(error));
+        }
+      },
+    );
+
+    app.post<{ Params: { projectId: string }; Body: { paths?: unknown } }>(
+      "/api/v1/projects/:projectId/cloud-sync/filter",
+      async (request, reply) => {
+        const { projectId } = request.params;
+        if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_READ, projectId))) {
+          return reply;
+        }
+        const rawPaths = request.body?.paths;
+        if (
+          !Array.isArray(rawPaths) ||
+          rawPaths.some((entry) => typeof entry !== "string")
+        ) {
+          return sendEnvelope(
+            reply,
+            invalidBody("paths", "must be an array of strings"),
+          );
+        }
+        try {
+          const { project } = await registry.getById(projectId);
+          assertCloudSyncAllowed(project);
+          const allowedPaths: string[] = [];
+          const excludedPaths: string[] = [];
+          for (const candidate of rawPaths as string[]) {
+            if (isAllowedCloudMetadataSyncPath(candidate)) {
+              allowedPaths.push(candidate);
+            } else {
+              excludedPaths.push(candidate);
+            }
+          }
+          return sendData(reply, { projectId, allowedPaths, excludedPaths });
+        } catch (error) {
+          if (error instanceof ErrorEnvelopeError) {
+            return reply.code(409).send({
+              ok: false,
+              error: createErrorEnvelope("KB_CONFIG_CONFLICT", {
+                details: { path: `projects/${projectId}/executionResidency` },
+                message: error.envelope.message,
+              }),
+            });
+          }
+          if (isProjectRegistryError(error)) {
+            return sendEnvelope(reply, projectErrorEnvelope(error));
+          }
+          throw error;
         }
       },
     );
@@ -1410,8 +1524,12 @@ export function createProjectsRoutes(
               return reply;
             }
             const runtimeProject = {
-              id: project.id, root: project.path,
+              id: project.id,
+              root: project.path,
               ...(project.registrationId !== undefined ? { registrationId: project.registrationId } : {}),
+              ...(project.executionResidency !== undefined
+                ? { executionResidency: project.executionResidency }
+                : {}),
             };
             if (action === "start") {
               await manager.startProject(runtimeProject);

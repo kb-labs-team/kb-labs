@@ -4,7 +4,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import type { GetSpecResponse, TaskSpec } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
 import { agentSessionNotFound } from './session-errors.js';
@@ -34,14 +34,14 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const baseManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const baseManager = createProjectSessionManager(ctx);
       const session = await baseManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);
       }
 
       const workingDir = session.workingDir || ctx.cwd;
-      const manager = new SessionManager(workingDir, ctx.tenantId);
+      const manager = createProjectSessionManager(ctx, workingDir);
       const specPath = manager.getSessionSpecPath(sessionId);
       const spec = await loadSpec(specPath);
 

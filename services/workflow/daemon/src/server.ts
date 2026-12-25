@@ -141,7 +141,15 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         });
       }
 
-      registerApprovalsAPI({ server, hostService, engine, logger, observability, projectId: options.projectId });
+      registerApprovalsAPI({
+        server,
+        hostService,
+        engine,
+        logger,
+        observability,
+        projectId: options.projectId,
+        rbac: options.rbac,
+      });
       registerStatsAPI({ server, hostService, cronScheduler, logger, projectId: options.projectId });
       if (options.rbac && options.projectId) {
         registerAutomationsAPI({ server, projectId: options.projectId, rbac: options.rbac });

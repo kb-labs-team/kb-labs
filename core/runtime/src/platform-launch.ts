@@ -224,6 +224,10 @@ async function launchRuntime(
   } = options;
 
   const startedAt = Date.now();
+  if (kind === "cli") {
+    process.env.KB_LOG_RETENTION_OWNER = "false";
+  }
+  const initialProjectId = options.projectId ?? process.env.KB_PROJECT_ID;
   const instanceId = `${hostname()}:${process.pid}`;
   const processLogContext = createProcessRootLogContext({
     applicationId,
@@ -231,7 +235,11 @@ async function launchRuntime(
     instanceId,
     layer: kind,
   });
-  platform.setAdapter('logger', createContextLogger(platform.logger, processLogContext));
+  const baseRootLogger = createContextLogger(platform.logger, processLogContext);
+  platform.setAdapter(
+    'logger',
+    initialProjectId ? baseRootLogger.with({ projectId: initialProjectId }) : baseRootLogger,
+  );
   registerLifecycleLogging(applicationId, serviceId, kind, instanceId);
 
   const loadResult = await loadPlatformConfig({
@@ -304,11 +312,13 @@ async function launchRuntime(
     );
   }
 
+  const resolvedProjectId = options.projectId ?? process.env.KB_PROJECT_ID;
   const logger = createContextLogger(platform.logger, {
     applicationId,
     serviceId,
     instanceId,
     layer: kind,
+    ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
   });
   // The process-wide container is the surface used by plugins and legacy
   // platform modules. Installing the wrapper here makes their logs inherit the

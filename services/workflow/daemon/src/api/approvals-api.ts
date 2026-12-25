@@ -7,6 +7,13 @@
  * - Resolving (approve/reject) a pending approval step
  */
 
+import { PERMISSIONS, WILDCARD_PERMISSION, permissionSetAllows } from '@kb-labs/core-contracts';
+import {
+  GatewayAuthError,
+  authorizePausedRunContinuation,
+  type HumanPrincipal,
+  type InitiatingPrincipalRef,
+} from '@kb-labs/gateway-auth';
 import { localActivityIdentity, activityIdentity } from '@kb-labs/gateway-contracts';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -20,6 +27,7 @@ import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
 import { redactSecretsDeep, type WorkflowEngine } from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
+import type { WorkflowDaemonRbacDeps } from '../rbac-deps.js';
 import { isWorkflowSecuredMode, requireWorkflowIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
@@ -30,6 +38,102 @@ export interface ApprovalsAPIOptions {
   logger: ILogger;
   observability: OperationObserver;
   projectId?: string;
+  rbac?: WorkflowDaemonRbacDeps;
+  now?: () => number;
+}
+
+type InitiatingPrincipalRefWithDeadline = InitiatingPrincipalRef & {
+  readonly authorityValidUntil?: number;
+};
+
+function intersectPermissionSets(
+  sets: ReadonlyArray<readonly string[]>,
+): readonly string[] | undefined {
+  if (sets.length === 0) {
+    return undefined;
+  }
+  if (sets.every((set) => set.includes(WILDCARD_PERMISSION))) {
+    return [WILDCARD_PERMISSION];
+  }
+  const candidates = new Set<string>();
+  for (const set of sets) {
+    for (const perm of set) {
+      if (typeof perm === 'string' && perm.trim() !== '' && perm !== WILDCARD_PERMISSION) {
+        candidates.add(perm);
+      }
+    }
+  }
+  const result: string[] = [];
+  for (const perm of candidates) {
+    if (sets.every((set) => permissionSetAllows(set, perm))) {
+      result.push(perm);
+    }
+  }
+  return result;
+}
+
+async function isInitiatingCredentialActive(
+  rbac: WorkflowDaemonRbacDeps,
+  ref: InitiatingPrincipalRefWithDeadline,
+  nowMs: number,
+): Promise<{ active: boolean; tokenExpiresAt?: number }> {
+  if (ref.principalKind === 'pat') {
+    if (!rbac.apiTokens) {
+      return { active: false };
+    }
+    const stored = await rbac.apiTokens.getById(ref.credentialId);
+    const activeToken = await rbac.apiTokens.findActiveById(ref.credentialId, ref.tenantId);
+    if (!activeToken) {
+      return { active: false, ...(stored?.expiresAt !== undefined ? { tokenExpiresAt: stored.expiresAt } : {}) };
+    }
+    const owner = await rbac.users.getById(ref.initiatorUserId ?? activeToken.userId);
+    return {
+      active: Boolean(owner && owner.status === 'active' && owner.tenantId === ref.tenantId),
+      ...(activeToken.expiresAt !== undefined ? { tokenExpiresAt: activeToken.expiresAt } : {}),
+    };
+  }
+  if (
+    ref.principalKind === 'proxy-session' ||
+    ref.credentialId.startsWith('proxy:') ||
+    ref.credentialId.startsWith('user:')
+  ) {
+    const userId = ref.initiatorUserId ?? ref.principalId;
+    const user = await rbac.users.getById(userId);
+    if (!user || user.status !== 'active' || user.tenantId !== ref.tenantId) {
+      return { active: false };
+    }
+    if (
+      typeof ref.authorityValidUntil === 'number' &&
+      Number.isFinite(ref.authorityValidUntil) &&
+      nowMs < ref.authorityValidUntil
+    ) {
+      return { active: true };
+    }
+    return {
+      active: false,
+      tokenExpiresAt:
+        typeof ref.authorityValidUntil === 'number' && Number.isFinite(ref.authorityValidUntil)
+          ? ref.authorityValidUntil
+          : 0,
+    };
+  }
+  if (ref.principalKind === 'human') {
+    const userId = ref.initiatorUserId ?? ref.principalId;
+    const user = await rbac.users.getById(userId);
+    if (!user || user.status !== 'active' || user.tenantId !== ref.tenantId) {
+      return { active: false };
+    }
+    if (!rbac.sessions) {
+      return { active: false };
+    }
+    return { active: await rbac.sessions.hasActiveFamily(ref.credentialId, userId) };
+  }
+  if (ref.principalKind === 'local') {
+    return {
+      active: process.env.KB_SECURED_MODE !== 'true' && !process.env.GATEWAY_INTERNAL_SECRET,
+    };
+  }
+  return { active: false };
 }
 
 /**
@@ -109,6 +213,7 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
       action: 'approve' | 'reject';
       comment?: string;
       data?: Record<string, unknown>;
+      explicitContinuationAuthorized?: boolean;
     };
   }>('/api/v1/runs/:runId/approvals/resolve', { schema: { tags: ['Approvals'], summary: 'Approve or reject a pending step' } }, async (request, reply) => {
     const identity = requireWorkflowIdentity(request.headers, reply);
@@ -151,6 +256,130 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
 
       if ((step.status as string) !== 'waiting_approval') {
         return fail(reply, { code: 'KB_RUNTIME_APPROVAL_NOT_PENDING', message: `Step is not waiting for approval (current status: ${step.status})` });
+      }
+
+      const isSecured =
+        process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+      if (action === 'approve' && isSecured) {
+        if (!options.rbac) {
+          return fail(reply, {
+            code: 'KB_AUTH_FORBIDDEN',
+            message: 'Workflow approval continuation in secured mode requires RBAC configuration.',
+          });
+        }
+        const runMeta = run.metadata as Record<string, unknown> | undefined;
+        const initiatingRef = runMeta?.initiatingPrincipal as
+          | InitiatingPrincipalRefWithDeadline
+          | undefined;
+        if (!initiatingRef) {
+          return fail(reply, {
+            code: 'KB_AUTH_FORBIDDEN',
+            message: 'Workflow run is missing initiating authority metadata required for secured continuation.',
+          });
+        }
+        const nowMs = (options.now ?? Date.now)();
+        const allowedProjectIds = initiatingRef.credentialConstraints?.allowedProjectIds;
+        const projectConstraintFailed =
+          Array.isArray(allowedProjectIds) &&
+          (!options.projectId || !allowedProjectIds.includes(options.projectId));
+
+        const credentialStatus = projectConstraintFailed
+          ? { active: false, tokenExpiresAt: 0 }
+          : await isInitiatingCredentialActive(options.rbac, initiatingRef, nowMs);
+
+        const ceilingSets: Array<readonly string[]> = [];
+        if (Array.isArray(initiatingRef.submittedExecutionCeiling)) {
+          ceilingSets.push(
+            initiatingRef.submittedExecutionCeiling.filter(
+              (entry): entry is string => typeof entry === 'string',
+            ),
+          );
+        }
+        if (Array.isArray(initiatingRef.credentialConstraints?.allowedPermissions)) {
+          ceilingSets.push(
+            initiatingRef.credentialConstraints.allowedPermissions.filter(
+              (entry): entry is string => typeof entry === 'string',
+            ),
+          );
+        }
+        if (Array.isArray(runMeta?.parentExecutionAuthority)) {
+          ceilingSets.push(
+            runMeta.parentExecutionAuthority.filter(
+              (entry): entry is string => typeof entry === 'string',
+            ),
+          );
+        }
+        const initiatorPermissionsCeiling = intersectPermissionSets(ceilingSets);
+
+        const metadataRequiredPermissions = Array.isArray(runMeta?.requiredPermissions)
+          ? runMeta.requiredPermissions.filter(
+              (entry): entry is string => typeof entry === 'string',
+            )
+          : [];
+        const requiredPermissions = [
+          PERMISSIONS.WORKFLOWS_WRITE,
+          ...metadataRequiredPermissions.filter((perm) => perm !== PERMISSIONS.WORKFLOWS_WRITE),
+        ];
+        const approver: HumanPrincipal | undefined =
+          identity.kind === 'identity' && identity.auth.source === 'browser-session'
+            ? {
+                kind: 'human',
+                userId: identity.auth.userId,
+                tenantId: identity.auth.namespaceId,
+                source: 'browser-session',
+                assurance: identity.auth.assurance ?? 'browser-operator',
+              }
+            : undefined;
+        const initiatorTokenExpiresAt = projectConstraintFailed
+          ? 0
+          : (credentialStatus.tokenExpiresAt ?? (credentialStatus.active ? undefined : 0));
+        const initiatorPrincipalType =
+          initiatingRef.principalKind === 'proxy-session' ||
+          initiatingRef.credentialId.startsWith('proxy:')
+            ? 'proxy-session'
+            : initiatingRef.principalKind;
+
+        try {
+          await authorizePausedRunContinuation(
+            {
+              runId: run.id,
+              tenantId: initiatingRef.tenantId,
+              projectId: options.projectId,
+              initiatorUserId: initiatingRef.initiatorUserId ?? initiatingRef.principalId,
+              initiatorPrincipalType,
+              initiatorCredentialId: initiatingRef.credentialId,
+              initiatorPermissionsCeiling,
+              authorityValidUntil:
+                typeof initiatingRef.authorityValidUntil === 'number' &&
+                Number.isFinite(initiatingRef.authorityValidUntil)
+                  ? initiatingRef.authorityValidUntil
+                  : undefined,
+              initiatorTokenExpiresAt,
+              credentialValidated: projectConstraintFailed ? false : credentialStatus.active,
+              requiredPermissions,
+              approver,
+              explicitContinuationAuthorized: request.body.explicitContinuationAuthorized === true,
+            },
+            {
+              users: options.rbac.users,
+              pdp: options.rbac.pdp,
+              audit: options.rbac.securityAudit,
+              requireAudit: true,
+              now: options.now,
+            },
+          );
+        } catch (error) {
+          if (error instanceof GatewayAuthError) {
+            return fail(reply, {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: error.message,
+              ...(error.details?.permission
+                ? { details: { permission: error.details.permission } }
+                : {}),
+            });
+          }
+          throw error;
+        }
       }
 
       const context = options.projectId

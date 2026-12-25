@@ -3,6 +3,7 @@ FROM node:24-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+ENV KB_API_BASE_URL=/api/v1
 
 RUN addgroup --system --gid 1001 nodejs && \
     adduser  --system --uid 1001 --ingroup nodejs kb
@@ -20,9 +21,11 @@ COPY --chown=kb:nodejs .kb/deploy/studio-app/server.js ./server.js
 # BASE_URL, KB_GATEWAY_TOKEN, KB_EVENTS_BASE_URL, PORT, HOST — see server.js).
 # It is not part of the kb.config.json / marketplace.lock system.
 #
-# server.js's own header recommends nginx/ALB/Cloudflare in front in
-# production; this image serves static files and proxies /api/* to
-# KB_API_BASE_URL directly, which is sufficient for most deployments.
+# In cloud deployments, nginx/Ingress routes /api/*, /auth/*, /hosts/*, and
+# /plugins/* directly to kb-gateway:4000 and /* to kb-studio:3000 on the same
+# origin (KB_API_BASE_URL=/api/v1). server.js keeps its dev proxy disabled when
+# NODE_ENV=production so API streams never traverse an extra Node proxy hop and
+# Studio UI rollouts never restart kb-gateway or drop kb-node WSS sessions.
 
 USER kb
 

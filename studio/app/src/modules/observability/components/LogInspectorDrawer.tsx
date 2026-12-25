@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { useCan } from '@/auth/auth-provider';
 import {
   UIButton,
   UICopyButton,
@@ -14,7 +16,7 @@ import {
 import type { LogRecord, ObservabilityDataSource } from '@kb-labs/studio-data-client';
 import styles from './LogInspectorDrawer.module.css';
 
-export type LogFilterKey = 'plugin' | 'service' | 'traceId' | 'requestId' | 'executionId' | 'runId' | 'reasonCode';
+export type LogFilterKey = 'plugin' | 'service' | 'nodeId' | 'traceId' | 'requestId' | 'executionId' | 'runId' | 'reasonCode';
 
 export interface LogInspectorDrawerProps {
   log: LogRecord | null;
@@ -33,6 +35,7 @@ function formatExactTime(timestamp: string): string {
 }
 
 const CORRELATION_FIELDS: Array<{ key: LogFilterKey; label: string; read: (log: LogRecord) => unknown }> = [
+  { key: 'nodeId', label: 'nodeId', read: (l) => l.nodeId },
   { key: 'service', label: 'serviceId', read: (l) => l.serviceId },
   { key: 'plugin', label: 'plugin', read: (l) => l.plugin },
   { key: 'reasonCode', label: 'reasonCode', read: (l) => l.reasonCode },
@@ -51,6 +54,7 @@ export function LogInspectorDrawer({
   onApplyFilter,
 }: LogInspectorDrawerProps) {
   const { t } = useLocale();
+  const canViewNodes = useCan(PERMISSIONS.PLATFORM_SETTINGS_READ);
   const [fieldSearch, setFieldSearch] = React.useState('');
   const [stackOpen, setStackOpen] = React.useState(true);
   const [related, setRelated] = React.useState<LogRecord[]>([]);
@@ -155,6 +159,16 @@ export function LogInspectorDrawer({
                     >
                       {t('observability.inspector.filter', undefined, 'Filter')}
                     </UIButton>
+                    {entry.key === 'nodeId' && canViewNodes && (
+                      <Link
+                        to={`/admin/platform/nodes?search=${encodeURIComponent(strVal)}&nodeId=${encodeURIComponent(strVal)}&panel=logs`}
+                        aria-label={t('observability.inspector.openNodeAria', undefined, 'Open node logs')}
+                      >
+                        <UIButton size="small" variant="text">
+                          {t('observability.inspector.openNode', undefined, 'Node')}
+                        </UIButton>
+                      </Link>
+                    )}
                     <UICopyButton value={strVal} size="small" />
                   </span>
                 </div>

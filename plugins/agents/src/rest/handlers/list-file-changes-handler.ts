@@ -4,7 +4,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { ChangeStore, toSummary } from '../../history/index.js';
 import type { FileChangeSummary } from '../../history/index.js';
 import { agentSessionNotFound } from './session-errors.js';
@@ -26,7 +26,7 @@ export default defineHandler({
       const query = input.query as Record<string, string> | undefined;
       const runId = query?.runId;
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);

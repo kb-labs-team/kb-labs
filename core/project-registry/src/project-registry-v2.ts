@@ -3,11 +3,12 @@ import {
   closeSync, constants, fstatSync, lstatSync, openSync, promises as fs, readFileSync, readlinkSync, realpathSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import type { ProjectRecord } from '@kb-labs/core-contracts'
+import type { ProjectExecutionResidency, ProjectRecord } from '@kb-labs/core-contracts'
 import { ProjectRegistryError } from './errors.js'
 import { canonicalizeProjectPath, deriveProjectId } from './project-id.js'
 import { parseRegistryFile } from './registry.js'
 import { withRegistryDirectoryLock } from './registry-directory-lock.js'
+import { isProjectExecutionResidency, PROJECT_EXECUTION_RESIDENCIES } from './residency-policy.js'
 
 export interface ProjectRegistrationBinding {
   projectId: string
@@ -278,6 +279,23 @@ export function openProjectRegistryV2(root: string) {
           project.admissionEpoch++
         }
         return project
+      })
+    },
+    async setExecutionResidency(id: string, residency: ProjectExecutionResidency | null): Promise<ProjectRecordV2> {
+      if (residency !== null && !isProjectExecutionResidency(residency)) {
+        throw new ProjectRegistryError(
+          { code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'executionResidency' } },
+          `Invalid executionResidency: expected one of ${PROJECT_EXECUTION_RESIDENCIES.join(', ')}.`,
+        )
+      }
+      return mutate((data) => {
+        const project = find(data, id)
+        if (residency === null) {
+          delete project.executionResidency
+        } else {
+          project.executionResidency = residency
+        }
+        return { ...project }
       })
     },
     async withActiveRegistration<T>(

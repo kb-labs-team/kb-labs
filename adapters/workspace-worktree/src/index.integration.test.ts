@@ -47,7 +47,7 @@ describe('WorktreeWorkspaceAdapter real Git integration', () => {
 
       const descriptor = await adapter.materialize({ workspaceId, sourceRef: 'main' });
       const worktreeRoot = descriptor.rootPath;
-      expect(worktreeRoot).toBe(path.join(projectRoot, '.worktrees', workspaceId));
+      expect(worktreeRoot).toBe(await realpath(path.join(projectRoot, '.worktrees', workspaceId)));
 
       const toolDist = path.join(worktreeRoot!, 'cli', 'bin', 'dist');
       expect((await lstat(toolDist)).isSymbolicLink()).toBe(true);

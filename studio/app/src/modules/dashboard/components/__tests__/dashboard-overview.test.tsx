@@ -159,7 +159,7 @@ describe('InstalledAppsWidget', () => {
           pluginVersion: '1.2.0',
           remoteName: 'agents',
           remoteEntryUrl: '/remote.js',
-          pages: [{ id: 'home', title: 'Agents', route: '/p/agents' }],
+          pages: [{ id: 'home', title: 'Agents', route: '/p/agents', entry: './agents.js' }],
           menus: [],
         },
         {
@@ -168,7 +168,7 @@ describe('InstalledAppsWidget', () => {
           pluginVersion: '0.1.0',
           remoteName: 'detailOnly',
           remoteEntryUrl: '/detail.js',
-          pages: [{ id: 'item', title: 'Item', route: '/p/detail/:id' }],
+          pages: [{ id: 'item', title: 'Item', route: '/p/detail/:id', entry: './item.js' }],
           menus: [],
         },
       ],

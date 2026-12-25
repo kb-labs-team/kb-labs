@@ -104,9 +104,23 @@ export class LogRingBufferAdapter implements ILogRingBuffer {
     let results = [...this.buffer];
 
     // Apply filters
-    if (query?.level) {
+    if (query?.levels && query.levels.length > 0) {
+      const levelSet = new Set(query.levels);
+      results = results.filter((r) => levelSet.has(r.level));
+    } else if (query?.level) {
       const minimum = LEVEL_ORDER[query.level];
       results = results.filter((r) => LEVEL_ORDER[r.level] >= minimum);
+    }
+
+    if (query?.reasonCode !== undefined) {
+      results = results.filter((r) => r.fields.reasonCode === query.reasonCode);
+    }
+
+    if (query?.afterCommitSeq !== undefined) {
+      results = results.filter((r) => {
+        const seq = r.fields._commitSeq;
+        return typeof seq === 'number' && seq > query.afterCommitSeq!;
+      });
     }
 
     if (query?.from !== undefined) {

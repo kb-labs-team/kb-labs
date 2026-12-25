@@ -62,12 +62,20 @@ export function validateManifest(manifest: ManifestV3): {
     );
   }
 
+  const VALID_WORKSPACE_MODES = new Set<string>(["none", "read", "write"]);
+  const validateWorkspaceMode = (label: string, mode: unknown): void => {
+    if (mode !== undefined && (typeof mode !== "string" || !VALID_WORKSPACE_MODES.has(mode))) {
+      errors.push(`${label} has invalid workspace mode "${String(mode)}" (expected one of: none, read, write)`);
+    }
+  };
+
   // Validate handler paths exist
   if (manifest.cli?.commands) {
     for (const cmd of manifest.cli.commands) {
       if (!cmd.handler) {
         errors.push(`CLI command "${cmd.path}" missing handler path`);
       }
+      validateWorkspaceMode(`CLI command "${cmd.path}"`, cmd.workspace);
     }
   }
 
@@ -78,6 +86,7 @@ export function validateManifest(manifest: ManifestV3): {
           `REST route "${route.method} ${route.path}" missing handler path`,
         );
       }
+      validateWorkspaceMode(`REST route "${route.method} ${route.path}"`, route.workspace);
     }
   }
 
@@ -96,6 +105,13 @@ export function validateManifest(manifest: ManifestV3): {
           `Event stream "${stream.path}" conflicts with REST GET route`,
         );
       }
+      validateWorkspaceMode(`Event stream "${stream.path}"`, stream.workspace);
+    }
+  }
+
+  if (manifest.ws?.channels) {
+    for (const channel of manifest.ws.channels) {
+      validateWorkspaceMode(`WebSocket channel "${channel.path}"`, channel.workspace);
     }
   }
 
@@ -104,6 +120,7 @@ export function validateManifest(manifest: ManifestV3): {
       if (!wf.handler) {
         errors.push(`Workflow "${wf.id}" missing handler path`);
       }
+      validateWorkspaceMode(`Workflow "${wf.id}"`, wf.workspace);
     }
   }
 
@@ -112,6 +129,7 @@ export function validateManifest(manifest: ManifestV3): {
       if (!hook.handler) {
         errors.push(`Webhook "${hook.event}" missing handler path`);
       }
+      validateWorkspaceMode(`Webhook "${hook.event}"`, hook.workspace);
     }
   }
 
@@ -122,6 +140,7 @@ export function validateManifest(manifest: ManifestV3): {
       if (!job.handler) {
         errors.push(`Job handler "${job.id}" missing handler path`);
       }
+      validateWorkspaceMode(`Job handler "${job.id}"`, job.workspace);
     }
   }
 
@@ -135,6 +154,7 @@ export function validateManifest(manifest: ManifestV3): {
       if (!schedule.job?.type) {
         errors.push(`Cron schedule "${schedule.id}" missing job type`);
       }
+      validateWorkspaceMode(`Cron schedule "${schedule.id}"`, schedule.workspace);
     }
   }
 

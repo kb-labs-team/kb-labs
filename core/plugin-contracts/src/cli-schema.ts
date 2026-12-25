@@ -97,6 +97,7 @@ export interface CliCommandDecl {
   category?: string;
   aliases?: string[];
   requiredPermissions?: readonly string[];
+  workspace?: 'none' | 'read' | 'write';
   operationType?: 'read' | 'mutate' | 'execute' | 'analyze';
   [field: string]: unknown;
 }
@@ -132,6 +133,9 @@ export const CliCommandDeclSchema = {
           }
         });
       }
+    }
+    if (value.workspace !== undefined && !['none', 'read', 'write'].includes(String(value.workspace))) {
+      issues.push({ path: ['workspace'], message: 'workspace must be none, read, or write' });
     }
     if (value.operationType !== undefined && !['read', 'mutate', 'execute', 'analyze'].includes(String(value.operationType))) {
       issues.push({ path: ['operationType'], message: 'operationType is not a supported command type' });

@@ -75,6 +75,8 @@ export interface StartEnvironmentRequest {
   image?: string;
   workspacePath: string;
   executionPolicy: EnvironmentExecutionPolicy;
+  /** Host-controlled read-only system mounts (e.g. /kb-runtime, /kb-plugin) outside /workspace. */
+  readonly systemMounts?: ReadonlyArray<{ readonly source: string; readonly target: string }>;
   metadata?: Record<string, unknown>;
 }
 
@@ -82,6 +84,8 @@ export interface StartEnvironmentRequest {
 export interface EnvironmentExecutionPolicy {
   mounts: Array<{ path: string; access: 'read-only' | 'read-write' }>;
   environment: Record<string, string>;
+  /** Relative workspace subpaths overlaid read-only after mounting a writable root. */
+  protectedPaths?: string[];
 }
 
 /** Attached control stream exposed by an environment started for plugin execution. */

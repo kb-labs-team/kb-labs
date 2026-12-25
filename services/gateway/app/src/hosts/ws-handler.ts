@@ -13,6 +13,7 @@ import {
   HostCapabilitySchema,
   SUPPORTED_PROTOCOL_VERSIONS,
   type HostCapability,
+  type NodeHardwarePassport,
   type OutboundMessage,
 } from '@kb-labs/gateway-contracts';
 import { AdaptiveBuffer } from '@kb-labs/gateway-core';
@@ -116,6 +117,7 @@ export function createWsHandler(
     let protocolVersion: string | null = null;
     let helloCaps: string[] = [];
     let helloProjectIds: string[] = [];
+    let helloHardware: NodeHardwarePassport | undefined;
 
     const protocolVersions: readonly string[] = SUPPORTED_PROTOCOL_VERSIONS;
 
@@ -163,6 +165,7 @@ export function createWsHandler(
 
       protocolVersion = msg.protocolVersion;
       helloCaps = msg.capabilities ?? [];
+      helloHardware = msg.hardware;
     } catch (error) {
       const isTimeout = error instanceof Error && error.message === 'Hello timeout';
       if (isTimeout) {
@@ -248,13 +251,31 @@ export function createWsHandler(
 
     let capabilities: HostCapability[];
     let authorizedProjectIds: string[];
+    let existingDescriptor: Awaited<ReturnType<HostRegistry['get']>> = null;
     if (clientRecord) {
       // JWT-registered host: use AuthStore capabilities and project scope only
       capabilities = registryCaps;
       authorizedProjectIds = extractAuthorizedProjectIds(clientRecord);
+      try {
+        existingDescriptor = await registry.get(hostId, namespaceId);
+      } catch (err) {
+        logDiagnosticEvent(logger, {
+          domain: 'service',
+          event: 'gateway.hosts.ws.handshake',
+          level: 'warn',
+          reasonCode: 'registry_lookup_failed',
+          message: 'Failed to look up host descriptor from registry; closing connection',
+          outcome: 'failed',
+          error: err instanceof Error ? err : new Error(String(err)),
+          serviceId: 'gateway',
+          route: '/hosts/connect',
+          evidence: { hostId, namespaceId },
+        });
+        socket.close(1011, 'Host registry lookup failed');
+        return;
+      }
     } else {
       // Check HostRegistry for machine-token-registered hosts (/hosts/register)
-      let existingDescriptor = null;
       try {
         existingDescriptor = await registry.get(hostId, namespaceId);
       } catch (err) {
@@ -303,9 +324,24 @@ export function createWsHandler(
       capabilities,
       authorizedProjectIds,
     );
+    if (helloHardware) {
+      await registry.updateHardware(hostId, namespaceId, helloHardware);
+    }
 
     // 4. Set online + register in dispatcher (with capabilities & authoritative projectIds for routing) + send connected
     await registry.setOnline(hostId, namespaceId, connectionId);
+    logger.info('Host node connected', {
+      nodeId: hostId,
+      tenantId: namespaceId,
+      connectionId,
+      sessionId,
+      logKind: 'lifecycle',
+      logOrigin: 'gateway',
+      eventCode: 'gateway.host_connected',
+    });
+    if (existingDescriptor?.drainingAt !== undefined || existingDescriptor?.status === 'draining') {
+      globalDispatcher.setDraining(hostId, namespaceId, true);
+    }
     globalDispatcher.registerConnection(
       hostId,
       namespaceId,
@@ -397,6 +433,16 @@ export function createWsHandler(
       }
 
       await registry.setOffline(hostId, namespaceId, connectionId);
+      logger.info('Host node disconnected', {
+        nodeId: hostId,
+        tenantId: namespaceId,
+        connectionId,
+        sessionId,
+        cancelledExecutions: cancelled.length,
+        logKind: 'lifecycle',
+        logOrigin: 'gateway',
+        eventCode: 'gateway.host_disconnected',
+      });
     });
 
     // The client may send messages as soon as it receives connected.

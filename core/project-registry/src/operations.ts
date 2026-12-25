@@ -14,13 +14,16 @@
 
 import { resolve } from 'node:path';
 import type {
+  ProjectExecutionResidency,
   ProjectRecord,
   ProjectSummary,
   ProjectView,
 } from '@kb-labs/core-contracts';
 import type { PlatformDiagnostic } from '@kb-labs/core-platform';
+import { ProjectRegistryError } from './errors.js';
 import type { IProjectRegistry } from './interface.js';
 import { canonicalizeProjectPath } from './project-id.js';
+import { isProjectExecutionResidency, PROJECT_EXECUTION_RESIDENCIES } from './residency-policy.js';
 
 /** Flattens a registry view into the summary shown by `kb project` and the host API. */
 export function toProjectSummary(view: ProjectView): ProjectSummary {
@@ -29,6 +32,7 @@ export function toProjectSummary(view: ProjectView): ProjectSummary {
     id: project.id,
     name: project.name,
     status: project.status,
+    ...(project.executionResidency !== undefined ? { executionResidency: project.executionResidency } : {}),
     declaration: view.declaration,
     pathExists: view.pathExists,
     addedAt: project.addedAt,
@@ -58,6 +62,8 @@ export interface AddProjectRequest {
   cwd?: string;
   /** Alias; defaults to the folder name. */
   name?: string;
+  /** Optional execution residency lock/preference persisted in `projects.json`. */
+  executionResidency?: ProjectExecutionResidency;
   /** Validate and report what would happen; write nothing. */
   dryRun?: boolean;
 }
@@ -71,12 +77,22 @@ export type AddProjectOutcome =
  * or modifies files in the project repository.
  */
 export async function addProject(registry: IProjectRegistry, request: AddProjectRequest): Promise<AddProjectOutcome> {
+  if (request.executionResidency !== undefined && !isProjectExecutionResidency(request.executionResidency)) {
+    throw new ProjectRegistryError(
+      { code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'executionResidency' } },
+      `Invalid executionResidency: expected one of ${PROJECT_EXECUTION_RESIDENCIES.join(', ')}.`,
+    );
+  }
   const canonical = await canonicalizeProjectPath(resolve(request.cwd ?? process.cwd(), request.path));
-  const planned = await registry.add(canonical, { name: request.name, dryRun: true });
+  const options = {
+    name: request.name,
+    ...(request.executionResidency !== undefined ? { executionResidency: request.executionResidency } : {}),
+  };
+  const planned = await registry.add(canonical, { ...options, dryRun: true });
   if (request.dryRun) {
     return { status: 'planned', project: planned.project, alreadyExisted: planned.alreadyExisted };
   }
 
-  const committed = await registry.add(canonical, { name: request.name });
+  const committed = await registry.add(canonical, options);
   return { status: 'added', project: committed.project, alreadyExisted: committed.alreadyExisted };
 }

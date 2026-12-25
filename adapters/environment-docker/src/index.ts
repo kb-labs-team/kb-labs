@@ -4,7 +4,7 @@
  */
 
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { resolve, dirname, basename, relative, posix as posixPath } from 'node:path';
 import { homedir } from 'node:os';
@@ -247,32 +247,245 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
       args.push('-e', `${key}=${value}`);
     }
     const workspacePath = request.workspacePath;
-    for (const mount of request.executionPolicy.mounts) {
-      if (mount.path.includes('\0') || mount.path.includes(',')) {
-        throw new Error(`Disallowed host bind-mount path: ${mount.path}`);
+    const isRootMount = (mountPath: string): boolean =>
+      mountPath === '.' || mountPath === './' || mountPath === this.workspaceMountPath;
+    const rootMounts = request.executionPolicy.mounts.filter((mount) => isRootMount(mount.path));
+    const subMounts = request.executionPolicy.mounts.filter((mount) => !isRootMount(mount.path));
+
+    const targetAccess = new Map<string, 'read-only' | 'read-write'>();
+    const recordMountTarget = (target: string, access: 'read-only' | 'read-write'): void => {
+      const existing = targetAccess.get(target);
+      if (existing && existing !== access) {
+        throw new Error(`Conflicting container mount access for target: ${target}`);
+      }
+      targetAccess.set(target, access);
+    };
+
+    const resolveMountTarget = (mountPath: string): { source: string; normalizedTarget: string } => {
+      if (mountPath.includes('\0') || mountPath.includes(',')) {
+        throw new Error(`Disallowed host bind-mount path: ${mountPath}`);
       }
       const isContainerWorkspacePath =
-        mount.path === this.workspaceMountPath ||
-        mount.path.startsWith(`${this.workspaceMountPath}/`);
+        mountPath === this.workspaceMountPath ||
+        mountPath.startsWith(`${this.workspaceMountPath}/`);
       const relativeSubpath = isContainerWorkspacePath
-        ? mount.path.slice(this.workspaceMountPath.length).replace(/^\/+/, '')
-        : mount.path;
-      const source = !isContainerWorkspacePath && mount.path.startsWith('/')
-        ? mount.path
+        ? mountPath.slice(this.workspaceMountPath.length).replace(/^\/+/, '')
+        : mountPath;
+      const rawSource = !isContainerWorkspacePath && mountPath.startsWith('/')
+        ? mountPath
         : resolve(workspacePath, relativeSubpath || '.');
-      this.assertSafeHostMount(source, mount.path, workspacePath);
-      const normalizedTarget = isContainerWorkspacePath || mount.path.startsWith('/')
-        ? posixPath.normalize(mount.path)
-        : posixPath.normalize(posixPath.join(this.workspaceMountPath, mount.path));
+      this.assertSafeHostMount(rawSource, mountPath, workspacePath);
+      const source = this.canonicalizeHostPath(rawSource);
+      const normalizedTarget = (isContainerWorkspacePath || mountPath.startsWith('/')
+        ? posixPath.normalize(mountPath)
+        : posixPath.normalize(posixPath.join(this.workspaceMountPath, mountPath))).replace(/\/+$/, '') || '/';
       if (
         normalizedTarget.includes('\0') ||
         normalizedTarget.includes(',') ||
         (normalizedTarget !== this.workspaceMountPath &&
           !normalizedTarget.startsWith(`${this.workspaceMountPath}/`))
       ) {
-        throw new Error(`Disallowed container mount target path: ${mount.path}`);
+        throw new Error(`Disallowed container mount target path: ${mountPath}`);
       }
-      args.push('--mount', `type=bind,source=${source},target=${normalizedTarget}${mount.access === 'read-only' ? ',readonly' : ''}`);
+      return { source, normalizedTarget };
+    };
+
+    const appendMount = (mountPath: string, access: 'read-only' | 'read-write'): void => {
+      const { source, normalizedTarget } = resolveMountTarget(mountPath);
+      recordMountTarget(normalizedTarget, access);
+      args.push('--mount', `type=bind,source=${source},target=${normalizedTarget}${access === 'read-only' ? ',readonly' : ''}`);
+    };
+
+    for (const mount of rootMounts) {
+      appendMount(mount.path, mount.access);
+    }
+
+    const preparedSubMounts = subMounts.map((mount) => ({
+      mount,
+      ...resolveMountTarget(mount.path),
+    }));
+
+    const hasWritableRoot = rootMounts.some((mount) => mount.access === 'read-write');
+    const gitTarget = posixPath.normalize(posixPath.join(this.workspaceMountPath, '.git')).replace(/\/+$/, '');
+    const hasWritableGitSubMount = preparedSubMounts.some(
+      ({ mount, normalizedTarget }) =>
+        mount.access === 'read-write'
+        && (normalizedTarget === gitTarget || normalizedTarget.startsWith(`${gitTarget}/`)),
+    );
+    const mountedReadOnlyTargets = new Set<string>();
+    let gitEntryKind: 'none' | 'file' | 'directory' | 'other' = 'none';
+
+    if (hasWritableRoot || hasWritableGitSubMount) {
+      const rawGitPath = resolve(workspacePath, '.git');
+      try {
+        const gitStat = lstatSync(rawGitPath);
+        if (gitStat.isFile()) {
+          gitEntryKind = 'file';
+          if (hasWritableGitSubMount) {
+            throw new Error(`Conflicting container mount access for target: ${gitTarget}`);
+          }
+          this.assertSafeHostMount(rawGitPath, '.git', workspacePath);
+          const canonicalGitPath = this.canonicalizeHostPath(rawGitPath);
+          recordMountTarget(gitTarget, 'read-only');
+          mountedReadOnlyTargets.add(gitTarget);
+          args.push('--mount', `type=bind,source=${canonicalGitPath},target=${gitTarget},readonly`);
+        } else if (gitStat.isDirectory()) {
+          gitEntryKind = 'directory';
+        } else {
+          gitEntryKind = 'other';
+        }
+      } catch (error) {
+        if (
+          typeof error === 'object'
+          && error !== null
+          && 'code' in error
+          && error.code === 'ENOENT'
+        ) {
+          if (hasWritableGitSubMount) {
+            throw new Error(
+              'Disallowed container mount: protected path .git is absent inside writable workspace root',
+            );
+          }
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    const protectedPaths = request.executionPolicy.protectedPaths ?? [];
+    const gitDirMountedReadOnly =
+      targetAccess.get(gitTarget) === 'read-only'
+      || protectedPaths.some((p) => p.replaceAll('\\', '/').replace(/\/+$/, '') === '.git')
+      || preparedSubMounts.some(
+        ({ mount, normalizedTarget }) => normalizedTarget === gitTarget && mount.access === 'read-only',
+      );
+
+    // Emit all non-root mounts (subMounts and protectedPaths) ordered by target depth
+    // ascending so parent mounts (e.g. writable /workspace/.git or readonly /workspace/.kb)
+    // always precede narrower child overlays (e.g. /workspace/.git/hooks,readonly or /workspace/.kb/commit).
+    const pendingMounts: Array<{
+      source: string;
+      target: string;
+      access: 'read-only' | 'read-write';
+      depth: number;
+      priority: number;
+      order: number;
+    }> = [];
+    let nextMountOrder = 0;
+
+    for (const { mount, source, normalizedTarget } of preparedSubMounts) {
+      recordMountTarget(normalizedTarget, mount.access);
+      pendingMounts.push({
+        source,
+        target: normalizedTarget,
+        access: mount.access,
+        depth: normalizedTarget.split('/').length,
+        priority: 1,
+        order: nextMountOrder++,
+      });
+    }
+
+    for (const protectedSubpath of protectedPaths) {
+      const normalizedSub = protectedSubpath.replaceAll('\\', '/');
+      if (
+        !normalizedSub ||
+        normalizedSub.includes('\0') ||
+        normalizedSub.includes(',') ||
+        normalizedSub.startsWith('/') ||
+        normalizedSub.split('/').includes('..')
+      ) {
+        throw new Error(`Disallowed host bind-mount path: ${protectedSubpath}`);
+      }
+      const protectedTarget = posixPath.normalize(posixPath.join(this.workspaceMountPath, normalizedSub)).replace(/\/+$/, '');
+      if (
+        protectedTarget.includes('\0') ||
+        protectedTarget.includes(',') ||
+        !protectedTarget.startsWith(`${this.workspaceMountPath}/`)
+      ) {
+        throw new Error(`Disallowed container mount target path: ${protectedSubpath}`);
+      }
+      recordMountTarget(protectedTarget, 'read-only');
+      if (mountedReadOnlyTargets.has(protectedTarget)) {
+        continue;
+      }
+      if (gitEntryKind === 'file' && protectedTarget.startsWith(`${gitTarget}/`)) {
+        continue;
+      }
+      const rawProtectedSource = resolve(workspacePath, normalizedSub);
+      const protectedSource = this.resolveProtectedHostSource(rawProtectedSource, protectedSubpath, workspacePath);
+      if (!protectedSource) {
+        const trimmedSub = normalizedSub.replace(/\/+$/, '');
+        if (hasWritableRoot && (trimmedSub === '.git' || trimmedSub === '.kb')) {
+          throw new Error(
+            `Disallowed container mount: protected path ${normalizedSub} is absent inside writable workspace root`,
+          );
+        }
+        if (
+          (hasWritableRoot || hasWritableGitSubMount)
+          && gitEntryKind === 'directory'
+          && !gitDirMountedReadOnly
+          && (trimmedSub === '.git/config' || trimmedSub === '.git/hooks')
+        ) {
+          throw new Error(
+            `Disallowed container mount: protected path ${normalizedSub} is absent inside writable git directory`,
+          );
+        }
+        continue;
+      }
+      mountedReadOnlyTargets.add(protectedTarget);
+      pendingMounts.push({
+        source: protectedSource,
+        target: protectedTarget,
+        access: 'read-only',
+        depth: protectedTarget.split('/').length,
+        priority: 0,
+        order: nextMountOrder++,
+      });
+    }
+
+    pendingMounts.sort((a, b) => a.depth - b.depth || a.priority - b.priority || a.order - b.order);
+    const emittedTargets = new Set<string>();
+    for (const entry of pendingMounts) {
+      if (emittedTargets.has(entry.target)) {
+        continue;
+      }
+      emittedTargets.add(entry.target);
+      args.push(
+        '--mount',
+        `type=bind,source=${entry.source},target=${entry.target}${entry.access === 'read-only' ? ',readonly' : ''}`,
+      );
+    }
+
+    const ALLOWED_SYSTEM_MOUNT_TARGETS = new Set(['/kb-runtime', '/kb-plugin', '/kb-platform']);
+    for (const sysMount of request.systemMounts ?? []) {
+      if (
+        !sysMount.source ||
+        sysMount.source.includes('\0') ||
+        sysMount.source.includes(',') ||
+        !sysMount.target ||
+        sysMount.target.includes('\0') ||
+        sysMount.target.includes(',')
+      ) {
+        throw new Error(`Disallowed system bind-mount: ${sysMount.target}`);
+      }
+      const normalizedTarget = posixPath.normalize(sysMount.target).replace(/\/+$/, '') || '/';
+      if (!ALLOWED_SYSTEM_MOUNT_TARGETS.has(normalizedTarget)) {
+        throw new Error(`Disallowed system bind-mount target: ${sysMount.target}`);
+      }
+      if (emittedTargets.has(normalizedTarget) || targetAccess.has(normalizedTarget)) {
+        throw new Error(`Duplicate container mount target: ${normalizedTarget}`);
+      }
+      this.assertSafeHostMount(sysMount.source, sysMount.source);
+      const canonicalSource = realpathSync(sysMount.source);
+      const stat = lstatSync(canonicalSource);
+      if (!stat.isDirectory()) {
+        throw new Error(`System bind-mount source must be an existing directory: ${sysMount.source}`);
+      }
+      emittedTargets.add(normalizedTarget);
+      args.push(
+        '--mount',
+        `type=bind,source=${canonicalSource},target=${normalizedTarget},readonly`,
+      );
     }
     if (request.executionPolicy.mounts.some((mount) => mount.path === '.' || mount.path === './')) {
       args.push('-w', this.workspaceMountPath);
@@ -695,6 +908,48 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
         current = parent;
       }
     }
+  }
+
+  private resolveProtectedHostSource(
+    rawProtectedSource: string,
+    protectedSubpath: string,
+    workspaceRoot: string,
+  ): string | undefined {
+    this.assertSafeHostMount(rawProtectedSource, protectedSubpath, workspaceRoot);
+    let current = rawProtectedSource;
+    const visited = new Set<string>();
+    for (let hop = 0; hop < 40; hop += 1) {
+      let stat;
+      try {
+        stat = lstatSync(current);
+      } catch (error) {
+        if (
+          typeof error === 'object'
+          && error !== null
+          && 'code' in error
+          && error.code === 'ENOENT'
+        ) {
+          if (hop === 0) {
+            return undefined;
+          }
+          // Broken symlink target: fail closed.
+          throw new Error(`Disallowed host bind-mount path: ${protectedSubpath}`);
+        }
+        throw error;
+      }
+      if (!stat.isSymbolicLink()) {
+        return this.canonicalizeHostPath(current);
+      }
+      if (visited.has(current)) {
+        throw new Error(`Disallowed host bind-mount path: ${protectedSubpath}`);
+      }
+      visited.add(current);
+      const linkTarget = readlinkSync(current);
+      const next = resolve(dirname(current), linkTarget);
+      this.assertSafeHostMount(next, protectedSubpath, workspaceRoot);
+      current = next;
+    }
+    throw new Error(`Disallowed host bind-mount path: ${protectedSubpath}`);
   }
 
   private assertSafeHostMount(resolvedSource: string, rawMountPath?: string, workspaceRoot?: string): void {

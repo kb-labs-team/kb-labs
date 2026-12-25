@@ -1022,6 +1022,9 @@ export class SDKAgentRunner implements IAgentRunner {
 
     const toolRegistry = createToolRegistry({
       workingDir: this.config.workingDir,
+      tenantId: this.config.tenantId,
+      projectId: this.config.projectId,
+      documentDatabase: this.config.documentDatabase,
       sessionId: this.config.sessionId,
       verbose: false,
       sessionMemory: createSessionMemoryBridge(this.config.sessionStorageDir ?? this.config.workingDir, this.config.sessionId),

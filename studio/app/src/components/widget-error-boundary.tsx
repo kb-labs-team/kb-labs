@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UITypographyText, UITag } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICopyButton, UITypographyText, UITag } from '@kb-labs/studio-ui-kit';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { normalizeStudioFailure, recordStudioFailure, type StudioFailure } from '@kb-labs/studio-federation';
 import { trackWidgetEvent } from '../utils/analytics';
@@ -16,23 +16,18 @@ export interface WidgetErrorBoundaryProps {
 interface State {
   hasError: boolean;
   failure: StudioFailure | null;
-  copied: boolean;
 }
 
 function WidgetErrorFallback({
   pluginId,
   widgetId,
   failure,
-  copied,
   onRetry,
-  onCopy,
 }: {
   pluginId?: string;
   widgetId?: string;
   failure: StudioFailure;
-  copied: boolean;
   onRetry: () => void;
-  onCopy: () => void;
 }) {
   const { t } = useLocale();
   return (
@@ -65,11 +60,12 @@ function WidgetErrorFallback({
         <UIButton size="small" icon={<RotateCcw size={11} />} onClick={onRetry}>
           {t('common.retry', undefined, 'Retry')}
         </UIButton>
-        <UIButton size="small" onClick={onCopy}>
-          {copied
-            ? t('common.copied', undefined, 'Copied')
-            : t('common.copyDiagnostics', undefined, 'Copy diagnostics')}
-        </UIButton>
+        <UICopyButton
+          variant="default"
+          size="small"
+          value={`${failure.code}\n${failure.correlationId}`}
+          label={t('common.copyDiagnostics', undefined, 'Copy diagnostics')}
+        />
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <UITag variant="error" style={{ margin: 0, fontSize: 10 }}>{failure.code}</UITag>
@@ -84,7 +80,7 @@ function WidgetErrorFallback({
 export class WidgetErrorBoundary extends React.Component<WidgetErrorBoundaryProps, State> {
   constructor(props: WidgetErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, failure: null, copied: false };
+    this.state = { hasError: false, failure: null };
   }
 
   static getDerivedStateFromError(error: Error): Partial<State> {
@@ -107,21 +103,11 @@ export class WidgetErrorBoundary extends React.Component<WidgetErrorBoundaryProp
   }
 
   resetError = (): void => {
-    this.setState({ hasError: false, failure: null, copied: false });
-  };
-
-  copyDiagnostics = (): void => {
-    const { failure } = this.state;
-    if (!failure) {
-      return;
-    }
-    navigator.clipboard.writeText(`${failure.code}\n${failure.correlationId}`).then(() => {
-      this.setState({ copied: true });
-    });
+    this.setState({ hasError: false, failure: null });
   };
 
   override render(): React.ReactNode {
-    const { hasError, failure, copied } = this.state;
+    const { hasError, failure } = this.state;
     if (!hasError || !failure) {
       return this.props.children;
     }
@@ -131,9 +117,7 @@ export class WidgetErrorBoundary extends React.Component<WidgetErrorBoundaryProp
         pluginId={this.props.pluginId}
         widgetId={this.props.widgetId}
         failure={failure}
-        copied={copied}
         onRetry={this.resetError}
-        onCopy={this.copyDiagnostics}
       />
     );
   }

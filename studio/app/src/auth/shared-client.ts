@@ -12,6 +12,14 @@
  */
 
 import { createAuthHttpClient, type AuthHttpClient } from './http-client.js';
+import {
+  hasCloudOutageHandler,
+  isCloudOutageConfirmError,
+  isExecuteRequestPath,
+  isOutagePromptHandled,
+  parseJsonObjectBody,
+  promptCloudOutageFallback,
+} from './cloud-outage.js';
 
 function makeDefaultClient(): AuthHttpClient {
   return createAuthHttpClient({
@@ -28,9 +36,40 @@ let _client: AuthHttpClient | null = null;
 
 /** The singleton auth-aware HTTP client for Studio pages. */
 export const authClient: AuthHttpClient = {
-  fetch<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  async fetch<T = unknown>(path: string, init?: RequestInit): Promise<T> {
     if (!_client) _client = makeDefaultClient();
-    return _client.fetch<T>(path, init);
+    const client = _client;
+    try {
+      return await client.fetch<T>(path, init);
+    } catch (err) {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (
+        !isOutagePromptHandled(err) &&
+        method === 'POST' &&
+        isExecuteRequestPath(path) &&
+        hasCloudOutageHandler() &&
+        isCloudOutageConfirmError(err)
+      ) {
+        const parsedBody = parseJsonObjectBody(init?.body);
+        if (parsedBody && parsedBody.localFallbackConfirmed !== true) {
+          const projectName =
+            typeof parsedBody.projectName === 'string'
+              ? parsedBody.projectName
+              : undefined;
+          const confirmed = await promptCloudOutageFallback(projectName);
+          if (confirmed) {
+            return client.fetch<T>(path, {
+              ...init,
+              body: JSON.stringify({
+                ...parsedBody,
+                localFallbackConfirmed: true,
+              }),
+            });
+          }
+        }
+      }
+      throw err;
+    }
   },
 };
 

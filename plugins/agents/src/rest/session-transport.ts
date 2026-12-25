@@ -89,8 +89,12 @@ export function sessionTransport(bus: IEventBus): SessionTransport {
 }
 
 export function sessionScope(ctx: PluginContextV3): string {
-  const host = ctx.hostContext as { tenantId?: string } | undefined;
-  return JSON.stringify([ctx.tenantId ?? host?.tenantId ?? null, resolve(ctx.cwd)]);
+  const host = ctx.hostContext as { tenantId?: string; projectId?: string } | undefined;
+  const rawProjectId = ctx.projectId ?? host?.projectId ?? ctx.caller?.projectId;
+  const projectKey = rawProjectId && rawProjectId !== '_platform'
+    ? `project:${rawProjectId}`
+    : `cwd:${resolve(ctx.cwd)}`;
+  return JSON.stringify([ctx.tenantId ?? host?.tenantId ?? null, projectKey]);
 }
 
 export function publishSession(ctx: PluginContextV3, sessionId: string, payload: SessionBroadcastPayload): Promise<void> {

@@ -1,7 +1,12 @@
 import { resolve } from 'node:path';
 import type { Writable } from 'node:stream';
 import type { ExecutionTransportOptions, IExecutionTransport, IPlatformAdapters, TransportExecutionResult } from '@kb-labs/core-platform';
-import { SerializedErrorEnvelopeError } from '@kb-labs/core-platform';
+import {
+  createBoundedRedactingLineCapture,
+  getRequestSensitiveValues,
+  sanitizeUntrustedLogMeta,
+  SerializedErrorEnvelopeError,
+} from '@kb-labs/core-platform';
 import { AbortError } from '@kb-labs/plugin-contracts';
 import type { ErrorEnvelope, SerializedError } from '@kb-labs/core-platform';
 import { createStdioChannel, StdioPlatformServer } from '@kb-labs/core-ipc';
@@ -10,6 +15,50 @@ import type { EnvironmentExecutionStream } from '@kb-labs/core-platform/adapters
 import type { PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import { createHostGovernedIpcPlatform } from '@kb-labs/plugin-runtime';
 
+/** Emit a child log frame using a closed severity switch and isolated `pluginMeta`. */
+function emitFramedLog(
+  logger: IPlatformAdapters['logger'],
+  level: string,
+  stream: string,
+  rawMessage: string,
+  rawMeta: unknown,
+  secrets: readonly string[],
+): void {
+  const capture = createBoundedRedactingLineCapture(
+    (sanitizedMessage) => {
+      const pluginMeta = sanitizeUntrustedLogMeta(rawMeta, { secrets });
+      const meta: Record<string, unknown> = {
+        stream: stream === 'stderr' ? 'stderr' : 'stdout',
+        ...(pluginMeta ? { pluginMeta } : {}),
+      };
+      switch (level) {
+        case 'trace':
+          logger.trace(sanitizedMessage, meta);
+          break;
+        case 'debug':
+          logger.debug(sanitizedMessage, meta);
+          break;
+        case 'warn':
+          logger.warn(sanitizedMessage, meta);
+          break;
+        case 'error':
+          logger.error(sanitizedMessage, undefined, meta);
+          break;
+        case 'fatal':
+          logger.fatal(sanitizedMessage, undefined, meta);
+          break;
+        case 'info':
+        default:
+          logger.info(sanitizedMessage, meta);
+          break;
+      }
+    },
+    { getSecrets: () => secrets },
+  );
+  capture.write(rawMessage);
+  capture.flush();
+}
+
 /** Drives a runtime process using the shared stdio protocol and host-side platform RPC. */
 export class StdioExecutionTransport implements IExecutionTransport {
   private readonly channel;
@@ -17,22 +66,33 @@ export class StdioExecutionTransport implements IExecutionTransport {
   private platformServer: StdioPlatformServer | null = null;
   private readonly writable: Writable;
 
-  constructor(stream: EnvironmentExecutionStream, platform: IPlatformAdapters) {
+  constructor(
+    stream: EnvironmentExecutionStream,
+    platform: IPlatformAdapters,
+    options?: { getSensitiveValues?: () => readonly string[] },
+  ) {
     this.writable = stream.writable;
     this.rawPlatform = platform;
     this.channel = createStdioChannel(stream.readable, stream.writable);
+    const getSecrets = (): readonly string[] => {
+      const extra = options?.getSensitiveValues?.() ?? [];
+      const requestValues = getRequestSensitiveValues();
+      return extra.length > 0 ? [...extra, ...requestValues] : requestValues;
+    };
     this.channel.on('log', (frame) => {
-      platform.logger.info(frame.message, { level: frame.level, stream: frame.stream, ...frame.meta });
+      emitFramedLog(platform.logger, frame.level, frame.stream, frame.message, frame.meta, getSecrets());
     });
-    let diagnosticBuffer = '';
+    const diagnosticCapture = createBoundedRedactingLineCapture(
+      (line) => {
+        platform.logger.error(line, undefined, { stream: 'stderr', source: 'container' });
+      },
+      { getSecrets },
+    );
     stream.diagnostics.on('data', (chunk: Buffer) => {
-      diagnosticBuffer += chunk.toString('utf8');
-      const lines = diagnosticBuffer.split(/\r?\n/);
-      diagnosticBuffer = lines.pop() ?? '';
-      for (const line of lines) { platform.logger.error(line, undefined, { stream: 'stderr', source: 'container' }); }
+      diagnosticCapture.write(chunk);
     });
     stream.diagnostics.on('end', () => {
-      if (diagnosticBuffer.length > 0) { platform.logger.error(diagnosticBuffer, undefined, { stream: 'stderr', source: 'container' }); }
+      diagnosticCapture.flush();
     });
   }
 
@@ -90,16 +150,19 @@ export class StdioExecutionTransport implements IExecutionTransport {
         fail(error instanceof Error ? error : new Error(String(error)));
         return;
       }
-      const handlerRef = request.handlerRef.split('#', 1)[0] ?? request.handlerRef;
+      const [rawRef = request.handlerRef, exportName] = request.handlerRef.split('#', 2);
+      const resolvedModulePath = rawRef.startsWith('/') ? rawRef : resolve(request.pluginRoot, rawRef);
+      const handlerPath = exportName ? `${resolvedModulePath}#${exportName}` : resolvedModulePath;
       const payload = {
         requestId,
         descriptor,
-        handlerPath: handlerRef.startsWith('/') ? handlerRef : resolve(request.pluginRoot, handlerRef),
+        handlerPath,
         input: request.input,
         cwd: request.workspace?.cwd ?? '/workspace',
         strictFilesystemPermissions: true,
         outdir: request.artifacts?.outdir,
         alreadyGoverned: true,
+        ...(request.platformRoot ? { platformRoot: request.platformRoot } : {}),
       };
       void this.channel.send({ type: 'execution:start', requestId, payload }).catch((error: unknown) => {
         fail(error instanceof Error ? error : new Error(String(error)));

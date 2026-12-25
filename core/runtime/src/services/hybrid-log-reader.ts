@@ -106,57 +106,87 @@ export class HybridLogReader implements ILogReader {
     filters: LogQuery,
     options: LogQueryOptions
   ): Promise<LogQueryResult> {
-    // Query persistence with a wide limit to get historical records
-    const persistenceResult = await this.persistence!.query(filters, {
-      limit: 2000,
-      offset: 0,
-      sortBy: options.sortBy,
-      sortOrder: options.sortOrder,
-    });
+    // Flush any pending buffered writes so persistence holds an authoritative,
+    // fully paginated snapshot without a hardcoded 2000-row truncation cap.
+    await this.persistence!.flush?.().catch(() => {});
 
-    // Query buffer for recent records (no pagination — merge first, paginate after)
-    const bufferLogs = this.buffer!.query(filters);
-
-    // Build ID set from persistence for dedup
-    const persistenceIds = new Set(persistenceResult.logs.map((r) => r.id));
-
-    // Add buffer records not yet in persistence
-    const merged: LogRecord[] = [
-      ...persistenceResult.logs,
-      ...bufferLogs.filter((r) => !persistenceIds.has(r.id)),
-    ];
-
-    // Sort chronologically (oldest first by default; honour sortOrder if provided)
-    const sortOrder = options.sortOrder ?? 'asc';
-    merged.sort((a, b) =>
-      sortOrder === 'asc' ? a.timestamp - b.timestamp : b.timestamp - a.timestamp
-    );
-
-    // Paginate merged result
     const limit = options.limit ?? 100;
     const offset = options.offset ?? 0;
-    const page = merged.slice(offset, offset + limit);
+    const sortBy = options.sortBy ?? 'timestamp';
+    const sortOrder = options.sortOrder ?? 'desc';
 
+    const persistenceResult = await this.persistence!.query(filters, {
+      limit,
+      offset,
+      sortBy,
+      sortOrder,
+    });
+
+    // Fast path: when persistence can serve full pages or we're past page 0,
+    // do not truncate total/hasMore against a small in-memory cap.
+    if (persistenceResult.total > limit || offset > 0) {
+      return {
+        logs: persistenceResult.logs,
+        total: persistenceResult.total,
+        hasMore: persistenceResult.hasMore,
+        source: 'persistence',
+      };
+    }
+
+    // Small dataset (fits in one page): merge any buffer records not yet persisted
+    // (e.g. if persistence flush failed or is backed by an external writer).
+    const bufferLogs = this.buffer!.query(filters);
+    const persistenceIds = new Set(persistenceResult.logs.map((r) => r.id));
+    const extraBufferLogs = bufferLogs.filter((r) => !persistenceIds.has(r.id));
+    if (extraBufferLogs.length === 0) {
+      return {
+        logs: persistenceResult.logs,
+        total: persistenceResult.total,
+        hasMore: persistenceResult.hasMore,
+        source: 'persistence',
+      };
+    }
+
+    const levelOrder: Record<string, number> = {
+      trace: 0,
+      debug: 1,
+      info: 2,
+      warn: 3,
+      error: 4,
+      fatal: 5,
+    };
+    const merged: LogRecord[] = [...persistenceResult.logs, ...extraBufferLogs];
+    merged.sort((a, b) => {
+      const primary = sortBy === 'level'
+        ? (levelOrder[a.level] ?? 0) - (levelOrder[b.level] ?? 0)
+        : a.timestamp - b.timestamp;
+      const cmp = primary !== 0 ? primary : a.id.localeCompare(b.id);
+      return sortOrder === 'asc' ? cmp : -cmp;
+    });
+
+    const page = merged.slice(offset, offset + limit);
     return {
       logs: page,
       total: merged.length,
       hasMore: offset + page.length < merged.length,
-      source: 'persistence',
+      source: 'hybrid',
     };
   }
 
   /**
    * Get single log by ID.
    *
-   * Searches persistence first (complete data), then buffer.
+   * Searches persistence first (complete data), then falls back to buffer for
+   * records not yet flushed.
    */
   async getById(id: string): Promise<LogRecord | null> {
-    // Try persistence first (complete data)
     if (this.persistence) {
-      return this.persistence.getById(id);
+      const persisted = await this.persistence.getById(id);
+      if (persisted) {
+        return persisted;
+      }
     }
 
-    // Fallback to buffer (recent logs only)
     if (this.buffer) {
       const logs = this.buffer.query({});
       return logs.find((log) => log.id === id) ?? null;
@@ -209,11 +239,27 @@ export class HybridLogReader implements ILogReader {
       );
     }
 
-    // Subscribe to buffer with optional filters
+    // Subscribe to buffer with optional filters (minimum severity matches persistence)
+    const levelOrder: Record<string, number> = {
+      trace: 0,
+      debug: 1,
+      info: 2,
+      warn: 3,
+      error: 4,
+      fatal: 5,
+    };
     return this.buffer.subscribe((log) => {
-      // Apply filters if provided
       if (filters) {
-        if (filters.level && log.level !== filters.level) {return;}
+        if (filters.levels && filters.levels.length > 0) {
+          if (!filters.levels.includes(log.level)) {return;}
+        } else if (filters.level && (levelOrder[log.level] ?? 0) < (levelOrder[filters.level] ?? 0)) {
+          return;
+        }
+        if (filters.reasonCode !== undefined && log.fields.reasonCode !== filters.reasonCode) {return;}
+        if (filters.afterCommitSeq !== undefined) {
+          const seq = log.fields._commitSeq;
+          if (typeof seq !== 'number' || seq <= filters.afterCommitSeq) {return;}
+        }
         if (filters.source && log.source !== filters.source) {return;}
         if (filters.from !== undefined && log.timestamp < filters.from) {return;}
         if (filters.to !== undefined && log.timestamp > filters.to) {return;}

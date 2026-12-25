@@ -3,7 +3,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { ChangeStore, generateUnifiedDiff, countDiffLines } from '../../history/index.js';
 import { validSessionId } from './session-organization-handler.js';
 
@@ -29,7 +29,7 @@ export default defineHandler({
       if (!sessionId) {throw new Error('Session ID is required');}
       if (!changeId) {throw new Error('Change ID is required');}
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) { throw new Error('Session not found'); }
       const turnId = (input.query as { turnId?: string } | undefined)?.turnId;

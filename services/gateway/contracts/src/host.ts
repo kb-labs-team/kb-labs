@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { WorkspaceInfoSchema, PluginInfoSchema } from './protocol.js';
+import {
+  WorkspaceInfoSchema,
+  PluginInfoSchema,
+  NodeHardwarePassportSchema,
+} from './protocol.js';
 
 export const HostCapabilitySchema = z.enum(['filesystem', 'git', 'editor-context', 'execution']);
 
@@ -13,9 +17,18 @@ export const HostRegistrationSchema = z.object({
   hostType: HostTypeSchema.optional(),
   projectId: z.string().optional(),
   projectIds: z.array(z.string()).optional(),
+  hardware: NodeHardwarePassportSchema.optional(),
+  drainingAt: z.number().optional(),
+  leaseEpoch: z.number().int().nonnegative().optional(),
 });
 
-export const HostStatusSchema = z.enum(['online', 'offline', 'degraded', 'reconnecting']);
+export const HostStatusSchema = z.enum([
+  'online',
+  'offline',
+  'degraded',
+  'reconnecting',
+  'draining',
+]);
 
 export const HostDescriptorSchema = z.object({
   hostId: z.string(),
@@ -31,6 +44,9 @@ export const HostDescriptorSchema = z.object({
   projectIds: z.array(z.string()).optional(),
   workspaces: z.array(WorkspaceInfoSchema).optional(),
   plugins: z.array(PluginInfoSchema).optional(),
+  hardware: NodeHardwarePassportSchema.optional(),
+  drainingAt: z.number().optional(),
+  leaseEpoch: z.number().int().nonnegative().optional(),
   // Persistence metadata
   createdAt: z.number().optional(),
   updatedAt: z.number().optional(),

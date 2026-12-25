@@ -36,6 +36,9 @@ interface HostDoc extends BaseDocument {
   projectIds?: string[];
   workspaces?: HostDescriptor['workspaces'];
   plugins?: HostDescriptor['plugins'];
+  hardware?: HostDescriptor['hardware'];
+  drainingAt?: HostDescriptor['drainingAt'];
+  leaseEpoch?: HostDescriptor['leaseEpoch'];
 }
 
 interface TokenDoc extends BaseDocument {
@@ -59,6 +62,9 @@ const docToDescriptor = (doc: HostDoc): HostDescriptor => ({
   ...(doc.projectIds !== undefined ? { projectIds: doc.projectIds } : {}),
   workspaces: doc.workspaces,
   plugins: doc.plugins,
+  ...(doc.hardware !== undefined ? { hardware: doc.hardware } : {}),
+  ...(doc.drainingAt !== undefined ? { drainingAt: doc.drainingAt } : {}),
+  ...(doc.leaseEpoch !== undefined ? { leaseEpoch: doc.leaseEpoch } : {}),
   createdAt: doc.createdAt,
   updatedAt: doc.updatedAt,
 });
@@ -92,23 +98,38 @@ export class HostStore implements IHostStore {
   async save(descriptor: HostDescriptor): Promise<void> {
     await this.ensureSchema();
     const now = Date.now();
+    const $set: Record<string, unknown> = {
+      hostId: descriptor.hostId,
+      namespaceId: descriptor.namespaceId,
+      name: descriptor.name,
+      capabilities: descriptor.capabilities,
+      hostType: descriptor.hostType,
+      projectId: descriptor.projectId,
+      projectIds: descriptor.projectIds,
+      workspaces: descriptor.workspaces,
+      plugins: descriptor.plugins,
+      // updatedAt is bumped by the driver; createdAt seed only matters on insert.
+      ...(descriptor.createdAt !== undefined ? { createdAt: descriptor.createdAt } : { createdAt: now }),
+    };
+    const $unset: Record<string, 1> = {};
+    for (const [key, value] of [
+      ['hardware', descriptor.hardware],
+      ['drainingAt', descriptor.drainingAt],
+      ['leaseEpoch', descriptor.leaseEpoch],
+    ] as const) {
+      if (value !== undefined) {
+        $set[key] = value;
+      } else {
+        $unset[key] = 1;
+      }
+    }
+
     await this.docs.updateOne<HostDoc>(
       HOSTS_COLLECTION,
       { $and: [{ hostId: { $eq: descriptor.hostId } }, { namespaceId: { $eq: descriptor.namespaceId } }] },
       {
-        $set: {
-          hostId: descriptor.hostId,
-          namespaceId: descriptor.namespaceId,
-          name: descriptor.name,
-          capabilities: descriptor.capabilities,
-          hostType: descriptor.hostType,
-          projectId: descriptor.projectId,
-          projectIds: descriptor.projectIds,
-          workspaces: descriptor.workspaces,
-          plugins: descriptor.plugins,
-          // updatedAt is bumped by the driver; createdAt seed only matters on insert.
-          ...(descriptor.createdAt !== undefined ? { createdAt: descriptor.createdAt } : { createdAt: now }),
-        },
+        $set: $set as Partial<HostDoc>,
+        ...(Object.keys($unset).length > 0 ? { $unset: $unset as Partial<Record<keyof HostDoc, 1>> } : {}),
       },
       { upsert: true },
     );
