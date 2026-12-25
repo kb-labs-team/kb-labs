@@ -10,7 +10,7 @@
       "commit.overview": { "title": "Коммиты" }
     },
     "menus": {
-      "commit": { "label": "Коммиты" }
+      "commit": { "label": "Коммиты", "shortLabel": "Коммиты" }
     }
   },
   "ui": {

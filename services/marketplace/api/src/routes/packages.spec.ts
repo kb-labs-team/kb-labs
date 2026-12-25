@@ -197,7 +197,7 @@ describe('Marketplace API error boundary', () => {
         name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',
       } }],
     };
-    vi.spyOn(service, 'registryCatalogStatus').mockReturnValue({ trustedInstallAvailable: true });
+    vi.spyOn(service, 'registryCatalogStatus').mockReturnValue({ configured: true, trustedInstallAvailable: true });
     vi.spyOn(service, 'listRegistryCatalogPackages').mockResolvedValue([summary]);
     vi.spyOn(service, 'getRegistryCatalogPackage').mockResolvedValueOnce(detail).mockResolvedValueOnce(null);
     const installAdapter = vi.spyOn(service, 'installAdapter').mockResolvedValue({ installed: [], warnings: [], scope: 'platform' });
@@ -214,7 +214,7 @@ describe('Marketplace API error boundary', () => {
       payload: { spec: '@kb-labs/adapters-cache@1.2.0' },
     });
 
-    expect(status.json()).toEqual({ trustedInstallAvailable: true });
+    expect(status.json()).toEqual({ configured: true, trustedInstallAvailable: true });
     expect(packages.json()).toEqual([summary]);
     expect(publicDetail.json()).toEqual(detail);
     expect(privateDetail.statusCode).toBe(404);
@@ -223,6 +223,48 @@ describe('Marketplace API error boundary', () => {
     expect(installed.statusCode).toBe(201);
     expect(installed.json()).toMatchObject({ ok: true, data: { scope: 'platform' } });
     expect(genericInstall).not.toHaveBeenCalled();
+  });
+
+  // case: S-342.13
+  it('returns HTTP 200 unconfigured responses for catalog status and list when only an npm source is configured', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'marketplace-npm-only-catalog-'));
+    roots.push(root);
+    const { logger } = makeContextLogger();
+    const service = makeMarketplaceService({
+      platformRoot: root,
+      logger,
+      source: createFailingSource(new Error('should not install'), true),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const status = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/status' });
+    const packages = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/packages' });
+
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toEqual({ configured: false, trustedInstallAvailable: false });
+    expect(packages.statusCode).toBe(200);
+    expect(packages.json()).toEqual({ packages: [], configured: false });
+  });
+
+  // case: S-342.13
+  it('still fails closed with HTTP 400 KB_CONFIG_INVALID when no valid source is configured', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'marketplace-no-source-catalog-'));
+    roots.push(root);
+    const { logger } = makeContextLogger();
+    const service = new MarketplaceService({
+      platformRoot: root,
+      logger,
+      sources: [],
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const packages = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/packages' });
+
+    expect(packages.statusCode).toBe(400);
+    expect(packages.json()).toMatchObject({ ok: false, error: { code: 'KB_CONFIG_INVALID' } });
   });
 
   // case: S-051.2

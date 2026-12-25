@@ -241,6 +241,16 @@ export interface RegistryCatalogPackage {
   versions: RegistryCatalogVersion[];
 }
 
+export interface RegistryCatalogStatus {
+  configured: boolean;
+  trustedInstallAvailable: boolean;
+}
+
+export interface UnconfiguredRegistryCatalogResponse {
+  packages: RegistryCatalogSummary[];
+  configured: false;
+}
+
 // ---------------------------------------------------------------------------
 // Scope model — platform vs project
 // ---------------------------------------------------------------------------

@@ -101,4 +101,14 @@ describe('marketplace search', () => {
 
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String) } });
   });
+
+  // case: S-342.13
+  it('handles an unconfigured Registry catalog response gracefully', async () => {
+    mockGet.mockResolvedValue({ packages: [], configured: false });
+    const ctx = makeCtx();
+    const result = await searchCommand.execute(ctx as any, { argv: [], flags: {} } as any);
+
+    expect(result).toEqual([]);
+    expect(ctx.ui.info).toHaveBeenCalledWith(expect.stringContaining('not configured'));
+  });
 });

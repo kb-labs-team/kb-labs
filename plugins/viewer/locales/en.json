@@ -10,7 +10,7 @@
       "viewer.overview": { "title": "Docs & architecture" }
     },
     "menus": {
-      "viewer": { "label": "Docs & architecture" }
+      "viewer": { "label": "Docs & architecture", "shortLabel": "Docs" }
     }
   },
   "ui": {
