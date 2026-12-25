@@ -3576,9 +3576,7 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
 
     // 7. End-to-end envelope compatibility matching createGatewaySnapshotRemoteStore (P1-3)
     residencyPolicy = 'prefer-cloud';
-    const { createGatewaySnapshotRemoteStore } = await import(
-      '../../../../host-agent/app/src/workspace-snapshot.js'
-    );
+    const { createGatewaySnapshotRemoteStore } = await import('@kb-labs/host-agent-app');
     const makeInjectFetch =
       (): typeof fetch =>
       async (input, init) => {
@@ -3623,12 +3621,12 @@ describe('distributed execution gateway integration (S-421, S-422, S-424, S-425)
     const { mkdtemp, mkdir, readFile, rm, writeFile, access } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { executeClaimedCloudLeaseTask } = await import('../../../../host-agent/app/src/daemon.js');
     const {
+      executeClaimedCloudLeaseTask,
       computeWorkspaceRevision,
       createGatewaySnapshotRemoteStore,
       persistWorkspaceSnapshot,
-    } = await import('../../../../host-agent/app/src/workspace-snapshot.js');
+    } = await import('@kb-labs/host-agent-app');
 
     const root = await mkdtemp(join(tmpdir(), 'kb-p19-e2e-'));
     try {

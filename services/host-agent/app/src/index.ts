@@ -9,7 +9,12 @@
  * pulls in types) must not trigger daemon startup as a side effect.
  */
 
-export { startDaemon } from './daemon.js';
+export { startDaemon, executeClaimedCloudLeaseTask } from './daemon.js';
+export {
+  computeWorkspaceRevision,
+  createGatewaySnapshotRemoteStore,
+  persistWorkspaceSnapshot,
+} from './workspace-snapshot.js';
 export { collectNodeHardwarePassport } from './hardware-passport.js';
 export type { CollectHardwarePassportOptions, StatFsLike } from './hardware-passport.js';
 export {

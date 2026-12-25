@@ -1,0 +1,355 @@
+schema: kb.journey-spec/v1
+name: distributed-nodes-and-logs
+description: Linear declarative journeys covering project-assigned node onboarding with secret-free prompts and hardware passport (S-421.1), correlated closed-schema node logs and offline-safe CLI/REST persistence (S-421.4, S-421.5), offline Control-Plane reads (S-422.1), isolated preview domain tunnel lifecycle and cookie stripping (S-424.1, S-424.2), and strict self-origin Studio CSP / cloud container probes (S-425.3, S-425.4). Remaining non-linear/multi-node/failover/RBAC/plugin steps of S-420..S-425 are covered by real_distributed_execution_test.go.
+cases:
+  - S-421.1
+  - S-421.4
+  - S-421.5
+  - S-422.1
+  - S-424.1
+  - S-424.2
+  - S-425.3
+  - S-425.4
+vars:
+  baseUrl: "http://127.0.0.1:5050"
+  studioUrl: "${{ env.KB_JOURNEY_STUDIO_URL }}"
+  controlUrl: "${{ env.KB_JOURNEY_CONTROL_URL }}"
+  kbBin: "${{ env.KB_JOURNEY_KB_BIN }}"
+  adminEmail: "owner@kb-labs.local"
+  adminPasswordEnv: KB_JOURNEY_OWNER_PASSWORD
+  projectId: "${{ env.KB_JOURNEY_PROJECT_ID }}"
+  offlineProjectId: "${{ env.KB_JOURNEY_OFFLINE_PROJECT_ID }}"
+  previewPort: "${{ env.KB_JOURNEY_PREVIEW_PORT }}"
+  previewDomain: "${{ env.KB_JOURNEY_PREVIEW_DOMAIN }}"
+  previewSubdomain: "journey-live-preview"
+scenarios:
+  - id: node-onboarding-passport-and-logs
+    name: Onboard a node using secret-free $KB_ENROLL_TOKEN instructions, execute a correlated run, and query durable node logs without waking project-runtime
+    cases:
+      - S-421.1
+      - S-421.4
+      - S-421.5
+      - S-422.1
+    auth:
+      role: admin
+      mode: bearer
+    steps:
+      - id: verify-health
+        name: Verify Gateway health before distributed node onboarding
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: admin-login
+        name: Authenticate administrator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: bearer
+      - id: get-onboarding-bundle
+        name: Fetch secret-free onboarding bundle referencing $KB_ENROLL_TOKEN
+        cases:
+          - S-421.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/hosts/onboarding?locale=en"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "$KB_ENROLL_TOKEN"
+          notContains:
+            - "kbl_enroll_"
+            - "kbl_host_"
+          noSecret: true
+      - id: issue-and-enroll-node
+        name: Issue single-use enrollment token, enroll node via kb-host-agent env helper, and connect hello passport
+        cases:
+          - S-421.1
+        http:
+          method: POST
+          url: "${{ vars.controlUrl }}/run/enroll-and-connect"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          body:
+            projectId: "${{ vars.projectId }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          notContains:
+            - "kbl_enroll_"
+            - "kbl_host_"
+          noSecret: true
+      - id: list-hosts-with-passport
+        name: Confirm enrolled node appears online with hardware passport in GET /hosts
+        cases:
+          - S-421.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/hosts"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - '"status":"online"'
+            - '"cpuCores":'
+            - '"memoryMb":'
+            - '"diskGb":'
+            - '"runtimes":'
+          noSecret: true
+      - id: offline-control-plane-reads
+        name: Verify Control-Plane routes serve normally when offline project has zero online nodes
+        cases:
+          - S-422.1
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/run/offline-control-plane-check?projectId=${{ vars.offlineProjectId }}"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            onlineNodes: 0
+            metadataStatus: 200
+            historyStatus: 200
+            approvalsStatus: 200
+          noSecret: true
+      - id: dispatch-correlated-execution
+        name: Dispatch lease-backed execution and ship closed-schema lifecycle + execution logs from the connected node
+        cases:
+          - S-421.4
+          - S-421.5
+        http:
+          method: POST
+          url: "${{ vars.controlUrl }}/run/execute-and-ship-logs"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          body:
+            hostId: "${{ steps.issue-and-enroll-node.out.hostId }}"
+            projectId: "${{ vars.projectId }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            accepted: 2
+            durable: true
+          noSecret: true
+      - id: query-node-logs-gateway
+        name: Query closed-schema lifecycle and correlated execution logs via Gateway GET /hosts/:hostId/logs
+        cases:
+          - S-421.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/hosts/${{ steps.issue-and-enroll-node.out.hostId }}/logs?limit=20"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "Host agent connected to Gateway"
+            - "host-agent"
+            - "execution"
+            - "${{ steps.dispatch-correlated-execution.out.executionId }}"
+          noSecret: true
+      - id: query-node-logs-rest-without-project-runtime
+        name: Verify project-scoped REST /api/v1/logs returns durable execution logs with project-runtime stopped and omits lifecycle logs
+        cases:
+          - S-421.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/logs?nodeId=${{ steps.issue-and-enroll-node.out.hostId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ steps.dispatch-correlated-execution.out.executionId }}"
+          notContains:
+            - "Host agent connected to Gateway"
+          noSecret: true
+      - id: query-node-logs-cli
+        name: Query durable node logs via CLI kb logs query --node-id
+        cases:
+          - S-421.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - logs
+            - query
+            - --node-id
+            - "${{ steps.issue-and-enroll-node.out.hostId }}"
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - '"ok":true'
+            - "${{ steps.dispatch-correlated-execution.out.executionId }}"
+          noSecret: true
+
+  - id: preview-domain-isolation-and-studio-csp
+    name: Create isolated preview tunnels with TTL and Studio cookie stripping, and verify strict self-origin Studio CSP and cloud container probes
+    cases:
+      - S-424.1
+      - S-424.2
+      - S-425.3
+      - S-425.4
+    auth:
+      role: admin
+      mode: bearer
+    steps:
+      - id: admin-login
+        name: Authenticate administrator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: bearer
+      - id: enroll-preview-node
+        name: Enroll node assigned to preview project for tunnel creation
+        cases:
+          - S-424.1
+        http:
+          method: POST
+          url: "${{ vars.controlUrl }}/run/enroll-and-connect"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          body:
+            projectId: "${{ vars.projectId }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: create-preview-tunnel
+        name: Create isolated preview tunnel with explicit TTL
+        cases:
+          - S-424.1
+        http:
+          method: POST
+          url: "${{ vars.controlUrl }}/run/create-preview-tunnel"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          body:
+            projectId: "${{ vars.projectId }}"
+            hostId: "${{ steps.enroll-preview-node.out.hostId }}"
+            subdomain: "${{ vars.previewSubdomain }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            createStatus: 201
+          contains:
+            - "${{ vars.previewDomain }}"
+          noSecret: true
+      - id: list-preview-tunnels
+        name: Confirm active preview tunnel appears in GET /api/v1/previews
+        cases:
+          - S-424.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/previews?projectId=${{ vars.projectId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.previewSubdomain }}"
+          noSecret: true
+      - id: verify-preview-cookie-stripping-and-denials
+        name: Verify preview strips Studio cookies, rejects unauthorized callers, and returns 410 after TTL expiration
+        cases:
+          - S-424.2
+        http:
+          method: POST
+          url: "${{ vars.controlUrl }}/run/verify-preview-isolation"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          body:
+            subdomain: "${{ vars.previewSubdomain }}"
+            projectId: "${{ vars.projectId }}"
+            hostId: "${{ steps.enroll-preview-node.out.hostId }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            authorizedStatus: 200
+            leakedStudioCookies: 0
+            unauthStatus: 401
+            expiredStatus: 410
+          noSecret: true
+      - id: verify-gateway-studio-csp
+        name: Verify Gateway static Studio serving emits strict self-origin CSP and no iframe sandbox
+        cases:
+          - S-425.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - "default-src 'self'"
+            - "object-src 'none'"
+            - "frame-ancestors 'none'"
+            - "KB_API_BASE_URL"
+          notContains:
+            - "<iframe"
+            - "unsafe-eval"
+          noSecret: true
+      - id: verify-cloud-studio-health
+        name: Verify cloud container Studio server /health probe
+        cases:
+          - S-425.4
+        http:
+          method: GET
+          url: "${{ vars.studioUrl }}/health"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - '"status":"healthy"'
+            - '"service":"kb-studio"'
+          noSecret: true
+      - id: verify-cloud-studio-ready
+        name: Verify cloud container Studio server /ready probe
+        cases:
+          - S-425.4
+        http:
+          method: GET
+          url: "${{ vars.studioUrl }}/ready"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - '"status":"healthy"'
+            - '"service":"kb-studio"'
+          noSecret: true
+      - id: verify-cloud-studio-same-origin-config
+        name: Verify cloud container Studio index serves same-origin /api/v1 without leaking internal gateway hostname
+        cases:
+          - S-425.4
+        http:
+          method: GET
+          url: "${{ vars.studioUrl }}/"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - '"KB_API_BASE_URL":"/api/v1"'
+            - "default-src 'self'"
+          notContains:
+            - "kb-gateway:4000"
+            - "<iframe"
+          noSecret: true
