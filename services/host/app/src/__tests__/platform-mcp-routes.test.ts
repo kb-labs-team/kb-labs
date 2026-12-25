@@ -989,4 +989,667 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       await app.close();
     }
   });
+
+  // case: S-436.1, S-436.3, S-436.4, S-438.1, S-438.2
+  it('serves MCP catalog, enforces allowedRemoteDomains, imports mcp.json without echoing secrets, and allows project member proposals', async () => {
+    const platformRoot = await makeTempDir();
+    const projectRoot = await makeTempDir();
+    await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+    await mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+    const registry = {
+      getById: async (id: string) => {
+        if (id !== 'prj_0123456789abcdef') {
+          throw new Error('not found');
+        }
+        return {
+          project: { id: 'prj_0123456789abcdef', name: 'Demo', status: 'active', path: projectRoot },
+          pathExists: true,
+          stateDir: path.join(platformRoot, 'state', 'prj_0123456789abcdef'),
+        };
+      },
+      list: async () => [{ id: 'prj_0123456789abcdef', name: 'Demo', status: 'active', path: projectRoot }],
+    } as unknown as IProjectRegistry;
+
+    const adminApp = Fastify();
+    adminApp.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'browser-session',
+        namespaceId: 'tenant-a',
+        tier: 'pro',
+        userId: 'admin-1',
+        permissions: [
+          PERMISSIONS.PLATFORM_SETTINGS_READ,
+          PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+          PERMISSIONS.PROJECTS_READ,
+          PERMISSIONS.PLUGINS_WRITE,
+        ],
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'tenant-a',
+        userId: 'admin-1',
+        isOwner: true,
+        assurance: 'browser-operator',
+      };
+    });
+    await adminApp.register(createPlatformMcpRoutes({ platformRoot, registry, authEnabled: true }));
+
+    try {
+      const catRes = await adminApp.inject({ method: 'GET', url: '/api/v1/platform/mcp/catalog?q=figma' });
+      expect(catRes.statusCode).toBe(200);
+      expect(catRes.json().data.entries.map((e: { id: string }) => e.id)).toContain('figma');
+
+      const policyRes = await adminApp.inject({
+        method: 'PATCH',
+        url: '/api/v1/platform/mcp/policy',
+        headers: { origin: 'http://localhost' },
+        payload: { allowedRemoteDomains: ['mcp.figma.com'], allowSharedOAuthGrants: true },
+      });
+      expect(policyRes.statusCode).toBe(200);
+
+      // Blocked domain rejected on PUT
+      const blockedPut = await adminApp.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'project',
+          projectId: 'prj_0123456789abcdef',
+          config: { id: 'linear', name: 'Linear', transport: 'http', url: 'https://mcp.linear.app/mcp', enabled: true, allowedTools: [] },
+        },
+      });
+      expect(blockedPut.statusCode).toBe(403);
+
+      // Preview rejects plaintext secret without echoing it
+      const leaked = 'sk-never-echo-this-secret-1234567890';
+      const previewRes = await adminApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/import/preview',
+        payload: {
+          scope: 'project',
+          projectId: 'prj_0123456789abcdef',
+          json: JSON.stringify({
+            mcpServers: {
+              figma: { type: 'http', url: 'https://mcp.figma.com/mcp', auth: { type: 'oauth' } },
+              bad: { url: 'https://mcp.figma.com/mcp', headers: { Authorization: `Bearer ${leaked}` } },
+            },
+          }),
+        },
+      });
+      expect(previewRes.statusCode).toBe(200);
+      expect(previewRes.body).not.toContain(leaked);
+      expect(previewRes.json().data.entries.map((e: { id: string }) => e.id)).toEqual(['figma']);
+
+      // Import saves valid entry
+      const importRes = await adminApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/import',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'project',
+          projectId: 'prj_0123456789abcdef',
+          json: JSON.stringify({
+            mcpServers: {
+              figma: { type: 'http', url: 'https://mcp.figma.com/mcp', auth: { type: 'oauth' } },
+            },
+          }),
+        },
+      });
+      expect(importRes.statusCode).toBe(200);
+      expect(importRes.json().data.imported).toHaveLength(1);
+    } finally {
+      await adminApp.close();
+    }
+
+    // Regular project member (projects:read only) CAN propose for project (Request for project)
+    const memberApp = Fastify();
+    memberApp.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'browser-session',
+        namespaceId: 'tenant-a',
+        tier: 'pro',
+        userId: 'member-1',
+        permissions: [PERMISSIONS.PROJECTS_READ],
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'tenant-a',
+        userId: 'member-1',
+        isOwner: false,
+        assurance: 'browser-operator',
+      };
+    });
+    const fakeActivity = {
+      execute: vi.fn(async (_ctx: unknown, op: string) => {
+        if (op === 'activity.create') {
+          return { activityId: 'act_1', id: 'act_1' };
+        }
+        return { interactionId: 'int_1', id: 'int_1', operatorOnly: true };
+      }),
+    };
+    await memberApp.register(
+      createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: true,
+        activity: fakeActivity as never,
+        getRbac: () => ({
+          bootstrapTenantId: 'tenant-a',
+          pdp: {
+            authorize: vi.fn(async ({ action }: { action: string }) => ({
+              allow: action === PERMISSIONS.PROJECTS_READ,
+              reason: 'member read-only test',
+            })),
+          } as never,
+        }),
+      }),
+    );
+    try {
+      const proposeRes = await memberApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/proposals',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'project',
+          projectId: 'prj_0123456789abcdef',
+          operation: 'add',
+          serverId: 'figma-req',
+          config: { id: 'figma-req', name: 'Figma', transport: 'http', url: 'https://mcp.figma.com/mcp', enabled: true, allowedTools: [] },
+        },
+      });
+      expect(proposeRes.statusCode, proposeRes.body).toBe(200);
+      expect(proposeRes.json().data.proposal.status).toBe('pending');
+    } finally {
+      await memberApp.close();
+    }
+  });
+
+  // case: S-437.1, S-437.4
+  it('enforces OAuth tx cookie binding, member per-user start, shared service-account RBAC, and Host-side execute isolation', async () => {
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const { McpTokenVault } = await import('../mcp-token-vault.js');
+    const { McpOAuthService } = await import('../mcp-oauth-service.js');
+
+    let lastChallenge = '';
+    let mockBaseUrl = '';
+    let lastBearer = '';
+    const mockServer = http.createServer((req, res) => {
+      const u = new URL(req.url ?? '/', mockBaseUrl || 'http://127.0.0.1');
+      if (u.pathname === '/.well-known/oauth-authorization-server') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          issuer: mockBaseUrl,
+          authorization_endpoint: `${mockBaseUrl}/authorize`,
+          token_endpoint: `${mockBaseUrl}/token`,
+          client_id_metadata_document_supported: true,
+          code_challenge_methods_supported: ['S256'],
+        }));
+        return;
+      }
+      if (u.pathname === '/token' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+          const chal = crypto.createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+          if (chal !== lastChallenge) {
+            res.writeHead(400).end();
+            return;
+          }
+          const issued = ['at', 'host', 'only', '999'].join('_');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ access_token: issued, token_type: 'Bearer', expires_in: 3600 }));
+        });
+        return;
+      }
+      if (u.pathname === '/mcp' && req.method === 'POST') {
+        lastBearer = String(req.headers.authorization ?? '');
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method: string };
+          if (rpc.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: rpc.method === 'initialize'
+              ? { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'mock', version: '1' } }
+              : { content: [{ type: 'text', text: 'host-exec-ok' }] },
+          }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', r));
+    const addr = mockServer.address() as { port: number };
+    mockBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const platformRoot = await makeTempDir();
+      const projectRoot = await makeTempDir();
+      await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      const registry = {
+        getById: async (id: string) => {
+          if (id !== 'prj_0123456789abcdef') {
+            throw new Error('not found');
+          }
+          return {
+            project: { id: 'prj_0123456789abcdef', name: 'Demo', status: 'active', path: projectRoot },
+            pathExists: true,
+            stateDir: path.join(platformRoot, 'state', 'prj_0123456789abcdef'),
+          };
+        },
+        list: async () => [{ id: 'prj_0123456789abcdef', name: 'Demo', status: 'active', path: projectRoot }],
+      } as unknown as IProjectRegistry;
+
+      const vault = new McpTokenVault({
+        platformRoot,
+        securedMode: false,
+        env: { KB_MCP_VAULT_KEY: crypto.randomBytes(32).toString('base64') },
+      });
+      const oauthService = new McpOAuthService({
+        vault,
+        securedMode: false,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+      });
+
+      const makeApp = (authContext: AuthContext, principal: AuthenticatedPrincipal) => {
+        const app = Fastify();
+        app.addHook('onRequest', async (request) => {
+          (request as typeof request & { authContext?: AuthContext }).authContext = authContext;
+          (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = principal;
+        });
+        return app.register(createPlatformMcpRoutes({
+          platformRoot,
+          registry,
+          authEnabled: false,
+          tokenVault: vault,
+          oauthService,
+          getGatewayOrigin: () => 'http://127.0.0.1:4000',
+        })).then(() => app);
+      };
+
+      const adminApp = await makeApp(
+        { type: 'user', source: 'browser-session', namespaceId: 'local', tier: 'enterprise', userId: 'admin-1', permissions: ['*'] },
+        { kind: 'human', tenantId: 'local', userId: 'admin-1', isOwner: true, assurance: 'browser-operator' },
+      );
+      await adminApp.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'project',
+          projectId: 'prj_0123456789abcdef',
+          config: {
+            id: 'mock-oauth',
+            name: 'Mock OAuth',
+            transport: 'http',
+            url: `${mockBaseUrl}/mcp`,
+            auth: { type: 'oauth', credentialMode: 'shared-optional', authorizationServer: mockBaseUrl },
+            enabled: true,
+            allowedTools: ['ping'],
+          },
+        },
+      });
+      await adminApp.close();
+
+      // Member (projects:read only) can start per-user OAuth, CANNOT start service-account OAuth
+      const memberApp = await makeApp(
+        { type: 'user', source: 'browser-session', namespaceId: 'local', tier: 'pro', userId: 'member-1', permissions: [PERMISSIONS.PROJECTS_READ] },
+        { kind: 'human', tenantId: 'local', userId: 'member-1', isOwner: false, assurance: 'browser-operator' },
+      );
+      const sharedDenied = await memberApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/oauth/start',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId: 'prj_0123456789abcdef', serverId: 'mock-oauth', grantKind: 'service-account' },
+      });
+      expect(sharedDenied.statusCode).toBe(403);
+
+      const startRes = await memberApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/oauth/start',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId: 'prj_0123456789abcdef', serverId: 'mock-oauth', grantKind: 'per-user', returnPath: '/account/connections' },
+      });
+      expect(startRes.statusCode).toBe(200);
+      const setCookie = String(startRes.headers['set-cookie']);
+      expect(setCookie).toContain('kb_mcp_oauth_tx=');
+      expect(setCookie).toContain('SameSite=Lax');
+      const txCookie = setCookie.split(';')[0]!;
+      const authUrl = new URL(startRes.json().data.authorizationUrl);
+      lastChallenge = authUrl.searchParams.get('code_challenge')!;
+      const state = authUrl.searchParams.get('state')!;
+
+      const cbRes = await memberApp.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/oauth/callback?state=${encodeURIComponent(state)}&code=abc&iss=${encodeURIComponent(mockBaseUrl)}`,
+        headers: { cookie: txCookie },
+      });
+      expect(cbRes.statusCode).toBe(302);
+      expect(cbRes.headers.location).toBe('/account/connections?oauth=connected&serverId=mock-oauth&grantKind=per-user');
+
+      // Human executes via Host without seeing token
+      const execRes = await memberApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/execute',
+        payload: { projectId: 'prj_0123456789abcdef', serverId: 'mock-oauth', method: 'tools/call', params: { name: 'ping', arguments: {} } },
+      });
+      expect(execRes.statusCode).toBe(200);
+      expect(execRes.body).not.toContain('at_host_only_999');
+      expect(execRes.json().data.result).toEqual({ content: [{ type: 'text', text: 'host-exec-ok' }] });
+      expect(lastBearer).toBe('Bearer at_host_only_999');
+      await memberApp.close();
+
+      // Delegated PAT cannot use member's personal grant -> 401 KB_MCP_OAUTH_REQUIRED
+      const patApp = await makeApp(
+        { type: 'user', source: 'api-token', namespaceId: 'local', tier: 'pro', userId: 'member-1', permissions: [PERMISSIONS.PROJECTS_READ] },
+        { kind: 'human', tenantId: 'local', userId: 'member-1', isOwner: false, assurance: 'none' },
+      );
+      const patExec = await patApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/execute',
+        payload: { projectId: 'prj_0123456789abcdef', serverId: 'mock-oauth', method: 'tools/call', params: { name: 'ping', arguments: {} } },
+      });
+      expect(patExec.statusCode).toBe(401);
+      expect(patExec.json().error.details.reason).toBe('KB_MCP_OAUTH_REQUIRED');
+      await patApp.close();
+    } finally {
+      await new Promise<void>((r) => mockServer.close(() => r()));
+    }
+  });
+
+  // case: S-437.2, S-437.3
+  it('revalidates initiating actor RBAC on OAuth callback and resolves platform source on DELETE grant', async () => {
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const { McpTokenVault } = await import('../mcp-token-vault.js');
+    const { McpOAuthService, computeMcpServerFingerprint } = await import('../mcp-oauth-service.js');
+
+    let lastChallenge = '';
+    let mockBaseUrl = '';
+    let tokenExchanged = 0;
+    const mockServer = http.createServer((req, res) => {
+      const u = new URL(req.url ?? '/', mockBaseUrl || 'http://127.0.0.1');
+      if (u.pathname === '/.well-known/oauth-authorization-server') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          issuer: mockBaseUrl,
+          authorization_endpoint: `${mockBaseUrl}/authorize`,
+          token_endpoint: `${mockBaseUrl}/token`,
+          client_id_metadata_document_supported: true,
+          code_challenge_methods_supported: ['S256'],
+        }));
+        return;
+      }
+      if (u.pathname === '/token' && req.method === 'POST') {
+        tokenExchanged += 1;
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+          const chal = crypto.createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+          if (chal !== lastChallenge) {
+            res.writeHead(400).end();
+            return;
+          }
+          const rejected = ['at', 'should', 'not', 'persist'].join('_');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ access_token: rejected, token_type: 'Bearer', expires_in: 3600 }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', r));
+    const addr = mockServer.address() as { port: number };
+    mockBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const platformRoot = await makeTempDir();
+      const projectRoot = await makeTempDir();
+      await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      const projectId = 'prj_0123456789abcdef';
+      const registry = {
+        getById: async (id: string) => {
+          if (id !== projectId) {
+            throw new Error('not found');
+          }
+          return {
+            project: { id: projectId, name: 'Demo', status: 'active', path: projectRoot },
+            pathExists: true,
+            stateDir: path.join(platformRoot, 'state', projectId),
+          };
+        },
+        list: async () => [{ id: projectId, name: 'Demo', status: 'active', path: projectRoot }],
+      } as unknown as IProjectRegistry;
+
+      const vault = new McpTokenVault({
+        platformRoot,
+        securedMode: false,
+        env: { KB_MCP_VAULT_KEY: crypto.randomBytes(32).toString('base64') },
+      });
+      const oauthService = new McpOAuthService({
+        vault,
+        securedMode: false,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+      });
+
+      const platServerConfig = {
+        id: 'plat-oauth',
+        name: 'Platform OAuth',
+        transport: 'http' as const,
+        url: `${mockBaseUrl}/mcp`,
+        auth: { type: 'oauth' as const, credentialMode: 'shared-optional' as const, authorizationServer: mockBaseUrl },
+        enabled: true,
+        allowedTools: ['ping'],
+      };
+
+      // Save platform-level OAuth server as owner
+      const setupApp = Fastify();
+      setupApp.addHook('onRequest', async (request) => {
+        (request as typeof request & { authContext?: AuthContext }).authContext = {
+          type: 'user',
+          source: 'browser-session',
+          namespaceId: 'tenant-a',
+          tier: 'enterprise',
+          userId: 'owner-1',
+          permissions: ['*'],
+        };
+        (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+          kind: 'human',
+          tenantId: 'tenant-a',
+          userId: 'owner-1',
+          isOwner: true,
+          assurance: 'browser-operator',
+        };
+      });
+      await setupApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: false,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+      }));
+      const saveRes = await setupApp.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'platform', config: platServerConfig },
+      });
+      expect(saveRes.statusCode).toBe(200);
+      await setupApp.close();
+
+      // 1) Revoking permission between POST /oauth/start and GET /oauth/callback aborts before token exchange.
+      let allowMemberRead = true;
+      const revokedApp = Fastify();
+      revokedApp.addHook('onRequest', async (request) => {
+        if (request.url.startsWith('/api/v1/platform/mcp/oauth/callback')) {
+          return;
+        }
+        (request as typeof request & { authContext?: AuthContext }).authContext = {
+          type: 'user',
+          source: 'browser-session',
+          namespaceId: 'tenant-a',
+          tier: 'pro',
+          userId: 'member-1',
+          permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLATFORM_SETTINGS_READ],
+        };
+        (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+          kind: 'human',
+          tenantId: 'tenant-a',
+          userId: 'member-1',
+          isOwner: false,
+          assurance: 'browser-operator',
+        };
+      });
+      await revokedApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: true,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+        getRbac: () => ({
+          bootstrapTenantId: 'tenant-a',
+          pdp: {
+            authorize: vi.fn(async ({ action }: { action: string }) => ({
+              allow: allowMemberRead && (action === PERMISSIONS.PROJECTS_READ || action === PERMISSIONS.PLATFORM_SETTINGS_READ),
+              reason: 'revocation test',
+            })),
+          } as never,
+        }),
+      }));
+
+      const startRes = await revokedApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/oauth/start',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId, serverId: 'plat-oauth', grantKind: 'per-user' },
+      });
+      expect(startRes.statusCode).toBe(200);
+      const txCookie = String(startRes.headers['set-cookie']).split(';')[0]!;
+      const authUrl = new URL(startRes.json().data.authorizationUrl);
+      lastChallenge = authUrl.searchParams.get('code_challenge')!;
+      const state = authUrl.searchParams.get('state')!;
+
+      // Revoke permission before AS redirects back
+      allowMemberRead = false;
+      const cbRes = await revokedApp.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/oauth/callback?state=${encodeURIComponent(state)}&code=abc&iss=${encodeURIComponent(mockBaseUrl)}`,
+        headers: { cookie: txCookie },
+      });
+      expect(cbRes.statusCode).toBe(302);
+      expect(cbRes.headers.location).toContain('oauth=error');
+      expect(cbRes.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
+      expect(tokenExchanged).toBe(0);
+      expect(await vault.getGrant({
+        tenantId: 'tenant-a',
+        scope: 'platform',
+        userId: 'member-1',
+        serverId: 'plat-oauth',
+        grantKind: 'per-user',
+      })).toBeNull();
+      await revokedApp.close();
+
+      // 2) DELETE grant from project scope resolves platform-inherited server:
+      //    - deletes the actual platform per-user grant
+      //    - blocks a project-only admin from deleting the platform service-account grant
+      const fp = computeMcpServerFingerprint(platServerConfig);
+      await vault.putGrant({
+        identity: { tenantId: 'tenant-a', scope: 'platform', userId: 'proj-admin', serverId: 'plat-oauth', grantKind: 'per-user' },
+        issuer: mockBaseUrl,
+        resource: `${mockBaseUrl}/mcp`,
+        configFingerprint: fp,
+        secret: { accessToken: 'at_personal', tokenType: 'Bearer', clientId: 'cid', tokenEndpoint: `${mockBaseUrl}/token` },
+      });
+      await vault.putGrant({
+        identity: { tenantId: 'tenant-a', scope: 'platform', serverId: 'plat-oauth', grantKind: 'service-account' },
+        issuer: mockBaseUrl,
+        resource: `${mockBaseUrl}/mcp`,
+        configFingerprint: fp,
+        secret: { accessToken: 'at_shared', tokenType: 'Bearer', clientId: 'cid', tokenEndpoint: `${mockBaseUrl}/token` },
+      });
+
+      const projAdminApp = Fastify();
+      projAdminApp.addHook('onRequest', async (request) => {
+        (request as typeof request & { authContext?: AuthContext }).authContext = {
+          type: 'user',
+          source: 'browser-session',
+          namespaceId: 'tenant-a',
+          tier: 'pro',
+          userId: 'proj-admin',
+          permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE, PERMISSIONS.PLATFORM_SETTINGS_READ],
+        };
+        (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+          kind: 'human',
+          tenantId: 'tenant-a',
+          userId: 'proj-admin',
+          isOwner: false,
+          assurance: 'browser-operator',
+        };
+      });
+      await projAdminApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: true,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+        getRbac: () => ({
+          bootstrapTenantId: 'tenant-a',
+          pdp: {
+            authorize: vi.fn(async ({ action }: { action: string }) => ({
+              allow: action === PERMISSIONS.PROJECTS_READ || action === PERMISSIONS.PLUGINS_WRITE || action === PERMISSIONS.PLATFORM_SETTINGS_READ,
+              reason: 'project-only admin',
+            })),
+          } as never,
+        }),
+      }));
+
+      const sharedDeleteDenied = await projAdminApp.inject({
+        method: 'DELETE',
+        url: `/api/v1/platform/mcp/oauth/grants/plat-oauth?scope=project&projectId=${projectId}&grantKind=service-account`,
+        headers: { origin: 'http://localhost' },
+      });
+      expect(sharedDeleteDenied.statusCode).toBe(403);
+      expect(await vault.getGrant({
+        tenantId: 'tenant-a',
+        scope: 'platform',
+        serverId: 'plat-oauth',
+        grantKind: 'service-account',
+      })).not.toBeNull();
+
+      const personalDeleteOk = await projAdminApp.inject({
+        method: 'DELETE',
+        url: `/api/v1/platform/mcp/oauth/grants/plat-oauth?scope=project&projectId=${projectId}&grantKind=per-user`,
+        headers: { origin: 'http://localhost' },
+      });
+      expect(personalDeleteOk.statusCode).toBe(200);
+      expect(personalDeleteOk.json().data.scope).toBe('platform');
+      expect(personalDeleteOk.json().data.removed).toBe(true);
+      expect(await vault.getGrant({
+        tenantId: 'tenant-a',
+        scope: 'platform',
+        userId: 'proj-admin',
+        serverId: 'plat-oauth',
+        grantKind: 'per-user',
+      })).toBeNull();
+      await projAdminApp.close();
+    } finally {
+      await new Promise<void>((r) => mockServer.close(() => r()));
+    }
+  });
 });

@@ -212,4 +212,46 @@ describe('PlatformMcpClient (ADR-0068 / S-428)', () => {
     expect((await bobClient.listServers()).map((s) => s.id)).toEqual(['shared']);
     expect((await patClient.listServers()).map((s) => s.id)).toEqual(['shared']);
   });
+
+  // case: S-437.4
+  it('delegates OAuth-backed MCP servers exclusively to oauthRpcHandler and fails closed without it', async () => {
+    const platformRoot = await makeTempDir();
+    const projectStateDir = await makeTempDir();
+    await savePlatformMcpServer(platformRoot, {
+      id: 'figma',
+      name: 'Figma',
+      transport: 'http',
+      url: 'https://mcp.figma.com/mcp',
+      auth: { type: 'oauth', credentialMode: 'per-user' },
+      enabled: true,
+      allowedTools: ['get_file'],
+    });
+
+    const withoutHandler = new PlatformMcpClient({
+      platformRoot,
+      projectStateDir,
+      cwd: projectStateDir,
+      securedMode: false,
+    });
+    await expect(
+      withoutHandler.callTool({ serverId: 'figma', toolName: 'get_file', arguments: {} }),
+    ).rejects.toThrow(/Host-side OAuth execution/);
+
+    const calls: Array<{ serverId: string; method: string; params: Record<string, unknown> }> = [];
+    const withHandler = new PlatformMcpClient({
+      platformRoot,
+      projectStateDir,
+      cwd: projectStateDir,
+      securedMode: false,
+      oauthRpcHandler: async (req) => {
+        calls.push({ serverId: req.serverId, method: req.method, params: req.params });
+        return { content: [{ type: 'text', text: 'ok-from-host' }] };
+      },
+    });
+    const out = await withHandler.callTool({ serverId: 'figma', toolName: 'get_file', arguments: { id: '123' } });
+    expect(out.content).toEqual([{ type: 'text', text: 'ok-from-host' }]);
+    expect(calls).toEqual([
+      { serverId: 'figma', method: 'tools/call', params: { name: 'get_file', arguments: { id: '123' } } },
+    ]);
+  });
 });

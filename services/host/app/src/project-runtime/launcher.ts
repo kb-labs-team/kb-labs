@@ -64,6 +64,10 @@ const STRIPPED_ENV = [
   "KB_PROJECT_RUNTIME_TOKEN",
   "KB_RUNTIME_TOKEN",
   "KB_REGISTRY_SIGNING_KEY",
+  "KB_MCP_VAULT_KEY",
+  "KB_MCP_VAULT_KEY_ID",
+  "KB_MCP_VAULT_KEY_PREVIOUS",
+  "KB_MCP_OAUTH_CLIENTS_JSON",
   "NODE_OPTIONS",
   "NODE_REPL_EXTERNAL_MODULE",
   "LD_PRELOAD",
@@ -308,12 +312,6 @@ export function createChildProcessLauncher(
     async launch(project: RuntimeProject, previousExitCause?: string): Promise<RuntimeProcess> {
       const token = randomBytes(32).toString("hex");
       const env: NodeJS.ProcessEnv = { ...(options.baseEnv ?? process.env) };
-      for (const key of Object.keys(env)) {
-        const upper = key.toUpperCase();
-        if (STRIPPED_ENV_SET.has(upper) || upper.startsWith("SOPS_AGE_KEY")) {
-          delete env[key];
-        }
-      }
       // Old launchers or caller-provided base environments must never place
       // the guard credential in the child's initial environment (visible via
       // /proc/<pid>/environ on Linux).
@@ -324,6 +322,19 @@ export function createChildProcessLauncher(
         KB_LOG_RETENTION_OWNER: "false",
         ...(previousExitCause ? { KB_RUNTIME_PREVIOUS_EXIT_CAUSE: previousExitCause } : {}),
       });
+      // Apply the final secret/control denylist AFTER merging options.env so
+      // caller overrides can never reintroduce Host-only secrets (Astra P1-10).
+      for (const key of Object.keys(env)) {
+        const upper = key.toUpperCase();
+        if (
+          STRIPPED_ENV_SET.has(upper)
+          || upper.startsWith("SOPS_AGE_KEY")
+          || upper.startsWith("KB_MCP_VAULT_")
+          || upper.startsWith("KB_MCP_OAUTH_")
+        ) {
+          delete env[key];
+        }
+      }
       delete env[RUNTIME_TOKEN_ENV];
       delete env[PROJECT_RUNTIME_REGISTRATION_ENV];
       if (project.registrationId !== undefined) {

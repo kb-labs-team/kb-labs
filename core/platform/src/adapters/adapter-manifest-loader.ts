@@ -53,17 +53,22 @@ function resolveLockfileAdapterPackageRoot(name: string, platformRoot: string): 
     const installed = isRecord(parsed.installed) ? parsed.installed : undefined;
     const entry = adapters?.[name] ?? installed?.[name];
     if (!isRecord(entry) || entry.enabled === false) {return undefined;}
-    const rel = typeof entry.resolvedPath === 'string'
-      ? entry.resolvedPath
-      : typeof entry.link === 'string'
-        ? entry.link
-        : undefined;
+    const isLocalLink = entry.source === 'local' && typeof entry.link === 'string';
+    const rel = isLocalLink
+      ? (entry.link as string)
+      : typeof entry.resolvedPath === 'string'
+        ? entry.resolvedPath
+        : typeof entry.link === 'string'
+          ? entry.link
+          : undefined;
     if (!rel) {return undefined;}
     const root = path.resolve(platformRoot);
     const candidate = path.resolve(root, rel);
-    const relativePath = path.relative(root, candidate);
-    if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
-      return undefined;
+    if (!isLocalLink) {
+      const relativePath = path.relative(root, candidate);
+      if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+        return undefined;
+      }
     }
     if (existsSync(path.join(candidate, 'package.json'))) {
       return candidate;

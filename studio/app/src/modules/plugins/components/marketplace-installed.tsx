@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
-  usePlatformAdapters, usePlatformPlugins, useProjectPlugins,
+  usePlatformAdapters, usePlatformMcpServers, usePlatformPlugins, useProjectPlugins,
   useSetPlatformPackageEnabled, useSetProjectPluginEnabled,
   type MarketplaceInstalledPackage,
 } from '@kb-labs/studio-data-client';
@@ -252,7 +253,44 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
   );
 }
 
+function InstalledMcpServers({ query }: { query: string }) {
+  const { t } = useLocale();
+  const { projectId } = useProjectContext();
+  const sources = useDataSources();
+  const mcpScope = projectId ? 'project' : 'platform';
+  const mcpQuery = usePlatformMcpServers(sources.platform, mcpScope, projectId);
+  const servers = (mcpQuery.data?.effectiveServers ?? mcpQuery.data?.servers ?? []).filter((server) =>
+    matches(query, server.id, server.name, server.description ?? '', server.transport),
+  );
+  if (mcpQuery.isLoading || mcpQuery.isError) {
+    return null;
+  }
+  return (
+    <section className={styles.section}>
+      <h2>{t('plugins.installed.mcpTitle', undefined, 'MCP servers')}</h2>
+      {servers.length === 0 ? (
+        <p>{t('plugins.installed.mcpEmpty', undefined, 'No MCP servers connected yet.')}</p>
+      ) : (
+        <div className={styles.rows}>
+          {servers.map((server) => (
+            <div key={server.id} className={styles.row}>
+              <div className={styles.rowIdentity}>
+                <span className={styles.name}>{server.name}</span>
+                <code>{server.id} · {server.transport.toUpperCase()}</code>
+              </div>
+              <Link className={styles.directInstall} to="/admin/platform/mcp">
+                {t('plugins.common.manage', undefined, 'Manage')}
+              </Link>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function MarketplaceInstalled({ query, kind, returnTo }: { query: string; kind: KindFilter; returnTo: string }) {
-  return <>{kind !== 'adapter' && <InstalledPlugins query={query} returnTo={returnTo} />}
-    {kind !== 'plugin' && <InstalledAdapters query={query} returnTo={returnTo} />}</>;
+  return <>{(kind === 'all' || kind === 'plugin') && <InstalledPlugins query={query} returnTo={returnTo} />}
+    {(kind === 'all' || kind === 'adapter') && <InstalledAdapters query={query} returnTo={returnTo} />}
+    {(kind === 'all' || kind === 'mcp-server') && <InstalledMcpServers query={query} />}</>;
 }

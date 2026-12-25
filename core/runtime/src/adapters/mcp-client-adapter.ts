@@ -62,6 +62,16 @@ export interface PlatformMcpClientOptions {
   readonly trustedBuiltinUrl?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly proposeHandler?: (input: McpChangeProposalInput) => Promise<McpProposalReceipt>;
+  /**
+   * Host-side RPC delegate used whenever a server uses `auth.type === 'oauth'`
+   * so raw OAuth tokens never enter `project-runtime` (ADR-0069 / S-437).
+   */
+  readonly oauthRpcHandler?: (input: {
+    serverId: string;
+    method: "tools/list" | "tools/call";
+    params: Record<string, unknown>;
+    signal?: AbortSignal;
+  }) => Promise<unknown>;
   readonly onAudit?: (event: {
     serverId: string;
     toolName: string;
@@ -566,6 +576,25 @@ export class PlatformMcpClient implements IMcpClient {
     fn: (rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>) => Promise<T>,
     externalSignal?: AbortSignal,
   ): Promise<T> {
+    if (server.auth?.type === "oauth") {
+      if (!this.options.oauthRpcHandler) {
+        throw new Error(
+          `MCP server "${server.id}" requires Host-side OAuth execution, which is unavailable in this context.`,
+        );
+      }
+      const handler = this.options.oauthRpcHandler;
+      return fn((method, params) => {
+        if (method !== "tools/list" && method !== "tools/call") {
+          throw new Error(`Unsupported Host-side OAuth MCP method "${method}".`);
+        }
+        return handler({
+          serverId: server.id,
+          method,
+          params: params ?? {},
+          ...(externalSignal ? { signal: externalSignal } : {}),
+        });
+      });
+    }
     const policyOpts = {
       securedMode: this.options.securedMode,
       trustedBuiltinUrl: this.options.trustedBuiltinUrl,

@@ -3,11 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   KBError,
+  useMcpCatalog,
   usePlatformAdapters,
   usePlatformPlugins,
   useProjectPlugins,
   useUpdateProjectPlugin,
   type MarketplaceInstalledPackage,
+  type PlatformMcpCatalogEntry,
 } from '@kb-labs/studio-data-client';
 import { UIAlert, UIButton, UIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
@@ -21,6 +23,7 @@ import {
   type CatalogItem, type KindFilter, type SourceFilter,
 } from '../model/marketplace-catalog';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
+import { McpCatalogConnectDrawer } from './mcp-catalog-connect-drawer';
 import { permissionLabels } from '../model/marketplace-permissions';
 import { PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import styles from './marketplace.module.css';
@@ -102,8 +105,12 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     }
   }, [registry.isError, registry.error]);
   const [request, setRequest] = useState<MarketplaceInstallRequest | null>(null);
+  const [selectedMcpEntry, setSelectedMcpEntry] = useState<PlatformMcpCatalogEntry | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const showMcpCatalog = (kind === 'all' || kind === 'mcp-server') && source !== 'gateway' && source !== 'registry';
+  const mcpCatalog = useMcpCatalog(sources.platform, query.trim() || undefined, showMcpCatalog);
+  const mcpEntries = showMcpCatalog ? (mcpCatalog.data?.entries ?? []) : [];
   const localizeItem = (item: CatalogItem): CatalogItem => {
     if (locale === 'en' || item.kind !== 'plugin') {
       return item;
@@ -128,13 +135,15 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   const activeRegistryError = registryNotConfigured
     ? null
     : (registryBlockedError ?? (registry.isError ? registry.error : null));
-  const rawItems = [
+  const rawItems = kind === 'mcp-server' ? [] : [
     ...(source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : []),
     ...(source !== 'gateway' && !registryBlockedError && !registryNotConfigured ? registryCatalogItems(registry.data ?? []) : []),
   ].map(localizeItem);
   const items = filterCatalogItems(rawItems, query, kind, source);
-  const loading = (source !== 'registry' && gateway.isLoading)
-    || (source !== 'gateway' && !registryBlockedError && (status.isLoading || (!registryNotConfigured && registry.isLoading)));
+  const loading = (kind !== 'mcp-server' && (
+    (source !== 'registry' && gateway.isLoading)
+    || (source !== 'gateway' && !registryBlockedError && (status.isLoading || (!registryNotConfigured && registry.isLoading)))
+  )) || (showMcpCatalog && mcpCatalog.isLoading);
   const trusted = status.data?.trustedInstallAvailable === true;
 
   function itemState(item: CatalogItem) {
@@ -231,7 +240,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
       )}
       {reviewError && <UIAlert variant="error" message={reviewError} showIcon />}
       {loading && <p role="status">{t('plugins.discover.loading', undefined, 'Loading packages…')}</p>}
-      {!loading && items.length === 0 && (
+      {!loading && items.length === 0 && mcpEntries.length === 0 && (
         <div className={styles.empty}>
           {query
             ? t('plugins.discover.emptySearch', undefined, 'No packages match your search.')
@@ -242,6 +251,42 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                 : gateway.isSuccess && (!registry.isSuccess || registryBlockedError)
                   ? t('plugins.discover.emptyGateway', undefined, 'No Gateway packages found')
                   : t('plugins.discover.emptyDefault', undefined, 'No packages found')}
+        </div>
+      )}
+      {mcpEntries.length > 0 && (
+        <div className={styles.grid} aria-label={t('plugins.mcpCatalog.regionAria', undefined, 'MCP servers catalog')}>
+          {mcpEntries.map((entry) => {
+            const canWrite =
+              auth.status === 'authenticated'
+              && (auth.permissions.has('plugins:write') || auth.permissions.has('platform-settings:write'));
+            return (
+              <article className={styles.card} key={`mcp:${entry.id}`}>
+                <div className={styles.cardHeader}>
+                  <div className={styles.rowIdentity}>
+                    <span className={styles.name}>{entry.name}</span>
+                    <code>{entry.publisher} · {entry.transport.toUpperCase()}</code>
+                  </div>
+                </div>
+                <p className={styles.description}>{entry.description}</p>
+                <div className={styles.cardFooter}>
+                  <div className={styles.meta}>
+                    <span>{t('plugins.kind.mcpServer', undefined, 'MCP server')}</span>
+                    {entry.auth.type === 'oauth' && <span>OAuth 2.1</span>}
+                    <span>{entry.sourceLabel}</span>
+                  </div>
+                  <UIButton
+                    size="small"
+                    variant={canWrite ? 'primary' : 'default'}
+                    onClick={() => setSelectedMcpEntry(entry)}
+                  >
+                    {canWrite
+                      ? t('plugins.mcpCatalog.connectOnly', undefined, 'Connect')
+                      : t('plugins.mcpCatalog.requestForProject', undefined, 'Request for project')}
+                  </UIButton>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
       {items.length > 0 && <div className={styles.grid}>{items.map(item => {
@@ -306,6 +351,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
         </article>;
       })}</div>}
       {request && <MarketplaceInstallDialog request={request} onClose={() => setRequest(null)} />}
+      <McpCatalogConnectDrawer entry={selectedMcpEntry} onClose={() => setSelectedMcpEntry(null)} />
     </section>
   );
 }

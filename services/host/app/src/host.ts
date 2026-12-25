@@ -18,6 +18,7 @@ import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transpor
 import {
   loadEffectiveConfig,
   readLivePlatformConfigRevision,
+  readMcpPolicy,
   validatePlatformAdapterOptions,
 } from "@kb-labs/core-config";
 import {
@@ -83,7 +84,10 @@ import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
 import { authorizeMcpProposalActor, createPlatformMcpRoutes } from "./platform-mcp-routes.js";
+import { McpCatalogService } from "./mcp-catalog-service.js";
+import { McpOAuthService } from "./mcp-oauth-service.js";
 import { McpServerProposalService } from "./mcp-server-proposals.js";
+import { McpTokenVault } from "./mcp-token-vault.js";
 import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
 import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
@@ -941,6 +945,29 @@ export async function createHostConfig(
       });
       const stopMcpProposalsPoller = mcpServerProposals.startPolling();
 
+      const resolvePublicOAuthOrigin = (): string | undefined => {
+        const explicit = process.env.KB_PUBLIC_URL?.trim() || process.env.KB_GATEWAY_URL?.trim();
+        if (explicit) {
+          return explicit.replace(/\/+$/, "");
+        }
+        return resolveGatewayOrigin();
+      };
+
+      const mcpTokenVault = new McpTokenVault({
+        platformRoot: ctx.platformRoot,
+        securedMode: authEnabled,
+      });
+      const mcpOAuthService = new McpOAuthService({
+        vault: mcpTokenVault,
+        securedMode: authEnabled,
+        getGatewayOrigin: resolvePublicOAuthOrigin,
+        getAllowedDomains: async () =>
+          (await readMcpPolicy(ctx.platformRoot, { securedMode: authEnabled })).allowedRemoteDomains,
+      });
+      const mcpCatalogService = new McpCatalogService({
+        securedMode: authEnabled,
+      });
+
       const platformMcpRoutes = createPlatformMcpRoutes({
         platformRoot: ctx.platformRoot,
         registry,
@@ -948,6 +975,9 @@ export async function createHostConfig(
         docs: sharedDocs,
         activity: mcpActivity,
         proposalService: mcpServerProposals,
+        tokenVault: mcpTokenVault,
+        oauthService: mcpOAuthService,
+        catalogService: mcpCatalogService,
         getGatewayOrigin: resolveGatewayOrigin,
         getRbac: () =>
           hostRbacDeps

@@ -51,7 +51,9 @@
     "adapter": "Adapter",
     "package": "package",
     "plugins": "Plugins",
-    "adapters": "Adapters"
+    "adapters": "Adapters",
+    "mcpServers": "MCP servers",
+    "mcpServer": "MCP server"
   },
   "scope": {
     "project": "Project",
@@ -137,7 +139,9 @@
     "updateErrorAdapter": "Could not update the adapter.",
     "enableAria": "Enable {name}",
     "moreActionsAria": "More actions for {name}",
-    "unboundSlot": "Unbound"
+    "unboundSlot": "Unbound",
+    "mcpTitle": "MCP servers",
+    "mcpEmpty": "No MCP servers connected yet."
   },
   "adapters": {
     "implements": "Implements",
@@ -488,5 +492,25 @@
     "tplRestValue": "What REST API endpoints does this plugin expose? Describe their paths, methods, and purpose.",
     "tplFilesLabel": "Files",
     "tplFilesValue": "What files or directories does this plugin create or modify?"
+  },
+  "mcpCatalog": {
+    "regionAria": "MCP servers catalog",
+    "connectTitle": "Connect {name}",
+    "connectOnly": "Connect",
+    "connectAndAuth": "Authorize with {name}",
+    "connectedToast": "{name} connected.",
+    "connectError": "Failed to connect MCP server.",
+    "requestForProject": "Request for project",
+    "requestedToast": "Requested {name} for this project.",
+    "requestError": "Failed to submit request.",
+    "requestReasonLabel": "Reason (optional)",
+    "requestReasonPlaceholder": "Why does this project need this MCP server?",
+    "scopeLabel": "Connection scope",
+    "scopePersonal": "Personal",
+    "oauthModeLabel": "OAuth credential ownership",
+    "oauthPerUser": "Per-user (default)",
+    "oauthShared": "Shared service account",
+    "oauthSharedWarning": "A shared service-account token lets authorized members and delegated automations access this server using the account you authorize.",
+    "verified": "Verified"
   }
 }

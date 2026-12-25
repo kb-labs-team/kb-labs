@@ -294,4 +294,26 @@ describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
       expect(updateMcpPolicy).toHaveBeenCalledWith({ allowUserMcpServers: false }),
     );
   });
+
+  // case: S-437.1, S-438.1
+  it('renders Import mcp.json button and OAuth authorization controls for OAuth servers', async () => {
+    renderPage({
+      platformServers: [
+        {
+          id: 'figma',
+          name: 'Figma',
+          transport: 'http',
+          url: 'https://mcp.figma.com/mcp',
+          auth: { type: 'oauth', credentialMode: 'shared-optional' },
+          enabled: true,
+          allowedTools: ['get_file'],
+        },
+      ],
+    });
+    await waitFor(() => expect(screen.getByText('Figma')).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Import mcp.json' })).toBeTruthy();
+    expect(screen.getByText('Authorization required')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Authorize' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Authorize shared' })).toBeTruthy();
+  });
 });

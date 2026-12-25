@@ -176,6 +176,10 @@ describe('loadAdapterManifest', () => {
       await fs.writeFile(path.join(outsideRoot, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-escape' }));
       const escapeRel = path.relative(tempRoot, outsideRoot);
 
+      const localLinkedRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-adapter-manifest-local-link-'));
+      await fs.writeFile(path.join(localLinkedRoot, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-local-link' }));
+      const localLinkRel = path.relative(tempRoot, localLinkedRoot);
+
       await fs.mkdir(path.join(tempRoot, '.kb'), { recursive: true });
       await fs.writeFile(path.join(tempRoot, '.kb', 'marketplace.lock'), JSON.stringify({
         schema: 'kb.marketplace/3',
@@ -183,6 +187,7 @@ describe('loadAdapterManifest', () => {
           '@kb-labs/adapters-qdrant': { resolvedPath: './adapters/qdrant', enabled: true, source: 'platform' },
           '@kb-labs/adapters-disabled': { resolvedPath: './adapters/disabled', enabled: false, source: 'platform' },
           '@kb-labs/adapters-escape': { resolvedPath: escapeRel, enabled: true, source: 'platform' },
+          '@kb-labs/adapters-local-link': { link: localLinkRel, enabled: true, source: 'local' },
         },
       }));
 
@@ -194,6 +199,9 @@ describe('loadAdapterManifest', () => {
         .toBe(path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-disabled'));
       expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-escape', tempRoot))
         .toBe(path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-escape'));
+      expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-local-link', tempRoot))
+        .toBe(localLinkedRoot);
+      await fs.rm(localLinkedRoot, { recursive: true, force: true });
     } finally {
       await fs.rm(outsideRoot, { recursive: true, force: true });
     }

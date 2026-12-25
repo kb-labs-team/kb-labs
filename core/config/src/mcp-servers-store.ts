@@ -17,9 +17,35 @@ import { z } from 'zod';
 
 export type McpScope = 'platform' | 'project' | 'user';
 
+export interface McpCatalogFeedConfig {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+}
+
 export interface McpPolicyConfig {
   /** Whether individual developers may add personal user-scoped MCP servers. */
   allowUserMcpServers?: boolean;
+  /** Whether admins may authorize shared service-account OAuth grants on shared servers. */
+  allowSharedOAuthGrants?: boolean;
+  /** Optional allowlist of remote hostnames or `*.domain.com` wildcards for outbound MCP/feeds. */
+  allowedRemoteDomains?: string[];
+  /** Optional allowlist of catalog source IDs (`curated`, `official-registry`, or feed IDs). */
+  allowedCatalogSources?: string[];
+  /** Optional external MCP Registry or KB Labs JSON catalog feeds. */
+  catalogFeeds?: McpCatalogFeedConfig[];
+}
+
+export interface McpServerAuthConfig {
+  type: 'none' | 'envRef' | 'oauth';
+  /** Ownership model for OAuth grants on shared servers. Defaults to `per-user`. */
+  credentialMode?: 'per-user' | 'shared-optional';
+  scopes?: string[];
+  authorizationServer?: string;
+  clientId?: string;
+  clientMetadataUrl?: string;
+  resource?: string;
 }
 
 export interface BuiltinMcpEndpoint {
@@ -38,6 +64,9 @@ export interface McpServerConfig {
   url?: string;
   envRefs?: Record<string, string>;
   headerRefs?: Record<string, string>;
+  auth?: McpServerAuthConfig;
+  catalogId?: string;
+  description?: string;
   enabled: boolean;
   allowedTools: string[];
 }
@@ -66,14 +95,122 @@ interface McpServersFileState {
   discoveries?: Record<string, unknown>;
 }
 
-const secretRefSchema = z.string().regex(
-  /^\$\{KB_MCP_[A-Z0-9_]+\}$/,
-  'Secret reference must match ${KB_MCP_NAME}',
-);
+const RESERVED_MCP_ENV_PREFIXES = ['KB_MCP_VAULT_', 'KB_MCP_OAUTH_'] as const;
+
+/** True when an env var name belongs to Host-only MCP vault or OAuth internals. */
+export function isReservedMcpEnvVar(varName: string): boolean {
+  const upper = varName.trim().toUpperCase();
+  return RESERVED_MCP_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
+}
+
+const PLAINTEXT_ARG_SECRET_FLAGS = new Set([
+  '-h',
+  '--header',
+  '--authorization',
+  '--auth',
+  '--token',
+  '--api-key',
+  '--apikey',
+  '--password',
+  '--passwd',
+  '--secret',
+  '--client-secret',
+  '--bearer',
+]);
+
+const PLAINTEXT_ARG_VALUE_RE =
+  /(?:^|[\s"'=:])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}|(?:authorization\s*:\s*)\S|(?:token|password|passwd|secret|api[-_]?key|client[-_]?secret)(?:=|$)/i;
+
+const KNOWN_ARG_TOKEN_RE =
+  /^(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.)/;
+
+/**
+ * Checks whether a stdio `args` array appears to contain literal credentials
+ * (embedded flags, `Authorization: Bearer/Basic`, adjacent flag/value pairs, or
+ * known token shapes). Returns boolean only so callers never echo secrets.
+ */
+export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): boolean {
+  if (!args || args.length === 0) {
+    return false;
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    const raw = args[i] ?? '';
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const lower = trimmed.toLowerCase();
+    // Skip pure env-ref placeholders `${KB_MCP_*}`
+    if (/^\$\{KB_MCP_[A-Z0-9_]+\}$/.test(trimmed) && !isReservedMcpEnvVar(trimmed.slice(2, -1))) {
+      continue;
+    }
+    if (PLAINTEXT_ARG_VALUE_RE.test(trimmed) || KNOWN_ARG_TOKEN_RE.test(trimmed)) {
+      return true;
+    }
+    if (PLAINTEXT_ARG_SECRET_FLAGS.has(lower)) {
+      const next = (args[i + 1] ?? '').trim();
+      if (next && !/^\$\{KB_MCP_[A-Z0-9_]+\}$/.test(next)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+const secretRefSchema = z
+  .string()
+  .regex(/^\$\{KB_MCP_[A-Z0-9_]+\}$/, 'Secret reference must match ${KB_MCP_NAME}')
+  .refine((ref) => !isReservedMcpEnvVar(ref.slice(2, -1)), {
+    message: 'Reserved Host-only variable namespace (KB_MCP_VAULT_* / KB_MCP_OAUTH_*) cannot be referenced.',
+  });
 const secretRefMapSchema = z.record(
   z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/, 'Invalid header or env key'),
   secretRefSchema,
 );
+
+function isCleanHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && !parsed.username
+      && !parsed.password
+      && !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const mcpCatalogFeedSchema = z
+  .object({
+    id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, 'Invalid catalog feed ID'),
+    name: z.string().min(1).max(100),
+    url: z.string().refine(isCleanHttpUrl, 'Feed URL must be a valid HTTP(S) URL without credentials'),
+    enabled: z.boolean(),
+  })
+  .strict();
+
+export const mcpServerAuthConfigSchema = z
+  .object({
+    type: z.enum(['none', 'envRef', 'oauth']),
+    credentialMode: z.enum(['per-user', 'shared-optional']).optional(),
+    scopes: z.array(z.string().min(1).max(200)).max(50).optional(),
+    authorizationServer: z
+      .string()
+      .refine(isCleanHttpUrl, 'Authorization server must be a valid HTTP(S) URL without credentials')
+      .optional(),
+    clientId: z.string().min(1).max(500).optional(),
+    clientMetadataUrl: z
+      .string()
+      .refine(isCleanHttpUrl, 'Client metadata URL must be a valid HTTP(S) URL without credentials')
+      .optional(),
+    resource: z
+      .string()
+      .refine(isCleanHttpUrl, 'OAuth resource must be a valid HTTP(S) URL without credentials')
+      .optional(),
+  })
+  .strict();
 
 export const mcpServerConfigSchema = z
   .object({
@@ -85,6 +222,9 @@ export const mcpServerConfigSchema = z
     url: z.string().optional(),
     envRefs: secretRefMapSchema.optional(),
     headerRefs: secretRefMapSchema.optional(),
+    auth: mcpServerAuthConfigSchema.optional(),
+    catalogId: z.string().min(1).max(200).optional(),
+    description: z.string().max(500).optional(),
     enabled: z.boolean(),
     allowedTools: z.array(z.string().min(1)),
   })
@@ -94,6 +234,9 @@ export const mcpServerConfigSchema = z
     if (config.transport === 'stdio') {
       if (!config.command || config.url || config.headerRefs) {
         invalid('Stdio requires a command and cannot use URL or headers');
+      }
+      if (config.auth?.type === 'oauth') {
+        invalid('OAuth authentication is only supported on remote HTTP/SSE transports');
       }
     } else {
       if (config.command || config.args || config.envRefs) {
@@ -114,13 +257,7 @@ export const mcpServerConfigSchema = z
         invalid('Invalid MCP URL');
       }
     }
-    if (
-      config.args?.some(
-        (arg) =>
-          /(?:token|password|secret|api[-_]?key)(?:=|$)/i.test(arg)
-          || /^(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA[A-Z0-9]{16})/.test(arg),
-      )
-    ) {
+    if (hasPlaintextSecretInArgs(config.args)) {
       invalid('Use a platform secret reference for credentials');
     }
   });
@@ -215,6 +352,85 @@ export async function withMcpFileLock<T>(
   }
 }
 
+function normalizePolicyDomainList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const normalized = item.trim().toLowerCase().replace(/\.+$/, '');
+    if (!normalized) {
+      continue;
+    }
+    if (/^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(normalized)) {
+      seen.add(normalized);
+    }
+  }
+  return [...seen];
+}
+
+function normalizeStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed) {
+        seen.add(trimmed);
+      }
+    }
+  }
+  return [...seen];
+}
+
+function normalizeCatalogFeeds(raw: unknown): McpCatalogFeedConfig[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const feeds: McpCatalogFeedConfig[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const parsed = mcpCatalogFeedSchema.safeParse(entry);
+    if (parsed.success && !seen.has(parsed.data.id)) {
+      seen.add(parsed.data.id);
+      feeds.push(parsed.data);
+    }
+  }
+  return feeds;
+}
+
+function normalizePolicy(raw: unknown): McpPolicyConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const policy: McpPolicyConfig = {};
+  if (typeof obj.allowUserMcpServers === 'boolean') {
+    policy.allowUserMcpServers = obj.allowUserMcpServers;
+  }
+  if (typeof obj.allowSharedOAuthGrants === 'boolean') {
+    policy.allowSharedOAuthGrants = obj.allowSharedOAuthGrants;
+  }
+  const allowedRemoteDomains = normalizePolicyDomainList(obj.allowedRemoteDomains);
+  if (allowedRemoteDomains !== undefined) {
+    policy.allowedRemoteDomains = allowedRemoteDomains;
+  }
+  const allowedCatalogSources = normalizeStringList(obj.allowedCatalogSources);
+  if (allowedCatalogSources !== undefined) {
+    policy.allowedCatalogSources = allowedCatalogSources;
+  }
+  const catalogFeeds = normalizeCatalogFeeds(obj.catalogFeeds);
+  if (catalogFeeds !== undefined) {
+    policy.catalogFeeds = catalogFeeds;
+  }
+  return Object.keys(policy).length > 0 ? policy : undefined;
+}
+
 function normalizeState(raw: unknown): McpServersFileState {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { servers: [], proposals: [] };
@@ -233,14 +449,7 @@ function normalizeState(raw: unknown): McpServersFileState {
     obj.discoveries && typeof obj.discoveries === 'object' && !Array.isArray(obj.discoveries)
       ? (obj.discoveries as Record<string, unknown>)
       : undefined;
-  const policyObj =
-    obj.policy && typeof obj.policy === 'object' && !Array.isArray(obj.policy)
-      ? (obj.policy as Record<string, unknown>)
-      : undefined;
-  const policy: McpPolicyConfig | undefined =
-    policyObj && typeof policyObj.allowUserMcpServers === 'boolean'
-      ? { allowUserMcpServers: policyObj.allowUserMcpServers }
-      : undefined;
+  const policy = normalizePolicy(obj.policy);
   return {
     ...obj,
     servers,
@@ -405,6 +614,14 @@ export async function removePlatformMcpServer(
   return removeMcpServerFromFile(platformMcpServersPath(platformRoot), serverId);
 }
 
+export interface ResolvedMcpPolicy {
+  allowUserMcpServers: boolean;
+  allowSharedOAuthGrants: boolean;
+  allowedRemoteDomains: string[];
+  allowedCatalogSources?: string[];
+  catalogFeeds: McpCatalogFeedConfig[];
+}
+
 /**
  * Reads platform-level MCP policy from `<platformRoot>/.kb/mcp-servers.json`.
  * Defaults `allowUserMcpServers` to `true` in `local` mode and `false` in `secured` mode.
@@ -412,7 +629,7 @@ export async function removePlatformMcpServer(
 export async function readMcpPolicy(
   platformRoot: string,
   opts?: { securedMode?: boolean },
-): Promise<Required<McpPolicyConfig>> {
+): Promise<ResolvedMcpPolicy> {
   const filePath = platformMcpServersPath(platformRoot);
   await fileWriteLocks.get(filePath);
   const state = await readState(filePath);
@@ -422,6 +639,15 @@ export async function readMcpPolicy(
       typeof state.policy?.allowUserMcpServers === 'boolean'
         ? state.policy.allowUserMcpServers
         : defaultAllow,
+    allowSharedOAuthGrants:
+      typeof state.policy?.allowSharedOAuthGrants === 'boolean'
+        ? state.policy.allowSharedOAuthGrants
+        : true,
+    allowedRemoteDomains: state.policy?.allowedRemoteDomains ?? [],
+    ...(state.policy?.allowedCatalogSources !== undefined
+      ? { allowedCatalogSources: state.policy.allowedCatalogSources }
+      : {}),
+    catalogFeeds: state.policy?.catalogFeeds ?? [],
   };
 }
 
@@ -429,18 +655,49 @@ export async function saveMcpPolicy(
   platformRoot: string,
   policy: McpPolicyConfig,
   opts?: { securedMode?: boolean },
-): Promise<Required<McpPolicyConfig>> {
+): Promise<ResolvedMcpPolicy> {
   const filePath = platformMcpServersPath(platformRoot);
   const defaultAllow = !(opts?.securedMode ?? false);
   return mutateState(filePath, (state) => {
-    const next: Required<McpPolicyConfig> = {
+    const prev = state.policy ?? {};
+    const nextStored: McpPolicyConfig = {
       allowUserMcpServers:
         typeof policy.allowUserMcpServers === 'boolean'
           ? policy.allowUserMcpServers
-          : (state.policy?.allowUserMcpServers ?? defaultAllow),
+          : (prev.allowUserMcpServers ?? defaultAllow),
+      allowSharedOAuthGrants:
+        typeof policy.allowSharedOAuthGrants === 'boolean'
+          ? policy.allowSharedOAuthGrants
+          : (prev.allowSharedOAuthGrants ?? true),
     };
-    state.policy = next;
-    return next;
+    const domains = policy.allowedRemoteDomains !== undefined
+      ? normalizePolicyDomainList(policy.allowedRemoteDomains) ?? []
+      : prev.allowedRemoteDomains;
+    if (domains !== undefined) {
+      nextStored.allowedRemoteDomains = domains;
+    }
+    const sources = policy.allowedCatalogSources !== undefined
+      ? normalizeStringList(policy.allowedCatalogSources)
+      : prev.allowedCatalogSources;
+    if (sources !== undefined) {
+      nextStored.allowedCatalogSources = sources;
+    }
+    const feeds = policy.catalogFeeds !== undefined
+      ? normalizeCatalogFeeds(policy.catalogFeeds) ?? []
+      : prev.catalogFeeds;
+    if (feeds !== undefined) {
+      nextStored.catalogFeeds = feeds;
+    }
+    state.policy = nextStored;
+    return {
+      allowUserMcpServers: nextStored.allowUserMcpServers ?? defaultAllow,
+      allowSharedOAuthGrants: nextStored.allowSharedOAuthGrants ?? true,
+      allowedRemoteDomains: nextStored.allowedRemoteDomains ?? [],
+      ...(nextStored.allowedCatalogSources !== undefined
+        ? { allowedCatalogSources: nextStored.allowedCatalogSources }
+        : {}),
+      catalogFeeds: nextStored.catalogFeeds ?? [],
+    };
   });
 }
 

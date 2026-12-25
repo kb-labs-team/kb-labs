@@ -560,6 +560,8 @@ export interface DiscoverMcpToolsOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
   readonly trustedBuiltinUrl?: string;
+  readonly extraHeaders?: Record<string, string>;
+  readonly allowedDomains?: readonly string[];
 }
 
 export async function discoverMcpTools(
@@ -569,14 +571,231 @@ export async function discoverMcpTools(
   const policyOpts = {
     securedMode: opts.securedMode,
     trustedBuiltinUrl: opts.trustedBuiltinUrl,
+    ...(opts.allowedDomains && opts.allowedDomains.length > 0 ? { allowedDomains: opts.allowedDomains } : {}),
   };
   await assertSafeMcpTarget(config, policyOpts);
   if (config.transport === "stdio") {
     return discoverStdioMcp(config, buildSanitizedStdioEnv(config.envRefs, opts.env), opts.cwd);
   }
-  const headers = resolveMcpSecretRefs(config.headerRefs, opts.env);
+  const headers = {
+    ...resolveMcpSecretRefs(config.headerRefs, opts.env),
+    ...opts.extraHeaders,
+  };
   if (config.transport === "sse") {
     return discoverSseMcp(config, headers, policyOpts);
   }
   return discoverHttpMcp(config, headers, policyOpts);
+}
+
+export interface ExecuteHostMcpRpcOptions {
+  readonly securedMode: boolean;
+  readonly env: NodeJS.ProcessEnv;
+  readonly trustedBuiltinUrl?: string;
+  readonly extraHeaders?: Record<string, string>;
+  readonly allowedDomains?: readonly string[];
+}
+
+/**
+ * Host-side outbound JSON-RPC call used for OAuth-backed MCP execution so
+ * raw tokens never leave the Host process (ADR-0069 / S-437).
+ */
+export async function executeHostMcpRpc(
+  config: McpServerConfig,
+  method: "tools/list" | "tools/call",
+  params: Record<string, unknown>,
+  opts: ExecuteHostMcpRpcOptions,
+): Promise<unknown> {
+  const policyOpts = {
+    securedMode: opts.securedMode,
+    trustedBuiltinUrl: opts.trustedBuiltinUrl,
+    ...(opts.allowedDomains && opts.allowedDomains.length > 0 ? { allowedDomains: opts.allowedDomains } : {}),
+  };
+  if (config.transport === "stdio") {
+    throw new Error("Host-side OAuth MCP RPC only supports remote HTTP/SSE transports.");
+  }
+  await assertSafeMcpTarget(config, policyOpts);
+  const headers = {
+    ...resolveMcpSecretRefs(config.headerRefs, opts.env),
+    ...opts.extraHeaders,
+  };
+  const validated = await resolveAndValidateMcpUrl(config.url!, policyOpts);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("MCP RPC timed out.")), DISCOVERY_TIMEOUT_MS);
+  try {
+    let sessionId: string | undefined;
+    let nextId = 1;
+    if (config.transport === "sse") {
+      // Reuse SSE discovery setup pattern for single call.
+      const sseRes = await requestPinned(validated, {
+        method: "GET",
+        headers: { Accept: "text/event-stream", ...headers },
+        signal: controller.signal,
+      });
+      if (sseRes.status < 200 || sseRes.status >= 300) {
+        sseRes.body.resume();
+        throw new Error(`SSE MCP server responded with HTTP ${sseRes.status}.`);
+      }
+      const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+      let rawEndpointData: string | undefined;
+      let streamClosed = false;
+      let buffer = "";
+      const rejectAll = (err: Error) => {
+        for (const w of pending.values()) {
+          w.reject(err);
+        }
+        pending.clear();
+      };
+      const pump = (async () => {
+        try {
+          sseRes.body.setEncoding("utf8");
+          for await (const chunk of sseRes.body) {
+            buffer += String(chunk);
+            let idx = buffer.indexOf("\n\n");
+            while (idx >= 0) {
+              const frame = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 2);
+              let ev = "message";
+              const lines: string[] = [];
+              for (const line of frame.split(/\r?\n/)) {
+                if (line.startsWith("event:")) {
+                  ev = line.slice(6).trim();
+                } else if (line.startsWith("data:")) {
+                  lines.push(line.slice(5).trim());
+                }
+              }
+              const data = lines.join("\n");
+              if (ev === "endpoint" && !rawEndpointData && data) {
+                rawEndpointData = data;
+              } else if (ev === "message" && data) {
+                try {
+                  const parsed = JSON.parse(data) as Record<string, unknown>;
+                  if (typeof parsed.id === "number" && pending.has(parsed.id)) {
+                    const waiter = pending.get(parsed.id)!;
+                    pending.delete(parsed.id);
+                    if (isRecord(parsed.error)) {
+                      waiter.reject(new Error(typeof parsed.error.message === "string" ? parsed.error.message : "JSON-RPC error"));
+                    } else {
+                      waiter.resolve(parsed.result);
+                    }
+                  }
+                } catch {
+                  // Ignore keepalive frames.
+                }
+              }
+              idx = buffer.indexOf("\n\n");
+            }
+          }
+          streamClosed = true;
+          rejectAll(new Error("SSE MCP stream closed before response arrived."));
+        } catch (err) {
+          streamClosed = true;
+          rejectAll(err instanceof Error ? err : new Error(String(err)));
+        }
+      })();
+
+      const waitStart = Date.now();
+      while (!rawEndpointData && !streamClosed && Date.now() - waitStart < 5_000) {
+        await new Promise<void>((r) => {
+          setTimeout(r, 25);
+        });
+      }
+      if (!rawEndpointData) {
+        throw new Error("SSE MCP server did not provide an endpoint event.");
+      }
+      const messageUrlHref = await assertSafeSseEndpoint(config.url!, rawEndpointData, policyOpts);
+      const messageTarget = await resolveAndValidateMcpUrl(messageUrlHref, policyOpts);
+      const postRpc = async (id: number | null, m: string, p?: Record<string, unknown>) => {
+        const promise = id === null
+          ? Promise.resolve(undefined)
+          : new Promise<unknown>((resolve, reject) => {
+              if (streamClosed) {
+                reject(new Error("SSE MCP stream is closed."));
+                return;
+              }
+              pending.set(id, { resolve, reject });
+            });
+        const bodyStr = JSON.stringify(
+          id === null ? { jsonrpc: "2.0", method: m, ...(p ? { params: p } : {}) } : { jsonrpc: "2.0", id, method: m, ...(p ? { params: p } : {}) },
+        );
+        const postRes = await requestPinned(messageTarget, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(Buffer.byteLength(bodyStr)),
+            ...headers,
+          },
+          body: bodyStr,
+          signal: controller.signal,
+        });
+        postRes.body.resume();
+        if (postRes.status < 200 || postRes.status >= 300) {
+          if (id !== null) {
+            pending.delete(id);
+          }
+          throw new Error(`SSE MCP POST failed with HTTP ${postRes.status}.`);
+        }
+        return promise;
+      };
+      try {
+        await postRpc(nextId++, "initialize", {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "kb-labs-platform", version: "1.0.0" },
+        });
+        await postRpc(null, "notifications/initialized").catch(() => undefined);
+        return await postRpc(nextId++, method, params);
+      } finally {
+        rejectAll(new Error("SSE MCP RPC ended."));
+        controller.abort();
+        await pump.catch(() => undefined);
+      }
+    }
+
+    const rpc = async (id: number | null, m: string, p?: Record<string, unknown>) => {
+      const bodyStr = JSON.stringify(
+        id === null ? { jsonrpc: "2.0", method: m, ...(p ? { params: p } : {}) } : { jsonrpc: "2.0", id, method: m, ...(p ? { params: p } : {}) },
+      );
+      const res = await requestPinned(validated, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(Buffer.byteLength(bodyStr)),
+          Accept: "application/json, text/event-stream",
+          ...headers,
+          ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+        },
+        body: bodyStr,
+        signal: controller.signal,
+      });
+      const returnedSession = headerValue(res.headers, "mcp-session-id");
+      if (returnedSession) {
+        sessionId = returnedSession;
+      }
+      if (id === null) {
+        res.body.resume();
+        return undefined;
+      }
+      if (res.status < 200 || res.status >= 300) {
+        res.body.resume();
+        throw new Error(`MCP server responded with HTTP ${res.status}.`);
+      }
+      const text = await readStreamText(res.body);
+      const parsed = parseJsonRpcResponseBody(text, headerValue(res.headers, "content-type") ?? "");
+      if (isRecord(parsed.error)) {
+        throw new Error(typeof parsed.error.message === "string" ? parsed.error.message : "JSON-RPC error");
+      }
+      return parsed.result;
+    };
+
+    await rpc(nextId++, "initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "kb-labs-platform", version: "1.0.0" },
+    });
+    await rpc(null, "notifications/initialized").catch(() => undefined);
+    return await rpc(nextId++, method, params);
+  } finally {
+    controller.abort();
+    clearTimeout(timer);
+  }
 }

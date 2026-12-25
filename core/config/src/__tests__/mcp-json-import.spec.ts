@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { parseMcpJsonImport } from '../mcp-json-import.js';
+
+describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
+  it('parses Cursor/Claude mcpServers and VS Code servers formats and maps streamable-http', () => {
+    const cursorJson = JSON.stringify({
+      mcpServers: {
+        figma: {
+          type: 'streamable-http',
+          url: 'https://mcp.figma.com/mcp/',
+          auth: { type: 'oauth', scopes: ['files:read'] },
+        },
+        linear: {
+          url: 'https://mcp.linear.app/mcp',
+          headers: { Authorization: '${KB_MCP_LINEAR_TOKEN}' },
+        },
+      },
+    });
+    const res1 = parseMcpJsonImport(cursorJson, { securedMode: true, scope: 'project' });
+    expect(res1.format).toBe('mcpServers');
+    expect(res1.issues).toEqual([]);
+    expect(res1.entries).toHaveLength(2);
+    expect(res1.entries[0]).toMatchObject({
+      id: 'figma',
+      transport: 'http',
+      url: 'https://mcp.figma.com/mcp',
+      auth: { type: 'oauth', credentialMode: 'per-user', scopes: ['files:read'] },
+    });
+    expect(res1.entries[1]).toMatchObject({
+      id: 'linear',
+      transport: 'http',
+      headerRefs: { Authorization: '${KB_MCP_LINEAR_TOKEN}' },
+      auth: { type: 'envRef' },
+    });
+
+    const vsCodeJson = JSON.stringify({
+      servers: {
+        context7: {
+          type: 'http',
+          url: 'https://mcp.context7.com/mcp',
+        },
+      },
+    });
+    const res2 = parseMcpJsonImport(vsCodeJson, { securedMode: true, scope: 'user' });
+    expect(res2.format).toBe('servers');
+    expect(res2.issues).toEqual([]);
+    expect(res2.entries[0]?.id).toBe('context7');
+  });
+
+  it('rejects plaintext secrets without echoing the secret value', () => {
+    const secret = 'sk-super-secret-value-1234567890abcdef';
+    const raw = JSON.stringify({
+      mcpServers: {
+        badHeader: {
+          url: 'https://mcp.example.com/mcp',
+          headers: { Authorization: `Bearer ${secret}` },
+        },
+        badStdio: {
+          command: 'node',
+          args: [`--token=${secret}`],
+        },
+        badUrl: {
+          url: `https://user:${secret}@mcp.example.com/mcp`,
+        },
+      },
+    });
+    const res = parseMcpJsonImport(raw, { securedMode: false, scope: 'project' });
+    expect(res.entries).toEqual([]);
+    expect(res.issues.length).toBe(3);
+    const serializedIssues = JSON.stringify(res.issues);
+    expect(serializedIssues).not.toContain(secret);
+    expect(res.issues.map((i) => i.code)).toEqual([
+      'PLAINTEXT_SECRET',
+      'PLAINTEXT_SECRET',
+      'URL_CREDENTIALS_FORBIDDEN',
+    ]);
+  });
+
+  it('enforces securedMode, allowedDomains, and forbids Host refs in user scope', () => {
+    const raw = JSON.stringify({
+      mcpServers: {
+        localStdio: { command: 'npx', args: ['-y', 'some-mcp'] },
+        plainHttp: { url: 'http://mcp.example.com/mcp' },
+        blockedDomain: { url: 'https://mcp.other.com/mcp' },
+        userHostRef: {
+          url: 'https://mcp.figma.com/mcp',
+          headers: { Authorization: '${KB_MCP_FIGMA_TOKEN}' },
+        },
+        allowed: { url: 'https://mcp.figma.com/mcp' },
+      },
+    });
+    const res = parseMcpJsonImport(raw, {
+      securedMode: true,
+      scope: 'user',
+      allowedDomains: ['mcp.figma.com'],
+    });
+    expect(res.entries.map((e) => e.id)).toEqual(['allowed']);
+    expect(res.issues.map((i) => i.code)).toEqual([
+      'STDIO_FORBIDDEN',
+      'HTTP_FORBIDDEN',
+      'DOMAIN_BLOCKED',
+      'USER_HOST_REF_FORBIDDEN',
+    ]);
+  });
+
+  // case: S-438.2
+  it('blocks reserved KB_MCP_VAULT_* / KB_MCP_OAUTH_* refs and plaintext Bearer args without echoing secrets', () => {
+    const bearer = 'eyJhbGciOiJIUzI1NiJ9.supersecretvalue.sig12345';
+    const raw = JSON.stringify({
+      mcpServers: {
+        vaultLeak: {
+          url: 'https://mcp.example.com/mcp',
+          headers: { Authorization: '${KB_MCP_VAULT_KEY}' },
+        },
+        oauthLeak: {
+          command: 'node',
+          env: { OAUTH_JSON: '${KB_MCP_OAUTH_CLIENTS_JSON}' },
+        },
+        argBearer: {
+          command: 'mcp-proxy',
+          args: ['--header', `Authorization: Bearer ${bearer}`],
+        },
+      },
+    });
+    const res = parseMcpJsonImport(raw, { securedMode: false, scope: 'project' });
+    expect(res.entries).toEqual([]);
+    expect(res.issues.length).toBe(3);
+    expect(JSON.stringify(res.issues)).not.toContain(bearer);
+  });
+});
