@@ -7,7 +7,7 @@ priority: P1
 status: planned
 release: false
 modes: [local, secured]
-surfaces: [web, studio]
+surfaces: [studio, api]
 ---
 
 ## Goal

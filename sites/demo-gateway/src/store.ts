@@ -474,6 +474,18 @@ export class DemoScenarioStore {
 
   private registrySubscribers = new Set<(event: DemoRegistryEvent) => void>();
   private workflowSubscribers = new Map<string, Set<(event: DemoWorkflowEvent) => void>>();
+  private streamDisposers = new Set<() => void>();
+
+  registerStreamDisposer(cleanup: () => void): () => void {
+    this.streamDisposers.add(cleanup);
+    return () => {
+      this.streamDisposers.delete(cleanup);
+    };
+  }
+
+  get activeStreamCount(): number {
+    return this.streamDisposers.size;
+  }
 
   private createInitialServices(): DemoConnectedServiceState[] {
     return CONNECTED_SERVICES.map((name) => ({
@@ -669,6 +681,10 @@ export class DemoScenarioStore {
   disposeSubscribers(): void {
     this.registrySubscribers.clear();
     this.workflowSubscribers.clear();
+    for (const dispose of [...this.streamDisposers]) {
+      dispose();
+    }
+    this.streamDisposers.clear();
   }
 
   // ── Reset ──────────────────────────────────────────────────────────────────
@@ -946,6 +962,9 @@ export class DemoScenarioStore {
       record,
       tokenHash: hashToken(rawSecret),
     });
+    if (this.pats.length > 50) {
+      this.pats.length = 50;
+    }
 
     this.pushAudit({
       decision: 'info',
@@ -1147,6 +1166,9 @@ export class DemoScenarioStore {
       record,
       tokenHash: hashToken(rawToken),
     });
+    if (this.apps.length > 50) {
+      this.apps.length = 50;
+    }
 
     this.pushAudit({
       decision: 'info',
@@ -1261,7 +1283,9 @@ export class DemoScenarioStore {
   }
 
   invokePlatformAdapter(adapter: string, method: string, args: unknown[] = []): Record<string, unknown> {
-    const allowed = PLATFORM_ALLOWED_METHODS[adapter];
+    const allowed = Object.hasOwn(PLATFORM_ALLOWED_METHODS, adapter)
+      ? PLATFORM_ALLOWED_METHODS[adapter]
+      : undefined;
     if (!allowed || !allowed.has(method)) {
       throw new DemoStoreError(
         'KB_RUNTIME_INPUT_INVALID',
@@ -1475,6 +1499,13 @@ export class DemoScenarioStore {
 
     this.workflowRuns.set(runId, run);
     this.workflowEvents.set(runId, []);
+    while (this.workflowRuns.size > 25) {
+      const oldestRunId = this.workflowRuns.keys().next().value;
+      if (!oldestRunId) break;
+      this.workflowRuns.delete(oldestRunId);
+      this.workflowEvents.delete(oldestRunId);
+      this.workflowSubscribers.delete(oldestRunId);
+    }
 
     const interaction: DemoActivityInteraction = {
       id: randomId('act_demo'),
@@ -1489,6 +1520,9 @@ export class DemoScenarioStore {
       resolvedAt: null,
     };
     this.activities.unshift(interaction);
+    if (this.activities.length > 50) {
+      this.activities.length = 50;
+    }
 
     this.emitWorkflowEvent(runId, { type: 'run.started', payload: { status: 'running', targetBranch, version } });
     this.emitWorkflowEvent(runId, { type: 'job.started', jobId, payload: { jobName: run.jobs[0]!.jobName } });

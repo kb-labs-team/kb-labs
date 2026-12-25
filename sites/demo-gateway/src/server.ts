@@ -183,13 +183,47 @@ function writeSseEvent(res: ServerResponse, event: string, data: unknown, id?: s
   res.write(frame);
 }
 
+const MAX_GLOBAL_SSE_STREAMS = 500;
+const MAX_SESSION_SSE_STREAMS = 8;
+
+function resolveAnalyticsEndpoint(raw?: string): string {
+  const value = (raw ?? '').trim();
+  if (!value) return '/api/events';
+  if (value.startsWith('/')) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '/api/events';
+    }
+    if (!parsed.pathname || parsed.pathname === '/') {
+      parsed.pathname = '/api/events';
+    }
+    return parsed.toString();
+  } catch {
+    return '/api/events';
+  }
+}
+
 function openSseStream(
   req: IncomingMessage,
   res: ServerResponse,
+  store: DemoScenarioStore,
   activeStreams: Set<() => void>,
   heartbeatMs: number,
   onCleanup: () => void,
-): () => void {
+): (() => void) | null {
+  if (activeStreams.size >= MAX_GLOBAL_SSE_STREAMS || store.activeStreamCount >= MAX_SESSION_SSE_STREAMS) {
+    sendJson(
+      res,
+      429,
+      createUxError('KB_RUNTIME_INPUT_INVALID', {
+        message: 'Too many concurrent simulated event streams.',
+        hint: 'Close an existing demo tab or retry shortly.',
+      }),
+    );
+    return null;
+  }
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -201,6 +235,7 @@ function openSseStream(
   res.write(': connected\n\n');
 
   let closed = false;
+  let unregisterDisposer = () => {};
   const heartbeat = setInterval(() => {
     if (!closed && !res.writableEnded && !res.destroyed) {
       res.write(': ping\n\n');
@@ -212,6 +247,7 @@ function openSseStream(
     if (closed) return;
     closed = true;
     clearInterval(heartbeat);
+    unregisterDisposer();
     activeStreams.delete(cleanup);
     onCleanup();
     if (!res.writableEnded && !res.destroyed) {
@@ -219,6 +255,7 @@ function openSseStream(
     }
   };
 
+  unregisterDisposer = store.registerStreamDisposer(cleanup);
   activeStreams.add(cleanup);
   req.on('close', cleanup);
   res.on('close', cleanup);
@@ -254,7 +291,7 @@ export function createDemoGatewayServer(
   });
   const heartbeatMs = options.sseHeartbeatMs ?? 15_000;
   const barScript = renderDemoBarScript({
-    analyticsEndpoint: options.analyticsOrigin ?? '/api/events',
+    analyticsEndpoint: resolveAnalyticsEndpoint(options.analyticsOrigin),
     installBaseUrl: options.installBaseUrl ?? 'https://kblabs.ru',
   });
   const activeStreams = new Set<() => void>();
@@ -262,7 +299,20 @@ export function createDemoGatewayServer(
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const requestId = randomUUID();
     const method = (req.method ?? 'GET').toUpperCase();
-    const url = new URL(req.url ?? '/', 'http://demo.local');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://demo.local');
+    } catch {
+      sendJson(
+        res,
+        400,
+        createUxError('KB_RUNTIME_INPUT_INVALID', {
+          message: 'Malformed request URL.',
+          correlationId: requestId,
+        }),
+      );
+      return;
+    }
     const rawPath = url.pathname;
     const authPath = normalizeAuthPath(rawPath);
 
@@ -497,7 +547,8 @@ async function routeRequest(ctx: RouteContext): Promise<void> {
 
   if (method === 'GET' && rawPath === '/api/v1/events/registry') {
     let unsubscribe = () => {};
-    openSseStream(req, res, activeStreams, heartbeatMs, () => unsubscribe());
+    const cleanup = openSseStream(req, res, store, activeStreams, heartbeatMs, () => unsubscribe());
+    if (!cleanup) return;
     const initial = store.getRegistry();
     writeSseEvent(res, 'registry', {
       type: 'registry.snapshot',
@@ -628,7 +679,8 @@ async function routeRequest(ctx: RouteContext): Promise<void> {
       return;
     }
     let unsubscribe = () => {};
-    const cleanup = openSseStream(req, res, activeStreams, heartbeatMs, () => unsubscribe());
+    const cleanup = openSseStream(req, res, store, activeStreams, heartbeatMs, () => unsubscribe());
+    if (!cleanup) return;
     const history = store.getWorkflowEvents(runId);
     let sawDone = false;
     for (const ev of history) {

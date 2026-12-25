@@ -573,5 +573,49 @@ describe('@kb-labs/demo-gateway HTTP and SSE', () => {
       body: huge,
     });
     expect(tooLargeRes.status).toBe(413);
+
+    // Prototype key lookup returns 400 instead of 500
+    const protoRes = await client.request('/platform/v1/constructor/call', {
+      method: 'POST',
+      body: JSON.stringify({ args: [] }),
+    });
+    expect(protoRes.status).toBe(400);
+
+    // Per-session caps prevent unbounded growth of pats
+    for (let i = 0; i < 60; i += 1) {
+      const res = await client.request('/auth/tokens', {
+        method: 'POST',
+        body: JSON.stringify({ name: `cap-${i}`, allowedPermissions: ['@kb-labs/mind'] }),
+      });
+      expect(res.status).toBe(201);
+    }
+    const cappedTokens = await (await client.request('/auth/tokens')).json() as { tokens: unknown[] };
+    expect(cappedTokens.tokens.length).toBeLessThanOrEqual(50);
+  });
+
+  it('normalizes bare analyticsOrigin to /api/events and disposes SSE streams on eviction', async () => {
+    const custom = createDemoGatewayServer({ maxSessions: 1, analyticsOrigin: 'https://kblabs.ru' });
+    await new Promise<void>((resolve) => custom.server.listen(0, '127.0.0.1', resolve));
+    const addr = custom.server.address();
+    if (!addr || typeof addr === 'string') throw new Error('expected TCP address');
+    const url = `http://127.0.0.1:${addr.port}`;
+    try {
+      const barScript = await (await fetch(`${url}/demo/bar.js`)).text();
+      expect(barScript).toContain('https://kblabs.ru/api/events');
+
+      const ac = new AbortController();
+      const sseRes = await fetch(`${url}/api/v1/events/registry`, { signal: ac.signal });
+      expect(sseRes.status).toBe(200);
+      const reader = sseRes.body!.getReader();
+      await reader.read();
+
+      // New session evicts the first session and closes its active SSE stream
+      await fetch(`${url}/demo/state`);
+      const nextChunk = await reader.read();
+      expect(nextChunk.done).toBe(true);
+      ac.abort();
+    } finally {
+      await custom.close();
+    }
   });
 });
