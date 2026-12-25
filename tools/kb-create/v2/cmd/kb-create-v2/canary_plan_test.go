@@ -184,7 +184,7 @@ func TestCanaryRetryRetainsInvocationOrder(t *testing.T) {
 	var retry string
 	for _, line := range strings.Split(out.String()+stderr.String(), "\n") {
 		if _, value, found := strings.Cut(line, "Retry: "); found {
-			retry = value
+			retry, _, _ = strings.Cut(value, " · ")
 		}
 	}
 	if retry != want {

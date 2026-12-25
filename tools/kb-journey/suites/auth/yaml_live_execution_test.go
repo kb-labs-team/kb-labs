@@ -110,6 +110,7 @@ func TestLiveAuthYAMLSpecsExecuteAllScenarios(t *testing.T) {
 	}
 	requirePrebuiltAuthArtifact(t, filepath.Join(repoRoot, "services", "gateway", "app", "dist", "index.js"), "services/gateway/app/dist/index.js")
 	requirePrebuiltAuthArtifact(t, filepath.Join(repoRoot, "adapters", "sqlite", "dist", "index.js"), "adapters/sqlite/dist/index.js")
+	requirePrebuiltAuthArtifact(t, filepath.Join(repoRoot, "cli", "bin", "dist", "bin.js"), "cli/bin/dist/bin.js")
 	journeyDir := filepath.Join(repoRoot, "tools", "kb-journey")
 	harnessJS := filepath.Join(journeyDir, "suites", "auth", "testdata", "yaml_live_harness.mjs")
 	if _, err := os.Stat(harnessJS); err != nil {

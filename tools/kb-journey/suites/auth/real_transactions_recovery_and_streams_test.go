@@ -86,6 +86,7 @@ func TestRealAuthTransactionsRecoveryAndStreamsSuite(t *testing.T) {
 	cfg := normalizeTxRecoveryConfig(AuthTransactionsRecoveryAndStreamsConfig{})
 	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "services", "gateway", "app", "dist", "index.js"), "services/gateway/app/dist/index.js")
 	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "adapters", "sqlite", "dist", "index.js"), "adapters/sqlite/dist/index.js")
+	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "cli", "bin", "dist", "bin.js"), "cli/bin/dist/bin.js")
 	if cfg.KBCreateBin == "" {
 		built, prov, err := buildCheckoutKBCreate(cfg.RepoRoot)
 		if err != nil {

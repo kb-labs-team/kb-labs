@@ -30,10 +30,13 @@ test('M-03: every tool has name, description and an object input schema', async 
   }
 })
 
+const BUILTIN_MCP_TOOLS = new Set(['kb_plugin_propose_enable'])
+
 test('M-04: tool names are pluginId-namespaced (collision-safe)', async ({ request }) => {
   const token = await getAccessToken(request)
   const tools = await listTools(request, token)
   for (const tool of tools) {
+    if (BUILTIN_MCP_TOOLS.has(tool.name)) continue
     // `${pluginId}__${command_path}` — lowercase/digit/dash plugin, `__`, underscore path.
     expect(tool.name).toMatch(/^[a-z0-9-]+__[a-z0-9_]+$/)
   }
