@@ -25,3 +25,7 @@ Identify the shell, service or plugin responsibility and the scope of the data. 
 2. Trace the normal and exceptional reading orders. In Dashboard, distinguish platform metrics from project history and zero from unavailable. In Commit, verify file identity and missing adapter guidance. In Users, locate the affected person and changed state. Choose equivalent assertions for other tasks.
 3. Exercise relevant loading, empty, unconfigured, failed, unavailable and populated states. Keep stable content during partial failure when supported. Verify focus, keyboard access, accessible names, contrast and non-color state cues. Check motion preferences for transitions.
 4. For a shared component, inspect at least one dense and one sparse consumer when available. Record screenshots or test evidence, untested states and justified deviations. Treat a mockup as a proposal until reviewed.
+
+## Code-level review format
+
+When auditing components or i18n alongside screenshots, emit terse `path/to/file.tsx:42 — <defect> -> <fix>` lines and cross-check copy against [anti-slop-blacklist.md](../../kb-labs-product-copy/references/anti-slop-blacklist.md).

@@ -1,8 +1,8 @@
 {
   "solutionCodeIntelligence": {
     "meta": {
-      "title": "Code Intelligence — KB Labs",
-      "description": "Semantic code search built for engineers and AI agents — with confidence scores, source citations, and verification against hallucinations."
+      "title": "Code Intelligence | KB Labs",
+      "description": "Local Mind RAG on SQLite Vector with zero Docker or Qdrant needed at boot. Swap to Qdrant in one line and connect Claude Code, Cursor, or Codex over one bounded MCP endpoint."
     },
     "page": {
       "tabNotFound": "Not found",
@@ -13,15 +13,15 @@
         },
         {
           "label": "Index backend",
-          "value": "Qdrant vector store (local or remote)"
+          "value": "SQLite Vector by default at boot (no Docker or Qdrant). 1-line swap to Qdrant when you scale."
         },
         {
           "label": "Embedding model",
-          "value": "Configured via adapter — openai, cohere, or custom"
+          "value": "Configured via Gateway adapter (OpenAI, Voyage AI, or custom)"
         },
         {
           "label": "Re-index trigger",
-          "value": "Developer workspace: kb-dev start or pnpm kb mind index create"
+          "value": "kb-dev start or pnpm kb mind index create"
         },
         {
           "label": "Search mode",
@@ -31,77 +31,77 @@
       "tabLowConf": "Low confidence",
       "agentTable": [
         {
-          "label": "Input",
-          "value": "Natural language query or structured JSON prompt"
+          "label": "MCP endpoint",
+          "value": "One local MCP URL for Claude Code, Cursor, or Codex"
+        },
+        {
+          "label": "Tool routing",
+          "value": "Bounded search and call once catalogs exceed 32 tools"
         },
         {
           "label": "Retrieval",
-          "value": "Top-K semantic search with confidence threshold"
-        },
-        {
-          "label": "Context window",
-          "value": "Sources injected into LLM context automatically"
+          "value": "Top-K semantic search with explicit confidence threshold"
         },
         {
           "label": "Output",
-          "value": "Structured answer with file citations"
+          "value": "Structured JSON answer with exact file and line citations"
         },
         {
           "label": "Audit",
-          "value": "Every search logged with query, sources, and latency"
+          "value": "Every search logs query, matched sources, and latency locally"
         },
         {
-          "label": "Model",
-          "value": "Configured via Gateway — swap without code changes"
+          "label": "Model and vector DB",
+          "value": "Configured via Gateway; swap in 1 line with zero code changes"
         }
       ],
-      "installBtn": "Install KB Labs",
-      "ctaEyebrow": "Install",
+      "installBtn": "Install with kb-create",
+      "ctaEyebrow": "Release 1 local mode",
       "heroEyebrow": "Code Intelligence · Mind RAG",
-      "ctaTitle": "Semantic search. Honest answers.",
+      "ctaTitle": "Start on SQLite Vector. Scale to Qdrant later.",
       "commands": [
         {
           "cmd": "pnpm kb mind search --text \"how does X work\"",
-          "note": "Semantic search across the full codebase."
+          "note": "Semantic search across the indexed repository."
         },
         {
           "cmd": "pnpm kb mind search --text \"RoutingBackend\" --agent",
-          "note": "Agent-mode output: JSON lines with sources and confidence."
+          "note": "Agent-mode JSON output with file citations and confidence score."
         },
         {
           "cmd": "pnpm kb mind index create",
-          "note": "Force full re-index of the codebase into the vector store."
+          "note": "Build a full index inside the configured vector store."
         },
         {
           "cmd": "pnpm kb mind index create --affected",
-          "note": "Re-index only files changed since last index run."
+          "note": "Re-index only files changed since the last run."
         },
         {
           "cmd": "pnpm kb mind status",
-          "note": "Show index health: total chunks, last indexed, backend status."
+          "note": "Inspect chunk counts, last index timestamp, and backend health."
         },
         {
           "cmd": "pnpm kb mind config",
-          "note": "Show active embedding model and vector store connection."
+          "note": "Print the active embedding model and vector backend."
         }
       ],
-      "verifyTitle": "Not in the index — it'll say so honestly.",
-      "verifyLead2": "If nothing is found — returns completeness: \"minimal\" and an explicit message. If found but uncertain — LOW_CONFIDENCE warning with a percentage. Low confidence results are not cached.",
-      "agentLead2": "Three modes: instant — fast, auto — balanced, thinking — reasoning chain before the answer.",
+      "verifyTitle": "If it is missing from the index, Mind says so.",
+      "verifyLead2": "When nothing matches, Mind returns completeness: \"minimal\" with an explicit message. When evidence is thin, it attaches a LOW_CONFIDENCE warning and percentage. Low-confidence answers are never cached.",
+      "agentLead2": "Pick instant for quick lookups, auto for balanced retrieval, or thinking for multi-step reasoning. Catalogs over 32 tools switch to bounded MCP search so agents keep context lean.",
       "docsBtn": "Documentation",
-      "agentEyebrow": "AI agents",
-      "agentTitle": "First-class tool for agent workflows.",
+      "agentEyebrow": "Bounded MCP endpoint",
+      "agentTitle": "One MCP endpoint for Claude Code, Cursor, and Codex.",
       "tabFound": "Found",
-      "heroTitleHighlight": "not by string match.",
+      "heroTitleHighlight": "without Docker at boot.",
       "verifyEyebrow": "Source verification",
-      "agentLead1": "--agent returns structured JSON with schemaVersion: \"agent-response-v1\". Agents get exact citations with file position — no guessing context.",
-      "indexEyebrow": "Indexing",
+      "agentLead1": "--agent returns structured JSON (schemaVersion: \"agent-response-v1\") with exact file spans. Connect Claude Code, Cursor, or Codex over one local MCP endpoint instead of wiring eight separate servers.",
+      "indexEyebrow": "Local indexing",
       "commandsEyebrow": "Commands",
-      "commandsTitle": "For humans and agents.",
-      "indexTitle": "Incremental by content-hash.",
-      "heroTitle": "Search by meaning,",
-      "heroDescription": "Semantic code search. Returns citations with file position and confidence scores. We use it ourselves — to navigate KB Labs and give AI agents context without hallucinations.",
-      "verifyLead1": "Every answer is tied to real chunks from the index with exact file and line numbers. The system cannot cite a source that isn't in the codebase."
+      "commandsTitle": "CLI for developers. JSON for agents.",
+      "indexTitle": "Incremental by content-hash on SQLite Vector.",
+      "heroTitle": "Local Mind RAG,",
+      "heroDescription": "Built for developers and AI engineers who want grounded answers instead of string grep and invented paths. Local Mind RAG boots on SQLite Vector with no Docker or Qdrant required, swaps to Qdrant in one config line, and serves Claude Code, Cursor, or Codex over one bounded MCP endpoint.",
+      "verifyLead1": "Every answer links back to indexed chunks with exact file paths and line ranges. Mind cannot cite code that does not exist in your index."
     }
   }
 }

@@ -1,85 +1,85 @@
 {
   "useCases": {
     "meta": {
-      "title": "Use Cases — KB Labs",
-      "description": "Practical engineering use cases for on-prem, plugin-based automation — what teams actually build with KB Labs."
+      "title": "Use Cases | KB Labs",
+      "description": "Concrete self-hosted workflows teams run on KB Labs: releases, QA gates, commit checks, AI review, scoped agents, and custom plugins."
     },
     "ownerLabel": "Owner:",
     "items": [
       {
         "title": "Release Orchestration",
         "hook": "Your releases live in five Slack threads, three scripts, and a prayer.",
-        "situation": "Every release is a manual coordination exercise — CI jobs, chat messages, local scripts, people who might be on leave.",
-        "how": "tests → checks → AI review → QA gate → final approve. One declarative workflow. Plugins enforce each step.",
-        "result": "Release cycle: days → minutes. Every step traced. No one skips the gate.",
+        "situation": "Every release takes manual coordination across CI jobs, chat threads, local scripts, and people who might be out of office.",
+        "how": "tests → checks → AI review → QA gate → final approve. One YAML workflow runs through the release plugin with explicit human approval steps.",
+        "result": "Every release follows the same traced path from days down to minutes. No step gets skipped.",
         "owner": "Head of Engineering / Tech Lead"
       },
       {
         "title": "QA Regressions and Trends",
         "hook": "You find out about the regression after the customer does.",
-        "situation": "Quality signals are scattered — lint here, tests there, trends nowhere. Issues surface post-release when remediation costs the most.",
-        "how": "A QA plugin runs recurring checks on every change, tracks package-level trends, and surfaces degradation signals before they ship.",
-        "result": "Catch regressions at commit time, not in production. Remediation cost drops significantly.",
+        "situation": "Quality signals sit in separate places: lint in one job, tests in another, no history over time. Issues surface after release when fixes cost the most.",
+        "how": "A QA plugin runs recurring checks on every change, records package-level trends, and flags degradation before merge.",
+        "result": "Regressions show up at commit time instead of production, with full history per package.",
         "owner": "QA Lead / Engineering Manager"
       },
       {
         "title": "Commit and Change Policy",
         "hook": "Your commit history is a graveyard of 'fix', 'wip', and 'asdf'.",
-        "situation": "Commit discipline lives in a Confluence page nobody reads. Enforcement depends on who reviews and whether they care that day.",
-        "how": "A commit plugin enforces policy at the workflow level — message format, scope, type — declared once, applied everywhere.",
-        "result": "Consistent change history across the team. Fewer manual fixups before release.",
+        "situation": "Commit rules live in a Confluence page nobody reads. Enforcement depends on who reviews the PR that day.",
+        "how": "The commit plugin checks message format, scope, and type at the workflow level. Declare the rule once and reuse it across repositories.",
+        "result": "Consistent change history across the team and fewer manual fixups before release.",
         "owner": "Tech Lead / Platform Team"
       },
       {
         "title": "AI Review Gate",
         "hook": "Code review is your slowest and most inconsistent step.",
-        "situation": "Review throughput is a bottleneck. Quality bar varies by reviewer, by day, by team. Some PRs get ten comments, others slip through.",
-        "how": "AI review runs as a required pipeline stage with declarative policy — not a suggestion, a gate. Configurable per repo.",
-        "result": "Faster cycle times. A consistent quality baseline that doesn't depend on who's available.",
+        "situation": "Review throughput stalls PRs. Quality varies by reviewer, day, and team, so some changes get ten comments while others slip through.",
+        "how": "The review plugin runs as a required pipeline gate with declarative rules configured per repo and logged through the APP_ID gateway.",
+        "result": "Shorter review cycles and a steady baseline before human reviewers spend time on architecture.",
         "owner": "CTO / Engineering Manager"
       },
       {
         "title": "Monorepo Dependency Ops",
         "hook": "Your monorepo changes are a game of 'hope nothing breaks'.",
-        "situation": "Dependency updates, package sequencing, and governance live in ad-hoc scripts and tribal knowledge. Every big change is a gamble.",
-        "how": "Plugins handle dependency operations, build sequencing, and package governance — declaratively, with change tracking.",
-        "result": "Predictable monorepo changes. CI glue code replaced by observable, repeatable workflows.",
+        "situation": "Dependency updates, build order, and package checks live in ad-hoc scripts and tribal knowledge. Big refactors feel risky.",
+        "how": "Plugins sequence dependency updates, builds, and package checks declaratively, with every run traced in Studio and the CLI.",
+        "result": "Predictable monorepo changes and repeatable workflows replacing fragile CI glue scripts.",
         "owner": "Platform Engineer / Monorepo Owner"
       },
       {
-        "title": "Internal Agent Workflows",
-        "hook": "Your AI agents are ungoverned scripts running on someone's laptop.",
-        "situation": "Agent scenarios are bolted onto separate stacks with no unified policy, no audit trail, and no way to enforce security boundaries.",
-        "how": "Agents can call project MCP tools exposed by installed plugins. Plugin commands use the capabilities declared in their manifests.",
-        "result": "Use governed plugin commands from a compatible agent in your project.",
+        "title": "Scoped Agent Workflows",
+        "hook": "Your AI agents are ungoverned scripts holding raw .env secrets.",
+        "situation": "Agent sessions spread across laptops with separate MCP servers, broad API keys, no audit trail, and direct edits on main.",
+        "how": "Connect Claude Code, Cursor, or Codex to one auto-MCP hub. Plugins declare permissions in kb.plugin/3 manifests, agents use kbl_pat_* tokens (agent perms never exceed user perms), and code runs in isolated git worktrees with Ask/Auto approvals. Optional OCI containers isolate untrusted plugins in Release 2.",
+        "result": "One governed MCP endpoint, scoped tokens per plugin, and auditable diffs before anything touches main.",
         "owner": "CTO / AI Platform Team"
       },
       {
-        "title": "Inbox Automation",
+        "title": "Inbox Triage Plugin (Plugin kit)",
         "hook": "Your email inbox is a graveyard of unread alerts and manual tasks.",
-        "situation": "Notifications, reports, and action items pile up in email. There's no automation layer — someone has to read, triage, and act manually every time.",
-        "how": "A workflow monitors the inbox, classifies incoming messages, routes them to the right handler — ClickUp task, script, or notification — and tracks every action taken.",
-        "result": "Zero-touch triage for routine emails. Actionable items surface immediately in the right system. Nothing gets lost.",
+        "situation": "Reports, alerts, and requests pile up in email. Someone still reads, classifies, and copies items into a tracker by hand.",
+        "how": "Ask your agent to scaffold a custom plugin with CLI, Studio UI, and MCP tools, approve its manifest permissions, and route parsed alerts into a tracker or notification channel. Share it with teammates in two clicks.",
+        "result": "Routine alerts land in the right system with a traceable log of every rule that ran.",
         "owner": "Engineering Lead / Operations"
       },
       {
-        "title": "ClickUp Task Automation",
-        "hook": "Your task tracker is a passive record, not an active system.",
-        "situation": "ClickUp has the status, but nothing acts on it. Tasks sit unchanged, updates happen manually, and the gap between what's in code and what's in the tracker keeps growing.",
-        "how": "Workflows read and write ClickUp tasks via the KB Labs plugin — triggered by code events, status changes, or schedules. No manual sync required.",
-        "result": "ClickUp reflects reality automatically. Tasks update when code merges. Blockers and overdue items surface without anyone checking.",
+        "title": "ClickUp Task Sync (Plugin kit)",
+        "hook": "Your task tracker drifts away from what actually merged.",
+        "situation": "ClickUp holds status labels while code changes happen elsewhere. Manual updates fall behind, so blockers stay hidden.",
+        "how": "The ClickUp plugin from the Plugin kit reads and updates tasks from workflows triggered by code events or schedules, using scoped credentials instead of a broad admin key.",
+        "result": "Task status tracks merged work and flags overdue items with an auditable run log.",
         "owner": "Engineering Lead / Project Manager"
       }
     ],
     "heroEyebrow": "Use Cases",
     "ctaTitle": "Ready to automate your dev loop?",
-    "heroDescription": "Concrete things teams automate with KB Labs today — no abstract promises.",
+    "heroDescription": "Concrete workflows built on Release 1 starter plugins and Plugin kit extensions, running on your own hardware.",
     "ctaInstallBtn": "Install KB Labs",
     "heroTitleHighlight": "Real workflows.",
     "situationLabel": "The situation",
     "resultLabel": "The outcome",
     "heroTitle": "Real scenarios.",
-    "ctaDescription": "On-prem, open source, no vendor lock-in.",
+    "ctaDescription": "Run bare kb-create locally. Apache-2.0, SQLite defaults, zero vendor lock-in.",
     "ctaContactBtn": "Get in touch",
     "howLabel": "How it works"
   }

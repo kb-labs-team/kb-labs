@@ -1,41 +1,41 @@
 {
   "productStudio": {
     "meta": {
-      "title": "Studio — KB Labs",
-      "description": "The web UI layer of KB Labs. Plugins declare their pages and navigation; Studio renders everything in one place."
-    },
-    "analytics": {
-      "title": "Track every token. Attribute every cost.",
-      "docsBtn": "Analytics docs",
-      "eyebrow": "LLM Analytics",
-      "description": "Provider breakdowns, model comparisons, latency histograms, and per-plugin spend — all in one view. No third-party analytics required."
-    },
-    "pluginPages": {
-      "title": "Each plugin brings its own pages.",
-      "docsBtn": "Plugin SDK docs",
-      "eyebrow": "Plugin UI",
-      "description": "Install a plugin and its UI appears in the sidebar automatically. Plugins declare their own routes; Studio assembles the interface."
-    },
-    "cta": {
-      "title": "Studio ships with the platform.",
-      "installBtn": "Install KB Labs",
-      "docsBtn": "Studio docs",
-      "eyebrow": "Get started",
-      "description": "One install command, one launch command. Studio is included — no separate setup, no extra config."
-    },
-    "observability": {
-      "title": "Live logs. Real-time traces.",
-      "docsBtn": "Observability docs",
-      "eyebrow": "Observability",
-      "description": "Every workflow run, agent call, and plugin event captured in real time. Stream logs as they happen, filter by plugin or severity, export traces for post-mortem."
+      "title": "Studio | KB Labs",
+      "description": "Self-hosted workspace for agent sessions, isolated git worktree diffs, Activity Center approvals, and live Module Federation plugin pages. Zero cloud lock-in."
     },
     "hero": {
-      "title": "One shell. Every plugin.",
-      "installBtn": "Install KB Labs",
-      "docsBtn": "Studio docs",
       "eyebrow": "Studio",
-      "description": "Studio is the UI surface of KB Labs. Install a plugin — it appears in the sidebar. Plugins declare their own pages and nav items; Studio assembles them into a single interface without any extra wiring.",
-      "titleHighlight": "Plugin-first."
+      "title": "One local workspace for",
+      "titleHighlight": "agents and plugins.",
+      "description": "Manage agent sessions, review isolated git worktree diffs, approve sensitive actions in Activity Center, and open live Module Federation plugin pages from one self-hosted browser UI. Zero cloud lock-in.",
+      "installBtn": "Install with kb-create",
+      "docsBtn": "Read Studio docs"
+    },
+    "observability": {
+      "eyebrow": "Observability",
+      "title": "Secret-redacted live logs and run traces.",
+      "description": "Every Workflow run, agent call, and plugin action streams into Studio as it happens. Filter by plugin or severity, review secret-redacted logs stored locally in SQLite, and inspect traces without sending telemetry to third-party SaaS.",
+      "docsBtn": "Read observability docs"
+    },
+    "analytics": {
+      "eyebrow": "LLM Analytics",
+      "title": "Track token usage and cost per plugin.",
+      "description": "See provider breakdowns, model tier comparisons, latency distributions, and per-plugin spend inside your self-hosted Studio. Budget checks and attribution stay on your own machine or VPS.",
+      "docsBtn": "Read analytics docs"
+    },
+    "pluginPages": {
+      "eyebrow": "Module Federation",
+      "title": "Approved plugins appear in Studio live.",
+      "description": "Plugins declare their routes and navigation items in kb.plugin/3. Approve a plugin and Studio loads its UI via Module Federation with no manual frontend build or rebuild step.",
+      "docsBtn": "Read Plugin SDK docs"
+    },
+    "cta": {
+      "eyebrow": "Try it locally",
+      "title": "Run Studio on localhost in two minutes.",
+      "description": "Bare kb-create starts Studio with SQLite defaults and zero Docker required. Point it at a real repo, inspect diffs and approvals, and keep every byte on your hardware.",
+      "installBtn": "Install with kb-create",
+      "docsBtn": "Read Studio docs"
     }
   }
 }

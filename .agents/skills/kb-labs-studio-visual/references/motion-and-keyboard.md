@@ -26,6 +26,7 @@ Defined in `studio/ui-core/src/tokens/motion.ts` and `studio/app/src/styles/vari
 
 **Rules:**
 - **GPU-only:** animate only `transform` and `opacity` (plus cheap `color` / `background-color` / `border-color` transitions).
+- **No `transition: all`:** declare explicit properties (for example `transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out)`).
 - **No AntD wave:** `ConfigProvider` runs with `wave={{ disabled: true }}`. Never re-enable ripple rings.
 - **No route transitions:** navigating between pages stays instant (`0ms`).
 - **No card bounce:** hoverable cards/rows never use `translateY(-2px)`.

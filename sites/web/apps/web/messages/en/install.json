@@ -1,14 +1,14 @@
 {
   "install": {
     "meta": {
-      "title": "Install KB Labs — Two Minutes to Live Studio",
+      "title": "Install KB Labs | Two Minutes to Live Studio",
       "description": "Install KB Labs on macOS or Linux in one command. Local SQLite defaults, zero Docker required, live Studio in two minutes."
     },
     "hero": {
       "eyebrow2": "Get started",
       "titleLine1": "Install KB Labs",
       "titleLine2": "in one command.",
-      "description2": "One script installs kb-create. Two minutes later Studio is running locally on SQLite defaults — no Docker, no Qdrant, no required API key just to boot.",
+      "description2": "One script installs kb-create. Two minutes later Studio runs locally on SQLite defaults, with no Docker, no Qdrant, and no required API key just to boot.",
       "releasesBtn": "All releases",
       "codespacesBtn": "Open in Codespaces"
     },
@@ -29,11 +29,11 @@
         },
         {
           "title": "Run interactive setup (2 min)",
-          "note": "Starts local SQLite + filesystem defaults and opens Studio. No positional project path — connect any Git repo inside Studio."
+          "note": "Bare kb-create opens a preset picker (AI Control Plane, Custom Plugins, Git & Release, Team Gateway, Minimal), detects your current Git repo without writing .kb/ inside it, asks for an optional API key, and opens Studio."
         },
         {
           "title": "Check health",
-          "note": "Confirms local defaults, installed services, and actionable diagnostics (missing OpenAI key is only a warning at boot)."
+          "note": "Verifies local services with direct doc links for any errors. Installer runs also write a redacted log to <dataDir>/logs/kb-create.jsonl (mode 0600)."
         }
       ]
     },
@@ -46,8 +46,8 @@
     "telemetry": {
       "eyebrow": "Privacy",
       "title": "Zero phone-home inside the platform.",
-      "body": "After install, analytics stay in SQLite on your machine. The installer (kb-create) has optional, opt-in anonymous install diagnostics: off by default, respects DO_NOT_TRACK=1, never sends paths, code, or secrets.",
-      "linkLabel": "Read telemetry.go (50 lines) →"
+      "body": "After install, analytics stay in SQLite on your machine. The installer (kb-create) keeps optional anonymous diagnostics in telemetry.go (~70 lines). It is off by default, honors DO_NOT_TRACK=1 and KB_TELEMETRY=0, and never sends paths, code, or secrets.",
+      "linkLabel": "Read telemetry.go (~70 lines) →"
     },
     "enterprise": {
       "description": "Need a shared team server, air-gapped install, SSO/RBAC, or pay-as-you-go remote compute nodes?",

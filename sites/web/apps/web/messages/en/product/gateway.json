@@ -1,28 +1,28 @@
 {
   "gateway": {
     "meta": {
-      "title": "Gateway — KB Labs",
-      "description": "Single entry point. Any service gets LLM, EventBus, Cache, and Storage over HTTP — no vendor lock-in."
+      "title": "Gateway | KB Labs",
+      "description": "Self-hosted capability gateway for LLM, embeddings, vectors, storage, cache, database, logs, and analytics. Issue APP_ID and kbl_app_* tokens, swap providers in one config line."
     },
-    "heroTitleHighlight": "for any service",
-    "telemetryTitle": "Events from any service. No schema.",
-    "ctaDescription": "Providers swap in config — services stay untouched. Gateway starts with the platform.",
-    "heroInstallBtn": "Install",
-    "ctaDocsBtn": "Documentation",
-    "heroTitle": "Platform capabilities",
-    "aiLead": "The model field is a tier (small · medium · large), not a model name. The LLM Router resolves the tier to a concrete adapter. Swap the provider in config — all calls pick it up automatically.",
-    "heroDocsBtn": "Documentation",
-    "telemetryLead": "POST /telemetry/v1/ingest — up to 500 events per batch, dot-notation types, free-form payload. Writes to IAnalytics — SQLite, DuckDB, or file.",
-    "platformTitle": "One endpoint. All adapters.",
-    "ctaEyebrow": "Try it now",
-    "platformDocsBtn": "Documentation",
-    "telemetryDocsBtn": "Documentation",
-    "aiDocsBtn": "Documentation",
-    "platformLead": "POST /platform/v1/:adapter/:method — nine adapters with a clear method allowlist. Streaming automatic when the method returns AsyncIterable.",
-    "ctaInstallBtn": "Install",
-    "aiTitle": "OpenAI-compatible. No vendor lock-in.",
-    "heroDescription": "Any HTTP service gets LLM, EventBus, Cache, and Storage through a single endpoint. Providers swap in config — consumers stay untouched.",
-    "ctaTitle": "One port. All capabilities.",
-    "adapterDiagramCaption": "the contract defines the interface · the adapter implements it"
+    "heroTitle": "One capability gateway",
+    "heroTitleHighlight": "for your whole stack",
+    "heroDescription": "Issue each service an APP_ID and a scoped kbl_app_* token. LLM, embeddings, vectors, storage, cache, database, logs, and analytics run through one self-hosted endpoint. An LLM proxy handles prompts; KB Labs Gateway handles the entire capability stack and lets you swap providers in one config line without editing service code.",
+    "heroDocsBtn": "Read gateway docs",
+    "heroInstallBtn": "Install with kb-create",
+    "adapterDiagramCaption": "service calls contract · kb.config.json picks the adapter",
+    "platformTitle": "One endpoint for eight platform capabilities.",
+    "platformLead": "Send requests to POST /platform/v1/:adapter/:method with a scoped kbl_app_* Bearer token. Services skip vendor SDKs for EventBus, Cache, Storage, Vector, Database, Logs, and Analytics. Streaming works automatically when a method returns AsyncIterable.",
+    "platformDocsBtn": "Inspect Platform API",
+    "aiTitle": "Swap LLM providers in one line.",
+    "aiLead": "The model field is a tier (small · medium · large), not a hardcoded vendor ID. The LLM Router maps each tier to an adapter in kb.config.json. Move from Anthropic to OpenAI or a local model in one config line while every service request stays identical.",
+    "aiDocsBtn": "Inspect AI Gateway",
+    "telemetryTitle": "Send structured events from any service.",
+    "telemetryLead": "POST /telemetry/v1/ingest accepts up to 500 events per batch with dot-notation types and free-form payloads. Data lands in IAnalytics (SQLite, DuckDB, or local files) on hardware you own, with zero third-party SaaS requirement.",
+    "telemetryDocsBtn": "Inspect Telemetry API",
+    "ctaEyebrow": "Try it locally",
+    "ctaTitle": "One port. Zero vendor rewrites.",
+    "ctaDescription": "Run bare kb-create to start the gateway with SQLite and filesystem defaults. Keep every service bound to your contracts and swap adapters whenever pricing or requirements change.",
+    "ctaInstallBtn": "Install with kb-create",
+    "ctaDocsBtn": "Read gateway docs"
   }
 }

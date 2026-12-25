@@ -1,14 +1,14 @@
 {
   "home": {
     "meta": {
-      "title": "KB Labs — Self-Hosted Studio & MCP Plugin Platform",
-      "description": "Local-first Studio and MCP plugin platform for reliable AI engineering. Worktree agents, capability manifests, approval-gated workflows, and zero cloud lock-in."
+      "title": "KB Labs | Self-Hosted Agentic Infrastructure",
+      "description": "Self-hosted agentic infrastructure on your hardware. One local MCP hub for Claude Code, Cursor, or Codex, one APP_ID gateway for LLM and data, and plugins you approve and share in two clicks."
     },
     "hero": {
-      "eyebrow": "APACHE-2.0 · LOCAL-FIRST",
-      "titleLine1": "The local control plane",
-      "titleLine2": "for reliable AI engineering.",
-      "description": "Two minutes to a live Studio. Add local RAG, worktree agents, capability manifests, and approval-gated workflows to Claude Code or Codex — with zero cloud lock-in.",
+      "eyebrow": "APACHE-2.0 · SELF-HOSTED",
+      "titleLine1": "Self-hosted agentic infrastructure",
+      "titleLine2": "that stays on your hardware.",
+      "description": "Connect Claude Code, Cursor, or Codex through one local MCP server. Run LLM, vectors, storage, cache, and analytics through one APP_ID gateway. Ask your agent to build plugins with explicit permissions and share them in two clicks, on SQLite defaults from your laptop or VPS.",
       "installBtn": "Install",
       "githubBtn": "GitHub",
       "subNote": "2 min setup · SQLite defaults · 10k+ commits · 0 cloud dependencies",
@@ -16,51 +16,51 @@
     },
     "showcase": {
       "eyebrow": "Inside Studio",
-      "title": "Built to be inspected, not babysat.",
-      "subtitle": "Every tool call, diff, token count, and human approval sits in one local UI.",
+      "title": "One Studio for every agent call, diff, and approval.",
+      "subtitle": "Inspect tool calls, token estimates, worktree diffs, and human approvals in one local interface.",
       "tabs": {
         "mcp": {
           "label": "Auto-MCP",
-          "summary": "One project MCP endpoint with token estimates and bounded search for catalogs over 32 tools.",
+          "summary": "One local MCP endpoint for Claude Code, Cursor, or Codex with token estimates and bounded search once catalogs exceed 32 tools.",
           "command": "kb marketplace install @kb-labs/mind @kb-labs/review",
           "alt": "KB Labs MCP server settings with token estimates and tool allowlists"
         },
         "worktree": {
           "label": "Worktree Agent",
-          "summary": "Run agents in isolated git worktrees with live steering, Ask/Auto approvals, and hard token budgets.",
+          "summary": "Run agents in isolated git worktrees with scoped permissions, Ask/Auto approvals, live steering, and hard token budgets.",
           "command": "kb agent run --budget 80000",
           "alt": "KB Labs Studio agent running inside an isolated git worktree"
         },
         "release": {
-          "label": "Release Gate",
-          "summary": "One typed plugin handler generates CLI, Studio UI, Workflow step, and permissioned MCP tool.",
+          "label": "Plugin & Share",
+          "summary": "Ask your agent to write a plugin, review its declared permissions, approve it, and share it with teammates in two clicks.",
           "command": "kb scaffold plugin",
           "alt": "KB Labs Release Manager and Activity Center approval gate"
         }
       }
     },
     "painSection": {
-      "eyebrow": "What actually breaks",
-      "title": "AI writes code faster. Keeping it stable got harder.",
+      "eyebrow": "What breaks at scale",
+      "title": "Three guardrails teams end up building themselves.",
       "pains": [
         {
-          "title": "Scoped permissions instead of raw .env keys",
-          "description": "Plugins declare exact env keys, shell binaries, and domains in manifest.ts. Agents call typed commands, not your secrets."
+          "title": "Capability-scoped permissions and agent PATs",
+          "description": "Plugins declare exact env, network, shell, and filesystem permissions in manifest.ts. Agent tokens (kbl_pat_*) never exceed user perms."
         },
         {
-          "title": "Gated workflows instead of fragile chats",
-          "description": "Move repeatable review, QA, and release steps into declarative pipelines with retries, traces, and human approvals."
+          "title": "One APP_ID gateway for every service",
+          "description": "Issue an APP_ID and kbl_app_* token per service. Swap LLM, vectors, storage, cache, or analytics in one config line with zero code changes."
         },
         {
-          "title": "Swappable adapters instead of vendor lock-in",
-          "description": "Switch LLMs, vector stores, and storage in config without rewriting a single plugin. SQLite works out of the box."
+          "title": "Two-click plugins and gated workflows",
+          "description": "Generate typed CLI, Studio UI, Workflow, and MCP tools from one handler. Move review, QA, and release into YAML with human approvals."
         }
       ]
     },
     "manifestsSection": {
       "eyebrow": "Capability manifests",
       "title": "Agent calls the command. Not your .env.",
-      "para1": "Every plugin declares what env keys, domains, shell binaries, and platform APIs it may touch. Worker-pool keeps local runs fast for trusted code; untrusted plugins run the exact same manifest inside containers (Release 2).",
+      "para1": "Containers isolate filesystems and processes, yet a valid token inside a container can still call production. In KB Labs, kb.plugin/3 capability manifests and scoped agent PATs govern what an agent may call. Worker-pool runs trusted code locally in milliseconds; hardened OCI containers add optional OS isolation for untrusted code (Release 2).",
       "diagram": {
         "fileLabel": "manifest.ts",
         "blockedLabel": "Blocked by default",
@@ -80,8 +80,8 @@
     },
     "architectureSection": {
       "eyebrow": "Under the hood",
-      "title": "Runs on a 4/8 VPS. Scales pay-as-you-go.",
-      "para1": "The control plane stays small enough for a laptop or a 4 vCPU / 8 GB VPS. Heavy jobs route through backend.execute to remote compute nodes without rewriting plugins.",
+      "title": "Thin 4 vCPU / 8 GB VPS. One gateway for every app.",
+      "para1": "The control plane fits on a laptop or a 4 vCPU / 8 GB VPS. Every connected service calls LLM, vectors, storage, cache, and analytics through one APP_ID gateway, so swapping a provider takes one config line with zero code rewrites. Heavy jobs route over backend.execute to remote compute nodes.",
       "diagram": {
         "controlPlane": {
           "eyebrow": "Laptop · 4 vCPU / 8 GB VPS",
@@ -89,9 +89,9 @@
           "items": ["Gateway", "Studio", "Workflows", "Activity Center", "MCP Router", "SQLite State"]
         },
         "gateway": {
-          "eyebrow": "One typed SDK",
+          "eyebrow": "One APP_ID gateway",
           "title": "Gateway & @kb-labs/platform-client",
-          "items": ["Shared LLM Gateway", "Adapter Upstreaming", "Redacted Logs", "SQLite Vector"]
+          "items": ["kbl_app_* Tokens", "1-Line Adapter Swap", "Redacted Logs", "SQLite Vector"]
         },
         "executeLabel": "backend.execute",
         "localNode": {
@@ -108,11 +108,11 @@
     },
     "integrationsSection": {
       "eyebrow": "Adapters",
-      "title": "Swap any provider in config. Zero rewrites.",
-      "subtitle": "Local defaults need zero external services or API keys just to boot.",
+      "title": "Swap any provider in one config line.",
+      "subtitle": "All connected services talk through the APP_ID gateway. SQLite and local FS boot with zero external keys.",
       "writeAdapter": "Write your own adapter",
       "llmNote": "Any OpenAI-compatible or local endpoint works via ILLM",
-      "adapterSuffix": "— same contract, loads identically.",
+      "adapterSuffix": "with the same contract across every connected service.",
       "notFound": "Missing a provider?",
       "cats": {
         "llm": "LLM & Embeddings",
@@ -127,9 +127,9 @@
       "eyebrow": "Built in public",
       "titleStart": "KB Labs runs on",
       "titleHighlight": "KB Labs",
-      "titleSuffix": "— every day.",
+      "titleSuffix": "every day.",
       "subtitle": "Sixteen months of daily dogfooding on a real monorepo: releases, task-to-pr workflows, and case-first specs.",
-      "quote": "“I built what I wished I had when my team started shipping faster with AI and breaking main twice as often. You own the code, the data, and every boundary.”",
+      "quote": "“I built what my team needed once AI started shipping faster and breaking main more often. You own the code, the data, and every boundary.”",
       "stats": [
         { "value": "Apache-2.0", "label": "open source", "description": "Audit, fork, self-host, or ship commercial work" },
         { "value": "0", "label": "cloud dependencies", "description": "SQLite + local filesystem defaults" },
@@ -144,22 +144,22 @@
         {
           "id": "faq-1",
           "question": "Do I need to drop Claude Code, Codex, or Cursor?",
-          "answer": "No. Connect one local MCP endpoint and keep your editor or chat agent. You get local Mind RAG, review, commits, releases, and token controls right away — plus the built-in worktree agent when you want Studio end-to-end."
+          "answer": "No. Connect one local MCP endpoint and keep your editor or chat agent. You get local Mind RAG, review, commits, releases, and token controls right away, with the built-in worktree agent ready in Studio."
         },
         {
           "id": "faq-2",
-          "question": "How does KB Labs compare to OpenHands?",
-          "answer": "OpenHands runs an autonomous agent inside Docker. KB Labs gives you a lightweight local control plane with capability manifests, isolated git worktrees, Ask/Auto approvals, reusable plugins, and release workflows — no Docker build required to start."
+          "question": "How does KB Labs compare to Vercel Agentic Infrastructure and OpenHands?",
+          "answer": "Vercel focuses on hosted cloud infrastructure, edge routing, and public web apps. OpenHands runs an autonomous agent inside Docker. KB Labs is self-hosted agentic infrastructure for private repos and internal tools: one APP_ID gateway, kb.plugin/3 capability manifests, scoped agent PATs (kbl_pat_*), isolated git worktrees, and Ask/Auto approvals on your own laptop or VPS."
         },
         {
           "id": "faq-3",
           "question": "Is it really Apache-2.0? How will you make money?",
-          "answer": "Yes — the entire local platform in this repo is Apache-2.0, with trademark protection so nobody sells mirrors under the KB Labs name. Revenue comes later from a separate Team / Managed Cloud layer: shared server, SSO/RBAC, and pay-as-you-go compute nodes."
+          "answer": "Yes. The entire local platform in this repo is Apache-2.0, with trademark protection so nobody sells mirrors under the KB Labs name. Revenue comes later from an optional Team / Managed Cloud layer with SSO/RBAC and pay-as-you-go compute nodes."
         },
         {
           "id": "faq-4",
           "question": "Does it phone home or send my code anywhere?",
-          "answer": "Inside the installed platform: zero phone-home telemetry. Local analytics stay in SQLite. The installer (kb-create) has optional, opt-in diagnostics that are off by default, respect DO_NOT_TRACK=1, and never send paths, code, or secrets."
+          "answer": "The installed platform sends zero phone-home telemetry, and local analytics stay in SQLite. The installer (kb-create) includes optional diagnostics in telemetry.go (~70 lines), off by default, respecting DO_NOT_TRACK=1 and KB_TELEMETRY=0. It never sends paths, code, or secrets."
         }
       ]
     },

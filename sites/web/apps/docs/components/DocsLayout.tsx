@@ -20,6 +20,7 @@ type DocsLayoutProps = {
   pageTitle?: string;
   pageDescription?: string;
   pageUpdatedAt?: string;
+  editUrl?: string;
 };
 
 type Breadcrumb = {
@@ -85,14 +86,16 @@ function formatDate(raw: string, locale: string): string {
   return d.toLocaleDateString(locale === 'ru' ? 'ru-RU' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-export async function DocsLayout({ children, locale, toc, slug, isFallback, isIndex, pageTitle, pageDescription, pageUpdatedAt }: DocsLayoutProps) {
+export async function DocsLayout({ children, locale, toc, slug, isFallback, isIndex, pageTitle, pageDescription, pageUpdatedAt, editUrl: editUrlOverride }: DocsLayoutProps) {
   const t = await getTranslations('page');
   const nav = buildNavFromContent(locale);
   const crumb = findBreadcrumb(nav, locale, slug, pageTitle);
 
   const editLocale = isFallback ? 'en' : locale;
   const editFilePath = isIndex ? `${slug.join('/')}/index` : slug.join('/');
-  const editUrl = `https://github.com/kb-labs-team/kb-labs/blob/main/sites/web/apps/docs/content/${editLocale}/${editFilePath}.mdx`;
+  const editUrl =
+    editUrlOverride ??
+    `https://github.com/kb-labs-team/kb-labs/blob/main/sites/web/apps/docs/content/${editLocale}/${editFilePath}.mdx`;
 
   const sidebarSlot = <DocsSidebar nav={nav} />;
   const tocSlot = <DocsToc items={toc} />;

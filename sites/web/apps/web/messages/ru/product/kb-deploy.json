@@ -1,64 +1,64 @@
 {
   "kbDeploy": {
     "meta": {
-      "title": "kb-deploy — KB Labs",
-      "description": "docker compose для прода — git-aware диф, мультихост по SSH, build → push → pull → restart одной командой."
+      "title": "kb-deploy | KB Labs",
+      "description": "Пошаговый self-hosted деплой по SSH с plan/apply, проверкой расхождений, фиксацией SHA для отката и единым .kb/deploy.yaml для kb-monitor."
     },
-    "configTitle": "Один файл. Приложения и инфра вместе.",
-    "ctaDocsBtn": "Документация",
-    "featuresTitle": "Детали, которые важны.",
-    "commandsTitle": "Всё поддаётся автоматизации.",
-    "heroDescription": "docker compose для прода — git-aware, мультихост, по SSH. Build, push, pull, restart — по порядку, только то что поменялось. Один бинарь, один конфиг, никакого кластера.",
-    "ctaTitle": "Один бинарник. Без Kubernetes.",
+    "heroTitle": "Предсказуемый деплой на VPS",
+    "heroTitleHighlight": "без Kubernetes",
+    "heroDescription": "Описывайте приложения и stateful-инфраструктуру в одном .kb/deploy.yaml внутри вашего self-hosted репозитория. kb-deploy сравнивает изменения с последним задеплоенным SHA, проверяет переменные окружения до сборки, по порядку выполняет build, push, pull и compose по SSH и сохраняет lock-файл для быстрого отката к известному SHA образа.",
+    "heroDocsBtn": "Документация kb-deploy",
+    "configEyebrow": "Конфигурация",
+    "configTitle": "Один файл для целей и состояния хостов.",
+    "configLead1": "Храните .kb/deploy.yaml в Git рядом с сервисами. Этот же файл читает kb-monitor, поэтому список сервисов и проверки здоровья не расходятся.",
+    "configLead2": "SSH-ключи и токены Registry передаются через переменные окружения локально или через секреты CI. kb-deploy проверяет все обязательные переменные до старта сборки.",
+    "commandsEyebrow": "Команды",
+    "commandsTitle": "Планируйте, применяйте и проверяйте из CI или CLI.",
     "commands": [
       {
-        "cmd": "kb-deploy run",
-        "desc": "Собрать и раскатать затронутые цели (git diff против последнего SHA)."
+        "cmd": "kb-deploy plan",
+        "desc": "Посмотреть план выката волнами относительно зафиксированного lock-файла каждого хоста."
       },
       {
-        "cmd": "kb-deploy run --all",
-        "desc": "Полный деплой всех целей, вне зависимости от git."
+        "cmd": "kb-deploy apply --dry-run",
+        "desc": "Рассчитать декларативный план по .kb/deploy.yaml без выполнения команд на сервере."
+      },
+      {
+        "cmd": "kb-deploy run",
+        "desc": "Собрать и выкатить только цели, чьи отслеживаемые пути изменились с последнего SHA."
       },
       {
         "cmd": "kb-deploy run kb-labs-web",
-        "desc": "Раскатать конкретную цель по имени. Удобно для хотфиксов."
+        "desc": "Выкатить одну цель по имени для точечного обновления или возврата к нужному SHA."
       },
       {
         "cmd": "kb-deploy status",
-        "desc": "Показать последний задеплоенный SHA для каждой цели и насколько он отстал от HEAD."
-      },
-      {
-        "cmd": "kb-deploy list",
-        "desc": "Список целей из .kb/deploy.yaml — с compose-файлами и хостами."
+        "desc": "Показать последний задеплоенный SHA по каждой цели и расхождение с HEAD."
       },
       {
         "cmd": "kb-deploy infra up",
-        "desc": "Поднять stateful-инфру из infrastructure. Идемпотентно: работающие сервисы пропускаются."
+        "desc": "Идемпотентно поднять stateful-сервисы из блока infrastructure, пропуская запущенные."
       }
     ],
-    "heroTitle": "Деплой до того как нужен",
-    "heroDocsBtn": "Документация",
-    "commandsEyebrow": "Команды",
-    "configLead1": "Положи .kb/deploy.yaml в репозиторий. kb-deploy прочитает и решит что собрать, что запушить и что перезапустить — по SSH, на целевом хосте.",
-    "ctaEyebrow": "Установить",
-    "heroTitleHighlight": "Kubernetes",
+    "commandsFootnote": "Все команды поддерживают --json для CI-пайплайнов, скриптов и агентов",
     "featuresEyebrow": "Как это работает",
-    "configEyebrow": "Конфигурация",
-    "configLead2": "SSH_KEY — имя env-переменной с PEM-ключом. Локально — в .env, в CI — как секрет.",
+    "featuresTitle": "Пошаговый выкат с проверяемым состоянием.",
     "features": [
       {
-        "title": "Раскатывает только то, что изменилось",
-        "detail": "Затронутые цели определяются по git diff против последнего задеплоенного SHA. Ничего лишнего не пересобирается."
+        "title": "Выкат только изменённых целей",
+        "detail": "Сравнивает git diff по путям watch с последним SHA в .kb/deploy-state.json. Незатронутые сервисы пропускаются."
       },
       {
-        "title": "Собирает, пушит, вытягивает, перезапускает — по порядку",
-        "detail": "Сборка локально или в CI, push в registry, pull на хосте, docker compose up. Каждый шаг проверяется до начала следующего."
+        "title": "Проверенные шаги и откат по SHA",
+        "detail": "Сначала проверяет env, затем по порядку выполняет build, push, pull и docker compose up. Записанный SHA и lock-файл позволяют вернуть рабочую версию без гаданий."
       },
       {
-        "title": "Помнит последний SHA для каждой цели",
-        "detail": "status показывает что сейчас крутится в проде и насколько это разошлось с HEAD в репозитории."
+        "title": "Единый конфиг с kb-monitor",
+        "detail": "Цели, описанные один раз в .kb/deploy.yaml, сразу доступны для status, health-проверок и удалённых логов в kb-monitor."
       }
     ],
-    "commandsFootnote": "Все команды поддерживают --json для скриптов и CI"
+    "ctaEyebrow": "Установка",
+    "ctaTitle": "Один Go-бинарник. Ваши собственные хосты.",
+    "ctaDocsBtn": "Документация kb-deploy"
   }
 }

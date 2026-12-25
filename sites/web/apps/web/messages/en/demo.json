@@ -1,8 +1,8 @@
 {
   "demo": {
     "meta": {
-      "title": "Live Demo — KB Labs",
-      "description": "See the KB Labs workflow engine running — trigger a workflow, watch it execute step by step, and inspect the full trace."
+      "title": "Live Demo | KB Labs",
+      "description": "Interactive browser preview of a KB Labs .kb/workflow.yaml pipeline with gates, human approvals, and step logs."
     },
     "howItWorks": {
       "title": "From trigger to result in four steps.",
@@ -10,33 +10,33 @@
       "items": [
         {
           "title": "Write a .kb/workflow.yaml",
-          "description": "Define triggers, jobs, and steps in a YAML file next to your code."
+          "description": "Define triggers, jobs, approval gates, and plugin steps in YAML next to your code."
         },
         {
           "title": "Run kb workflow start",
-          "description": "The daemon picks it up, resolves plugins, and begins execution."
+          "description": "Your local server loads the manifest, enforces kb.plugin/3 permissions, and starts the run."
         },
         {
-          "title": "Watch real-time output",
-          "description": "Stream live logs, step status, and artifacts from the CLI or Studio."
+          "title": "Watch live step output",
+          "description": "Follow streaming logs, gate checks, approval prompts, and artifacts in the CLI or Studio."
         },
         {
-          "title": "Inspect the result",
-          "description": "Audit the full run: inputs, outputs, timing, and plugin calls — all local."
+          "title": "Inspect the local trace",
+          "description": "Review inputs, outputs, timing, plugin calls, and secret-redacted logs stored locally in SQLite."
         }
       ]
     },
     "cta": {
-      "title": "Run it on your own workflow.",
+      "title": "Run the real engine locally.",
       "installBtn": "Install",
       "workflowsBtn": "See workflows",
-      "description": "Install KB Labs and point it at a process you actually own. No sign-up, no limits."
+      "description": "Run bare kb-create to start Studio on SQLite defaults in two minutes. Point it at a real repo with no account needed."
     },
     "hero": {
       "titleGradient": "run live.",
-      "titlePrefix": "Watch a workflow",
-      "eyebrow": "Interactive demo",
-      "description": "Trigger a real KB Labs workflow and see the engine execute each step — with full observability. No install needed."
+      "titlePrefix": "Preview a workflow",
+      "eyebrow": "Interactive walkthrough",
+      "description": "Step through a simulated .kb/workflow.yaml run in your browser, including gates, human approvals, and output logs. Install locally with kb-create to run the real engine."
     }
   }
 }

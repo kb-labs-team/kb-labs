@@ -1,68 +1,68 @@
 {
   "kbMonitor": {
     "meta": {
-      "title": "kb-monitor — KB Labs",
-      "description": "Agent-native service observability. Health, uptime, image SHA, logs, exec — all with --json."
+      "title": "kb-monitor | KB Labs",
+      "description": "Local observability, health checks, and structured --json ops for services deployed by kb-deploy. Zero third-party SaaS requirement."
     },
-    "featuresTitle": "The details that matter.",
-    "commandsFootnote": "All commands support --json for scripts and agent workflows",
-    "heroTitleHighlight": "agent watch.",
-    "features": [
-      {
-        "title": "Health across every target, one command",
-        "detail": "health runs HTTP or TCP probes against every target defined in deploy.yaml. Pass or fail per service, with latency."
-      },
-      {
-        "title": "Running state, uptime, and image SHA",
-        "detail": "status gives you the three things you always want during an incident — current state, how long it's been that way, and exactly what's running."
-      },
-      {
-        "title": "Remote logs without SSH sessions",
-        "detail": "logs streams docker logs from the host. --lines for a tail, --follow for live tail. No more SSH into a box just to tail a file."
-      }
-    ],
-    "configTitle": "Same file as kb-deploy.",
-    "configLead2": "Deploy and observability are paired by design. If kb-deploy knows about a target, kb-monitor does too.",
-    "ctaTitle": "Set up once. Forget about monitoring.",
-    "ctaEyebrow": "Install",
-    "heroTitle": "Set it up once. Let the",
-    "commandsEyebrow": "Commands",
-    "heroDescription": "kb-monitor observes services deployed by kb-deploy. Every command has --json with a stable schema — the agent runs health checks, reads logs, and reacts autonomously.",
+    "heroTitle": "Health checks and logs",
+    "heroTitleHighlight": "without third-party SaaS",
+    "heroDescription": "Read status, health probes, image SHAs, and logs across hosts from the same .kb/deploy.yaml used by kb-deploy. Every command emits stable --json for agents and CI, paired with secret-redacted structured logging in the KB Labs platform.",
+    "heroDocsBtn": "Read kb-monitor docs",
     "configEyebrow": "Configuration",
+    "configTitle": "Reads the same .kb/deploy.yaml as kb-deploy.",
+    "configLead1": "If kb-deploy knows a target, kb-monitor already sees it. Define per-target permissions right in YAML so on-call engineers or agents get logs and health checks with exec disabled.",
+    "configLead2": "No separate agent daemon to install on every server and no external observability SaaS account required.",
+    "commandsEyebrow": "Commands",
+    "commandsTitle": "Read-only ops with stable JSON output.",
     "commands": [
       {
         "cmd": "kb-monitor health",
-        "desc": "Run health probes against every target. Pass or fail per service, with response latency."
+        "desc": "Check health status across every target declared in .kb/deploy.yaml."
       },
       {
         "cmd": "kb-monitor health kb-labs-web",
-        "desc": "Probe a specific target. Useful for post-deploy verification in CI or agent workflows."
+        "desc": "Verify a single target after rollout inside CI or an agent workflow."
       },
       {
         "cmd": "kb-monitor status",
-        "desc": "Running state, uptime, and image SHA for every target. The three things you need during an incident."
+        "desc": "Report running state, uptime, and deployed image SHA for every service."
       },
       {
         "cmd": "kb-monitor status --json",
-        "desc": "Structured output for agents and dashboards. Stable schema, every field documented."
+        "desc": "Emit structured JSON with a stable schema for dashboards, scripts, and agents."
       },
       {
         "cmd": "kb-monitor logs kb-labs-web --lines 100",
-        "desc": "Fetch the last 100 lines of logs for a target. No SSH session, no docker ps needed."
+        "desc": "Fetch the last 100 log lines remotely without opening an SSH shell."
       },
       {
         "cmd": "kb-monitor logs kb-labs-web --follow",
-        "desc": "Stream live logs for a target from your laptop. Ctrl-C to stop, no cleanup needed."
+        "desc": "Stream live container logs locally; Ctrl-C exits cleanly."
       },
       {
         "cmd": "kb-monitor exec kb-labs-web -- df -h",
-        "desc": "Execute a command inside the running container. Any command after -- is passed through verbatim."
+        "desc": "Run a diagnostic command inside the container only when exec: true is enabled."
       }
     ],
-    "heroDocsBtn": "Documentation",
-    "configLead1": "kb-monitor reads .kb/deploy.yaml — the same file used to deploy services. No second source of truth, no parallel inventory.",
-    "ctaDocsBtn": "Documentation",
-    "commandsTitle": "Everything is scriptable.",
-    "featuresEyebrow": "How it works"
+    "commandsFootnote": "Commands except --follow support --json for scripts and agent workflows",
+    "featuresEyebrow": "How it works",
+    "featuresTitle": "Local observability you control.",
+    "features": [
+      {
+        "title": "Health checks across every host",
+        "detail": "Checks all targets in parallel from one command and returns pass or fail per service instead of manual SSH loops."
+      },
+      {
+        "title": "State, uptime, and image SHA",
+        "detail": "Shows what is running, how long it has been up, and which exact image SHA is live during an incident."
+      },
+      {
+        "title": "Scoped logs with zero SaaS dependency",
+        "detail": "Enforces per-target permissions (logs, health, exec: false) over SSH and pairs with KB Labs secret-redacted structured logs stored locally in SQLite."
+      }
+    ],
+    "ctaEyebrow": "Install",
+    "ctaTitle": "Observe your stack locally in one command.",
+    "ctaDocsBtn": "Read kb-monitor docs"
   }
 }

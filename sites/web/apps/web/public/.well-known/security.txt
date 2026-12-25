@@ -1,4 +1,4 @@
-Contact: mailto:kirillBaranovJob@yandex.ru
+Contact: mailto:security@kblabs.dev
 Expires: 2027-12-31T23:59:59.000Z
 Preferred-Languages: en, ru
 Canonical: https://kblabs.ru/.well-known/security.txt

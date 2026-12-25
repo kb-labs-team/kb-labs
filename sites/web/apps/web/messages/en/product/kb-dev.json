@@ -1,64 +1,64 @@
 {
   "kbDev": {
     "meta": {
-      "title": "kb-dev — KB Labs",
-      "description": "One binary that starts services in the right order, waits until they're actually up, and shuts everything down cleanly on exit."
+      "title": "kb-dev | KB Labs",
+      "description": "Predictable isolated local stands for multi-service stacks and parallel git worktrees. Real PID groups, health probes, topological startup, and zero port roulette."
     },
-    "features": [
-      {
-        "title": "Knows when a service actually died",
-        "detail": "Tracks real PIDs because it spawned the processes. No port scanning, no stale state."
-      },
-      {
-        "title": "Doesn't call it alive until it responds",
-        "detail": "HTTP, TCP, and command health probes with latency. Reports alive only after the check passes."
-      },
-      {
-        "title": "Starts in the right order",
-        "detail": "Reads service dependencies from devservices.yaml and starts in topological order automatically."
-      }
-    ],
-    "heroTitle": "Stop juggling",
-    "featuresEyebrow": "How it works",
-    "heroTitleHighlight": "terminal tabs",
-    "heroDocsBtn": "Documentation",
-    "ctaDocsBtn": "Documentation",
-    "commandsTitle": "Everything is scriptable.",
+    "heroTitle": "Isolated local stands",
+    "heroTitleHighlight": "without port roulette",
+    "heroDescription": "Start multi-service stacks and parallel git worktrees from one devservices.yaml. kb-dev spawns process groups with real PID tracking, waits for HTTP/TCP health probes, locks against duplicate launches, and stops every child process cleanly.",
+    "heroDocsBtn": "Read kb-dev docs",
+    "configEyebrow": "Configuration",
+    "configTitle": "One YAML file for any local stack.",
+    "configLead1": "Place devservices.yaml in your project root and kb-dev walks up from the current directory to find it. Pass --config and --net-offset to run isolated stands for parallel git worktrees without colliding ports.",
+    "configLead2": "Works with Docker, pnpm, npm, make, and shell commands. KB Labs ships its own .kb/devservices.stand.yaml using the exact same schema.",
     "commandsEyebrow": "Commands",
-    "configTitle": "One file. Any project.",
+    "commandsTitle": "Scriptable for humans and agents.",
     "commands": [
       {
         "cmd": "kb-dev start",
-        "desc": "Start all services in dependency order. Health-probes before reporting alive."
+        "desc": "Start services in topological dependency order and wait for health probes."
       },
       {
         "cmd": "kb-dev stop",
-        "desc": "Gracefully stop all running services."
+        "desc": "Terminate entire process groups cleanly so zero stale children stay behind."
       },
       {
         "cmd": "kb-dev status",
-        "desc": "Show running state, PID, port, and uptime per service."
+        "desc": "Report real state, PID, port, uptime, and resource usage per service."
       },
       {
         "cmd": "kb-dev restart workflow",
-        "desc": "Restart a specific service by name."
+        "desc": "Restart one named service without resetting the whole stack."
       },
       {
         "cmd": "kb-dev logs gateway --follow",
-        "desc": "Stream live logs for a service. Ctrl-C to stop."
+        "desc": "Stream live logs for a single service from one terminal."
       },
       {
         "cmd": "kb-dev doctor",
-        "desc": "Run environment diagnostics: ports, deps, config, health."
+        "desc": "Check ports, config, dependencies, and health probes before debugging code."
       }
     ],
-    "heroDescription": "One binary that starts services in the right order, waits until they're actually up, and shuts everything down cleanly on exit.",
+    "commandsFootnote": "All commands support --json with stable fields for scripts and agent workflows",
+    "featuresEyebrow": "How it works",
+    "featuresTitle": "Built to prevent stale local state.",
+    "features": [
+      {
+        "title": "Real process groups, zero zombies",
+        "detail": "Spawns each service with process-group tracking instead of guessing PIDs via lsof. Stopping a service kills the entire process tree."
+      },
+      {
+        "title": "Health probes before alive",
+        "detail": "Runs HTTP, TCP, and command checks with response latency. Dependent services wait until upstream dependencies actually answer."
+      },
+      {
+        "title": "Parallel worktree safety",
+        "detail": "Topologically sorts dependencies, prevents duplicate starts via flock, and supports offset port allocation for concurrent stands."
+      }
+    ],
     "ctaEyebrow": "Install",
-    "ctaTitle": "One binary. No dependencies.",
-    "configLead1": "Drop devservices.yaml in the project root — kb-dev finds it automatically by walking up from the current directory.",
-    "configLead2": "Works with any stack: Docker, pnpm, npm, make, shell. KB Labs uses .kb/devservices.yaml — same format.",
-    "commandsFootnote": "All commands support --json for scripts and CI",
-    "featuresTitle": "The details that matter.",
-    "configEyebrow": "Configuration"
+    "ctaTitle": "One Go binary. Any repo.",
+    "ctaDocsBtn": "Read kb-dev docs"
   }
 }

@@ -51,7 +51,7 @@ const INDEX_OUTPUT = `$ kb mind index update
   Cleanup    deleted files: 3 · deleted chunks: 22`;
 
 // i18n-ignore
-const FOUND_OUTPUT = `$ kb mind search --text "как работает pipeline релиза" --agent // i18n-ignore
+const FOUND_OUTPUT = `$ kb mind search --text "how does the release pipeline work" --agent // i18n-ignore
 
 {
   "chunks": [
@@ -68,12 +68,12 @@ const FOUND_OUTPUT = `$ kb mind search --text "как работает pipeline 
       "text": "const result = await runReleasePipeline({..."
     }
   ],
-  "contextText": "Release pipeline состоит из 8 последовательных шагов...", // i18n-ignore
+  "contextText": "The release pipeline runs 8 sequential steps...", // i18n-ignore
   "meta": { "schemaVersion": "agent-response-v1", "timingMs": 14200 }
 }`;
 
 // i18n-ignore
-const LOW_CONF_OUTPUT = `$ kb mind search --text "конфигурация redis кластера" --agent // i18n-ignore
+const LOW_CONF_OUTPUT = `$ kb mind search --text "redis cluster configuration" --agent // i18n-ignore
 
 {
   "quality": {
@@ -89,7 +89,7 @@ const LOW_CONF_OUTPUT = `$ kb mind search --text "конфигурация redis
 }`;
 
 // i18n-ignore
-const NOT_FOUND_OUTPUT = `$ kb mind search --text "как работает GraphQL федерация" --agent // i18n-ignore
+const NOT_FOUND_OUTPUT = `$ kb mind search --text "how does GraphQL federation work" --agent // i18n-ignore
 
 {
   "quality": {
@@ -98,7 +98,7 @@ const NOT_FOUND_OUTPUT = `$ kb mind search --text "как работает Graph
     "completeness": "minimal"
   },
   "candidates": [],
-  "answer": "В индексированной кодовой базе не найдено релевантной информации.", // i18n-ignore
+  "answer": "No relevant context found in the indexed codebase.", // i18n-ignore
   "meta": { "schemaVersion": "agent-response-v1", "timingMs": 180 }
 }`;
 

@@ -58,6 +58,7 @@ Walk the product in order of highest leverage first, down to pixel craft:
    - Follow [copy-and-localization.md](../kb-labs-studio-visual/references/copy-and-localization.md) for transcreation (never literal translation), tone, Slavic 3-form pluralization, and the UI vs. CLI diagnostics boundary.
    - Enforce one canonical vocabulary across shell, `404`, dashboard cards, and settings (e.g. `Apps` vs `Plugins`), keeping do-not-translate terms intact (`Docker`, `Git`, `PR`, `Workflow`, `CI/CD`, `Canary`, `Stable`).
    - Catch mixed-language screens (e.g. Russian sidebar or descriptions alongside English headings/titles), literal translationese, raw CLI/error-code leaks on primary surfaces, and truncated RU labels (25–35% expansion).
+   - Run [kb-labs-product-copy](../kb-labs-product-copy/SKILL.md) and [anti-slop-blacklist.md](../kb-labs-product-copy/references/anti-slop-blacklist.md) to catch AI slop and vague marketing phrasing in onboarding, empty states, modals, errors, and public pages.
    - Shorten raw technical identifiers where scanning matters (e.g. 7-char monospace SHA with copy instead of a wrapping 40-char hash).
 
 7. **Accessibility, Contrast & Data Visualization**
@@ -75,4 +76,7 @@ Walk the product in order of highest leverage first, down to pixel craft:
 - For UX content hierarchy, the 4-tier pyramid, information accent budget, and screen-archetype reading orders, read [ux-hierarchy.md](../kb-labs-studio-visual/references/ux-hierarchy.md).
 - For EN/RU transcreation, the do-not-translate glossary, tone, pluralization, and UI vs. CLI copy boundaries, read [copy-and-localization.md](../kb-labs-studio-visual/references/copy-and-localization.md).
 - For implementation tokens, spacing scale, and UI Kit component geometry, follow [kb-labs-studio-visual](../kb-labs-studio-visual/SKILL.md).
+- For `sites/web/` pages (tokens, proof blocks, and Vercel web-craft rules), audit against [kb-labs-web-visual](../kb-labs-web-visual/SKILL.md).
+- For EN/RU copy rewrites across Studio or `sites/web/`, use [kb-labs-product-copy](../kb-labs-product-copy/SKILL.md).
+- Format code-level findings paired with rendered evidence as terse `path/to/file:line — <defect> -> <fix>` lines.
 - Before changing user-visible behavior or navigation contracts, follow [intent-flow](../intent-flow/SKILL.md) to update product cases first.

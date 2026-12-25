@@ -1,46 +1,46 @@
 {
   "stateBroker": {
     "meta": {
-      "title": "State Broker — KB Labs",
-      "description": "Состояние между вызовами плагинов. In-memory, daemon или Redis — один и тот же API."
+      "title": "State Broker | KB Labs",
+      "description": "Общий слой кэша и TTL-состояния за контрактом ICache. Локальный StateBroker по умолчанию и переключение на Redis одной строкой в kb.config.json."
     },
-    "heroTitleHighlight": "между вызовами",
-    "apiLead": "GET · PUT · DELETE /state/:key плюс POST /state/clear. Ключи namespaced: tenant:default:namespace:key. TTL в миллисекундах, по умолчанию 5 минут.",
-    "heroDescription": "Плагины stateless по умолчанию — каждый вызов начинается заново. State Broker хранит состояние с TTL: in-memory, daemon или Redis. API не меняется.",
-    "apiTitle": "Четыре маршрута. Ничего лишнего.",
-    "ctaDocsBtn": "Документация",
-    "heroDocsBtn": "Документация",
-    "apiDocsBtn": "Документация",
-    "heroTitle": "Состояние",
-    "ctaDescription": "На установленной платформе State Daemon запускается вместе с её сервисами. Установите KB Labs через kb-create, затем выберите backend в конфиге платформы.",
-    "ctaTitle": "Запускается вместе с платформой.",
-    "ctaInstallBtn": "Установить",
+    "heroTitle": "Общее состояние за",
+    "heroTitleHighlight": "контрактом ICache",
+    "heroDescription": "По умолчанию плагины не хранят состояние между вызовами. State Broker даёт общий кэш с TTL за интерфейсом ICache: локальный StateBroker работает по умолчанию, а переход на Redis занимает одну строку в kb.config.json без правок в коде плагинов.",
+    "heroInstallBtn": "Установить через kb-create",
+    "heroDocsBtn": "Документация адаптеров",
+    "modesEyebrow": "Бэкенды",
+    "modesTitle": "Локально по умолчанию, Redis одной строкой.",
     "modes": [
       {
-        "badge": "Разработка",
+        "badge": "Локально",
         "badgeCls": "bg-emerald-500/10 text-emerald-400 ring-emerald-500/20",
-        "title": "In-Memory",
-        "when": "~1ms latency",
-        "detail": "Быстрый in-process кэш. Инфраструктура не нужна. Данные сбрасываются при перезапуске."
+        "title": "In-Memory / StateBroker",
+        "when": "~1ms локально",
+        "detail": "Никаких лишних контейнеров для разработки и тестов. Демон состояния стартует вместе с платформой."
       },
       {
-        "badge": "Продакшн",
+        "badge": "Общий / VPS",
         "badgeCls": "bg-blue-500/10 text-blue-400 ring-blue-500/20",
         "title": "Redis",
-        "when": "~5ms latency",
-        "detail": "Общее состояние между инстансами с персистентностью. Тот же API — меняется конфигом."
+        "when": "1 строка конфига",
+        "detail": "Общий персистентный кэш между несколькими инстансами. Меняете привязку адаптера в kb.config.json, а код плагинов остаётся прежним."
       },
       {
-        "badge": "Edge",
+        "badge": "Свой",
         "badgeCls": "bg-purple-500/10 text-purple-400 ring-purple-500/20",
-        "title": "Кастомный адаптер",
-        "when": "любой latency",
-        "detail": "Реализуйте ICache и подключите в kb.config.json. Любой бэкенд на ваш выбор."
+        "title": "Кастомный ICache-адаптер",
+        "when": "любой бэкенд",
+        "detail": "Реализуйте интерфейс ICache и подключите его в kb.config.json, чтобы работать с собственным хранилищем."
       }
     ],
-    "heroInstallBtn": "Установить",
-    "modesEyebrow": "Когда что использовать",
-    "ctaEyebrow": "Попробуйте прямо сейчас",
-    "modesTitle": "Три режима. Один API."
+    "apiTitle": "Четыре HTTP-маршрута. Ключи с namespace.",
+    "apiLead": "Работайте с состоянием через GET, PUT, DELETE /state/:key и POST /state/clear. Формат ключей: tenant:default:namespace:key, TTL задаётся в миллисекундах (по умолчанию 300000 мс, 5 минут).",
+    "apiDocsBtn": "Документация адаптеров",
+    "ctaEyebrow": "Попробуйте локально",
+    "ctaTitle": "Redis не нужен с первого дня.",
+    "ctaDescription": "Запустите kb-create, чтобы поднять локальный StateBroker вместе с сервисами платформы. Подключите Redis одной строкой в kb.config.json, когда понадобится несколько хостов.",
+    "ctaInstallBtn": "Установить через kb-create",
+    "ctaDocsBtn": "Документация адаптеров"
   }
 }

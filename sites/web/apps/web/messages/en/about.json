@@ -1,7 +1,7 @@
 {
   "about": {
     "meta": {
-      "title": "About — KB Labs",
+      "title": "About | KB Labs",
       "description": "Sixteen months, 10k+ commits, one solo builder. The story and engineering principles behind KB Labs."
     },
     "page": {
@@ -9,20 +9,20 @@
       "titleStart": "Building",
       "titleGradient": "open infrastructure",
       "titleEnd": "for engineers.",
-      "subtitle": "KB Labs is an Apache-2.0, self-hosted Studio and MCP plugin platform for reliable AI engineering — built in public since 2025.",
+      "subtitle": "KB Labs is Apache-2.0, self-hosted agentic infrastructure built in public since 2025. Run Studio, the APP_ID gateway, and an MCP plugin runtime on your own hardware.",
       "storyEyebrow": "Origin",
       "storyTitle": "From one overnight MVP to a full platform.",
-      "storyPara1": "In 2025 I was a frontend lead when my CTO rolled out AI code review for the backend only. I disagreed with the tool and the approach. I built a full MVP overnight — frontend and backend together — and we shipped half my proposals the next day.",
-      "storyPara2": "I published the first version as open source, then kept going. A review tool became a workflow engine, which became a capability-based plugin runtime, which became a gateway and Studio. KB Labs is what happens when you can't stop.",
-      "storyPara3": "Sixteen months and 10,000+ commits later: 145+ packages, a real release pipeline, Go binaries for setup and service management, and a two-minute install to a live Studio. Open source the whole way.",
+      "storyPara1": "In 2025 I was a frontend lead when my CTO rolled out AI code review for the backend only. I disagreed with the tool and the approach. I built a full MVP overnight (frontend and backend together), and we shipped half my proposals the next day.",
+      "storyPara2": "I published the first version as open source, then kept going. A review tool grew into a workflow engine, then a capability-based plugin runtime, and then the APP_ID gateway and Studio. KB Labs is what happens when you keep solving the next real bottleneck.",
+      "storyPara3": "Sixteen months and 10,000+ commits later: 145+ packages, a real release pipeline, Go binaries for setup and service management, and bare kb-create to open a live Studio in two minutes. Open source the whole way.",
       "timelineLabel": "Timeline",
       "timelineNow": "Release 1",
       "timeline": [
         { "period": "2025 Q1", "event": "Started building the core platform in private" },
         { "period": "2025 Q3", "event": "First public GitHub commit, monorepo structure settled" },
-        { "period": "2025 Q4", "event": "Workflow engine, Gateway, and capability-based plugin runtime shipped" },
+        { "period": "2025 Q4", "event": "Workflow engine, APP_ID gateway, and capability-based plugin runtime shipped" },
         { "period": "2026 Q1", "event": "Studio UI, marketplace, and local SQLite defaults added" },
-        { "period": "2026 Q2–Q4", "event": "Agents v2, isolated git worktrees, auto-MCP, token control, and 2-min install" },
+        { "period": "2026 Q2–Q4", "event": "Agents v2, isolated git worktrees, auto-MCP, token budgets, and kb-create 2-min setup" },
         { "period": "2027 Q1", "event": "Public Release 1 under Apache-2.0 with 5 official starter plugins" }
       ],
       "whysEyebrow": "Principles",
@@ -30,19 +30,19 @@
       "whys": [
         {
           "title": "Vendor lock-in is a business model.",
-          "body": "Every SaaS starts with smooth onboarding. The switching cost shows up later, once your workflow is wired through their API. KB Labs is Apache-2.0 and self-hosted. Your data, your code, your infra."
+          "body": "Most SaaS starts with easy onboarding, then reveals the switching cost once every service depends on its API. KB Labs is Apache-2.0 and self-hosted. Swap LLM, vector, storage, cache, or analytics adapters in one config line through the APP_ID gateway."
         },
         {
           "title": "Small teams deserve platform engineering too.",
-          "body": "Big companies have whole DevEx teams building internal platforms. Everyone else glues subscriptions and bash scripts together. KB Labs installs in two minutes with zero Docker required."
+          "body": "Big companies hire DevEx teams to build internal platforms. Everyone else glues subscriptions and bash scripts together. Bare kb-create starts a local Studio on SQLite defaults in two minutes with zero Docker required."
         },
         {
-          "title": "AI tooling needs a runtime, not a prompt.",
-          "body": "Dropping an LLM call into a repo is not infrastructure. Agents need typed contracts, capability manifests, worktree isolation, approval gates, and token budgets."
+          "title": "AI tooling needs a real runtime.",
+          "body": "Calling an LLM from a script is a prototype. Real agent work needs typed contracts, kb.plugin/3 manifests, plugin-scoped kbl_pat_* tokens (agent perms never exceed user perms), worktree isolation, approval gates, and token budgets."
         },
         {
           "title": "Honest threat models over security theater.",
-          "body": "We state trade-offs plainly: worker-pool and subprocess stop agent mistakes fast; untrusted plugins get containers via backend.execute. Same manifest, right isolation tier."
+          "body": "We state trade-offs plainly: worker-pool and subprocess contain mistakes quickly in Release 1, while untrusted third-party plugins get optional OCI containers via backend.execute in Release 2. One manifest controls both tiers."
         }
       ],
       "pullQuote": "Open the closed.",
@@ -51,8 +51,8 @@
       "founderInitials": "KB",
       "founderTitle": "Founder · Solo builder",
       "founderBio1": "I started working full-time as a developer at 16, co-founded a web studio as CTO at 18, and later led frontend and web engineering teams through large-scale migrations under tight deadlines.",
-      "founderBio2": "I build KB Labs in public — 16 months, 10k+ commits, dogfooding its own releases, task-to-pr workflows, and code reviews every day.",
-      "founderQuote": "I build what I wish I had: a local-first engineering platform you actually own, inspect, and swap pieces out of without a migration project.",
+      "founderBio2": "I build KB Labs in public: 16 months, 10k+ commits, dogfooding its own releases, task-to-pr workflows, and code reviews every day.",
+      "founderQuote": "I build what I wish I had: a local-first engineering platform you own, inspect, and swap pieces out of without a migration project.",
       "journeyText": "Follow the build in",
       "journeyGhDiscussions": "GitHub Discussions",
       "journeyOr": "or on",
@@ -61,7 +61,7 @@
       "journeyContactLink": "Reach out directly.",
       "stats": [
         { "value": "Apache-2.0", "label": "open source", "description": "Audit, fork, self-host, or ship commercial work" },
-        { "value": "0", "label": "cloud dependencies", "description": "SQLite + filesystem defaults on your machine" },
+        { "value": "0", "label": "cloud dependencies", "description": "SQLite and filesystem defaults on your machine" },
         { "value": "10k+", "label": "commits", "description": "16 months of building in public" },
         { "value": "1", "label": "solo founder", "description": "Dogfooded daily on this monorepo" }
       ]

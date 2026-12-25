@@ -1,134 +1,134 @@
 {
   "solutionReleaseAutomation": {
     "meta": {
-      "title": "Release Automation — KB Labs",
-      "description": "One plugin we ship 150+ packages through — every time, one command."
+      "title": "Release Automation | KB Labs",
+      "description": "Approval-gated releases for release leads. Changelogs, Canary/Stable promotion, Activity Center audit trail, and zero leaked npm or GitHub secrets in agent prompts."
     },
     "checks": {
-      "title": "Not just a list of commands.",
+      "title": "Structured gates per flow.",
       "eyebrow": "Custom checks",
-      "lead": "Each check is an object with control over where and how it runs. Checks can be overridden at the flow level — platform and SDK have their own sets."
+      "lead": "Each check defines where and how it runs, with timeouts and optional JSON parsers. Override checks per flow so Platform and SDK enforce their own release gates."
     },
     "pipeline": {
-      "title": "Eight steps. Strict order.",
+      "title": "Eight gated steps. Strict order.",
       "stages": [
         {
           "stage": "1",
           "label": "Lint",
-          "detail": "ESLint across all affected packages. Fast — only what changed."
+          "detail": "ESLint across affected packages only."
         },
         {
           "stage": "2",
           "label": "Type-check",
-          "detail": "tsc project references in dependency order. Catches cross-package type errors."
+          "detail": "tsc project references in dependency order to catch cross-package breaks."
         },
         {
           "stage": "3",
           "label": "Test",
-          "detail": "Vitest with coverage. Skips packages with no changed files."
+          "detail": "Vitest runs only on packages with changed files."
         },
         {
           "stage": "4",
           "label": "AI Review",
-          "detail": "LLM reviews the diff for logic errors, security issues, and style violations."
+          "detail": "LLM reviews the diff for logic errors, security risks, and rule violations."
         },
         {
           "stage": "5",
           "label": "QA Gate",
-          "detail": "Package-level quality checks. Fails if degradation is detected."
+          "detail": "Package checks halt the release when quality regresses."
         },
         {
           "stage": "6",
           "label": "Impact",
-          "detail": "Dependency graph analysis — which packages and tests are actually affected."
+          "detail": "Dependency graph check identifies affected packages and tests."
         },
         {
           "stage": "7",
           "label": "Build",
-          "detail": "Topological build with DTS. Only changed packages + dependents rebuild."
+          "detail": "Topological build with DTS for changed packages and dependents."
         },
         {
           "stage": "8",
           "label": "Release",
-          "detail": "Publish to npm + GitHub Release with changelog. Gated by all prior stages."
+          "detail": "Approval-gated Canary or Stable publish to npm plus GitHub Release and changelog, logged in Activity Center with zero tokens in agent prompts."
         }
       ],
       "eyebrow": "Pipeline",
-      "subtitle": "Each step can run standalone. Each fails explicitly — with a clear message."
+      "subtitle": "Every step runs standalone and fails explicitly with a clear error message."
     },
     "config": {
-      "title": "Everything in one file. No extra config.",
+      "title": "One config file. Secrets stay out of prompts.",
       "eyebrow": "Configuration",
-      "lead": "Config lives in {configFile} alongside other KB Labs settings. No separate {releaseConfig}.",
+      "lead": "Release settings live in {configFile} beside other KB Labs options instead of a separate {releaseConfig}. Registry tokens stay in runtime environment config, never inside agent prompts.",
       "items": [
-        "release.workflow — path to the release workflow YAML",
-        "release.targets — which packages to include in the pipeline",
-        "release.gates — required stages that must pass before publish",
-        "release.aiReview — model and prompt config for AI review step",
-        "release.npm — registry URL, access level, and publish token"
+        "release.workflow: path to the versioned release workflow YAML",
+        "release.targets: package globs included in the pipeline",
+        "release.gates: required approval and check stages before publish",
+        "release.aiReview: model and prompt settings for the review step",
+        "release.npm: registry URL, access level, and runtime token reference"
       ]
     },
     "howItLooks": {
-      "title": "One run. Here's what happens.",
+      "title": "One release plan. Explicit approval before publish.",
       "eyebrow": "What it looks like"
     },
     "cta": {
-      "title": "Ready to upgrade your CI/CD?",
-      "installBtn": "Install KB Labs",
+      "title": "Install with bare kb-create and gate your next release.",
+      "installBtn": "Install with kb-create",
       "docsBtn": "Release docs",
-      "eyebrow": "Get started"
+      "eyebrow": "Release 1"
     },
     "designDecisions": {
-      "title": "Three decisions that matter.",
-      "eyebrow": "Why it works this way",
+      "title": "Three rules for safe releases.",
+      "eyebrow": "How safety works",
       "items": [
         {
-          "title": "Workflows as code, not config",
-          "detail": "Release pipelines live in YAML under version control — reviewed, diffable, and revertable like any other change. No GUI state to export, no vendor format to migrate from."
+          "title": "Approval gates and Activity Center audit trail",
+          "detail": "Workflows pause for human approval before Canary or Stable promotion. Every run records the approver, exact version plan, step outputs, and timing in Activity Center."
         },
         {
-          "title": "Every stage is a plugin",
-          "detail": "Lint, review, QA, deploy — each step is a typed plugin with declared capabilities. Swap any stage without touching the rest of the pipeline."
+          "title": "Zero leaked npm or GitHub secrets in prompts",
+          "detail": "Agents trigger the release workflow and read status summaries, never raw credentials. npm and GitHub publish tokens stay isolated in the runtime environment."
         },
         {
-          "title": "Fail fast, trace everything",
-          "detail": "Stages run in order with explicit dependencies. The first failure stops the pipeline. Every run is fully traced: inputs, outputs, timing, and plugin calls."
+          "title": "Fail fast on versioned YAML workflows",
+          "detail": "Stages run in strict order inside version-controlled YAML. The first failing check stops promotion before any tag is pushed or package is published."
         }
       ]
     },
     "hero": {
-      "installBtn": "Install KB Labs",
-      "titleSuffix": "Every time.",
+      "installBtn": "Install with kb-create",
+      "titleSuffix": "Zero secrets in prompts.",
       "docsBtn": "Documentation",
-      "titleConnector": "through it.",
-      "titlePrefix": "We ship",
-      "eyebrow": "Release Automation · Plugin",
-      "description": "One plugin covers the full cycle: checks, build, changelog, npm publish, git tag. No scripts, no Notion runbook, no \"I think I forgot to push the tag\".",
+      "titleConnector": "in one flow.",
+      "titlePrefix": "Approval-gated releases for",
+      "eyebrow": "Release Automation · Release 1",
+      "description": "Built for release leads and team leads who refuse to hand raw npm or GitHub tokens to coding agents. Plan versions, run checks, generate changelogs, promote Canary to Stable behind human approval, and keep every decision in Activity Center.",
       "titleHighlight": "150+ packages"
     },
     "flows": {
-      "title": "Independent releases for different parts of the monorepo.",
-      "configNote": "A flow fully replaces the global {code} config — it doesn't merge. Packages are selected by glob patterns.",
+      "title": "Independent Canary and Stable flows across the monorepo.",
+      "configNote": "A flow fully replaces the global {code} list rather than merging it. Packages match via glob patterns.",
       "strategyLabel": "strategy",
       "runs": [
         {
           "cmd": "pnpm kb workflow run release",
           "packages": "@kb-labs/core-platform, @kb-labs/sdk",
           "strategy": "affected",
-          "note": "Runs lint → type-check → test → AI review → build → publish. Only changed packages."
+          "note": "Runs lint, type-check, test, AI review, build, and approval-gated publish on changed packages."
         },
         {
           "cmd": "pnpm kb workflow run release --all",
           "packages": "All 35+ packages",
           "strategy": "full",
-          "note": "Force full pipeline regardless of git state. Used for major releases."
+          "note": "Runs the full pipeline regardless of git state for planned major releases."
         }
       ],
       "eyebrow": "--flow",
-      "lead2": "Platform and SDK release independently — one command each. 150+ packages, but never everything at once.",
+      "lead2": "Ship Platform and SDK independently with lockstep or independent versioning. Release what changed instead of publishing 150+ packages at once.",
       "packagesLabel": "packages",
-      "lead1": "A flow is a named release profile. It fully replaces three things: which packages to build, the versioning strategy, and the set of checks. Everything else (registry, changelog, git) comes from the global config."
+      "lead1": "A flow is a named release profile covering package globs, versioning strategy, and required checks. Registry rules, changelog format, and git tagging come from the shared config."
     },
-    "changelogNote": "Four built-in templates: {templates}. If the LLM is unavailable — falls back to a plain commit list."
+    "changelogNote": "Four built-in templates: {templates}. If the LLM is unavailable, release falls back to a plain commit list."
   }
 }

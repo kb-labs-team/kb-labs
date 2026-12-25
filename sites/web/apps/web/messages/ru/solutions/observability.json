@@ -1,64 +1,64 @@
 {
   "solutionObservability": {
     "page": {
-      "monitorTitle": "kb-monitor — health, логи, exec в контейнер.",
+      "monitorTitle": "kb-monitor для health, логов и exec в контейнер.",
       "meta": {
-        "title": "Observability — KB Labs",
-        "description": "Каждый плагин, воркфлоу и сервис пишет события через единый IAnalytics. DuckDB, SQLite или файл — данные у вас."
+        "title": "Observability | KB Labs",
+        "description": "Структурированные логи с redaction секретов, локальная аналитика в SQLite, write-only APP_ID в Gateway и видимость токенов и стоимости каждого запуска без стороннего SaaS."
       },
-      "queryLead1": "DuckDB адаптер реализует полный IAnalytics: time-series через date_trunc, группировка по любому полю в JSON payload через dot-нотацию, фильтры по type/source/actor/from/to.",
+      "queryLead1": "По умолчанию аналитика хранится в локальном SQLite без лишних сервисов. Переключитесь на DuckDB одной строкой, если нужны ряды через date_trunc, группировка по полям payload и фильтры по type, source, actor и дате.",
       "monitorCommands": [
         {
           "cmd": "kb-monitor health",
-          "note": "Проверка каждого объявленного таргета. Pass/fail с задержкой."
+          "note": "Проверяет каждый объявленный таргет и выводит pass/fail с задержкой."
         },
         {
           "cmd": "kb-monitor status",
-          "note": "Состояние, uptime и image SHA по каждому таргету."
+          "note": "Показывает состояние, uptime и SHA образа по каждому таргету."
         },
         {
           "cmd": "kb-monitor logs <target> --follow",
-          "note": "Стриминг живых логов. Без SSH."
+          "note": "Транслирует логи с redaction секретов без SSH."
         },
         {
           "cmd": "kb-monitor status --json",
-          "note": "Машиночитаемый вывод для агентов и дашбордов."
+          "note": "Отдаёт машиночитаемый статус для агентов и дашбордов."
         }
       ],
-      "installBtn": "Установить KB Labs",
-      "ctaEyebrow": "Self-hosted",
-      "eventsTitle": "Плагин включает аналитику одной строкой в манифесте.",
-      "ctaTitle": "Данные у вас. Никакого SaaS на пути.",
-      "backendsTitle": "SQLite, DuckDB или плоский файл.",
-      "monitorLead": "Для задеплоенных сервисов — отдельный Go-инструмент. Health checks, стриминг логов, выполнение команд внутри контейнера. Работает с любым сервисом, задеплоенным через kb-deploy.",
-      "ctaNote": "Analytics адаптеры входят в платформу. kb-monitor — отдельный Go-бинарь.",
-      "eventsEyebrow": "Трекинг событий",
-      "backendsLead": "Бэкенд выбирается в kb.config.json — одна строка. Данные хранятся локально, нет никакого внешнего сервиса.",
+      "installBtn": "Установить через kb-create",
+      "ctaEyebrow": "Release 1 self-hosted",
+      "eventsTitle": "Токены, длительность и стоимость каждого запуска.",
+      "ctaTitle": "Видимость запусков. Код не уходит в SaaS.",
+      "backendsTitle": "SQLite по умолчанию. DuckDB или файл в одну строку.",
+      "monitorLead": "Отдельный Go-бинарь проверяет сервисы, развёрнутые через kb-deploy: health-пробы, поток логов с redaction и exec в контейнеры из одного CLI.",
+      "ctaNote": "Установите платформу командой kb-create. Локальная аналитика работает на SQLite с redaction секретов с первого запуска. kb-monitor поставляется отдельным Go-бинарём.",
+      "eventsEyebrow": "Учёт каждого запуска",
+      "backendsLead": "Выберите SQLite, DuckDB или буфер в файле JSONL в kb.config.json. Внешние приложения также пишут события в собственный Gateway с write-only токеном APP_ID без прав на чтение.",
       "backendsTable": [
         {
-          "label": "Pino (структурированные логи)",
-          "value": "По умолчанию. JSON-строки, совместим с любым агрегатором."
+          "label": "Pino (логи с redaction)",
+          "value": "Структурированные JSON-строки по умолчанию с автоматическим скрытием секретов."
         },
         {
           "label": "OpenTelemetry",
-          "value": "Экспорт трейсов и метрик в Jaeger, Tempo или OTLP endpoint."
+          "value": "Опциональный экспорт трейсов и метрик в Jaeger, Tempo или OTLP."
         },
         {
-          "label": "Кастомный адаптер",
-          "value": "Реализуйте ILogger/IMetrics и подключите через kb.config.json."
+          "label": "Gateway write-only APP_ID",
+          "value": "Запись аналитики в собственный шлюз по write-only токенам kbl_app_*."
         }
       ],
-      "queryLead2": "REST API возвращает те же данные через /api/v1/observability/metrics/history для дашбордов.",
-      "queryTitle": "getStats. getDailyStats. breakdownBy по payload.",
+      "queryLead2": "REST API отдаёт ту же историю по пути /api/v1/observability/metrics/history для внутренних дашбордов.",
+      "queryTitle": "Сводка запусков, динамика по дням и разрезы по payload.",
       "docsBtn": "Документация",
-      "heroTitleHighlight": "Ваш бэкенд.",
-      "backendsEyebrow": "Бэкенды",
-      "heroTitle": "Все события.",
-      "monitorEyebrow": "Сервисы",
-      "heroDescription": "Каждый плагин, воркфлоу и сервис пишет события через единый IAnalytics. DuckDB, SQLite или плоский файл — данные хранятся у вас, никакого стороннего SaaS.",
-      "eventsLead1": "analytics: true в permissions — и в коде плагина доступен useAnalytics() из SDK или ctx.platform.analytics. Схема события kb.v1: type, ts, source, runId, actor, ctx, payload.",
-      "eventsLead2": "Платформа сама обогащает контекст: product, version, runId. Плагин передаёт только смысловые поля.",
-      "queryEyebrow": "Запросы"
+      "heroTitleHighlight": "Ноль отправки в SaaS.",
+      "backendsEyebrow": "Локальные бэкенды и запись через Gateway",
+      "heroTitle": "Логи с redaction. Локальный учёт затрат.",
+      "monitorEyebrow": "Развёрнутые сервисы",
+      "heroDescription": "Для ops-инженеров и CTO, которым нужна видимость токенов и стоимости каждого запуска без отправки приватного кода и промптов в сторонний SaaS. В Release 1 работают структурированные логи с redaction секретов, локальный SQLite и запись в собственный Gateway через write-only APP_ID.",
+      "eventsLead1": "Укажите analytics: true в manifest.ts и вызывайте useAnalytics() или ctx.platform.analytics. События соответствуют схеме kb.v1 (type, ts, source, runId, actor, ctx, payload) и фиксируют tokensUsed и durationMs.",
+      "eventsLead2": "Платформа сама добавляет product, version и runId и скрывает секретные поля до записи логов на диск.",
+      "queryEyebrow": "Запросы и учёт затрат"
     }
   }
 }

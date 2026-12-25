@@ -1,7 +1,7 @@
 ---
 title: "Installation"
 description: "Install KB Labs locally or apply a release index from CI."
-updatedAt: "2026-10-11"
+updatedAt: "2026-12-25"
 order: 2
 ---
 
@@ -20,25 +20,38 @@ the platform into `~/kb-platform`, starts it, verifies its health, and adds the
 
 ```bash
 curl -fsSL https://kblabs.ru/install.sh | sh
-kb-create install
+kb-create
 ```
 
-The shell script installs the launcher in `~/.local/bin`. Ensure that directory
-is on `PATH`, then run `kb-create install`. Follow the prompts to choose local
-or secured access. Local access is loopback-only and requires no sign-in.
-Secured access enables sign-in and lets you configure the first administrator
-during setup.
+The shell script installs the launcher in `~/.local/bin` and offers to start it
+right away in interactive terminals. If you launch it later, ensure
+`~/.local/bin` is on `PATH` and run `kb-create`.
 
-To install the platform into another writable directory:
+Bare `kb-create` opens an interactive setup flow with five presets:
+`ai-control-plane` (default), `custom-plugins`, `git-release`, `team-gateway`,
+and `minimal`. When you run it inside a Git repository, it offers to connect
+the current repo without writing a `.kb/` directory into it. For AI presets,
+it detects `OPENAI_API_KEY` automatically or shows an optional hidden prompt
+(press Enter to skip). After confirmation, it installs the platform, verifies
+health, configures the `kb` shim, and opens Studio in your browser (skip with
+`--no-open` or `KB_NO_OPEN=1`).
+
+Running bare `kb-create` when a platform is already installed opens a status
+card and action menu for opening Studio, starting or restarting the host,
+running `kb-create doctor`, updating, changing setup, or uninstalling.
+
+To install a specific preset into another writable directory:
 
 ```bash
-kb-create install --platform-root /path/to/kb-platform
+kb-create install --preset ai-control-plane --platform-root /path/to/kb-platform
 ```
 
-The install command downloads and verifies platform artifacts, installs
-packages, writes configuration, starts the host, verifies the installation,
-and configures the `kb` shim. Its success output gives the next command, for
-example `cd ~/any-project && kb commit`.
+The installer downloads and verifies platform artifacts, installs packages,
+writes configuration, starts the host, verifies health, and configures the `kb`
+shim. Local access is loopback-only and requires no sign-in. Choose the
+`team-gateway` preset (secured mode) if other users or machines need to sign
+in. Its success output prints the Studio URL and next command, for example
+`cd ~/any-project && kb commit`.
 
 The default install includes a built-in local adapter pack and does not ask you
 to choose adapter providers. In a project, `kb adapter list --json` shows
@@ -68,8 +81,15 @@ finds a repairable problem, gives a recovery command.
 
 ## Agent and CI installation
 
-Use `apply --json` with the sealed release index and an explicit platform
-root. This path is non-interactive and produces machine-readable output:
+For non-interactive preset installs or plan checks with JSON output:
+
+```bash
+kb-create install --preset ai-control-plane --json
+kb-create plan --preset ai-control-plane --json
+```
+
+Use `apply --json` with a sealed release index and an explicit platform root
+when pinning artifacts in CI:
 
 ```bash
 kb-create apply --json --index ./release-index.json \
@@ -97,16 +117,18 @@ To remove an installation outside the default location, supply the same
 
 ## Installation errors
 
-These are the common errors reported by the installer, with recovery guidance
-from the error catalog:
+These are the common errors reported by the installer. For the full catalog
+with causes and recovery steps, see [kb-create Error Codes](/errors). Every
+non-trivial operation also appends a secret-redacted JSONL record (`0600`) to
+`<dataDir>/logs/kb-create.jsonl`.
 
 | Error code | Meaning | Recovery |
 | --- | --- | --- |
-| `KB_NODE_VERSION_UNSUPPORTED` | Node.js is on a major outside the supported policy. | Run the version-switch command shown in the diagnostic, then retry `kb-create install`. |
-| `KB_INSTALL_MEMORY_INSUFFICIENT` | Available memory is below 1.20 GiB. | Close memory-heavy applications or increase machine memory, then run `kb-create install` again. |
+| `KB_NODE_VERSION_UNSUPPORTED` | Node.js is on a major outside the supported policy. | Run the version-switch command shown in the diagnostic, then rerun `kb-create`. |
+| `KB_INSTALL_MEMORY_INSUFFICIENT` | Available memory is below 1.20 GiB. | Close memory-heavy applications or increase machine memory, then rerun `kb-create`. |
 | `KB_INSTALL_NO_DISK_SPACE` | There is not enough free disk space. | Free disk space or choose another writable directory with `kb-create install --platform-root PATH`. The preflight minimum is 2 GiB. |
-| `KB_INSTALL_PACKAGE_MANAGER_KILLED` | The package manager was killed, likely because memory ran out. | Free memory, then rerun `kb-create install`. |
-| `KB_INSTALL_PORT_IN_USE` | A required port is occupied. | Stop the process using the port named in the error, then rerun `kb-create install`. |
+| `KB_INSTALL_PACKAGE_MANAGER_KILLED` | The package manager was killed, likely because memory ran out. | Free memory, then rerun `kb-create`. |
+| `KB_INSTALL_PORT_IN_USE` | A required port is occupied. | Stop the process using the port named in the error, then rerun `kb-create` (or run `kb-create doctor`). |
 
 ## Configure an LLM (optional)
 

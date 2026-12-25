@@ -1,41 +1,41 @@
 {
   "pricing": {
     "meta": {
-      "title": "Pricing — KB Labs",
-      "description": "The entire local platform is Apache-2.0 and free forever. Future revenue comes from managed hosting, team controls, and pay-as-you-go compute."
+      "title": "Pricing | KB Labs",
+      "description": "The self-hosted platform is Apache-2.0 and free forever. Future revenue comes from managed hosting, team SSO/RBAC, and pay-as-you-go compute."
     },
     "hero": {
       "eyebrow": "PRICING",
       "titleLine1": "The engine is open.",
       "titleLine2": "Pay only for convenience.",
-      "subtitle": "CLI, Studio, workflows, auto-MCP, and all 5 official starter plugins are Apache-2.0. Zero paywalls, zero phone-home telemetry. Pay later only if you want us to host the control plane or run pay-as-you-go remote compute."
+      "subtitle": "CLI, Studio, workflows, the APP_ID gateway, auto-MCP, and all 5 official starter plugins are Apache-2.0 in Release 1. Zero paywalls and zero phone-home telemetry. Future paid tiers cover managed hosting and pay-as-you-go compute."
     },
     "tiers": {
       "hobby": {
         "name": "OSS Core",
         "price": "Free",
-        "note": "Apache-2.0 · Self-hosted · Forever",
+        "note": "Apache-2.0 · Release 1 · Self-hosted",
         "cta": "Install",
         "features": [
-          "One-command install, live Studio in 2 minutes",
+          "Bare kb-create setup, live Studio in 2 minutes",
           "5 starter plugins: agents, mind, review, commit, release",
-          "Auto-MCP hub with token control & >32 tool auto-search",
-          "Capability manifests, worktrees, Ask/Auto approvals",
-          "Local SQLite defaults, zero phone-home telemetry"
+          "APP_ID gateway with 1-line adapter swap and auto-MCP (>32 tool search)",
+          "kb.plugin/3 manifests, kbl_pat_* tokens (agent <= user), worktrees",
+          "Local SQLite defaults and zero phone-home telemetry"
         ]
       },
       "pro": {
         "name": "Team & Cloud",
         "price": "Coming soon",
-        "badge": "On roadmap",
-        "note": "Same engine — managed & pay-as-you-go compute.",
+        "badge": "Release 2 / Cloud",
+        "note": "Same engine, managed hosting and pay-as-you-go compute.",
         "cta": "Join waitlist",
         "features": [
-          "Managed thin control plane — zero VPS upkeep",
-          "Shared team Studio, roles, SSO/RBAC, and audit",
-          "Remote compute via backend.execute (pay-as-you-go)",
-          "Container isolation for untrusted plugins and CI",
-          "Leave back to self-hosted anytime"
+          "Managed thin control plane with zero VPS upkeep",
+          "Shared team Studio, SSO/RBAC, and centralized audit",
+          "Remote pay-as-you-go compute via backend.execute",
+          "Optional OCI containers for untrusted plugins and CI",
+          "Move back to self-hosted anytime"
         ]
       },
       "enterprise": {
@@ -45,10 +45,10 @@
         "cta": "Start a conversation",
         "features": [
           "On-prem deployment help, SLA, and dedicated channel",
-          "Security perimeter & custom compliance governance",
+          "Security perimeter setup and compliance review",
           "Custom plugin engineering for internal systems",
-          "Private plugins stay your IP",
-          "Core runtime evolves openly for everyone"
+          "Private plugins remain your IP",
+          "Core runtime stays open source for everyone"
         ]
       }
     },
@@ -62,9 +62,9 @@
         "security": { "label": "Security & compliance" }
       },
       "platformRows": {
-        "pluginSdk": "Plugin SDK & 5 starter plugins",
-        "onPrem": "Self-hosted on your machine / VPS",
-        "cloudHosting": "Managed control plane & pay-as-you-go nodes",
+        "pluginSdk": "Plugin SDK, APP_ID gateway & 5 starter plugins",
+        "onPrem": "Self-hosted on laptop or 4 vCPU / 8 GB VPS",
+        "cloudHosting": "Managed control plane & pay-as-you-go nodes (Cloud)",
         "premiumPlugins": "Custom internal plugin engineering",
         "marketplace": "Public plugin catalog"
       },
@@ -75,9 +75,9 @@
         "dedicated": "Dedicated channel"
       },
       "securityRows": {
-        "sandbox": "Capability manifests & worktree isolation",
-        "auditLog": "Local logs, redaction & Activity Center",
-        "governance": "SSO/RBAC & container fleet governance"
+        "sandbox": "kb.plugin/3 manifests, kbl_pat_* & worktrees",
+        "auditLog": "Local logs, secret redaction & Activity Center",
+        "governance": "SSO/RBAC & OCI container fleet (Release 2)"
       }
     },
     "faq": {
@@ -86,29 +86,29 @@
       "items": [
         {
           "q": "Is the local platform really Apache-2.0 forever?",
-          "a": "Yes. Runtime, SDK, CLI, Studio, workflows, and the 5 official starter plugins in this repo are Apache-2.0. TRADEMARK.md simply stops third parties from selling hosted mirrors under the KB Labs name."
+          "a": "Yes. Runtime, SDK, CLI, Studio, workflows, the APP_ID gateway, and the 5 official starter plugins in this repo are Apache-2.0. TRADEMARK.md only stops third parties from selling hosted mirrors under the KB Labs name."
         },
         {
           "q": "How is Team & Cloud different from self-hosted?",
-          "a": "Same plugin and workflow contracts. Cloud handles the thin control plane, team roles/SSO, and remote pay-as-you-go compute via backend.execute so you only pay for seconds of heavy execution."
+          "a": "Same plugin, gateway, and workflow contracts. Release 2 / Cloud adds a managed thin control plane, SSO/RBAC, and remote pay-as-you-go compute via backend.execute so you pay only for seconds of heavy execution."
         },
         {
           "q": "What does Enterprise custom plugin work include?",
-          "a": "We build plugins for your internal tools and pipelines. Those plugins remain your private IP. Core platform improvements stay open source."
+          "a": "We build plugins for your internal tools and pipelines. Those plugins remain your private IP while core runtime improvements stay open source."
         },
         {
           "q": "Can I run KB Labs locally without a team plan?",
-          "a": "Yes. Solo developers and small teams are the primary Release 1 audience. Everything in the local control plane works out of the box with SQLite defaults."
+          "a": "Yes. Solo developers and small teams are the primary Release 1 audience. Bare kb-create starts the full local server on SQLite and filesystem defaults."
         },
         {
           "q": "Is it CLI-only or is there a UI?",
-          "a": "Both. Studio opens locally in two minutes for chats, worktree diffs, MCP token settings, commits, releases, logs, and Activity approvals — and every operation is also available via CLI and MCP."
+          "a": "Both. Studio opens locally in two minutes for chats, worktree diffs, APP_ID gateway config, MCP token settings, commits, releases, logs, and Activity approvals. Every action also works through CLI and MCP."
         }
       ]
     },
     "cta": {
       "title2": "Ready to try it on one real repo?",
-      "description2": "Install KB Labs locally in two minutes. No card, no cloud account, no telemetry.",
+      "description2": "Start locally in two minutes with kb-create. No credit card or cloud account needed.",
       "startBtn2": "Install now",
       "contactBtn": "Contact us"
     }

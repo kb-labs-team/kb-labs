@@ -1,28 +1,28 @@
 {
   "gateway": {
     "meta": {
-      "title": "Gateway — KB Labs",
-      "description": "Единая точка входа. Любой сервис получает LLM, EventBus, Cache и Storage через HTTP — без привязки к вендорам."
+      "title": "Gateway | KB Labs",
+      "description": "Self-hosted шлюз для LLM, embeddings, векторов, хранилища, кэша, БД, логов и аналитики. Токены APP_ID и kbl_app_*, замена провайдера одной строкой конфига."
     },
-    "heroTitleHighlight": "для любого сервиса",
-    "telemetryTitle": "События от любого сервиса. Без схемы.",
-    "ctaDescription": "Провайдеры меняются в конфиге — сервисы не трогаются. Gateway запускается вместе с платформой.",
-    "heroInstallBtn": "Установить",
-    "ctaDocsBtn": "Документация",
-    "heroTitle": "Платформенные возможности",
-    "aiLead": "Поле model — это тир (small · medium · large), а не имя модели. LLM Router резолвит тир в конкретный адаптер. Меняешь провайдера в конфиге — все вызовы подхватывают автоматически.",
-    "heroDocsBtn": "Документация",
-    "telemetryLead": "POST /telemetry/v1/ingest — батч до 500 событий, dot-notation типы, свободный payload. Пишет в IAnalytics — SQLite, DuckDB или файл.",
-    "platformTitle": "Один endpoint. Все адаптеры.",
-    "ctaEyebrow": "Попробуйте прямо сейчас",
-    "platformDocsBtn": "Документация",
-    "telemetryDocsBtn": "Документация",
-    "aiDocsBtn": "Документация",
-    "platformLead": "POST /platform/v1/:adapter/:method — девять адаптеров с чётким allowlist методов. Стриминг автоматически если метод возвращает AsyncIterable.",
-    "ctaInstallBtn": "Установить",
-    "aiTitle": "OpenAI-compatible. Без привязки к вендору.",
-    "heroDescription": "Любой HTTP-сервис получает LLM, EventBus, Cache и Storage через единый endpoint. Провайдеры меняются в конфиге — потребители не трогаются.",
-    "ctaTitle": "Один порт. Все возможности.",
-    "adapterDiagramCaption": "контракт задаёт интерфейс · адаптер реализует его"
+    "heroTitle": "Один шлюз возможностей",
+    "heroTitleHighlight": "для всего стека",
+    "heroDescription": "Выдайте каждому сервису APP_ID и скоупнутый Token kbl_app_*. LLM, embeddings, вектора, хранилище, кэш, БД, логи и аналитика работают через один self-hosted endpoint. Обычный LLM-прокси закрывает только запросы к моделям, а KB Labs Gateway обслуживает весь стек и меняет провайдера одной строкой в конфиге без правок в коде сервисов.",
+    "heroDocsBtn": "Документация Gateway",
+    "heroInstallBtn": "Установить через kb-create",
+    "adapterDiagramCaption": "сервис вызывает контракт · kb.config.json выбирает адаптер",
+    "platformTitle": "Один endpoint для всех адаптеров платформы.",
+    "platformLead": "Отправляйте запросы на POST /platform/v1/:adapter/:method со скоупнутым Bearer-токеном kbl_app_*. Сервисам не нужны отдельные SDK для EventBus, Cache, Storage, Vector, Database, Logs и Analytics. Если метод возвращает AsyncIterable, стриминг включается сам.",
+    "platformDocsBtn": "Открыть Platform API",
+    "aiTitle": "Замена LLM-провайдера одной строкой.",
+    "aiLead": "Поле model задаёт тир (small · medium · large), а не имя конкретной модели вендора. LLM Router сопоставляет тир с адаптером в kb.config.json. Переход с Anthropic на OpenAI или локальную модель занимает одну строку конфига, и запросы во всех сервисах компании остаются прежними.",
+    "aiDocsBtn": "Открыть AI Gateway",
+    "telemetryTitle": "События от любого сервиса на ваших дисках.",
+    "telemetryLead": "POST /telemetry/v1/ingest принимает до 500 событий в батче с dot-notation типами и свободным payload. Данные пишутся в IAnalytics (SQLite, DuckDB или локальный файл) на вашей инфраструктуре без обязательного облачного SaaS.",
+    "telemetryDocsBtn": "Открыть Telemetry API",
+    "ctaEyebrow": "Попробуйте локально",
+    "ctaTitle": "Один порт. Ноль переписываний под вендоров.",
+    "ctaDescription": "Запустите kb-create, чтобы поднять шлюз с SQLite и локальной файловой системой по умолчанию. Сервисы зависят только от контрактов, а адаптеры меняются в конфиге.",
+    "ctaInstallBtn": "Установить через kb-create",
+    "ctaDocsBtn": "Документация Gateway"
   }
 }

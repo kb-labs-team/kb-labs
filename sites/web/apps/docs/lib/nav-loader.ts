@@ -181,6 +181,13 @@ export function buildNavFromContent(locale: string): NavGroup[] {
       const items = collectGroupItems(locale, groupDirAbs, entry.name);
       if (items.length === 0) continue;
 
+      if (entry.name === 'reference') {
+        items.push({
+          label: locale === 'ru' ? 'Коды ошибок kb-create' : 'kb-create Error Codes',
+          href: `/${locale}/errors`,
+        });
+      }
+
       groups.push({
         group: {
           title: meta.title ?? humanize(entry.name),

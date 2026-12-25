@@ -1,64 +1,64 @@
 {
   "solutionObservability": {
     "page": {
-      "monitorTitle": "kb-monitor — health, logs, exec into container.",
+      "monitorTitle": "kb-monitor for health, logs, and container exec.",
       "meta": {
-        "title": "Observability — KB Labs",
-        "description": "Every plugin, workflow and service emits events through a single IAnalytics. DuckDB, SQLite or flat file — data stays local."
+        "title": "Observability | KB Labs",
+        "description": "Secret-redacted structured logs, local SQLite analytics, write-only APP_ID Gateway analytics, and per-run token and cost visibility without third-party SaaS."
       },
-      "queryLead1": "DuckDB adapter implements full IAnalytics: time-series via date_trunc, group by any payload field using dot notation, filters on type/source/actor/from/to.",
+      "queryLead1": "Local SQLite handles default analytics with zero extra services. Swap to DuckDB in one line when you need date_trunc time-series, dot-notation payload grouping, and filters across type, source, actor, and date range.",
       "monitorCommands": [
         {
           "cmd": "kb-monitor health",
-          "note": "Probe every declared target. Pass/fail with latency."
+          "note": "Probe every declared target and report pass/fail with latency."
         },
         {
           "cmd": "kb-monitor status",
-          "note": "Running state, uptime, image SHA per target."
+          "note": "Show running state, uptime, and image SHA per target."
         },
         {
           "cmd": "kb-monitor logs <target> --follow",
-          "note": "Stream live logs from any target. No SSH needed."
+          "note": "Stream redacted logs from any target without SSH."
         },
         {
           "cmd": "kb-monitor status --json",
-          "note": "Machine-readable output for agents and dashboards."
+          "note": "Emit machine-readable status for agents and dashboards."
         }
       ],
-      "installBtn": "Install KB Labs",
-      "ctaEyebrow": "Self-hosted",
-      "eventsTitle": "One line in manifest. Analytics in every plugin.",
-      "ctaTitle": "Your data. No SaaS in the way.",
-      "backendsTitle": "SQLite, DuckDB, or flat file.",
-      "monitorLead": "For deployed services — a dedicated Go binary. Health checks, streaming logs, exec into containers. Works with any service deployed via kb-deploy.",
-      "ctaNote": "Analytics adapters ship with the platform. kb-monitor is a standalone Go binary.",
-      "eventsEyebrow": "Event tracking",
-      "backendsLead": "Pick the backend in kb.config.json — one line. Data stays local, no external service.",
+      "installBtn": "Install with kb-create",
+      "ctaEyebrow": "Release 1 self-hosted",
+      "eventsTitle": "Track tokens, duration, and cost per run.",
+      "ctaTitle": "Full run visibility. Zero code sent to SaaS.",
+      "backendsTitle": "SQLite by default. DuckDB or file in one line.",
+      "monitorLead": "A standalone Go binary checks deployed services via kb-deploy: health probes, streaming redacted logs, and container exec from one CLI.",
+      "ctaNote": "Install with bare kb-create. Local analytics run on SQLite with secret-redacted logs from day one. kb-monitor ships as a standalone Go binary.",
+      "eventsEyebrow": "Per-run usage tracking",
+      "backendsLead": "Pick SQLite, DuckDB, or a flat JSONL buffer in kb.config.json. External apps can also report to dogfooded Gateway analytics with a write-only APP_ID token so services send events without read access.",
       "backendsTable": [
         {
-          "label": "Pino (structured logs)",
-          "value": "Default. JSON lines, compatible with any log aggregator."
+          "label": "Pino (redacted logs)",
+          "value": "Default structured JSON lines with secret redaction enabled."
         },
         {
           "label": "OpenTelemetry",
-          "value": "Export traces and metrics to Jaeger, Tempo, or OTLP endpoint."
+          "value": "Optional export of traces and metrics to Jaeger, Tempo, or OTLP."
         },
         {
-          "label": "Custom adapter",
-          "value": "Implement ILogger/IMetrics and bind via kb.config.json."
+          "label": "Gateway write-only APP_ID",
+          "value": "Dogfooded analytics ingest using scoped write-only kbl_app_* tokens."
         }
       ],
-      "queryLead2": "REST API exposes the same data via /api/v1/observability/metrics/history for dashboards.",
-      "queryTitle": "getStats. getDailyStats. breakdownBy on payload.",
+      "queryLead2": "The REST API serves the same history at /api/v1/observability/metrics/history for internal dashboards.",
+      "queryTitle": "Per-run stats, daily trends, and payload breakdowns.",
       "docsBtn": "Documentation",
-      "heroTitleHighlight": "Your backend.",
-      "backendsEyebrow": "Backends",
-      "heroTitle": "All events.",
-      "monitorEyebrow": "Services",
-      "heroDescription": "Every plugin, workflow, and service emits events through a single IAnalytics interface. DuckDB, SQLite, or flat file — data stays local, no third-party SaaS in the path.",
-      "eventsLead1": "Set analytics: true in permissions and useAnalytics() from the SDK — or ctx.platform.analytics — is available anywhere in the plugin. Event schema kb.v1: type, ts, source, runId, actor, ctx, payload.",
-      "eventsLead2": "The platform enriches context automatically — product, version, runId. Plugins only supply the meaningful fields.",
-      "queryEyebrow": "Queries"
+      "heroTitleHighlight": "Zero SaaS uploads.",
+      "backendsEyebrow": "Local backends and Gateway ingest",
+      "heroTitle": "Redacted logs. Local cost data.",
+      "monitorEyebrow": "Deployed services",
+      "heroDescription": "Built for ops engineers and CTOs who need per-run token and cost visibility without sending private code or prompts to third-party SaaS. Release 1 ships secret-redacted structured logs, local SQLite analytics, and dogfooded Gateway ingest via write-only APP_ID tokens.",
+      "eventsLead1": "Grant analytics: true in manifest.ts and call useAnalytics() or ctx.platform.analytics. Events follow the kb.v1 schema (type, ts, source, runId, actor, ctx, payload) with tokensUsed and durationMs recorded per run.",
+      "eventsLead2": "The platform attaches product, version, and runId automatically while redacting secret fields before logs hit disk.",
+      "queryEyebrow": "Queries and cost visibility"
     }
   }
 }

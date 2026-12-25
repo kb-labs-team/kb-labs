@@ -1,82 +1,82 @@
 {
   "plugins": {
     "meta": {
-      "title": "Plugin System — KB Labs",
-      "description": "Устанавливаешь один пакет — получаешь CLI, REST API и Studio сразу. Открытый SDK для своих плагинов."
+      "title": "Plugin System | KB Labs",
+      "description": "Один типизированный handler даёт команды CLI, страницу в Studio, шаг Workflow и инструмент MCP. Манифесты прав kb.plugin/3 и опциональные контейнеры OCI в Release 2."
     },
-    "ctaDocsBtn": "Документация",
-    "sdkLead2": "ctx.ui.success() работает одинаково из CLI, Workflow вызова.",
-    "ctaDescription": "Установите KB Labs, запустите scaffold, добавьте логику. CLI, REST API и Studio готовы автоматически.",
-    "permEyebrow": "Permissions",
-    "lifecycleTitle": "Жизненный цикл плагина",
-    "permTitle": "Видишь права до установки",
-    "surfaceLead2": "Не нужно настраивать роутер, регистрировать команды или писать конфиг Studio. Поставил пакет — всё работает.",
-    "surfaceEyebrow": "Как это работает",
-    "sdkLead1": "Плагин общается с абстракциями — ctx.ui, useLLM(). Какой провайдер стоит за ними, как роутится запрос, куда идут логи — всё это платформа.",
-    "heroTitleRest": "платформы",
-    "ctaInstallBtn": "Установить",
+    "heroTitleHighlight": "Один handler,",
+    "heroTitleRest": "четыре поверхности.",
+    "heroDescription": "Напишите один типизированный handler на @kb-labs/sdk и получите команды CLI, страницу в Studio, шаг Workflow и инструмент MCP. Попросите агента собрать плагин, проверьте его манифест kb.plugin/3 (env, домены, shell), нажмите Approve и сразу пользуйтесь им в Studio.",
+    "heroInstallBtn": "Установить через kb-create",
+    "heroDocsBtn": "Документация плагинов",
     "stats": [
       {
-        "value": "35+",
-        "label": "сущностей маркетплейса"
+        "value": "5",
+        "label": "официальных плагинов Release 1"
       },
       {
-        "value": "19",
-        "label": "плагинов доступно"
+        "value": "7",
+        "label": "типов сущностей в манифесте"
       },
       {
-        "value": "21",
-        "label": "адаптеров доступно"
+        "value": "kb.plugin/3",
+        "label": "схема манифеста прав"
       },
       {
-        "value": "1 день",
-        "label": "типичная разработка плагина"
+        "value": "2 клика",
+        "label": "шаринг через kb.share-package/1"
       }
     ],
-    "lifecycleEyebrow": "Как работает",
     "sdkEyebrow": "SDK",
-    "lifecycleLead1": "После установки платформа записывает пакет в .kb/marketplace.lock с SHA-256 чексуммой. При каждом старте discovery проверяет целостность и загружает манифест.",
-    "lifecycleLead2": "Из манифеста извлекаются entity kinds — семь типов сущностей: CLI команды, REST роуты, Studio страницы, workflow handlers, webhook handlers, WebSocket каналы, cron расписания. Один плагин может регистрировать любое их сочетание.",
-    "surfaceLead3": "Плагины изолированы: каждый получает только те ресурсы платформы, которые объявил. Полная OS-изоляция — с container/remote режимом исполнения.",
-    "lifecycleLead3": "При вызове команды движок выбирает execution backend. In-process — дефолт, минимальный overhead. Subprocess и worker-pool — изоляция процесса. Remote — полная OS-изоляция на отдельной машине.",
-    "surfaceLead1": "Плагин объявляет CLI команды, REST роуты и Studio страницу в одном файле — manifest.ts. При установке движок регистрирует всё автоматически.",
-    "permLead1": "Каждый плагин декларирует в манифесте что ему нужно: читать git, вызывать LLM, писать в fs. Ты видишь это ещё до install.",
-    "permLead2": "Это не жёсткая гарантия — при in-process исполнении платформа проверяет запрошенные права, но полная OS-изоляция требует container или remote режима.",
-    "heroInstallBtn": "Установить KB Labs",
-    "sdkTitle": "Только бизнес-логика",
-    "permLead3": "Как permissions в мобильных приложениях: ты знаешь что плагин хочет и принимаешь осознанное решение.",
-    "ctaTitle": "Первый плагин — за 5 минут.",
-    "heroTitleHighlight": "Плагин — это unit",
-    "heroDescription": "Устанавливаешь один пакет — движок регистрирует CLI команды, REST роуты и страницу в Studio. Без ручных конфигов. Права объявлены в манифесте — видишь до установки.",
+    "sdkTitle": "Только логика поверх типизированных контрактов.",
+    "sdkLead1": "Плагин вызывает ctx.ui, useLLM() и платформенные контракты вместо прямых вендорных SDK. Провайдеры, лимиты токенов и место хранения логов задаются в вашем self-hosted конфиге.",
+    "sdkLead2": "Один и тот же defineCommand работает из терминала, как шаг Workflow, через REST и в едином MCP-эндпоинте для Claude Code, Cursor или Codex.",
+    "sdkDocsBtn": "Документация SDK",
+    "surfaceEyebrow": "Один манифест",
+    "surfaceTitle": "Один манифест для всех точек входа.",
+    "surfaceLead1": "Плагин описывает команды CLI, REST-маршруты, страницу Studio, шаги Workflow и MCP-инструменты в одном файле манифеста kb.plugin/3.",
+    "surfaceLead2": "При установке discovery сам монтирует роуты, регистрирует команды и подключает страницу в Studio через Module Federation без ручного редактирования роутера.",
+    "surfaceLead3": "В Release 1 плагины работают in-process, в subprocess или worker-pool с проверкой заявленных прав. Для недоверенного стороннего кода в Release 2 добавляются опциональные контейнеры OCI через backend.execute.",
+    "lifecycleEyebrow": "Жизненный цикл",
+    "lifecycleTitle": "Проверка целостности до запуска кода.",
+    "lifecycleLead1": "После установки пакет и его SHA-256 контрольная сумма записываются в .kb/marketplace.lock. При каждом старте discovery сверяет lock-файл и читает манифест kb.plugin/3.",
+    "lifecycleLead2": "extractEntityKinds() извлекает из манифеста до семи типов сущностей: команды CLI, REST-маршруты, страницы Studio, обработчики Workflow, Webhook-обработчики, каналы WebSocket и cron-расписания.",
+    "lifecycleLead3": "Режим выполнения выбирается под задачу: in-process для минимальных накладных расходов, subprocess или worker-pool для изоляции процессов в Release 1 и опциональные контейнеры OCI (Release 2) или remote compute (Cloud) для чужого кода.",
+    "lifecycleDiagram": {
+      "manifest": "единый источник правды kb.plugin/3",
+      "install": "kb marketplace install @scope/plugin",
+      "discover": "сверяет SHA-256 lock при старте",
+      "register": "extractEntityKinds() · 7 типов",
+      "execute": "backend выбирается на вызов"
+    },
+    "permEyebrow": "Разрешения",
+    "permTitle": "Проверяйте права до подтверждения.",
+    "permLead1": "Каждый манифест kb.plugin/3 перечисляет нужные переменные env, разрешённые сетевые домены, доступ к shell, пути файловой системы и вызовы LLM. Вы смотрите список и нажимаете Approve до первого запуска.",
+    "permLead2": "Граница честная: в режиме in-process права проверяются кооперативно на уровне платформы. Для изоляции процессов в Release 1 используются subprocess и worker-pool, а для стороннего кода в Release 2 доступны опциональные контейнеры OCI.",
+    "permLead3": "Персональные токены агентов (kbl_pat_*) дополнительно ограничивают доступ и никогда не превышают права владельца по RBAC.",
+    "ecoEyebrow": "От агента к команде",
+    "ecoTitle": "Соберите с агентом, поделитесь в два клика.",
     "ecoSteps": [
       {
         "step": "1",
-        "title": "Скаффолд",
-        "desc": "Запустите kb scaffold run plugin my-plugin --yes. Манифест, хэндлеры и tsconfig будут готовы."
+        "title": "Попросите агента собрать плагин",
+        "desc": "Опишите задачу или запустите kb scaffold run plugin my-plugin --yes. Агент сгенерирует типизированные обработчики и манифест kb.plugin/3 на @kb-labs/sdk."
       },
       {
         "step": "2",
-        "title": "Реализация",
-        "desc": "Напишите типизированные хэндлеры. Импорт только из @kb-labs/sdk."
+        "title": "Проверьте манифест и нажмите Approve",
+        "desc": "Убедитесь, какие env, домены и команды shell запрашивает плагин. После Approve он сразу доступен в CLI, Studio, Workflows и MCP."
       },
       {
         "step": "3",
-        "title": "Регистрация",
-        "desc": "Установите локально или опубликуйте в маркетплейс. kb marketplace plugins list покажет плагин."
+        "title": "Поделитесь в два клика",
+        "desc": "Передайте коллеге очищенную спецификацию kb.share-package/1 или опубликуйте пакет в приватный либо публичный Registry через kb marketplace publish."
       }
     ],
-    "surfaceTitle": "Один манифест — три поверхности",
-    "heroDocsBtn": "Документация",
-    "ecoEyebrow": "Экосистема",
-    "ecoTitle": "Создай и опубликуй свой плагин",
-    "sdkDocsBtn": "SDK документация",
-    "ctaEyebrow": "Попробуйте прямо сейчас",
-    "lifecycleDiagram": {
-      "manifest": "единый источник правды",
-      "install": "kb marketplace install @scope/plugin",
-      "discover": "читает lock при каждом старте",
-      "register": "extractEntityKinds() — 7 типов сущностей",
-      "execute": "backend выбирается per-invocation"
-    }
+    "ctaEyebrow": "Попробуйте локально",
+    "ctaTitle": "Соберите свой первый плагин сегодня.",
+    "ctaDescription": "Запустите kb-create, чтобы поднять платформу с SQLite по умолчанию, сгенерируйте плагин с агентом, проверьте манифест и запустите его в Studio.",
+    "ctaInstallBtn": "Установить через kb-create",
+    "ctaDocsBtn": "Документация плагинов"
   }
 }
