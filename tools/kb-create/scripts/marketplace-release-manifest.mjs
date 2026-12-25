@@ -7,6 +7,7 @@ import {
   createMarketplaceReleaseManifest,
   computeMarketplaceArtifactClosure,
   readMarketplacePackageJSON,
+  selectMarketplaceCandidateSource,
   verifyIntegrity,
 } from './marketplace-release-artifact.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -149,7 +150,7 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
     throw new Error('verified Marketplace metadata and pins are not derived from verified Marketplace tarball bytes');
   }
   const runtimeDependencies = platformArtifactsDir
-    ? deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir: artifactsDir, roots: [...adapters, ...plugins], marketplaceSource: marketplaceSources[0] })
+    ? deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir: artifactsDir, roots: [...adapters, ...plugins], marketplaceSource: selectMarketplaceCandidateSource(marketplaceSources) })
     : undefined;
   if (!runtimeDependencies) throw new Error('verified platform candidate artifacts are required to resolve Marketplace runtime dependencies');
   for (const adapter of adapters) adapter.runtimeDependencies = runtimeDependencies.get(adapter.package);

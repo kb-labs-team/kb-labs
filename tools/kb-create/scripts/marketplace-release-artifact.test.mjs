@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMarketplaceReleaseManifest } from './marketplace-release-artifact.mjs';
+import { createMarketplaceReleaseManifest, selectMarketplaceCandidateSource } from './marketplace-release-artifact.mjs';
 
 const candidate = {
   id: 'candidate-123',
@@ -177,6 +177,44 @@ test('emits product plugin identity and exact tarball pins from verified Marketp
       tarball: `https://registry.npmjs.org/${pluginName}/-/${tarball}`,
     }]);
     assert.equal(manifest.marketplaceDefaults.length, 1, 'plugin metadata does not become an adapter default pin');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('selects the npm delivery source for [registry, npm] and rejects invalid dual-source orders', () => {
+  const registrySource = { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry/' };
+  const npmSource = { kind: 'npm', url: 'https://registry.npmjs.org/' };
+  assert.deepEqual(selectMarketplaceCandidateSource([registrySource, npmSource]), {
+    kind: 'npm',
+    url: 'https://registry.npmjs.org',
+  });
+  assert.deepEqual(selectMarketplaceCandidateSource([registrySource]), {
+    kind: 'registry',
+    url: 'https://api.kblabs.ru/api/v1/registry',
+  });
+  for (const invalid of [
+    [],
+    [npmSource, registrySource],
+    [npmSource, npmSource],
+    [registrySource, registrySource],
+    [registrySource, npmSource, npmSource],
+  ]) {
+    assert.throws(() => selectMarketplaceCandidateSource(invalid), /Marketplace candidate/);
+  }
+
+  const f = fixture();
+  try {
+    const manifest = createMarketplaceReleaseManifest({
+      artifactsDir: f.stage,
+      config: { ...config, marketplaceSources: [registrySource, npmSource] },
+      candidate,
+    });
+    assert.deepEqual(manifest.marketplaceDefaults[0].source, {
+      kind: 'npm',
+      url: 'https://registry.npmjs.org',
+    });
+    assert.match(manifest.marketplaceDefaults[0].integrity, /^sha512-/);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

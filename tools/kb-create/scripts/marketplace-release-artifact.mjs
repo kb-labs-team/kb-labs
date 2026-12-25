@@ -60,10 +60,7 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
       config.marketplacePlugins.some(name => config.marketplacePackages.includes(name)))) {
     throw new Error('release config marketplacePlugins must contain unique package roots distinct from adapters');
   }
-  if (!Array.isArray(config?.marketplaceSources) || config.marketplaceSources.length !== 1) {
-    throw new Error('Marketplace candidate release requires exactly one configured Marketplace source');
-  }
-  const source = validateSource(config.marketplaceSources[0]);
+  const source = selectMarketplaceCandidateSource(config?.marketplaceSources);
   const stageManifestPath = join(stageDirectory, 'manifest.json');
   if (!existsSync(stageManifestPath)) throw new Error(`Marketplace stage manifest is missing: ${stageManifestPath}`);
   const stageManifestBytes = readFileSync(stageManifestPath);
@@ -199,6 +196,18 @@ function validateCandidate(candidate) {
   if (!FULL_SHA.test(candidate.commitSha)) throw new Error('candidate identity commitSha must be a full Git SHA');
   if (!EXACT_VERSION.test(candidate.platformVersion)) throw new Error('candidate platformVersion must be exact SemVer');
   if (!/^\d+$/.test(candidate.runId)) throw new Error('candidate identity runId must be a decimal workflow run id');
+}
+
+export function selectMarketplaceCandidateSource(marketplaceSources) {
+  if (!Array.isArray(marketplaceSources) || marketplaceSources.length < 1 || marketplaceSources.length > 2) {
+    throw new Error('Marketplace candidate release requires one configured source or [registry, npm] sources');
+  }
+  const validated = marketplaceSources.map(validateSource);
+  if (validated.length === 1) return validated[0];
+  if (validated[0].kind !== 'registry' || validated[1].kind !== 'npm') {
+    throw new Error('Dual Marketplace candidate sources must be ordered as [registry, npm]');
+  }
+  return validated[1];
 }
 
 function validateSource(source) {

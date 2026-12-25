@@ -7,10 +7,20 @@ import { fileURLToPath } from 'node:url';
 import { configuredMarketplaceSources, readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
 import { releaseFlowRoots } from './release-flow-roots.mjs';
 
+const DEFAULT_MARKETPLACE_SOURCES = [
+  {
+    kind: 'registry',
+    url: 'https://api.kblabs.ru/api/v1/registry',
+    signingPublicKey: '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n',
+  },
+  { kind: 'npm', url: 'https://registry.npmjs.org' },
+];
+
+// case: S-285.24
 test('the platform release config binds every persistent built-in used by a fresh install', () => {
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
   const config = readPlatformReleaseConfig(releaseConfigPath);
-  assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
+  assert.deepEqual(config.marketplaceSources, DEFAULT_MARKETPLACE_SOURCES);
   assert.deepEqual(config.marketplacePlugins, [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
     '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics',
@@ -95,10 +105,10 @@ test('Marketplace source override is validated and becomes the sealed registry s
   }
 });
 
-test('the workspace install defaults to the public npm registry', () => {
+test('the workspace install defaults to the official registry ahead of public npm', () => {
   const developerConfigPath = fileURLToPath(new URL('../../../.kb/kb.config.jsonc', import.meta.url));
   const developerConfig = readPlatformReleaseConfig(developerConfigPath);
-  assert.deepEqual(developerConfig.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
+  assert.deepEqual(developerConfig.marketplaceSources, DEFAULT_MARKETPLACE_SOURCES);
 });
 
 // case: S-375.6
