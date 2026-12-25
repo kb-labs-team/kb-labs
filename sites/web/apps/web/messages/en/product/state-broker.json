@@ -1,46 +1,46 @@
 {
   "stateBroker": {
     "meta": {
-      "title": "State Broker — KB Labs",
-      "description": "State between plugin calls. In-memory, daemon, or Redis — one API."
+      "title": "State Broker | KB Labs",
+      "description": "Shared cache and TTL state layer behind ICache. Run the local StateBroker by default and swap to Redis in one line of kb.config.json."
     },
-    "heroTitleHighlight": "between calls",
-    "apiLead": "GET · PUT · DELETE /state/:key plus POST /state/clear. Keys are namespaced: tenant:default:namespace:key. TTL in milliseconds, default 5 minutes.",
-    "heroDescription": "Plugins are stateless by default — every call starts fresh. State Broker stores state with TTL: in-memory, daemon, or Redis. The API never changes.",
-    "apiTitle": "Four routes. Nothing extra.",
-    "ctaDocsBtn": "Documentation",
-    "heroDocsBtn": "Documentation",
-    "apiDocsBtn": "Documentation",
-    "heroTitle": "State",
-    "ctaDescription": "On an installed platform, the State Daemon starts with platform services. Install KB Labs with kb-create, then choose a backend in the platform config.",
-    "ctaTitle": "Starts with the platform.",
-    "ctaInstallBtn": "Install",
+    "heroTitle": "Shared state behind",
+    "heroTitleHighlight": "one ICache contract",
+    "heroDescription": "Plugins stay stateless by default. State Broker handles shared cache and TTL state behind ICache: local StateBroker runs by default on your machine, and swapping to Redis takes one config line in kb.config.json without touching plugin code.",
+    "heroInstallBtn": "Install with kb-create",
+    "heroDocsBtn": "Read adapter docs",
+    "modesEyebrow": "Backends",
+    "modesTitle": "Start local, swap to Redis in one line.",
     "modes": [
       {
-        "badge": "Development",
+        "badge": "Local default",
         "badgeCls": "bg-emerald-500/10 text-emerald-400 ring-emerald-500/20",
-        "title": "In-Memory",
-        "when": "~1ms latency",
-        "detail": "Fast in-process cache. No infrastructure required. Data resets on restart."
+        "title": "In-Memory / StateBroker",
+        "when": "~1ms local latency",
+        "detail": "Zero extra containers for local development and tests. Shared state daemon runs with platform services and resets cleanly when needed."
       },
       {
-        "badge": "Production",
+        "badge": "Shared / VPS",
         "badgeCls": "bg-blue-500/10 text-blue-400 ring-blue-500/20",
         "title": "Redis",
-        "when": "~5ms latency",
-        "detail": "Shared state across instances with persistence. Same API — swap with a config change."
+        "when": "1-line config swap",
+        "detail": "Persistent shared cache across multiple instances. Change the adapter binding in kb.config.json; every plugin and service keeps the same ICache calls."
       },
       {
-        "badge": "Edge",
+        "badge": "Custom",
         "badgeCls": "bg-purple-500/10 text-purple-400 ring-purple-500/20",
-        "title": "Custom adapter",
-        "when": "any latency",
-        "detail": "Implement ICache and bind in kb.config.json. Any backend you choose."
+        "title": "Custom ICache adapter",
+        "when": "any backend",
+        "detail": "Implement the ICache interface and register it in kb.config.json to target your own store with zero plugin changes."
       }
     ],
-    "heroInstallBtn": "Install",
-    "modesEyebrow": "When to use what",
-    "ctaEyebrow": "Try it now",
-    "modesTitle": "Three modes. One API."
+    "apiTitle": "Four HTTP routes. Namespaced keys.",
+    "apiLead": "Read, write, delete, or clear state via GET, PUT, DELETE /state/:key and POST /state/clear. Keys follow tenant:default:namespace:key with TTL in milliseconds (default 300000 ms, 5 minutes).",
+    "apiDocsBtn": "Read adapter docs",
+    "ctaEyebrow": "Try it locally",
+    "ctaTitle": "No Redis required on day one.",
+    "ctaDescription": "Run bare kb-create to start the local StateBroker alongside platform services. Bind Redis in one line of kb.config.json when you scale across hosts.",
+    "ctaInstallBtn": "Install with kb-create",
+    "ctaDocsBtn": "Read adapter docs"
   }
 }

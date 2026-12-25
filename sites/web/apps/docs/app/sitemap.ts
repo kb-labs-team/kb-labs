@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next';
 import { buildNavFromContent } from '@/nav.config';
+import { KB_CREATE_ERRORS } from '@/lib/kb-create-errors';
 
 const DOCS_URL = 'https://docs.kblabs.ru';
 
@@ -7,9 +8,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const nav = buildNavFromContent('en');
   const entries: MetadataRoute.Sitemap = [];
 
-  const allHrefs = nav.flatMap((group) => group.items.map((item) => item.href));
+  const allHrefs = [
+    ...nav.flatMap((group) => group.items.map((item) => item.href)),
+    ...KB_CREATE_ERRORS.map((entry) => `/en/errors/${entry.code}`),
+  ];
 
-  for (const href of allHrefs) {
+  const uniqueHrefs = [...new Set(allHrefs)];
+
+  for (const href of uniqueHrefs) {
     const slugPath = href.replace(/^\/en/, '');
 
     entries.push({

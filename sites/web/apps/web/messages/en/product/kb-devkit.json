@@ -1,64 +1,64 @@
 {
   "kbDevkit": {
     "meta": {
-      "title": "kb-devkit — KB Labs",
-      "description": "Content-addressable task cache, affected package detection, quality checks — one Go binary for any TypeScript/Node.js monorepo."
+      "title": "kb-devkit | KB Labs",
+      "description": "Dependency-ordered builds, content-addressable caching, workspace checks, and shared agent guidance/skills sync in one Go binary for monorepos."
     },
-    "configTitle": "One file. Any monorepo.",
+    "heroTitle": "Ordered monorepo builds and",
+    "heroTitleHighlight": "shared agent guidance",
+    "heroDescription": "One Go binary reads devkit.yaml to run dependency-ordered builds with SHA-256 caching, validate package rules, and sync shared agent guidance and skills across your workspace.",
+    "heroDocsBtn": "Read kb-devkit docs",
     "configEyebrow": "Configuration",
-    "heroTitle": "Build 100 packages in",
-    "featuresTitle": "The details that matter.",
+    "configTitle": "One devkit.yaml for tasks, checks, and sync.",
+    "configLead1": "Place devkit.yaml in your repo root. kb-devkit discovers workspace packages, computes the task DAG, and keeps reusable policy packs in YAML instead of duplicated scripts.",
+    "configLead2": "Works with pnpm, npm, and yarn workspaces. KB Labs runs its own monorepo builds, quality checks, and agent skill sync through kb-devkit.",
     "commandsEyebrow": "Commands",
-    "commandsFootnote": "All commands support --json for scripts and CI",
-    "configLead2": "Supports pnpm, npm, yarn workspaces. Inside KB Labs it runs configured tasks across the monorepo workspace.",
-    "commandsTitle": "Everything is scriptable.",
-    "configLead1": "Drop devkit.yaml in the repo root. kb-devkit finds all packages automatically and runs tasks in the right order, respecting inter-package dependencies.",
-    "heroDescription": "Content-addressable cache, parallel execution, and affected package detection. kb-devkit runs only what actually changed.",
-    "heroDocsBtn": "Documentation",
-    "heroTitleHighlight": "one second.",
-    "ctaTitle": "One binary. Any TypeScript/Node.js monorepo.",
-    "featuresEyebrow": "How it works",
+    "commandsTitle": "Cache builds, check rules, sync agent skills.",
     "commands": [
       {
         "cmd": "kb-devkit run build",
-        "desc": "Run build across all packages in dependency order. Cached results restore in ~1ms."
+        "desc": "Run build across all packages in dependency order with content-addressable caching."
       },
       {
         "cmd": "kb-devkit run build --affected",
-        "desc": "Run only on packages changed relative to HEAD, plus all their downstream dependents."
+        "desc": "Target only packages changed in git plus their downstream dependents."
       },
       {
         "cmd": "kb-devkit run build lint test",
-        "desc": "Chain multiple tasks. Each respects its own inputs, outputs, and dep ordering."
-      },
-      {
-        "cmd": "kb-devkit run build --packages @scope/pkg-a,@scope/pkg-b",
-        "desc": "Target specific packages by name. Useful for focused rebuilds during development."
+        "desc": "Chain multiple tasks using each task's declared inputs, outputs, and dependencies."
       },
       {
         "cmd": "kb-devkit check",
-        "desc": "Validate all packages against devkit.yaml rules: naming, tsconfig, eslint, deps, structure."
+        "desc": "Validate naming, tsconfig, eslint, dependency direction, and package structure."
+      },
+      {
+        "cmd": "kb-devkit sync --source agent-guidance",
+        "desc": "Sync canonical shared skills and agent guidance adapters across the repo."
       },
       {
         "cmd": "kb-devkit stats",
-        "desc": "Workspace health score (A–F), issue counts by category, coverage metrics."
+        "desc": "Print workspace health score (A-F), issue counts by category, and coverage metrics."
+      }
+    ],
+    "commandsFootnote": "All commands support --json for scripts, CI, and agent workflows",
+    "featuresEyebrow": "How it works",
+    "featuresTitle": "Built for fast monorepos and consistent agents.",
+    "features": [
+      {
+        "title": "Content-addressable SHA-256 cache",
+        "detail": "Hashes task inputs and restores cached outputs directly on cache hits. Identical builds skip redundant work locally and in CI."
+      },
+      {
+        "title": "DAG order and affected BFS",
+        "detail": "Schedules independent packages in parallel layers and walks the reverse dependency graph so --affected catches every downstream consumer."
+      },
+      {
+        "title": "Shared checks and agent guidance sync",
+        "detail": "Enforces monorepo conventions with check/fix and distributes canonical skills and instruction files from one source via sync."
       }
     ],
     "ctaEyebrow": "Install",
-    "ctaDocsBtn": "Documentation",
-    "features": [
-      {
-        "title": "Identical inputs, zero work",
-        "detail": "SHA256 hash of all input files. Cache hit restores outputs in ~1ms. No rebuild, no rerun, no wait."
-      },
-      {
-        "title": "Runs in the right order",
-        "detail": "DAG across all (package × task) pairs. Packages with no interdependencies run in parallel. deps: [\"^build\"] means what it says."
-      },
-      {
-        "title": "Knows what actually changed",
-        "detail": "One workspace-level git diff, then BFS through the reverse dependency graph. --affected targets changed packages and their downstream dependents."
-      }
-    ]
+    "ctaTitle": "One Go binary. Any TypeScript monorepo.",
+    "ctaDocsBtn": "Read kb-devkit docs"
   }
 }

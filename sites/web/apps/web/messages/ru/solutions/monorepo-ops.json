@@ -1,67 +1,67 @@
 {
   "solutionMonorepoOps": {
     "meta": {
-      "title": "Операции с монорепо — KB Labs",
-      "description": "Кросс-репо управление зависимостями, разрешение порядка сборки и проверки здоровья для монорепо, переросших ad-hoc скрипты."
+      "title": "Операции с монорепо | KB Labs",
+      "description": "Сборки в порядке зависимостей, изолированные Git worktree для параллельных агентов, общие skills и повторяемые dev-стенды для staff-инженеров и мейнтейнеров монорепо."
     },
     "page": {
-      "healthEyebrow": "Health",
-      "buildLead": "Граф зависимостей + топологический порядок + content-addressable кэш по SHA256. Одинаковый контент — 0ms, независимо от числа пакетов.",
-      "installBtn": "Установить KB Labs",
-      "buildEyebrow": "Сборка",
-      "ctaEyebrow": "Установить",
+      "healthEyebrow": "Health и общие правила",
+      "buildLead": "Граф зависимостей, топологический порядок и content-addressable кэш по SHA256. Неизменённые пакеты проходят за 0ms, пока параллельные агенты работают в изолированных Git worktree и не мешают друг другу в main.",
+      "installBtn": "Установить через kb-create",
+      "buildEyebrow": "Сборка и worktree",
+      "ctaEyebrow": "Release 1",
       "heroEyebrow": "Monorepo Ops · kb-devkit",
-      "ctaTitle": "Граф. Кэш. Сборка.",
-      "ctaNote": "kb-devkit идёт с платформой.",
+      "ctaTitle": "Один граф. Изолированные worktree. Общие dev-стенды.",
+      "ctaNote": "kb-devkit входит в платформу при установке через kb-create. Локальные dev-стенды держат окружения команды одинаковыми.",
       "healthCommands": [
         {
           "cmd": "kb-devkit check",
-          "note": "Валидация всех пакетов по правилам devkit.yaml: именование, tsconfig, eslint, deps."
+          "note": "Проверяет пакеты по правилам devkit.yaml: именование, tsconfig, eslint и deps."
         },
         {
           "cmd": "kb-devkit stats",
-          "note": "Оценка здоровья воркспейса (A–F), количество проблем по категориям."
+          "note": "Показывает health score воркспейса (A-F), ошибки по категориям и покрытие."
         },
         {
           "cmd": "kb-devkit fix",
-          "note": "Авто-исправление безопасных нарушений. --dry-run для предпросмотра."
+          "note": "Автоматически чинит безопасные нарушения. Добавьте --dry-run для предпросмотра."
         },
         {
           "cmd": "kb-devkit gate",
-          "note": "Проверка только staged-файлов. Код выхода 1 при нарушениях. Для pre-commit хуков."
+          "note": "Проверяет только staged-файлы и возвращает код 1 при нарушениях для pre-commit хуков."
         },
         {
           "cmd": "pnpm kb plugins list",
-          "note": "Список всех установленных плагинов с версией и статусом."
+          "note": "Выводит установленные плагины с версиями, статусом и общими skills."
         }
       ],
-      "buildTitle": "Меняешь один пакет — пересобирается только цепочка.",
+      "buildTitle": "Пересобирается только цепочка. Каждый агент изолирован.",
       "docsBtn": "Документация",
-      "heroTitleHighlight": "Один граф.",
+      "heroTitleHighlight": "Параллельные агенты изолированы.",
       "tabAffected": "--affected",
       "buildCommands": [
         {
           "cmd": "kb-devkit run build",
-          "note": "Сборка всех пакетов в топологическом порядке. SHA-кэш — пропускает неизменённые."
+          "note": "Сборка пакетов в порядке зависимостей с пропуском неизменённых через кэш SHA256."
         },
         {
           "cmd": "kb-devkit run build --affected",
-          "note": "Сборка только изменённых пакетов и их зависимостей."
+          "note": "Сборка только изменённых пакетов и их зависимых."
         },
         {
           "cmd": "kb-devkit run build --packages @kb-labs/workflow-entry",
-          "note": "Точечная сборка конкретного пакета."
+          "note": "Точечная сборка одного пакета по имени."
         },
         {
           "cmd": "kb-devkit run build lint test",
-          "note": "Цепочка задач в одном запуске, каждая в правильном порядке."
+          "note": "Цепочка build, lint и test за один проход в порядке зависимостей."
         }
       ],
-      "healthLead2": "Нужна своя логика? {code} в devkit.yaml — shell-команда, которая получает JSON с контекстом пакета и возвращает {result}. Лицензионные заголовки, barrel exports, naming conventions — всё что угодно.",
+      "healthLead2": "Нужны правила под ваш репозиторий? Задайте {code} в devkit.yaml: shell-команда получает JSON пакета и возвращает {result}. Контролируйте заголовки лицензий, структуру skills и правила exports.",
       "heroTitle": "150+ пакетов.",
-      "heroDescription": "kb-devkit оркестрирует монорепо: топологическая сборка, content-addressable кэш, --affected по git diff, health score по presets. Мы собираем KB Labs им каждый день.",
-      "healthLead1": "Статический аудит каждого пакета по presets: ESLint-конфиг, TSConfig, README, engines, exports. Health score 0–100 с грейдом A–F — по категориям сразу видно где деградация.",
-      "healthTitle": "Health score. Checks. Auto-fix.",
+      "heroDescription": "Для staff-инженеров и мейнтейнеров монорепо, заменяющих хрупкие build-скрипты. kb-devkit гоняет сборки и проверки в порядке зависимостей с кэшем SHA256, а изолированные Git worktree, общие skills и повторяемые локальные dev-стенды не дают параллельным агентам ломать рабочий Branch main.",
+      "healthLead1": "Статический аудит по пресетам проверяет ESLint, TSConfig, README, engines и exports в каждом пакете и считает оценку 0-100 (грейд A-F). Вместе с общими skills и локальными dev-стендами люди и агенты работают по одним правилам.",
+      "healthTitle": "Health score, общие skills и dev-стенды.",
       "tabCached": "full (все в кэше)"
     }
   }

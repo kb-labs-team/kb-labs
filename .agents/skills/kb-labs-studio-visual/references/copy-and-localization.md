@@ -2,7 +2,7 @@
 
 Copy is part of the interface hierarchy. Studio should read like it was written natively by a senior product engineer in each locale — calm, direct, and free of translationese or internal plumbing.
 
-Read this reference before writing or reviewing user-visible strings in Studio shell, platform services, or plugin pages. Pair it with [ux-hierarchy.md](ux-hierarchy.md) for where details belong (Tier 1–4) and [kb-labs-product-ux-review](../../kb-labs-product-ux-review/SKILL.md) Lens 6 for auditing rendered screens. Before changing user-visible copy or behavior backed by product cases, follow [intent-flow](../../intent-flow/SKILL.md).
+Read this reference before writing or reviewing user-visible strings in Studio shell, platform services, or plugin pages. Pair it with [ux-hierarchy.md](ux-hierarchy.md) for where details belong (Tier 1–4), [anti-slop-blacklist.md](../../kb-labs-product-copy/references/anti-slop-blacklist.md) for EN/RU anti-slop checks, and [kb-labs-product-ux-review](../../kb-labs-product-ux-review/SKILL.md) Lens 6 for auditing rendered screens. Before changing user-visible copy or behavior backed by product cases, follow [intent-flow](../../intent-flow/SKILL.md).
 
 ---
 
@@ -44,6 +44,8 @@ Keep canonical engineering terms untranslated in Russian UI and inflect surround
 | `Changelog` | `Changelog` (or contextual `Список изменений` in human-facing release views) | Use `Changelog` in technical release pipelines; `Список изменений` in end-user release summaries |
 | `Canary` | `Canary`, `канал Canary` | Never translate as «канареечный» in channel badges or selectors |
 | `Stable` | `Stable`, `канал Stable` | Keep paired symmetrically with `Canary` |
+
+- Wrap inline CLI commands, flags, file paths, token prefixes (`kbl_pat_`, `kbl_app_`), and identifiers in `<code>` or `translate="no"` so browser auto-translate never corrupts them.
 
 ---
 
@@ -89,6 +91,15 @@ Aim for **calm, competent, and brief** engineering prose:
 - **No corporate filler or guilt-tripping:** cut `"Пожалуйста, убедитесь, что вы..."` and `"К сожалению, мы не смогли..."`. State what happened and what to do next.
 - **Viewport-aware wording:** never leak desktop-only phrases onto mobile (e.g., `"Закрепить в боковом меню"` on a phone with a bottom dock → `"Закрепить в доке"`).
 - **Consistent verb-first actions:** buttons name the concrete outcome (`"Опубликовать"`, `"Создать PR"`, `"Повторить проверку"`), never vague labels (`"ОК"`, `"Да"`, `"Выполнить"`).
+
+### Anti-slop gate (onboarding, empty states, modals, errors)
+
+Cross-check user-facing flows against [anti-slop-blacklist.md](../../kb-labs-product-copy/references/anti-slop-blacklist.md):
+
+- Avoid `"not just X, but Y"` / `"не просто X, а Y"` symmetry crutches in onboarding cards and helper text.
+- Cut hype adjectives (`seamless`, `powerful`, `supercharge`, `бесшовный`, `мощный`, `революционный`).
+- Avoid em-dash (`—`) chains inside titles, buttons, or short helper text (max 1 per paragraph).
+- Every error surface states (1) what failed, (2) the immediate next step, and (3) a Tier 4 disclosure for raw codes/logs.
 
 ---
 

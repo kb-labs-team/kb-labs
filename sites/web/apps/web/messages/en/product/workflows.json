@@ -1,139 +1,139 @@
 {
   "productWorkflows": {
     "meta": {
-      "title": "Workflows — KB Labs",
-      "description": "Compose deterministic workflows from typed primitives. Run them on your own infrastructure with full observability."
+      "title": "Workflows | KB Labs",
+      "description": "Git-versioned YAML pipelines with retries, step traces, and Activity Center approval gates. Run agents and release checks as repeatable steps instead of fragile chat loops."
     },
     "page": {
-      "useCasesEyebrow": "Use cases",
+      "heroEyebrow": "Workflow Engine",
+      "heroTitleGradient": "Repeatable YAML pipelines.",
+      "heroTitleSecond": "Not fragile chat loops.",
+      "heroDescription": "Commit your automation to Git as YAML. Run shell commands, plugin steps, AI reviews, and agents with retries, full execution traces, and Activity Center approval gates on your own hardware.",
+      "installBtn": "Install with kb-create",
+      "docsBtn": "Read workflow docs",
       "statsItems": [
         {
-          "value": "25+",
-          "label": "built-in step types"
+          "value": "3",
+          "label": "core step primitives"
         },
         {
-          "value": "3",
-          "label": "execution modes"
+          "value": "YAML",
+          "label": "Git-versioned definitions"
         },
         {
           "value": "100%",
-          "label": "local execution"
+          "label": "self-hosted execution"
         },
         {
           "value": "0",
-          "label": "cloud dependency"
+          "label": "cloud dependencies"
         }
       ],
+      "mentalModelEyebrow": "How it works",
+      "mentalModelTitle": "Reviewed in PRs, paused at real gates.",
+      "mentalModelPara1": "Each workflow is a YAML file inside your repository. Teams review changes in PRs, version them next to application code, and avoid hidden GUI state.",
+      "mentalModelPara2": "Steps declare dependencies via needs. The engine runs independent jobs in parallel, retries transient failures, and pauses at builtin:approval until a human clicks Approve in Activity Center.",
+      "mentalModelPara3Start": "Every run stores inputs, outputs, timing, and logs locally. Follow the live execution graph with",
+      "realWorkflowsEyebrow": "Real definitions",
+      "realWorkflowsTitle": "Pipelines that match the YAML beside them.",
       "realWorkflowItems": [
         {
-          "label": "Release pipeline",
-          "desc": "lint → type-check → test → AI review → QA gate → build → publish. Every step traced."
+          "label": "pr-review-gate.yaml",
+          "desc": "Runs tests, calls @kb-labs/review against the PR diff, and blocks progress when the score drops below 7."
         },
         {
-          "label": "AI code review",
-          "desc": "Call this workflow manually, through the API or Studio, or from another workflow."
+          "label": "production-deploy.yaml",
+          "desc": "Builds frontend and backend in parallel, deploys staging, waits for Activity Center approval, then ships prod with a health gate."
         },
         {
-          "label": "QA regression tracker",
-          "desc": "Recurring checks on every change. Surfaces trend degradation before it ships."
+          "label": "dev-cycle.yaml",
+          "desc": "Fetches a task, opens a draft PR, lets an agent draft a plan, pauses for human review, then executes and commits."
         },
         {
-          "label": "Agent workflow",
-          "desc": "Autonomous agents as first-class steps. Same permissions model, same observability."
+          "label": "invoice-approval.yaml",
+          "desc": "Parses JSON, routes by amount threshold via builtin:gate, and sends high-value approvals to the right owner."
         }
       ],
-      "heroTitleGradient": "Releases, reviews, agents.",
-      "ctaDescription": "Install KB Labs and run your first workflow in two minutes. No cloud dependency, no sign-up.",
-      "triggersTitle": "Start a workflow.",
-      "mentalModelEyebrow": "Mental model",
-      "useCases": [
-        {
-          "title": "Release automation",
-          "desc": "Declarative release pipeline that runs every time. No scripts to remember."
-        },
-        {
-          "title": "AI-assisted review",
-          "desc": "LLM review as a gated step — runs after lint, blocks merge on issues."
-        },
-        {
-          "title": "QA trend tracking",
-          "desc": "Recurring quality checks that surface regression signals before they ship."
-        },
-        {
-          "title": "Agent orchestration",
-          "desc": "Autonomous agents as workflow steps with sandboxed permissions."
-        },
-        {
-          "title": "Deploy coordination",
-          "desc": "Build → push → pull → restart — orchestrated with health verification."
-        },
-        {
-          "title": "Custom automation",
-          "desc": "Any engineering process that runs more than once belongs in a workflow."
-        }
-      ],
-      "mentalModelPara3Start": "Every run is fully observable. Trace the entire execution graph with",
-      "installBtn": "Install",
-      "ctaEyebrow": "Get started",
-      "heroEyebrow": "Workflow Engine",
-      "ctaTitle": "Replace your script chaos with workflows.",
-      "mentalModelPara1": "A workflow is a YAML file that lives in your repo, gets reviewed in PRs, and ships in the same release as the rest of your code. No GUI-only logic, no hidden state.",
-      "triggersSubtitle": "Run workflows manually from CLI or Studio, through the API, from another workflow, or on a cron schedule. Webhook triggers are planned.",
-      "heroTitleSecond": "One engine.",
-      "triggersEyebrow": "Triggers",
+      "primitivesEyebrow": "Primitives",
       "primitivesTitle": "Three building blocks.",
-      "mentalModelTitle": "Workflows are code. Not config.",
-      "triggerCustom": "+ workflow call",
-      "useCasesTitle": "What teams use workflows for.",
-      "docsBtn": "Read the docs",
+      "primitivesSubtitle": "Build anything from a two-step check to a multi-stage agent pipeline using three deterministic primitives.",
       "primitives": [
         {
           "id": "shell",
           "name": "builtin:shell",
-          "desc": "Runs any shell command — scripts, CLI tools, your own binaries. Output is logged and available to downstream steps.",
+          "desc": "Runs scripts, CLI tools, or compiled binaries with scoped env variables. Outputs and artifacts pass cleanly to downstream steps.",
           "detail": "run · with · env · artifacts"
         },
         {
           "id": "gate",
           "name": "builtin:gate",
-          "desc": "Conditional routing with named routes and iteration limits. Directs the workflow to a branch or restarts a step with fresh context.",
+          "desc": "Evaluates conditions with named routes and iteration caps so retries and agent loops always terminate safely.",
           "detail": "routes · maxIterations · restartFrom"
         },
         {
           "id": "approval",
           "name": "builtin:approval",
-          "desc": "Pauses the workflow and waits for a human decision. Supports approve/reject with an optional comment.",
+          "desc": "Pauses the run and posts context into Activity Center until a human approves or rejects with an optional comment.",
           "detail": "approve · reject · comment"
         }
       ],
-      "primitivesEyebrow": "Primitives",
-      "realWorkflowsEyebrow": "Real workflows",
-      "realWorkflowsTitle": "Workflows we ship on ourselves.",
-      "heroDescription": "Define workflows as code. Run them from CLI, CI, or Studio. Every step logged, every run observable, every policy enforced.",
-      "mentalModelPara2": "Steps declare dependencies. The engine resolves them, runs what can run in parallel, and waits for what needs to wait. You write what, not how.",
-      "primitivesSubtitle": "Every workflow — from a two-step script to a multi-day process — is built from these three primitives.",
+      "triggersEyebrow": "Triggers",
+      "triggersTitle": "Start from CLI, Studio, API, or cron.",
+      "triggersSubtitle": "Trigger runs manually from the terminal or Studio, over HTTP, on a cron schedule, or from another workflow. Webhook triggers are planned.",
       "triggers": [
         {
           "label": "CLI",
-          "description": "kb workflow run <name> from terminal or CI script."
+          "description": "kb workflow run <name> from your terminal or CI job."
         },
         {
           "label": "Studio",
-          "description": "One-click run from the web UI with real-time log stream."
+          "description": "Launch in one click and watch step logs live."
         },
         {
           "label": "Cron schedule",
-          "description": "Run workflows on a recurring schedule."
+          "description": "Run recurring checks on a fixed schedule."
         },
         {
           "label": "API call",
-          "description": "POST to the workflow endpoint from any system."
+          "description": "Trigger runs over HTTP from internal services."
         },
         {
           "label": "Workflow call",
-          "description": "Call a workflow from another workflow."
+          "description": "Compose smaller workflows inside a parent run."
         }
-      ]
+      ],
+      "triggerCustom": "+ workflow call",
+      "useCasesEyebrow": "Use cases",
+      "useCasesTitle": "Where teams replace chat loops with pipelines.",
+      "useCases": [
+        {
+          "title": "Release pipelines",
+          "desc": "Lint, test, AI review, approval gate, and publish in one traced run instead of manual checklists."
+        },
+        {
+          "title": "Gated AI code review",
+          "desc": "Run @kb-labs/review after tests and stop merges when checks fail or risk scores spike."
+        },
+        {
+          "title": "Bounded agent tasks",
+          "desc": "Run an agent in plan mode, require Activity Center approval on the plan, then run execute inside a worktree."
+        },
+        {
+          "title": "Deploy verification",
+          "desc": "Pair parallel builds with staging approval and post-deploy health gates before completing rollout."
+        },
+        {
+          "title": "Scheduled checks",
+          "desc": "Execute recurring audits on cron and keep historical run traces stored locally in SQLite."
+        },
+        {
+          "title": "Internal approvals",
+          "desc": "Route structured JSON requests by policy thresholds and record every human decision with comments."
+        }
+      ],
+      "ctaEyebrow": "Try it locally",
+      "ctaTitle": "Move repeatable work out of chat.",
+      "ctaDescription": "Run bare kb-create to start the engine with SQLite defaults. Commit one YAML file, run it from CLI or Studio, and inspect every step trace locally."
     }
   }
 }

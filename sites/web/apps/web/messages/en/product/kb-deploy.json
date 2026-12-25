@@ -1,64 +1,64 @@
 {
   "kbDeploy": {
     "meta": {
-      "title": "kb-deploy — KB Labs",
-      "description": "docker compose for production — git-aware diff, multi-host over SSH, build → push → pull → restart in one command."
+      "title": "kb-deploy | KB Labs",
+      "description": "Ordered self-hosted deploys over SSH with plan/apply drift detection, SHA locks for clean rollback, and the same .kb/deploy.yaml config read by kb-monitor."
     },
-    "configTitle": "One file. Apps and infra together.",
-    "ctaDocsBtn": "Documentation",
-    "featuresTitle": "The details that matter.",
-    "commandsTitle": "Everything is scriptable.",
-    "heroDescription": "docker compose for production — git-aware, multi-host, over SSH. Build, push, pull, restart — in order, only what changed. One binary, one config, no cluster.",
-    "ctaTitle": "One binary. No Kubernetes.",
+    "heroTitle": "Predictable VPS deploys",
+    "heroTitleHighlight": "without Kubernetes",
+    "heroDescription": "Keep apps and stateful infra in one .kb/deploy.yaml tied to your self-hosted platform config. kb-deploy diffs against the last deployed SHA, validates env vars up front, runs ordered build, push, pull, and compose steps over SSH, and records each lock so you can roll back to a known image SHA.",
+    "heroDocsBtn": "Read kb-deploy docs",
+    "configEyebrow": "Configuration",
+    "configTitle": "One file for targets and host state.",
+    "configLead1": "Keep .kb/deploy.yaml in Git alongside your services. The same file feeds both kb-deploy and kb-monitor, so deploy inventory and health checks never drift apart.",
+    "configLead2": "SSH keys and registry tokens stay in env variables locally or in CI secrets. kb-deploy checks required variables before starting any build.",
+    "commandsEyebrow": "Commands",
+    "commandsTitle": "Plan, apply, and verify from CI or CLI.",
     "commands": [
       {
-        "cmd": "kb-deploy run",
-        "desc": "Build and deploy affected targets (git diff against last deployed SHA)."
+        "cmd": "kb-deploy plan",
+        "desc": "Preview wave-by-wave rollout changes against each host's recorded lock before touching prod."
       },
       {
-        "cmd": "kb-deploy run --all",
-        "desc": "Force a full deploy of every target regardless of git state."
+        "cmd": "kb-deploy apply --dry-run",
+        "desc": "Compute the declarative rollout plan from .kb/deploy.yaml without executing remote commands."
+      },
+      {
+        "cmd": "kb-deploy run",
+        "desc": "Build and deploy only targets whose watched paths changed since the last recorded SHA."
       },
       {
         "cmd": "kb-deploy run kb-labs-web",
-        "desc": "Deploy a specific target by name. Useful for hotfixes and targeted redeploys."
+        "desc": "Deploy one target by name for targeted updates or redeploying a pinned SHA."
       },
       {
         "cmd": "kb-deploy status",
-        "desc": "Show the last deployed SHA per target and whether each is in sync with HEAD."
-      },
-      {
-        "cmd": "kb-deploy list",
-        "desc": "List every target configured in .kb/deploy.yaml, with their compose files and hosts."
+        "desc": "Show the last deployed SHA per target and any drift relative to HEAD."
       },
       {
         "cmd": "kb-deploy infra up",
-        "desc": "Bring up stateful infra declared under infrastructure. Idempotent: running services are skipped."
+        "desc": "Bring up stateful services under infrastructure idempotently, skipping running units."
       }
     ],
-    "heroTitle": "Deploy before you need",
-    "heroDocsBtn": "Documentation",
-    "commandsEyebrow": "Commands",
-    "configLead1": "Drop .kb/deploy.yaml in the repo. kb-deploy reads it and decides what to build, push, and restart — over SSH, on the target host.",
-    "ctaEyebrow": "Install",
-    "heroTitleHighlight": "Kubernetes.",
+    "commandsFootnote": "All commands support --json for CI pipelines, scripts, and agents",
     "featuresEyebrow": "How it works",
-    "configEyebrow": "Configuration",
-    "configLead2": "SSH_KEY is the name of an env variable holding the PEM key. Locally — in .env, in CI — as a secret.",
+    "featuresTitle": "Ordered rollouts with auditable state.",
     "features": [
       {
-        "title": "Deploys only what changed",
-        "detail": "Affected targets are detected via git diff against the last deployed SHA. Nothing untouched rebuilds."
+        "title": "Deploys only changed targets",
+        "detail": "Checks git diff against watch paths and the last recorded SHA in .kb/deploy-state.json. Untouched services are skipped."
       },
       {
-        "title": "Builds, pushes, pulls, restarts — in order",
-        "detail": "Build on your machine or in CI, push to the registry, pull on the host, docker compose up. Each step is verified before the next."
+        "title": "Verified steps, clean SHA rollback",
+        "detail": "Validates env vars first, then runs build, push, pull, and docker compose up in order. Recorded image SHAs and lock files let you redeploy a known good version quickly."
       },
       {
-        "title": "Tracks last-deployed SHA per target",
-        "detail": "Every target remembers what it's currently running. status shows you the drift between HEAD and prod for each service."
+        "title": "Shared config with kb-monitor",
+        "detail": "Targets declared once in .kb/deploy.yaml automatically become available for status, health probes, and remote logs in kb-monitor."
       }
     ],
-    "commandsFootnote": "All commands support --json for scripts and CI"
+    "ctaEyebrow": "Install",
+    "ctaTitle": "One Go binary. Your own hosts.",
+    "ctaDocsBtn": "Read kb-deploy docs"
   }
 }

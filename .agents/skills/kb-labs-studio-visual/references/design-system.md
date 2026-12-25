@@ -225,6 +225,9 @@ Reject changes in design/code review when any of these appear:
 - **Sentence case headings:** Write page `<h1>` titles and card headings in Sentence case (`Active sessions`, `Change password`, `API tokens`), preserving proper nouns and acronyms (`GitHub`, `REST`, `QA`, `MCP`).
 - **Loading states:** Use `<UISkeleton>` for page, card, and panel loads; reserve `<UISpinIndicator>` / `loading` prop strictly for inline button/badge activity.
 - **Turnkey plugin guide:** See [plugin-authoring.md](plugin-authoring.md) for copy-paste patterns covering `@kb-labs/sdk/studio` charts, forms, confirmations, responsive tables, formatters, and hotkey coexistence.
+- **Forms & inputs:** never block `onPaste` on any input, token, password, or search field; set `spellCheck={false}` and appropriate `autoComplete` on API tokens, `APP_ID`, emails, hostnames, branch names, and code inputs.
+- **Scroll containment & URL state:** set `overscroll-behavior: contain` on scrollable drawers, modals, sidebars, and popovers so wheel/touch scroll never leaks to the page behind them; reflect meaningful filter, search, and active-tab state in URL query params so screens survive reload and sharing.
+- **Heading & prose wrap:** use `text-wrap: balance` on multi-line page/modal headings and `text-wrap: pretty` on onboarding and empty-state descriptions.
 
 ---
 

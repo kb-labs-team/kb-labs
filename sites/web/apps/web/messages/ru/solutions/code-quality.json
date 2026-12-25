@@ -1,42 +1,42 @@
 {
   "solutionCodeQuality": {
     "meta": {
-      "title": "Code Quality — KB Labs",
-      "description": "Quality-гейты как код. AI review, baseline regression tracking и автоматизированный QA по монорепо — на том же движке, который вы установите."
+      "title": "Code Quality | KB Labs",
+      "description": "Повторяемое AI code review, планы коммитов и проверки kb-devkit до push. Для техлидов, которые держат локальные гейты рядом с GitHub Actions."
     },
     "page": {
       "docsBtn": "Документация",
-      "heroTitleHighlight": "видны до мержа.",
+      "heroTitleHighlight": "до push.",
       "pipeline": [
         {
-          "step": "1. Lint",
+          "step": "1. Статика",
           "cmd": "kb-devkit run lint",
-          "desc": "ESLint по всем пакетам в порядке зависимостей. Только изменённые пакеты перезапускаются."
+          "desc": "ESLint и проверки по изменённым пакетам в порядке зависимостей. Повторяют правила GitHub Actions локально."
         },
         {
-          "step": "2. Type-check",
+          "step": "2. Типы и Commit",
           "cmd": "kb-devkit run type-check",
-          "desc": "tsc с project references. Ошибки типов в зависимостях всплывают первыми."
+          "desc": "tsc --noEmit с project references ловит поломки у зависимых пакетов до формирования плана в kb commit."
         },
         {
           "step": "3. AI Review",
           "cmd": "pnpm kb review run",
-          "desc": "LLM-ревью диффа. Находит логические ошибки, проблемы безопасности и антипаттерны."
+          "desc": "LLM-ревью диффа с учётом архитектуры до открытия PR: ищет логические ошибки и риски безопасности."
         }
       ],
-      "pipelineEyebrow": "Единый pipeline",
-      "installBtn": "Установить KB Labs",
-      "ctaEyebrow": "Установить",
-      "heroEyebrow": "Code Quality · 3 плагина",
-      "heroTitle": "Регрессии",
-      "pipelineTitle": "От коммита до мержа.",
-      "ctaTitle": "Три плагина. Полный цикл контроля.",
+      "pipelineEyebrow": "Пайплайн до push",
+      "installBtn": "Установить через kb-create",
+      "ctaEyebrow": "Release 1 + Plugin kit",
+      "heroEyebrow": "Code Quality · kb-devkit и Review",
+      "heroTitle": "Ловите слабые диффы",
+      "pipelineTitle": "Проверяйте локально. Держите GitHub Actions зелёным.",
+      "ctaTitle": "Повторяемые гейты перед каждым push.",
       "layers": [
         {
-          "eyebrow": "Статический анализ",
-          "title": "Lint и type-check — быстро, на каждое изменение.",
-          "body": "ESLint и TypeScript запускаются в порядке зависимостей по всем пакетам. Только изменённые пакеты перезапускаются. Кэш восстанавливается за ~1ms для неизменённых результатов.",
-          "install": "pnpm kb plugins install quality",
+          "eyebrow": "Статические проверки (Release 1)",
+          "title": "Проверки kb-devkit в порядке зависимостей до push.",
+          "body": "kb-devkit запускает ESLint, project references в TypeScript и проверки staged-файлов по графу зависимостей. Перепроверяются только затронутые пакеты, а кэш SHA256 возвращает результат за ~1ms.",
+          "install": "kb-create",
           "commands": [
             {
               "cmd": "kb-devkit run lint",
@@ -44,23 +44,23 @@
             },
             {
               "cmd": "kb-devkit run lint --affected",
-              "note": "Lint только изменённых пакетов и зависимых."
+              "note": "Lint только изменённых и зависимых пакетов."
             },
             {
               "cmd": "kb-devkit run type-check",
-              "note": "TypeScript проверка с project references."
+              "note": "Проверка TypeScript с project references."
             },
             {
               "cmd": "kb-devkit gate",
-              "note": "Проверка только staged-файлов. Для pre-commit хуков."
+              "note": "Проверка только staged-файлов для pre-commit хуков."
             }
           ]
         },
         {
-          "eyebrow": "AI code review",
-          "title": "LLM-ревью каждого диффа — с контекстом архитектуры.",
-          "body": "Плагин review отправляет дифф в настроенный LLM с архитектурой как контекстом. Находит логические ошибки, проблемы безопасности и антипаттерны, которые линтеры пропускают. Работает как гейтированный шаг воркфлоу.",
-          "install": "pnpm kb plugins install review",
+          "eyebrow": "AI code review и планы Commit (Release 1)",
+          "title": "Архитектурное ревью до того, как PR уйдёт в CI.",
+          "body": "Официальный плагин review проверяет дифф с контекстом архитектуры репозитория и находит логические ошибки и опасные паттерны, которые пропускают линтеры. В паре с kb commit он помогает собрать структурированный план коммитов.",
+          "install": "kb-create",
           "commands": [
             {
               "cmd": "pnpm kb review run",
@@ -68,44 +68,44 @@
             },
             {
               "cmd": "pnpm kb review run --pr 42",
-              "note": "Ревью конкретного PR по номеру."
+              "note": "Ревью существующего PR по номеру."
             },
             {
               "cmd": "pnpm kb review config",
-              "note": "Показать активную модель и конфиг промпта."
+              "note": "Показывает активную модель и настройки промпта."
             },
             {
               "cmd": "pnpm kb review history",
-              "note": "История ревью с вердиктом и временем."
+              "note": "История прошлых ревью с вердиктами и временем."
             }
           ]
         },
         {
-          "eyebrow": "QA-тренды",
-          "title": "Отслеживайте качество во времени — ловите регрессии до отгрузки.",
-          "body": "QA-плагин запускает периодические проверки на каждое изменение и отслеживает результаты по пакету во времени. Сигнализирует о деградации тренда — пакет был на 95% неделю назад и 80% сегодня — до того как это уйдёт в прод.",
-          "install": "pnpm kb plugins install qa",
+          "eyebrow": "QA-тренды (Plugin kit)",
+          "title": "Замечайте деградацию пакетов рядом с GitHub Actions.",
+          "body": "Опциональный плагин QA сохраняет результаты проверок по пакетам во времени. Если пакет упал с 95% прохождения на прошлой неделе до 80% сегодня, техлид увидит сдвиг до того, как GitHub Actions остановит релиз.",
+          "install": "kb marketplace install @kb-labs/qa",
           "commands": [
             {
               "cmd": "pnpm kb qa run",
-              "note": "Запуск QA-проверок в текущем воркспейсе."
+              "note": "Локальный запуск QA-проверок воркспейса."
             },
             {
               "cmd": "pnpm kb qa run --affected",
-              "note": "Только по изменённым пакетам."
+              "note": "Проверка только затронутых в Branch пакетов."
             },
             {
               "cmd": "pnpm kb qa trends show",
-              "note": "Тренд качества по пакету за последние N запусков."
+              "note": "Тренд прохождения по пакетам за последние N запусков."
             },
             {
               "cmd": "pnpm kb qa report",
-              "note": "Экспорт структурированного QA-отчёта с историей."
+              "note": "Экспорт структурированной истории pass/fail."
             }
           ]
         }
       ],
-      "heroDescription": "Три плагина закрывают весь цикл: pre-commit gate, code review на changeset, архитектурный анализ в CI. Каждый работает сам по себе — или вместе как один pipeline."
+      "heroDescription": "Для техлидов, которые разбирают поток диффов от агентов. Запускайте проверки kb-devkit, AI code review и планы коммитов локально до push, чтобы GitHub Actions работал спокойно и предсказуемо. kb-devkit, review и commit входят в Release 1; QA-тренды доступны как Plugin kit."
     }
   }
 }

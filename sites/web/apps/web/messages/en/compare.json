@@ -1,13 +1,13 @@
 {
   "compare": {
     "meta": {
-      "title": "Compare KB Labs — vs Claude Code, OpenHands, n8n & GitHub Actions",
-      "description": "Honest breakdown of how KB Labs compares to Claude Code, Codex, OpenHands, n8n, and GitHub Actions — including when you don't need it."
+      "title": "Compare KB Labs | vs Vercel, Claude Code, OpenHands, n8n & GitHub Actions",
+      "description": "Honest breakdown of how KB Labs compares to Vercel Agentic Infrastructure, Claude Code, Codex, OpenHands, n8n, and GitHub Actions, including when to skip it."
     },
     "heroEyebrow": "Honest comparison",
-    "heroTitle": "Where KB Labs fits —",
-    "heroTitleHighlight": "and where it doesn't.",
-    "heroDescription": "We are not trying to replace your editor or your CI runner. Here is a blunt breakdown of each tool, including when you should skip KB Labs.",
+    "heroTitle": "Where KB Labs fits",
+    "heroTitleHighlight": "and where it does not.",
+    "heroDescription": "Each tool below solves a specific job. Here is how they differ architecturally and when skipping KB Labs is the simpler choice.",
     "matrixEyebrow": "Feature matrix",
     "matrixTitle": "Who does what.",
     "matrixLegend": "✓ yes · ~ partial · – no",
@@ -23,6 +23,7 @@
     "tableHeaders": [
       "Feature",
       "KB Labs",
+      "Vercel",
       "Claude Code / Codex",
       "OpenHands",
       "n8n",
@@ -32,33 +33,49 @@
       {
         "label": "SETUP & RUNTIME",
         "rows": [
-          { "feature": "Local-first, no Docker required", "values": [true, true, false, "~", false] },
-          { "feature": "Self-hosted on a 4/8 VPS", "values": [true, false, true, true, false] },
-          { "feature": "Apache-2.0 open source", "values": [true, false, true, false, false] }
+          { "feature": "Local-first, no Docker required", "values": [true, false, true, false, "~", false] },
+          { "feature": "Self-hosted on a 4/8 VPS", "values": [true, false, false, true, true, false] },
+          { "feature": "Apache-2.0 open source", "values": [true, false, false, true, false, false] }
         ]
       },
       {
         "label": "AGENTS & MCP",
         "rows": [
-          { "feature": "Single auto-MCP hub for plugins", "values": [true, false, false, false, false] },
-          { "feature": "MCP token cost & >32 auto-search", "values": [true, false, false, false, false] },
-          { "feature": "Isolated git worktrees + approvals", "values": [true, "~", "~", false, false] }
+          { "feature": "Single auto-MCP hub for plugins", "values": [true, false, false, false, false, false] },
+          { "feature": "Unified Gateway (APP_ID, 1-line adapter swap for LLM, vectors, storage, cache, analytics)", "values": [true, "~", false, false, false, false] },
+          { "feature": "Isolated git worktrees + approvals", "values": [true, "~", "~", "~", false, false] }
         ]
       },
       {
         "label": "POLICY & WORKFLOWS",
         "rows": [
-          { "feature": "Capability manifests (env/net/shell)", "values": [true, false, false, false, false] },
-          { "feature": "1 handler → CLI + UI + Workflow + MCP", "values": [true, false, false, false, false] },
-          { "feature": "Git-versioned YAML & approval gates", "values": [true, false, false, false, "~"] }
+          { "feature": "Capability manifests + plugin-scoped agent PATs (kbl_pat_*)", "values": [true, false, false, false, false, false] },
+          { "feature": "1 handler → CLI + UI + Workflow + MCP", "values": [true, false, false, false, false, false] },
+          { "feature": "Git-versioned YAML & approval gates", "values": [true, false, false, false, false, "~"] }
         ]
       }
     ],
     "alternatives": [
       {
         "num": "01",
+        "label": "Vercel (Agentic Infrastructure)",
+        "verdict": "Vercel runs managed cloud infrastructure for public web apps, edge routing, and cloud workflows. KB Labs handles self-hosted private repos, internal tools, and scoped plugins on your hardware.",
+        "good": [
+          "Managed cloud hosting, edge routing, and preview deployments for public web apps",
+          "Built-in cloud workflows and LLM gateway with zero server upkeep",
+          "Strong DX for frontend and Next.js teams already on Vercel"
+        ],
+        "kb": [
+          "Self-hosted on a laptop or 4 vCPU / 8 GB VPS with Apache-2.0 source and SQLite defaults",
+          "Unified APP_ID gateway covers LLM, vectors, storage, cache, and analytics with 1-line adapter swaps",
+          "Capability-scoped kb.plugin/3 manifests and plugin-scoped agent PATs (kbl_pat_*) for internal tools"
+        ],
+        "note": "Many teams use both: Vercel for public web apps and edge delivery, KB Labs for internal agent workflows and private repo tooling."
+      },
+      {
+        "num": "02",
         "label": "Claude Code / Codex / Cursor",
-        "verdict": "Keep them. They are great at writing code in a chat. KB Labs adds the runtime around them.",
+        "verdict": "Keep them. They are great at interactive coding in chat. KB Labs adds the runtime around them.",
         "good": [
           "Fastest interactive editing loop inside your terminal or IDE",
           "Strong built-in reasoning and code navigation",
@@ -69,47 +86,47 @@
           "Capability manifests keep raw tokens out of agent prompts",
           "Isolated worktrees, token budgets, and Activity approvals tame parallel tasks"
         ],
-        "note": "We designed KB Labs to sit beside Claude Code, Codex, and Cursor — not force you to cancel them."
-      },
-      {
-        "num": "02",
-        "label": "OpenHands",
-        "verdict": "OpenHands puts an autonomous agent in a Docker box. KB Labs builds a policy layer and control plane.",
-        "good": [
-          "Strong autonomous task loop inside a full container environment",
-          "Good for isolated throwaway sandboxes and benchmark runs",
-          "Well-known OSS community"
-        ],
-        "kb": [
-          "Two-minute local start with SQLite defaults — no container rebuild per repo",
-          "Declarative capability manifests instead of passing raw secrets into a box",
-          "Reusable 1→4 plugins, Studio UI, and git-versioned approval workflows"
-        ],
-        "note": "Honest trade-off: worker-pool/subprocess protect against agent mistakes fast; use the container backend (Release 2) for untrusted code."
+        "note": "KB Labs sits beside Claude Code, Codex, and Cursor so you keep the editor you already like."
       },
       {
         "num": "03",
+        "label": "OpenHands",
+        "verdict": "OpenHands runs an autonomous agent inside a Docker box. KB Labs builds a capability policy layer and control plane.",
+        "good": [
+          "Strong autonomous task loop inside a full container environment",
+          "Good for isolated throwaway sandboxes and benchmark runs",
+          "Active OSS community"
+        ],
+        "kb": [
+          "Two-minute local start with SQLite defaults and no container rebuild per repo",
+          "Declarative capability manifests govern what an agent may call once tokens exist",
+          "Reusable 1→4 plugins, Studio UI, and git-versioned approval workflows"
+        ],
+        "note": "Honest trade-off: worker-pool and subprocess run trusted code fast; use the hardened OCI container backend (Release 2) for untrusted code."
+      },
+      {
+        "num": "04",
         "label": "n8n / Make / Zapier",
-        "verdict": "Great for ops and business glue. Awkward for real git-native software engineering.",
+        "verdict": "Great for ops and business glue. Awkward for git-native software engineering.",
         "good": [
           "Fast no-code wiring across SaaS APIs and CRMs",
           "Large library of business connectors",
           "Easy for non-engineers to tweak"
         ],
         "kb": [
-          "Workflows live in Git as YAML — reviewed and diffed like code",
+          "Workflows live in Git as YAML, reviewed and diffed like code",
           "Built around worktrees, commits, code review, releases, and MCP",
           "Typed TypeScript plugin contracts instead of GUI blobs in a database"
         ],
         "note": ""
       },
       {
-        "num": "04",
+        "num": "05",
         "label": "GitHub Actions / GitLab CI",
-        "verdict": "Use CI for builds and deploys. Use KB Labs for the AI dev loop before push.",
+        "verdict": "Use CI for builds and deploys after push. Use KB Labs for the AI dev loop before push.",
         "good": [
           "Native PR checks, build matrices, and deployment triggers",
-          "Huge ecosystem of off-the-shelf actions",
+          "Large ecosystem of off-the-shelf actions",
           "Battle-tested hosted runners"
         ],
         "kb": [
@@ -123,19 +140,23 @@
     "objections": [
       {
         "q": "When should I NOT use KB Labs?",
-        "a": "If you are building a quick weekend prototype in one terminal chat and don't care about worktrees, permission boundaries, MCP token budgets, or repeatable review and release steps — stick with Claude Code or Cursor alone."
+        "a": "If you are building a quick weekend prototype in one terminal chat and do not care about worktrees, permission boundaries, MCP token budgets, or repeatable review steps, Claude Code or Cursor alone is simpler."
       },
       {
-        "q": "We already have GitHub Actions — why add another tool?",
-        "a": "CI excels at builds and deploys after code is pushed. KB Labs handles the messy loop before push: local RAG, coding agents in worktrees, approvals, reviews, commits, and release previews."
+        "q": "We already use Vercel or another cloud platform. Why self-host KB Labs?",
+        "a": "Keep Vercel for public web apps, edge routing, and managed cloud deploys. Use KB Labs where you want Apache-2.0 source on your own hardware, private repo control, a full-stack APP_ID gateway (LLM, vectors, storage, cache, analytics), and plugin-scoped agent PATs."
+      },
+      {
+        "q": "We already have GitHub Actions. Why add another tool?",
+        "a": "CI excels at builds and deploys after code is pushed. KB Labs handles the loop before push: local RAG, coding agents in worktrees, approvals, reviews, commits, and release previews."
       },
       {
         "q": "We have 3 engineers. Is this overkill?",
-        "a": "No. Small teams get hit hardest by chaotic AI PRs because there is no platform team to build guardrails. One command installs local SQLite defaults and opens Studio in two minutes."
+        "a": "Small teams feel chaotic AI PRs fastest because there is no platform team building guardrails. One command installs SQLite defaults and opens Studio in two minutes."
       },
       {
         "q": "What about privacy and telemetry?",
-        "a": "The installed platform sends zero phone-home telemetry; local analytics stay in SQLite on your machine. Only kb-create has optional, opt-in anonymous install diagnostics (off by default, respects DO_NOT_TRACK=1, zero paths or secrets)."
+        "a": "The installed platform sends zero phone-home telemetry, and local analytics stay in SQLite. Only kb-create has optional diagnostics in telemetry.go (~70 lines), off by default, honoring DO_NOT_TRACK=1 and KB_TELEMETRY=0, with zero paths or secrets."
       },
       {
         "q": "Can we inspect every line of code before trusting it?",
@@ -143,7 +164,7 @@
       },
       {
         "q": "How do you scale beyond one laptop later?",
-        "a": "The control plane runs on a cheap 4 vCPU / 8 GB VPS. Heavy jobs go through backend.execute, so you can offload builds and untrusted plugins to remote compute nodes or containers without rewriting plugins."
+        "a": "The control plane runs on a 4 vCPU / 8 GB VPS. Heavy jobs route through backend.execute, so you can offload builds and untrusted plugins to remote compute nodes or containers without rewriting plugins."
       }
     ]
   }

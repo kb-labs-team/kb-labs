@@ -3,6 +3,7 @@ import path from 'node:path';
 import matter from 'gray-matter';
 import { NextRequest, NextResponse } from 'next/server';
 import { parseSearchLocale } from '@/lib/search-safety';
+import { KB_CREATE_ERRORS } from '@/lib/kb-create-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -97,6 +98,25 @@ export async function GET(req: NextRequest) {
       title: (data.title as string) ?? slug,
       description: (data.description as string) ?? '',
       body,
+    });
+  }
+
+  records.push({
+    slug: `/${locale}/errors`,
+    title: locale === 'ru' ? 'Коды ошибок kb-create' : 'kb-create Error Codes',
+    description:
+      locale === 'ru'
+        ? 'Причины, команды восстановления и проверка логов kb-create.'
+        : 'Actionable causes, fix commands, and log inspection for kb-create error codes.',
+    body: KB_CREATE_ERRORS.map((entry) => entry.code).join(' '),
+  });
+
+  for (const entry of KB_CREATE_ERRORS) {
+    records.push({
+      slug: `/${locale}/errors/${entry.code}`,
+      title: entry.code,
+      description: entry.summary,
+      body: `${entry.cause} ${entry.fixSteps.join(' ')} ${entry.fixCommands.join(' ')}`,
     });
   }
 

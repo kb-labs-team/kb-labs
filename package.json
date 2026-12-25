@@ -8,7 +8,7 @@
     "name": "Kirill Baranov",
     "url": "https://github.com/KirillBaranov"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "bootstrap": "./bootstrap.sh",
     "build": "./tools/kb-devkit/kb-devkit run build",

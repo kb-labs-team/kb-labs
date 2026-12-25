@@ -12,7 +12,7 @@
 
 Preferred channels:
 - **GitHub Security Advisories** (private vulnerability reporting on this repository)
-- Email: **kirillBaranovJob@yandex.ru**
+- Email: **security@kblabs.dev**
 - RFC 9116 metadata: `/.well-known/security.txt` (on public deployments)
 
 Include:

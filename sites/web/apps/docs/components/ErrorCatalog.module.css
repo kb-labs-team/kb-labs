@@ -1,0 +1,214 @@
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 0.75rem;
+  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+}
+
+.badgeRetry {
+  border-color: var(--callout-tip-border);
+  background: var(--callout-tip-bg);
+  color: var(--callout-tip-fg);
+}
+
+.badgeFinal {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--fg-muted);
+}
+
+.filterWrap {
+  margin: 1.5rem 0 2rem;
+}
+
+.filterInput {
+  width: 100%;
+  padding: 0.65rem 0.875rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.filterInput:focus {
+  border-color: var(--accent);
+}
+
+.filterCount {
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--fg-subtle);
+}
+
+.categoryJump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.categoryJump li {
+  margin: 0;
+}
+
+.categoryChip {
+  display: inline-block;
+  padding: 0.25rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg-muted) !important;
+  text-decoration: none !important;
+  font-size: 0.8125rem;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.categoryChip:hover {
+  border-color: var(--accent);
+  color: var(--fg) !important;
+}
+
+.codeLink {
+  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.commandCard {
+  position: relative;
+  margin: 0.75rem 0 1.25rem;
+  border: 1px solid var(--code-block-border);
+  border-radius: 8px;
+  background: var(--code-block-bg);
+  overflow: hidden;
+}
+
+.commandHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.75rem;
+  background: var(--code-block-toolbar-bg);
+  border-bottom: 1px solid var(--code-block-toolbar-border);
+}
+
+.commandLang {
+  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.72rem;
+  color: var(--code-block-lang);
+  text-transform: lowercase;
+}
+
+.copyBtn {
+  border: 1px solid var(--code-block-btn-border);
+  background: transparent;
+  color: var(--code-block-btn);
+  border-radius: 5px;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.copyBtn:hover {
+  background: var(--code-block-btn-hover-bg);
+}
+
+.commandPre {
+  margin: 0 !important;
+  padding: 0.875rem 1rem !important;
+  overflow-x: auto;
+  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--fg);
+}
+
+.infoBox {
+  margin: 1.25rem 0;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--callout-info-border);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--callout-info-bg);
+  color: var(--callout-info-fg);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.infoBox code {
+  color: inherit !important;
+  background: color-mix(in oklab, var(--callout-info-border) 12%, transparent) !important;
+  border-color: color-mix(in oklab, var(--callout-info-border) 25%, transparent) !important;
+}
+
+.relatedGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.625rem;
+  padding: 0 !important;
+  list-style: none !important;
+}
+
+.relatedCard {
+  margin: 0 !important;
+}
+
+.relatedLink {
+  display: block;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  text-decoration: none !important;
+  transition: border-color 0.15s ease;
+}
+
+.relatedLink:hover {
+  border-color: var(--accent);
+}
+
+.relatedCode {
+  display: block;
+  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.78rem;
+  color: var(--accent);
+  margin-bottom: 0.2rem;
+}
+
+.relatedSummary {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
+
+.emptyState {
+  padding: 1.5rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}

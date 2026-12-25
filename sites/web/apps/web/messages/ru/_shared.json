@@ -1,16 +1,10 @@
 {
   "nav": {
-    "login": "Получить доступ",
     "start": "Установить",
     "product": "Продукт",
     "solutions": "Решения",
     "resources": "Ресурсы",
     "pricing": "Цены",
-    "enterprise": "Enterprise",
-    "marketplace": "Маркетплейс",
-    "install": "Установка",
-    "docs": "Документация",
-    "useCases": "Сценарии",
     "megamenu": {
       "core": {
         "label": "Платформа"
@@ -41,7 +35,7 @@
         },
         "kbDeploy": {
           "title": "kb-deploy",
-          "description": "Деплой в прод до того как Kubernetes стал нужен"
+          "description": "Деплой в прод до того, как понадобится Kubernetes"
         },
         "marketplace": {
           "title": "Marketplace",
@@ -77,7 +71,7 @@
       "product": {
         "plugins": {
           "title": "Plugins",
-          "description": "Всё — плагин. Каждый плагин открытый код"
+          "description": "Всё построено как плагины с открытым кодом"
         },
         "gateway": {
           "title": "Gateway",
