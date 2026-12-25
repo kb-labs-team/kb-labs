@@ -118,6 +118,7 @@ func TestLiveExecutionYAMLSpecExecutesAllScenarios(t *testing.T) {
 	requirePrebuilt(t, filepath.Join(repoRoot, "adapters", "sqlite", "dist", "index.js"), "adapters-sqlite")
 	requirePrebuilt(t, filepath.Join(repoRoot, "adapters", "log-document", "dist", "index.js"), "adapters-log-document")
 	requirePrebuilt(t, filepath.Join(repoRoot, "services", "rest-api", "app", "dist", "index.js"), "rest-api-app")
+	requirePrebuilt(t, filepath.Join(repoRoot, "studio", "app", "dist", "index.html"), "studio-app")
 
 	journeyDir := filepath.Join(repoRoot, "tools", "kb-journey")
 	harnessJS := filepath.Join(journeyDir, "suites", "execution", "testdata", "yaml_live_execution_harness.mjs")
