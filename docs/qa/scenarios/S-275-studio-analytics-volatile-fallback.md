@@ -16,7 +16,7 @@ Understand that analytics stats from the in-memory fallback describe only the cu
 
 ## Prerequisites
 
-- [ ] A local or secured platform with Studio, started with no persistent analytics binding resolved. At the platform root, `kb adapter unbind analytics` removes the binding.
+- [ ] A local or secured platform with Studio, started with no persistent analytics binding resolved. At the platform root, `kb marketplace unbind analytics` removes the binding.
 
 ## Steps
 

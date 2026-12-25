@@ -1,0 +1,146 @@
+schema: kb.journey-spec/v1
+name: marketplace-unified-cli
+description: Declarative S-435 coverage for the flat kb marketplace <action> CLI cutover, distinct link/unlink and slots/bind/unbind semantics, CLI trust/sources parity, and removal of legacy groups while keeping kb hub and kb scaffold intact.
+cases:
+  - S-435.1
+  - S-435.2
+  - S-435.3
+  - S-435.4
+  - S-435.5
+vars:
+  kbBin: kb
+  localPluginDir: cli-cutover-plugin
+scenarios:
+  - id: flat-marketplace-cli-contract
+    name: Verify flat kb marketplace commands, link/unlink separation, strict scope safety, adapter slots, trust/sources parity, and legacy removal
+    cases:
+      - S-435.1
+      - S-435.2
+      - S-435.3
+      - S-435.4
+      - S-435.5
+    steps:
+      - id: marketplace-info-agents
+        name: Inspect @kb-labs/agents via kb marketplace info --json and verify real routes and permissions
+        cases:
+          - S-435.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - info
+            - "@kb-labs/agents"
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/agents"
+            - "/p/agent"
+          noSecret: true
+      - id: reject-project-install-without-project
+        name: Refuse silent platform fallback when installing a project plugin outside a registered project
+        cases:
+          - S-435.2
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --json
+          cwd: /tmp
+        expect:
+          contains:
+            - "--scope"
+          noSecret: true
+      - id: marketplace-slots-json
+        name: Verify kb marketplace slots --json reports effective bindings separately from list --kind adapter
+        cases:
+          - S-435.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - slots
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "slots"
+          noSecret: true
+      - id: marketplace-trust-list
+        name: Verify kb marketplace trust list --json reports trust grant state
+        cases:
+          - S-435.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - trust
+            - list
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "grants"
+          noSecret: true
+      - id: reject-legacy-marketplace-plugins-group
+        name: Confirm removed kb marketplace plugins list fails cleanly as unknown command
+        cases:
+          - S-435.5
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --json
+        expect:
+          contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
+          noSecret: true
+      - id: reject-legacy-adapter-group
+        name: Confirm removed kb adapter list fails cleanly as unknown command
+        cases:
+          - S-435.5
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+        expect:
+          contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
+          noSecret: true
+      - id: verify-kb-hub-intact
+        name: Confirm kb hub authoring CLI remains available
+        cases:
+          - S-435.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - hub
+            - --help
+        expect:
+          exitCode: 0
+          contains:
+            - "publish"
+          noSecret: true
+      - id: verify-kb-scaffold-intact
+        name: Confirm kb scaffold run plugin remains available
+        cases:
+          - S-435.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - plugin
+            - --help
+        expect:
+          exitCode: 0
+          noSecret: true

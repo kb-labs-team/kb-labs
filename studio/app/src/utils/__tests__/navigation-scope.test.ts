@@ -7,7 +7,7 @@ describe('Studio navigation scope', () => {
     const commands = getCommands({
       navigate: vi.fn(), resolvedTheme: 'light' as const, toggleTheme: vi.fn(), refreshRegistry: vi.fn(),
       invalidateCache: vi.fn(),
-      access: { canAdminister: true, canViewPlatform: true, canViewMcp: true, canViewUsers: false, canViewInvites: false, isMachine: true },
+      access: { canAdminister: true, canViewMarketplace: true, canManageMarketplaceTrust: true, canViewPlatform: true, canViewMcp: true, canViewUsers: false, canViewInvites: false, isMachine: true },
     });
     expect(commands.some(command => command.path === '/settings')).toBe(true);
     expect(commands.some(command => command.path === '/admin')).toBe(true);
@@ -23,11 +23,11 @@ describe('Studio navigation scope', () => {
     };
     const member = getCommands({
       ...config,
-      access: { canAdminister: false, canViewPlatform: false, canViewMcp: false, canViewUsers: false, canViewInvites: false, isMachine: false },
+      access: { canAdminister: false, canViewMarketplace: false, canManageMarketplaceTrust: false, canViewPlatform: false, canViewMcp: false, canViewUsers: false, canViewInvites: false, isMachine: false },
     });
     const admin = getCommands({
       ...config,
-      access: { canAdminister: true, canViewPlatform: true, canViewMcp: true, canViewUsers: false, canViewInvites: false, isMachine: true },
+      access: { canAdminister: true, canViewMarketplace: true, canManageMarketplaceTrust: true, canViewPlatform: true, canViewMcp: true, canViewUsers: false, canViewInvites: false, isMachine: true },
     });
     for (const path of ['/admin/platform/overview', '/admin/api-routes']) {
       expect(member.some(command => command.path === path)).toBe(false);
@@ -41,6 +41,8 @@ describe('Studio navigation scope', () => {
       invalidateCache: vi.fn(),
       access: {
         canAdminister: true,
+        canViewMarketplace: true,
+        canManageMarketplaceTrust: true,
         canViewPlatform: true,
         canViewMcp: true,
         canViewUsers: true,
@@ -60,6 +62,8 @@ describe('Studio navigation scope', () => {
       invalidateCache: vi.fn(),
       access: {
         canAdminister: false,
+        canViewMarketplace: false,
+        canManageMarketplaceTrust: false,
         canViewPlatform: false,
         canViewMcp: false,
         canViewUsers: false,

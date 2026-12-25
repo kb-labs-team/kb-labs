@@ -104,8 +104,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - platform
             - --json
@@ -140,8 +139,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - add
+                        - link
             - --link
             - /path/outside/scope/plugin
         expect:
@@ -156,8 +154,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - platform
         expect:

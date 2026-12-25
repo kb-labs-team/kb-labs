@@ -42,6 +42,10 @@ export const PERMISSIONS = Object.freeze({
   PROJECTS_WRITE: 'projects:write',
   PLUGINS_READ: 'plugins:read',
   PLUGINS_WRITE: 'plugins:write',
+  /** Read Marketplace catalog and installed package inventories in Studio/API. */
+  MARKETPLACE_READ: 'marketplace:read',
+  /** Grant or revoke administrative trust for side-loaded / untrusted Marketplace packages. */
+  MARKETPLACE_TRUST: 'marketplace:trust',
   WORKFLOWS_READ: 'workflows:read',
   WORKFLOWS_WRITE: 'workflows:write',
   ACCOUNT_READ: 'account:read',

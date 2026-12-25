@@ -43,4 +43,20 @@ describe('marketplace system command group', () => {
       error: expect.objectContaining({ code: envelope.code, message: envelope.message, hint: envelope.hint }),
     }));
   });
+
+  // case: S-435.1, S-435.3, S-435.4, S-435.5
+  it('registers the unified flat marketplace surface and removes legacy plugins/uninstall groups', () => {
+    const names = marketplaceGroup.commands.map((command) => command.name);
+    for (const expected of [
+      'search', 'info', 'list', 'install', 'update', 'remove',
+      'enable', 'disable', 'sync', 'doctor', 'link', 'unlink',
+      'slots', 'bind', 'unbind',
+    ]) {
+      expect(names).toContain(expected);
+    }
+    expect(names).not.toContain('uninstall');
+    const subgroupNames = (marketplaceGroup.subgroups ?? []).map((group) => group.name);
+    expect(subgroupNames).toEqual(expect.arrayContaining(['trust', 'sources']));
+    expect(subgroupNames).not.toContain('plugins');
+  });
 });

@@ -14,9 +14,9 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
       title: t('plugins.capabilities.command', undefined, 'Command'),
       dataIndex: 'path',
       key: 'path',
-      width: '26%',
+      width: '28%',
       render: (path: string) => (
-        <UIText weight="semibold" style={{ fontFamily: token.fontFamilyCode, overflowWrap: 'anywhere' }}>
+        <UIText weight="semibold" style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
           {path}
         </UIText>
       ),
@@ -25,24 +25,27 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
       title: t('plugins.common.description', undefined, 'Description'),
       dataIndex: 'describe',
       key: 'describe',
-      width: '32%',
-      render: (desc) => (typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'),
+      render: (desc) => (
+        <UIText style={{ fontSize: 12.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+          {typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'}
+        </UIText>
+      ),
     },
     {
       title: t('plugins.common.flags', undefined, 'Flags'),
       dataIndex: 'flags',
       key: 'flags',
-      width: '24%',
+      width: 180,
       render: (flags) => {
         if (!flags?.length) {
           return <UIText color="secondary">{t('plugins.common.none', undefined, 'None')}</UIText>;
         }
-        const visible = flags.slice(0, 4);
+        const visible = flags.slice(0, 2);
         const remaining = flags.length - visible.length;
         return (
           <UISpace wrap size={4}>
             {visible.map((flag: any) => (
-              <UITag key={flag.name}>
+              <UITag key={flag.name} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 --{flag.name}
                 {flag.required && <UIText color="error">*</UIText>}
               </UITag>
@@ -54,30 +57,6 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
         );
       },
     },
-    {
-      title: t('plugins.common.handler', undefined, 'Handler'),
-      dataIndex: 'handler',
-      key: 'handler',
-      width: '18%',
-      ellipsis: true,
-      render: (handler) => (
-        <UIText
-          title={String(handler ?? '')}
-          style={{
-            display: 'block',
-            maxWidth: '100%',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            fontSize: 11.5,
-            color: 'var(--text-tertiary)',
-            fontFamily: token.fontFamilyCode,
-          }}
-        >
-          {handler}
-        </UIText>
-      ),
-    },
   ];
 
   return (
@@ -88,7 +67,7 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
         rowKey="path"
         size="small"
         tableLayout="fixed"
-        scroll={{ x: 860 }}
+        scroll={{}}
         pagination={false}
         mobileCardRender={(record: any) => (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -107,35 +86,47 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
           </div>
         )}
         expandable={{
+          columnWidth: 36,
+          rowExpandable: (record) => Boolean((record.flags && record.flags.length > 0) || record.handler),
           expandedRowRender: (record) =>
-            record.flags && record.flags.length > 0 ? (
-              <div style={{ margin: 0, paddingLeft: 48 }}>
-                <UITitle level={5}>{t('plugins.common.flags', undefined, 'Flags')}</UITitle>
-                {record.flags.map((flag: any) => (
-                  <div key={flag.name} style={{ marginBottom: 8 }}>
-                    <UISpace wrap size={6}>
-                      <UIText style={{ fontFamily: token.fontFamilyCode }}>
-                        --{flag.name}
-                      </UIText>
-                      {flag.alias && <UIText color="secondary">(-{flag.alias})</UIText>}
-                      {flag.required && <UITag variant="error">{t('plugins.common.required', undefined, 'Required')}</UITag>}
-                      <UITag>{flag.type}</UITag>
-                      {flag.default !== undefined && (
-                        <UITag>
-                          {t('plugins.capabilities.defaultValue', { value: typeof flag.default === 'object' ? JSON.stringify(flag.default) : String(flag.default) }, 'Default: {value}')}
-                        </UITag>
-                      )}
-                      {flag.choices && flag.choices.length > 0 && (
-                        <UITag>
-                          {t('plugins.capabilities.choices', { values: flag.choices.join(', ') }, 'Choices: {values}')}
-                        </UITag>
-                      )}
-                    </UISpace>
-                    <div>
-                      <UIText color="secondary">{flag.description || '--'}</UIText>
-                    </div>
+            (record.flags && record.flags.length > 0) || record.handler ? (
+              <div style={{ margin: 0, paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {record.handler && (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    <strong>{t('plugins.common.handler', undefined, 'Handler')}: </strong>
+                    <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere' }}>{record.handler}</UIText>
                   </div>
-                ))}
+                )}
+                {record.flags && record.flags.length > 0 && (
+                  <div>
+                    <UITitle level={5}>{t('plugins.common.flags', undefined, 'Flags')}</UITitle>
+                    {record.flags.map((flag: any) => (
+                      <div key={flag.name} style={{ marginBottom: 8 }}>
+                        <UISpace wrap size={6}>
+                          <UIText style={{ fontFamily: token.fontFamilyCode }}>
+                            --{flag.name}
+                          </UIText>
+                          {flag.alias && <UIText color="secondary">(-{flag.alias})</UIText>}
+                          {flag.required && <UITag variant="error">{t('plugins.common.required', undefined, 'Required')}</UITag>}
+                          <UITag>{flag.type}</UITag>
+                          {flag.default !== undefined && (
+                            <UITag>
+                              {t('plugins.capabilities.defaultValue', { value: typeof flag.default === 'object' ? JSON.stringify(flag.default) : String(flag.default) }, 'Default: {value}')}
+                            </UITag>
+                          )}
+                          {flag.choices && flag.choices.length > 0 && (
+                            <UITag>
+                              {t('plugins.capabilities.choices', { values: flag.choices.join(', ') }, 'Choices: {values}')}
+                            </UITag>
+                          )}
+                        </UISpace>
+                        <div>
+                          <UIText color="secondary">{flag.description || '--'}</UIText>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : null,
         }}

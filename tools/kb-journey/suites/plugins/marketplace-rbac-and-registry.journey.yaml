@@ -1,0 +1,130 @@
+schema: kb.journey-spec/v1
+name: marketplace-rbac-and-registry
+description: Declarative S-431 coverage for Marketplace RBAC visibility, role-tiered UI, server-side authorization parity, project switch safety, end-to-end Registry install route, and partial inventory failure honesty.
+cases:
+  - S-431.1
+  - S-431.2
+  - S-431.3
+  - S-431.4
+  - S-431.5
+  - S-431.6
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+  viewerEmail: "viewer@kb-labs.local"
+  viewerPasswordEnv: KB_JOURNEY_VIEWER_PASSWORD
+  projectAId: "${{ env.KB_JOURNEY_PROJECT_ALPHA_CLI_ID }}"
+  projectBRoot: "${{ env.KB_JOURNEY_PROJECT_BETA_DIR }}"
+  registryPluginId: "@kb-labs/commit"
+  registryPluginVersion: "${{ env.KB_CANDIDATE_COMMIT_VERSION }}"
+scenarios:
+  - id: marketplace-rbac-ui-and-partial-errors
+    name: Verify hidden Marketplace for ordinary users, role-tiered controls with wildcard support, project-switch safety, and partial inventory failures
+    cases:
+      - S-431.1
+      - S-431.2
+      - S-431.4
+      - S-431.6
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-health-rbac
+        name: Confirm gateway health before running Marketplace RBAC Studio checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: marketplace-rbac-playwright
+        name: Run Playwright live Marketplace RBAC visibility, wildcard controls, project switch, and partial error specs
+        cases:
+          - S-431.1
+          - S-431.2
+          - S-431.4
+          - S-431.6
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/marketplace-v2.spec.ts
+            - --grep
+            - '@S-431\.(1|2|4|6)\b'
+
+  - id: marketplace-server-parity-and-registry-install
+    name: Enforce unified server-side PDP parity across Host, Gateway, and Marketplace API and complete end-to-end Registry install
+    cases:
+      - S-431.3
+      - S-431.5
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: viewer-login
+        name: Authenticate viewer principal without marketplace:read permission
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.viewerEmail }}"
+          passwordEnv: "${{ vars.viewerPasswordEnv }}"
+          role: member
+          mode: secured
+      - id: deny-viewer-marketplace-packages
+        name: Reject viewer direct GET /api/v1/marketplace/packages across Gateway and Marketplace API
+        cases:
+          - S-431.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/marketplace/packages?scope=project&projectRoot=${{ vars.projectBRoot }}"
+          headers:
+            Authorization: "Bearer ${{ steps.viewer-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-viewer-host-plugins
+        name: Reject viewer direct GET /api/v1/plugins inventory request on Host API
+        cases:
+          - S-431.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/plugins?projectId=${{ vars.projectAId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.viewer-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: allow-public-registry-catalog
+        name: Preserve public Registry catalog browse contract for authenticated readers
+        cases:
+          - S-431.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/marketplace/registry/catalog/status"
+          headers:
+            Authorization: "Bearer ${{ steps.viewer-login.out.token }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: registry-install-e2e
+        name: Install Registry plugin end-to-end through /api/v1/marketplace/packages/registry/install with zero 404 or npm fallback
+        cases:
+          - S-431.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/marketplace/packages/registry/install"
+          json:
+            spec: "${{ vars.registryPluginId }}@${{ vars.registryPluginVersion }}"
+            scope: project
+            projectRoot: "${{ vars.projectAPath }}"
+        expect:
+          status: 200
+          contains:
+            - "@kb-labs/commit"
+            - "registry"
+          noSecret: true

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { UIButton, UICodeBlock, UICopyButton, UIIcon, UIModal, UITag, UIText } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { permissionLabels } from './marketplace-detail-helpers';
@@ -213,6 +213,9 @@ export function SharePluginModal({
     () => sanitizePermissionLabels(permissions),
     [permissions],
   );
+  const [showAllPermissions, setShowAllPermissions] = useState(false);
+  const visiblePermissions = showAllPermissions ? declaredPermissions : declaredPermissions.slice(0, 8);
+  const hiddenPermissionsCount = Math.max(0, declaredPermissions.length - visiblePermissions.length);
 
   const sectionStyle: React.CSSProperties = {
     display: 'flex',
@@ -292,13 +295,24 @@ export function SharePluginModal({
             </span>
           </div>
           {declaredPermissions.length > 0 ? (
-            <div style={tagListStyle} translate="no">
-              {declaredPermissions.map((label) => (
-                <UITag key={label} variant="neutral">
-                  <code>{label}</code>
-                </UITag>
-              ))}
-            </div>
+            <>
+              <div style={tagListStyle} translate="no">
+                {visiblePermissions.map((label) => (
+                  <UITag key={label} variant="neutral">
+                    <code>{label}</code>
+                  </UITag>
+                ))}
+              </div>
+              {declaredPermissions.length > 8 && (
+                <div>
+                  <UIButton variant="text" size="small" style={{ paddingInline: 0 }} onClick={() => setShowAllPermissions((prev) => !prev)}>
+                    {showAllPermissions
+                      ? t('plugins.trust.hidePermissions', undefined, 'Hide permissions')
+                      : t('plugins.trust.moreCount', { count: hiddenPermissionsCount }, '+{count} more')}
+                  </UIButton>
+                </div>
+              )}
+            </>
           ) : (
             <UIText variant="body-sm" color="secondary">
               {t('plugins.detail.sharePermissionsEmpty', undefined, 'No extra permissions declared.')}

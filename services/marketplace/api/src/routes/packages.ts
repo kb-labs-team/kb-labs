@@ -24,7 +24,12 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { EntityKind } from '@kb-labs/plugin-contracts';
-import { adapterManifestProvidesSlot, type AdapterManifest } from '@kb-labs/core-platform';
+import {
+  adapterManifestProvidesSlot,
+  computePermissionsFingerprint,
+  extractPermissionLabels,
+  type AdapterManifest,
+} from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import type { InstallResultEntry } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
@@ -41,6 +46,56 @@ import {
   queryScopeBodySchemaFragment,
   scopeBodySchemaFragment,
 } from '../scope-parser.js';
+
+interface PermissionApprovalPayload {
+  targetDigest?: string;
+  permissionsFingerprint?: string;
+  approved?: boolean;
+}
+
+function enforcePermissionDiffApproval(
+  body: {
+    currentPermissions?: unknown;
+    nextPermissions?: unknown;
+    permissionApproval?: PermissionApprovalPayload;
+  },
+  reply: { code: (status: number) => { send: (payload: unknown) => unknown } },
+): boolean {
+  if (body.nextPermissions === undefined) {
+    return true;
+  }
+  const current = extractPermissionLabels(body.currentPermissions);
+  const next = extractPermissionLabels(body.nextPermissions);
+  const currentSet = new Set(current);
+  const nextSet = new Set(next);
+  const addedPermissions = next.filter((perm) => !currentSet.has(perm));
+  const removedPermissions = current.filter((perm) => !nextSet.has(perm));
+  if (addedPermissions.length === 0) {
+    return true;
+  }
+  const permissionsFingerprint = computePermissionsFingerprint(next);
+  const approval = body.permissionApproval;
+  if (
+    approval?.approved === true
+    && approval.permissionsFingerprint === permissionsFingerprint
+  ) {
+    return true;
+  }
+  reply.code(409).send({
+    ok: false,
+    error: {
+      code: 'KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED',
+      message: 'This install or update expands plugin permissions and requires explicit approval.',
+      details: {
+        addedPermissions,
+        removedPermissions,
+        permissionsFingerprint,
+        ...(approval?.targetDigest ? { targetDigest: approval.targetDigest } : {}),
+      },
+    },
+  });
+  return false;
+}
 
 function isCatalogTransportError(error: unknown): error is RegistryCatalogClientError {
   return error instanceof RegistryCatalogClientError;
@@ -209,6 +264,7 @@ async function existingPlatformEntryProvidesAuthProvider(
 }
 
 export function registerPackagesRoutes(app: FastifyInstance): void {
+  // Public Registry catalog routes remain browsable without marketplace:read (S-338.9).
   app.get('/registry/catalog/status', {
     schema: { tags: ['Marketplace'], summary: 'Check trusted Registry catalog install availability' },
   }, async (_request, reply) => reply.send(app.marketplace.registryCatalogStatus()));
@@ -296,14 +352,36 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
           dev: { type: 'boolean', description: 'Install as dev dependency' },
           replace: { type: 'boolean', description: 'Replace an existing local or pinned entry with a local build in local topology' },
           token: { type: 'string', description: 'Share token for private kb: packages (kbrt_...)' },
+          currentPermissions: {},
+          nextPermissions: {},
+          permissionApproval: {
+            type: 'object',
+            properties: {
+              targetDigest: { type: 'string' },
+              permissionsFingerprint: { type: 'string' },
+              approved: { type: 'boolean' },
+            },
+            additionalProperties: false,
+          },
           ...scopeBodySchemaFragment,
         },
       },
     },
   }, async (request, reply) => {
-    const body = request.body as { specs: string[]; dev?: boolean; replace?: boolean; token?: string; kind?: string } & Record<string, unknown>;
+    const body = request.body as {
+      specs: string[];
+      dev?: boolean;
+      replace?: boolean;
+      token?: string;
+      kind?: string;
+      currentPermissions?: unknown;
+      nextPermissions?: unknown;
+      permissionApproval?: PermissionApprovalPayload;
+    } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
+    if (!enforcePermissionDiffApproval(body, reply)) { return; }
     if (body.kind === 'authProvider' && !requireOwnerReauthenticatedForAuthProvider(request.headers, reply)) {
       return;
     }
@@ -381,6 +459,70 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     return reply.code(201).send({ ok: true, data: result });
   });
 
+  app.post('/packages/registry/install', {
+    schema: {
+      tags: ['Marketplace'],
+      summary: 'Install a plugin from the configured Registry into the target scope',
+      body: {
+        type: 'object',
+        required: ['spec'],
+        properties: {
+          spec: { type: 'string', minLength: 1, description: 'Canonical Registry plugin identity and exact version' },
+          currentPermissions: {},
+          nextPermissions: {},
+          permissionApproval: {
+            type: 'object',
+            properties: {
+              targetDigest: { type: 'string' },
+              permissionsFingerprint: { type: 'string' },
+              approved: { type: 'boolean' },
+            },
+            additionalProperties: false,
+          },
+          ...scopeBodySchemaFragment,
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const body = request.body as {
+      spec: string;
+      currentPermissions?: unknown;
+      nextPermissions?: unknown;
+      permissionApproval?: PermissionApprovalPayload;
+    } & Record<string, unknown>;
+    const ctx = parseMutatingScope(body);
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
+    if (!enforcePermissionDiffApproval(body, reply)) { return; }
+    if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
+      const pkgId = extractPackageIdFromSpec(body.spec);
+      if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
+        requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+        return;
+      }
+    }
+    const result = await app.observability.observeOperation(
+      'marketplace.install.registry',
+      () => app.marketplace.installRegistryPackage(ctx, body.spec),
+    );
+    if (!isOwnerReauthenticatedHeaders(request.headers) && Array.isArray(result?.installed)) {
+      const authEntries: string[] = [];
+      for (const entry of result.installed) {
+        if (await installEntryProvidesAuthProvider(entry)) {
+          authEntries.push(entry.id);
+        }
+      }
+      if (authEntries.length > 0) {
+        if (typeof app.marketplace.uninstall === 'function') {
+          await app.marketplace.uninstall(ctx, authEntries).catch(() => undefined);
+        }
+        requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+        return;
+      }
+    }
+    return reply.code(201).send(result);
+  });
+
   // POST /packages/uninstall — uninstall one or more packages
   app.post('/packages/uninstall', {
     schema: {
@@ -398,7 +540,8 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageIds: string[] } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
     if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
       for (const pkgId of body.packageIds ?? []) {
         if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
@@ -431,7 +574,8 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
     if (
       ctx.scope === 'platform' &&
       !isOwnerReauthenticatedHeaders(request.headers) &&
@@ -464,7 +608,8 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
     if (
       ctx.scope === 'platform' &&
       !isOwnerReauthenticatedHeaders(request.headers) &&
@@ -489,14 +634,32 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
         type: 'object',
         properties: {
           packageIds: { type: 'array', items: { type: 'string' }, description: 'Specific ids to update; omit for "all installed"' },
+          currentPermissions: {},
+          nextPermissions: {},
+          permissionApproval: {
+            type: 'object',
+            properties: {
+              targetDigest: { type: 'string' },
+              permissionsFingerprint: { type: 'string' },
+              approved: { type: 'boolean' },
+            },
+            additionalProperties: false,
+          },
           ...scopeBodySchemaFragment,
         },
       },
     },
   }, async (request, reply) => {
-    const body = (request.body ?? {}) as { packageIds?: string[] } & Record<string, unknown>;
+    const body = (request.body ?? {}) as {
+      packageIds?: string[];
+      currentPermissions?: unknown;
+      nextPermissions?: unknown;
+      permissionApproval?: PermissionApprovalPayload;
+    } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
+    if (!enforcePermissionDiffApproval(body, reply)) { return; }
     if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
       for (const pkgId of body.packageIds ?? []) {
         if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
@@ -531,7 +694,8 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { path: string; external?: boolean; manifest?: unknown } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
     if (
       !isOwnerReauthenticatedHeaders(request.headers) &&
       (manifestProvidesAuthProvider(body.manifest) || await packageRootProvidesAuthProvider(body.path))
@@ -563,7 +727,8 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
     if (
       ctx.scope === 'platform' &&
       !isOwnerReauthenticatedHeaders(request.headers) &&

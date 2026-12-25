@@ -382,7 +382,7 @@ export function registerPlatformRoutes(
           adapter = (governed as unknown as Record<string, unknown>)[adapterName];
           if (!adapter) {
             return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
-              details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+              details: { service: adapterName, adapter: adapterName, command: `kb marketplace bind ${adapterName}` },
             }));
           }
           // Reading a property on createDeniedService() throws PermissionError synchronously.
@@ -400,7 +400,7 @@ export function registerPlatformRoutes(
         const rawAdapter = resolveAdapter(adapterName);
         if (!rawAdapter) {
           return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
-            details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+            details: { service: adapterName, adapter: adapterName, command: `kb marketplace bind ${adapterName}` },
           }));
         }
         try {
@@ -425,7 +425,7 @@ export function registerPlatformRoutes(
           adapter = (governed as unknown as Record<string, unknown>)[adapterName];
           if (!adapter) {
             return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
-              details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+              details: { service: adapterName, adapter: adapterName, command: `kb marketplace bind ${adapterName}` },
             }));
           }
           method = (adapter as Record<string, unknown>)[methodName];
@@ -442,7 +442,7 @@ export function registerPlatformRoutes(
         adapter = resolveAdapter(adapterName);
         if (!adapter) {
           return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
-            details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+            details: { service: adapterName, adapter: adapterName, command: `kb marketplace bind ${adapterName}` },
           }));
         }
         // 4. Check method exists on adapter

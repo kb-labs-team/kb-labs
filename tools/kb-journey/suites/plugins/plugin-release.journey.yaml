@@ -59,7 +59,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - uninstall
+            - remove
             - "${{ vars.pluginPkg }}"
             - --json
           cwd: "${{ vars.repoPath }}"

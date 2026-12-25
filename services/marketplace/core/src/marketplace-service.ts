@@ -316,6 +316,16 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     this.strategies.set(strategy.kind, strategy);
   }
 
+  /** Protected platform root used for platform-owned trust grants (`S-433.1`). */
+  getPlatformRoot(): string {
+    return this.roots.platformRoot;
+  }
+
+  /** Whether local filesystem paths (`--link` / `live-dev-path`) are allowed on this host. */
+  allowsLocalPaths(): boolean {
+    return this.allowLocalPaths;
+  }
+
   /**
    * Install the platform candidate's exact adapter pins as one Marketplace
    * transaction. All archive pins are verified before package-manager mutation.
@@ -751,6 +761,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     return this.withScopeMutation(scopeRoot, 'platform', () => this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'adapter', 'registry', 'catalog'));
   }
 
+  /** Install one exact Registry plugin release into the target scope (no npm fallback). */
+  async installRegistryPackage(ctx: ScopeContext, spec: string): Promise<InstallResult> {
+    this.requireTrustedRegistryInstallSource();
+    if (!getExactSpecVersion(spec)) {
+      throw new InvalidEntityError('Registry plugin installation requires a canonical identity and exact version.');
+    }
+    const scopeRoot = resolveScopeRoot(this.roots, ctx);
+    return this.withScopeMutation(scopeRoot, ctx.scope, () =>
+      this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'plugin', 'registry', 'catalog'),
+    );
+  }
+
   private requireTrustedRegistryInstallSource(): void {
     if (!this.hasTrustedRegistryInstallSource()) { throw this.registryCatalogConfigurationError(); }
   }
@@ -857,7 +879,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             details: { package: id, scope: ctx.scope },
           }));
         }
-        if (entry.marketplaceSourceChannel !== 'ordered') {
+        if (entry.marketplaceSourceChannel !== 'ordered' && entry.marketplaceSourceChannel !== 'catalog') {
           throw this.registryUpdateConfigurationError(entry, id);
         }
         const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
@@ -1434,7 +1456,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     if (refStatus === 'referenced') {
       throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
         details: { package: resolved.id, scope },
-        hint: `Do not replace ${resolved.id}@${resolved.version} while it is referenced by an active lock. Verify the source publication or run "kb marketplace uninstall ${resolved.id} --scope ${scope}" first, then retry installation.`,
+        hint: `Do not replace ${resolved.id}@${resolved.version} while it is referenced by an active lock. Verify the source publication or run "kb marketplace remove ${resolved.id} --scope ${scope}" first, then retry installation.`,
       }));
     }
     if (refStatus === 'unverifiable') {
@@ -1933,7 +1955,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         diagnosticCode: failure.diagnosticCode ?? event?.code ?? 'PLUGIN_DISCOVERY_FAILED',
         message: failure.message,
         path: event?.context?.filePath,
-        remediation: failure.remediation ?? event?.remediation ?? `Run "kb marketplace plugins doctor --scope ${ctx.scope}" after correcting this plugin.`,
+        remediation: failure.remediation ?? event?.remediation ?? `Run "kb marketplace doctor --scope ${ctx.scope}" after correcting this plugin.`,
       });
     }
     const failedPluginIds = new Set(discovery.failures.map(failure => failure.id));
@@ -1945,7 +1967,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         packageId: pluginId,
         diagnosticCode: event.code,
         message: event.message,
-        remediation: event.remediation ?? `Run "kb marketplace plugins doctor --scope ${ctx.scope}" after correcting this plugin.`,
+        remediation: event.remediation ?? `Run "kb marketplace doctor --scope ${ctx.scope}" after correcting this plugin.`,
       });
     }
 

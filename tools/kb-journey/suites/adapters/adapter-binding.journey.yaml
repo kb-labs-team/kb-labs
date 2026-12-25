@@ -288,7 +288,7 @@ scenarios:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
+            - marketplace
             - bind
             - storage
             - "@kb-labs/not-installed"
@@ -327,7 +327,7 @@ scenarios:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
+            - marketplace
             - bind
             - storage
             - "@kb-labs/not-installed"
@@ -505,8 +505,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - add
+                        - link
             - --scope
             - platform
             - --link
@@ -553,8 +552,8 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
-            - list
+            - marketplace
+            - slots
             - --json
           cwd: "${{ vars.platformRoot }}"
         expect:
@@ -623,8 +622,8 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
-            - list
+            - marketplace
+            - slots
             - --json
           cwd: "${{ vars.commitProjectPath }}"
         expect:

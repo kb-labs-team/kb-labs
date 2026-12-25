@@ -1,0 +1,264 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadAdapterManifest } from './adapter-manifest-loader.js';
+import {
+  computePermissionsFingerprint,
+  evaluatePackageTrust,
+  getInstalledAdapterTrustBlockReason,
+  isPluginExecutionApprovedForRoots,
+  readMarketplaceTrustStore,
+  revokeMarketplaceTrustGrant,
+  upsertMarketplaceTrustGrant,
+} from './marketplace-trust.js';
+
+const temps: string[] = [];
+
+function makeTempRoot(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kb-trust-test-'));
+  temps.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (temps.length > 0) {
+    rmSync(temps.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('marketplace-trust', () => {
+  // case: S-434.2
+  it('never grants Official tier based solely on @kb-labs/* prefix without verified key', () => {
+    const store = readMarketplaceTrustStore(makeTempRoot());
+    const spoofed = evaluatePackageTrust(store, {
+      id: '@kb-labs/spoofed',
+      kind: 'plugin',
+      scope: 'project',
+      version: '1.0.0',
+      source: 'local',
+      signatureStatus: 'unsigned',
+    });
+    expect(spoofed.tier).toBe('untrusted');
+    expect(spoofed.executionApproved).toBe(false);
+
+    const official = evaluatePackageTrust(store, {
+      id: '@kb-labs/agents',
+      kind: 'plugin',
+      scope: 'project',
+      version: '1.0.0',
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      keyId: 'key-official-a',
+      officialKeyFingerprints: ['key-official-a'],
+      corporateKeyFingerprints: ['key-corp-b'],
+    });
+    expect(official.tier).toBe('official');
+    expect(official.executionApproved).toBe(true);
+
+    const verifiedOrg = evaluatePackageTrust(store, {
+      id: '@acme/deploy',
+      kind: 'plugin',
+      scope: 'project',
+      version: '1.0.0',
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      keyId: 'key-corp-b',
+      officialKeyFingerprints: ['key-official-a'],
+      corporateKeyFingerprints: ['key-corp-b'],
+    });
+    expect(verifiedOrg.tier).toBe('verified-org');
+    expect(verifiedOrg.executionApproved).toBe(true);
+
+    const community = evaluatePackageTrust(store, {
+      id: 'alice/helper',
+      kind: 'plugin',
+      scope: 'project',
+      version: '1.0.0',
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      keyId: 'key-community-c',
+      officialKeyFingerprints: ['key-official-a'],
+      corporateKeyFingerprints: ['key-corp-b'],
+    });
+    expect(community.tier).toBe('community');
+    expect(community.executionApproved).toBe(true);
+  });
+
+  // case: S-433.1, S-433.4, S-433.5
+  it('stores pinned grants outside marketplace.lock and auto-revokes on version, digest, or permissions drift', () => {
+    const platformRoot = makeTempRoot();
+    const fpV1 = computePermissionsFingerprint({ fs: { read: ['src/**'] } });
+    upsertMarketplaceTrustGrant(platformRoot, {
+      id: 'my-local-plugin',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+      mode: 'pinned',
+      version: '1.0.0',
+      artifactSha256: 'a'.repeat(64),
+      source: 'local',
+      permissionsFingerprint: fpV1,
+      grantedAt: '2026-12-26T00:00:00.000Z',
+      grantedBy: 'admin@example.com',
+    });
+
+    const store = readMarketplaceTrustStore(platformRoot);
+    const exact = evaluatePackageTrust(store, {
+      id: 'my-local-plugin',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+      version: '1.0.0',
+      artifactSha256: 'a'.repeat(64),
+      source: 'local',
+      permissions: { fs: { read: ['src/**'] } },
+    });
+    expect(exact.tier).toBe('trusted-local');
+    expect(exact.executionApproved).toBe(true);
+
+    const digestDrift = evaluatePackageTrust(store, {
+      id: 'my-local-plugin',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+      version: '1.0.0',
+      artifactSha256: 'b'.repeat(64),
+      source: 'local',
+      permissions: { fs: { read: ['src/**'] } },
+    });
+    expect(digestDrift.tier).toBe('untrusted');
+    expect(digestDrift.executionApproved).toBe(false);
+    expect(digestDrift.driftReason).toBe('digest');
+
+    const versionDrift = evaluatePackageTrust(store, {
+      id: 'my-local-plugin',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+      version: '1.0.1',
+      artifactSha256: 'a'.repeat(64),
+      source: 'local',
+      permissions: { fs: { read: ['src/**'] } },
+    });
+    expect(versionDrift.driftReason).toBe('version');
+
+    const permDrift = evaluatePackageTrust(store, {
+      id: 'my-local-plugin',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+      version: '1.0.0',
+      artifactSha256: 'a'.repeat(64),
+      source: 'local',
+      permissions: { fs: { read: ['**/*'] } },
+    });
+    expect(permDrift.driftReason).toBe('permissions');
+
+    expect(revokeMarketplaceTrustGrant(platformRoot, {
+      id: 'my-local-plugin',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+    })).toBe(true);
+    expect(readMarketplaceTrustStore(platformRoot).grants).toHaveLength(0);
+  });
+
+  // case: S-433.2
+  it('blocks untrusted installed adapter BEFORE dynamic import in loadAdapterManifest', async () => {
+    const platformRoot = makeTempRoot();
+    const adapterDir = path.join(platformRoot, 'node_modules', '@untrusted', 'adapter');
+    mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
+    mkdirSync(adapterDir, { recursive: true });
+    writeFileSync(
+      path.join(adapterDir, 'package.json'),
+      JSON.stringify({ name: '@untrusted/adapter', version: '1.0.0', kb: { adapter: { manifest: './manifest.js' } } }),
+    );
+    // If dynamic import ran, this module would throw a loud sentinel error.
+    writeFileSync(
+      path.join(adapterDir, 'manifest.js'),
+      'throw new Error("SENTINEL_DYNAMIC_IMPORT_EXECUTED");',
+    );
+    writeFileSync(
+      path.join(platformRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          '@untrusted/adapter': {
+            version: '1.0.0',
+            source: 'local',
+            trust: 'untrusted',
+            signatureStatus: 'unsigned',
+            artifactSha256: 'c'.repeat(64),
+          },
+        },
+      }),
+    );
+
+    const blocked = await loadAdapterManifest({ spec: '@untrusted/adapter', platformRoot });
+    expect(blocked.kind).toBe('failed');
+    if (blocked.kind === 'failed') {
+      expect(blocked.reason).toContain('untrusted');
+      expect(blocked.reason).not.toContain('SENTINEL_DYNAMIC_IMPORT_EXECUTED');
+    }
+  });
+
+  // case: S-433.1, S-433.4, S-433.5
+  it('fails closed on corrupt lockfiles, local entries without trust field, digestless pinned grants, and cross-scope fallback', () => {
+    const platformRoot = makeTempRoot();
+    mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
+
+    // 1. Corrupt lockfile fails closed for both plugins and adapters
+    writeFileSync(path.join(platformRoot, '.kb', 'marketplace.lock'), '{ invalid json');
+    expect(isPluginExecutionApprovedForRoots('any-plugin', { platformRoot }).approved).toBe(false);
+    expect(getInstalledAdapterTrustBlockReason('any-adapter', platformRoot)).toContain('unreadable');
+
+    // 2. Local entry WITHOUT explicit trust field is still untrusted
+    writeFileSync(
+      path.join(platformRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          'local-dev': { link: './plugins/local-dev', enabled: true, source: 'local' },
+        },
+      }),
+    );
+    expect(isPluginExecutionApprovedForRoots('local-dev', { platformRoot }).approved).toBe(false);
+
+    // 3. Digestless pinned platform grant NEVER approves a project entry or unknown digest
+    const fp = computePermissionsFingerprint({});
+    upsertMarketplaceTrustGrant(platformRoot, {
+      id: 'local-dev',
+      kind: 'plugin',
+      scope: 'platform',
+      mode: 'pinned',
+      version: '1.0.0',
+      source: 'local',
+      permissionsFingerprint: fp,
+      grantedAt: '2026-12-26T00:00:00.000Z',
+      grantedBy: 'admin@example.com',
+    });
+    const store = readMarketplaceTrustStore(platformRoot);
+    expect(evaluatePackageTrust(store, {
+      id: 'local-dev',
+      kind: 'plugin',
+      scope: 'platform',
+      version: '1.0.0',
+      artifactSha256: 'a'.repeat(64),
+      source: 'local',
+      permissions: {},
+    }).executionApproved).toBe(false);
+
+    expect(evaluatePackageTrust(store, {
+      id: 'local-dev',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: 'proj-a',
+      version: '1.0.0',
+      artifactSha256: 'a'.repeat(64),
+      source: 'local',
+      permissions: {},
+    }).executionApproved).toBe(false);
+  });
+});

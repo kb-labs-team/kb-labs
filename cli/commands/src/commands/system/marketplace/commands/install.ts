@@ -10,6 +10,7 @@ interface InstallFlags {
   json?: boolean;
   scope?: string;
   token?: string;
+  'approve-permissions'?: boolean;
   'dry-run'?: boolean;
 }
 
@@ -98,18 +99,24 @@ export default defineCommand<unknown, InstallInput, InstallResultData>({
           dev: Boolean(flags.dev),
           ...(flags.replace ? { replace: true } : {}),
           ...(flags.token ? { token: flags.token } : {}),
+          ...(flags['approve-permissions'] ? { permissionApproval: { approved: true } } : {}),
           ...scopeBody(scopeCtx),
         });
 
-        if (flags.json) {
-          return result;
-        } else {
+        const untrusted = result.installed.filter((p) => p.signatureStatus !== 'verified' && p.source === 'local');
+        if (!flags.json) {
           ctx.ui?.success?.(`Marketplace install completed (${result.scope ?? scopeCtx.scope})`, {
             sections: [
               {
                 header: 'Installed',
                 items: result.installed.map(p => `${p.id}@${p.version} (${p.primaryKind}; ${p.signatureStatus}/${p.source})`),
               },
+              ...(untrusted.length > 0
+                ? [{
+                    header: 'Trust required',
+                    items: untrusted.map(p => `${p.id} is untrusted until approved. Review permissions and run: kb marketplace trust grant ${p.id}`),
+                  }]
+                : []),
               ...(result.warnings.length > 0
                 ? [{ header: 'Warnings', items: result.warnings }]
                 : []),

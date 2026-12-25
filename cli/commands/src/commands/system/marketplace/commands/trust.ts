@@ -1,0 +1,153 @@
+import { defineCommand, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
+
+import { get, post } from '../http.js';
+import { resolveCliScope, CliScopeError } from '../scope.js';
+
+interface TrustFlags {
+  json?: boolean;
+  scope?: string;
+  'project-id'?: string;
+  kind?: string;
+  version?: string;
+  sha256?: string;
+  source?: string;
+  path?: string;
+  'dev-path'?: boolean;
+}
+
+interface TrustInput {
+  argv?: string[];
+  flags?: TrustFlags;
+}
+
+export const trustList = defineCommand<unknown, TrustInput, { grants: unknown[]; topology?: string }>({
+  id: 'marketplace:trust:list',
+  description: 'List active platform-owned trust grants',
+  handler: {
+    async execute(ctx: PluginCommandContextV3, input: TrustInput): Promise<CommandResult<{ grants: unknown[]; topology?: string }>> {
+      const flags = (input.flags ?? input) as TrustFlags;
+      try {
+        const res = await get<{ data?: { grants?: unknown[]; topology?: string }; grants?: unknown[]; topology?: string }>('/trust');
+        const data = res.data ?? res;
+        const grants = data.grants ?? [];
+        if (!flags.json) {
+          ctx.ui?.success?.(`Trust grants (${grants.length})`, {
+            sections: grants.length > 0 ? [{ header: 'Grants', items: grants.map((g) => JSON.stringify(g)) }] : [],
+          });
+        }
+        return { grants, ...(data.topology ? { topology: data.topology } : {}) };
+      } catch (err) {
+        return handleError(err);
+      }
+    },
+  },
+});
+
+export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>({
+  id: 'marketplace:trust:grant',
+  description: 'Grant explicit trust to an installed local package',
+  handler: {
+    async execute(ctx: PluginCommandContextV3, input: TrustInput): Promise<CommandResult<{ grant: unknown }>> {
+      const packageId = input.argv?.[0];
+      const flags = (input.flags ?? input) as TrustFlags;
+      if (!packageId) {
+        return validationError('Specify a package ID to trust', 'Usage: kb marketplace trust grant <package-id> [--dev-path]');
+      }
+
+      let scopeCtx;
+      try {
+        scopeCtx = await resolveCliScope(ctx.cwd, flags.scope);
+      } catch (err) {
+        return err instanceof CliScopeError ? validationError(err.message) : handleError(err);
+      }
+
+      try {
+        const mode = flags['dev-path'] ? 'live-dev-path' : 'pinned';
+        const query: Record<string, string> = { scope: scopeCtx.scope };
+        if (scopeCtx.projectRoot) { query.projectRoot = scopeCtx.projectRoot; }
+        const list = await get<{
+          entries?: Array<{
+            id: string;
+            version?: string;
+            primaryKind?: string;
+            source?: string;
+            artifactSha256?: string;
+            resolvedPath?: string;
+            link?: string;
+          }>;
+        }>('/packages', query);
+        const installed = (list.entries ?? []).find((entry) => entry.id === packageId);
+        const resolvedVersion = flags.version ?? installed?.version;
+        const resolvedSha = flags.sha256 ?? installed?.artifactSha256;
+        const resolvedPath = flags.path ?? installed?.link ?? installed?.resolvedPath;
+        if (!resolvedVersion) {
+          return validationError(
+            `Package "${packageId}" is not installed in ${scopeCtx.scope} scope (or lacks a recorded version).`,
+            'Install it first or pass --version explicitly.',
+          );
+        }
+        if (mode === 'pinned' && !resolvedSha) {
+          return validationError(
+            `Pinned trust grant for "${packageId}" requires an artifact SHA-256 digest.`,
+            'Pass --sha256 <64-hex> or use --dev-path for a local --link package in local topology.',
+          );
+        }
+        if (mode === 'live-dev-path' && !resolvedPath) {
+          return validationError(
+            `Live dev path trust for "${packageId}" requires a linked local path.`,
+            'Link the package with `kb marketplace link` or pass --path <dir>.',
+          );
+        }
+        const projectId = flags['project-id'];
+        const res = await post<{ data?: { grant?: unknown }; grant?: unknown }>('/trust/grant', {
+          id: packageId,
+          kind: flags.kind ?? installed?.primaryKind ?? 'plugin',
+          scope: scopeCtx.scope,
+          ...(scopeCtx.scope === 'project' && projectId ? { projectId } : {}),
+          mode,
+          version: resolvedVersion,
+          source: flags.source ?? installed?.source ?? 'local',
+          ...(resolvedSha ? { artifactSha256: resolvedSha } : {}),
+          ...(resolvedPath ? { resolvedPath } : {}),
+          ...(flags['dev-path'] ? { isLinked: true } : {}),
+        });
+        const grant = res.data?.grant ?? res.grant;
+        if (!flags.json) {
+          ctx.ui?.success?.(`Granted ${mode} trust for ${packageId} (${scopeCtx.scope})`);
+        }
+        return { grant };
+      } catch (err) {
+        return handleError(err);
+      }
+    },
+  },
+});
+
+export const trustRevoke = defineCommand<unknown, TrustInput, { revoked: boolean }>({
+  id: 'marketplace:trust:revoke',
+  description: 'Revoke explicit trust for a package',
+  handler: {
+    async execute(ctx: PluginCommandContextV3, input: TrustInput): Promise<CommandResult<{ revoked: boolean }>> {
+      const packageId = input.argv?.[0];
+      const flags = (input.flags ?? input) as TrustFlags;
+      if (!packageId) {
+        return validationError('Specify a package ID to revoke trust from', 'Usage: kb marketplace trust revoke <package-id>');
+      }
+      try {
+        const res = await post<{ data?: { revoked?: boolean }; revoked?: boolean }>('/trust/revoke', {
+          id: packageId,
+          ...(flags.kind ? { kind: flags.kind } : {}),
+          ...(flags.scope ? { scope: flags.scope } : {}),
+          ...(flags['project-id'] ? { projectId: flags['project-id'] } : {}),
+        });
+        const revoked = Boolean(res.data?.revoked ?? res.revoked);
+        if (!flags.json) {
+          ctx.ui?.success?.(revoked ? `Revoked trust for ${packageId}` : `No active trust grant found for ${packageId}`);
+        }
+        return { revoked };
+      } catch (err) {
+        return handleError(err);
+      }
+    },
+  },
+});

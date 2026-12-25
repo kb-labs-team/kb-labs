@@ -59,8 +59,9 @@ export function resolveEffectivePluginSettingsMeta(
     registered?.settings?.pageId
     && registered.pages.some((page) => page.id === registered.settings!.pageId && !page.route.includes(':')),
   );
-  const hasManifestCustomPage = Boolean(manifest?.customPageId);
-  const hasCustomPage = hasRegisteredCustomPage || hasManifestCustomPage;
+  // Only expose a custom settings page when it is actually registered in Studio;
+  // falling back to /marketplace/settings fails with HTTP 500 if no settings schema exists.
+  const hasCustomPage = hasRegisteredCustomPage;
   const hasSchema = Boolean(registered?.hasSettingsSchema || manifest?.hasSchema);
   if (!hasCustomPage && !hasSchema) {
     return undefined;
@@ -78,12 +79,8 @@ export function resolveEffectivePluginSettingsMeta(
   const canEditUser =
     hasAccess && hasUserOverridable;
 
-  const customPageId = hasRegisteredCustomPage
-    ? registered?.settings?.pageId
-    : manifest?.customPageId;
-  const customQuery = hasRegisteredCustomPage
-    ? registered?.settings?.query
-    : manifest?.customQuery;
+  const customPageId = hasRegisteredCustomPage ? registered?.settings?.pageId : undefined;
+  const customQuery = hasRegisteredCustomPage ? registered?.settings?.query : undefined;
 
   return {
     mode: hasCustomPage ? 'custom' : 'schema',
@@ -109,15 +106,19 @@ export function resolvePluginSettingsTarget(
   pluginId: string,
   meta: ProjectPluginSettingsMeta,
   registryPlugins: ReadonlyArray<RegistryPluginSettingsLike>,
-): string {
-  if (meta.mode === 'custom' && meta.pageId) {
+): string | undefined {
+  if (meta.mode === 'custom') {
+    if (!meta.pageId) {
+      return undefined;
+    }
     const owner = registryPlugins.find((plugin) => plugin.pluginId === pluginId);
     const page = owner?.pages.find((entry) => entry.id === meta.pageId);
-    if (page?.route && !page.route.includes(':')) {
-      const params = new URLSearchParams(meta.query ?? {});
-      const qs = params.toString();
-      return qs ? `${page.route}?${qs}` : page.route;
+    if (!page?.route || page.route.includes(':')) {
+      return undefined;
     }
+    const params = new URLSearchParams(meta.query ?? {});
+    const qs = params.toString();
+    return qs ? `${page.route}?${qs}` : page.route;
   }
   const params = new URLSearchParams({ pluginId });
   if (!meta.canEditProject && meta.canEditUser) {

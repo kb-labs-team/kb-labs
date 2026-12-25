@@ -22,7 +22,7 @@ vi.mock('../../scope.js', () => ({
 
 import { post } from '../../http.js';
 import { resolveCliScope, scopeBody } from '../../scope.js';
-import uninstallCommand from '../../commands/uninstall.js';
+import uninstallCommand from '../../commands/remove.js';
 
 const mockedPost = vi.mocked(post);
 const mockedResolveCliScope = vi.mocked(resolveCliScope);

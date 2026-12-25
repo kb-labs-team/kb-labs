@@ -1105,7 +1105,7 @@ describe('Marketplace API error boundary', () => {
       error: {
         code: 'KB_ADAPTER_MANIFEST_LOAD',
         correlationId: expect.any(String),
-        hint: expect.stringContaining('kb marketplace plugins doctor --scope platform'),
+        hint: expect.stringContaining('kb marketplace doctor --scope platform'),
       },
     });
     expect(packageInstalled).toBe(false);

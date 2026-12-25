@@ -163,8 +163,8 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
-            - list
+            - marketplace
+            - slots
             - --json
           cwd: "${{ vars.repoAPath }}"
         expect:
@@ -227,8 +227,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json
@@ -519,7 +518,7 @@ scenarios:
           cwd: "${{ vars.repoAPath }}"
         expect:
           contains:
-            - kb adapter bind
+            - kb marketplace bind
           noSecret: true
       - id: configure-mind-llm-fixture
         name: Point platform LLM adapter at KB_JOURNEY_LLM_URL mock/fixture endpoint for Mind RAG

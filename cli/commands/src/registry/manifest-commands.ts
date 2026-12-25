@@ -135,7 +135,7 @@ export function createUnavailableManifest(
     unavailablePlugin: true,
     unavailableDiagnostic: diagnosticCode ? {
       code: diagnosticCode,
-      remediation: remediation ?? 'Run `kb marketplace plugins doctor --scope platform` to diagnose this plugin.',
+      remediation: remediation ?? 'Run `kb marketplace doctor --scope platform` to diagnose this plugin.',
     } : undefined,
     v3Manifest: {
       schema: 'kb.plugin/3',

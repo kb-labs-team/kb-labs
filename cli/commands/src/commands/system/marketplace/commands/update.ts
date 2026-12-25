@@ -6,6 +6,7 @@ import { resolveCliScope, scopeBody, CliScopeError } from '../scope.js';
 interface UpdateFlags {
   json?: boolean;
   scope?: string;
+  'approve-permissions'?: boolean;
   'dry-run'?: boolean;
 }
 
@@ -63,7 +64,10 @@ export default defineCommand<unknown, UpdateInput, UpdateResultData>({
         // Server-side update accepts a single body with the ids (or all
         // installed when omitted). No client-side loop; the server handles
         // per-package failures and reports them in `warnings`.
-        const body: Record<string, unknown> = { ...scopeBody(scopeCtx) };
+        const body: Record<string, unknown> = {
+          ...scopeBody(scopeCtx),
+          ...(flags['approve-permissions'] ? { permissionApproval: { approved: true } } : {}),
+        };
         if (argv.length > 0) {
           body.packageIds = argv;
         }

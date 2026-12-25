@@ -148,7 +148,7 @@ scenarios:
           status: 404
           contains:
             - KB_RUNTIME_RESOURCE_NOT_FOUND
-            - "kb marketplace plugins doctor --scope project"
+            - "kb marketplace doctor --scope project"
           noSecret: true
       - id: uninstall-agents
         name: Uninstall @kb-labs/agents cleanly from the project
@@ -156,7 +156,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - uninstall
+            - remove
             - "${{ vars.pluginPkg }}"
             - --json
           cwd: "${{ vars.repoPath }}"

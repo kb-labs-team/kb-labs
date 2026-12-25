@@ -15,6 +15,31 @@ export type {
 } from "./adapter-manifest.js";
 export { adapterManifestProvidesSlot } from "./adapter-manifest.js";
 export { declaredManifestPath, loadAdapterManifest, resolveAdapterManifestModulePath, resolveInstalledAdapterPackageRoot } from "./adapter-manifest-loader.js";
+export {
+  MARKETPLACE_TRUST_SCHEMA,
+  computePermissionsFingerprint,
+  emptyMarketplaceTrustStore,
+  evaluatePackageTrust,
+  extractPermissionLabels,
+  findMatchingTrustGrant,
+  getInstalledAdapterTrustBlockReason,
+  isPluginExecutionApprovedForRoots,
+  readMarketplaceTrustStore,
+  resolveMarketplaceTrustStorePath,
+  revokeMarketplaceTrustGrant,
+  upsertMarketplaceTrustGrant,
+  writeMarketplaceTrustStore,
+} from "./marketplace-trust.js";
+export type {
+  MarketplaceTrustGrant,
+  MarketplaceTrustScope,
+  MarketplaceTrustStore,
+  PackageTrustTier,
+  TrustDriftReason,
+  TrustEvaluationInput,
+  TrustEvaluationResult,
+  TrustGrantMode,
+} from "./marketplace-trust.js";
 export type { AdapterManifestLoadResult, AdapterManifestSource } from "./adapter-manifest-loader.js";
 
 // Analytics

@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AdapterManifest } from './adapter-manifest.js';
+import { getInstalledAdapterTrustBlockReason } from './marketplace-trust.js';
 
 export type AdapterManifestLoadResult =
   | { kind: 'adapter'; manifest: AdapterManifest; modulePath: string }
@@ -139,6 +140,12 @@ function isAdapterManifest(value: unknown): value is AdapterManifest {
 export async function loadAdapterManifest(source: AdapterManifestSource): Promise<AdapterManifestLoadResult> {
   let modulePath: string | undefined;
   try {
+    if ('spec' in source) {
+      const trustBlockReason = getInstalledAdapterTrustBlockReason(source.spec, source.platformRoot);
+      if (trustBlockReason) {
+        return { kind: 'failed', reason: trustBlockReason };
+      }
+    }
     modulePath = await resolveAdapterManifestModulePath(source);
     if (!modulePath) {
       return { kind: 'not-adapter', reason: 'package.json does not declare kb.adapter.manifest' };

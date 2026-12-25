@@ -93,8 +93,6 @@ export function PermissionDiffGate({
     return null;
   }
 
-  const pluralSuffix = diff.added.length === 1 ? '' : 's';
-
   return (
     <section
       className={styles.permissions}
@@ -107,8 +105,8 @@ export function PermissionDiffGate({
           showIcon
           message={t(
             'plugins.trust.addedWarning',
-            { count: diff.added.length, pluralSuffix },
-            'Update requests {count} new permission{pluralSuffix}',
+            { count: diff.added.length },
+            'Update requests new permissions ({count})',
           )}
           description={(
             <ul className={styles.values}>

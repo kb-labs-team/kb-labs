@@ -1,0 +1,822 @@
+import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  UIAlert,
+  UIButton,
+  UICopyButton,
+  UIEmptyState,
+  UIIcon,
+  UIMessage,
+  UIPage,
+  UIPageHeader,
+  UISkeleton,
+  UISwitch,
+  UITabs,
+  UITag,
+  type UITabItem,
+} from '@kb-labs/studio-ui-kit';
+import {
+  usePlatformAdapters,
+  usePlatformPlugins,
+  useProjectPlugins,
+  useSetPlatformPackageEnabled,
+  useUpdateProjectPlugin,
+  type MarketplaceInstalledPackage,
+} from '@kb-labs/studio-data-client';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
+import { useDataSources } from '@/providers/data-sources-provider';
+import { useProjectContext } from '@/providers/project-context-provider';
+import { useRegistryV2 } from '@/providers/registry-v2-provider';
+import { useAuth } from '@/auth/auth-provider';
+import { getStudioAccess } from '@/auth/studio-access';
+import { PLATFORM_ADMIN_PATHS } from '@/modules/admin/platform-paths';
+import { canManageInstalledPackage, canManagePackage } from '../model/marketplace-access';
+import { fetchTrustStore } from '../api/trust-sources-client';
+import { MarketplaceTrustGate } from '../components/marketplace-trust-gate';
+import {
+  formatAdapterSlotLabel,
+  getAdapterDisplayName,
+  isUpdateAvailable,
+  packageDisplayName,
+  resolvePackageIdentityFromParams,
+  type PackageKind,
+} from '../model/marketplace-catalog';
+import { useMarketplaceVisit } from '../model/marketplace-recent';
+import {
+  canOpenPluginSettings,
+  resolveEffectivePluginSettingsMeta,
+  resolvePluginSettingsTarget,
+} from '../utils/plugin-settings-navigation';
+import { MarketplaceBackLink, permissionLabels } from '../components/marketplace-detail-helpers';
+import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from '../components/marketplace-install-dialog';
+import { MarketplaceRemovalDialog } from '../components/marketplace-removal-dialog';
+import { runMarketplaceOperation } from '../components/marketplace-operation';
+import { formatShortIntegrity } from '../components/marketplace-package-row';
+import { PluginMarkdownContent } from '../components/plugin-detail/plugin-markdown-content';
+import { ChangelogTab } from '../components/plugin-detail/changelog-tab';
+import { PermissionsView } from '../components/plugin-detail/permissions-view';
+import { CapabilitiesTab } from '../components/plugin-detail/capabilities-tab';
+import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-drawer';
+import { toSafeExternalHttpUrl } from '../components/plugin-detail/plugin-status-strip';
+import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
+import { SharePluginModal } from '../components/share-plugin-modal';
+import styles from '../components/marketplace-detail.module.css';
+
+function AdapterContents({
+  entry,
+  canViewPlatform,
+}: {
+  entry: MarketplaceInstalledPackage;
+  canViewPlatform: boolean;
+}) {
+  const { t } = useLocale();
+  const meta = entry.adapterMeta;
+  const activeSlots = meta?.activeSlots ?? [];
+  const configHints = meta?.configHints ?? [];
+
+  return (
+    <div className={styles.adapterOverview}>
+      <p className={styles.adapterDescription}>
+        {entry.description || t('plugins.adapters.noDescription', undefined, 'No adapter description provided.')}
+      </p>
+
+      <div className={styles.adapterSection}>
+        <h3 className={styles.adapterSectionTitle}>
+          {t('plugins.adapters.activeSlots', undefined, 'Active slots')}
+        </h3>
+        {activeSlots.length > 0 ? (
+          <div className={styles.tagList}>
+            {activeSlots.map((slot) => (
+              <UITag key={slot} variant="info">{formatAdapterSlotLabel(slot)}</UITag>
+            ))}
+          </div>
+        ) : (
+          <p className={styles.mutedText}>
+            {t('plugins.installed.unboundSlot', undefined, 'Unbound')}
+          </p>
+        )}
+        {canViewPlatform && (
+          <div>
+            <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.factLink}>
+              {t('plugins.adapters.configureInPlatform', undefined, 'Configure in Platform → Adapters')} →
+            </Link>
+          </div>
+        )}
+      </div>
+
+      {configHints.length > 0 && (
+        <div className={styles.adapterSection}>
+          <h3 className={styles.adapterSectionTitle}>
+            {t('plugins.adapters.configTitle', undefined, 'Configuration & environment variables')}
+          </h3>
+          <div className={styles.configTableWrap}>
+            <table className={styles.configTable}>
+              <thead>
+                <tr>
+                  <th>{t('plugins.common.id', undefined, 'Key')}</th>
+                  <th>{t('plugins.adapters.envVar', undefined, 'Env')}</th>
+                  <th>{t('plugins.common.description', undefined, 'Description')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {configHints.map((hint) => (
+                  <tr key={hint.key}>
+                    <td>
+                      <code>{hint.key}</code>
+                      {hint.required && <div className={styles.configFlags}><UITag variant="warning">{t('plugins.common.required', undefined, 'Required')}</UITag></div>}
+                    </td>
+                    <td>{hint.env ? <code>{hint.env}</code> : '—'}</td>
+                    <td>{hint.description || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PackageDetailPage() {
+  const { locale, t } = useLocale();
+  const params = useParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const sources = useDataSources();
+  const auth = useAuth();
+  const canViewPlatform = getStudioAccess(auth).canViewPlatform;
+  const { projectId } = useProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectId, locale);
+  const { registry } = useRegistryV2();
+
+  const trustQuery = useQuery({
+    queryKey: ['marketplace', 'trust'],
+    queryFn: fetchTrustStore,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const isRegistryRoute = Boolean(params.handle && params.name && !params.scope && !params.packageId && !params.pluginId);
+  const routeKind = params.kind === 'adapter' ? 'adapter' : params.kind === 'plugin' ? 'plugin' : undefined;
+  const resolvedId = isRegistryRoute ? '' : resolvePackageIdentityFromParams(params);
+
+  const registryPkg = useQuery({
+    queryKey: ['marketplace', 'registry', params.handle ?? '', params.name ?? ''],
+    queryFn: () => sources.marketplaceRegistry.getPackage(params.handle!, params.name!),
+    enabled: isRegistryRoute,
+  });
+  const registryTrust = useQuery({
+    queryKey: ['marketplace', 'registry', 'status'],
+    queryFn: () => sources.marketplaceRegistry.getStatus(),
+    enabled: isRegistryRoute,
+  });
+
+  const targetIdentity = isRegistryRoute ? (registryPkg.data?.meta.identity ?? '') : resolvedId;
+
+  const projectPlugins = useProjectPlugins(sources.projectPlugins, projectId);
+  const platformPlugins = usePlatformPlugins(sources.marketplaceInventory);
+  const adapters = usePlatformAdapters(sources.marketplaceInventory);
+  const setPlatformEnabled = useSetPlatformPackageEnabled(sources.marketplaceInventory);
+  const updateProjectPlugin = useUpdateProjectPlugin(sources.projectPlugins, projectId);
+
+  const manifests = useQuery({
+    queryKey: ['marketplace', 'gateway', 'catalog'],
+    queryFn: () => sources.plugins.getPlugins(),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const manifestEntry = targetIdentity
+    ? manifests.data?.manifests.find((entry) => entry.pluginId === targetIdentity)
+    : undefined;
+
+  const readme = useQuery({
+    queryKey: ['marketplace', 'readme', targetIdentity],
+    queryFn: () => sources.plugins.getPluginReadme(targetIdentity),
+    enabled: Boolean(manifestEntry),
+    retry: false,
+  });
+
+  const [activeTab, setActiveTab] = useState<string>(params.tab || 'overview');
+  const [rawOpen, setRawOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [installRequest, setInstallRequest] = useState<MarketplaceInstallRequest | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const changelog = useQuery({
+    queryKey: ['marketplace', 'changelog', targetIdentity],
+    queryFn: () => sources.plugins.getPluginChangelog(targetIdentity),
+    enabled: Boolean(manifestEntry) && activeTab === 'changelog',
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const platformPluginEntry = targetIdentity ? platformPlugins.data?.find((item) => item.id === targetIdentity) : undefined;
+  const projectPluginEntry = targetIdentity ? projectPlugins.data?.find((item) => item.id === targetIdentity) : undefined;
+  const adapterEntry = targetIdentity ? adapters.data?.find((item) => item.id === targetIdentity) : undefined;
+
+  const requestedScope = searchParams.get('scope');
+  const installedEntry: MarketplaceInstalledPackage | undefined =
+    routeKind === 'adapter'
+      ? adapterEntry
+      : requestedScope === 'platform'
+        ? platformPluginEntry ?? projectPluginEntry ?? (routeKind === 'plugin' ? undefined : adapterEntry)
+        : requestedScope === 'project'
+          ? projectPluginEntry ?? platformPluginEntry ?? (routeKind === 'plugin' ? undefined : adapterEntry)
+          : projectPluginEntry ?? platformPluginEntry ?? (routeKind === 'plugin' ? undefined : adapterEntry);
+
+  const isAdapter =
+    routeKind === 'adapter'
+    || installedEntry?.primaryKind === 'adapter'
+    || registryPkg.data?.primaryKind === 'adapter'
+    || (!manifestEntry && !projectPluginEntry && !platformPluginEntry && Boolean(adapterEntry));
+
+  const packageKind: PackageKind = isAdapter ? 'adapter' : 'plugin';
+  const manifest = manifestEntry?.manifest;
+  const localizedDisplay = !isAdapter && locale !== 'en' && targetIdentity
+    ? manifestI18n[targetIdentity]?.manifest?.display
+    : undefined;
+
+  const displayName = installedEntry
+    ? isAdapter
+      ? getAdapterDisplayName(installedEntry)
+      : localizedDisplay?.name || manifest?.display?.name || packageDisplayName(installedEntry.id, 'plugin')
+    : isRegistryRoute && registryPkg.data
+      ? localizedDisplay?.name || registryPkg.data.meta.name
+      : localizedDisplay?.name || manifest?.display?.name || (targetIdentity ? packageDisplayName(targetIdentity, packageKind) : '');
+
+  const description = isAdapter
+    ? installedEntry?.description
+    : localizedDisplay?.description || manifest?.display?.description || registryPkg.data?.meta.description;
+
+  const visitedIcon = manifest?.display?.icon
+    ?? registry.plugins.find((item) => item.pluginId === targetIdentity)?.menus?.find((menu) => !menu.parentId)?.icon;
+  useMarketplaceVisit(displayName || undefined, targetIdentity ? `${packageKind}:${targetIdentity}` : undefined, visitedIcon);
+
+  const inventoryLoading = !installedEntry && (
+    (Boolean(projectId) && projectPlugins.isLoading)
+    || platformPlugins.isLoading
+    || adapters.isLoading
+  );
+
+  const isLoading = (isRegistryRoute && registryPkg.isLoading)
+    || (!installedEntry && !manifestEntry && !registryPkg.data && (
+      inventoryLoading || manifests.isLoading
+    ));
+
+  if (isLoading) {
+    return (
+      <UIPage className={styles.page}>
+        <MarketplaceBackLink />
+        <UISkeleton active lines={6} />
+      </UIPage>
+    );
+  }
+
+  const found = Boolean(installedEntry || manifestEntry || registryPkg.data);
+  if (!found || !targetIdentity) {
+    return (
+      <UIPage className={styles.page}>
+        <MarketplaceBackLink />
+        <UIEmptyState
+          title={t('plugins.detail.packageNotFound', undefined, 'Package not found')}
+          description={t('plugins.detail.packageNotFoundDesc', undefined, 'This package is not available in the selected scope or catalog.')}
+        />
+        <div style={{ marginTop: 12 }}>
+          <UIButton onClick={() => navigate('/marketplace')}>
+            {t('plugins.marketplace.backToMarketplace', undefined, 'Back to Marketplace')}
+          </UIButton>
+        </div>
+      </UIPage>
+    );
+  }
+
+  const isPlatform = installedEntry ? installedEntry.scope === 'platform' || isAdapter : isAdapter;
+  const shadowsPlatform = Boolean(projectPluginEntry && platformPluginEntry);
+  const canManageInstalled = installedEntry
+    ? canManageInstalledPackage(auth, packageKind, isPlatform ? 'platform' : 'project')
+    : false;
+  const canInstall = canManagePackage(auth, packageKind);
+  const canToggle = Boolean(installedEntry && canManageInstalled && (
+    isPlatform
+      ? Boolean(sources.marketplaceInventory.enablePlatformPackage && sources.marketplaceInventory.disablePlatformPackage)
+      : Boolean(projectId)
+  ));
+  const canRemove = Boolean(installedEntry && canManageInstalled && (
+    isPlatform
+      ? Boolean(sources.marketplaceInventory.uninstallPlatformPackage)
+      : Boolean(projectId)
+  ));
+
+  const version = installedEntry?.version || manifest?.version || registryPkg.data?.meta.version;
+  const catalogVersion = manifest?.version || registryPkg.data?.meta.version;
+  const hasUpdate = Boolean(
+    installedEntry && !isAdapter && canManageInstalled && isUpdateAvailable(installedEntry.version, catalogVersion),
+  );
+
+  const registered = !isAdapter ? registry.plugins.find((item) => item.pluginId === targetIdentity) : undefined;
+  const openPage = installedEntry?.enabled && registered
+    ? registered.pages.find((page) => !page.route.includes(':'))
+    : undefined;
+
+  const manifestSettings = manifest
+    ? {
+        ...(manifest.studio?.settings?.pageId ? { customPageId: manifest.studio.settings.pageId } : {}),
+        ...(manifest.studio?.settings?.query ? { customQuery: manifest.studio.settings.query } : {}),
+        hasSchema: Boolean(manifest.configSection && manifest.settings?.schema),
+        hasUserOverridable: Boolean(manifest.settings?.userOverridable?.length),
+      }
+    : undefined;
+  const effectiveSettingsMeta = !isAdapter && installedEntry?.enabled
+    ? resolveEffectivePluginSettingsMeta({
+        pluginId: targetIdentity,
+        settingsMeta: installedEntry.settingsMeta,
+        registryPlugins: registry.plugins,
+        manifestSettings,
+        permissions: auth.status === 'authenticated' ? auth.permissions : undefined,
+        authEnabled: auth.status === 'authenticated' && Boolean(auth.enforcePluginAccess),
+      })
+    : undefined;
+  const settingsPath = effectiveSettingsMeta && canOpenPluginSettings(effectiveSettingsMeta)
+    ? resolvePluginSettingsTarget(targetIdentity, effectiveSettingsMeta, registry.plugins)
+    : undefined;
+
+  const sourceLabel = installedEntry?.source
+    ? installedEntry.source
+    : isRegistryRoute
+      ? t('plugins.source.registry', undefined, 'Registry')
+      : t('plugins.source.localInstallation', undefined, 'Available on this installation');
+
+  const cliInstallCmd = installedEntry
+    ? `kb marketplace remove ${targetIdentity}`
+    : version
+      ? `kb marketplace install ${targetIdentity}@${version}`
+      : `kb marketplace install ${targetIdentity}`;
+
+  const cliRunCmd = manifest?.cli?.commands?.[0]?.path
+    ? `kb ${String(manifest.cli.commands[0].path).replace(/:/g, ' ')} --help`
+    : undefined;
+
+  const shortIntegrity = formatShortIntegrity(installedEntry?.integrity);
+  const safeHomepage = toSafeExternalHttpUrl(manifest?.display?.homepage);
+  const safeRepository = toSafeExternalHttpUrl(manifest?.display?.repository);
+
+  const toggle = async (enabled: boolean) => {
+    if (!canToggle || changing || !installedEntry) return;
+    const target = isPlatform ? 'platform' : projectId!;
+    setChanging(true);
+    setActionError(null);
+    try {
+      await runMarketplaceOperation(
+        `enable:${target}:${targetIdentity}:${enabled}`,
+        () => isPlatform
+          ? setPlatformEnabled.mutateAsync({ packageId: targetIdentity, enabled })
+          : enabled
+            ? sources.projectPlugins.enablePlugin(target, targetIdentity)
+            : sources.projectPlugins.disablePlugin(target, targetIdentity),
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
+          void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'adapters'] });
+          if (projectId) { void queryClient.invalidateQueries({ queryKey: ['projectPlugins', projectId] }); }
+          void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+        },
+      );
+      UIMessage.success(enabled
+        ? t('plugins.installed.enabledToast', { id: displayName }, 'Enabled {id}')
+        : t('plugins.installed.disabledToast', { id: displayName }, 'Disabled {id}'));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t('plugins.installed.updateErrorShort', undefined, 'Could not update the package.'));
+    } finally {
+      setChanging(false);
+    }
+  };
+
+  const handleUpdate = async () => {
+    if (updating || isAdapter) return;
+    if (!isPlatform && !projectId) return;
+    setUpdating(true);
+    setActionError(null);
+    try {
+      if (isPlatform) {
+        // Platform plugins must update platform scope, never the active project (S-434.4).
+        const res = await fetch('/api/v1/marketplace/packages/update', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ scope: 'platform', packageIds: [targetIdentity] }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({})) as { error?: { message?: string } };
+          throw new Error(body?.error?.message ?? `Update failed (${res.status})`);
+        }
+        void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
+      } else {
+        await updateProjectPlugin.mutateAsync(targetIdentity);
+      }
+      UIMessage.success(t('plugins.discover.updatedToast', { name: displayName, version: catalogVersion ?? '' }, 'Updated {name} to v{version}'));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t('plugins.discover.updateError', { name: displayName }, 'Could not update {name}. Try again.'));
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const hasCapabilities = Boolean(manifest && (
+    (manifest.cli?.commands?.length ?? 0)
+    + (manifest.rest?.routes?.length ?? 0)
+    + (manifest.workflows?.handlers?.length ?? 0)
+    + (manifest.jobs?.handlers?.length ?? 0)
+  ) > 0);
+
+  const tabItems: UITabItem[] = [
+    {
+      key: 'overview',
+      label: t('plugins.common.overview', undefined, 'Overview'),
+      children: isAdapter && installedEntry ? (
+        <AdapterContents entry={installedEntry} canViewPlatform={canViewPlatform} />
+      ) : (
+        <section className={styles.readme} aria-label={t('plugins.detail.readmeAria', undefined, 'README')}>
+          <PluginMarkdownContent
+            plain
+            content={readme.data ?? null}
+            loading={readme.isLoading}
+            error={readme.isError ? (readme.error instanceof Error ? readme.error.message : 'Could not load README') : null}
+            emptyText={t('plugins.detail.noReadmeFile', undefined, 'This plugin has no README.md')}
+            stripHeader={{ title: displayName, id: targetIdentity }}
+          />
+        </section>
+      ),
+    },
+    ...(hasCapabilities && manifest ? [{
+      key: 'capabilities',
+      label: t('plugins.common.capabilities', undefined, 'Capabilities'),
+      children: (
+        <CapabilitiesTab
+          cliCommands={manifest.cli?.commands ?? []}
+          restRoutes={manifest.rest?.routes ?? []}
+          workflowHandlers={manifest.workflows?.handlers ?? []}
+          jobs={manifest.jobs?.handlers ?? []}
+        />
+      ),
+    }] : []),
+    ...(!isAdapter && manifest?.permissions ? [{
+      key: 'permissions',
+      label: t('plugins.common.permissions', undefined, 'Permissions'),
+      children: <PermissionsView permissions={manifest.permissions} />,
+    }] : []),
+    ...(manifestEntry ? [{
+      key: 'changelog',
+      label: t('plugins.common.changelog', undefined, 'Changelog'),
+      children: (
+        <ChangelogTab
+          content={changelog.data ?? null}
+          loading={changelog.isLoading}
+          error={changelog.isError ? null : null}
+        />
+      ),
+    }] : []),
+  ];
+
+  const declaredLocales = (manifest as { i18n?: { locales?: string[] } } | undefined)?.i18n?.locales;
+
+  return (
+    <UIPage className={styles.page}>
+      <MarketplaceBackLink />
+      <UIPageHeader
+        title={displayName}
+        description={description}
+        actions={(
+          <>
+            {openPage && (
+              <UIButton variant="primary" onClick={() => navigate(openPage.route)}>
+                {t('plugins.common.open', undefined, 'Open')}
+              </UIButton>
+            )}
+            {hasUpdate && (
+              <UIButton variant={openPage ? 'default' : 'primary'} loading={updating} onClick={() => { void handleUpdate(); }}>
+                {t('plugins.common.update', undefined, 'Update')}
+              </UIButton>
+            )}
+            {!installedEntry && !inventoryLoading && canInstall && (
+              <UIButton
+                variant="primary"
+                disabled={(packageKind === 'plugin' && !projectId) || (isRegistryRoute && !registryTrust.data?.trustedInstallAvailable)}
+                onClick={() => setInstallRequest({
+                  kind: packageKind,
+                  identity: targetIdentity,
+                  name: displayName,
+                  version,
+                  source: isRegistryRoute ? 'registry' : 'gateway',
+                  trusted: isRegistryRoute ? registryTrust.data?.trustedInstallAvailable : undefined,
+                  permissions: manifest?.permissions ? permissionLabels(manifest.permissions) : registryPkg.data?.meta.permissions,
+                })}
+              >
+                {t('plugins.common.install', undefined, 'Install')}
+              </UIButton>
+            )}
+            {isAdapter && canViewPlatform && (
+              <UIButton onClick={() => navigate(PLATFORM_ADMIN_PATHS.ADAPTERS)}>
+                {t('plugins.adapters.manageSlots', undefined, 'Manage slots')} <UIIcon name="arrow-right" size="xs" />
+              </UIButton>
+            )}
+            {settingsPath && (
+              <UIButton onClick={() => navigate(settingsPath)}>
+                {t('plugins.settings.openButton', undefined, 'Settings')}
+              </UIButton>
+            )}
+            {canToggle && installedEntry && (
+              <UISwitch
+                aria-label={t('plugins.installed.enableAria', { name: displayName }, 'Enable {name}')}
+                checked={installedEntry.enabled}
+                loading={changing}
+                onChange={(checked) => { void toggle(checked); }}
+              />
+            )}
+            {installedEntry && (
+              <UIButton icon={<UIIcon name="export" />} onClick={() => setShareOpen(true)}>
+                {t('plugins.detail.share', undefined, 'Share')}
+              </UIButton>
+            )}
+            {manifestEntry && (
+              <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>
+                {t('plugins.common.aiAssistant', undefined, 'AI Assistant')}
+              </UIButton>
+            )}
+            {canRemove && installedEntry && (
+              <UIButton danger onClick={() => setRemoving(true)}>
+                {t('plugins.common.remove', undefined, 'Remove')}
+              </UIButton>
+            )}
+          </>
+        )}
+      />
+
+      {actionError && <UIAlert variant="error" message={actionError} showIcon style={{ marginBottom: 16 }} />}
+
+      {installedEntry && (() => {
+        const entryExt = installedEntry as {
+          trust?: string;
+          artifactSha256?: string;
+          link?: string;
+          resolvedPath?: string;
+        };
+        const isLocalEntry = installedEntry.source === 'local';
+        const showTrustGate = entryExt.trust === 'untrusted' || isLocalEntry;
+        if (!showTrustGate) return null;
+        const sha256 = entryExt.artifactSha256 && /^[a-f0-9]{64}$/i.test(entryExt.artifactSha256)
+          ? entryExt.artifactSha256
+          : undefined;
+        const resolvedPath = entryExt.link ?? entryExt.resolvedPath;
+        const matchingGrant = (trustQuery.data?.grants ?? []).find((grant) => (
+          grant.id === targetIdentity
+          && grant.kind === packageKind
+          && grant.scope === (isPlatform ? 'platform' : 'project')
+          && (isPlatform || (grant.projectId ?? '') === (projectId ?? ''))
+        ));
+        const isLocalTopology = trustQuery.data?.topology === 'local';
+        const isLinkedEntry = Boolean(entryExt.link);
+        const driftReason: 'version' | 'digest' | 'source' | undefined = !matchingGrant
+          ? undefined
+          : matchingGrant.mode === 'live-dev-path'
+            ? (!isLocalTopology || !isLinkedEntry ? 'source' : undefined)
+            : (matchingGrant.version !== (version || '0.0.0')
+              ? 'version'
+              : (!sha256 || matchingGrant.artifactSha256 !== sha256 ? 'digest' : undefined));
+        const effectiveTier = matchingGrant && !driftReason ? 'trusted-local' : 'untrusted';
+        return (
+          <div style={{ marginBottom: 16 }}>
+            <MarketplaceTrustGate
+              id={targetIdentity}
+              kind={packageKind}
+              scope={isPlatform ? 'platform' : 'project'}
+              {...(!isPlatform && projectId ? { projectId } : {})}
+              version={version || '0.0.0'}
+              source={installedEntry.source}
+              tier={effectiveTier}
+              {...(driftReason ? { driftReason } : {})}
+              {...(sha256 ? { artifactSha256: sha256 } : {})}
+              {...(resolvedPath ? { resolvedPath } : {})}
+              isLinked={isLinkedEntry}
+              isLocalTopology={isLocalTopology}
+              permissions={manifest?.permissions ? permissionLabels(manifest.permissions) : []}
+              canManageTrust={getStudioAccess(auth).canManageMarketplaceTrust}
+              onChanged={() => {
+                void queryClient.invalidateQueries({ queryKey: ['marketplace'] });
+                void queryClient.invalidateQueries({ queryKey: ['projectPlugins'] });
+                void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+              }}
+            />
+          </div>
+        );
+      })()}
+
+      <div className={styles.detailLayout}>
+        <div className={styles.detailMain}>
+          <UITabs
+            activeKey={tabItems.some((item) => item.key === activeTab) ? activeTab : 'overview'}
+            onChange={setActiveTab}
+            items={tabItems}
+          />
+        </div>
+
+        <aside className={styles.facts} aria-label={t('plugins.detail.detailsAria', undefined, 'Package details')}>
+          <h3 className={styles.factsHeading}>{t('plugins.common.details', undefined, 'Details')}</h3>
+
+          <div className={styles.cliBox}>
+            <code className={styles.cliCode} title={cliInstallCmd}>{cliInstallCmd}</code>
+            <UICopyButton
+              value={cliInstallCmd}
+              size="small"
+              aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')}
+              copiedLabel={t('plugins.detail.cliCopied', undefined, 'Copied')}
+            />
+          </div>
+
+          {cliRunCmd && (
+            <div className={styles.cliBox}>
+              <code className={styles.cliCode} title={cliRunCmd}>{cliRunCmd}</code>
+              <UICopyButton
+                value={cliRunCmd}
+                size="small"
+                aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')}
+                copiedLabel={t('plugins.detail.cliCopied', undefined, 'Copied')}
+              />
+            </div>
+          )}
+
+          <dl>
+            <div className={styles.fact}>
+              <dt>{t('plugins.detail.status', undefined, 'Status')}</dt>
+              <dd>
+                <span className={styles.statusInline}>
+                  <span className={`${styles.statusDot}${installedEntry?.enabled ? ` ${styles.statusDotInstalled}` : ''}`} />
+                  <span>
+                    {installedEntry
+                      ? installedEntry.enabled
+                        ? isPlatform
+                          ? t('plugins.discover.installedPlatform', undefined, 'Installed · Platform')
+                          : t('plugins.discover.installedProject', undefined, 'Installed · Project')
+                        : t('plugins.common.disabled', undefined, 'Disabled')
+                      : inventoryLoading
+                        ? t('plugins.common.loading', undefined, 'Checking…')
+                        : t('plugins.detail.statusAvailable', undefined, 'Available')}
+                  </span>
+                </span>
+                {shadowsPlatform && (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                    {t('plugins.installed.overridesPlatform', undefined, 'Overrides platform')}
+                  </div>
+                )}
+              </dd>
+            </div>
+
+            <div className={styles.fact}>
+              <dt>{t('plugins.detail.packageIdentity', undefined, 'Package ID')}</dt>
+              <dd style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <code>{targetIdentity}</code>
+                <UICopyButton value={targetIdentity} size="small" aria-label={t('plugins.detail.copyPluginId', undefined, 'Copy Package ID')} />
+              </dd>
+            </div>
+
+            {version && (
+              <div className={styles.fact}>
+                <dt>{t('plugins.common.version', undefined, 'Version')}</dt>
+                <dd style={{ fontVariantNumeric: 'tabular-nums' }}>{`v${version}`}</dd>
+              </div>
+            )}
+
+            <div className={styles.fact}>
+              <dt>{t('plugins.common.source', undefined, 'Source')}</dt>
+              <dd>{sourceLabel}</dd>
+            </div>
+
+            {shortIntegrity && (
+              <div className={styles.fact}>
+                <dt>{t('plugins.common.integrity', undefined, 'Integrity')}</dt>
+                <dd><code title={installedEntry?.integrity}>{shortIntegrity}</code></dd>
+              </div>
+            )}
+
+            {declaredLocales && declaredLocales.length > 0 && (
+              <div className={styles.fact}>
+                <dt>{t('plugins.detail.languages', undefined, 'Languages')}</dt>
+                <dd>
+                  <div className={styles.langList}>
+                    {declaredLocales.map((code) => (
+                      <span key={code} className={styles.langBadge}>{code.toUpperCase()}</span>
+                    ))}
+                  </div>
+                </dd>
+              </div>
+            )}
+
+            {(installedEntry?.author || manifest?.display?.author || registryPkg.data?.authorHandle) && (
+              <div className={styles.fact}>
+                <dt>{t('plugins.common.publisher', undefined, 'Publisher')}</dt>
+                <dd>{installedEntry?.author || manifest?.display?.author || registryPkg.data?.authorHandle}</dd>
+              </div>
+            )}
+
+            {installedEntry?.license && (
+              <div className={styles.fact}>
+                <dt>{t('plugins.common.license', undefined, 'License')}</dt>
+                <dd>{installedEntry.license}</dd>
+              </div>
+            )}
+
+            {(safeHomepage || safeRepository) && (
+              <div className={styles.fact}>
+                <dt>{t('plugins.common.links', undefined, 'Links')}</dt>
+                <dd>
+                  <div className={styles.factGroup}>
+                    {safeHomepage && (
+                      <a className={styles.factLink} href={safeHomepage} target="_blank" rel="noopener noreferrer">
+                        <UIIcon name="GlobalOutlined" size="sm" />
+                        {t('plugins.common.homepage', undefined, 'Homepage')}
+                      </a>
+                    )}
+                    {safeRepository && (
+                      <a className={styles.factLink} href={safeRepository} target="_blank" rel="noopener noreferrer">
+                        <UIIcon name="LinkOutlined" size="sm" />
+                        {t('plugins.common.repository', undefined, 'Repository')}
+                      </a>
+                    )}
+                  </div>
+                </dd>
+              </div>
+            )}
+          </dl>
+
+          {manifestEntry && (
+            <div className={styles.factFooter}>
+              <UIButton
+                variant="text"
+                size="small"
+                icon={<UIIcon name="CodeOutlined" size="sm" />}
+                onClick={() => setRawOpen(true)}
+                style={{ paddingInline: 0, color: 'var(--text-secondary)' }}
+              >
+                {t('plugins.detail.viewManifestJson', undefined, 'View manifest JSON')}
+              </UIButton>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {installRequest && (
+        <MarketplaceInstallDialog request={installRequest} onClose={() => setInstallRequest(null)} />
+      )}
+      {removing && installedEntry && (
+        <MarketplaceRemovalDialog
+          request={{
+            identity: installedEntry.id,
+            name: displayName,
+            kind: packageKind,
+            scope: isPlatform ? 'platform' : 'project',
+            ...(isAdapter ? { activeSlots: installedEntry.adapterMeta?.activeSlots ?? [] } : {}),
+            ...(shadowsPlatform ? { shadowsPlatform: true } : {}),
+          }}
+          onClose={() => setRemoving(false)}
+        />
+      )}
+      {manifestEntry && (
+        <RawManifestDrawer
+          open={rawOpen}
+          onClose={() => setRawOpen(false)}
+          manifest={manifestEntry.manifest}
+          pluginRoot={manifestEntry.pluginRoot}
+        />
+      )}
+      {manifestEntry && (
+        <PluginAIAssistantModal
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          pluginId={manifestEntry.pluginId}
+          pluginName={displayName}
+          onAsk={(question) => sources.plugins.askAboutPlugin(manifestEntry.pluginId, { question })}
+        />
+      )}
+      {installedEntry && (
+        <SharePluginModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          packageId={installedEntry.id}
+          name={displayName}
+          version={version}
+          kind={packageKind}
+          scope={isPlatform ? 'platform' : 'project'}
+          permissions={manifest?.permissions}
+          manifest={manifest}
+        />
+      )}
+    </UIPage>
+  );
+}

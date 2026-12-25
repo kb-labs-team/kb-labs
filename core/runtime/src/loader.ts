@@ -599,7 +599,7 @@ export async function initPlatform(
   });
   const discoveredAdapters = builtinAdapters
     ? new Map()
-    : await loadCatalogAdapterEntries(catalog.adapters(), workspaceAdapters);
+    : await loadCatalogAdapterEntries(catalog.adapters(), workspaceAdapters, adapterRoot);
   const defaultedConfig = builtinAdapters
     ? { adapters: {}, adapterOptions: {} }
     : resolveDiscoveredAdapterDefaults({

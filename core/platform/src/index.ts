@@ -68,6 +68,31 @@ export type {
 } from "./adapters/adapter-manifest.js";
 export { adapterManifestProvidesSlot } from "./adapters/adapter-manifest.js";
 export { declaredManifestPath, loadAdapterManifest, resolveAdapterManifestModulePath, resolveInstalledAdapterPackageRoot } from "./adapters/adapter-manifest-loader.js";
+export {
+  MARKETPLACE_TRUST_SCHEMA,
+  computePermissionsFingerprint,
+  emptyMarketplaceTrustStore,
+  evaluatePackageTrust,
+  extractPermissionLabels,
+  findMatchingTrustGrant,
+  getInstalledAdapterTrustBlockReason,
+  isPluginExecutionApprovedForRoots,
+  readMarketplaceTrustStore,
+  resolveMarketplaceTrustStorePath,
+  revokeMarketplaceTrustGrant,
+  upsertMarketplaceTrustGrant,
+  writeMarketplaceTrustStore,
+} from "./adapters/marketplace-trust.js";
+export type {
+  MarketplaceTrustGrant,
+  MarketplaceTrustScope,
+  MarketplaceTrustStore,
+  PackageTrustTier,
+  TrustDriftReason,
+  TrustEvaluationInput,
+  TrustEvaluationResult,
+  TrustGrantMode,
+} from "./adapters/marketplace-trust.js";
 export { ENTITY_MANIFEST_KINDS, manifestKindFromSchema } from "./entity-manifest-kind.js";
 export type { EntityManifestKind } from "./entity-manifest-kind.js";
 export type { AdapterManifestLoadResult, AdapterManifestSource } from "./adapters/adapter-manifest-loader.js";

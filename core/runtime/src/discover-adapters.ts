@@ -56,7 +56,7 @@ export async function discoverAdapters(
       ...(workspaceOptions ? { workspaceAdapters: workspaceOptions } : {}),
     },
   );
-  return loadCatalogAdapterEntries(catalog.adapters(), workspaceOptions);
+  return loadCatalogAdapterEntries(catalog.adapters(), workspaceOptions, platformRoot);
 }
 
 export async function loadAdapterChannelFactory(
@@ -80,7 +80,7 @@ export async function loadAdapterChannelFactory(
   );
   const adapters = await loadCatalogAdapterEntries(catalog.adapters(), development
     ? { development: true, workspaceRoot: platformRoot, configuredPackages: [], discoverAll: true }
-    : { development: false, configuredPackages: [] });
+    : { development: false, configuredPackages: [] }, platformRoot);
   const matches = [...adapters.values()].filter(({ module }) => {
     const implementsValue = module.manifest.implements;
     const interfaces = Array.isArray(implementsValue) ? implementsValue : [implementsValue];

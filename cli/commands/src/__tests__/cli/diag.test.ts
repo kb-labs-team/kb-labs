@@ -206,7 +206,7 @@ describe('diag — base (no --command)', () => {
         severity: 'error' as const,
         code: 'INTEGRITY_MISMATCH' as never,
         message: 'Hash mismatch for @kb-labs/workflow-entry',
-        remediation: 'kb marketplace plugins doctor',
+        remediation: 'kb marketplace doctor',
         context: { pluginId: '@kb-labs/workflow-entry' },
         ts: Date.now(),
       } as never,
@@ -457,7 +457,7 @@ describe('diag --command', () => {
     const result = readData<{ stages: Array<{ code: string; remediation?: string }>; verdict: { rootCause: string; remediation?: string } }> (jsonSpy);
     const stage = result.stages.find(s => s.code === 'PLUGIN_DISABLED');
     expect(stage).toBeDefined();
-    expect(stage?.remediation).toMatch(/marketplace plugins enable/);
+    expect(stage?.remediation).toMatch(/marketplace enable/);
     expect(result.verdict.rootCause).toBe('PLUGIN_DISABLED');
   });
 

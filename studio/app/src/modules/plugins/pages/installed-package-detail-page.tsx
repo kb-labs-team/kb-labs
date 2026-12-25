@@ -360,8 +360,11 @@ export function InstalledPackageDetailPage() {
             permissions: auth.status === 'authenticated' ? auth.permissions : undefined,
             authEnabled: auth.status === 'authenticated' && Boolean(auth.enforcePluginAccess),
           });
-          return canOpenPluginSettings(effectiveMeta) ? (
-            <UIButton onClick={() => navigate(resolvePluginSettingsTarget(entry.id, effectiveMeta, registry.plugins))}>
+          const settingsTarget = canOpenPluginSettings(effectiveMeta)
+            ? resolvePluginSettingsTarget(entry.id, effectiveMeta, registry.plugins)
+            : undefined;
+          return settingsTarget ? (
+            <UIButton onClick={() => navigate(settingsTarget)}>
               {t('plugins.settings.openButton', undefined, 'Settings')}
             </UIButton>
           ) : null;
