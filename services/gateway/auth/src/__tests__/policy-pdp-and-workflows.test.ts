@@ -351,9 +351,29 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
   // case: S-401.6
   // case: S-401.8
   it('intersects Owner wildcard `*` cleanly on constrained PATs (`["workflows:read"] ∩ ["*"] = ["workflows:read"]`) and isolates dual PAT caches', async () => {
+    const patARecord = (
+      await apiTokens.create({
+        userId: 'u-owner',
+        tenantId: TENANT,
+        realm: 'secured',
+        name: 'pat-a',
+        allowedProjectIds: ['project-open-a'],
+        allowedPermissions: ['workflows:read'],
+      })
+    ).record;
+    const patBRecord = (
+      await apiTokens.create({
+        userId: 'u-owner',
+        tenantId: TENANT,
+        realm: 'secured',
+        name: 'pat-b',
+        allowedProjectIds: ['project-open-b'],
+        allowedPermissions: ['projects:read'],
+      })
+    ).record;
     const ownerPatA: PatPrincipal = {
       kind: 'pat',
-      tokenId: 'tok-pat-a',
+      tokenId: patARecord.tokenId,
       ownerUserId: 'u-owner',
       tenantId: TENANT,
       allowedProjectIds: ['project-open-a'],
@@ -361,7 +381,7 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     };
     const ownerPatB: PatPrincipal = {
       kind: 'pat',
-      tokenId: 'tok-pat-b',
+      tokenId: patBRecord.tokenId,
       ownerUserId: 'u-owner',
       tenantId: TENANT,
       allowedProjectIds: ['project-open-b'],
@@ -586,11 +606,38 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     expect(missingProject.reason).toBe('project_scope_required');
 
     // Local mode wildcard vs localSimulatePermissions (`S-403.5`)
+    const localPdp = createPolicyPDP({
+      users,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      pluginCatalog,
+      apiTokens,
+      sessions,
+      localMode: true,
+    });
     const localCaller: AuthenticatedPrincipal = {
       kind: 'local',
       principalId: 'local-dev',
       tenantId: TENANT,
     };
+    expect(
+      (
+        await localPdp.authorize({
+          principal: localCaller,
+          action: 'force-push',
+          resource: {
+            type: 'plugin',
+            scope: 'project',
+            projectId: 'project-open-a',
+            pluginId: '@acme/release-pro',
+          },
+        })
+      ).allow,
+    ).toBe(true);
+
+    // Secured PDP must reject local principals (`P0.2`)
     expect(
       (
         await pdp.authorize({
@@ -604,14 +651,14 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
           },
         })
       ).allow,
-    ).toBe(true);
+    ).toBe(false);
 
     await projectMemberships.updateTenantSettings(TENANT, {
       localSimulatePermissions: ['plugin:@acme/release-pro:access'],
     });
     expect(
       (
-        await pdp.authorize({
+        await localPdp.authorize({
           principal: localCaller,
           action: 'force-push',
           resource: {

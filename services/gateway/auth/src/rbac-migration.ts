@@ -85,8 +85,14 @@ export interface RbacStartupMigrationReport {
 export async function runRbacStartupMigration(
   opts: RbacStartupMigrationOptions,
 ): Promise<RbacStartupMigrationReport> {
+  if (opts.tenantIds?.includes('local')) {
+    throw new Error('Tenant "local" is reserved for local mode and cannot run secured RBAC migration.');
+  }
   const discoveredTenants = new Set<string>(opts.tenantIds ?? []);
   for (const tid of await opts.users.listTenantIds()) {
+    if (tid === 'local') {
+      continue;
+    }
     discoveredTenants.add(tid);
   }
 

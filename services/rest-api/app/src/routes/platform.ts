@@ -145,7 +145,12 @@ export async function registerPlatformRoutes(
       querystring: { type: 'object', additionalProperties: false },
       response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { schema: { const: 'kb.platform.config/1' }, ts: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }, { type: 'null' }] } }, adapterOptions: { type: 'object', additionalProperties: true }, execution: { type: 'object', properties: { mode: { type: 'string' } }, required: ['mode'], additionalProperties: false }, redacted: { type: 'array', items: { type: 'string' } } }, required: ['schema', 'ts', 'adapters', 'adapterOptions', 'execution', 'redacted'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }),
     } }, async (request, reply) => {
-      if (process.env.GATEWAY_INTERNAL_SECRET) {
+      const explicitLocal =
+        process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true';
+      const isForwardedPat =
+        process.env.GATEWAY_INTERNAL_SECRET !== undefined &&
+        request.headers['x-kb-auth-source'] === 'api-token';
+      if ((!explicitLocal && process.env.GATEWAY_INTERNAL_SECRET) || isForwardedPat) {
         await requireRestOperator(request, reply);
         if (reply.sent) {
           return;

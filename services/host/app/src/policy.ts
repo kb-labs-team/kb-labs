@@ -56,7 +56,10 @@ export function applyHostGatewayPolicy(
     return {
       ...config,
       host: bindHost,
-      access: { mode: "local" },
+      access: {
+        mode: "local",
+        ...(config.access?.localMcpAuth ? { localMcpAuth: config.access.localMcpAuth } : {}),
+      },
       ...(config.auth ? { auth: { ...config.auth, enabled: false } } : {}),
       upstreams,
     };

@@ -82,7 +82,7 @@ export type {
 export { PasswordResetStore } from './password-reset-store.js';
 export type { PasswordResetRecord } from './password-reset-store.js';
 export { ApiTokensStore } from './api-tokens-store.js';
-export type { ApiTokenRecord, CreateApiTokenInput } from './api-tokens-store.js';
+export type { ApiTokenRealm, ApiTokenRecord, CreateApiTokenInput } from './api-tokens-store.js';
 export {
   TOKEN_PURPOSES,
   BUILTIN_ACCESS_PROFILE_IDS,

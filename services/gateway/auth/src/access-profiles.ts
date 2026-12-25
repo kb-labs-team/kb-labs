@@ -8,12 +8,12 @@
  * at token creation time so later edits to a custom role never widen already-issued tokens.
  */
 
-import { PERMISSIONS, WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
+import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 
 export const TOKEN_PURPOSES = ['ci', 'mcp', 'agent', 'cli'] as const;
 export type TokenPurpose = (typeof TOKEN_PURPOSES)[number];
 
-export const BUILTIN_ACCESS_PROFILE_IDS = ['all', 'read-only', 'dev', 'ci'] as const;
+export const BUILTIN_ACCESS_PROFILE_IDS = ['all'] as const;
 export type BuiltinAccessProfileId = (typeof BUILTIN_ACCESS_PROFILE_IDS)[number];
 
 export interface AccessProfileDescriptor {
@@ -28,46 +28,8 @@ export const BUILTIN_ACCESS_PROFILES: readonly AccessProfileDescriptor[] = Objec
   {
     id: 'all',
     label: 'All',
-    description: 'Uses all live permissions currently granted to your account.',
+    description: 'Uses all live permissions currently granted to your account (excluding human/operator-only credential and IAM management).',
     permissions: null,
-  },
-  {
-    id: 'read-only',
-    label: 'Read-only',
-    description: 'Read projects, plugins, workflows, and activity without mutations.',
-    permissions: Object.freeze([
-      PERMISSIONS.PROJECTS_READ,
-      PERMISSIONS.PLUGINS_READ,
-      PERMISSIONS.WORKFLOWS_READ,
-      PERMISSIONS.ACTIVITY_READ,
-    ]),
-  },
-  {
-    id: 'dev',
-    label: 'Developer',
-    description: 'Read/write workflows and activity updates alongside project and plugin reads.',
-    permissions: Object.freeze([
-      PERMISSIONS.PROJECTS_READ,
-      PERMISSIONS.PLUGINS_READ,
-      PERMISSIONS.WORKFLOWS_READ,
-      PERMISSIONS.WORKFLOWS_WRITE,
-      PERMISSIONS.ACTIVITY_READ,
-      PERMISSIONS.ACTIVITY_PUBLISH,
-      PERMISSIONS.ACTIVITY_UPDATE,
-    ]),
-  },
-  {
-    id: 'ci',
-    label: 'CI',
-    description: 'Automated workflow execution, activity publishing, and project reads.',
-    permissions: Object.freeze([
-      PERMISSIONS.PROJECTS_READ,
-      PERMISSIONS.PLUGINS_READ,
-      PERMISSIONS.WORKFLOWS_READ,
-      PERMISSIONS.WORKFLOWS_WRITE,
-      PERMISSIONS.ACTIVITY_PUBLISH,
-      PERMISSIONS.ACTIVITY_UPDATE,
-    ]),
   },
 ]);
 
@@ -172,7 +134,7 @@ export async function resolveTokenPermissionsInput(
     return {
       ok: false,
       field: 'profile',
-      message: `Unknown access profile "${trimmed}". Use all, read-only, dev, ci, or role:<roleId>.`,
+      message: `Unknown access profile "${trimmed}". Use "all" or "role:<roleId>".`,
     };
   }
 

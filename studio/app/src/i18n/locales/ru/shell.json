@@ -238,11 +238,18 @@
       "integrations": "Интеграции",
       "other": "Другое"
     },
+    "settingsGroups": {
+      "account": "Аккаунт",
+      "project": "Проект"
+    },
     "settingsTabs": {
       "appearance": "Оформление",
       "navigation": "Навигация",
       "privacy": "Данные и приватность",
       "experimental": "Экспериментальное",
+      "apiTokens": "API-токены",
+      "sessions": "Сессии",
+      "changePassword": "Сменить пароль",
       "projectAccess": "Доступ к проекту"
     },
     "workflowTabs": {

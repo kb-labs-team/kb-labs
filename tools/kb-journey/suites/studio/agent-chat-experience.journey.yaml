@@ -12,6 +12,8 @@ cases:
   - S-362.8
   - S-362.9
   - S-362.10
+  - S-362.13
+  - S-103.10
   - S-363.1
   - S-363.2
   - S-363.3
@@ -80,6 +82,8 @@ scenarios:
       - S-362.8
       - S-362.9
       - S-362.10
+      - S-362.13
+      - S-103.10
     auth:
       role: local-admin
       mode: local
@@ -99,6 +103,8 @@ scenarios:
           - S-362.5
           - S-362.6
           - S-362.8
+          - S-362.13
+          - S-103.10
         playwright:
           command: "${{ vars.playwrightBin }}"
           cwd: "${{ vars.studioE2ECwd }}"
@@ -107,7 +113,7 @@ scenarios:
           args:
             - scenarios/default/cases/navigation-scope.spec.ts
             - --grep
-            - '@S-362\.(1|2|3|4|5|6|8)\b'
+            - '@S-362\.(1|2|3|4|5|6|8|13)\b|@S-103\.10\b'
       - id: personal-settings-spec
         name: Run Playwright personal settings appearance and persistence specs
         cases:

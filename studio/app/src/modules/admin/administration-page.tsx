@@ -103,3 +103,46 @@ export function AccountGuard({ children }: { children: ReactNode }) {
 
   return <RequireAuth>{children}</RequireAuth>;
 }
+
+export function RoleManagementGuard({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+  if (auth.status === 'loading') return null;
+  if (access.canManageRoles) {
+    return <>{children}</>;
+  }
+  if (auth.status === 'authenticated' && auth.user.capabilities?.manageRoles === false) {
+    return <ForbiddenPage />;
+  }
+  if (access.isMachine) {
+    return (
+      <HumanAccountRequired
+        local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'}
+      />
+    );
+  }
+
+  return <RequirePermission permission="iam:roles:manage">{children}</RequirePermission>;
+}
+
+export function TokenManagementGuard({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+  if (auth.status === 'loading') return null;
+  if (access.canManageApiTokens) {
+    return <>{children}</>;
+  }
+  if (auth.status === 'authenticated' && auth.user.capabilities?.manageApiTokens === false) {
+    return <ForbiddenPage />;
+  }
+  if (access.isMachine) {
+    return (
+      <HumanAccountRequired
+        account
+        local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'}
+      />
+    );
+  }
+
+  return <RequireAuth>{children}</RequireAuth>;
+}

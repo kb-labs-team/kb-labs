@@ -79,6 +79,16 @@ export function registerLLMGatewayRoutes(
     if (!auth) {
       return sendAuthError(reply, 401);
     }
+    if (auth.source === 'api-token') {
+      return reply.code(403).send({
+        error: {
+          message: 'Personal API tokens are not authorized for direct AI Gateway LLM completions.',
+          type: 'permission_error',
+          code: 'KB_AUTH_FORBIDDEN',
+          param: null,
+        },
+      });
+    }
 
     const parsed = ChatCompletionRequestSchema.safeParse(request.body);
     if (!parsed.success) {

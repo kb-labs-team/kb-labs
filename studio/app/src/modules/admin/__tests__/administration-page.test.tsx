@@ -49,6 +49,41 @@ describe('Studio administration access', () => {
     expect(screen.getByText('/admin/platform/overview')).toBeDefined();
   });
 
+  // case: S-362.13
+  it('enables Roles and API Tokens for local operator while keeping Users/Invites/Account secured-only', () => {
+    const localOp: AuthState = {
+      status: 'authenticated',
+      user: {
+        userId: 'local-admin',
+        email: 'local-admin',
+        tenantId: 'local',
+        namespaceId: 'local',
+        accessMode: 'local',
+        principalKind: 'local',
+        capabilities: {
+          manageRoles: true,
+          manageApiTokens: true,
+          manageUsers: false,
+          manageSessions: false,
+        },
+      },
+      permissions: new Set(['*']),
+      login: vi.fn(),
+      logout: vi.fn(),
+    };
+    expect(getStudioAccess(localOp)).toMatchObject({
+      canAdminister: true,
+      canViewPlatform: true,
+      canViewUsers: false,
+      canViewInvites: false,
+      canViewRoles: true,
+      canManageRoles: true,
+      canManageApiTokens: true,
+      isLocalOperator: true,
+      isMachine: true,
+    });
+  });
+
   it('explains secured mode before mounting local user and account pages', () => {
     const state = auth('local-admin', new Set(['users:read', 'invites:read']), 'local');
     renderPage(state, <><UserAdministrationGuard><p>User records</p></UserAdministrationGuard><AccountGuard><p>Account records</p></AccountGuard></>);

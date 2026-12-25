@@ -67,10 +67,17 @@ export const mcpServersHandler = defineHandler({
     const service = new ProjectMcpService(ctx.cwd);
     const servers = await service.list();
     const builtin = service.builtinEndpoint();
+    const securedMode = isSecuredMode(ctx);
+    const mcpAuthRequired = securedMode || process.env.KB_MCP_LOCAL_AUTH !== 'optional';
+    const caller = ctx.caller;
+    const canMintTokens =
+      caller?.authenticated !== false && caller?.principalType !== 'pat';
     return {
       servers,
       ...(builtin ? { builtin } : {}),
-      securedMode: isSecuredMode(ctx),
+      securedMode,
+      mcpAuthRequired,
+      canMintTokens,
       ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
     };
   },

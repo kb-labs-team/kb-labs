@@ -10,10 +10,13 @@ import type { TokenPurpose } from './access-profiles.js';
 const COLLECTION = 'user_api_tokens';
 const TOKEN_PREFIX = 'kbl_pat_';
 
+export type ApiTokenRealm = 'local' | 'secured';
+
 export interface ApiTokenRecord {
   tokenId: string;
   userId: string;
   tenantId: string;
+  realm?: ApiTokenRealm;
   name: string;
   issuedAt: number;
   expiresAt?: number;
@@ -27,6 +30,7 @@ export interface ApiTokenRecord {
 export interface CreateApiTokenInput {
   userId: string;
   tenantId: string;
+  realm?: ApiTokenRealm;
   name: string;
   ttlMs?: number;
   allowedProjectIds?: readonly string[] | null;
@@ -100,6 +104,7 @@ export class ApiTokensStore {
       tokenId: randomUUID(),
       userId: input.userId,
       tenantId: input.tenantId,
+      realm: input.realm ?? 'secured',
       name: input.name,
       issuedAt: now,
       ...(input.ttlMs === undefined ? {} : { expiresAt: now + input.ttlMs }),
@@ -122,10 +127,23 @@ export class ApiTokensStore {
     return { record, token };
   }
 
-  async findActive(token: string, tx?: IDocumentTransaction): Promise<ApiTokenRecord | null> {
+  async findActive(
+    token: string,
+    txOrOptions?: IDocumentTransaction | { tx?: IDocumentTransaction; realm?: ApiTokenRealm },
+  ): Promise<ApiTokenRecord | null> {
     if (!token.startsWith(TOKEN_PREFIX)) {
       return null;
     }
+    const isOptions =
+      txOrOptions !== undefined &&
+      typeof txOrOptions === 'object' &&
+      ('realm' in txOrOptions || 'tx' in txOrOptions);
+    const tx = isOptions
+      ? (txOrOptions as { tx?: IDocumentTransaction }).tx
+      : (txOrOptions as IDocumentTransaction | undefined);
+    const realm = isOptions
+      ? (txOrOptions as { realm?: ApiTokenRealm }).realm
+      : undefined;
     if (!tx) {
       await this.ensureSchema();
     }
@@ -138,7 +156,8 @@ export class ApiTokensStore {
     if (
       !record ||
       record.revokedAt !== undefined ||
-      (record.expiresAt !== undefined && record.expiresAt <= this.now())
+      (record.expiresAt !== undefined && record.expiresAt <= this.now()) ||
+      (realm !== undefined && (record.realm ?? 'secured') !== realm)
     ) {
       return null;
     }
@@ -162,12 +181,16 @@ export class ApiTokensStore {
     tokenId: string,
     tenantId?: string,
     tx?: IDocumentTransaction,
+    realm?: ApiTokenRealm,
   ): Promise<ApiTokenRecord | null> {
     const record = await this.getById(tokenId, tx);
     if (!record) {
       return null;
     }
     if (tenantId !== undefined && record.tenantId !== tenantId) {
+      return null;
+    }
+    if (realm !== undefined && (record.realm ?? 'secured') !== realm) {
       return null;
     }
     if (
@@ -179,7 +202,23 @@ export class ApiTokensStore {
     return record;
   }
 
-  async listByUser(userId: string, tx?: IDocumentTransaction): Promise<ApiTokenRecord[]> {
+  async listByUser(
+    userId: string,
+    txOrOptions?: IDocumentTransaction | { tx?: IDocumentTransaction; tenantId?: string; realm?: ApiTokenRealm },
+  ): Promise<ApiTokenRecord[]> {
+    const isOptions =
+      txOrOptions !== undefined &&
+      typeof txOrOptions === 'object' &&
+      ('realm' in txOrOptions || 'tenantId' in txOrOptions || 'tx' in txOrOptions);
+    const tx = isOptions
+      ? (txOrOptions as { tx?: IDocumentTransaction }).tx
+      : (txOrOptions as IDocumentTransaction | undefined);
+    const tenantId = isOptions
+      ? (txOrOptions as { tenantId?: string }).tenantId
+      : undefined;
+    const realm = isOptions
+      ? (txOrOptions as { realm?: ApiTokenRealm }).realm
+      : undefined;
     if (!tx) {
       await this.ensureSchema();
     }
@@ -189,16 +228,31 @@ export class ApiTokensStore {
       { userId: { $eq: userId } },
       { sort: { issuedAt: -1 } },
     );
-    return records.map(toPublicRecord);
+    return records
+      .filter((record) => (tenantId === undefined || record.tenantId === tenantId))
+      .filter((record) => (realm === undefined || (record.realm ?? 'secured') === realm))
+      .map(toPublicRecord);
   }
 
   async revokeByUser(
     tokenId: string,
     userId: string,
-    options: { tx?: IDocumentTransaction } = {},
+    options: { tx?: IDocumentTransaction; tenantId?: string; realm?: ApiTokenRealm } = {},
   ): Promise<boolean> {
     if (!options.tx) {
       await this.ensureSchema();
+    }
+    if (options.realm !== undefined || options.tenantId !== undefined) {
+      const existing = await this.getById(tokenId, options.tx);
+      if (!existing || existing.userId !== userId) {
+        return false;
+      }
+      if (options.tenantId !== undefined && existing.tenantId !== options.tenantId) {
+        return false;
+      }
+      if (options.realm !== undefined && (existing.realm ?? 'secured') !== options.realm) {
+        return false;
+      }
     }
     const store = this.target(options.tx);
     const result = await store.updateMany<ApiTokenDoc>(

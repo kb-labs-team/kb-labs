@@ -50,11 +50,25 @@ scenarios:
         uses: steps/verify-health
         with:
           baseUrl: "${{ vars.baseUrl }}"
+      - id: mint-local-mcp-token
+        name: Mint local MCP token for project A initialization under default localMcpAuth required
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          json:
+            name: "journey-runtime-mcp-1"
+            profile: "all"
+            purpose: "mcp"
+        expect:
+          status: 201
+          noSecret: true
       - id: mcp-init-project-a
         name: Confirm Project A MCP endpoint initializes cleanly
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
           method: initialize
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
           params:
             protocolVersion: "2025-03-26"
             capabilities: {}
@@ -549,6 +563,18 @@ scenarios:
         uses: steps/verify-health
         with:
           baseUrl: "${{ vars.baseUrl }}"
+      - id: mint-local-mcp-token-conformance
+        name: Mint local MCP token for Streamable HTTP conformance checks
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          json:
+            name: "journey-runtime-mcp-conformance"
+            profile: "all"
+            purpose: "mcp"
+        expect:
+          status: 201
+          noSecret: true
       - id: mcp-reject-missing-event-stream-accept
         name: Return HTTP 406 JSON-RPC error when Accept omits text/event-stream
         cases:
@@ -559,6 +585,7 @@ scenarios:
           headers:
             Accept: "application/json"
             Content-Type: "application/json"
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token-conformance.out.token }}"
           body:
             jsonrpc: "2.0"
             id: 39151
@@ -590,6 +617,7 @@ scenarios:
           method: initialize
           headers:
             Accept: "application/json, text/event-stream"
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token-conformance.out.token }}"
           params:
             protocolVersion: "2025-03-26"
             capabilities: {}
@@ -613,6 +641,7 @@ scenarios:
           method: tools/list
           headers:
             Accept: "application/json, text/event-stream"
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token-conformance.out.token }}"
         expect:
           status: 200
           contains:
@@ -632,6 +661,7 @@ scenarios:
           allowError: true
           headers:
             Accept: "application/json, text/event-stream"
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token-conformance.out.token }}"
           params:
             name: missing__tool_xyz
             arguments: {}
@@ -652,6 +682,7 @@ scenarios:
           headers:
             Accept: "application/json, text/event-stream"
             Content-Type: "application/json"
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token-conformance.out.token }}"
           body: '{"jsonrpc":"2.0",'
         expect:
           status: 400

@@ -221,7 +221,9 @@ export async function createServer(
   readinessControlAddress?: string,
   platformConfig?: Record<string, unknown>,
   stateDaemonSecret?: string,
+  internalSecret?: string,
 ) {
+  const effectiveInternalSecret = internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
   const gatewayLogger = createHttpLogger(logger, {
     serviceId: "gateway",
     layer: "service",
@@ -271,7 +273,7 @@ export async function createServer(
   app.addHook("onRequest", createAuthMiddleware(cache, jwtConfig, {
     authEnabled: access.authEnabled,
     studioEnabled,
-    internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
+    internalSecret: effectiveInternalSecret,
     webhookManifests,
     localSimulatePermissions: config.policy?.localSimulatePermissions,
     ...(userAuth?.projectMemberships ? {
@@ -280,7 +282,7 @@ export async function createServer(
           return config.policy.localSimulatePermissions;
         }
         const tenantSettings = await userAuth.projectMemberships!.getTenantSettings(
-          userAuth.bootstrapTenantId,
+          access.authEnabled ? userAuth.bootstrapTenantId : 'local',
         );
         return tenantSettings.localSimulatePermissions;
       },
@@ -481,12 +483,13 @@ export async function createServer(
       userAuth
         ? {
             pdp: userAuth.pdp,
-            internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
+            internalSecret: effectiveInternalSecret,
             eventBus: userAuth.eventBus,
             users: userAuth.users,
             sessions: userAuth.sessions,
             apiTokens: userAuth.apiTokens,
             catalog: userAuth.catalog,
+            localMcpAuth: config.access?.localMcpAuth ?? "required",
             getManifests:
               !userAuth.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
           }
@@ -531,7 +534,7 @@ export async function createServer(
     // Machine auth routes (/auth/register, /auth/token, /auth/refresh).
     // When userAuth is available, wire user cookie refresh into /auth/refresh.
     const authService = new AuthService(cache, jwtConfig);
-    const userExt: MachineAuthRoutesUserExt | undefined = userAuth
+    const userExt: MachineAuthRoutesUserExt | undefined = access.authEnabled && userAuth
       ? {
           userRefreshFn: createUserRefreshFn({
             userAuthService: userAuth.userAuthService,
@@ -555,6 +558,7 @@ export async function createServer(
       registerUserAuthRoutes(
         scope as unknown as Parameters<typeof registerUserAuthRoutes>[0],
         {
+          localMode: !access.authEnabled,
           userAuthService: userAuth.userAuthService,
           users: userAuth.users,
           memberships: userAuth.memberships,
@@ -892,7 +896,7 @@ export async function createServer(
         },
       },
       async (request, reply) => {
-        if (access.authEnabled) {
+        if (access.authEnabled || request.authContext?.source === 'api-token') {
           const auth = request.authContext;
           if (!auth) {
             return sendAuthError(reply, 401);
@@ -1255,7 +1259,7 @@ export async function createServer(
 
     registerInternalRoutes(
       scope as unknown as Parameters<typeof registerInternalRoutes>[0],
-      process.env.GATEWAY_INTERNAL_SECRET,
+      effectiveInternalSecret,
       hostRegistry,
       cache,
     );
@@ -1351,7 +1355,7 @@ export async function createServer(
       authEnabled: access.authEnabled,
       allowHelloProjectScope: !access.authEnabled,
       publicUrl: process.env.GATEWAY_PUBLIC_URL,
-      internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
+      internalSecret: effectiveInternalSecret,
       ...(userAuth ? {
         userAuth: {
           users: userAuth.users,

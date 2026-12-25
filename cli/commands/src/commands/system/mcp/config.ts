@@ -26,7 +26,10 @@ export {
   type ExternalMcpSetup,
 };
 
-type ConfigFlags = { json: { type: "boolean"; description?: string } };
+type ConfigFlags = {
+  json: { type: "boolean"; description?: string };
+  'no-auth': { type: "boolean"; description?: string };
+};
 
 function effectiveConfig(): Record<string, unknown> {
   return (
@@ -44,7 +47,7 @@ export const mcpConfig = defineSystemCommand<ConfigFlags, CommandResult>({
   jsonTest: { safeArgs: ["claude"] },
   description: "Print MCP client configuration for the current project",
   longDescription:
-    "Prints a ready-to-copy HTTP MCP configuration and setup command for Claude Code, Codex CLI, Gemini CLI, Antigravity (AGY), or Cursor. In secured mode, set KB_MCP_TOKEN to a gateway-issued user or API token.",
+    "Prints a ready-to-copy HTTP MCP configuration and setup command for Claude Code, Codex CLI, Gemini CLI, Antigravity (AGY), or Cursor. Emits KB_MCP_TOKEN Authorization references by default in both local and secured modes; pass --no-auth only when localMcpAuth is configured as optional.",
   category: "mcp",
   examples: [
     "kb mcp config claude",
@@ -55,6 +58,7 @@ export const mcpConfig = defineSystemCommand<ConfigFlags, CommandResult>({
   ],
   flags: {
     json: { type: "boolean", description: "Output machine-readable JSON" },
+    'no-auth': { type: "boolean", description: "Omit Authorization header (only valid with localMcpAuth: 'optional')" },
   },
   analytics: {
     command: "mcp.config",
@@ -80,11 +84,23 @@ export const mcpConfig = defineSystemCommand<ConfigFlags, CommandResult>({
       const gateway = config.gateway as Record<string, unknown> | undefined;
       const host = config.host as Record<string, unknown> | undefined;
       const access = gateway?.access as Record<string, unknown> | undefined;
-      const local = access?.mode === "local" || host?.auth === "off";
+      const gatewayAuth = gateway?.auth as Record<string, unknown> | undefined;
+      const isSecured =
+        host?.auth === "on" ||
+        access?.mode === "secured" ||
+        gatewayAuth?.enabled === true;
+      const localMcpAuth = access?.localMcpAuth;
+      if (flags["no-auth"] && (isSecured || localMcpAuth !== "optional")) {
+        throwSystemCommandError(
+          "--no-auth is only permitted in local mode when gateway.access.localMcpAuth is set to 'optional'.",
+          "Remove --no-auth and provide KB_MCP_TOKEN, or explicitly set gateway.access.localMcpAuth to 'optional' in local mode.",
+        );
+      }
+      const requireAuth = isSecured || (!flags["no-auth"] && localMcpAuth !== "optional");
       const gatewayTarget = await resolveActiveGateway({ cwd, env: process.env, configuredGatewayPort: gateway?.port !== undefined ? String(gateway.port) : undefined });
       const origin = gatewayTarget.gatewayUrl;
       const url = `${origin}${projectServicePath(projectId, "mcp")}`;
-      const setup = renderExternalMcpSetup(client, url, !local);
+      const setup = renderExternalMcpSetup(client, url, requireAuth);
       const body = {
         client: setup.client,
         label: setup.label,
@@ -100,9 +116,9 @@ export const mcpConfig = defineSystemCommand<ConfigFlags, CommandResult>({
         if (setup.command) {
           ctx.ui?.write(`\nCLI shortcut:\n${setup.command}\n`);
         }
-        if (!local) {
+        if (requireAuth) {
           ctx.ui?.write(
-            "\nSet KB_MCP_TOKEN to a gateway-issued user or API token before starting the client.\n",
+            "\nSet KB_MCP_TOKEN to a gateway-issued API token (`kb auth tokens --project " + projectId + " --role viewer --purpose mcp`) before starting the client.\n",
           );
         }
       }

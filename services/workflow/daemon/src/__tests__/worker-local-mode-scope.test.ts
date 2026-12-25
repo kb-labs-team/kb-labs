@@ -164,4 +164,18 @@ describe('workflow worker ExecutionScope mode and tenant propagation', () => {
     });
     expect(withoutTenant?.tenantId).toBeUndefined();
   });
+
+  // case: S-381.2
+  it('treats explicit KB_DEPLOYMENT_MODE=local as local mode even when GATEWAY_INTERNAL_SECRET is present', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', 'local-forwarding-secret');
+    vi.stubEnv('KB_DEPLOYMENT_MODE', 'local');
+    vi.stubEnv('KB_SECURED_MODE', '');
+
+    const context = await runSingleStep({});
+    expect(context).toMatchObject({
+      projectId: 'project-ops',
+      mode: 'local',
+      tenantId: 'local',
+    });
+  });
 });

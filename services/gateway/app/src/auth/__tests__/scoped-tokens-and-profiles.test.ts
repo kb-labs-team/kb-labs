@@ -201,20 +201,15 @@ async function setup(options: { useUnifiedPdp?: boolean } = {}) {
 
 describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () => {
   // case: S-103.9
-  it('resolves built-in profiles, custom role snapshots, and rejects conflicts and wildcards', async () => {
-    const readOnly = await resolveTokenPermissionsInput({ profile: 'read-only' });
-    expect(readOnly.ok).toBe(true);
-    if (readOnly.ok) {
-      expect(readOnly.profileId).toBe('read-only');
-      expect(readOnly.allowedPermissions).toContain(PERMISSIONS.PROJECTS_READ);
-      expect(readOnly.allowedPermissions).not.toContain(PERMISSIONS.WORKFLOWS_WRITE);
-    }
+  it('resolves all and custom role snapshots, and rejects removed heuristic presets, conflicts, and wildcards', async () => {
+    const legacyPreset = await resolveTokenPermissionsInput({ profile: 'read-only' });
+    expect(legacyPreset.ok).toBe(false);
 
     const all = await resolveTokenPermissionsInput({ profile: 'all' });
     expect(all).toEqual({ ok: true, profileId: 'all', allowedPermissions: null });
 
     const conflict = await resolveTokenPermissionsInput({
-      profile: 'read-only',
+      profile: 'all',
       allowedPermissions: [PERMISSIONS.PROJECTS_READ],
     });
     expect(conflict.ok).toBe(false);
@@ -240,7 +235,7 @@ describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () =>
       payload: {
         name: 'mcp-reader',
         allowedProjectIds: ['proj-alpha'],
-        profile: 'read-only',
+        allowedPermissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.WORKFLOWS_READ],
         purpose: 'mcp',
       },
     });
@@ -252,7 +247,6 @@ describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () =>
     expect(readRes.statusCode, `${readRes.body} | perms=${permCheck.body}`).toBe(201);
     const readJson = readRes.json();
     expect(readJson.token).toMatch(/^kbl_pat_/);
-    expect(readJson.tokenRecord.profileId).toBe('read-only');
     expect(readJson.tokenRecord.purpose).toBe('mcp');
     expect(readJson.tokenRecord.allowedProjectIds).toEqual(['proj-alpha']);
     expect(readJson.tokenRecord.allowedPermissions).toContain(PERMISSIONS.PROJECTS_READ);
@@ -328,7 +322,7 @@ describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () =>
       method: 'POST',
       url: '/auth/tokens',
       headers: { host: HOST, authorization: `Bearer ${accessToken}` },
-      payload: { name: 'bad', profile: 'read-only', allowedPermissions: [PERMISSIONS.PROJECTS_READ] },
+      payload: { name: 'bad', profile: 'all', allowedPermissions: [PERMISSIONS.PROJECTS_READ] },
     });
     expect(conflict.statusCode).toBe(400);
     expect(conflict.json().error.code).toBe('KB_RUNTIME_INPUT_INVALID');
@@ -359,7 +353,7 @@ describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () =>
       payload: {
         name: 'needs-pdp',
         allowedProjectIds: ['proj-alpha'],
-        profile: 'read-only',
+        profile: 'all',
       },
     });
     expect(res.statusCode, res.body).toBe(403);
@@ -377,7 +371,7 @@ describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () =>
     });
     expect(res.statusCode, res.body).toBe(200);
     const body = res.json<{ profiles: Array<{ id: string }>; roles: Array<{ id: string }> }>();
-    expect(body.profiles.map((p) => p.id)).toEqual(['all', 'read-only', 'dev', 'ci']);
+    expect(body.profiles.map((p) => p.id)).toEqual(['all']);
     expect(body.roles.some((r) => r.id === `role:${customReadRole.roleId}`)).toBe(true);
     expect(body.roles.some((r) => r.id === 'role:system:owner')).toBe(false);
     await app.close();

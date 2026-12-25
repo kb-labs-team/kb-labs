@@ -15,6 +15,64 @@ export interface ExternalMcpSetup {
   readonly auth: string;
 }
 
+export interface RbacCatalogPermissionEntry {
+  readonly id?: string;
+  readonly permissionId?: string;
+  readonly title?: string;
+}
+
+export interface RbacCatalogPluginEntry {
+  readonly pluginId: string;
+  readonly accessPermissionId?: string;
+  readonly accessPermission?: RbacCatalogPermissionEntry;
+  readonly capabilities?: readonly RbacCatalogPermissionEntry[];
+  readonly permissions?: readonly RbacCatalogPermissionEntry[];
+}
+
+export interface RbacCatalogPayload {
+  readonly platformPermissions?: readonly RbacCatalogPermissionEntry[];
+  readonly plugins?: readonly RbacCatalogPluginEntry[];
+  readonly data?: {
+    readonly platformPermissions?: readonly RbacCatalogPermissionEntry[];
+    readonly plugins?: readonly RbacCatalogPluginEntry[];
+  };
+}
+
+export function flattenRbacCatalogPermissions(
+  payload: RbacCatalogPayload | null | undefined,
+): Array<{ value: string; label: string }> {
+  const raw = payload?.data ?? payload;
+  if (!raw) {
+    return [];
+  }
+  const out: Array<{ value: string; label: string }> = [];
+  const seen = new Set<string>();
+  const push = (id: string | undefined, label?: string) => {
+    if (!id || id === '*' || seen.has(id)) {
+      return;
+    }
+    seen.add(id);
+    out.push({ value: id, label: label ? `${label} (${id})` : id });
+  };
+
+  for (const perm of raw.platformPermissions ?? []) {
+    push(perm.id ?? perm.permissionId, perm.title);
+  }
+  for (const plugin of raw.plugins ?? []) {
+    const accessId =
+      plugin.accessPermissionId ??
+      plugin.accessPermission?.id ??
+      plugin.accessPermission?.permissionId;
+    push(accessId, `${plugin.pluginId} access`);
+    const tier2 = plugin.capabilities ?? plugin.permissions ?? [];
+    for (const cap of tier2) {
+      const capId = cap.id ?? cap.permissionId;
+      push(capId, `${plugin.pluginId}: ${cap.title ?? capId}`);
+    }
+  }
+  return out;
+}
+
 function singleQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }

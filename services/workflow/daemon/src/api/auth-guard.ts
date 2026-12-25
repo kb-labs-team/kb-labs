@@ -19,13 +19,58 @@ export type WorkflowRequestIdentity =
   | { kind: 'local' }
   | Extract<ForwardedIdentityResult, { kind: 'identity' }>;
 
+export function isWorkflowSecuredMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const explicitLocal =
+    (env.KB_DEPLOYMENT_MODE === 'local' || env.KB_MCP_AUTH_MODE === 'local') &&
+    env.KB_SECURED_MODE !== 'true';
+  if (explicitLocal) {
+    return false;
+  }
+  return env.KB_SECURED_MODE === 'true' || Boolean(env.GATEWAY_INTERNAL_SECRET);
+}
+
 export function requireWorkflowIdentity(
   headers: ForwardedIdentityHeaders,
   reply: FastifyReply,
 ): WorkflowRequestIdentity | null {
+  const securedMode = isWorkflowSecuredMode();
   const secret = process.env.GATEWAY_INTERNAL_SECRET;
-  if (!secret && process.env.KB_SECURED_MODE !== 'true') {
-    return { kind: 'local' };
+  if (!securedMode) {
+    if (!secret) {
+      return { kind: 'local' };
+    }
+    const hasForwardedHeaders = Object.keys(headers).some((name) => {
+      const lower = name.toLowerCase();
+      return (lower.startsWith('x-kb-auth-') || lower === 'x-internal-secret') && headers[name] !== undefined;
+    });
+    if (!hasForwardedHeaders) {
+      return { kind: 'local' };
+    }
+    const identity = readForwardedIdentity(headers, secret);
+    if (identity.kind === 'service') {
+      return { kind: 'local' };
+    }
+    if (identity.kind !== 'identity') {
+      reply.code(401).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+          message: 'Invalid forwarded project identity.',
+          hint: 'Send Workflow requests through Gateway with a verified project identity.',
+        }),
+      });
+      return null;
+    }
+    if (identity.auth.source === 'host-runner' || identity.auth.source === 'platform-app') {
+      reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: 'workflow access' },
+          cause: `Credential source "${identity.auth.source}" cannot access Workflow routes.`,
+        }),
+      });
+      return null;
+    }
+    return identity;
   }
   const identity = readForwardedIdentity(headers, secret);
   if (identity.kind !== 'identity') {
@@ -62,9 +107,9 @@ export function requireWorkflowPermission(
     return identity;
   }
   const enforceRbac =
-    Boolean(options.projectId) ||
-    Boolean(identity.auth.projectId) ||
-    process.env.KB_SECURED_MODE === 'true';
+    identity.auth.source === 'api-token' ||
+    isWorkflowSecuredMode() ||
+    Boolean(options.projectId && identity.auth.projectId);
   if (!enforceRbac) {
     return identity;
   }

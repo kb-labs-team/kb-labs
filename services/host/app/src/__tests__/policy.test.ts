@@ -19,6 +19,14 @@ describe("applyHostGatewayPolicy", () => {
     expect(result.upstreams.state).toEqual(upstreams.state);
   });
 
+  it("preserves explicit localMcpAuth when auth is off", () => {
+    const config = GatewayConfigSchema.parse({
+      access: { mode: "local", localMcpAuth: "optional" },
+    });
+    const result = applyHostGatewayPolicy(config, { auth: "off", upstreams });
+    expect(result.access).toEqual({ mode: "local", localMcpAuth: "optional" });
+  });
+
   it.each(["0.0.0.0", "192.168.1.10", "::", "example.test"])(
     "refuses auth off with a non-loopback bind (%s)",
     (host) => {

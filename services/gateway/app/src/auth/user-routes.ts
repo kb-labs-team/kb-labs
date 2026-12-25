@@ -77,6 +77,7 @@ import {
 } from '@kb-labs/gateway-auth';
 import { registerCliAndRecoveryRoutes } from './cli-and-recovery-routes.js';
 import { sendAuthError } from './error-response.js';
+import { isVerifiedLocalOperatorRequest } from './health-route.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerRbacAdminRoutes } from './rbac-admin-routes.js';
 import { authContextToPrincipal, sendGatewayAuthError } from './session-assurance.js';
@@ -147,6 +148,7 @@ export interface UserAuthServiceForRoutes {
 }
 
 export interface UserAuthRouteDeps {
+  localMode?: boolean;
   userAuthService: UserAuthServiceForRoutes;
   users: UsersStore;
   memberships: MembershipsStore;
@@ -460,6 +462,7 @@ const ALLOWED_LOGIN_BODY_KEYS = new Set([
 
 export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRouteDeps): void {
   const {
+    localMode = false,
     userAuthService,
     users,
     memberships,
@@ -519,7 +522,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   };
 
-  if (oauthState || authTransactions) {
+  if (!localMode && (oauthState || authTransactions)) {
     registerOAuthRoutes(app, {
       userAuthService,
       getProviders,
@@ -544,28 +547,70 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   }
 
-  registerCliAndRecoveryRoutes(app, {
-    kv,
-    users,
-    userIdentities,
-    sessions,
-    getProviders,
-    authTransactions,
-    authProviderInstances,
-    recoveryTokens,
-    securityAudit,
-    tenantResolver,
-    bootstrapTenantId,
-    platformRoot,
-    cookieOpts,
-    accessTtlSec,
-    refreshTtlSec,
-    jwtConfig,
-    rateLimiter,
-  });
+  // ── Admin permission helper ─────────────────────────────────────────────────
+  async function requirePermission(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    permission: string,
+    options: { requireBrowserOperator?: boolean } = {},
+  ): Promise<boolean> {
+    const ctx = requireHumanSession(request, reply);
+    if (!ctx) {
+      return false;
+    }
+
+    if (options.requireBrowserOperator && isUnifiedPdp(pdp)) {
+      const principal = await resolveRequestPrincipal(request);
+      if (principal) {
+        try {
+          assertMinimumAssurance(principal, 'browser-operator');
+        } catch (err) {
+          if (err instanceof GatewayAuthError) {
+            void sendGatewayAuthError(request, reply, err);
+            return false;
+          }
+          throw err;
+        }
+      }
+    }
+
+    const decision = await pdp.check(
+      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
+      permission,
+    );
+
+    if (!decision.allow) {
+      sendAuthError(reply, 403, permission);
+      return false;
+    }
+    return true;
+  }
+
+  if (!localMode) {
+    registerCliAndRecoveryRoutes(app, {
+      kv,
+      users,
+      userIdentities,
+      sessions,
+      getProviders,
+      authTransactions,
+      authProviderInstances,
+      recoveryTokens,
+      securityAudit,
+      tenantResolver,
+      bootstrapTenantId,
+      platformRoot,
+      cookieOpts,
+      accessTtlSec,
+      refreshTtlSec,
+      jwtConfig,
+      rateLimiter,
+    });
+  }
 
   if (isUnifiedPdp(pdp)) {
     registerRbacAdminRoutes(app, {
+      localMode,
       docs,
       kv,
       users,
@@ -591,10 +636,102 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   }
 
+  const requireTokenManager = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    options: { readonly mutating?: boolean } = {},
+  ): Promise<UserAuthContext | null> => {
+    if (!localMode) {
+      return requireHumanSession(request, reply);
+    }
+    reply.header('Cache-Control', 'no-store');
+    const auth = request.authContext;
+    if (
+      auth?.source === 'api-token' ||
+      auth?.source === 'platform-app' ||
+      auth?.source === 'host-runner' ||
+      auth?.source === 'proxy-session' ||
+      request.principal?.kind === 'pat'
+    ) {
+      void reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: 'local operator' },
+          cause: 'API tokens and machine credentials cannot manage local API tokens.',
+          hint: 'Use the verified local Studio session or loopback CLI without KB_API_TOKEN.',
+        }),
+      });
+      return null;
+    }
+    if (request.principal?.kind !== 'local') {
+      void sendAuthError(reply, 403, 'local-operator', 'Local operator session required.');
+      return null;
+    }
+    if (!isVerifiedLocalOperatorRequest(request, options)) {
+      void reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: 'local operator provenance' },
+          cause: 'Local token management requires a verified same-origin loopback browser session or non-browser loopback CLI.',
+          correlationId: String(request.id),
+        }),
+      });
+      return null;
+    }
+    if (isUnifiedPdp(pdp)) {
+      const requiredPerm = options.mutating ? PERMISSIONS.ACCOUNT_WRITE : PERMISSIONS.ACCOUNT_READ;
+      const simulated = await pdp.enumerateScopedPermissions(request.principal);
+      if (!permissionSetAllows(simulated.permissions, requiredPerm)) {
+        void sendAuthError(reply, 403, requiredPerm);
+        return null;
+      }
+    }
+    return {
+      type: 'user',
+      source: 'bearer',
+      userId: 'local-admin',
+      tenantId: 'local',
+      familyId: 'local-operator',
+    };
+  };
+
   // ── GET /auth/me ────────────────────────────────────────────────────────────
   app.get('/auth/me', {
     schema: { tags: ['Auth'], summary: 'Get profile for the authenticated caller' },
   }, async (request, reply) => {
+    const accessMode = localMode ? 'local' : 'secured';
+    const principalKind = request.principal?.kind === 'local'
+      ? 'local'
+      : request.principal?.kind === 'pat' || request.authContext?.source === 'api-token'
+        ? 'pat'
+        : request.userAuthContext
+          ? 'human'
+          : 'machine';
+
+    const buildCapabilities = async () => {
+      if (principalKind === 'pat') {
+        return { manageRoles: false, manageApiTokens: false, manageUsers: false, manageSessions: false };
+      }
+      if (localMode && request.principal?.kind === 'local') {
+        const perms = isUnifiedPdp(pdp)
+          ? (await pdp.enumerateScopedPermissions(request.principal)).permissions
+          : request.authContext?.permissions ?? [];
+        const canManageRoles = permissionSetAllows(perms, PERMISSIONS.IAM_ROLES_MANAGE);
+        const canManageApiTokens = permissionSetAllows(perms, PERMISSIONS.ACCOUNT_WRITE);
+        return { manageRoles: canManageRoles, manageApiTokens: canManageApiTokens, manageUsers: false, manageSessions: false };
+      }
+      if (principalKind === 'human') {
+        const perms = request.authContext?.permissions ?? [];
+        return {
+          manageRoles: permissionSetAllows(perms, PERMISSIONS.IAM_ROLES_MANAGE),
+          manageApiTokens: true,
+          manageUsers: permissionSetAllows(perms, PERMISSIONS.USERS_READ),
+          manageSessions: true,
+        };
+      }
+      return { manageRoles: false, manageApiTokens: false, manageUsers: false, manageSessions: false };
+    };
+
     if (request.userAuthContext) {
       const { userId, tenantId } = request.userAuthContext;
       const user = await users.getById(userId);
@@ -607,6 +744,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         ...(user.username ? { username: user.username } : {}),
         ...(user.displayName ? { displayName: user.displayName } : {}),
         tenantId,
+        accessMode,
+        principalKind,
+        capabilities: await buildCapabilities(),
       });
     }
 
@@ -619,9 +759,13 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       namespaceId: auth.namespaceId,
       email: auth.userId,
       tenantId: auth.namespaceId,
+      accessMode,
+      principalKind,
+      capabilities: await buildCapabilities(),
     });
   });
 
+  if (!localMode) {
   // ── GET /auth/providers (`S-398.1`) ─────────────────────────────────────────
   app.get('/auth/providers', {
     schema: { tags: ['Auth'], summary: 'List public zero-secret descriptors of registered identity providers' },
@@ -1057,6 +1201,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     clearSessionCookies(reply, cookieOpts);
     return reply.send({ ok: true });
   });
+  }
 
   // ── GET /auth/permissions (`S-401.2`, `S-401.3`, `S-401.8`) ─────────────────
   app.get<{ Querystring: { projectId?: string } }>('/auth/permissions', {
@@ -1102,6 +1247,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ permissions: auth.permissions });
   });
 
+  if (!localMode) {
   // ── POST /auth/activate ─────────────────────────────────────────────────────
   app.post<{ Body: { token?: string; password?: string } }>('/auth/activate', {
     schema: { tags: ['Auth'], summary: 'Activate invite and create account (auto-login)' },
@@ -1277,45 +1423,6 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ ok: true });
   });
 
-  // ── Admin permission helper ─────────────────────────────────────────────────
-  async function requirePermission(
-    request: FastifyRequest,
-    reply: FastifyReply,
-    permission: string,
-    options: { requireBrowserOperator?: boolean } = {},
-  ): Promise<boolean> {
-    const ctx = requireHumanSession(request, reply);
-    if (!ctx) {
-      return false;
-    }
-
-    if (options.requireBrowserOperator && isUnifiedPdp(pdp)) {
-      const principal = await resolveRequestPrincipal(request);
-      if (principal) {
-        try {
-          assertMinimumAssurance(principal, 'browser-operator');
-        } catch (err) {
-          if (err instanceof GatewayAuthError) {
-            void sendGatewayAuthError(request, reply, err);
-            return false;
-          }
-          throw err;
-        }
-      }
-    }
-
-    const decision = await pdp.check(
-      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
-      permission,
-    );
-
-    if (!decision.allow) {
-      sendAuthError(reply, 403, permission);
-      return false;
-    }
-    return true;
-  }
-
   app.post<{ Params: { id: string } }>('/auth/users/:id/password-reset-link', {
     schema: { tags: ['Auth'], summary: 'Create a one-time password reset link for a tenant user (admin only)' },
   }, async (request, reply) => {
@@ -1390,19 +1497,22 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       throw err;
     }
   });
+  }
 
-  // ── Scoped Personal API Tokens (`GET|POST /auth/tokens`, `S-401.6`, `S-401.8`) ──
+  // ── Scoped Personal API Tokens (`GET|POST /auth/tokens`, `S-103.9–S-103.11`, `S-401.6`, `S-401.8`) ──
+  const tokenRealm = localMode ? 'local' : 'secured';
+
   app.get('/auth/tokens', async (request, reply) => {
-    const ctx = requireHumanSession(request, reply);
+    const ctx = await requireTokenManager(request, reply);
     if (!ctx) {
       return;
     }
-    const tokens = await apiTokens.listByUser(ctx.userId);
+    const tokens = await apiTokens.listByUser(ctx.userId, { tenantId: ctx.tenantId, realm: tokenRealm });
     return reply.send({ tokens });
   });
 
   app.get('/auth/token-profiles', async (request, reply) => {
-    const ctx = requireHumanSession(request, reply);
+    const ctx = await requireTokenManager(request, reply);
     if (!ctx) {
       return;
     }
@@ -1416,15 +1526,21 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }> = [];
     if (roles) {
       const tenantRoles = await roles.listRoles(ctx.tenantId);
+      const activeCatalogIds = rbacPluginCatalog
+        ? new Set((await rbacPluginCatalog.getCatalog(ctx.tenantId)).allPermissionIds)
+        : undefined;
       for (const role of tenantRoles) {
         if (!role.permissions.includes(WILDCARD_PERMISSION)) {
+          const permissions = activeCatalogIds
+            ? role.permissions.filter((perm) => activeCatalogIds.has(perm))
+            : [...role.permissions];
           roleProfiles.push({
             id: `role:${role.roleId}`,
             roleId: role.roleId,
             slug: role.slug,
             title: role.title,
             scope: role.scope,
-            permissions: [...role.permissions],
+            permissions,
           });
         }
       }
@@ -1450,11 +1566,11 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       purpose?: TokenPurpose;
     };
   }>('/auth/tokens', async (request, reply) => {
-    const ctx = requireHumanSession(request, reply);
+    const ctx = await requireTokenManager(request, reply, { mutating: true });
     if (!ctx) {
       return;
     }
-    if (!checkCsrf(request, reply)) {
+    if (!localMode && !checkCsrf(request, reply)) {
       return;
     }
     const rawBody = request.body;
@@ -1544,13 +1660,24 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       allowedProjectIds = null;
     }
 
+    const activeCatalogIds = rbacPluginCatalog
+      ? new Set((await rbacPluginCatalog.getCatalog(ctx.tenantId)).allPermissionIds)
+      : undefined;
     const resolvedPerms = await resolveTokenPermissionsInput({
       profile: rawBody.profile,
       allowedPermissions: rawBody.allowedPermissions,
       resolveRolePermissions: roles
         ? async (roleId) => {
             const role = await roles.getRole(ctx.tenantId, roleId);
-            return role ? role.permissions : null;
+            if (!role) {
+              return null;
+            }
+            if (role.permissions.includes(WILDCARD_PERMISSION)) {
+              return role.permissions;
+            }
+            return activeCatalogIds
+              ? role.permissions.filter((perm) => activeCatalogIds.has(perm))
+              : role.permissions;
           }
         : undefined,
     });
@@ -1566,25 +1693,57 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }
     const { allowedPermissions, profileId } = resolvedPerms;
 
-    if (allowedPermissions !== undefined && allowedPermissions !== null) {
-      if (!isUnifiedPdp(pdp)) {
-        return reply.code(403).send({
-          ok: false,
-          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
-            message: 'Cannot verify scoped PAT permission ceiling because unified PDP is unavailable.',
-            correlationId: String(request.id),
-          }),
-        });
+    // Authoritative ceiling & project verification for EVERY issuance (`profile: 'all'`, `role:<id>`, explicit perms).
+    if (!isUnifiedPdp(pdp)) {
+      return reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          message: 'Cannot verify PAT permission ceiling because unified PDP is unavailable.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const principal = await resolveRequestPrincipal(request);
+    if (!principal) {
+      return reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          message: 'Cannot verify PAT permission ceiling without a resolved principal.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    if (allowedProjectIds && allowedProjectIds.length > 0 && deps.projectExists) {
+      for (const projectId of allowedProjectIds) {
+        const exists = await deps.projectExists(ctx.tenantId, projectId);
+        if (!exists) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'allowedProjectIds' },
+              message: `Unknown project ID "${projectId}".`,
+              correlationId: String(request.id),
+            }),
+          });
+        }
       }
-      const principal = await resolveRequestPrincipal(request);
-      if (!principal) {
-        return reply.code(403).send({
-          ok: false,
-          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
-            message: 'Cannot verify scoped PAT permission ceiling without a resolved principal.',
-            correlationId: String(request.id),
-          }),
-        });
+    }
+    if (allowedPermissions !== undefined && allowedPermissions !== null) {
+      if (rbacPluginCatalog && allowedPermissions.length > 0) {
+        const snap = await rbacPluginCatalog.getCatalog(ctx.tenantId);
+        const known = new Set(snap.allPermissionIds);
+        for (const perm of allowedPermissions) {
+          if (!known.has(perm)) {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+                details: { field: 'allowedPermissions' },
+                message: `Unknown or uninstalled permission "${perm}".`,
+                correlationId: String(request.id),
+              }),
+            });
+          }
+        }
       }
       const checkScopes =
         allowedProjectIds && allowedProjectIds.length > 0
@@ -1604,11 +1763,29 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           }
         }
       }
+    } else if (principal.kind === 'local') {
+      const checkScopes =
+        allowedProjectIds && allowedProjectIds.length > 0
+          ? allowedProjectIds.map((projectId) => ({ projectId }))
+          : [undefined];
+      for (const scope of checkScopes) {
+        const callerScoped = await pdp.enumerateScopedPermissions(principal, scope);
+        if (!callerScoped.permissions.includes(WILDCARD_PERMISSION)) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_PRIVILEGE_ESCALATION', {
+              message: `Simulated local operator cannot issue an unrestricted ("all") API token in scope "${scope?.projectId ?? 'organization'}".`,
+              correlationId: String(request.id),
+            }),
+          });
+        }
+      }
     }
 
     const created = await apiTokens.create({
       userId: ctx.userId,
       tenantId: ctx.tenantId,
+      realm: tokenRealm,
       name,
       ...(expiresInDays === undefined ? {} : { ttlMs: expiresInDays * 24 * 60 * 60 * 1000 }),
       ...(allowedProjectIds !== undefined ? { allowedProjectIds } : {}),
@@ -1620,14 +1797,17 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   app.post<{ Params: { id: string } }>('/auth/tokens/:id/revoke', async (request, reply) => {
-    const ctx = requireHumanSession(request, reply);
+    const ctx = await requireTokenManager(request, reply, { mutating: true });
     if (!ctx) {
       return;
     }
-    if (!checkCsrf(request, reply)) {
+    if (!localMode && !checkCsrf(request, reply)) {
       return;
     }
-    const revoked = await apiTokens.revokeByUser(request.params.id, ctx.userId);
+    const revoked = await apiTokens.revokeByUser(request.params.id, ctx.userId, {
+      tenantId: ctx.tenantId,
+      realm: tokenRealm,
+    });
     if (!revoked) {
       return reply.code(404).send({ error: 'Not found', message: 'API token not found' });
     }
@@ -1829,6 +2009,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   }
 
+  if (!localMode) {
   // ── POST /auth/invites (`S-399.1`, `S-399.7`, `S-399.10`, `S-400.4`) ────────
   app.post<{
     Body: {
@@ -2354,4 +2535,5 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       return reply.send({ ok: true });
     });
   });
+  }
 }

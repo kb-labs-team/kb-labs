@@ -224,9 +224,10 @@ export async function createProjectRuntimeConfig(
           if (index === 0) {
             // launchPlatform loads .env files after the launcher sanitizes the
             // child environment; keep an explicit local-mode project runtime
-            // from re-entering half-secured mode via a stray platform/project .env.
+            // from re-entering secured mode via a stray platform/project .env,
+            // while preserving GATEWAY_INTERNAL_SECRET so Gateway -> runtime
+            // forwarded identity (including local scoped PATs) stays verified.
             if (process.env.KB_MCP_AUTH_MODE === "local") {
-              delete process.env.GATEWAY_INTERNAL_SECRET;
               delete process.env.KB_SECURED_MODE;
             }
             installResolveHook(ctx);

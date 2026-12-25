@@ -306,6 +306,10 @@ export function registerPlatformRoutes(
         return sendAuthError(reply, 403, undefined, 'Host runner credentials cannot invoke platform adapters.');
       }
 
+      if (auth.source === 'api-token') {
+        return sendAuthError(reply, 403, undefined, 'Personal API tokens cannot invoke generic platform adapter dispatch.');
+      }
+
       const { adapter: adapterName, method: methodName } = request.params;
       const isMutatingAdmin = ADMIN_ONLY_ADAPTERS.has(adapterName) && Boolean(MUTATING_ADMIN_METHODS[adapterName]?.has(methodName));
 
@@ -322,10 +326,6 @@ export function registerPlatformRoutes(
         if (!permissionSetAllows(auth.permissions, requiredPermission)) {
           return sendAuthError(reply, 403, requiredPermission, undefined, undefined, { durationMs: 0 });
         }
-      }
-
-      if (auth.source === 'api-token' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
-        return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE, undefined, undefined, { durationMs: 0 });
       }
 
       if (auth.type === 'user' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_READ)) {

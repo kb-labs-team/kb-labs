@@ -94,6 +94,8 @@ interface BuildAppOpts {
   /** Tenant used as the final fallback when Host resolves no tenant and the body
    *  carries none either. Defaults to TENANT_ID so existing tests are unaffected. */
   bootstrapTenantId?: string;
+  /** Use a unified-PDP-shaped test double for strict `POST /auth/tokens` ceiling checks (`S-103.9`). */
+  unifiedPdp?: boolean;
   uxBoundary?: boolean;
 }
 
@@ -118,7 +120,24 @@ async function buildApp(opts: BuildAppOpts = {}): Promise<TestCtx> {
   });
   providers.register(emailPwd);
 
-  const pdp = createStubPDP({ memberships });
+  const basePdp = createStubPDP({ memberships });
+  const pdp = opts.unifiedPdp
+    ? Object.assign(basePdp, {
+        async enumerateScopedPermissions(principal: { kind: string; userId?: string; ownerUserId?: string; tenantId: string }) {
+          const uid = principal.kind === 'pat' ? (principal.ownerUserId ?? '') : (principal.userId ?? '');
+          const permissions = await basePdp.enumeratePermissions({
+            userId: uid,
+            tenantId: principal.tenantId,
+            type: 'user',
+          });
+          return { permissions, policyRevision: 1 };
+        },
+        async authorize(req: { principal: { kind: string; userId?: string; ownerUserId?: string; tenantId: string }; action: string }) {
+          const uid = req.principal.kind === 'pat' ? (req.principal.ownerUserId ?? '') : (req.principal.userId ?? '');
+          return basePdp.check({ userId: uid, tenantId: req.principal.tenantId, type: 'user' }, req.action);
+        },
+      })
+    : basePdp;
 
   const passwordPolicy = createPasswordPolicy({
     minLength: 8,
@@ -1025,7 +1044,7 @@ describe('GET /auth/sessions', () => {
 describe('personal API tokens', () => {
   let ctx: TestCtx;
   beforeEach(async () => {
-    ctx = await buildApp();
+    ctx = await buildApp({ unifiedPdp: true });
     await seedAdmin(ctx);
   });
 

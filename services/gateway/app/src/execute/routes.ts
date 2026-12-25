@@ -180,8 +180,6 @@ export function registerExecuteRoutes(
   logger: ILogger,
   options: ExecuteRouteOptions = {},
 ): void {
-  const enforceRbacPerimeter = options.authEnabled === true && isUnifiedPdp(options.pdp);
-
   const resolveManifests = (): readonly { pluginId: string; manifest: ManifestV3 }[] | undefined => {
     if (options.getManifests) {
       try {
@@ -235,15 +233,29 @@ export function registerExecuteRoutes(
       const requestId = randomUUID();
       const startTime = Date.now();
 
+      const isPatCaller = auth.source === 'api-token' || request.principal?.kind === 'pat';
+      const enforceRbacForRequest = options.authEnabled === true || isPatCaller;
+
       let callerDescriptor: PluginCallerDescriptor | undefined;
       let resolvedPluginVersion = '0.0.0';
 
-      if (enforceRbacPerimeter && isUnifiedPdp(options.pdp)) {
+      if (enforceRbacForRequest) {
+        if (!isUnifiedPdp(options.pdp)) {
+          return reply.code(503).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE', {
+              message: 'Unified PDP is unavailable; cannot authorize delegated execution.',
+              correlationId: String(request.id),
+            }),
+          });
+        }
         if (!projectId || !projectId.trim()) {
           return reply.code(400).send({
             ok: false,
             error: createErrorEnvelope('KB_AUTH_PROJECT_SCOPE_REQUIRED', {
-              message: 'projectId is required for POST /api/v1/execute in secured mode.',
+              message: isPatCaller
+                ? 'projectId is required for delegated API token execution.'
+                : 'projectId is required for POST /api/v1/execute in secured mode.',
               correlationId: String(request.id),
             }),
           });
@@ -348,7 +360,7 @@ export function registerExecuteRoutes(
               auth.namespaceId,
               projectId,
               'execution',
-              { requireExplicitProjectMatch: enforceRbacPerimeter },
+              { requireExplicitProjectMatch: enforceRbacForRequest },
             );
             return lookup.ok ? lookup.hostId : null;
           })()
@@ -423,7 +435,7 @@ export function registerExecuteRoutes(
               : surfaceKind === 'webhook'
                 ? { host: 'webhook', event: surfaceId ?? handlerRef, namespaceId: auth.namespaceId, webhookId: executionId }
                 : surfaceKind === 'rest'
-                  ? { host: 'rest', method: 'POST', path: handlerRef, requestId, traceId: requestId, tenantId: auth.namespaceId, userId: auth.userId, securedMode: enforceRbacPerimeter }
+                  ? { host: 'rest', method: 'POST', path: handlerRef, requestId, traceId: requestId, tenantId: auth.namespaceId, userId: auth.userId, securedMode: enforceRbacForRequest }
                   : { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
           permissions: {},
           pluginId,
@@ -432,7 +444,7 @@ export function registerExecuteRoutes(
           executionId,
           tenantId: auth.namespaceId,
           ...(projectId ? { projectId } : {}),
-          mode: enforceRbacPerimeter ? 'secured' : 'local',
+          mode: enforceRbacForRequest ? 'secured' : 'local',
           userId: auth.userId,
           ...(callerDescriptor ? { caller: callerDescriptor } : {}),
         };
@@ -567,17 +579,40 @@ export function registerExecuteRoutes(
         return sendAuthError(reply, 403, undefined, 'Execution belongs to another namespace');
       }
 
-      if (enforceRbacPerimeter && isUnifiedPdp(options.pdp) && execution.projectId) {
-        const principal = request.principal ?? authContextToPrincipal(auth);
-        const scoped = await options.pdp.enumerateScopedPermissions(principal, {
-          projectId: execution.projectId,
-        });
-        const accessPerm = pluginAccessPermissionId(execution.pluginId);
-        if (!permissionSetAllows(scoped.permissions, PERMISSIONS.PROJECTS_READ)) {
-          return sendAuthError(reply, 403, PERMISSIONS.PROJECTS_READ);
+      const isPatCaller = auth.source === 'api-token' || request.principal?.kind === 'pat';
+      const enforceRbacForRequest = options.authEnabled === true || isPatCaller;
+
+      if (enforceRbacForRequest) {
+        if (!isUnifiedPdp(options.pdp)) {
+          return reply.code(503).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE', {
+              message: 'Unified PDP is unavailable; cannot authorize execution cancellation.',
+              correlationId: String(request.id),
+            }),
+          });
         }
-        if (!permissionSetAllows(scoped.permissions, accessPerm)) {
-          return sendAuthError(reply, 403, accessPerm);
+        if (!execution.projectId) {
+          if (isPatCaller) {
+            return sendAuthError(
+              reply,
+              403,
+              undefined,
+              'Delegated API tokens can only cancel project-scoped executions.',
+            );
+          }
+        } else {
+          const principal = request.principal ?? authContextToPrincipal(auth);
+          const scoped = await options.pdp.enumerateScopedPermissions(principal, {
+            projectId: execution.projectId,
+          });
+          const accessPerm = pluginAccessPermissionId(execution.pluginId);
+          if (!permissionSetAllows(scoped.permissions, PERMISSIONS.PROJECTS_READ)) {
+            return sendAuthError(reply, 403, PERMISSIONS.PROJECTS_READ);
+          }
+          if (!permissionSetAllows(scoped.permissions, accessPerm)) {
+            return sendAuthError(reply, 403, accessPerm);
+          }
         }
       }
 

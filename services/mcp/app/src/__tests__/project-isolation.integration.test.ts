@@ -78,6 +78,7 @@ describe('project-scoped MCP tool catalog isolation', () => {
       projectRoot,
       policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
       authMode: 'local',
+      localMcpAuth: 'optional',
     });
     const address = await daemon.start();
     cleanups.push(async () => {

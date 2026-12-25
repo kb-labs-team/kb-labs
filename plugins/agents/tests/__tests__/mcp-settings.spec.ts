@@ -38,6 +38,8 @@ describe('built-in MCP settings handler', () => {
     expect(result).toEqual({
       servers: [],
       securedMode: false,
+      mcpAuthRequired: true,
+      canMintTokens: true,
       builtin: {
         id: 'kb-labs',
         name: 'KB Labs',
@@ -58,8 +60,18 @@ describe('built-in MCP settings handler', () => {
     await service.save(saved);
     delete process.env.KB_GATEWAY_URL;
     const ctx = { cwd: projectRoot } as PluginContextV3;
-    expect(await mcpServersHandler.execute(ctx, {})).toEqual({ servers: [saved], securedMode: false });
+    expect(await mcpServersHandler.execute(ctx, {})).toEqual({
+      servers: [saved],
+      securedMode: false,
+      mcpAuthRequired: true,
+      canMintTokens: true,
+    });
     process.env.KB_GATEWAY_URL = 'http://user:pass@127.0.0.1:4025';
-    expect(await mcpServersHandler.execute(ctx, {})).toEqual({ servers: [saved], securedMode: false });
+    expect(await mcpServersHandler.execute(ctx, {})).toEqual({
+      servers: [saved],
+      securedMode: false,
+      mcpAuthRequired: true,
+      canMintTokens: true,
+    });
   });
 });

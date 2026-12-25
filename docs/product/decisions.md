@@ -1,5 +1,20 @@
 # Product decisions log
 
+## 2026-12-25
+
+### Unified RBAC and scoped agent tokens in `local` mode
+
+Superseding the "local mode is a no-op" wording in the authentication gate decision and qualifying the 2026-12-20 token-management and D49 local MCP notes:
+
+- **`authEnabled` controls login only; `AuthenticatedPrincipal` controls authorization:** In `local` mode (`gateway.access.mode: "local"`), the loopback solo developer remains auto-authenticated as synthetic owner `local-admin` with zero login/password friction, while the same ADR-0063 RBAC engine (`RolesStore`, `ApiTokensStore`, `UnifiedPolicyDecisionPoint`) runs across `local` and `secured`.
+- **Strict security-realm isolation (`local` vs `secured`):** Local roles, the synthetic `local-admin` owner (no password, no IdP binding, no login session), and local `kbl_pat_*` tokens live strictly in realm `'local'` (`tenantId: 'local'`). `local` startup never runs secured owner bootstrap/migration or writes `owner-ambiguous`. `secured` mode rejects local-realm tokens (`401`) and never promotes `local-admin` into a secured Owner.
+- **Fail-closed credential validation & provenance:** Any request supplying an `Authorization` header in `local` mode (including invalid, expired, revoked, wrong-realm `kbl_pat_*`, or malformed Bearer) fails closed with `401` and never falls back to `local-admin`. Local operator management routes (`/auth/tokens*`, `/auth/token-profiles`, `/auth/roles*`, `/api/v1/admin/rbac/catalog`) require verified loopback provenance (rejecting foreign `Origin`, cross-site/same-site `Sec-Fetch-Site`, forwarding headers, and non-loopback `Host` with `403`).
+- **Explicit roles & catalog permissions (no magic PAT presets):** Personal API tokens authorize via `all` (full owner delegation ceiling), a server-resolved non-wildcard role snapshot (`role:<id>` from `/auth/roles`), or explicit catalog permissions from `/api/v1/admin/rbac/catalog`. Heuristic magic presets (`read-only`, `dev`, `ci`) are removed from PAT issuance because tool-safety cannot be guaranteed generically; tool-level `AccessProfile` (`read-only`/`dev`/`all`) remains exclusively inside `@kb-labs/agents` `ToolAuthority` and CLI backend sandboxes.
+- **Authenticated external MCP by default in `local` mode:** `gateway.access.localMcpAuth` defaults to `'required'` (may be set to `'optional'` explicitly in config). When `'required'`, external MCP requests must present a valid scoped `kbl_pat_*` token; unauthenticated calls return `401`.
+- **Secured-only identity lifecycle preserved:** Login, passwords, OAuth, recovery, sessions, users, invites, and project visibility/membership administration remain strictly `secured`-only (`S-362.1`–`S-362.3`). Studio exposes **Roles** (`/admin/roles`) under **Administration → Access** and personal **API tokens** (`/account/tokens`) under **Settings → Account** (and the profile menu), plus direct project-scoped PAT minting in **Connect external agent**.
+
+Cases: S-103.9–S-103.11, S-253.6–S-253.7, S-362.13, S-408.1–S-408.2. See [ADR-0063](../adr/0063-pluggable-auth-adapters-and-project-rbac.md).
+
 ## 2026-12-23
 
 ### Local plugin install/link ergonomics and unified `package.json` version

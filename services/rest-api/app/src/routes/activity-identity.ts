@@ -173,12 +173,13 @@ export function resolvePluginCallerIdentity(
   const forwarded = readForwardedIdentity(headers, secret);
   if (forwarded.kind === 'identity') {
     const auth = forwarded.auth;
-    const isLocalMachine = isLocalGatewayPrincipal(auth);
-    const mode: 'local' | 'secured' = localMode || isLocalMachine ? 'local' : 'secured';
+    const isPatCaller = auth.source === 'api-token';
+    const isLocalMachine = !isPatCaller && isLocalGatewayPrincipal(auth);
+    const mode: 'local' | 'secured' = !isPatCaller && (localMode || isLocalMachine) ? 'local' : 'secured';
     const securedMode = mode === 'secured';
 
     if (
-      securedMode &&
+      (securedMode || isPatCaller) &&
       auth.authorityValidUntil !== undefined &&
       Date.now() >= auth.authorityValidUntil
     ) {
@@ -188,7 +189,7 @@ export function resolvePluginCallerIdentity(
     const isSimulatedLocal =
       isLocalMachine && !auth.permissions.includes(WILDCARD_PERMISSION);
     const resolvedLocalSim =
-      mode === 'local'
+      mode === 'local' && !isPatCaller
         ? (localSimulatePermissions ?? (isSimulatedLocal ? auth.permissions : undefined))
         : undefined;
     const effectivePermissions =

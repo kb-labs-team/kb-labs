@@ -223,3 +223,120 @@ test('rail restores destinations and follows history @S-362.8', async ({ page })
   await page.getByRole('button', { name: 'Collapse sidebar' }).click()
   await expect(item('Workflows')).toHaveAttribute('aria-current', 'page')
 })
+
+test('local roles live under Administration Access and API tokens under personal Settings @S-362.13', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/auth\/(?:users|invites|refresh|login)(?:\/|$)/i.test(path)) requests.push(path)
+  })
+
+  await page.goto(`${gateway}/`)
+  const sidebar = page.locator('aside').first()
+
+  // Administration places Roles inside Access, separate from Diagnostics, with no API tokens / Users / Invites.
+  await sidebar.getByRole('menuitem', { name: /Administration$/ }).click()
+  await expect(sidebar.getByText('Access', { exact: true })).toBeVisible()
+  await expect(sidebar.getByText('Diagnostics', { exact: true })).toBeVisible()
+  const accessGroup = sidebar.locator('div').filter({ has: sidebar.getByText('Access', { exact: true }) }).filter({ has: sidebar.getByRole('menuitem', { name: 'Roles', exact: true }) }).last()
+  await expect(accessGroup.getByRole('menuitem', { name: 'Roles', exact: true })).toBeVisible()
+  const diagnosticsGroup = sidebar.locator('div').filter({ has: sidebar.getByText('Diagnostics', { exact: true }) }).filter({ has: sidebar.getByRole('menuitem', { name: 'State Broker', exact: true }) }).last()
+  await expect(diagnosticsGroup.getByRole('menuitem', { name: 'Roles', exact: true })).toHaveCount(0)
+  for (const name of ['API tokens', 'Users', 'Invites']) {
+    await expect(sidebar.getByRole('menuitem', { name, exact: true })).toHaveCount(0)
+  }
+
+  // Navigate to Roles, confirm built-in role is read-only, create and delete a custom role.
+  await sidebar.getByRole('menuitem', { name: 'Roles', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/roles$/)
+  await expect(sidebar.getByRole('menuitem', { name: /Administration$/ })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled()
+
+  await page.getByRole('button', { name: /New role/i }).click()
+  await page.getByLabel('Role title').fill('Journey S362 Role')
+  await page.getByLabel('Role slug').fill('journey-s362-role')
+  await page.getByRole('checkbox', { name: /projects:read/i }).check()
+  await page.getByRole('button', { name: 'Create role', exact: true }).click()
+  await expect(page.getByRole('button', { name: /Journey S362 Role/i })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete role', exact: true }).click()
+  const confirmDialog = page.getByRole('dialog')
+  await confirmDialog.getByRole('button', { name: 'Delete role', exact: true }).click()
+  await expect(page.getByRole('button', { name: /Journey S362 Role/i })).toHaveCount(0)
+
+  // Personal Settings places API tokens under Account (without Sessions / Change password in local mode).
+  await sidebar.getByRole('menuitem', { name: /Settings$/ }).click()
+  for (const name of ['Appearance', 'Navigation', 'Data & Privacy', 'Experimental', 'API tokens']) {
+    await expect(sidebar.getByRole('menuitem', { name, exact: true })).toBeVisible()
+  }
+  await expect(sidebar.getByText('Account', { exact: true })).toBeVisible()
+  for (const name of ['Sessions', 'Change password']) {
+    await expect(sidebar.getByRole('menuitem', { name, exact: true })).toHaveCount(0)
+  }
+
+  await sidebar.getByRole('menuitem', { name: 'API tokens', exact: true }).click()
+  await expect(page).toHaveURL(/\/account\/tokens$/)
+  await expect(sidebar.getByRole('menuitem', { name: /Settings$/ })).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.getByRole('menuitem', { name: 'Appearance', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('menuitem', { name: 'API tokens', exact: true })).toBeVisible()
+
+  // Profile menu exposes API tokens without Logout, Sessions, or Change password.
+  await sidebar.getByRole('button', { name: /local-admin/i }).click()
+  const profileMenu = page.locator('.ant-dropdown:visible').getByRole('menu')
+  await expect(profileMenu.getByRole('menuitem', { name: 'API tokens', exact: true })).toBeVisible()
+  for (const name of ['Logout', 'Sessions', 'Change password']) {
+    await expect(profileMenu.getByRole('menuitem', { name, exact: true })).toHaveCount(0)
+  }
+  await page.keyboard.press('Escape')
+
+  // Mint and revoke a scoped API token cleanly (including confirmation modal).
+  await page.getByLabel('Token name').fill('journey-s362-token')
+  await page.getByRole('button', { name: /Create token/i }).click()
+  await expect(page.getByRole('region', { name: 'New API token' }).getByText(/kbl_pat_/)).toBeVisible()
+  const tokenRow = page.locator('li').filter({ hasText: 'journey-s362-token' }).first()
+  await tokenRow.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click()
+  await expect(tokenRow.getByText('Revoked', { exact: true })).toBeVisible()
+
+  expect(requests).toEqual([])
+})
+
+test('scoped API tokens support role snapshot and explicit permissions in Studio @S-103.10', async ({ page }) => {
+  await page.goto(`${gateway}/account/tokens`)
+  await expect(page.getByRole('heading', { name: 'API tokens', exact: true })).toBeVisible()
+  const scopeSelect = page.getByRole('combobox', { name: 'Permissions' })
+  await scopeSelect.click()
+  const scopeDropdown = page.locator('.ant-select-dropdown:visible')
+  for (const label of ['By role', 'Custom permissions', 'Full access']) {
+    await expect(scopeDropdown.locator('.ant-select-item-option').filter({ hasText: label })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+
+  // Create a role-scoped token (default By role -> role:viewer) and confirm metadata + revocation.
+  await page.getByLabel('Token name').fill('journey-s103-role-token')
+  await page.getByRole('button', { name: 'Create token', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'New API token' }).getByText(/kbl_pat_/)).toBeVisible()
+  const roleRow = page.locator('li').filter({ hasText: 'journey-s103-role-token' }).first()
+  await expect(roleRow.getByText('role:viewer', { exact: true })).toBeVisible()
+  await expect(roleRow.getByText('MCP', { exact: true })).toBeVisible()
+  await roleRow.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click()
+  await expect(roleRow.getByText('Revoked', { exact: true })).toBeVisible()
+
+  // Switch to Custom permissions via combobox, filter virtualized dropdown for projects:read, create and revoke cleanly.
+  await scopeSelect.click()
+  await page.locator('.ant-select-dropdown:visible').locator('.ant-select-item-option').filter({ hasText: 'Custom permissions' }).click()
+  const permsInput = page.locator('#api-token-permissions')
+  await permsInput.click()
+  await permsInput.fill('projects:read')
+  await page.locator('.ant-select-dropdown:visible').locator('.ant-select-item-option').filter({ hasText: 'projects:read' }).first().click()
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Token name').fill('journey-s103-custom-token')
+  await page.getByRole('button', { name: 'Create token', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'New API token' }).getByText(/kbl_pat_/)).toBeVisible()
+  const customRow = page.locator('li').filter({ hasText: 'journey-s103-custom-token' }).first()
+  await expect(customRow.getByText('1 perms', { exact: true })).toBeVisible()
+  await customRow.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click()
+  await expect(customRow.getByText('Revoked', { exact: true })).toBeVisible()
+})

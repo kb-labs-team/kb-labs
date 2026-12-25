@@ -48,6 +48,7 @@ import {
   type UsersStore,
 } from '@kb-labs/gateway-auth';
 import { sendAuthError } from './error-response.js';
+import { isVerifiedLocalOperatorRequest } from './health-route.js';
 import {
   IDENTITY_LINK_PROOF_KV_PREFIX,
   hashLinkProofToken,
@@ -57,6 +58,7 @@ import { authContextToPrincipal, sendGatewayAuthError } from './session-assuranc
 import { COOKIE_ACCESS, COOKIE_CSRF } from './user-cookies.js';
 
 export interface RbacAdminRouteDeps {
+  readonly localMode?: boolean;
   readonly docs?: IDocumentDatabase;
   readonly kv?: IKVStore;
   readonly users: UsersStore;
@@ -187,6 +189,7 @@ async function assertPermissionsValidForRoleScope(
 
 export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRouteDeps): void {
   const {
+    localMode,
     docs,
     kv,
     users,
@@ -214,20 +217,36 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
   const resolveCallerPrincipal = async (
     request: FastifyRequest,
     reply: FastifyReply,
+    options: { readonly mutating?: boolean } = {},
   ): Promise<AuthenticatedPrincipal | null> => {
     const auth = request.authContext;
     if (!auth) {
       void sendAuthError(reply, 401);
       return null;
     }
-    if (request.principal) {
-      return request.principal;
+    const principal = request.principal ?? (
+      auth.type === 'user'
+        ? authContextToPrincipal(auth, {
+            isOwner: (await users.getById(auth.userId))?.isOwner,
+            sessionFamilyId: request.userAuthContext?.familyId,
+          })
+        : authContextToPrincipal(auth, {
+            sessionFamilyId: request.userAuthContext?.familyId,
+          })
+    );
+    if (principal.kind === 'local') {
+      reply.header('Cache-Control', 'no-store');
+      if (!isVerifiedLocalOperatorRequest(request, options)) {
+        void sendAuthError(
+          reply,
+          403,
+          PERMISSIONS.IAM_ROLES_MANAGE,
+          'Local RBAC management requires a verified same-origin loopback browser session or non-browser loopback CLI.',
+        );
+        return null;
+      }
     }
-    const liveUser = auth.type === 'user' ? await users.getById(auth.userId) : null;
-    return authContextToPrincipal(auth, {
-      isOwner: liveUser?.isOwner,
-      sessionFamilyId: request.userAuthContext?.familyId,
-    });
+    return principal;
   };
 
   // ── GET /api/v1/admin/rbac/catalog (`S-402.1`, `S-403.1`) ──────────────────
@@ -238,6 +257,9 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
         return;
+      }
+      if (principal.kind !== 'human' && principal.kind !== 'local') {
+        return sendAuthError(reply, 403, PERMISSIONS.IAM_ROLES_MANAGE, 'Delegated credentials cannot read the RBAC catalog.');
       }
       const decision = await pdp.authorize({
         principal,
@@ -425,6 +447,23 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       if (principal.kind !== 'human' && principal.kind !== 'local') {
         return sendAuthError(reply, 403, 'human-session');
       }
+      if (principal.kind === 'local' && localMode) {
+        const manageDecision = await pdp.authorize({
+          principal,
+          action: PERMISSIONS.IAM_ROLES_MANAGE,
+          resource: { type: 'iam', scope: 'organization' },
+        });
+        const readDecision = manageDecision.allow
+          ? manageDecision
+          : await pdp.authorize({
+              principal,
+              action: PERMISSIONS.USERS_READ,
+              resource: { type: 'iam', scope: 'organization' },
+            });
+        if (!readDecision.allow) {
+          return sendAuthError(reply, 403, PERMISSIONS.IAM_ROLES_MANAGE);
+        }
+      }
       const list = await roles.listRoles(principal.tenantId);
       return reply.send({ roles: list });
     });
@@ -441,9 +480,12 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
     }>('/auth/roles', {
       schema: { tags: ['RBAC'], summary: 'Create a custom organization or project role' },
     }, async (request, reply) => {
-      const principal = await resolveCallerPrincipal(request, reply);
+      const principal = await resolveCallerPrincipal(request, reply, { mutating: true });
       if (!principal) {
         return;
+      }
+      if (principal.kind !== 'human' && principal.kind !== 'local') {
+        return sendAuthError(reply, 403, PERMISSIONS.IAM_ROLES_MANAGE);
       }
       if (!checkCsrf(request, reply)) {
         return;
@@ -556,15 +598,29 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
     }>('/auth/roles/:roleId', {
       schema: { tags: ['RBAC'], summary: 'Update a mutable built-in or custom role' },
     }, async (request, reply) => {
-      const principal = await resolveCallerPrincipal(request, reply);
+      const principal = await resolveCallerPrincipal(request, reply, { mutating: true });
       if (!principal) {
         return;
+      }
+      if (principal.kind !== 'human' && principal.kind !== 'local') {
+        return sendAuthError(reply, 403, PERMISSIONS.IAM_ROLES_MANAGE);
       }
       if (!checkCsrf(request, reply)) {
         return;
       }
 
       const { roleId } = request.params;
+      if (deps.localMode) {
+        const existingRole = await roles.getRole(principal.tenantId, roleId);
+        if (existingRole?.builtIn) {
+          return sendAuthError(
+            reply,
+            403,
+            PERMISSIONS.IAM_ROLES_MANAGE,
+            'Built-in roles are read-only in local mode; create or edit a custom role instead.',
+          );
+        }
+      }
       try {
         if (roleId === BUILTIN_ROLE_IDS.SYSTEM_OWNER) {
           await assertOwnerMutationAllowed(principal, null, 'edit-system-owner-role', {
@@ -673,9 +729,12 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
     app.delete<{ Params: { roleId: string } }>('/auth/roles/:roleId', {
       schema: { tags: ['RBAC'], summary: 'Delete a custom role and detach bindings' },
     }, async (request, reply) => {
-      const principal = await resolveCallerPrincipal(request, reply);
+      const principal = await resolveCallerPrincipal(request, reply, { mutating: true });
       if (!principal) {
         return;
+      }
+      if (principal.kind !== 'human' && principal.kind !== 'local') {
+        return sendAuthError(reply, 403, PERMISSIONS.IAM_ROLES_MANAGE);
       }
       if (!checkCsrf(request, reply)) {
         return;
@@ -786,6 +845,11 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
     });
   }
 
+  if (deps.localMode) {
+    // Users, IdP mappings, identity linking, and auth provider trust changes are secured-only.
+    return;
+  }
+
   // ── IdP Group -> Role Mappings (`/auth/idp-mappings*`, `S-399.5`, `S-399.12`, `S-399.13`) ──
   if (idpGroupMappings && roles) {
     app.get('/auth/idp-mappings', {
@@ -794,6 +858,9 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
         return;
+      }
+      if (principal.kind !== 'human' && principal.kind !== 'local') {
+        return sendAuthError(reply, 403, PERMISSIONS.IAM_ROLES_MANAGE, 'Delegated credentials cannot read the RBAC catalog.');
       }
       const decision = await pdp.authorize({
         principal,

@@ -297,7 +297,7 @@ export interface StateDaemonProxySecretOptions {
   stateDaemonSecret?: string;
   authEnabled: boolean;
   method: string;
-  authContext?: { permissions: readonly string[] };
+  authContext?: { permissions: readonly string[]; source?: string };
 }
 
 /**
@@ -317,8 +317,9 @@ export function attachStateDaemonSecretHeader(
     method === "GET" || method === "HEAD"
       ? PERMISSIONS.PLATFORM_SETTINGS_READ
       : PERMISSIONS.PLATFORM_SETTINGS_WRITE;
+  const isPatCaller = options.authContext?.source === "api-token";
   const authorized =
-    !options.authEnabled ||
+    (!options.authEnabled && !isPatCaller) ||
     Boolean(options.authContext && permissionSetAllows(options.authContext.permissions, requiredPermission));
   if (!authorized) {
     return headers;
@@ -422,6 +423,8 @@ export interface ProjectRoutingRbacOptions {
   readonly apiTokens?: Pick<ApiTokensStore, "findActiveById">;
   readonly catalog?: IEntityRegistry;
   readonly getManifests?: () => readonly { pluginId: string; manifest: ManifestV3 }[];
+  /** Controls whether external MCP requests in `local` mode require a valid PAT. Default: `'required'`. */
+  readonly localMcpAuth?: "optional" | "required";
 }
 
 function isUnifiedPdp(pdp?: IPolicyDecisionPoint): pdp is UnifiedPolicyDecisionPoint {
@@ -880,6 +883,8 @@ export async function registerProjectRoutes(
       return inflight;
     };
     const enforcePluginCatalog = originTrust.authEnabled !== false && isUnifiedPdp(rbacOptions?.pdp);
+    const enforcePluginCatalogForRequest = (auth: AuthContext | undefined, isPat = false): boolean =>
+      (enforcePluginCatalog || isPat || auth?.source === "api-token") && isUnifiedPdp(rbacOptions?.pdp);
 
     const authorizeAndStampProjectIdentity = async (
       request: FastifyRequest<{ Params: { projectId: string; serviceId: string } }>,
@@ -887,8 +892,22 @@ export async function registerProjectRoutes(
       serviceId: string,
       targetPluginId?: string,
       extraRequiredPermissions: readonly string[] = [],
-    ): Promise<{ ok: true; requiredPermissions: string[] } | { ok: false; permission: string }> => {
-      if (originTrust.authEnabled === false || !isUnifiedPdp(rbacOptions?.pdp)) {
+    ): Promise<{ ok: true; requiredPermissions: string[] } | { ok: false; permission: string; status?: 401 | 403 | 503 }> => {
+      if (originTrust.authEnabled === false && serviceId === "mcp") {
+        const localMcpAuth = rbacOptions?.localMcpAuth ?? "required";
+        if (localMcpAuth === "required" && request.authContext?.source !== "api-token") {
+          return { ok: false, permission: "mcp-token", status: 401 };
+        }
+      }
+      const isPatCaller =
+        request.principal?.kind === "pat" || request.authContext?.source === "api-token";
+      if (isPatCaller && !rbacOptions?.internalSecret) {
+        return { ok: false, permission: "internal-forwarding", status: 503 };
+      }
+      if ((originTrust.authEnabled === false && !isPatCaller) || !isUnifiedPdp(rbacOptions?.pdp)) {
+        if (isPatCaller && !isUnifiedPdp(rbacOptions?.pdp)) {
+          return { ok: false, permission: PERMISSIONS.PROJECTS_READ };
+        }
         if (originTrust.authEnabled === false && request.authContext && rbacOptions?.internalSecret) {
           const localAuth: AuthContext = {
             ...request.authContext,
@@ -981,7 +1000,9 @@ export async function registerProjectRoutes(
       requiredPermissions: readonly string[],
       onRevoked: () => void,
     ): (() => void) | undefined => {
-      if (originTrust.authEnabled === false || !isUnifiedPdp(rbacOptions?.pdp) || !request.authContext) {
+      const isPatCaller =
+        request.principal?.kind === "pat" || request.authContext?.source === "api-token";
+      if ((originTrust.authEnabled === false && !isPatCaller) || !isUnifiedPdp(rbacOptions?.pdp) || !request.authContext) {
         return undefined;
       }
       const authSnapshot = request.authContext;
@@ -1017,7 +1038,12 @@ export async function registerProjectRoutes(
           if (
             userSnap?.source === "api-token" &&
             rbacOptions.apiTokens &&
-            !(await rbacOptions.apiTokens.findActiveById(userSnap.familyId))
+            !(await rbacOptions.apiTokens.findActiveById(
+              userSnap.familyId,
+              authSnapshot.namespaceId,
+              undefined,
+              originTrust.authEnabled === false ? "local" : "secured",
+            ))
           ) {
             terminated = true;
             onRevoked();
@@ -1081,12 +1107,15 @@ export async function registerProjectRoutes(
           manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
           "sse",
         );
+        const isPatForCatalog =
+          request.principal?.kind === "pat" || request.authContext?.source === "api-token";
+        const enforceCatalogForSse = enforcePluginCatalogForRequest(request.authContext, isPatForCatalog);
         let sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
           manifestResolutionForAuth,
           fallbackPluginId,
           suffixForAuth,
           "sse",
-          enforcePluginCatalog,
+          enforceCatalogForSse,
           request.method,
         );
         if (!sseSurfacePerms.ok && sseSurfacePerms.reason === "surface_not_found") {
@@ -1102,7 +1131,7 @@ export async function registerProjectRoutes(
               fallbackPluginId,
               suffixForAuth,
               "sse",
-              enforcePluginCatalog,
+              enforceCatalogForSse,
               request.method,
             );
           }
@@ -1111,7 +1140,7 @@ export async function registerProjectRoutes(
           !sseSurfacePerms.ok &&
           sseSurfacePerms.reason === "surface_not_found" &&
           serviceId === "rest" &&
-          enforcePluginCatalog
+          enforceCatalogForSse
         ) {
           const projectManifests = await fetchProjectRestManifests(projectId);
           if (projectManifests.length > 0) {
@@ -1128,7 +1157,7 @@ export async function registerProjectRoutes(
               fallbackPluginId,
               suffixForAuth,
               "sse",
-              enforcePluginCatalog,
+              enforceCatalogForSse,
               request.method,
             );
           }
@@ -1157,6 +1186,14 @@ export async function registerProjectRoutes(
           sseSurfacePerms.requiredPermissions,
         );
         if (!authz.ok) {
+          if (authz.status === 401) {
+            const error = createErrorEnvelope("KB_AUTH_REQUIRED", {
+              message: "External MCP requires a valid scoped personal API token (KB_MCP_TOKEN).",
+              hint: "Mint a project-scoped token via Studio (Connect external agent / API Tokens) or `kb auth tokens`.",
+              correlationId: String(request.id),
+            });
+            return reply.code(401).send(createUxFailureResult(error));
+          }
           const error = createErrorEnvelope("KB_AUTH_FORBIDDEN", {
             details: { permission: authz.permission },
             message: `Caller lacks required permission "${authz.permission}" on project "${projectId}".`,
@@ -1444,12 +1481,15 @@ export async function registerProjectRoutes(
               wsManifestResolution.ok ? wsManifestResolution.manifests : undefined,
               "ws",
             );
+            const isPatForWs =
+              request.principal?.kind === "pat" || request.authContext.source === "api-token";
+            const enforceCatalogForWs = enforcePluginCatalogForRequest(request.authContext, isPatForWs);
             let wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
               wsManifestResolution,
               fallbackWsPluginId,
               wsSuffix,
               "ws",
-              enforcePluginCatalog,
+              enforceCatalogForWs,
               "GET",
             );
             if (!wsSurfacePerms.ok && wsSurfacePerms.reason === "surface_not_found") {
@@ -1465,7 +1505,7 @@ export async function registerProjectRoutes(
                   fallbackWsPluginId,
                   wsSuffix,
                   "ws",
-                  enforcePluginCatalog,
+                  enforceCatalogForWs,
                   "GET",
                 );
               }
@@ -1474,7 +1514,7 @@ export async function registerProjectRoutes(
               !wsSurfacePerms.ok &&
               wsSurfacePerms.reason === "surface_not_found" &&
               request.params.serviceId === "rest" &&
-              enforcePluginCatalog
+              enforceCatalogForWs
             ) {
               const projectManifests = await fetchProjectRestManifests(request.params.projectId);
               if (projectManifests.length > 0) {
@@ -1491,7 +1531,7 @@ export async function registerProjectRoutes(
                   fallbackWsPluginId,
                   wsSuffix,
                   "ws",
-                  enforcePluginCatalog,
+                  enforceCatalogForWs,
                   "GET",
                 );
               }
@@ -1524,12 +1564,24 @@ export async function registerProjectRoutes(
               wsSurfacePerms.requiredPermissions,
             );
             if (!wsAuthz.ok) {
-              return reply.code(403).send({
+              if (wsAuthz.status === 503) {
+                return reply.code(503).send({
+                  ok: false,
+                  error: createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
+                    message: "Cannot forward delegated PAT identity without internal forwarding secret.",
+                    correlationId: String(request.id),
+                  }),
+                });
+              }
+              return reply.code(wsAuthz.status ?? 403).send({
                 ok: false,
-                error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
-                  details: { permission: wsAuthz.permission },
-                  correlationId: String(request.id),
-                }),
+                error: createErrorEnvelope(
+                  wsAuthz.status === 401 ? "KB_AUTH_REQUIRED" : "KB_AUTH_FORBIDDEN",
+                  {
+                    details: { permission: wsAuthz.permission },
+                    correlationId: String(request.id),
+                  },
+                ),
               });
             }
             const origin = typeof request.headers.origin === "string" ? request.headers.origin : undefined;

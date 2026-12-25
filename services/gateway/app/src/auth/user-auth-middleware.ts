@@ -26,6 +26,7 @@ import {
   verifyUserAccessToken,
   type AccountProvisioningConfig,
   type AccountResolver,
+  type ApiTokenRealm,
   type ApiTokensStore,
   type AuthProviderInstancesStore,
   type IPolicyDecisionPoint,
@@ -80,8 +81,130 @@ export interface UserAuthMiddlewareDeps {
   cookieSecure?: boolean;
 }
 
-function isUnifiedPdp(pdp: IPolicyDecisionPoint): pdp is UnifiedPolicyDecisionPoint {
-  return 'enumerateScopedPermissions' in pdp && typeof pdp.enumerateScopedPermissions === 'function';
+function isUnifiedPdp(pdp: IPolicyDecisionPoint | null | undefined): pdp is UnifiedPolicyDecisionPoint {
+  return Boolean(pdp && 'enumerateScopedPermissions' in pdp && typeof pdp.enumerateScopedPermissions === 'function');
+}
+
+export function hasDuplicateAuthorizationHeader(rawHeaders?: readonly string[]): boolean {
+  if (!rawHeaders || rawHeaders.length === 0) {
+    return false;
+  }
+  let count = 0;
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    if (rawHeaders[i]?.toLowerCase() === 'authorization') {
+      count += 1;
+      if (count > 1) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export interface AuthenticatePatResult {
+  readonly ok: boolean;
+  readonly handled: boolean;
+}
+
+/**
+ * Canonical fail-closed Personal Access Token (`kbl_pat_*`) authentication
+ * shared across local HTTP, secured HTTP, and WebSocket entrypoints.
+ *
+ * Enforces:
+ *  - Realm isolation (`local` vs `secured`).
+ *  - Unified PDP availability (never falls back to unconstrained legacy enumeration).
+ *  - Owner user active check and tenant mismatch check (secured rejects `'local'`).
+ *  - Populates `request.principal`, `request.userAuthContext`, and `request.authContext`.
+ */
+export async function authenticatePatRequest(
+  token: string,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: Pick<UserAuthMiddlewareDeps, 'apiTokens' | 'users' | 'pdp' | 'tenantResolver'>,
+  realm: ApiTokenRealm,
+): Promise<AuthenticatePatResult> {
+  if (!deps.apiTokens || !isUnifiedPdp(deps.pdp)) {
+    void reply.code(503).send({
+      ok: false,
+      error: createErrorEnvelope('KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE', {
+        message: 'Token authentication dependencies are unavailable.',
+        correlationId: String(request.id),
+      }),
+    });
+    return { ok: false, handled: true };
+  }
+
+  const apiToken = await deps.apiTokens.findActive(token, { realm });
+  if (!apiToken) {
+    void sendUnauthorized(request, reply, 'invalid');
+    return { ok: false, handled: true };
+  }
+  if (realm === 'secured' && apiToken.tenantId === 'local') {
+    void sendUnauthorized(request, reply, 'invalid');
+    return { ok: false, handled: true };
+  }
+  if (realm === 'local' && apiToken.tenantId !== 'local') {
+    void sendUnauthorized(request, reply, 'invalid');
+    return { ok: false, handled: true };
+  }
+
+  const user = await deps.users.getById(apiToken.userId);
+  if (!user || user.status !== 'active') {
+    void sendUnauthorized(request, reply, 'inactive');
+    return { ok: false, handled: true };
+  }
+
+  if (realm === 'secured') {
+    const resolvedTenant = deps.tenantResolver.resolve(
+      typeof request.headers.host === 'string' ? request.headers.host : undefined,
+    );
+    if (resolvedTenant !== null && resolvedTenant !== apiToken.tenantId) {
+      void sendUnauthorized(request, reply, 'invalid');
+      return { ok: false, handled: true };
+    }
+  }
+
+  const patPrincipal: PatPrincipal = {
+    kind: 'pat',
+    tokenId: apiToken.tokenId,
+    ownerUserId: apiToken.userId,
+    tenantId: apiToken.tenantId,
+    allowedProjectIds: apiToken.allowedProjectIds ?? null,
+    allowedPermissions: apiToken.allowedPermissions ?? null,
+    assurance: 'none',
+  };
+
+  const scoped = await deps.pdp.enumerateScopedPermissions(patPrincipal);
+
+  request.principal = patPrincipal;
+  request.userAuthContext = {
+    type: 'user',
+    source: 'api-token',
+    userId: apiToken.userId,
+    tenantId: apiToken.tenantId,
+    familyId: apiToken.tokenId,
+  };
+  request.authContext = {
+    type: 'user',
+    source: 'api-token',
+    assurance: 'none',
+    userId: apiToken.userId,
+    tokenId: apiToken.tokenId,
+    namespaceId: apiToken.tenantId,
+    tier: 'free',
+    permissions: scoped.permissions,
+    ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
+    ...(scoped.authorityValidUntil !== undefined
+      ? { authorityValidUntil: scoped.authorityValidUntil }
+      : {}),
+    ...(apiToken.allowedProjectIds !== undefined && apiToken.allowedProjectIds !== null
+      ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] }
+      : {}),
+    ...(apiToken.allowedPermissions !== undefined && apiToken.allowedPermissions !== null
+      ? { patAllowedPermissions: [...apiToken.allowedPermissions] }
+      : {}),
+  };
+  return { ok: true, handled: true };
 }
 
 const sendUnauthorized = (
@@ -120,6 +243,9 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
     request: FastifyRequest,
     reply: FastifyReply,
   ): Promise<void | FastifyError> {
+    if (hasDuplicateAuthorizationHeader(request.raw.rawHeaders)) {
+      return sendUnauthorized(request, reply, 'invalid');
+    }
     const cookies = (
       request as FastifyRequest & { cookies?: Record<string, string | undefined> }
     ).cookies;
@@ -162,8 +288,8 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
             concurrentUserId = cv.payload.userId;
           } else if (bearerToken) {
             if (bearerToken.startsWith('kbl_pat_') && deps.apiTokens) {
-              const pat = await deps.apiTokens.findActive(bearerToken);
-              if (!pat) {
+              const pat = await deps.apiTokens.findActive(bearerToken, { realm: 'secured' });
+              if (!pat || pat.tenantId === 'local') {
                 return sendUnauthorized(request, reply, 'invalid');
               }
               concurrentUserId = pat.userId;
@@ -343,69 +469,8 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
     }
 
     // ── Personal API Token (`kbl_pat_*`, `PatPrincipal` `S-400.4`, `S-401.6`, `S-401.8`) ──
-    const apiToken = deps.apiTokens && !cookieToken ? await deps.apiTokens.findActive(token) : null;
-    if (apiToken) {
-      const user = await deps.users.getById(apiToken.userId);
-      if (!user || user.status !== 'active') {
-        return sendUnauthorized(request, reply, 'inactive');
-      }
-      const resolvedTenant = deps.tenantResolver.resolve(
-        typeof request.headers.host === 'string' ? request.headers.host : undefined,
-      );
-      if (resolvedTenant !== null && resolvedTenant !== apiToken.tenantId) {
-        return sendUnauthorized(request, reply, 'invalid');
-      }
-
-      const patPrincipal: PatPrincipal = {
-        kind: 'pat',
-        tokenId: apiToken.tokenId,
-        ownerUserId: apiToken.userId,
-        tenantId: apiToken.tenantId,
-        allowedProjectIds: apiToken.allowedProjectIds ?? null,
-        allowedPermissions: apiToken.allowedPermissions ?? null,
-        assurance: 'none',
-      };
-
-      const scoped = isUnifiedPdp(deps.pdp)
-        ? await deps.pdp.enumerateScopedPermissions(patPrincipal)
-        : {
-            permissions: await deps.pdp.enumeratePermissions({
-              userId: apiToken.userId,
-              tenantId: apiToken.tenantId,
-              type: 'user',
-            }),
-            policyRevision: undefined,
-            authorityValidUntil: undefined,
-          };
-
-      request.principal = patPrincipal;
-      request.userAuthContext = {
-        type: 'user',
-        source: 'api-token',
-        userId: apiToken.userId,
-        tenantId: apiToken.tenantId,
-        familyId: apiToken.tokenId,
-      };
-      request.authContext = {
-        type: 'user',
-        source: 'api-token',
-        assurance: 'none',
-        userId: apiToken.userId,
-        tokenId: apiToken.tokenId,
-        namespaceId: apiToken.tenantId,
-        tier: 'free',
-        permissions: scoped.permissions,
-        ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
-        ...(scoped.authorityValidUntil !== undefined
-          ? { authorityValidUntil: scoped.authorityValidUntil }
-          : {}),
-        ...(apiToken.allowedProjectIds !== undefined && apiToken.allowedProjectIds !== null
-          ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] }
-          : {}),
-        ...(apiToken.allowedPermissions !== undefined && apiToken.allowedPermissions !== null
-          ? { patAllowedPermissions: [...apiToken.allowedPermissions] }
-          : {}),
-      };
+    if (!cookieToken && effectiveBearer?.startsWith('kbl_pat_')) {
+      await authenticatePatRequest(effectiveBearer, request, reply, deps, 'secured');
       return;
     }
 

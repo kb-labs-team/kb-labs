@@ -82,8 +82,11 @@ export async function registerPluginRoutes(
 
   const liveStreamAuthorizer: StreamAuthorizer | undefined = (() => {
     const gatewayUrl = process.env.KB_GATEWAY_URL ?? process.env.GATEWAY_PUBLIC_URL;
+    const explicitLocalMode =
+      process.env.KB_MCP_AUTH_MODE === "local" && process.env.KB_SECURED_MODE !== "true";
     const isSecured =
-      process.env.KB_SECURED_MODE === "true" || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+      !explicitLocalMode &&
+      (process.env.KB_SECURED_MODE === "true" || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
     if (!gatewayUrl) {
       if (!isSecured) {
         return undefined;
@@ -821,6 +824,15 @@ export async function registerPluginSnapshotRoutes(
     const { callerIdentity, isExplicitSecured, simulatedPermissions } =
       await resolveRestPluginCallerFromPlatform(platform, headers, projectId);
 
+    if (callerIdentity && callerIdentity.securedMode) {
+      return {
+        authenticated: true,
+        mode: callerIdentity.mode,
+        securedMode: true,
+        permissions: callerIdentity.permissions,
+      };
+    }
+
     if (isExplicitSecured) {
       if (!callerIdentity) {
         return {
@@ -939,7 +951,9 @@ export async function registerPluginSnapshotRoutes(
 
       const pluginId = `@${scope}/${name}`;
       const caller = await resolveSnapshotCaller(request.headers);
-      const rbacActive = Boolean(caller.securedMode || caller.localSimulatePermissions !== undefined);
+      const rbacActive = Boolean(
+        caller.securedMode || caller.localSimulatePermissions !== undefined,
+      );
       if (rbacActive) {
         reply.header("Cache-Control", "private, no-store");
       }
@@ -1013,7 +1027,9 @@ export async function registerPluginSnapshotRoutes(
 
       const pluginId = `@${scope}/${name}`;
       const caller = await resolveSnapshotCaller(request.headers);
-      const rbacActive = Boolean(caller.securedMode || caller.localSimulatePermissions !== undefined);
+      const rbacActive = Boolean(
+        caller.securedMode || caller.localSimulatePermissions !== undefined,
+      );
       if (rbacActive) {
         reply.header("Cache-Control", "private, no-store");
       }

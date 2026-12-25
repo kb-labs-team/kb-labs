@@ -15,9 +15,14 @@ import {
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import { PERMISSIONS, WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import { authRejectionEnvelope, gatewayRequestUrl, resolveToken, extractBearerToken } from './tokens.js';
-import { createUserAuthMiddleware, type UserAuthMiddlewareDeps } from './user-auth-middleware.js';
+import {
+  authenticatePatRequest,
+  createUserAuthMiddleware,
+  hasDuplicateAuthorizationHeader,
+  type UserAuthMiddlewareDeps,
+} from './user-auth-middleware.js';
 import { isGatewayPath } from '../routes/path-classification.js';
-import { isLocalOperatorRequest } from './health-route.js';
+import { isLocalOperatorRequest, isVerifiedLocalOperatorRequest } from './health-route.js';
 
 export const LOCAL_ADMIN_CONTEXT: AuthContext = {
   type: 'machine',
@@ -166,6 +171,21 @@ function sendForbidden(reply: FastifyReply, permission: string, cause: string): 
   });
 }
 
+function isPrivilegedLocalRoute(routePath: string): boolean {
+  return (
+    routePath === '/auth/tokens' ||
+    routePath.startsWith('/auth/tokens/') ||
+    routePath === '/auth/token-profiles' ||
+    routePath === '/auth/roles' ||
+    routePath.startsWith('/auth/roles/') ||
+    routePath === '/api/v1/admin/rbac/catalog' ||
+    routePath === '/api/v1/projects' ||
+    routePath.startsWith('/api/v1/projects/') ||
+    routePath === '/api/v1/plugins' ||
+    routePath.startsWith('/api/v1/plugins/')
+  );
+}
+
 /** Browser provenance is only meaningful on an unproxied loopback connection. */
 function isLocalStudioRequest(request: FastifyRequest): boolean {
   if (!isLocalOperatorRequest(request) || request.headers.authorization !== undefined ||
@@ -212,6 +232,72 @@ export function createAuthMiddleware(
     if (!authEnabled) {
       // Local mode also replaces identity headers on internal paths.
       stripForwardedIdentityHeaders(request.headers);
+
+      if (hasDuplicateAuthorizationHeader(request.raw.rawHeaders)) {
+        unauthorized();
+        return;
+      }
+
+      if (routePath.startsWith('/internal/')) {
+        const rawAuth = request.headers.authorization;
+        if (rawAuth !== undefined) {
+          const bearer = typeof rawAuth === 'string' ? extractBearerToken(rawAuth)?.trim() : undefined;
+          if (bearer?.startsWith('kbl_pat_')) {
+            return sendForbidden(reply, 'internal service', 'Personal API tokens cannot access internal service routes.');
+          }
+          unauthorized();
+          return;
+        }
+        return;
+      }
+
+      // Fail-closed credential precedence: ANY supplied Authorization header in local mode
+      // MUST validate strictly (or return 401); never fall back to `local-admin`.
+      const rawAuthHeader = request.headers.authorization;
+      if (rawAuthHeader !== undefined) {
+        if (typeof rawAuthHeader !== 'string' || Array.isArray(rawAuthHeader)) {
+          unauthorized();
+          return;
+        }
+        const bearerToken = extractBearerToken(rawAuthHeader);
+        if (!bearerToken || !bearerToken.trim()) {
+          unauthorized();
+          return;
+        }
+        const trimmedBearer = bearerToken.trim();
+        if (trimmedBearer.startsWith('kbl_pat_')) {
+          if (!options.userAuth) {
+            reply.code(503).send({
+              ok: false,
+              error: createErrorEnvelope('KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE', {
+                message: 'Token authentication dependencies are unavailable.',
+                correlationId: String(request.id),
+              }),
+            });
+            return;
+          }
+          const result = await authenticatePatRequest(trimmedBearer, request, reply, options.userAuth, 'local');
+          if (result.ok && request.authContext) {
+            Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
+          }
+          return;
+        }
+        unauthorized();
+        return;
+      }
+
+      if (isPrivilegedLocalRoute(routePath)) {
+        const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+        if (!isVerifiedLocalOperatorRequest(request, { mutating })) {
+          return sendForbidden(
+            reply,
+            'local operator provenance',
+            'Privileged local operations require a verified same-origin loopback browser session or non-browser loopback CLI.',
+          );
+        }
+        reply.header('Cache-Control', 'no-store');
+      }
+
       const simulated =
         (await options.getLocalSimulatePermissions?.()) ?? options.localSimulatePermissions;
       const effectivePermissions =

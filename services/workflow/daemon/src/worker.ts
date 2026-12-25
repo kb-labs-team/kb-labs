@@ -20,6 +20,7 @@ import {
   type InitiatingPrincipalRef,
 } from '@kb-labs/core-contracts';
 import type { WorkflowDaemonRbacDeps } from './rbac-deps.js';
+import { isWorkflowSecuredMode } from './api/auth-guard.js';
 import { isRetryableWorkflowAdmissionError } from './project-workflow-admission.js';
 import { logDiagnosticEvent } from "@kb-labs/core-platform";
 import { assertTransition, isTerminal } from "@kb-labs/workflow-constants";
@@ -264,11 +265,17 @@ export async function createWorkflowWorker(
     if (!rbac) {
       return true;
     }
+    const isSecuredMode = isWorkflowSecuredMode();
     if (ref.principalKind === 'pat') {
       if (!rbac.apiTokens) {
         return false;
       }
-      const token = await rbac.apiTokens.findActiveById(ref.credentialId, ref.tenantId);
+      const token = await rbac.apiTokens.findActiveById(
+        ref.credentialId,
+        ref.tenantId,
+        undefined,
+        isSecuredMode ? 'secured' : 'local',
+      );
       if (!token) {
         return false;
       }
@@ -290,7 +297,7 @@ export async function createWorkflowWorker(
       return true;
     }
     if (ref.principalKind === 'local') {
-      return process.env.KB_SECURED_MODE !== 'true' && !process.env.GATEWAY_INTERNAL_SECRET;
+      return !isSecuredMode;
     }
     return false;
   };
@@ -303,15 +310,14 @@ export async function createWorkflowWorker(
     | { readonly allow: true; readonly caller?: PluginCallerDescriptor; readonly effectivePermissions?: readonly string[] }
     | { readonly allow: false; readonly code: string; readonly message: string }
   > => {
-    const isSecured =
-      process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
-    if (!rbac || !isSecured) {
+    const isSecured = isWorkflowSecuredMode();
+    const runMeta = (params.currentRun.metadata ?? {}) as Record<string, unknown>;
+    const initiatingRef = runMeta.initiatingPrincipal as InitiatingPrincipalRef | undefined;
+    if (!rbac || (!isSecured && initiatingRef?.principalKind !== 'pat')) {
       return { allow: true };
     }
 
     const stepTarget = params.spec ? runner.inspectStepRbacTarget(params.spec) : { kind: 'unresolved' as const };
-    const runMeta = (params.currentRun.metadata ?? {}) as Record<string, unknown>;
-    const initiatingRef = runMeta.initiatingPrincipal as InitiatingPrincipalRef | undefined;
     const parentExecutionAuthority = Array.isArray(runMeta.parentExecutionAuthority)
       ? (runMeta.parentExecutionAuthority as string[])
       : undefined;
@@ -1393,8 +1399,7 @@ export async function createWorkflowWorker(
           const execution = localShell ? await engine.trackLocalShellExecution(run.id) : undefined;
           try {
             const activityRun = await engine.getRun(run.id);
-            const isSecuredMode =
-              process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+            const isSecuredMode = isWorkflowSecuredMode();
             const effectiveTenantId =
               activityRun?.activityTenantId ??
               run.activityTenantId ??

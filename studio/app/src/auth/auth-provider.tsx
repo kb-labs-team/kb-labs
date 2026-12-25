@@ -22,12 +22,25 @@ import { readGatewaySuccess } from './gateway-client.js';
 
 // ── Public user & login/logout types ──────────────────────────────────────────
 
+export interface AuthCapabilities {
+  manageRoles: boolean;
+  manageApiTokens: boolean;
+  manageUsers: boolean;
+  manageSessions: boolean;
+}
+
 export interface PublicUser {
   userId: string;
   email: string;
   tenantId: string;
   /** Present on machine identities returned by /auth/me, absent for human sessions. */
   namespaceId?: string;
+  /** Explicit server-derived access mode (`local` vs `secured`). */
+  accessMode?: 'local' | 'secured';
+  /** Explicit server-derived principal kind. */
+  principalKind?: 'local' | 'human' | 'pat' | 'machine';
+  /** Server-derived management capabilities (never inferred from username). */
+  capabilities?: AuthCapabilities;
 }
 
 export type GrantedPermission = Permission | (string & {});

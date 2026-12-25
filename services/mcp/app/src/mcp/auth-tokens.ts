@@ -87,9 +87,12 @@ export function isAuthTokenToolName(name: string): boolean {
   return AUTH_TOKEN_TOOL_NAME_SET.has(name);
 }
 
-/** True only for a human user session (cookie session or CLI bearer JWT), never API tokens or machine identities. */
+/** True only for a verified human user session (cookie session or CLI bearer JWT), never API tokens, proxy, local-admin, or machine identities. */
 export function isHumanUserSession(authCtx: AuthContext | null): boolean {
-  return authCtx?.type === 'user' && authCtx.source !== 'api-token';
+  if (!authCtx || authCtx.type !== 'user') {
+    return false;
+  }
+  return authCtx.source === 'browser-session' || authCtx.source === 'cli-session';
 }
 
 export function listAuthTokenTools(authCtx: AuthContext | null): readonly AuthTokenToolDescriptor[] {

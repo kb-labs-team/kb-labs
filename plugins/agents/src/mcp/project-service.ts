@@ -199,7 +199,11 @@ export class ProjectMcpService {
     discover = false,
     opts?: { securedMode?: boolean; allowedToolFilter?: (serverId: string, toolName: string) => boolean },
   ): Promise<MCPToolPack> {
-    const securedMode = opts?.securedMode ?? (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+    const explicitLocalMode =
+      process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true';
+    const securedMode =
+      opts?.securedMode ??
+      (!explicitLocalMode && (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)));
     await assertSafeMcpTargetResolved(config, { securedMode });
     let pack = this.createPack(config, discover, undefined, opts);
     try { await pack.connect(); return pack; }

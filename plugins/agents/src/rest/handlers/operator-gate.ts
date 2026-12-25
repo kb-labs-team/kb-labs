@@ -86,8 +86,11 @@ function makeForbiddenDenial(cause: string = FORBIDDEN_CAUSE): OperatorGateDenia
 
 export function isSecuredMode(ctx: Pick<PluginContextV3, 'hostContext'>): boolean {
   const hostContext = ctx.hostContext as HostAuthCarrier | undefined;
-  return Boolean(hostContext?.securedMode)
-    || process.env.KB_SECURED_MODE === 'true'
+  if (hostContext?.securedMode) { return true; }
+  if (process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true') {
+    return false;
+  }
+  return process.env.KB_SECURED_MODE === 'true'
     || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
 }
 
@@ -326,7 +329,8 @@ export function assertSafeMcpTarget(
   opts?: { allowStdio?: boolean; securedMode?: boolean },
 ): void {
   const securedMode = opts?.securedMode ?? (
-    process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)
+    !(process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true') &&
+    (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET))
   );
   const allowStdio = opts?.allowStdio === true
     || process.env.KB_AGENTS_ALLOW_STDIO_MCP === 'true'
@@ -413,7 +417,8 @@ export async function assertSafeMcpTargetResolved(
   }
 
   const securedMode = opts?.securedMode ?? (
-    process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)
+    !(process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true') &&
+    (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET))
   );
   const parsed = new URL(config.url);
   const rawHost = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')

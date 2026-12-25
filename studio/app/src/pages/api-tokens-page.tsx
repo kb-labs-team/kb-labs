@@ -1,9 +1,11 @@
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjects } from '@kb-labs/studio-data-client';
 import {
   UIAlert,
   UIButton,
+  UICard,
   UIConfirmModal,
   UIEmptyState,
   UIField,
@@ -25,6 +27,7 @@ interface ApiToken {
   issuedAt: number;
   expiresAt?: number;
   revokedAt?: number;
+  realm?: 'local' | 'secured';
   allowedProjectIds?: string[] | null;
   allowedPermissions?: string[] | null;
   profileId?: string;
@@ -35,15 +38,61 @@ interface TokenList {
   tokens: ApiToken[];
 }
 
-interface TokenProfileOption {
+interface RoleOption {
   id: string;
-  label: string;
-  description?: string;
+  roleId: string;
+  slug: string;
+  title: string;
+  scope: string;
+  permissions: string[];
 }
 
 interface TokenProfilesResponse {
-  profiles: TokenProfileOption[];
-  roles: Array<{ id: string; title: string; scope: string }>;
+  profiles: Array<{ id: string; label: string; description?: string }>;
+  roles: RoleOption[];
+}
+
+interface CatalogPermissionEntry {
+  id?: string;
+  permissionId?: string;
+  title?: string;
+}
+
+interface RawCatalogResponse {
+  platformPermissions?: CatalogPermissionEntry[];
+  plugins?: Array<{
+    pluginId: string;
+    accessPermission?: CatalogPermissionEntry;
+    accessPermissionId?: string;
+    capabilities?: CatalogPermissionEntry[];
+  }>;
+}
+
+type ScopeMode = 'role' | 'permissions' | 'all';
+
+function flattenCatalogPermissions(catalog: RawCatalogResponse): Array<{ value: string; label: string }> {
+  const out: Array<{ value: string; label: string }> = [];
+  const seen = new Set<string>();
+  const push = (id: string | undefined, label?: string) => {
+    if (!id || id === '*' || seen.has(id)) {
+      return;
+    }
+    seen.add(id);
+    out.push({ value: id, label: label ? `${label} (${id})` : id });
+  };
+  for (const p of catalog.platformPermissions ?? []) {
+    push(p.id ?? p.permissionId, p.title);
+  }
+  for (const plugin of catalog.plugins ?? []) {
+    push(
+      plugin.accessPermissionId ?? plugin.accessPermission?.id ?? plugin.accessPermission?.permissionId,
+      `${plugin.pluginId} access`,
+    );
+    for (const cap of plugin.capabilities ?? []) {
+      push(cap.id ?? cap.permissionId, `${plugin.pluginId}: ${cap.title ?? cap.id ?? cap.permissionId}`);
+    }
+  }
+  return out;
 }
 
 export function ApiTokensPage() {
@@ -51,17 +100,16 @@ export function ApiTokensPage() {
   const sources = useDataSources();
   const { data: projects } = useProjects(sources.projects);
   const [tokens, setTokens] = React.useState<ApiToken[]>([]);
-  const [profileOptions, setProfileOptions] = React.useState<TokenProfileOption[]>([
-    { id: 'all', label: 'All' },
-    { id: 'read-only', label: 'Read-only' },
-    { id: 'dev', label: 'Developer' },
-    { id: 'ci', label: 'CI' },
-  ]);
+  const [roleOptions, setRoleOptions] = React.useState<RoleOption[]>([]);
+  const [catalogOptions, setCatalogOptions] = React.useState<Array<{ value: string; label: string }>>([]);
+  const [catalogUnavailable, setCatalogUnavailable] = React.useState(false);
   const [name, setName] = React.useState('');
   const [expiresInDays, setExpiresInDays] = React.useState('');
-  const [profile, setProfile] = React.useState('all');
+  const [scopeMode, setScopeMode] = React.useState<ScopeMode>('role');
+  const [selectedRoleProfile, setSelectedRoleProfile] = React.useState('role:viewer');
+  const [selectedPermissions, setSelectedPermissions] = React.useState<string[]>([]);
   const [projectId, setProjectId] = React.useState('');
-  const [purpose, setPurpose] = React.useState('ci');
+  const [purpose, setPurpose] = React.useState('mcp');
   const [newToken, setNewToken] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = React.useState<ApiToken | null>(null);
@@ -79,17 +127,26 @@ export function ApiTokensPage() {
     void load();
     void authClient.fetch<TokenProfilesResponse>('/auth/token-profiles')
       .then((res) => {
-        const merged: TokenProfileOption[] = [
-          ...res.profiles.map((p) => ({ id: p.id, label: p.label, description: p.description })),
-          ...res.roles.map((r) => ({ id: r.id, label: `${r.title} (${r.scope})` })),
-        ];
-        if (merged.length > 0) {
-          setProfileOptions(merged);
+        const list = res.roles ?? [];
+        setRoleOptions(list);
+        if (list.length > 0 && !list.some((r) => r.id === selectedRoleProfile)) {
+          const viewer = list.find((r) => r.roleId === 'viewer' || r.slug === 'viewer');
+          setSelectedRoleProfile((viewer ?? list[0]!).id);
         }
       })
       .catch(() => {
-        // Keep built-in defaults if profiles endpoint is unavailable.
+        // Roles endpoint may be unavailable in restricted contexts.
       });
+    void authClient.fetch<RawCatalogResponse>('/v1/admin/rbac/catalog')
+      .then((catalog) => {
+        setCatalogOptions(flattenCatalogPermissions(catalog));
+        setCatalogUnavailable(false);
+      })
+      .catch(() => {
+        // Catalog may be restricted for non-admin users.
+        setCatalogUnavailable(true);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   const create = async () => {
@@ -97,16 +154,23 @@ export function ApiTokensPage() {
       setError(t('auth.tokens.nameRequired', undefined, 'Enter a name for the API token.'));
       return;
     }
+    const payload: Record<string, unknown> = {
+      name: name.trim(),
+      ...(expiresInDays ? { expiresInDays: Number(expiresInDays) } : {}),
+      ...(projectId ? { allowedProjectIds: [projectId] } : {}),
+      ...(purpose ? { purpose } : {}),
+    };
+    if (scopeMode === 'all') {
+      payload.profile = 'all';
+    } else if (scopeMode === 'role') {
+      payload.profile = selectedRoleProfile;
+    } else {
+      payload.allowedPermissions = selectedPermissions;
+    }
     try {
       const result = await authClient.fetch<{ token: string }>('/auth/tokens', {
         method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          ...(expiresInDays ? { expiresInDays: Number(expiresInDays) } : {}),
-          ...(profile ? { profile } : {}),
-          ...(projectId ? { allowedProjectIds: [projectId] } : {}),
-          ...(purpose ? { purpose } : {}),
-        }),
+        body: JSON.stringify(payload),
       });
       setNewToken(result.token);
       setName('');
@@ -142,7 +206,7 @@ export function ApiTokensPage() {
         description={t(
           'auth.tokens.description',
           undefined,
-          'Create personal tokens for agents and CI. They use your current account permissions. Expiry is optional.',
+          'Create tokens for agents and CI using a role, specific permissions, or full access matching your account.',
         )}
       />
 
@@ -169,74 +233,136 @@ export function ApiTokensPage() {
         </section>
       )}
 
-      <div className={styles.tokenForm}>
-        <UIField label={t('auth.tokens.nameLabel', undefined, 'Token name')} htmlFor="api-token-name">
-          <UIInput
-            id="api-token-name"
-            value={name}
-            onChange={setName}
-            maxLength={80}
-            placeholder={t('auth.tokens.namePlaceholder', undefined, 'e.g. nightly CI')}
-          />
-        </UIField>
+      <UICard
+        className={styles.tokenCreateCard}
+        footer={
+          <div className={styles.tokenFormFooterRow}>
+            <p className={styles.tokenFormHint}>
+              {t('auth.tokens.manageRolesHint', undefined, 'Need a custom permission bundle?')}{' '}
+              <Link to="/admin/roles">{t('auth.tokens.manageRolesLink', undefined, 'Manage roles')}</Link>
+            </p>
+            <UIButton variant="primary" onClick={() => void create()}>
+              {t('auth.tokens.create', undefined, 'Create token')}
+            </UIButton>
+          </div>
+        }
+      >
+        <div className={styles.tokenFormGrid}>
+          <UIField label={t('auth.tokens.nameLabel', undefined, 'Token name')} htmlFor="api-token-name">
+            <UIInput
+              id="api-token-name"
+              value={name}
+              onChange={setName}
+              maxLength={80}
+              placeholder={t('auth.tokens.namePlaceholder', undefined, 'e.g. nightly CI')}
+            />
+          </UIField>
 
-        <UIField label={t('auth.tokens.profileLabel', undefined, 'Access profile')} htmlFor="api-token-profile">
-          <UISelect
-            id="api-token-profile"
-            style={{ width: '100%', minWidth: 150 }}
-            value={profile}
-            onChange={(value) => setProfile(String(value ?? 'all'))}
-            options={profileOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
-          />
-        </UIField>
+          <UIField label={t('auth.tokens.projectLabel', undefined, 'Project scope')} htmlFor="api-token-project">
+            <UISelect
+              id="api-token-project"
+              style={{ width: '100%' }}
+              value={projectId}
+              onChange={(value) => setProjectId(String(value ?? ''))}
+              options={[
+                { value: '', label: t('auth.tokens.allProjects', undefined, 'All projects') },
+                ...(projects ?? []).map((proj) => ({ value: proj.id, label: proj.name ?? proj.id })),
+              ]}
+            />
+          </UIField>
 
-        <UIField label={t('auth.tokens.projectLabel', undefined, 'Project scope')} htmlFor="api-token-project">
-          <UISelect
-            id="api-token-project"
-            style={{ width: '100%', minWidth: 160 }}
-            value={projectId}
-            onChange={(value) => setProjectId(String(value ?? ''))}
-            options={[
-              { value: '', label: t('auth.tokens.allProjects', undefined, 'All projects') },
-              ...(projects ?? []).map((proj) => ({ value: proj.id, label: proj.name ?? proj.id })),
-            ]}
-          />
-        </UIField>
+          <UIField label={t('auth.tokens.scopeModeLabel', undefined, 'Permissions')} htmlFor="api-token-scope-mode">
+            <UISelect
+              id="api-token-scope-mode"
+              style={{ width: '100%' }}
+              value={scopeMode}
+              onChange={(value) => setScopeMode((value as ScopeMode) ?? 'role')}
+              options={[
+                { value: 'role', label: t('auth.tokens.modeRole', undefined, 'By role') },
+                { value: 'permissions', label: t('auth.tokens.modePermissions', undefined, 'Custom permissions') },
+                { value: 'all', label: t('auth.tokens.modeAll', undefined, 'Full access') },
+              ]}
+            />
+          </UIField>
 
-        <UIField label={t('auth.tokens.purposeLabel', undefined, 'Purpose')} htmlFor="api-token-purpose">
-          <UISelect
-            id="api-token-purpose"
-            style={{ width: '100%', minWidth: 120 }}
-            value={purpose}
-            onChange={(value) => setPurpose(String(value ?? 'ci'))}
-            options={[
-              { value: 'ci', label: 'CI' },
-              { value: 'mcp', label: 'MCP' },
-              { value: 'agent', label: 'Agent' },
-              { value: 'cli', label: 'CLI' },
-            ]}
-          />
-        </UIField>
+          {scopeMode === 'role' && (
+            <UIField label={t('auth.tokens.roleLabel', undefined, 'Role')} htmlFor="api-token-role">
+              <UISelect
+                id="api-token-role"
+                style={{ width: '100%' }}
+                value={selectedRoleProfile}
+                onChange={(value) => setSelectedRoleProfile(String(value ?? 'role:viewer'))}
+                options={roleOptions.map((r) => {
+                  const scopeLabel = r.scope === 'organization'
+                    ? t('auth.tokens.scopeOrganization', undefined, 'organization')
+                    : t('auth.tokens.scopeProject', undefined, 'project');
+                  return {
+                    value: r.id,
+                    label: `${r.title} (${scopeLabel}) · ${t('auth.tokens.permsCount', { count: r.permissions.length }, '{count} perms')}`,
+                  };
+                })}
+              />
+            </UIField>
+          )}
 
-        <UIField label={t('auth.tokens.expiryLabel', undefined, 'Expiry')} htmlFor="api-token-expiry">
-          <UISelect
-            id="api-token-expiry"
-            style={{ width: '100%', minWidth: 140 }}
-            value={expiresInDays}
-            onChange={(value) => setExpiresInDays(String(value ?? ''))}
-            options={[
-              { value: '', label: t('auth.tokens.expiryNever', undefined, 'Never') },
-              { value: '30', label: t('auth.tokens.expiry30', undefined, '30 days') },
-              { value: '90', label: t('auth.tokens.expiry90', undefined, '90 days') },
-              { value: '365', label: t('auth.tokens.expiry365', undefined, '365 days') },
-            ]}
-          />
-        </UIField>
+          {scopeMode === 'permissions' && (
+            <div className={styles.tokenFormSpanFull}>
+              <UIField label={t('auth.tokens.permissionsLabel', undefined, 'Explicit permissions')} htmlFor="api-token-permissions">
+                {catalogUnavailable ? (
+                  <p className={styles.hint}>
+                    {t(
+                      'auth.tokens.catalogUnavailable',
+                      undefined,
+                      "Individual permission selection isn't available for this account. Choose a role instead.",
+                    )}
+                  </p>
+                ) : (
+                  <UISelect
+                    id="api-token-permissions"
+                    mode="multiple"
+                    style={{ width: '100%' }}
+                    placeholder={t('auth.tokens.permissionsPlaceholder', undefined, 'Select permissions from catalog')}
+                    value={selectedPermissions}
+                    onChange={(value) => setSelectedPermissions(Array.isArray(value) ? value.map(String) : [])}
+                    options={catalogOptions}
+                  />
+                )}
+              </UIField>
+            </div>
+          )}
 
-        <UIButton variant="primary" onClick={() => void create()}>
-          {t('auth.tokens.create', undefined, 'Create token')}
-        </UIButton>
-      </div>
+          <UIField label={t('auth.tokens.purposeLabel', undefined, 'Purpose')} htmlFor="api-token-purpose">
+            <UISelect
+              id="api-token-purpose"
+              style={{ width: '100%' }}
+              value={purpose}
+              onChange={(value) => setPurpose(String(value ?? 'mcp'))}
+              options={[
+                { value: 'mcp', label: t('auth.tokens.purposeMcp', undefined, 'MCP') },
+                { value: 'agent', label: t('auth.tokens.purposeAgent', undefined, 'Agent') },
+                { value: 'ci', label: t('auth.tokens.purposeCi', undefined, 'CI') },
+                { value: 'cli', label: t('auth.tokens.purposeCli', undefined, 'CLI') },
+              ]}
+            />
+          </UIField>
+
+          <UIField label={t('auth.tokens.expiryLabel', undefined, 'Expiry')} htmlFor="api-token-expiry">
+            <UISelect
+              id="api-token-expiry"
+              style={{ width: '100%' }}
+              value={expiresInDays}
+              onChange={(value) => setExpiresInDays(String(value ?? ''))}
+              options={[
+                { value: '', label: t('auth.tokens.expiryNever', undefined, 'Never') },
+                { value: '7', label: t('auth.tokens.expiry7', undefined, '7 days') },
+                { value: '30', label: t('auth.tokens.expiry30', undefined, '30 days') },
+                { value: '90', label: t('auth.tokens.expiry90', undefined, '90 days') },
+                { value: '365', label: t('auth.tokens.expiry365', undefined, '365 days') },
+              ]}
+            />
+          </UIField>
+        </div>
+      </UICard>
 
       <h2 className={styles.sectionHeading}>{t('auth.tokens.sectionHeading', undefined, 'Your tokens')}</h2>
       {tokens.length === 0 ? (
@@ -248,21 +374,26 @@ export function ApiTokensPage() {
         <ul className={styles.tokenList}>
           {tokens.map((token) => (
             <li key={token.tokenId} className={styles.tokenRow}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span>
-                  {token.name} ·{' '}
+              <div className={styles.tokenRowMeta}>
+                <div className={styles.tokenRowTop}>
+                  <span className={styles.tokenName}>{token.name}</span>
+                  {token.profileId && <UITag>{token.profileId}</UITag>}
+                  {token.purpose && <UITag>{token.purpose.toUpperCase()}</UITag>}
+                  {token.allowedProjectIds && token.allowedProjectIds.length > 0 && (
+                    <UITag>{token.allowedProjectIds.join(', ')}</UITag>
+                  )}
+                  {token.allowedPermissions !== undefined && token.allowedPermissions !== null && (
+                    <UITag>{t('auth.tokens.permsCount', { count: token.allowedPermissions.length }, '{count} perms')}</UITag>
+                  )}
+                </div>
+                <span className={styles.tokenExpiry}>
                   {token.expiresAt ? (
                     <>{t('auth.tokens.expires', undefined, 'expires')} <UITimestamp value={token.expiresAt} mode="compact" /></>
                   ) : (
                     t('auth.tokens.noExpiry', undefined, 'no expiry')
                   )}
                 </span>
-                {token.profileId && <UITag>{token.profileId}</UITag>}
-                {token.purpose && <UITag>{token.purpose}</UITag>}
-                {token.allowedProjectIds && token.allowedProjectIds.length > 0 && (
-                  <UITag>{token.allowedProjectIds.join(', ')}</UITag>
-                )}
-              </span>
+              </div>
               {token.revokedAt ? (
                 <UIStatusMark tone="error" label={t('auth.tokens.revoked', undefined, 'Revoked')} />
               ) : (

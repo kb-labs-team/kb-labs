@@ -3,6 +3,7 @@ import {
   UIAlert,
   UIButton,
   UICard,
+  UICodeBlock,
   UIFlex,
   UIForm,
   UIFormItem,
@@ -19,15 +20,26 @@ import {
 import type { BuiltinMcpEndpoint, McpServerConfig } from '../../contracts/index.js';
 import {
   EXTERNAL_MCP_CLIENTS,
+  flattenRbacCatalogPermissions,
   renderExternalMcpSetup,
   type ExternalMcpClient,
+  type RbacCatalogPayload,
 } from '../external-mcp-config';
 
 interface ServersPayload {
   servers: McpServerConfig[];
   builtin?: BuiltinMcpEndpoint;
   securedMode?: boolean;
+  mcpAuthRequired?: boolean;
+  canMintTokens?: boolean;
   projectId?: string;
+}
+
+interface RoleProfileOption {
+  id: string;
+  title: string;
+  scope: string;
+  permissions: string[];
 }
 
 function readCsrfCookie(): string | undefined {
@@ -44,12 +56,54 @@ export function ExternalMcpConnect() {
   const [error, setError] = useState('');
   const [manualText, setManualText] = useState('');
 
-  // Optional one-click project-scoped PAT minting in secured mode (human browser session only).
+  // Project-scoped PAT minting (available to verified local operator and secured human sessions).
   const [tokenName, setTokenName] = useState('external-mcp');
-  const [tokenProfile, setTokenProfile] = useState('read-only');
+  const [tokenScopeMode, setTokenScopeMode] = useState<'role' | 'custom' | 'all'>('role');
+  const [tokenProfile, setTokenProfile] = useState('role:viewer');
+  const [roleProfiles, setRoleProfiles] = useState<RoleProfileOption[]>([]);
+  const [catalogOptions, setCatalogOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
   const [tokenDays, setTokenDays] = useState('30');
   const [minting, setMinting] = useState(false);
   const [mintedToken, setMintedToken] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    void fetch('/api/auth/token-profiles', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { roles?: RoleProfileOption[]; data?: { roles?: RoleProfileOption[] } } | null) => {
+        if (!active || !payload) { return; }
+        const roles = payload.data?.roles ?? payload.roles ?? [];
+        setRoleProfiles(roles);
+        if (roles.length > 0 && !roles.some((r) => r.id === tokenProfile)) {
+          const viewer = roles.find((r) => r.id === 'role:viewer');
+          setTokenProfile((viewer ?? roles[0]!).id);
+        }
+      })
+      .catch(() => {
+        // Fallback to `all` when profiles cannot be loaded.
+      });
+    void fetch('/api/v1/admin/rbac/catalog', { credentials: 'same-origin' })
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error('catalog-unavailable');
+        }
+        return res.json();
+      })
+      .then((payload: RbacCatalogPayload) => {
+        if (!active) { return; }
+        setCatalogOptions(flattenRbacCatalogPermissions(payload));
+        setCatalogUnavailable(false);
+      })
+      .catch(() => {
+        if (active) {
+          setCatalogUnavailable(true);
+        }
+      });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (query.isLoading) {
     return <UISkeleton active lines={4} />;
@@ -66,7 +120,8 @@ export function ExternalMcpConnect() {
   }
 
   const builtin = query.data?.builtin;
-  const securedMode = Boolean(query.data?.securedMode);
+  const mcpAuthRequired = query.data?.mcpAuthRequired ?? true;
+  const canMintTokens = query.data?.canMintTokens ?? true;
   const projectId = query.data?.projectId;
 
   if (!builtin) {
@@ -79,7 +134,7 @@ export function ExternalMcpConnect() {
     );
   }
 
-  const setup = renderExternalMcpSetup(client, builtin.url, securedMode);
+  const setup = renderExternalMcpSetup(client, builtin.url, mcpAuthRequired);
 
   async function copyText(text: string, label: string) {
     try {
@@ -107,7 +162,7 @@ export function ExternalMcpConnect() {
     setNotice('');
     try {
       const csrf = readCsrfCookie();
-      const response = await fetch('/auth/tokens', {
+      const response = await fetch('/api/auth/tokens', {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
@@ -117,16 +172,30 @@ export function ExternalMcpConnect() {
         body: JSON.stringify({
           name: tokenName.trim() || 'external-mcp',
           allowedProjectIds: [projectId],
-          profile: tokenProfile,
+          ...(tokenScopeMode === 'all'
+            ? { profile: 'all' }
+            : tokenScopeMode === 'role'
+              ? { profile: tokenProfile }
+              : { allowedPermissions: selectedPermissions }),
           purpose: 'mcp',
           expiresInDays: Number(tokenDays) || 30,
         }),
       });
-      const payload = await response.json() as { token?: string; error?: { message?: string }; message?: string };
-      if (!response.ok || !payload.token) {
-        throw new Error(payload.error?.message ?? payload.message ?? 'Could not create scoped MCP token.');
+      const payload = await response.json() as {
+        token?: string;
+        data?: { token?: string };
+        error?: { message?: string };
+        message?: string;
+      };
+      const revealed = payload.token ?? payload.data?.token;
+      if (!response.ok || !revealed) {
+        throw new Error(
+          payload.error?.message ??
+            payload.message ??
+            t('connect.tokenCreateFailed', undefined, 'Could not create scoped MCP token.'),
+        );
       }
-      setMintedToken(payload.token);
+      setMintedToken(revealed);
       setNotice(t('connect.tokenCreated', undefined, 'Scoped MCP token created. Copy it now — it will not be shown again.'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('common.requestFailed', undefined, 'Request failed'));
@@ -154,38 +223,29 @@ export function ExternalMcpConnect() {
         }}
         options={EXTERNAL_MCP_CLIENTS.map((id) => ({
           value: id,
-          label: renderExternalMcpSetup(id, builtin.url, securedMode).label,
+          label: renderExternalMcpSetup(id, builtin.url, mcpAuthRequired).label,
         }))}
       />
 
       {setup.command && (
-        <UICard size="small" title={t('connect.commandTitle', undefined, 'One-line CLI setup')}>
-          <UIStack spacing={2}>
-            <pre style={{ margin: 0, whiteSpace: 'pre', overflowX: 'auto' }}>{setup.command}</pre>
-            <UIFlex gap={2}>
-              <UIButton size="small" onClick={() => void copyText(setup.command!, setup.label + ' command')}>
-                {t('connect.copyCommand', undefined, 'Copy command')}
-              </UIButton>
-            </UIFlex>
-          </UIStack>
-        </UICard>
+        <UICodeBlock
+          title={t('connect.commandTitle', undefined, 'One-line CLI setup')}
+          language="bash"
+          code={setup.command}
+          copyable
+          wrappable
+        />
       )}
 
-      <UICard
-        size="small"
+      <UICodeBlock
         title={t('connect.configTitle', { path: setup.configPathHint }, `Config (${setup.configPathHint})`)}
-      >
-        <UIStack spacing={2}>
-          <pre style={{ margin: 0, whiteSpace: 'pre', overflowX: 'auto' }}>{setup.config}</pre>
-          <UIFlex gap={2}>
-            <UIButton size="small" onClick={() => void copyText(setup.config, setup.configPathHint)}>
-              {t('connect.copyConfig', undefined, 'Copy config')}
-            </UIButton>
-          </UIFlex>
-        </UIStack>
-      </UICard>
+        language={setup.configPathHint.endsWith('.toml') ? 'toml' : 'json'}
+        code={setup.config}
+        copyable
+        wrappable
+      />
 
-      {securedMode && (
+      {canMintTokens && (
         <UICard size="small" title={t('connect.tokenCardTitle', undefined, 'Project-scoped MCP token (KB_MCP_TOKEN)')}>
           <UIStack spacing={2}>
             <UITypographyText type="secondary">
@@ -199,34 +259,71 @@ export function ExternalMcpConnect() {
               <UIFormItem label={t('connect.tokenName', undefined, 'Token name')} htmlFor="ext-mcp-token-name">
                 <UIInput id="ext-mcp-token-name" value={tokenName} onChange={setTokenName} maxLength={80} />
               </UIFormItem>
-              <UIFormItem label={t('connect.tokenProfile', undefined, 'Access profile')} htmlFor="ext-mcp-token-profile">
-                <UISelect
-                  id="ext-mcp-token-profile"
-                  value={tokenProfile}
-                  onChange={(value) => setTokenProfile(String(value ?? 'read-only'))}
+              <UIFormItem label={t('connect.tokenScopeMode', undefined, 'Token scope')}>
+                <UISegmented
+                  value={tokenScopeMode}
+                  onChange={(value) => setTokenScopeMode(value as 'role' | 'custom' | 'all')}
                   options={[
-                    { value: 'read-only', label: 'Read-only (recommended)' },
-                    { value: 'dev', label: 'Developer' },
-                    { value: 'ci', label: 'CI' },
-                    { value: 'all', label: 'All (account permissions)' },
+                    { value: 'role', label: t('connect.scopeRole', undefined, 'By role') },
+                    { value: 'custom', label: t('connect.scopeCustom', undefined, 'Custom permissions') },
+                    { value: 'all', label: t('connect.scopeAll', undefined, 'Full access') },
                   ]}
                 />
               </UIFormItem>
+              {tokenScopeMode === 'role' && (
+                <UIFormItem label={t('connect.tokenProfile', undefined, 'Role')} htmlFor="ext-mcp-token-profile">
+                  <UISelect
+                    id="ext-mcp-token-profile"
+                    value={tokenProfile}
+                    onChange={(value) => setTokenProfile(String(value ?? 'role:viewer'))}
+                    options={roleProfiles.map((role) => {
+                      const scopeLabel = role.scope === 'organization'
+                        ? t('connect.scopeOrganization', undefined, 'organization')
+                        : t('connect.scopeProject', undefined, 'project');
+                      return {
+                        value: role.id,
+                        label: `${role.title} (${scopeLabel}) · ${t('connect.permsShort', { count: role.permissions.length }, '{count} perms')}`,
+                      };
+                    })}
+                  />
+                </UIFormItem>
+              )}
+              {tokenScopeMode === 'custom' && (
+                <UIFormItem label={t('connect.tokenPermissions', undefined, 'Explicit permissions')} htmlFor="ext-mcp-token-permissions">
+                  {catalogUnavailable ? (
+                    <UITypographyText type="secondary">
+                      {t('connect.catalogUnavailable', undefined, "Individual permissions aren't available for this account. Choose a role or open the API tokens page.")}
+                    </UITypographyText>
+                  ) : (
+                    <UISelect
+                      id="ext-mcp-token-permissions"
+                      mode="multiple"
+                      value={selectedPermissions}
+                      onChange={(values) => setSelectedPermissions(Array.isArray(values) ? values.map(String) : [])}
+                      options={catalogOptions}
+                    />
+                  )}
+                </UIFormItem>
+              )}
               <UIFormItem label={t('connect.tokenExpiry', undefined, 'Expiry (days)')} htmlFor="ext-mcp-token-expiry">
                 <UISelect
                   id="ext-mcp-token-expiry"
                   value={tokenDays}
                   onChange={(value) => setTokenDays(String(value ?? '30'))}
                   options={[
-                    { value: '7', label: '7 days' },
-                    { value: '30', label: '30 days' },
-                    { value: '90', label: '90 days' },
+                    { value: '7', label: t('connect.expiry7', undefined, '7 days') },
+                    { value: '30', label: t('connect.expiry30', undefined, '30 days') },
+                    { value: '90', label: t('connect.expiry90', undefined, '90 days') },
                   ]}
                 />
               </UIFormItem>
-              <UIButton variant="primary" loading={minting} onClick={() => void mintProjectToken()}>
-                {t('connect.createToken', undefined, 'Create project-scoped MCP token')}
-              </UIButton>
+              <UIFlex gap={2} align="center" wrap="wrap">
+                <UIButton variant="primary" loading={minting} onClick={() => void mintProjectToken()}>
+                  {t('connect.createToken', undefined, 'Create project-scoped MCP token')}
+                </UIButton>
+                <a href="/account/tokens">{t('connect.openTokensPage', undefined, 'Manage all tokens')}</a>
+                <a href="/admin/roles">{t('connect.openRolesPage', undefined, 'Manage roles')}</a>
+              </UIFlex>
             </UIForm>
             {mintedToken && (
               <UIStack spacing={2}>
@@ -236,7 +333,12 @@ export function ExternalMcpConnect() {
                 />
                 <UIInputTextArea value={mintedToken} readOnly rows={2} aria-label={t('connect.mintedTokenAria', undefined, 'New MCP token')} />
                 <UIFlex gap={2}>
-                  <UIButton size="small" onClick={() => void copyText(mintedToken, 'MCP token')}>
+                  <UIButton
+                    size="small"
+                    onClick={() =>
+                      void copyText(mintedToken, t('connect.mcpTokenLabel', undefined, 'MCP token'))
+                    }
+                  >
                     {t('connect.copyToken', undefined, 'Copy token')}
                   </UIButton>
                 </UIFlex>

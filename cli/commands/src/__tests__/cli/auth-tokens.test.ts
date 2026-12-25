@@ -19,11 +19,11 @@ describe('S-103.9 kb auth tokens flag validation', () => {
     await authTokens.run(ctx, [], {
       'gateway-url': 'https://hub.example.com',
       name: 'conflict-token',
-      profile: 'read-only',
+      role: 'viewer',
       permissions: 'projects:read',
       json: true,
     });
-    expect(JSON.stringify(jsonCalls)).toMatch(/either --profile or --permissions/i);
+    expect(JSON.stringify(jsonCalls)).toMatch(/either --role\/--profile or --permissions/i);
   });
 
   // case: S-103.9

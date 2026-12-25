@@ -18,6 +18,7 @@ type TokenFlags = {
   revoke: { type: 'string'; description: string };
   'expires-in-days': { type: 'string'; description: string };
   project: { type: 'string'; description: string };
+  role: { type: 'string'; description: string };
   profile: { type: 'string'; description: string };
   permissions: { type: 'string'; description: string };
   purpose: { type: 'string'; description: string };
@@ -69,13 +70,13 @@ export const authTokens = defineSystemCommand<TokenFlags, CommandResult & { toke
   scope: 'platform',
   jsonTest: { noSafeValidPath: "This command exposes stored authentication tokens." },
   description: 'List, create, or revoke your API tokens',
-  longDescription: 'API tokens are personal credentials for agents and CI. Scope them with explicit --project, --profile (all, read-only, dev, ci, or role:<id>), or --permissions flags and an optional --purpose tag (ci, mcp, agent, cli). Set an optional expiry from 1 to 365 days.',
+  longDescription: 'API tokens are personal credentials for agents and CI. Scope them with explicit --project, --role <roleId> (or --profile all|role:<id>), or --permissions flags and an optional --purpose tag (ci, mcp, agent, cli). Set an optional expiry from 1 to 365 days.',
   category: 'auth',
   examples: [
     'kb auth tokens',
     'kb auth tokens --gateway-url https://hub.example.com',
-    'kb auth tokens --name "nightly CI" --project proj-a --profile ci --purpose ci',
-    'kb auth tokens --name "mcp reader" --project proj-a --profile read-only --purpose mcp --expires-in-days 30',
+    'kb auth tokens --name "nightly CI" --project proj-a --role developer --purpose ci',
+    'kb auth tokens --name "mcp viewer" --project proj-a --role viewer --purpose mcp --expires-in-days 30',
     'kb auth tokens --revoke <token-id>',
   ],
   flags: {
@@ -84,8 +85,9 @@ export const authTokens = defineSystemCommand<TokenFlags, CommandResult & { toke
     revoke: { type: 'string', description: 'Revoke one of your tokens by token ID' },
     'expires-in-days': { type: 'string', description: 'Expire this token after 1 to 365 days (default: never)' },
     project: { type: 'string', description: 'Restrict token to comma-separated project ID(s) (never inferred from cwd)' },
-    profile: { type: 'string', description: 'Access profile preset: all, read-only, dev, ci, or role:<roleId>' },
-    permissions: { type: 'string', description: 'Comma-separated explicit permission IDs (mutually exclusive with --profile)' },
+    role: { type: 'string', description: 'Snapshot permissions from a non-wildcard role ID (shorthand for --profile role:<id>)' },
+    profile: { type: 'string', description: 'Scope profile: all or role:<roleId>' },
+    permissions: { type: 'string', description: 'Comma-separated explicit permission IDs (mutually exclusive with --role/--profile)' },
     purpose: { type: 'string', description: 'Informational purpose tag: ci, mcp, agent, or cli' },
     json: { type: 'boolean', description: 'Output in JSON format' },
   },
@@ -121,8 +123,17 @@ export const authTokens = defineSystemCommand<TokenFlags, CommandResult & { toke
         if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 365)) {
           return fail('Expiry must be a whole number from 1 to 365 days. Retry `kb auth tokens --name <name> --expires-in-days 90`.');
         }
-        if (flags.profile !== undefined && flags.permissions !== undefined) {
-          return fail('Provide either --profile or --permissions, not both.');
+        const effectiveProfile =
+          flags.profile !== undefined
+            ? flags.profile.trim()
+            : flags.role !== undefined
+              ? `role:${flags.role.trim()}`
+              : undefined;
+        if (flags.profile !== undefined && flags.role !== undefined) {
+          return fail('Provide either --profile or --role, not both.');
+        }
+        if (effectiveProfile !== undefined && flags.permissions !== undefined) {
+          return fail('Provide either --role/--profile or --permissions, not both.');
         }
         if (flags.purpose !== undefined && !VALID_PURPOSES.has(flags.purpose)) {
           return fail('Purpose must be one of: ci, mcp, agent, cli.');
@@ -133,7 +144,7 @@ export const authTokens = defineSystemCommand<TokenFlags, CommandResult & { toke
           name: flags.name,
           ...(days === undefined ? {} : { expiresInDays: days }),
           ...(allowedProjectIds !== undefined ? { allowedProjectIds } : {}),
-          ...(flags.profile !== undefined ? { profile: flags.profile.trim() } : {}),
+          ...(effectiveProfile !== undefined ? { profile: effectiveProfile } : {}),
           ...(allowedPermissions !== undefined ? { allowedPermissions } : {}),
           ...(flags.purpose !== undefined ? { purpose: flags.purpose } : {}),
         });
