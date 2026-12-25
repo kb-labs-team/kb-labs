@@ -49,7 +49,7 @@ func productTestCatalog(t *testing.T, extraConfig ...catalog.ConfigRequirement) 
 	return source
 }
 
-// case: S-405.3
+// case: S-409.3
 func TestDetectGitRepoRoot(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
@@ -74,7 +74,7 @@ func TestDetectGitRepoRoot(t *testing.T) {
 	}
 }
 
-// case: S-405.1, S-405.3
+// case: S-409.1, S-409.3
 func TestRequestProductDefaultPresetAndEnvKeySkip(t *testing.T) {
 	source := productTestCatalog(t)
 	root := filepath.Join(t.TempDir(), "platform")
@@ -112,7 +112,7 @@ func TestRequestProductDefaultPresetAndEnvKeySkip(t *testing.T) {
 	}
 }
 
-// case: S-405.3
+// case: S-409.3
 func TestRequestProductCapturesOptionalAPIKeyWhenCatalogDeclaresSlot(t *testing.T) {
 	source := productTestCatalog(t, catalog.ConfigRequirement{
 		ID: "openai.apiKey", Path: "/platform/adapterOptions/llm/apiKey", Secret: true, Optional: true, Env: "OPENAI_API_KEY",
@@ -142,7 +142,7 @@ func TestRequestProductCapturesOptionalAPIKeyWhenCatalogDeclaresSlot(t *testing.
 	}
 }
 
-// case: S-405.1
+// case: S-409.1
 func TestRequestProductCancelReturnsErrCancelled(t *testing.T) {
 	source := productTestCatalog(t)
 	root := filepath.Join(t.TempDir(), "platform")
@@ -157,7 +157,7 @@ func TestRequestProductCancelReturnsErrCancelled(t *testing.T) {
 	}
 }
 
-// case: S-405.4
+// case: S-409.4
 func TestCompilePresetRequestCoversAllPresets(t *testing.T) {
 	source := productTestCatalog(t)
 	root := filepath.Join(t.TempDir(), "platform")
@@ -201,7 +201,7 @@ func TestCompilePresetRequestCoversAllPresets(t *testing.T) {
 	}
 }
 
-// case: S-405.2
+// case: S-409.2
 func TestRunInstalledDashboardMenu(t *testing.T) {
 	var out bytes.Buffer
 	action, err := RunInstalledDashboard(bytes.NewBufferString("1\n"), &out, InstalledStatus{

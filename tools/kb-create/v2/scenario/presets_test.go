@@ -15,7 +15,7 @@ import (
 	"github.com/kb-labs/create/v2/resolve"
 )
 
-// case: S-405.1, S-405.4
+// case: S-409.1, S-409.4
 func TestProductPresetsAreCompleteAndValid(t *testing.T) {
 	presets := ProductPresets()
 	if len(presets) != 5 {
@@ -51,7 +51,7 @@ func TestProductPresetsAreCompleteAndValid(t *testing.T) {
 	}
 }
 
-// case: S-405.1
+// case: S-409.1
 func TestOnboardingMetadataSaveAndLoad(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "platform")
 	meta := OnboardingMetadata{Preset: "custom-plugins"}
@@ -122,7 +122,7 @@ func presetTestCatalog() catalog.Catalog {
 	})
 }
 
-// case: S-405.1, S-405.4
+// case: S-409.1, S-409.4
 func TestCompilePresetResolvesAllPresets(t *testing.T) {
 	src := presetTestCatalog()
 	wantPluginsByPreset := map[string][]string{

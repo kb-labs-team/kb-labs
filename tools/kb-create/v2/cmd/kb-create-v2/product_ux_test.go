@@ -27,7 +27,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// case: S-405.2
+// case: S-409.2
 func TestBareCommandPrintsHelpInNonTTY(t *testing.T) {
 	var out, stderr bytes.Buffer
 	code := clikitcommand.Execute(newRootCommand(), nil, &out, &stderr)
@@ -39,7 +39,7 @@ func TestBareCommandPrintsHelpInNonTTY(t *testing.T) {
 	}
 }
 
-// case: S-405.4
+// case: S-409.4
 func TestInstallFlagsIncludePresetAndNoOpen(t *testing.T) {
 	root := newRootCommand()
 	cmd, _, err := root.Find([]string{"install"})
@@ -54,7 +54,7 @@ func TestInstallFlagsIncludePresetAndNoOpen(t *testing.T) {
 	}
 }
 
-// case: S-405.5
+// case: S-409.5
 func TestDocsErrorURLAndBrowserSuppression(t *testing.T) {
 	t.Setenv("KB_DOCS_BASE_URL", "https://docs.example.test/")
 	diagErr := withErrorDocLink(contracts.NewDiag(contracts.CodePortInUse, "port busy", "pick another port", nil))
@@ -74,7 +74,7 @@ func TestDocsErrorURLAndBrowserSuppression(t *testing.T) {
 	}
 }
 
-// case: S-405.1
+// case: S-409.1
 func TestProductSuccessCardContent(t *testing.T) {
 	var out bytes.Buffer
 	if err := renderProductSuccessCard(&out, "http://127.0.0.1:4100", true, "http://127.0.0.1:4100/api/v1/projects/proj-1/mcp", true); err != nil {
@@ -88,7 +88,7 @@ func TestProductSuccessCardContent(t *testing.T) {
 	}
 }
 
-// case: S-405.1, S-405.2
+// case: S-409.1, S-409.2
 func TestProductSetupBareCommandCtrlCRestoresTTY(t *testing.T) {
 	launcher, _ := binaries(t)
 	sb, err := clitest.NewSandbox("")
@@ -148,7 +148,7 @@ func TestProductSetupBareCommandCtrlCRestoresTTY(t *testing.T) {
 	}
 }
 
-// case: S-405.7
+// case: S-409.7
 func TestInstallerAlwaysLogsCatalogFailureAndRedactsSecrets(t *testing.T) {
 	home := t.TempDir()
 	xdg := filepath.Join(home, "xdg-data")
@@ -239,7 +239,7 @@ func TestInstallerAlwaysLogsCatalogFailureAndRedactsSecrets(t *testing.T) {
 	}
 }
 
-// case: S-405.7
+// case: S-409.7
 func TestInstallerLogsSuccessfulOperation(t *testing.T) {
 	home := t.TempDir()
 	xdg := filepath.Join(home, "xdg-data")
@@ -332,7 +332,7 @@ func writeProductPresetTestIndex(t *testing.T, dir string) (string, catalog.Cata
 	return indexPath, release
 }
 
-// case: S-405.4
+// case: S-409.4
 func TestPresetPlanMatchesWizardCompilePresetRequest(t *testing.T) {
 	dir := t.TempDir()
 	platformRoot := filepath.Join(dir, "platform")
@@ -417,7 +417,7 @@ func TestPresetPlanMatchesWizardCompilePresetRequest(t *testing.T) {
 	}
 }
 
-// case: S-405.4
+// case: S-409.4
 func TestPresetPlanMutuallyExclusiveWithScenario(t *testing.T) {
 	dir := t.TempDir()
 	platformRoot := filepath.Join(dir, "platform")
@@ -434,7 +434,7 @@ func TestPresetPlanMutuallyExclusiveWithScenario(t *testing.T) {
 	}
 }
 
-// case: S-405.4
+// case: S-409.4
 func TestPresetPlanUnknownPresetReturnsWizardInputInvalid(t *testing.T) {
 	dir := t.TempDir()
 	platformRoot := filepath.Join(dir, "platform")
