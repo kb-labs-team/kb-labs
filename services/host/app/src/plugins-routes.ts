@@ -39,7 +39,6 @@ import {
 } from "@kb-labs/core-platform";
 import type {
   PluginDeclaredCapabilityInput,
-  PluginDefaultGrantTier,
   RbacPluginCatalogStore,
   UnifiedPolicyDecisionPoint,
 } from "@kb-labs/gateway-auth";
@@ -50,26 +49,18 @@ import type { HostRoutes } from "@kb-labs/gateway-app";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { MarketplaceClientError, type MarketplaceClient } from "./marketplace-client.js";
 import { trackMarketplaceInstall } from "./marketplace-install-activity.js";
+import {
+  createPluginEnableProposalService,
+  PluginEnableProposalError,
+  type PluginCatalogManifestEntry,
+  type PluginEnableProposalService,
+} from "./plugin-enable-proposals.js";
 import { buildHostPrincipalFromRequest } from "./projects-routes.js";
 
 export interface PluginsRbacDeps {
   readonly pdp?: UnifiedPolicyDecisionPoint;
   readonly rbacPluginCatalog?: RbacPluginCatalogStore;
-  readonly getCatalogManifests?: () => ReadonlyArray<{
-    readonly pluginId: string;
-    readonly manifest: {
-      readonly version?: string;
-      readonly display?: { readonly name?: string };
-      readonly rbac?: {
-        readonly permissions?: ReadonlyArray<{
-          readonly id?: string;
-          readonly title?: string;
-          readonly description?: string;
-          readonly defaultGrant?: PluginDefaultGrantTier;
-        }>;
-      };
-    };
-  }>;
+  readonly getCatalogManifests?: () => ReadonlyArray<PluginCatalogManifestEntry>;
   readonly bootstrapTenantId?: string;
 }
 
@@ -80,11 +71,19 @@ export interface PluginsRoutesOptions {
   marketplace: MarketplaceClient;
   authEnabled?: boolean;
   getRbac?: () => PluginsRbacDeps | undefined;
+  /** Optional shared proposal service (allows Host to reconcile Activity Center answers across runtimes). */
+  proposalService?: PluginEnableProposalService;
 }
 
 interface EnableDisableBody {
   projectId?: unknown;
   packageId?: unknown;
+}
+
+interface ProposeEnableBody {
+  projectId?: unknown;
+  packageId?: unknown;
+  reason?: unknown;
 }
 
 interface InstallBody {
@@ -228,6 +227,43 @@ function installResultContainsAuthProvider(result: unknown): boolean {
   });
 }
 
+export async function syncHostPluginRbacCatalog(
+  getRbac: (() => PluginsRbacDeps | undefined) | undefined,
+  tenantId: string,
+): Promise<void> {
+  const rbac = getRbac?.();
+  if (!rbac?.rbacPluginCatalog || !rbac.getCatalogManifests) {
+    return;
+  }
+  try {
+    const plugins = rbac.getCatalogManifests().map((entry) => {
+      const rbacPermissions: PluginDeclaredCapabilityInput[] = [];
+      for (const decl of entry.manifest.rbac?.permissions ?? []) {
+        if (decl && typeof decl.id === "string" && typeof decl.title === "string") {
+          rbacPermissions.push({
+            id: decl.id,
+            title: decl.title,
+            ...(typeof decl.description === "string" ? { description: decl.description } : {}),
+            ...(decl.defaultGrant !== undefined ? { defaultGrant: decl.defaultGrant } : {}),
+          });
+        }
+      }
+      return {
+        pluginId: entry.pluginId,
+        ...(entry.manifest.display?.name ? { title: entry.manifest.display.name } : {}),
+        ...(entry.manifest.version ? { version: entry.manifest.version } : {}),
+        rbacPermissions,
+      };
+    });
+    if (plugins.length > 0) {
+      await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
+    }
+    rbac.pdp?.clearCaches();
+  } catch {
+    // Non-fatal catalog sync
+  }
+}
+
 /**
  * Builds the `/api/v1/plugins` Fastify plugin. The gateway mounts it as
  * {@link HostRoutes} via `GatewayEmbedOptions.hostRoutes`.
@@ -235,6 +271,14 @@ function installResultContainsAuthProvider(result: unknown): boolean {
 export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
   const { registry, marketplace, activity } = options;
   const authEnabled = options.authEnabled === true;
+  const proposalService = options.proposalService ?? createPluginEnableProposalService({
+    activity,
+    marketplace,
+    authEnabled,
+    getRbac: options.getRbac,
+    getCatalogManifests: () => options.getRbac?.()?.getCatalogManifests?.() ?? [],
+    onPluginEnabled: (tenantId) => syncHostPluginRbacCatalog(options.getRbac, tenantId),
+  });
 
   function installContext(request: FastifyRequest & { authContext?: Parameters<typeof activityIdentity>[0] }, projectId: string) {
     if (!request.authContext) { return undefined; }
@@ -242,37 +286,7 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
   }
 
   async function syncRbacCatalogIfAvailable(tenantId: string): Promise<void> {
-    const rbac = options.getRbac?.();
-    if (!rbac?.rbacPluginCatalog || !rbac.getCatalogManifests) {
-      return;
-    }
-    try {
-      const plugins = rbac.getCatalogManifests().map((entry) => {
-        const rbacPermissions: PluginDeclaredCapabilityInput[] = [];
-        for (const decl of entry.manifest.rbac?.permissions ?? []) {
-          if (decl && typeof decl.id === "string" && typeof decl.title === "string") {
-            rbacPermissions.push({
-              id: decl.id,
-              title: decl.title,
-              ...(typeof decl.description === "string" ? { description: decl.description } : {}),
-              ...(decl.defaultGrant !== undefined ? { defaultGrant: decl.defaultGrant } : {}),
-            });
-          }
-        }
-        return {
-          pluginId: entry.pluginId,
-          ...(entry.manifest.display?.name ? { title: entry.manifest.display.name } : {}),
-          ...(entry.manifest.version ? { version: entry.manifest.version } : {}),
-          rbacPermissions,
-        };
-      });
-      if (plugins.length > 0) {
-        await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
-      }
-      rbac.pdp?.clearCaches();
-    } catch {
-      // Non-fatal catalog sync
-    }
+    await syncHostPluginRbacCatalog(options.getRbac, tenantId);
   }
 
   async function authorizeProjectPlugins(
@@ -445,6 +459,60 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     app.post<{ Body: EnableDisableBody }>(
       "/api/v1/plugins/disable",
       (request, reply) => setEnabled(request, reply, false),
+    );
+
+    app.post<{ Body: ProposeEnableBody }>(
+      "/api/v1/plugins/propose-enable",
+      async (request, reply) => {
+        const { projectId, packageId, reason } = request.body ?? {};
+        if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, packageId, "packageId")) {
+          return reply;
+        }
+        const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_READ);
+        if (!authz.allowed) {
+          return reply;
+        }
+        try {
+          const projectRoot = await resolveProjectRoot(registry, projectId);
+          const sharedPlatformScope = Boolean(
+            options.platformRoot && (await realpath(options.platformRoot)) === projectRoot,
+          );
+          const auth = authz.auth;
+          const tenantId = auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default";
+          const requestedByActorId = auth?.userId ?? "local-admin";
+          // Explicitly pass only verified fields; never forward caller-supplied permissions/capabilities/summary.
+          const proposal = await proposalService.proposePluginEnable({
+            projectId,
+            projectRoot,
+            packageId,
+            tenantId,
+            requestedByActorId,
+            reason: typeof reason === "string" ? reason : undefined,
+            auth,
+            sharedPlatformScope,
+          });
+          return sendData(
+            reply,
+            {
+              proposalId: proposal.proposalId,
+              activityId: proposal.activityId,
+              interactionId: proposal.interactionId,
+              packageId: proposal.packageId,
+              status: proposal.status,
+              summary: proposal.summary,
+            },
+            201,
+          );
+        } catch (error) {
+          if (error instanceof PluginEnableProposalError) {
+            return reply.code(error.statusCode).send({ ok: false, error: error.envelope });
+          }
+          if (error instanceof MarketplaceClientError) {
+            return sendPluginError(request, reply, marketplaceErrorEnvelope(error, packageId), error);
+          }
+          return sendPluginError(request, reply, projectErrorEnvelope(error), error);
+        }
+      },
     );
 
     app.post<{ Body: InstallBody & { kind?: unknown } }>("/api/v1/plugins/install", async (request, reply) => {

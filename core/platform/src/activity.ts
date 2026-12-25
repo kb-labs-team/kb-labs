@@ -155,7 +155,7 @@ type Results = {
   'activity.event.publish': ActivityEvent;
   'activity.interaction.open': ActivityInteraction;
   'activity.interaction.answer': ActivityReceipt;
-  'activity.interaction.pull': { records: Array<ActivityReceipt & { answer: unknown }>; nextPageToken?: string };
+  'activity.interaction.pull': { records: Array<ActivityReceipt & { answer: unknown; actorId?: string }>; nextPageToken?: string };
   'activity.interaction.acknowledge': ActivityReceipt;
   'activity.control': ActivityReceipt;
   'activity.control.pull': { records: ActivityReceipt[]; nextPageToken?: string };
@@ -887,7 +887,7 @@ export class ActivityService {
         }
         const offset = token?.offset ?? 0;
         const selected = eligible.slice(offset, offset + size());
-        const records: Array<ActivityReceipt & { answer: unknown }> = [];
+        const records: Array<ActivityReceipt & { answer: unknown; actorId?: string }> = [];
         for (const row of selected) {
           const data = row.value as ReceiptData;
           const original = { ...data.receipt };
@@ -897,7 +897,7 @@ export class ActivityService {
             data.receipt.version++;
             await tx.updateById<Row>(COLLECTION, row.id, { $set: { value: data } });
           }
-          records.push({ ...original, answer: data.answer });
+          records.push({ ...original, answer: data.answer, actorId: data.actor });
         }
         const nextPageToken = offset + selected.length < eligible.length
           ? this.sign(meta, { purpose: op, binding: pageBinding, boundary: meta.sequence, offset: offset + selected.length }) : undefined;

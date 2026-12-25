@@ -315,7 +315,7 @@ describe('S-383 — Platform App registration and single-use Host Runner enrollm
       url: '/.well-known/security.txt',
     });
     expect(secTxt.statusCode).toBe(200);
-    expect(secTxt.body).toContain('Contact: mailto:kirillBaranovJob@yandex.ru');
+    expect(secTxt.body).toContain('Contact: mailto:security@kblabs.dev');
     expect(secTxt.body).toContain('Canonical: https://kblabs.ru/.well-known/security.txt');
 
     const host = await harness.registry.register(HOST_REG_BODY);

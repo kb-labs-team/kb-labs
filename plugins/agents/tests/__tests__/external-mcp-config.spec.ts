@@ -37,6 +37,41 @@ describe('S-413.1 / S-413.2 Studio External MCP Connect renderer', () => {
     expect(JSON.parse(cursor.config).mcpServers['kb-labs'].url).toBe(url);
   });
 
+  // case: S-415.4
+  it('builds a Cursor MCP deeplink using only the ${KB_MCP_TOKEN} placeholder in secured mode', () => {
+    const securedCursor = renderExternalMcpSetup('cursor', url, true);
+    expect(securedCursor.deeplink).toBeDefined();
+    expect(securedCursor.deeplink).toMatch(
+      /^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?name=kb-labs&config=/,
+    );
+
+    const securedParsedUrl = new URL(securedCursor.deeplink!);
+    expect(securedParsedUrl.searchParams.get('name')).toBe('kb-labs');
+    const securedConfigParam = securedParsedUrl.searchParams.get('config');
+    expect(securedConfigParam).toBeTruthy();
+    const securedDecoded = JSON.parse(
+      Buffer.from(securedConfigParam!, 'base64').toString('utf8'),
+    );
+    expect(securedDecoded).toEqual({
+      url,
+      headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
+    });
+    expect(securedCursor.deeplink).not.toContain('kbl_pat_');
+
+    const localCursor = renderExternalMcpSetup('cursor', url, false);
+    expect(localCursor.deeplink).toBeDefined();
+    const localConfigParam = new URL(localCursor.deeplink!).searchParams.get('config');
+    const localDecoded = JSON.parse(
+      Buffer.from(localConfigParam!, 'base64').toString('utf8'),
+    );
+    expect(localDecoded).toEqual({ url });
+    expect(localDecoded.headers).toBeUndefined();
+
+    for (const client of ['gemini', 'claude', 'codex', 'agy'] as const) {
+      expect(renderExternalMcpSetup(client, url, true).deeplink).toBeUndefined();
+    }
+  });
+
   it('flattens platform permissions, Tier-1 plugin access, and Tier-2 plugin capabilities from RBAC catalog payload', () => {
     const flattened = flattenRbacCatalogPermissions({
       data: {

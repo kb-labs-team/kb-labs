@@ -74,7 +74,9 @@ import {
 import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
 import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
-import { createPluginsRoutes } from "./plugins-routes.js";
+import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes.js";
+import { createOnboardingRoute } from "./onboarding-route.js";
+import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
 import { sendData, sendEnvelope } from "./envelope.js";
 import { startHostActiveWorkControl } from "./active-work-control.js";
 import {
@@ -713,25 +715,45 @@ export async function createHostConfig(
       const marketplaceBaseUrl = isSelected(settings, "marketplace")
         ? internalBaseUrl(generated, "marketplace")
         : undefined;
-      const pluginsRoutes = marketplaceBaseUrl
+      const pluginActivity =
+        marketplaceBaseUrl && ctx.platform.hasResourceBroker
+          ? await createConfiguredActivityService(ctx.platform.documentDatabase, ctx.platform.config)
+          : undefined;
+      const pluginMarketplace = marketplaceBaseUrl
+        ? new MarketplaceClient(marketplaceBaseUrl, gatewayInternalSecret)
+        : undefined;
+      const getPluginsRbac = () =>
+        hostRbacDeps
+          ? {
+              pdp: hostRbacDeps.pdp,
+              rbacPluginCatalog: hostRbacDeps.rbacPluginCatalog,
+              getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
+              bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+            }
+          : undefined;
+      const pluginEnableProposals = pluginMarketplace
+        ? createPluginEnableProposalService({
+            activity: pluginActivity,
+            marketplace: pluginMarketplace,
+            authEnabled,
+            getRbac: getPluginsRbac,
+            docs: sharedDocs,
+            logger,
+            getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
+            onPluginEnabled: (tenantId) => syncHostPluginRbacCatalog(getPluginsRbac, tenantId),
+          })
+        : undefined;
+      const stopPluginEnablePoller = pluginEnableProposals?.startPolling();
+      const pluginsRoutes = pluginMarketplace
         ? [
             createPluginsRoutes({
               platformRoot: ctx.platformRoot,
-              activity: ctx.platform.hasResourceBroker
-                ? await createConfiguredActivityService(ctx.platform.documentDatabase, ctx.platform.config)
-                : undefined,
+              activity: pluginActivity,
+              proposalService: pluginEnableProposals,
               registry,
-              marketplace: new MarketplaceClient(marketplaceBaseUrl, gatewayInternalSecret),
+              marketplace: pluginMarketplace,
               authEnabled,
-              getRbac: () =>
-                hostRbacDeps
-                  ? {
-                      pdp: hostRbacDeps.pdp,
-                      rbacPluginCatalog: hostRbacDeps.rbacPluginCatalog,
-                      getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
-                      bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
-                    }
-                  : undefined,
+              getRbac: getPluginsRbac,
             }),
           ]
         : [];
@@ -856,6 +878,7 @@ export async function createHostConfig(
             createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
             createProjectsRoutes({ registry, manager, authEnabled, getRbac }),
+            createOnboardingRoute({ platformRoot: ctx.platformRoot }),
             pluginRegistryRoutes,
             ...pluginsRoutes,
           ),
@@ -870,6 +893,7 @@ export async function createHostConfig(
         if (scheduleRefreshTimer) {
           clearInterval(scheduleRefreshTimer);
         }
+        stopPluginEnablePoller?.();
         // Stop taking requests first, then stop the runtimes they were for.
         try {
           await stopGateway();

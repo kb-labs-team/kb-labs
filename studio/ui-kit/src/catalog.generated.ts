@@ -2119,6 +2119,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "description",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Optional secondary description rendered directly underneath the label",
+        "kind": "node",
+        "options": []
+      },
+      {
         "name": "checked",
         "type": "boolean | undefined",
         "required": false,
@@ -2138,7 +2146,15 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "disabled",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Disabled state",
+        "description": "Disabled state (muted, unavailable)",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "readOnly",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Read-only state (crisp, non-interactive display)",
         "kind": "boolean",
         "options": []
       },
@@ -2151,6 +2167,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional CSS class",
+        "kind": "string",
+        "options": []
+      },
+      {
         "name": "onChange",
         "type": "((checked: boolean) => void) | undefined",
         "required": false,
@@ -2160,7 +2184,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
       }
     ],
     "examples": [
-      "<UICheckbox checked onChange={(checked) => console.log(checked)}>\n  Accept terms\n</UICheckbox>\n\n<UICheckbox indeterminate>Select all</UICheckbox>",
+      "<UICheckbox checked onChange={(checked) => console.log(checked)}>\n  Accept terms\n</UICheckbox>\n\n<UICheckbox checked readOnly description=\"projects:read\">\n  Read projects\n</UICheckbox>\n\n<UICheckbox indeterminate>Select all</UICheckbox>",
       "<UICheckboxGroup\n  options={[\n    { label: 'Option 1', value: 1 },\n    { label: 'Option 2', value: 2, description: 'With description' },\n  ]}\n  gap={3}\n  onChange={(values) => console.log(values)}\n/>"
     ],
     "args": {

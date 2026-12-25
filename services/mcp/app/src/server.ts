@@ -66,6 +66,11 @@ import {
 import { McpObservabilityCollector } from './observability/collector.js';
 import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, type McpAuthMode } from './mcp/auth-mode.js';
 import { executeAuthTokenToolCall, extractCallerAuthHeaders, isAuthTokenToolName, listAuthTokenTools } from './mcp/auth-tokens.js';
+import {
+  executePluginProposeEnableToolCall,
+  isPluginProposeEnableToolName,
+  listPluginProposeEnableTools,
+} from './mcp/plugin-propose-enable.js';
 
 /** Built-in diagnostic tool: always visible to authenticated callers, never
  * derived from a plugin manifest — reports which plugin commands failed to
@@ -374,6 +379,7 @@ export class McpDaemonServer {
           })) : []),
           // Human user sessions only — hidden from API tokens, machine identities, and anonymous callers.
           ...listAuthTokenTools(authCtx),
+          ...listPluginProposeEnableTools(Boolean(permits)),
           // Authenticated callers only — mirrors the visibility gate above.
           ...(permits ? [DIAGNOSTICS_TOOL] : []),
         ],
@@ -401,6 +407,16 @@ export class McpDaemonServer {
               name: params.name,
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
+              gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
+              callerHeaders: extractCallerAuthHeaders(request.headers),
+              logger: reqLogger,
+            });
+          } else if (isPluginProposeEnableToolName(params.name)) {
+            result = await executePluginProposeEnableToolCall({
+              args: (params.arguments ?? {}) as Record<string, unknown>,
+              authCtx,
+              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),
               logger: reqLogger,

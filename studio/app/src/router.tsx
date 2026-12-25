@@ -31,6 +31,7 @@ import { ApiTokensPage } from './pages/api-tokens-page';
 import { AdminUsersPage } from './pages/admin-users-page';
 import { AdminInvitesPage } from './pages/admin-invites-page';
 import { AdminRolesPage } from './pages/admin-roles-page';
+import { AdminPlatformAppsPage } from './pages/admin-platform-apps-page';
 import { ProjectAccessPage } from './pages/project-access-page';
 import { RecoverOwnerPage } from './pages/recover-owner-page';
 import { ResetPasswordPage } from './pages/reset-password-page';
@@ -723,6 +724,17 @@ export const router = createBrowserRouter([
       {
         path: PLATFORM_ADMIN_PATHS.ROOT,
         element: <Navigate to={PLATFORM_ADMIN_PATHS.OVERVIEW} replace />,
+      },
+      {
+        path: PLATFORM_ADMIN_PATHS.APPS,
+        element: (
+          <HumanOnlyGuard>
+            <RequirePermission permission="platform-settings:read">
+              <AdminPlatformAppsPage />
+            </RequirePermission>
+          </HumanOnlyGuard>
+        ),
+        errorElement: <ErrorBoundary />,
       },
       {
         path: `${PLATFORM_ADMIN_PATHS.ROOT}/:tab`,

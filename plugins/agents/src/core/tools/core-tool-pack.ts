@@ -77,6 +77,7 @@ const TOOL_CAPABILITIES: Record<string, string> = {
   mcp_tools: 'mcp_settings',
   mcp_update: 'mcp_settings',
   mcp_remove: 'mcp_settings',
+  plugin_propose_enable: 'mcp_settings',
   thread_list: 'threads',
   thread_info: 'threads',
   thread_read: 'threads',

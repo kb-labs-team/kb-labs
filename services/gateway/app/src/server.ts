@@ -883,7 +883,7 @@ export async function createServer(
       async (_request, reply) => {
         reply.header("Content-Type", "text/plain; charset=utf-8");
         const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
-        return `Contact: mailto:kirillBaranovJob@yandex.ru\nCanonical: https://kblabs.ru/.well-known/security.txt\nPreferred-Languages: en, ru\nExpires: ${expires}\n`;
+        return `Contact: mailto:security@kblabs.dev\nCanonical: https://kblabs.ru/.well-known/security.txt\nPreferred-Languages: en, ru\nExpires: ${expires}\n`;
       },
     );
 

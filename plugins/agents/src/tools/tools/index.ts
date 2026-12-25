@@ -13,7 +13,7 @@
 
 import type { ToolContext } from '../types.js';
 import { ToolRegistry } from '../registry.js';
-import { createMcpAgentTools } from '../../mcp/agent-tools.js';
+import { createMcpAgentTools, createPluginProposeEnableTool } from '../../mcp/agent-tools.js';
 import { createThreadTools } from './threads/thread-tools.js';
 
 // ── Filesystem ──────────────────────────────────────────────────────────────
@@ -135,6 +135,14 @@ export function createToolRegistry(context: ToolContext): ToolRegistry {
     for (const tool of createMcpAgentTools(context.mcp, context.sessionId, { securedMode: context.securedMode })) {
       if (allow(tool.definition.function.name)) { registry.register(tool); }
     }
+  }
+
+  if (allow('plugin_propose_enable') && (context.proposePluginEnable || context.pluginEnableEndpoint || (context.mcp && context.sessionId))) {
+    registry.register(createPluginProposeEnableTool({
+      workingDir: context.workingDir,
+      ...context.pluginEnableEndpoint,
+      ...(context.proposePluginEnable ? { propose: context.proposePluginEnable } : {}),
+    }));
   }
 
   if (context.threads) {

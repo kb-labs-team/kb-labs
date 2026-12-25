@@ -515,6 +515,8 @@
     "connect.tokenCreated": "Scoped MCP token created. Copy it now — it will not be shown again.",
     "connect.tokenCreateFailed": "Could not create scoped MCP token.",
     "connect.commandTitle": "One-line CLI setup",
+    "connect.openInCursor": "Open in Cursor",
+    "connect.openInCursorHint": "Uses ${KB_MCP_TOKEN} placeholder only. Set KB_MCP_TOKEN in your environment before connecting.",
     "connect.copyCommand": "Copy command",
     "connect.cliCommandLabel": "{label} command",
     "connect.configTitle": "Config ({path})",

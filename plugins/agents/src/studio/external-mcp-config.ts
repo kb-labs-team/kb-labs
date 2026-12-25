@@ -12,6 +12,7 @@ export interface ExternalMcpSetup {
   readonly configPathHint: string;
   readonly config: string;
   readonly command?: string;
+  readonly deeplink?: string;
   readonly auth: string;
 }
 
@@ -75,6 +76,18 @@ export function flattenRbacCatalogPermissions(
 
 function singleQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function encodeBase64Utf8(value: string): string {
+  if (typeof btoa === 'function' && typeof TextEncoder === 'function') {
+    const bytes = new TextEncoder().encode(value);
+    let binary = '';
+    for (const byte of bytes) {
+      binary += String.fromCharCode(byte);
+    }
+    return btoa(binary);
+  }
+  return Buffer.from(value, 'utf8').toString('base64');
 }
 
 export function renderExternalMcpSetup(
@@ -148,17 +161,21 @@ export function renderExternalMcpSetup(
           : `agy mcp add --type http kb-labs ${quotedUrl}`,
         auth,
       };
-    case 'cursor':
+    case 'cursor': {
+      const serverConfig = { url, ...(headers ? { headers } : {}) };
+      const encodedConfig = encodeBase64Utf8(JSON.stringify(serverConfig));
       return {
         client,
         label: 'Cursor',
         configPathHint: '.cursor/mcp.json',
         config: JSON.stringify(
-          { mcpServers: { 'kb-labs': { url, ...(headers ? { headers } : {}) } } },
+          { mcpServers: { 'kb-labs': serverConfig } },
           null,
           2,
         ),
+        deeplink: `cursor://anysphere.cursor-deeplink/mcp/install?name=kb-labs&config=${encodeURIComponent(encodedConfig)}`,
         auth,
       };
+    }
   }
 }

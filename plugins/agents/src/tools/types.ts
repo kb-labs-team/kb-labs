@@ -77,6 +77,15 @@ export interface ToolContext {
   workingDir: string;
   securedMode?: boolean;
   mcp?: import('../mcp/project-service.js').ProjectMcpService;
+  /** Optional Host endpoint configuration for proposal-only plugin enable requests. */
+  pluginEnableEndpoint?: {
+    projectId?: string;
+    gatewayUrl?: string;
+    headers?: Readonly<Record<string, string>>;
+    fetchImpl?: typeof fetch;
+  };
+  /** Optional injectable handler for `plugin_propose_enable`. */
+  proposePluginEnable?: (input: { projectId: string; packageId: string; reason?: string }) => Promise<unknown>;
   /** Trusted project thread service, when the runtime supports thread operations. */
   threads?: import('./tools/threads/thread-service.js').ProjectThreadService;
   repositoryModel?: RepositoryModel;
