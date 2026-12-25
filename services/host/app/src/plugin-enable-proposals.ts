@@ -188,7 +188,7 @@ export interface ProposalRbacDeps {
     authorize(input: {
       principal: AuthenticatedPrincipal;
       action: string;
-      resource: { type: "project"; projectId: string; scope: "project" };
+      resource: { type: "project" | "plugin"; projectId: string; scope: "project" };
     }): Promise<{ allow: boolean }>;
   };
 }
