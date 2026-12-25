@@ -115,11 +115,21 @@ describe('MCP kb_plugin_propose_enable tool (S-416.4)', () => {
       });
     });
 
-    await new Promise<void>((resolve) => mockGateway.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => {
+      mockGateway.listen(0, '127.0.0.1', resolve);
+    });
     const gwAddress = mockGateway.address();
     const gatewayUrl = `http://127.0.0.1:${typeof gwAddress === 'object' && gwAddress ? gwAddress.port : 0}`;
     servers.push({
-      close: () => new Promise<void>((resolve, reject) => mockGateway.close((err) => (err ? reject(err) : resolve()))),
+      close: () => new Promise<void>((resolve, reject) => {
+        mockGateway.close((err) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        });
+      }),
     });
 
     const logger = new NoOpLogger();

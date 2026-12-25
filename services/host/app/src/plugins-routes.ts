@@ -39,7 +39,6 @@ import {
 } from "@kb-labs/core-platform";
 import type {
   PluginDeclaredCapabilityInput,
-  PluginDefaultGrantTier,
   RbacPluginCatalogStore,
   UnifiedPolicyDecisionPoint,
 } from "@kb-labs/gateway-auth";
