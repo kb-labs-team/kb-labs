@@ -39,6 +39,7 @@
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
+    "test:cli": "vitest run src/__tests__/preview-plugin.test.ts",
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
