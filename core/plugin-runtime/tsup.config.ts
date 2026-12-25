@@ -30,6 +30,9 @@ export default defineConfig([
     // without access to host node_modules or @kb-labs/* packages (P0-6).
     external: nodeBuiltins,
     noExternal: [/.*/],
+    banner: {
+      js: "import { createRequire as __kbCreateRequire } from 'node:module'; const require = __kbCreateRequire(import.meta.url);",
+    },
     onSuccess: async () => {
       await nodePreset.onSuccess?.()
       await execFileAsync(process.execPath, ['scripts/emit-adapter-roles.mjs'])

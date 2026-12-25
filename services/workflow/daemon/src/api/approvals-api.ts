@@ -42,6 +42,8 @@ export interface ApprovalsAPIOptions {
   now?: () => number;
 }
 
+const LONG_PAUSE_CONTINUATION_THRESHOLD_MS = 24 * 60 * 60 * 1000;
+
 type InitiatingPrincipalRefWithDeadline = InitiatingPrincipalRef & {
   readonly authorityValidUntil?: number;
 };
@@ -260,7 +262,17 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
 
       const isSecured =
         process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
-      if (action === 'approve' && isSecured) {
+      const nowMs = (options.now ?? Date.now)();
+      const runTimestamps = run as { startedAt?: string; createdAt?: string };
+      const pausedSinceIso = step.startedAt ?? runTimestamps.startedAt ?? runTimestamps.createdAt;
+      const pausedSinceMs =
+        typeof pausedSinceIso === 'string' ? Date.parse(pausedSinceIso) : Number.NaN;
+      const isLongPausedRun =
+        !Number.isFinite(pausedSinceMs) ||
+        nowMs - pausedSinceMs >= LONG_PAUSE_CONTINUATION_THRESHOLD_MS;
+      const requiresContinuationGate =
+        isLongPausedRun || request.body.explicitContinuationAuthorized !== undefined;
+      if (action === 'approve' && isSecured && requiresContinuationGate) {
         if (!options.rbac) {
           return fail(reply, {
             code: 'KB_AUTH_FORBIDDEN',
@@ -277,7 +289,6 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
             message: 'Workflow run is missing initiating authority metadata required for secured continuation.',
           });
         }
-        const nowMs = (options.now ?? Date.now)();
         const allowedProjectIds = initiatingRef.credentialConstraints?.allowedProjectIds;
         const projectConstraintFailed =
           Array.isArray(allowedProjectIds) &&

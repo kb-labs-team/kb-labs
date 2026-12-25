@@ -662,4 +662,41 @@ describe('POST /api/v1/runs/:runId/approvals/resolve continuation auth (S-423.3)
     expect(validSyntheticRes.json().data.resolved).toBe(true);
     expect(engine.answerActivityApproval).toHaveBeenCalledTimes(1);
   });
+
+  // case: S-423.3
+  it('allows short (<24h) approval resolution to record the decision so the worker enforces live PAT revocation per S-403.7, unless explicitContinuationAuthorized is set', async () => {
+    const { server, engine, run, operatorHeaders } = await setupFixture();
+    run.jobs[0]!.steps[0]!.startedAt = new Date(Date.now() - 5_000).toISOString();
+
+    const shortRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/runs/run-paused-1/approvals/resolve',
+      headers: operatorHeaders,
+      payload: {
+        jobId: 'run-paused-1:job-a',
+        stepId: 'step-approve',
+        action: 'approve',
+      },
+    });
+
+    expect(shortRes.statusCode).toBe(200);
+    expect(shortRes.json().data.resolved).toBe(true);
+    expect(engine.answerActivityApproval).toHaveBeenCalledTimes(1);
+
+    const explicitDeniedRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/runs/run-paused-1/approvals/resolve',
+      headers: operatorHeaders,
+      payload: {
+        jobId: 'run-paused-1:job-a',
+        stepId: 'step-approve',
+        action: 'approve',
+        explicitContinuationAuthorized: false,
+      },
+    });
+
+    expect(explicitDeniedRes.statusCode).toBe(403);
+    expect(explicitDeniedRes.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+    expect(engine.answerActivityApproval).toHaveBeenCalledTimes(1);
+  });
 });

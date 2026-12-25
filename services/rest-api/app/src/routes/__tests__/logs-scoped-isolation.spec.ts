@@ -5,7 +5,22 @@ import { DocumentLogPersistence } from '@kb-labs/adapters-log-document';
 import { platform } from '@kb-labs/core-runtime';
 import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
+import type { RestApiConfig } from '@kb-labs/rest-api-core';
+import { registerEnvelopeMiddleware } from '../../middleware/envelope.js';
 import { registerLogRoutes } from '../logs.js';
+
+const BASE_CONFIG: RestApiConfig = {
+  port: 3000,
+  basePath: '/api/v1',
+  apiVersion: 'test',
+  cors: {
+    origins: [],
+    allowCredentials: true,
+    profile: 'dev',
+  },
+  plugins: [],
+  mockMode: false,
+};
 
 describe('REST /api/v1/logs ScopedLogReader isolation & field overwrite safety', () => {
   const docs = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
@@ -140,7 +155,8 @@ describe('REST /api/v1/logs ScopedLogReader isolation & field overwrite safety',
     ]);
 
     const app = Fastify({ logger: false });
-    await registerLogRoutes(app);
+    registerEnvelopeMiddleware(app as unknown as Parameters<typeof registerEnvelopeMiddleware>[0], BASE_CONFIG);
+    await registerLogRoutes(app as unknown as Parameters<typeof registerLogRoutes>[0]);
     await app.ready();
 
     const listRes = await app.inject({ method: 'GET', url: '/api/v1/logs?nodeId=host_1' });
@@ -220,7 +236,8 @@ describe('REST /api/v1/logs ScopedLogReader isolation & field overwrite safety',
     process.env.GATEWAY_INTERNAL_SECRET = 'test-secret';
 
     const app = Fastify({ logger: false });
-    await registerLogRoutes(app);
+    registerEnvelopeMiddleware(app as unknown as Parameters<typeof registerEnvelopeMiddleware>[0], BASE_CONFIG);
+    await registerLogRoutes(app as unknown as Parameters<typeof registerLogRoutes>[0]);
     await app.ready();
 
     // Secured operator WITHOUT PROJECTS_READ and WITHOUT projectId: must NOT see project-bearing execution logs.

@@ -10,11 +10,11 @@ import {
   PlanDocumentService,
   SpecModeHandler,
   bootstrapAgentSDK,
+  createProjectSessionManager,
   createSessionMemoryBridge,
   createCoreToolPack,
 } from '../../core/index.js';
 import type { PluginContextV3 } from '@kb-labs/sdk';
-import { createProjectSessionManager } from '../../core/planning/session-manager.js';
 import { AgentSDK } from '../../sdk/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter } from '../../tracing/index.js';

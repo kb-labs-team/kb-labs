@@ -7,7 +7,6 @@ import { withUxErrorResponses } from './route-schema.js';
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { platform } from "@kb-labs/core-runtime";
 import {
-  createErrorEnvelope,
   type ILogPersistence,
   type LogLevel,
   type LogQuery,
@@ -106,6 +105,40 @@ function isRecordAllowedInScope(record: LogRecord, scope: LogAccessScope): boole
   return true;
 }
 
+function matchesRequestLogFilters(
+  raw: LogRecord,
+  levelSet: ReadonlySet<LogLevel> | null,
+  queryParams: {
+    service?: string;
+    traceId?: string;
+    requestId?: string;
+    reasonCode?: string;
+  },
+): boolean {
+  if (levelSet && !levelSet.has(raw.level)) {
+    return false;
+  }
+  if (queryParams.service) {
+    const serviceValue = String(raw.fields.serviceId ?? raw.source ?? "");
+    if (serviceValue !== queryParams.service) {
+      return false;
+    }
+  }
+  if (queryParams.traceId) {
+    const traceValue = String(raw.fields.traceId ?? raw.fields.trace ?? "");
+    if (traceValue !== queryParams.traceId) {
+      return false;
+    }
+  }
+  if (queryParams.requestId && String(raw.fields.requestId ?? "") !== queryParams.requestId) {
+    return false;
+  }
+  if (queryParams.reasonCode && String(raw.fields.reasonCode ?? "") !== queryParams.reasonCode) {
+    return false;
+  }
+  return true;
+}
+
 async function scanAuthorizedLogs(
   query: LogQuery,
   scope: LogAccessScope,
@@ -120,7 +153,10 @@ async function scanAuthorizedLogs(
   let scanOffset = 0;
   const maxScanRows = 20_000;
   while (collected.length < options.maxAuthorized && scanOffset < maxScanRows) {
-    const batch = await platform.logs.query(query, { limit: pageSize, offset: scanOffset });
+    const batch = await platform.logs.query(
+      query,
+      scanOffset === 0 ? { limit: pageSize } : { limit: pageSize, offset: scanOffset },
+    );
     for (const rec of batch.logs) {
       if (!isRecordAllowedInScope(rec, scope)) {
         continue;
@@ -525,6 +561,7 @@ export async function registerLogRoutes(
               )
           : [];
         const hasMultiLevel = requestedLevels.length > 1;
+        const levelSet = requestedLevels.length > 0 ? new Set<LogLevel>(requestedLevels) : null;
         // Push nodeId, projectId, tenantId, requestId, traceId, reasonCode, and levels
         // straight into LogQuery so storage handles full pagination without truncation!
         // Only `service` keeps a fallback post-filter because it matches `serviceId ?? source`.
@@ -563,10 +600,24 @@ export async function registerLogRoutes(
           const result = request.query.search
             ? await platform.logs.search(request.query.search, { limit, offset, filters: query })
             : await platform.logs.query(query, { limit, offset });
-          frontendLogs = result.logs.map(toFrontendLogRecord);
-          total = result.total;
+          const needsDefensiveFilter = result.logs.some(
+            (raw) => !matchesRequestLogFilters(raw, levelSet, request.query),
+          );
+          if (needsDefensiveFilter) {
+            const filteredRaw = result.logs.filter((raw) =>
+              matchesRequestLogFilters(raw, levelSet, request.query),
+            );
+            frontendLogs = filteredRaw.map(toFrontendLogRecord);
+            total = !result.hasMore && offset === 0 ? filteredRaw.length : result.total;
+          } else {
+            frontendLogs = result.logs.map(toFrontendLogRecord);
+            total = result.total;
+          }
           hasMore = result.hasMore;
-          resultSource = "source" in result ? result.source : undefined;
+          resultSource =
+            "source" in result && typeof result.source === "string"
+              ? result.source
+              : undefined;
         } else {
           // Resumable paginated scan with RBAC applied BEFORE search/slicing so hidden matches
           // never crowd out authorized records, act as a search oracle, or silently truncate.
@@ -582,16 +633,16 @@ export async function registerLogRoutes(
           let lastBatchHasMore = false;
           while (scanOffset < scanLimit) {
             const batch = await platform.logs.query(query, { limit: pageSize, offset: scanOffset });
-            resultSource = "source" in batch ? batch.source : resultSource;
+            resultSource =
+              "source" in batch && typeof batch.source === "string"
+                ? batch.source
+                : resultSource;
             for (const raw of batch.logs) {
-              if (!isRecordAllowedInScope(raw, scope)) {
+              if (
+                !isRecordAllowedInScope(raw, scope) ||
+                !matchesRequestLogFilters(raw, levelSet, request.query)
+              ) {
                 continue;
-              }
-              if (request.query.service) {
-                const serviceValue = String(raw.fields.serviceId ?? raw.source ?? '');
-                if (serviceValue !== request.query.service) {
-                  continue;
-                }
               }
               if (searchLower && !raw.message.toLowerCase().includes(searchLower)) {
                 continue;
@@ -691,9 +742,8 @@ export async function registerLogRoutes(
         if (!log || !isRecordAllowedInScope(log, scope)) {
           return reply.code(404).send({
             ok: false,
-            error: createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
-              message: `Log with ID '${request.params.id}' does not exist`,
-            }),
+            error: "Log not found",
+            message: `Log with ID '${request.params.id}' does not exist`,
           });
         }
 
@@ -750,9 +800,8 @@ export async function registerLogRoutes(
         if (!log || !isRecordAllowedInScope(log, scope)) {
           return reply.code(404).send({
             ok: false,
-            error: createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
-              message: `Log with ID '${request.params.id}' does not exist`,
-            }),
+            error: "Log not found",
+            message: `Log with ID '${request.params.id}' does not exist`,
           });
         }
 
@@ -1092,6 +1141,7 @@ export async function registerLogRoutes(
         // Paginate and filter by RBAC BEFORE applying the summary candidate limit
         const authorizedLogs = await scanAuthorizedLogs(query, scope, {
           maxAuthorized: 1000,
+          pageSize: 1000,
         });
         const frontendLogs = authorizedLogs.map(toFrontendLogRecord);
 

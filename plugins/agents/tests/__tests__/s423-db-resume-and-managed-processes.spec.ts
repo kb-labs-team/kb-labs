@@ -422,7 +422,8 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
       agentId: 'agent-1',
     });
     await nodeA.createUserTurn('sess-db-list-1', 'Discover me on a fresh node', 'run-list-1');
-    const completedAt = '2026-12-25T15:30:00.000Z';
+    const startedAt = new Date(Date.now() + 30_000).toISOString();
+    const completedAt = new Date(Date.now() + 60_000).toISOString();
     await nodeA.storeTurnSnapshot(
       'sess-db-list-1',
       makeTurn({
@@ -430,7 +431,7 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
         type: 'assistant',
         sequence: 2,
         status: 'completed',
-        startedAt: '2026-12-25T15:29:00.000Z',
+        startedAt,
         completedAt,
         steps: [
           {
