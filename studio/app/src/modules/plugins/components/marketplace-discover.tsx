@@ -79,11 +79,19 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     queryKey: ['marketplace', 'gateway', 'catalog'],
     queryFn: () => sources.plugins.getPlugins(), enabled: source !== 'registry', retry: false, staleTime: 30_000,
   });
+  const status = useQuery({
+    queryKey: ['marketplace', 'registry', 'status'],
+    queryFn: () => sources.marketplaceRegistry.getStatus(),
+    enabled: source !== 'gateway' && !registryBlockedError,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const registryNotConfigured = status.data?.configured === false;
   const registry = useQuery({
     queryKey: ['marketplace', 'registry', 'catalog', registryQuery],
     queryFn: () => sources.marketplaceRegistry.listPackages(registryQuery),
     placeholderData: keepPreviousData,
-    enabled: source !== 'gateway' && !registryBlockedError,
+    enabled: source !== 'gateway' && !registryBlockedError && !status.isLoading && !registryNotConfigured,
     retry: false,
     staleTime: 30_000,
   });
@@ -92,13 +100,6 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
       setRegistryBlockedError(registry.error);
     }
   }, [registry.isError, registry.error]);
-  const status = useQuery({
-    queryKey: ['marketplace', 'registry', 'status'],
-    queryFn: () => sources.marketplaceRegistry.getStatus(),
-    enabled: source !== 'gateway' && !registryBlockedError,
-    retry: false,
-    staleTime: 30_000,
-  });
   const [request, setRequest] = useState<MarketplaceInstallRequest | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -123,13 +124,16 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   for (const item of installedPlugins.data ?? []) {
     mergedPlugins.set(item.id, item);
   }
-  const activeRegistryError = registryBlockedError ?? (registry.isError ? registry.error : null);
+  const activeRegistryError = registryNotConfigured
+    ? null
+    : (registryBlockedError ?? (registry.isError ? registry.error : null));
   const rawItems = [
     ...(source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : []),
-    ...(source !== 'gateway' && !registryBlockedError ? registryCatalogItems(registry.data ?? []) : []),
+    ...(source !== 'gateway' && !registryBlockedError && !registryNotConfigured ? registryCatalogItems(registry.data ?? []) : []),
   ].map(localizeItem);
   const items = filterCatalogItems(rawItems, query, kind, source);
-  const loading = (source !== 'registry' && gateway.isLoading) || (source !== 'gateway' && !registryBlockedError && registry.isLoading);
+  const loading = (source !== 'registry' && gateway.isLoading)
+    || (source !== 'gateway' && !registryBlockedError && (status.isLoading || (!registryNotConfigured && registry.isLoading)));
   const trusted = status.data?.trustedInstallAvailable === true;
 
   function itemState(item: CatalogItem) {
@@ -194,8 +198,17 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   return (
     <section className={styles.section} aria-label={t('plugins.discover.regionAria', undefined, 'Discover packages')}>
       {source !== 'registry' && gateway.isError && <SourceError name={t('plugins.source.gateway', undefined, 'Gateway')} error={gateway.error} retry={() => { void gateway.refetch(); }} />}
+      {source !== 'gateway' && registryNotConfigured && (
+        <p className={styles.notice} role="status">
+          {t(
+            'plugins.discover.registryNotConfiguredNotice',
+            undefined,
+            'Marketplace Registry is not configured — showing installed Gateway packages. Configure marketplace.sources with kb config to browse Registry packages.',
+          )}
+        </p>
+      )}
       {source !== 'gateway' && activeRegistryError && <SourceError name={t('plugins.source.registry', undefined, 'Registry')} error={activeRegistryError} retry={() => { setRegistryBlockedError(null); void registry.refetch(); }} />}
-      {source !== 'gateway' && !registryBlockedError && registry.isSuccess && !status.isLoading && !trusted && (
+      {source !== 'gateway' && !registryNotConfigured && !registryBlockedError && registry.isSuccess && !status.isLoading && !trusted && (
         <p className={styles.notice}>{t('plugins.discover.registryTrustNotice', undefined, 'Registry installation requires a trusted Registry URL and signing key on this host.')}</p>
       )}
       {reviewError && <UIAlert variant="error" message={reviewError} showIcon />}

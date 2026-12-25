@@ -42,4 +42,14 @@ describe('HttpMarketplaceRegistrySource', () => {
       data: { spec: '@kb-labs/vibeproxy-adapter@1.2.3' },
     });
   });
+
+  // case: S-342.13
+  it('unwraps unconfigured Registry catalog list responses cleanly', async () => {
+    const client = {
+      fetch: vi.fn().mockResolvedValue({ packages: [], configured: false }),
+    } as unknown as HttpClient;
+    const source = new HttpMarketplaceRegistrySource(client);
+
+    await expect(source.listPackages()).resolves.toEqual([]);
+  });
 });

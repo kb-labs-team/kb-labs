@@ -3,6 +3,7 @@ import type {
   MarketplacePackageSummary,
   MarketplaceRegistryDataSource,
   MarketplaceRegistryPackage,
+  MarketplaceRegistryStatus,
 } from './marketplace-registry-source';
 
 const PACKAGES_PATH = '/marketplace/registry/catalog/packages';
@@ -10,10 +11,13 @@ const PACKAGES_PATH = '/marketplace/registry/catalog/packages';
 export class HttpMarketplaceRegistrySource implements MarketplaceRegistryDataSource {
   constructor(private readonly client: HttpClient) {}
 
-  listPackages(query?: string): Promise<MarketplacePackageSummary[]> {
-    return this.client.fetch<MarketplacePackageSummary[]>(PACKAGES_PATH, {
+  async listPackages(query?: string): Promise<MarketplacePackageSummary[]> {
+    const response = await this.client.fetch<
+      MarketplacePackageSummary[] | { packages: MarketplacePackageSummary[]; configured: boolean }
+    >(PACKAGES_PATH, {
       ...(query?.trim() ? { params: { q: query.trim() } } : {}),
     });
+    return Array.isArray(response) ? response : response.packages;
   }
 
   getPackage(handle: string, name: string): Promise<MarketplaceRegistryPackage> {
@@ -22,8 +26,8 @@ export class HttpMarketplaceRegistrySource implements MarketplaceRegistryDataSou
     );
   }
 
-  getStatus(): Promise<{ trustedInstallAvailable: boolean }> {
-    return this.client.fetch<{ trustedInstallAvailable: boolean }>('/marketplace/registry/catalog/status');
+  getStatus(): Promise<MarketplaceRegistryStatus> {
+    return this.client.fetch<MarketplaceRegistryStatus>('/marketplace/registry/catalog/status');
   }
 
   installPlugin(projectId: string, spec: string): Promise<unknown> {

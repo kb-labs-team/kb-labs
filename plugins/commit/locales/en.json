@@ -10,7 +10,7 @@
       "commit.overview": { "title": "Commit" }
     },
     "menus": {
-      "commit": { "label": "Commit" }
+      "commit": { "label": "Commit", "shortLabel": "Commit" }
     }
   },
   "ui": {

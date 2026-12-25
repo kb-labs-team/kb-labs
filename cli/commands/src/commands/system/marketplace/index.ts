@@ -11,6 +11,7 @@ import uninstallHandler from './commands/uninstall.js';
 import updateHandler from './commands/update.js';
 import syncHandler from './commands/sync.js';
 import searchHandler from './commands/search.js';
+import listAllHandler from './commands/list.js';
 import addHandler from './commands/plugins/add.js';
 import removeHandler from './commands/plugins/remove.js';
 import listHandler from './commands/plugins/list.js';
@@ -49,11 +50,21 @@ const scopeFlag = {
   choices: ['platform', 'project'],
   description: 'Marketplace scope to operate on',
 } as const;
+const queryScopeFlag = {
+  type: 'string',
+  choices: ['platform', 'project', 'all'],
+  description: 'Marketplace scope to query',
+} as const;
 const jsonFlag = { type: 'boolean', description: 'Output JSON for automation' } as const;
 const kindFlag = {
   type: 'string',
   choices: ['plugin', 'adapter'],
   description: 'Filter results by package kind',
+} as const;
+const listKindFlag = {
+  type: 'string',
+  choices: ['all', 'plugin', 'adapter'],
+  description: 'Filter installed packages by kind',
 } as const;
 
 const marketplaceInstall = marketplaceCommand('install', 'Install package(s)', {
@@ -80,6 +91,11 @@ const marketplaceSearch = marketplaceCommand('search', 'Search public Registry p
   kind: kindFlag,
   json: jsonFlag,
 }, searchHandler, ['kb marketplace search commit', 'kb marketplace search --kind adapter --json']);
+const marketplaceList = marketplaceCommand('list', 'List installed plugins and adapters', {
+  scope: queryScopeFlag,
+  kind: listKindFlag,
+  json: jsonFlag,
+}, listAllHandler, ['kb marketplace list', 'kb marketplace list --scope all --kind adapter --json']);
 
 const marketplacePluginAdd = marketplaceCommand('add', 'Register a local project plugin', {
   link: { type: 'string', description: 'Path to the local plugin package (relative to scope root, or absolute with --external)' },
@@ -119,6 +135,7 @@ const marketplacePluginsGroup = defineSystemCommandGroup('plugins', 'Plugin mana
 
 export const marketplaceGroup: CommandGroup = {
   ...defineSystemCommandGroup('marketplace', 'Marketplace management commands', [
+    marketplaceList,
     marketplaceInstall,
     marketplaceUninstall,
     marketplaceUpdate,

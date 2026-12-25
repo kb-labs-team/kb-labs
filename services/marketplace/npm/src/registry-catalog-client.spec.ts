@@ -95,4 +95,25 @@ describe('RegistryCatalogClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' });
   });
+
+  // case: S-342.1
+  it('joins packages endpoint cleanly for both root-hosted and /api/v1/registry-prefixed base URLs', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const prefixed = new RegistryCatalogClient('https://api.kblabs.ru/api/v1/registry');
+    const prefixedSlash = new RegistryCatalogClient('https://api.kblabs.ru/api/v1/registry/');
+    const rootHosted = new RegistryCatalogClient('https://registry.example.test');
+
+    await expect(prefixed.listPackages()).resolves.toEqual([]);
+    await expect(prefixedSlash.listPackages()).resolves.toEqual([]);
+    await expect(rootHosted.listPackages()).resolves.toEqual([]);
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://api.kblabs.ru/api/v1/registry/packages');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe('https://api.kblabs.ru/api/v1/registry/packages');
+    expect(String(fetchMock.mock.calls[2]?.[0])).toBe('https://registry.example.test/api/v1/packages');
+  });
 });
