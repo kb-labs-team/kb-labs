@@ -68,7 +68,7 @@
   text-align: left;
   cursor: pointer;
   color: var(--text-primary);
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
 }
 
 .roleButton:hover {
@@ -333,7 +333,7 @@
   margin-inline: -8px;
   padding: 6px 8px;
   border-radius: 6px;
-  transition: background 100ms ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .matrixEditable .permissionRow:hover {
@@ -369,7 +369,7 @@
   margin-inline: -8px;
   padding: 10px 8px;
   border-radius: 6px;
-  transition: background 100ms ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .matrixEditable .pluginRow:hover {
@@ -425,7 +425,7 @@
   margin-inline: -6px;
   padding: 5px 6px;
   border-radius: 6px;
-  transition: background 100ms ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .matrixEditable .capabilityRow:hover {
