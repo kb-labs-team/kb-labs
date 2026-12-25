@@ -1,51 +1,51 @@
 {
   "marketplace": {
-    "catalog": {
-      "comingSoon": "Скоро",
-      "categoriesLabel": "Категории",
-      "noResults": "Ничего не найдено",
-      "resetFilters": "Сбросить фильтры",
-      "searchAriaLabel": "Поиск по каталогу",
-      "searchPlaceholder": "Поиск расширений...",
-      "authorLabel": "Автор",
-      "comingSoonDesc": "Больше расширений скоро появятся.",
-      "resultCount": "{count} расширений",
-      "noResultsQuery": "Нет результатов для"
-    },
     "meta": {
-      "title": "Маркетплейс",
-      "description": "Экосистема плагинов, адаптеров и виджетов KB Labs: рабочие плагины сегодня и коммерческая модель в roadmap."
-    },
-    "detail": {
-      "comingSoon": "Скоро",
-      "versionLabel": "Версия",
-      "installLabel": "Установка",
-      "typeLabel": "Тип",
-      "envLabel": "Переменные окружения",
-      "requirementsTitle": "Требования",
-      "tagsLabel": "Теги",
-      "aboutTitle": "О расширении",
-      "updatedLabel": "Обновлён",
-      "networkLabel": "Сетевой доступ",
-      "commandsTitle": "Команды",
-      "authorLabel": "Автор",
-      "downloadsLabel": "Загрузки в неделю",
-      "permissionsLabel": "Разрешения",
-      "backLink": "Маркетплейс"
-    },
-    "cta": {
-      "title": "Создайте расширение для KB Labs.",
-      "installBtn": "Установить KB Labs",
-      "pluginGuide": "Руководство по плагинам",
-      "eyebrow": "Создайте для KB Labs",
-      "description": "Plugin SDK даёт вам все инструменты для создания и публикации своего расширения в каталог."
+      "title": "Marketplace | KB Labs",
+      "description": "Официальные плагины Release 1, шаринг внутри команды в два клика через очищенную спецификацию kb.share-package/1, области видимости project и platform, поддержка приватных и публичных Registry."
     },
     "hero": {
-      "title": "Экосистема расширений для KB Labs",
-      "extensionsCount": "({count} расширений)",
       "eyebrow": "Маркетплейс плагинов",
-      "description": "Просматривайте плагины, адаптеры и виджеты для KB Labs. Устанавливайте любой одной командой.",
-      "subtitle": "Сейчас: плагины, проверенные в dogfooding. Далее: универсальные решения для ранних пользователей и marketplace-монетизация."
+      "title": "Официальные плагины и шаринг за два клика",
+      "description": "Начните с пяти официальных плагинов Release 1 (agents, mind, review, commit, release), ставьте пакеты в область project или platform через CLI и делитесь своими плагинами с командой через очищенную спецификацию kb.share-package/1. Поддерживаются приватные и публичные Registry.",
+      "subtitle": "Release 1: официальные плагины, локальная установка и командный шаринг. Release 2 и roadmap: коммерческие пакеты и монетизация.",
+      "extensionsCount": "(всего: {count})"
+    },
+    "catalog": {
+      "categoriesLabel": "Категории",
+      "authorLabel": "Автор",
+      "searchPlaceholder": "Поиск плагинов...",
+      "searchAriaLabel": "Поиск по каталогу",
+      "resultCount": "Найдено: {count}",
+      "noResults": "По выбранным фильтрам ничего не найдено.",
+      "noResultsQuery": "Нет результатов для \"{query}\".",
+      "resetFilters": "Сбросить фильтры",
+      "comingSoon": "Каталог индексируется",
+      "comingSoonDesc": "Пакеты из Registry скоро появятся здесь."
+    },
+    "detail": {
+      "backLink": "Назад в маркетплейс",
+      "comingSoon": "Скоро",
+      "aboutTitle": "О пакете",
+      "requirementsTitle": "Требования",
+      "commandsTitle": "Команды CLI",
+      "versionLabel": "Версия",
+      "typeLabel": "Тип",
+      "authorLabel": "Автор",
+      "updatedLabel": "Обновлён",
+      "downloadsLabel": "Загрузки в неделю",
+      "installLabel": "Установка",
+      "permissionsLabel": "Разрешения",
+      "envLabel": "Переменные окружения",
+      "networkLabel": "Разрешённые домены",
+      "tagsLabel": "Теги"
+    },
+    "cta": {
+      "eyebrow": "Внутри команды или публично",
+      "title": "Соберите плагин и поделитесь им в два клика.",
+      "description": "Выгрузите очищенную спецификацию kb.share-package/1 для коллег, ставьте пакеты в область project или platform либо публикуйте в приватный или публичный Registry. Монетизация запланирована после Release 1.",
+      "pluginGuide": "Руководство по плагинам",
+      "installBtn": "Установить через kb-create"
     }
   }
 }

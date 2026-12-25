@@ -1,82 +1,82 @@
 {
   "plugins": {
     "meta": {
-      "title": "Plugin System — KB Labs",
-      "description": "Install one package — get CLI commands, REST routes, and a Studio page automatically. Open SDK for your own plugins."
+      "title": "Plugin System | KB Labs",
+      "description": "Write one typed handler and get CLI commands, a Studio UI page, a Workflow step, and an MCP tool. Scoped kb.plugin/3 manifests with optional OCI containers in Release 2."
     },
-    "ctaDocsBtn": "Documentation",
-    "sdkLead2": "ctx.ui.success() works the same from CLI or a Workflow step.",
-    "ctaDescription": "Install KB Labs, run scaffold, add your logic. CLI, REST API, and Studio are ready automatically.",
-    "permEyebrow": "Permissions",
-    "lifecycleTitle": "Plugin lifecycle",
-    "permTitle": "See permissions before install",
-    "surfaceLead2": "No router config, no command registration, no Studio config. Install the package — everything works.",
-    "surfaceEyebrow": "How it works",
-    "sdkLead1": "A plugin talks to abstractions — ctx.ui, useLLM(). Which provider is behind them, how requests are routed, where logs go — that's the platform's job.",
-    "heroTitleRest": "a platform unit",
-    "ctaInstallBtn": "Install",
+    "heroTitleHighlight": "One typed handler,",
+    "heroTitleRest": "four surfaces.",
+    "heroDescription": "Write one typed handler against @kb-labs/sdk and expose CLI commands, a Studio UI page, a Workflow step, and an MCP tool. Ask your agent to scaffold a plugin, review its kb.plugin/3 manifest (env, domains, shell), approve it, and run it live in Studio.",
+    "heroInstallBtn": "Install with kb-create",
+    "heroDocsBtn": "Read plugin docs",
     "stats": [
       {
-        "value": "35+",
-        "label": "marketplace entities"
+        "value": "5",
+        "label": "official Release 1 plugins"
       },
       {
-        "value": "19",
-        "label": "plugins available"
+        "value": "7",
+        "label": "entity kinds per manifest"
       },
       {
-        "value": "21",
-        "label": "adapters available"
+        "value": "kb.plugin/3",
+        "label": "capability manifest schema"
       },
       {
-        "value": "1 day",
-        "label": "typical plugin build"
+        "value": "2 clicks",
+        "label": "team share via kb.share-package/1"
       }
     ],
-    "lifecycleEyebrow": "How it works",
     "sdkEyebrow": "SDK",
-    "lifecycleLead1": "After install the platform records the package in .kb/marketplace.lock with a SHA-256 checksum. On every start, discovery verifies integrity and loads the manifest.",
-    "lifecycleLead2": "The manifest extracts entity kinds — seven types: CLI commands, REST routes, Studio pages, workflow handlers, webhook handlers, WebSocket channels, cron schedules. One plugin can register any combination.",
-    "surfaceLead3": "Plugins are isolated: each gets only the platform resources it declared. Full OS isolation available in container/remote execution mode.",
-    "lifecycleLead3": "On command invocation the engine picks an execution backend. In-process is the default — minimal overhead. Subprocess and worker-pool add process isolation. Remote gives full OS isolation on a separate machine.",
-    "surfaceLead1": "A plugin declares CLI commands, REST routes, and a Studio page in one file — manifest.ts. On install, the engine registers everything automatically.",
-    "permLead1": "Every plugin declares in its manifest what it needs: read git, call LLM, write to fs. You see this before running install.",
-    "permLead2": "This isn't a hard guarantee — with in-process execution the platform enforces declared permissions, but full OS isolation requires container or remote mode.",
-    "heroInstallBtn": "Install KB Labs",
-    "sdkTitle": "Just the business logic",
-    "permLead3": "Like mobile app permissions: you know what the plugin wants and make an informed decision.",
-    "ctaTitle": "First plugin in 5 minutes.",
-    "heroTitleHighlight": "A plugin is",
-    "heroDescription": "Install one package — the engine registers CLI commands, REST routes, and a Studio page. No manual config. Permissions declared in the manifest — visible before install.",
+    "sdkTitle": "Write logic once against typed contracts.",
+    "sdkLead1": "Handlers call ctx.ui, useLLM(), and platform contracts instead of vendor SDKs. Which provider backs them, how tokens are scoped, and where logs land are controlled by your self-hosted config.",
+    "sdkLead2": "The same defineCommand handler runs in the terminal, in a Workflow step, over REST, and through the auto-MCP hub for Claude Code, Cursor, or Codex.",
+    "sdkDocsBtn": "Read SDK docs",
+    "surfaceEyebrow": "One manifest",
+    "surfaceTitle": "One manifest, every runtime surface.",
+    "surfaceLead1": "A plugin declares its CLI commands, REST routes, Studio UI page, Workflow steps, and MCP tools in one kb.plugin/3 manifest.",
+    "surfaceLead2": "On install, discovery mounts routes, registers commands, and loads the Studio page via Module Federation with zero manual router edits.",
+    "surfaceLead3": "In Release 1, plugins run in-process, in a subprocess, or in a worker-pool with declared permissions enforced. Optional OCI containers via backend.execute arrive in Release 2 for untrusted third-party code.",
+    "lifecycleEyebrow": "Lifecycle",
+    "lifecycleTitle": "Verify integrity before code runs.",
+    "lifecycleLead1": "Every install writes the package and its SHA-256 checksum to .kb/marketplace.lock. On startup, discovery verifies the lock file and reads the kb.plugin/3 manifest.",
+    "lifecycleLead2": "extractEntityKinds() reads up to seven entity types from one manifest: CLI commands, REST routes, Studio pages, workflow handlers, webhook handlers, WebSocket channels, and cron schedules.",
+    "lifecycleLead3": "Choose an execution backend per workload: in-process for minimal overhead, subprocess or worker-pool for Release 1 process isolation, and optional OCI containers (Release 2) or remote compute (Cloud) for untrusted code.",
+    "lifecycleDiagram": {
+      "manifest": "kb.plugin/3 source of truth",
+      "install": "kb marketplace install @scope/plugin",
+      "discover": "verifies SHA-256 lock on start",
+      "register": "extractEntityKinds() · 7 types",
+      "execute": "backend chosen per invocation"
+    },
+    "permEyebrow": "Permissions",
+    "permTitle": "Review exact permissions before you approve.",
+    "permLead1": "Every kb.plugin/3 manifest declares required env variables, allowed network domains, shell access, filesystem paths, and LLM permissions. You inspect the list and click Approve before the plugin runs.",
+    "permLead2": "Be clear about the boundary: in-process execution relies on cooperative checks in Release 1. Process isolation uses subprocess or worker-pool, and untrusted third-party code gets optional OCI containers in Release 2.",
+    "permLead3": "Personal agent tokens (kbl_pat_*) further cap what an agent can invoke, never exceeding your own RBAC permissions.",
+    "ecoEyebrow": "Agent to team",
+    "ecoTitle": "Scaffold with your agent, share in two clicks.",
     "ecoSteps": [
       {
         "step": "1",
-        "title": "Scaffold",
-        "desc": "Run kb scaffold run plugin my-plugin --yes. Manifest, handlers, and tsconfig in place."
+        "title": "Ask your agent to scaffold",
+        "desc": "Describe the tool or run kb scaffold run plugin my-plugin --yes. The agent writes typed handlers and a kb.plugin/3 manifest using @kb-labs/sdk."
       },
       {
         "step": "2",
-        "title": "Implement",
-        "desc": "Write typed handlers. Import from @kb-labs/sdk only — no internal deps."
+        "title": "Review manifest and Approve",
+        "desc": "Check declared env, network domains, and shell permissions. Approve once and the plugin goes live across CLI, Studio, Workflows, and MCP."
       },
       {
         "step": "3",
-        "title": "Register",
-        "desc": "Install locally or publish to the marketplace. kb marketplace plugins list shows it immediately."
+        "title": "Share in two clicks",
+        "desc": "Export a sanitized kb.share-package/1 spec for a teammate or publish to a private or public registry with kb marketplace publish."
       }
     ],
-    "surfaceTitle": "One manifest — three surfaces",
-    "heroDocsBtn": "Documentation",
-    "ecoEyebrow": "Ecosystem",
-    "ecoTitle": "Build and publish your own plugin",
-    "sdkDocsBtn": "SDK documentation",
-    "ctaEyebrow": "Try it now",
-    "lifecycleDiagram": {
-      "manifest": "single source of truth",
-      "install": "kb marketplace install @scope/plugin",
-      "discover": "reads lock on every start",
-      "register": "extractEntityKinds() — 7 entity types",
-      "execute": "backend chosen per invocation"
-    }
+    "ctaEyebrow": "Try it locally",
+    "ctaTitle": "Build your first plugin today.",
+    "ctaDescription": "Run bare kb-create to start the platform on SQLite defaults, scaffold a plugin with your agent, inspect its manifest, and put it live in Studio.",
+    "ctaInstallBtn": "Install with kb-create",
+    "ctaDocsBtn": "Read plugin docs"
   }
 }

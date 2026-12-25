@@ -40,7 +40,7 @@ KB Labs deliberately chose **hardened OCI containers + pluggable `IEnvironmentPr
 
 ## Disclosure & Security Contacts
 
-- Private security reports: **GitHub Security Advisories** (preferred) or `kirillBaranovJob@yandex.ru`
+- Private security reports: **GitHub Security Advisories** (preferred) or `security@kblabs.dev`
 - RFC 9116 machine-readable metadata: `/.well-known/security.txt` (maintained on public web deployments alongside [SECURITY.md](../../SECURITY.md))
 
 ## Manual review vectors

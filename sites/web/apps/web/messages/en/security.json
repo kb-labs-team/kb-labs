@@ -1,10 +1,10 @@
 {
   "security": {
     "meta": {
-      "title": "Security — KB Labs",
-      "description": "On-prem by default, open source, plugin sandboxing, JWT Gateway auth. No data leaves without your consent."
+      "title": "Security | KB Labs",
+      "description": "Self-hosted by default, Apache-2.0 open source, kb.plugin/3 capability manifests, scoped agent PATs (kbl_pat_*), and APP_ID gateway tokens (kbl_app_*)."
     },
-    "authTitle": "Tokens live on your machine.",
+    "authTitle": "Sessions, agent PATs, and APP_ID tokens stay local.",
     "ctaGithubBtn": "View code on GitHub",
     "dataFlow": [
       {
@@ -54,7 +54,7 @@
     "dataFlowTitle": "What leaves your network.",
     "disclosureSteps": [
       "Email security@kblabs.dev with full details",
-      "We respond within 72 hours and confirm scope",
+      "We respond within 48 hours and confirm scope",
       "Fix ships in the next patch release with credit"
     ],
     "stats": [
@@ -71,30 +71,30 @@
       {
         "value": "0",
         "label": "Data on our servers",
-        "description": "We don't store your code or state."
+        "description": "We do not store your code or state."
       },
       {
         "value": "3",
-        "label": "Plugin isolation modes",
-        "description": "In-process, subprocess/container, and worker-pool."
+        "label": "Plugin runtime modes",
+        "description": "In-process, worker-pool/subprocess, and hardened OCI container."
       }
     ],
     "authFacts": [
       {
-        "label": "Token scope",
-        "value": "Device-scoped JWT"
+        "label": "Human auth",
+        "value": "Human sessions + device-scoped JWTs"
+      },
+      {
+        "label": "Agent tokens",
+        "value": "Plugin-scoped PATs (kbl_pat_*), agent perms <= user perms"
+      },
+      {
+        "label": "Service tokens",
+        "value": "APP_ID tokens (kbl_app_*)"
       },
       {
         "label": "Token storage",
         "value": "Local file, 0600 permissions"
-      },
-      {
-        "label": "Token sharing",
-        "value": "Never shared across users"
-      },
-      {
-        "label": "Auth method",
-        "value": "JWT Bearer tokens"
       },
       {
         "label": "Key rotation",
@@ -107,37 +107,37 @@
     ],
     "tableHeaderDest": "Destination",
     "tableHeaderCond": "Condition",
-    "ctaBody": "If you have special security requirements or want to run an audit — reach out directly.",
+    "ctaBody": "If you have specific security requirements or want to run an audit, reach out directly.",
     "tableHeaderType": "Data type",
     "disclosureTitle": "Found a vulnerability?",
     "disclosureEyebrow": "Responsible disclosure",
     "disclosureBtn": "Email security",
-    "disclosureBody": "If you found a vulnerability — contact us before public disclosure. We respond within 48 hours and publicly thank researchers after the fix ships.",
-    "dataFlowSubtitle": "Full data movement map — no \"approximately\" or \"sometimes\".",
+    "disclosureBody": "Contact us before public disclosure. We respond within 48 hours and publicly thank researchers after the fix ships.",
+    "dataFlowSubtitle": "Complete map of what moves over the network and what stays local.",
     "heroTitle": "Your code and data",
     "pillarsEyebrow": "Core principles",
     "tableHeaderStatus": "Status",
-    "pillarsTitle": "Secure by default, not optional.",
+    "pillarsTitle": "Boundaries you can read in source.",
     "sandboxLayers": [
       {
         "num": "1",
-        "title": "Manifest capability contract",
-        "description": "Plugins declare required capabilities upfront. The platform checks declared permissions before invoking governed APIs."
+        "title": "kb.plugin/3 capability manifest",
+        "description": "Plugins declare required env, network, shell, and filesystem permissions upfront. Scoped agent tokens enforce what an agent may call."
       },
       {
         "num": "2",
         "title": "In-process cooperative governance",
-        "description": "Default mode for trusted local development. Runs in the host process with permission middleware — not an OS sandbox."
+        "description": "Default mode for trusted local development. Permission middleware checks governed API calls inside the host process; it is not an OS sandbox."
       },
       {
         "num": "3",
         "title": "Worker / subprocess fault isolation",
-        "description": "Runs the plugin in a separate worker or child process over IPC to contain crashes and memory pressure — not an OS sandbox."
+        "description": "Runs the plugin in a separate worker or child process over IPC to contain crashes and memory pressure; it is not an OS sandbox."
       },
       {
         "num": "4",
         "title": "Hardened OCI container sandbox",
-        "description": "Runs untrusted code in a container with --network=none, --read-only, and --cap-drop=ALL, with pluggable gVisor or microVM runtimes via IEnvironmentProvider."
+        "description": "Optional OS-level defense-in-depth for untrusted third-party code: --network=none, --read-only, and --cap-drop=ALL, with pluggable gVisor or microVM runtimes via IEnvironmentProvider."
       }
     ],
     "heroTitleHighlight": "stay on your machine.",
@@ -162,9 +162,9 @@
         "statusClass": "in-progress"
       }
     ],
-    "complianceSubtitle": "Early stage — no lies about status.",
+    "complianceSubtitle": "Early stage status, stated plainly.",
     "ctaEyebrow": "Questions?",
-    "sandboxTitle": "Four layers of capability & runtime isolation.",
+    "sandboxTitle": "Four layers of capability and runtime isolation.",
     "flowStatus": {
       "local": {
         "label": "On your machine"
@@ -177,10 +177,10 @@
       }
     },
     "sandboxEyebrow": "Plugin isolation",
-    "authSubtitle": "Gateway uses no centralized auth service — keys are generated and stored locally.",
-    "authEyebrow": "JWT authentication",
-    "sandboxSubtitle": "In-process and subprocess modes provide governance and fault boundaries for trusted plugins; use the hardened OCI container layer for untrusted code.",
-    "heroDescription": "KB Labs runs on-prem by default, open source end-to-end, and never sends data without your explicit action. Everything below is verifiable in source.",
+    "authSubtitle": "No centralized auth service. Keys are generated, stored with 0600 permissions, and revoked locally.",
+    "authEyebrow": "Sessions, PATs & APP_ID auth",
+    "sandboxSubtitle": "Containers isolate filesystems and processes. kb.plugin/3 capability manifests and scoped agent tokens govern what an agent may call, and hardened OCI containers add optional defense-in-depth for untrusted third-party code.",
+    "heroDescription": "KB Labs runs self-hosted by default, ships Apache-2.0 source end-to-end, and sends nothing externally without explicit action. Every claim below is verifiable in the repo.",
     "pillars": [
       {
         "title": "On-prem by default",
@@ -188,11 +188,11 @@
       },
       {
         "title": "Consent-first data sharing",
-        "description": "Nothing is sent externally without explicit user consent. The CLI installer asks before every network call. Demo mode offers three choices: gateway proxy, local only, or bring your own API key."
+        "description": "Nothing leaves your machine without explicit action. The installer asks before optional diagnostics. Demo mode offers three choices: gateway proxy, local only, or bring your own API key."
       },
       {
-        "title": "Open source & auditable",
-        "description": "The entire platform is open source. Every line of code is auditable. No black boxes, no hidden telemetry, no trust-us-it's-safe. Verify yourself."
+        "title": "Open source and auditable",
+        "description": "The entire platform is open source. Every line of code is auditable with zero black boxes or hidden telemetry. Verify it in the repo."
       }
     ],
     "ctaTitle": "Let's talk security.",

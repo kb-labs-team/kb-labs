@@ -1,7 +1,7 @@
 ---
 title: "Quick Start"
 description: "Install KB Labs and run your first command in under 5 minutes."
-updatedAt: "2026-10-09"
+updatedAt: "2026-12-25"
 order: 1
 ---
 
@@ -20,13 +20,17 @@ The installer manages its pnpm runtime; you do not need to install pnpm first.
 
 ```bash
 curl -fsSL https://kblabs.ru/install.sh | sh
-kb-create install
+kb-create
 ```
 
-The first command installs the `kb-create` launcher. The second installs and
-starts the platform, checks the setup, and configures the `kb` command. Local
-access is the default and accepts connections only from this computer. Choose
-secured access during setup if other computers or users need to sign in.
+The first command installs the `kb-create` launcher in `~/.local/bin` and
+offers to start it right away in interactive terminals. Bare `kb-create` opens
+a five-preset picker (`ai-control-plane`, `custom-plugins`, `git-release`,
+`team-gateway`, `minimal`), detects a Git repository in the current directory
+without writing a `.kb/` folder into it, accepts an optional API key (Enter
+skips it), starts the host, configures the `kb` command, and opens Studio in
+your browser. Local access is the default and accepts connections only from
+this computer; pick `team-gateway` for secured access.
 
 Check the installation and host:
 
@@ -56,9 +60,14 @@ export OPENAI_API_KEY=your-openai-api-key
 
 ## Agent and CI installation
 
-For non-interactive installs, provide a release index and use the JSON apply
-operation. Replace the index path with the sealed index for the release you
-intend to install:
+For non-interactive installs or plan checks with JSON output:
+
+```bash
+kb-create install --preset ai-control-plane --json
+kb-create plan --preset ai-control-plane --json
+```
+
+When pinning artifacts with a sealed release index, use `apply --json`:
 
 ```bash
 kb-create apply --json --index ./release-index.json \
@@ -68,12 +77,16 @@ kb-create apply --json --index ./release-index.json \
 
 ## Troubleshooting
 
+Every non-trivial `kb-create` operation writes a secret-redacted JSONL record
+(`0600`) to `<dataDir>/logs/kb-create.jsonl`. See [kb-create Error Codes](/errors)
+for full catalog entries and fix commands.
+
 | Error code | What happened | Fix |
 | --- | --- | --- |
-| `KB_NODE_VERSION_UNSUPPORTED` | Node.js is on a major outside the supported policy. | Run the version-switch command shown in the diagnostic, then retry `kb-create install`. |
-| `KB_INSTALL_MEMORY_INSUFFICIENT` | Less than 1.20 GiB memory is available. | Close memory-heavy applications or increase machine memory, then rerun `kb-create install`. |
+| `KB_NODE_VERSION_UNSUPPORTED` | Node.js is on a major outside the supported policy. | Run the version-switch command shown in the diagnostic, then rerun `kb-create`. |
+| `KB_INSTALL_MEMORY_INSUFFICIENT` | Less than 1.20 GiB memory is available. | Close memory-heavy applications or increase machine memory, then rerun `kb-create`. |
 | `KB_INSTALL_NO_DISK_SPACE` | Less than 2 GiB is free for installation. | Free disk space or choose a writable platform directory with `kb-create install --platform-root PATH`. |
-| `KB_INSTALL_PACKAGE_MANAGER_KILLED` | The package manager was killed, likely because memory ran out. | Free memory, then rerun `kb-create install`. |
-| `KB_INSTALL_PORT_IN_USE` | A port needed by the platform is occupied. | Stop the process using the reported port, then rerun `kb-create install`. |
+| `KB_INSTALL_PACKAGE_MANAGER_KILLED` | The package manager was killed, likely because memory ran out. | Free memory, then rerun `kb-create`. |
+| `KB_INSTALL_PORT_IN_USE` | A port needed by the platform is occupied. | Stop the process using the reported port, then rerun `kb-create` (or run `kb-create doctor`). |
 
-More help: [Guides → Troubleshooting](/guides/troubleshooting)
+More help: [Guides → Troubleshooting](/guides/troubleshooting) · [kb-create Error Codes](/errors)

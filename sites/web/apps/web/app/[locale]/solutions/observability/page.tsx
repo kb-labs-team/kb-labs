@@ -41,7 +41,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 // ── Content ───────────────────────────────────────────────────────────────────
 
 // i18n-ignore: code example
-const PLUGIN_TRACK_CODE = `// В любом плагине — через SDK // i18n-ignore
+const PLUGIN_TRACK_CODE = `// In any plugin via the SDK // i18n-ignore
 import { useAnalytics } from '@kb-labs/sdk';
 
 const analytics = useAnalytics();
@@ -56,10 +56,10 @@ await analytics.track('commit.plan.generated', {
 });`;
 
 // i18n-ignore: code example
-const MANIFEST_CODE = `// manifest.ts — включить в разрешения плагина // i18n-ignore
+const MANIFEST_CODE = `// manifest.ts: declare platform permissions // i18n-ignore
 const permissions = combinePermissions()
   .withPlatform({
-    analytics: true,   // доступ к platform.analytics // i18n-ignore
+    analytics: true,   // access to platform.analytics // i18n-ignore
     llm:       true,
     cache:     ['my-plugin'],
   })
@@ -111,7 +111,7 @@ const CONFIG_FILE = `// kb.config.json
 }`;
 
 // i18n-ignore: code example
-const QUERY_STATS = `// getStats() — агрегат по всем событиям // i18n-ignore
+const QUERY_STATS = `// getStats(): aggregate across all events // i18n-ignore
 const stats = await analytics.getStats();
 // {
 //   totalEvents: 4821,
@@ -126,11 +126,11 @@ const stats = await analytics.getStats();
 // }`;
 
 // i18n-ignore: code example
-const QUERY_DAILY = `// getDailyStats() — time-series с группировкой // i18n-ignore
+const QUERY_DAILY = `// getDailyStats(): time-series with grouping // i18n-ignore
 const daily = await analytics.getDailyStats({
   type:        'commit.plan.generated',
   groupBy:     'hour',          // hour | day | week | month
-  breakdownBy: 'payload.scope', // dot-notation в JSON payload
+  breakdownBy: 'payload.scope', // dot-notation in JSON payload
   from:        '2026-05-01',
   to:          '2026-05-24',
 });

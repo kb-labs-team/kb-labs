@@ -1,67 +1,67 @@
 {
   "solutionMonorepoOps": {
     "meta": {
-      "title": "Monorepo Operations — KB Labs",
-      "description": "Cross-repo dependency management, build order resolution, and health checks for monorepos that have outgrown ad-hoc scripts."
+      "title": "Monorepo Operations | KB Labs",
+      "description": "Dependency-ordered builds, isolated git worktrees for parallel coding agents, shared skills, and repeatable dev stands for staff engineers and monorepo maintainers."
     },
     "page": {
-      "healthEyebrow": "Health",
-      "buildLead": "Dependency graph + topological order + SHA256 content-addressable cache. Same content — 0ms, regardless of package count.",
-      "installBtn": "Install KB Labs",
-      "buildEyebrow": "Build",
-      "ctaEyebrow": "Install",
+      "healthEyebrow": "Health and shared rules",
+      "buildLead": "Dependency graph, topological order, and SHA256 content-addressable cache. Unchanged packages finish in 0ms while parallel coding agents run inside isolated git worktrees without colliding on main.",
+      "installBtn": "Install with kb-create",
+      "buildEyebrow": "Builds and worktrees",
+      "ctaEyebrow": "Release 1",
       "heroEyebrow": "Monorepo Ops · kb-devkit",
-      "ctaTitle": "Graph. Cache. Build.",
-      "ctaNote": "kb-devkit ships with the platform.",
+      "ctaTitle": "Same graph. Isolated worktrees. Shared dev stands.",
+      "ctaNote": "kb-devkit ships with the platform installed via bare kb-create. Local dev stands keep team environments aligned.",
       "healthCommands": [
         {
           "cmd": "kb-devkit check",
-          "note": "Validate all packages against devkit.yaml rules: naming, tsconfig, eslint, deps."
+          "note": "Validate every package against devkit.yaml rules for naming, tsconfig, eslint, and deps."
         },
         {
           "cmd": "kb-devkit stats",
-          "note": "Workspace health score (A–F), issue counts by category, coverage metrics."
+          "note": "Print workspace health score (A-F), category counts, and config coverage."
         },
         {
           "cmd": "kb-devkit fix",
-          "note": "Auto-fix safe violations. Use --dry-run to preview without writing."
+          "note": "Auto-fix safe rule violations. Pass --dry-run to preview diffs first."
         },
         {
           "cmd": "kb-devkit gate",
-          "note": "Check staged files only. Exits with code 1 on violations. For pre-commit hooks."
+          "note": "Check staged files only and exit with code 1 on violations for pre-commit hooks."
         },
         {
           "cmd": "pnpm kb plugins list",
-          "note": "List all installed plugins with their version and enabled state."
+          "note": "List installed plugins with versions, enabled state, and shared skills."
         }
       ],
-      "buildTitle": "Change one package — only the chain rebuilds.",
+      "buildTitle": "Rebuild only the chain. Isolate every agent.",
       "docsBtn": "Documentation",
-      "heroTitleHighlight": "One graph.",
+      "heroTitleHighlight": "Parallel agents stay isolated.",
       "tabAffected": "--affected",
       "buildCommands": [
         {
           "cmd": "kb-devkit run build",
-          "note": "Build all packages in dependency order. Skips unchanged packages via SHA cache."
+          "note": "Build packages in dependency order, skipping unchanged ones via SHA256 cache."
         },
         {
           "cmd": "kb-devkit run build --affected",
-          "note": "Build only changed packages and their downstream dependents."
+          "note": "Build only changed packages and downstream dependents."
         },
         {
           "cmd": "kb-devkit run build --packages @kb-labs/workflow-entry",
-          "note": "Build a specific package by name."
+          "note": "Target a single package by name."
         },
         {
           "cmd": "kb-devkit run build lint test",
-          "note": "Chain multiple tasks in one pass, each in correct dep order."
+          "note": "Chain build, lint, and test in one pass using dependency order."
         }
       ],
-      "healthLead2": "Need custom logic? {code} in devkit.yaml — a shell command that receives a JSON package context and returns {result}. License headers, barrel exports, naming conventions — anything.",
+      "healthLead2": "Need repo-specific policy? Define {code} in devkit.yaml as a shell command receiving package JSON and returning {result}. Enforce license headers, shared skill layouts, or export rules everywhere.",
       "heroTitle": "150+ packages.",
-      "heroDescription": "kb-devkit orchestrates the monorepo: topological builds, content-addressable cache, --affected via git diff, health score per preset. We build KB Labs with it every day.",
-      "healthLead1": "Static audit of every package by presets: ESLint config, TSConfig, README, engines, exports. Health score 0–100 with A–F grade — degradation is immediately visible per category.",
-      "healthTitle": "Health score. Checks. Auto-fix.",
+      "heroDescription": "Built for staff engineers and monorepo maintainers replacing fragile build scripts. kb-devkit runs dependency-ordered builds and checks with SHA256 caching, while isolated git worktrees, shared skills, and repeatable local dev stands keep parallel coding agents off your active main branch.",
+      "healthLead1": "Static preset audits check ESLint, TSConfig, README, engines, and exports across every package, producing a 0-100 health score (grade A-F). Pair them with shared repo skills and repeatable local dev stands so humans and agents follow identical rules.",
+      "healthTitle": "Health scores, shared skills, and dev stands.",
       "tabCached": "full (all cached)"
     }
   }

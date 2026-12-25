@@ -1,76 +1,76 @@
 {
   "enterprise": {
     "meta": {
-      "title": "Enterprise — KB Labs",
-      "description": "KB Labs for larger teams: governance, security, and commercial support built on the same open-source engine."
+      "title": "Enterprise | KB Labs",
+      "description": "Self-hosted agentic infrastructure for larger teams: RBAC, plugin-scoped kbl_pat_* tokens, the APP_ID gateway, and roadmap support built on Apache-2.0."
     },
     "whyEyebrow": "Why KB Labs",
     "featuresEyebrow": "Status",
     "why": [
       {
-        "title": "Driven by real adopters, not checklists",
-        "description": "Whatever ships in this layer is shaped by what early users actually need in production — not a feature checklist written in a vacuum."
+        "title": "Shaped by real production adopters",
+        "description": "Enterprise additions follow what teams actually need in production, grounded in real installs rather than speculative checklists."
       },
       {
-        "title": "Built on the same OSS engine",
-        "description": "Nothing in this layer breaks or hides the open core. The engine you install today is the same engine larger organizations will run."
+        "title": "Built on the same Apache-2.0 engine",
+        "description": "Commercial additions sit on top of the open core. Your teams run the same plugin runtime, APP_ID gateway, and kb.plugin/3 manifests you install today."
       },
       {
-        "title": "Stronger governance and support",
-        "description": "Stricter policy controls, audit boundaries, commercial support, SLA — the things larger organizations ask for once they're past the install."
+        "title": "Scoped permissions and clear ownership",
+        "description": "Issue an APP_ID and kbl_app_* token per service, swap adapters in one config line, and enforce RBAC with kbl_pat_* agent tokens capped at each user's permissions."
       },
       {
-        "title": "Honest about what's not here yet",
-        "description": "What ships today: the OSS engine. What's roadmap: the rest of this page. Nothing is sold before it ships."
+        "title": "Honest about Release 1 vs Roadmap",
+        "description": "Today ships the self-hosted OSS engine. OCI container fleets, SSO, managed control plane hosting, SLA, and custom plugins belong to Release 2 and Cloud."
       }
     ],
     "featuresRoadmap": [
       {
-        "title": "Advanced security and governance",
-        "description": "Enterprise security layers added based on validated user priorities."
+        "title": "OCI containers and SSO (Release 2)",
+        "description": "Optional hardened OCI container backend for untrusted third-party code, plus organization-wide SSO and policy controls."
       },
       {
-        "title": "SLA and commercial support",
-        "description": "Support channels and SLA model planned for the post-validation phase."
+        "title": "SLA and commercial support (Planned)",
+        "description": "Dedicated support channels and SLA terms planned once early adopter requirements stabilize."
       },
       {
-        "title": "Ecosystem monetization",
-        "description": "Commercial plugin subscriptions and marketplace flows as part of the next stage."
+        "title": "Cloud & remote compute (Release 2 / Cloud)",
+        "description": "Managed thin control plane and pay-as-you-go compute nodes via backend.execute so heavy jobs stay off developer laptops."
       },
       {
-        "title": "Enterprise rollout track",
-        "description": "Target window for broader enterprise direction: Q3-Q4 2026 and beyond."
+        "title": "Enterprise rollout track (Q3-Q4 2026+)",
+        "description": "Target window for broader enterprise packaging, custom internal plugins, and commercial contracts."
       }
     ],
-    "featuresLabelToday": "Today",
-    "whyHeading": "What we're building for larger teams.",
+    "featuresLabelToday": "Today (Release 1)",
+    "whyHeading": "What we are building for larger teams.",
     "featuresToday": [
       {
-        "title": "OSS on-prem",
-        "description": "Deploy in your own environment and run key workflows through plugins right now."
+        "title": "Self-hosted OSS engine",
+        "description": "Start on a laptop or 4 vCPU / 8 GB VPS with bare kb-create, SQLite defaults, and zero cloud dependencies."
       },
       {
-        "title": "Policy-first + observability",
-        "description": "Plugin capabilities are declared up front and every run is fully traceable."
+        "title": "APP_ID gateway, RBAC, and kbl_pat_* tokens",
+        "description": "One gateway for LLM, vectors, storage, cache, and analytics with 1-line adapter swaps. Plugins declare kb.plugin/3 permissions, agent perms never exceed user perms, and logs redact secrets."
       }
     ],
-    "featuresHeading": "What's available today and what's next.",
+    "featuresHeading": "What ships today and what is next.",
     "cta": {
-      "title": "Interested in the enterprise layer?",
+      "title": "Evaluating KB Labs for your team?",
       "salesBtn": "Start a conversation",
-      "description": "Tell us what you need. We shape this based on what real teams ask for — not a checklist written in a vacuum."
+      "description": "Tell us what your teams need to govern or integrate. We will be direct about what Release 1 covers today and what belongs to Release 2 or Cloud."
     },
     "hero": {
       "ctaPrimary": "Start a conversation",
       "titleLine1": "For teams adopting KB Labs",
       "eyebrow": "Enterprise",
-      "subtitle": "Everything below is either live today or on a public roadmap — nothing is sold before it ships.",
+      "subtitle": "Everything below is labeled honestly as Release 1 today or Release 2 / Cloud on the roadmap. Nothing is sold before it ships.",
       "titleLine2": "at scale.",
       "ctaSecondary": "Install the OSS engine"
     },
     "stats": [
       {
-        "label": "on-prem by default"
+        "label": "self-hosted by default"
       },
       {
         "label": "open source core"

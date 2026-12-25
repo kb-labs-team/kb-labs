@@ -1,8 +1,8 @@
 {
   "solutionCodeIntelligence": {
     "meta": {
-      "title": "Code Intelligence — KB Labs",
-      "description": "Семантический поиск по коду для инженеров и AI-агентов — с оценками уверенности, цитированием источников и защитой от галлюцинаций."
+      "title": "Code Intelligence | KB Labs",
+      "description": "Локальный Mind RAG на SQLite Vector без Docker и Qdrant при запуске. Переход на Qdrant в одну строку и один ограниченный MCP endpoint для Claude Code, Cursor и Codex."
     },
     "page": {
       "tabNotFound": "Не найдено",
@@ -13,95 +13,95 @@
         },
         {
           "label": "Бэкенд индекса",
-          "value": "Qdrant vector store (локальный или удалённый)"
+          "value": "SQLite Vector по умолчанию (без Docker и Qdrant). Переход на Qdrant в 1 строку при росте."
         },
         {
-          "label": "Модель эмбеддингов",
-          "value": "Настраивается через адаптер — openai, cohere или кастомный"
+          "label": "Модель embeddings",
+          "value": "Задаётся через адаптер Gateway (OpenAI, Voyage AI или кастомный)"
         },
         {
           "label": "Триггер переиндексации",
-          "value": "Рабочая среда разработчика: kb-dev start или pnpm kb mind index create"
+          "value": "kb-dev start или pnpm kb mind index create"
         },
         {
           "label": "Режим поиска",
-          "value": "Семантический (dense), ключевой (sparse) или гибридный"
+          "value": "Семантический (dense), по ключевым словам (sparse) или гибридный"
         }
       ],
       "tabLowConf": "Низкая уверенность",
       "agentTable": [
         {
-          "label": "Вход",
-          "value": "Запрос на естественном языке или структурированный JSON"
+          "label": "MCP endpoint",
+          "value": "Один локальный URL MCP для Claude Code, Cursor или Codex"
+        },
+        {
+          "label": "Маршрутизация инструментов",
+          "value": "Ограниченный поиск и вызов при каталоге свыше 32 инструментов"
         },
         {
           "label": "Поиск",
-          "value": "Top-K семантический поиск с порогом confidence"
-        },
-        {
-          "label": "Контекстное окно",
-          "value": "Источники автоматически добавляются в контекст LLM"
+          "value": "Top-K семантический поиск с явным порогом confidence"
         },
         {
           "label": "Выход",
-          "value": "Структурированный ответ с цитатами файлов"
+          "value": "Структурированный JSON-ответ с точными ссылками на файл и строки"
         },
         {
           "label": "Аудит",
-          "value": "Каждый поиск логируется с запросом, источниками и задержкой"
+          "value": "Каждый поиск локально логирует запрос, источники и задержку"
         },
         {
-          "label": "Модель",
-          "value": "Настраивается через Gateway — меняется без изменений кода"
+          "label": "Модель и векторная БД",
+          "value": "Настраиваются через Gateway: замена в 1 строку без правок кода"
         }
       ],
-      "installBtn": "Установить KB Labs",
-      "ctaEyebrow": "Установить",
+      "installBtn": "Установить через kb-create",
+      "ctaEyebrow": "Release 1 локально",
       "heroEyebrow": "Code Intelligence · Mind RAG",
-      "ctaTitle": "Семантический поиск. Честные ответы.",
+      "ctaTitle": "Стартуйте на SQLite Vector. Перейдите на Qdrant позже.",
       "commands": [
         {
           "cmd": "pnpm kb mind search --text \"как работает X\"",
-          "note": "Семантический поиск по всей кодовой базе."
+          "note": "Семантический поиск по проиндексированному репозиторию."
         },
         {
           "cmd": "pnpm kb mind search --text \"RoutingBackend\" --agent",
-          "note": "Агентный режим: JSON с источниками и confidence."
+          "note": "Агентный JSON-вывод с путями файлов и оценкой confidence."
         },
         {
           "cmd": "pnpm kb mind index create",
-          "note": "Полная переиндексация кодовой базы в vector store."
+          "note": "Полная пересборка индекса в настроенном векторном хранилище."
         },
         {
           "cmd": "pnpm kb mind index create --affected",
-          "note": "Переиндексация только файлов изменённых с последнего запуска."
+          "note": "Переиндексация только файлов, изменённых с прошлого запуска."
         },
         {
           "cmd": "pnpm kb mind status",
-          "note": "Здоровье индекса: всего чанков, дата последней индексации, статус бэкенда."
+          "note": "Состояние индекса: число чанков, время обновления и статус бэкенда."
         },
         {
           "cmd": "pnpm kb mind config",
-          "note": "Показать активную модель эмбеддингов и подключение к vector store."
+          "note": "Показывает активную модель embeddings и векторный бэкенд."
         }
       ],
-      "verifyTitle": "Нет в индексе — честно скажет нет.",
-      "verifyLead2": "Если ничего не найдено — возвращает completeness: \"minimal\" и явное сообщение. Если найдено, но неуверенно — LOW_CONFIDENCE warning с процентом. Низкое confidence не кэшируется.",
-      "agentLead2": "Три режима: instant — быстро, auto — баланс, thinking — reasoning chain перед ответом.",
+      "verifyTitle": "Если кода нет в индексе, Mind скажет об этом прямо.",
+      "verifyLead2": "При отсутствии совпадений возвращается completeness: \"minimal\" и явное сообщение. При слабых совпадениях добавляется предупреждение LOW_CONFIDENCE с процентом. Результаты с низкой уверенностью не кэшируются.",
+      "agentLead2": "Режимы instant для быстрых вопросов, auto для баланса и thinking для многошагового анализа. При каталоге больше 32 инструментов включается ограниченный поиск MCP, чтобы не раздувать контекст агента.",
       "docsBtn": "Документация",
-      "agentEyebrow": "AI-агенты",
-      "agentTitle": "First-class инструмент для агентных workflow.",
+      "agentEyebrow": "Ограниченный MCP endpoint",
+      "agentTitle": "Один MCP endpoint для Claude Code, Cursor и Codex.",
       "tabFound": "Найдено",
-      "heroTitleHighlight": "а не по строке.",
-      "verifyEyebrow": "Верификация источников",
-      "agentLead1": "--agent возвращает структурированный JSON с schemaVersion: \"agent-response-v1\". Агент получает точные цитаты с позицией в файле — не нужно угадывать контекст.",
-      "indexEyebrow": "Индексирование",
+      "heroTitleHighlight": "без Docker при старте.",
+      "verifyEyebrow": "Проверка источников",
+      "agentLead1": "Флаг --agent возвращает структурированный JSON (schemaVersion: \"agent-response-v1\") с точными позициями в файлах. Подключайте Claude Code, Cursor или Codex к одному локальному MCP endpoint вместо настройки восьми отдельных серверов.",
+      "indexEyebrow": "Локальная индексация",
       "commandsEyebrow": "Команды",
-      "commandsTitle": "Для людей и для агентов.",
-      "indexTitle": "Инкрементальный по content-hash.",
-      "heroTitle": "Ищи по смыслу,",
-      "heroDescription": "Семантический поиск по кодовой базе. Возвращает цитаты с позицией в файле и оценкой уверенности. Мы используем его сами — чтобы навигировать KB Labs и давать AI-агентам контекст без галлюцинаций.",
-      "verifyLead1": "Каждый ответ привязан к реальным чанкам из индекса с точным файлом и строками. Система не может сослаться на источник, которого нет в кодовой базе."
+      "commandsTitle": "CLI для разработчиков. JSON для агентов.",
+      "indexTitle": "Инкрементальный индекс по content-hash на SQLite Vector.",
+      "heroTitle": "Локальный Mind RAG,",
+      "heroDescription": "Для разработчиков и AI-инженеров, которым нужны точные ссылки вместо grep по строкам и выдуманных путей. Локальный Mind RAG стартует на SQLite Vector без Docker и Qdrant, переключается на Qdrant одной строкой конфига и работает с Claude Code, Cursor или Codex через один ограниченный MCP endpoint.",
+      "verifyLead1": "Каждый ответ привязан к реальным чанкам из индекса с точным файлом и диапазоном строк. Mind не может сослаться на код, которого нет в вашем индексе."
     }
   }
 }

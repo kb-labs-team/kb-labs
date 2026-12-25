@@ -187,4 +187,4 @@ Cross-cutting decisions go in `docs/adr/`. Module-specific decisions go in `<mod
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the same licenses as the project — [MIT](LICENSE-MIT) for core, [KB-Public](LICENSE-KB-PUBLIC) for ecosystem.
+By contributing, you agree that your contributions will be licensed under the [Apache License, Version 2.0](LICENSE). Use of the KB Labs name and logo is governed by [TRADEMARK.md](TRADEMARK.md).

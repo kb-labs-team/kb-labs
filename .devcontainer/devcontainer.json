@@ -1,0 +1,32 @@
+{
+  "name": "KB Labs",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
+  "features": {
+    "ghcr.io/devcontainers/features/go:1": {
+      "version": "1.24"
+    }
+  },
+  "forwardPorts": [3000, 4000],
+  "portsAttributes": {
+    "3000": {
+      "label": "KB Labs Studio",
+      "onAutoForward": "notify"
+    },
+    "4000": {
+      "label": "KB Labs Gateway",
+      "onAutoForward": "silent"
+    }
+  },
+  "remoteEnv": {
+    "KB_NO_OPEN": "1"
+  },
+  "postCreateCommand": "corepack enable && corepack pnpm install --frozen-lockfile && printf '\\nKB Labs dev container is ready.\\nNext steps:\\n  1. scripts/dev-stand.sh setup\\n  2. Studio: http://localhost:3000\\n  3. Gateway: http://localhost:4000\\n  4. CLI: corepack pnpm kb --help\\n\\n'",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "dbaeumer.vscode-eslint"
+      ]
+    }
+  }
+}

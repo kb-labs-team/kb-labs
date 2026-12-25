@@ -47,7 +47,7 @@ const platform = new KBPlatform({
   apiKey:   process.env.KB_API_KEY!,
 });
 
-// LLM, cache, vector search, telemetry — ready to use
+// LLM, cache, vector search, telemetry: ready to use
 `;
 
 // i18n-ignore: code example
@@ -98,7 +98,7 @@ const results = await platform.vectorStore.search({
 const total = await platform.vectorStore.count();`;
 
 // i18n-ignore: code example
-const TELEMETRY_CODE = `// Buffered — auto-flush every 5s, batch size 50
+const TELEMETRY_CODE = `// Buffered: auto-flush every 5s, batch size 50
 platform.telemetry.event('user.signup',   { plan: 'pro' });
 platform.telemetry.event('build.started', { packages: 12 });
 
@@ -113,7 +113,7 @@ await platform.shutdown();   // flush + stop timers`;
 // i18n-ignore: code example
 const HOOKS_CODE = `import { useLLM, useCache, useAnalytics, useStorage } from '@kb-labs/sdk';
 
-// In-process — no HTTP round-trip, same interfaces as KBPlatform
+// In-process: no HTTP round-trip, same interfaces as KBPlatform
 const llm       = useLLM();
 const cache     = useCache();
 const analytics = useAnalytics();
@@ -140,7 +140,7 @@ const permissions = combinePermissions()
   .build();`;
 
 // i18n-ignore: code example
-const CONFIG_CODE = `// kb.config.json — swap adapter here, code stays the same
+const CONFIG_CODE = `// kb.config.json: swap adapter here, code stays the same
 {
   "platform": {
     "adapters": {
@@ -169,7 +169,7 @@ const ADAPTERS = [
   },
   {
     label: 'Vector Store',
-    providers: 'Qdrant',
+    providers: 'SQLite Vector · Qdrant',
     note: 'upsert · search · filter · count',
   },
   {
@@ -192,7 +192,7 @@ const ADAPTERS = [
 const CONFIG_TABLE = [
   { label: 'LLM',          value: 'OpenAI GPT-4o / KB Labs Gateway / custom' },
   { label: 'Cache',         value: 'Redis · in-memory · custom' },
-  { label: 'Vector Store',  value: 'Qdrant · in-memory · custom' },
+  { label: 'Vector Store',  value: 'SQLite Vector · Qdrant · in-memory · custom' },
   { label: 'Analytics',     value: 'DuckDB · SQLite · JSONL file' },
   { label: 'Embeddings',    value: 'OpenAI · Voyage AI · custom' },
   { label: 'Storage',       value: 'Local FS · S3 · custom' },

@@ -1,51 +1,51 @@
 {
   "marketplace": {
-    "catalog": {
-      "comingSoon": "Catalog coming soon",
-      "categoriesLabel": "Categories",
-      "noResults": "No plugins match your filters.",
-      "resetFilters": "Reset filters",
-      "searchAriaLabel": "Search plugins",
-      "searchPlaceholder": "Search plugins…",
-      "authorLabel": "Author",
-      "comingSoonDesc": "Plugins are being indexed. Check back shortly.",
-      "resultCount": "{count} results",
-      "noResultsQuery": "No results for \"{query}\"."
-    },
     "meta": {
-      "title": "Marketplace",
-      "description": "KB Labs extension ecosystem: working plugins today and marketplace monetization on roadmap."
-    },
-    "detail": {
-      "comingSoon": "Coming soon",
-      "versionLabel": "Version",
-      "installLabel": "Install",
-      "typeLabel": "Type",
-      "envLabel": "Environment variables",
-      "requirementsTitle": "Requirements",
-      "tagsLabel": "Tags",
-      "aboutTitle": "About",
-      "updatedLabel": "Last updated",
-      "networkLabel": "Allowed hosts",
-      "commandsTitle": "CLI commands",
-      "authorLabel": "Author",
-      "downloadsLabel": "Weekly downloads",
-      "permissionsLabel": "Permissions",
-      "backLink": "Back to marketplace"
-    },
-    "cta": {
-      "title": "Ship your own plugin.",
-      "installBtn": "Install KB Labs",
-      "pluginGuide": "Plugin authoring guide",
-      "eyebrow": "Build for KB Labs",
-      "description": "The SDK is open. Write a plugin, publish it to the marketplace, and let the whole community benefit."
+      "title": "Marketplace | KB Labs",
+      "description": "Official Release 1 plugins, 2-click team sharing via sanitized kb.share-package/1 specs, project vs. platform scopes, and private or public registry support."
     },
     "hero": {
-      "title": "Extension ecosystem for KB Labs",
-      "extensionsCount": "({count} extensions)",
       "eyebrow": "Plugin Marketplace",
-      "description": "Browse plugins, adapters, and widgets built for KB Labs. Install any of them with one command.",
-      "subtitle": "Now: dogfooding-proven plugins. Next: generalized packs for early users and marketplace-based distribution."
+      "title": "Official plugins and 2-click team sharing",
+      "description": "Start with the five official Release 1 plugins (agents, mind, review, commit, release), install into project or platform scope via CLI, and share custom plugins with teammates using sanitized kb.share-package/1 specs. Private and public registries supported.",
+      "subtitle": "Release 1: official plugins, local install, and team sharing. Release 2 / roadmap: commercial packs and marketplace monetization.",
+      "extensionsCount": "({count} listed)"
+    },
+    "catalog": {
+      "categoriesLabel": "Categories",
+      "authorLabel": "Author",
+      "searchPlaceholder": "Search plugins...",
+      "searchAriaLabel": "Search plugins",
+      "resultCount": "{count} results",
+      "noResults": "No plugins match your filters.",
+      "noResultsQuery": "No results for \"{query}\".",
+      "resetFilters": "Reset filters",
+      "comingSoon": "Catalog is indexing",
+      "comingSoonDesc": "Plugins from the registry are being indexed. Check back shortly."
+    },
+    "detail": {
+      "backLink": "Back to marketplace",
+      "comingSoon": "Coming soon",
+      "aboutTitle": "About",
+      "requirementsTitle": "Requirements",
+      "commandsTitle": "CLI commands",
+      "versionLabel": "Version",
+      "typeLabel": "Type",
+      "authorLabel": "Author",
+      "updatedLabel": "Last updated",
+      "downloadsLabel": "Weekly downloads",
+      "installLabel": "Install",
+      "permissionsLabel": "Permissions",
+      "envLabel": "Environment variables",
+      "networkLabel": "Allowed hosts",
+      "tagsLabel": "Tags"
+    },
+    "cta": {
+      "eyebrow": "Share internally or publicly",
+      "title": "Build a plugin and share it in two clicks.",
+      "description": "Publish a sanitized kb.share-package/1 spec for your team, install in project or platform scope, or push to your own private or public registry. Marketplace monetization is planned after Release 1.",
+      "pluginGuide": "Read plugin guide",
+      "installBtn": "Install with kb-create"
     }
   }
 }

@@ -2,32 +2,32 @@
   "solutionPlatformApi": {
     "page": {
       "meta": {
-        "title": "Platform API — KB Labs",
-        "description": "LLM, cache, vector search, telemetry — one connection line from any Node/TS app. Swap the adapter in config, code stays the same."
+        "title": "Platform API | KB Labs",
+        "description": "One APP_ID Capability Gateway for CTOs and platform leads. Connect LLM, embeddings, vectors, storage, cache, and analytics with kbl_app_* tokens and 1-line provider swaps."
       },
-      "externalLead2": "Inside plugins — same adapters via in-process hooks useLLM(), useCache() — no HTTP round-trip.",
-      "externalLead1": "KBPlatform from @kb-labs/sdk/platform is an HTTP client for the Gateway. Zero external dependencies, uses native fetch. All calls go through POST /platform/v1/{adapter}/{method}.",
-      "adaptersLead": "Each adapter is a typed proxy over the Unified Platform API. Provider is set in config — same code works for OpenAI and any custom adapter.",
-      "externalEyebrow": "External apps",
-      "adaptersTitle": "LLM. Cache. Vectors. Telemetry.",
-      "pluginsEyebrow": "Inside plugins",
-      "installBtn": "Install KB Labs",
-      "ctaEyebrow": "Platform API",
-      "ctaTitle": "One SDK. Any Node app.",
-      "configLead": "LLM provider, cache backend, vector DB — all in kb.config.json. Change one line and the entire stack moves to a different provider. Plugins and external apps share the same interface.",
-      "ctaNote": "LLM, cache, search, and telemetry — no vendor lock-in. Adapter swaps in config.",
-      "pluginsTitle": "In-process hooks. Zero HTTP overhead.",
+      "externalLead2": "Inside plugins, the same adapters run in-process through useLLM() and useCache() with no HTTP round-trip, capped by RBAC and plugin-scoped kbl_pat_* tokens where agent perms never exceed user perms.",
+      "externalLead1": "KBPlatform from @kb-labs/sdk/platform connects external Node and TypeScript services to your Capability Gateway using an APP_ID and kbl_app_* token. It has zero external dependencies, uses native fetch, and routes calls through POST /platform/v1/:adapter/:method.",
+      "adaptersLead": "Every adapter exposes one typed contract over the Gateway across LLM, embeddings, vectors, storage, cache, and analytics. Platform leads issue scoped kbl_app_* tokens per project and keep provider credentials out of service repos.",
+      "externalEyebrow": "External apps and platform teams",
+      "adaptersTitle": "One Gateway across your whole stack.",
+      "pluginsEyebrow": "Inside plugins and RBAC",
+      "installBtn": "Install with kb-create",
+      "ctaEyebrow": "Release 1 local or VPS",
+      "ctaTitle": "One Gateway. Zero code rewrites.",
+      "configLead": "LLM models, embedding providers, cache backends, vector stores, and storage live in kb.config.json. Swap a provider in one line and leave every service repository untouched. SSO and elastic compute sit on the Cloud / Release 2 track.",
+      "ctaNote": "Boot the local Gateway with bare kb-create on SQLite defaults, or add @kb-labs/sdk to existing services. No cloud account required.",
+      "pluginsTitle": "In-process hooks with scoped permissions.",
       "tabHooks": "hooks",
       "docsBtn": "Documentation",
-      "heroTitleHighlight": "From any application.",
-      "pluginsLead2": "Adapter access is declared in manifest.ts via withPlatform(). Platform applies governance, quotas, and namespace isolation automatically.",
-      "configEyebrow": "Configuration",
-      "heroTitle": "LLM. Cache. Search.",
-      "configTitle": "Swap adapter. Zero code changes.",
-      "adaptersEyebrow": "Adapters",
-      "heroDescription": "One connection line — and any Node/TS/JS app gets LLM, cache, vector search, and telemetry. Swap the adapter in config, never touch the code.",
-      "externalTitle": "Three lines. Platform is live.",
-      "pluginsLead1": "Plugins use the same adapters via SDK hooks — directly in memory, no network layer. Same ILLM, ICache, IAnalytics interfaces, different delivery."
+      "heroTitleHighlight": "One APP_ID Gateway.",
+      "pluginsLead2": "Each plugin declares required capabilities and quotas in manifest.ts via withPlatform(). Human RBAC sets the ceiling, and agent PATs (kbl_pat_*) always satisfy agent perms <= user perms.",
+      "configEyebrow": "1-line provider swap",
+      "heroTitle": "Stop rewiring AI providers.",
+      "configTitle": "Swap providers in config. Keep code untouched.",
+      "adaptersEyebrow": "Capability Gateway",
+      "heroDescription": "Built for CTOs and platform leads tired of scattered vendor SDKs and API keys across repos. Issue each project an APP_ID and kbl_app_* token for LLM, embeddings, vectors, storage, cache, and analytics. Swap providers in one config line with zero code changes (Release 1).",
+      "externalTitle": "Connect a service in three lines.",
+      "pluginsLead1": "Plugins call the same ILLM, ICache, IAnalytics, and IStorage interfaces directly in memory with zero network hop. External apps and internal plugins share identical contracts."
     }
   }
 }

@@ -1,16 +1,10 @@
 {
   "nav": {
-    "login": "Get access",
     "start": "Install",
     "product": "Product",
     "solutions": "Solutions",
     "resources": "Resources",
     "pricing": "Pricing",
-    "enterprise": "Enterprise",
-    "marketplace": "Marketplace",
-    "install": "Install",
-    "docs": "Docs",
-    "useCases": "Use Cases",
     "megamenu": {
       "core": {
         "label": "Platform"

@@ -19,7 +19,7 @@ Unacceptable behavior includes:
 
 ## Enforcement
 
-Instances of unacceptable behavior may be reported to **kirillBaranovJob@yandex.ru**.
+Instances of unacceptable behavior may be reported to **hello@kblabs.dev**.
 
 All reports will be reviewed and investigated promptly. Maintainers are obligated to maintain confidentiality regarding the reporter.
 

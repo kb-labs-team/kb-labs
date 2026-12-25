@@ -20,6 +20,15 @@
     "kb-labs-create-product": {},
     "kb-labs-explore": {},
     "kb-labs-journey": {},
+    "kb-labs-product-copy": {
+      "paths": [
+        "sites/web/**",
+        "README.md",
+        "docs/product/**",
+        "tools/kb-create/v2/wizard/**",
+        "studio/app/src/i18n/**"
+      ]
+    },
     "kb-labs-product-ux-review": {},
     "kb-labs-quickstart": {},
     "kb-labs-service-diagnostics": {},
@@ -30,7 +39,12 @@
       ]
     },
     "kb-labs-troubleshoot": {},
-    "kb-labs-update": {}
+    "kb-labs-update": {},
+    "kb-labs-web-visual": {
+      "paths": [
+        "sites/web/**"
+      ]
+    }
   },
   "claudeInstructionDirs": [
     "infra/devkit"

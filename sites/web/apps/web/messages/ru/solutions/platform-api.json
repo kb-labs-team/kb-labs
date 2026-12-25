@@ -2,32 +2,32 @@
   "solutionPlatformApi": {
     "page": {
       "meta": {
-        "title": "Platform API — KB Labs",
-        "description": "LLM, кэш, векторный поиск, телеметрия — одна строка подключения из любого Node/TS приложения. Адаптер меняется в конфиге, код не трогаешь."
+        "title": "Platform API | KB Labs",
+        "description": "Единый Capability Gateway с APP_ID для CTO и платформенных лидов. Подключайте LLM, embeddings, векторы, хранилище, кэш и аналитику через токены kbl_app_* со сменой провайдера в 1 строку."
       },
-      "externalLead2": "Внутри плагинов — те же адаптеры через in-process хуки useLLM(), useCache() — без HTTP round-trip.",
-      "externalLead1": "KBPlatform из @kb-labs/sdk/platform — HTTP-клиент для Gateway. Zero внешних зависимостей, использует нативный fetch. Все вызовы идут через POST /platform/v1/[adapter]/[method].",
-      "adaptersLead": "Каждый адаптер — типизированный прокси над Unified Platform API. Провайдер выбирается в конфиге — код один и тот же и для OpenAI, и для любого кастомного адаптера.",
-      "externalEyebrow": "Внешние приложения",
-      "adaptersTitle": "LLM. Кэш. Векторы. Телеметрия.",
-      "pluginsEyebrow": "Внутри плагинов",
-      "installBtn": "Установить KB Labs",
-      "ctaEyebrow": "Platform API",
-      "ctaTitle": "Один SDK. Любое Node приложение.",
-      "configLead": "Провайдер LLM, бэкенд кэша, векторная БД — всё в kb.config.json. Поменял одну строку — и весь стек переехал на другой провайдер. Плагины и внешние приложения используют один и тот же интерфейс.",
-      "ctaNote": "LLM, кэш, поиск и телеметрия — без vendor lock-in. Адаптер меняется в конфиге.",
-      "pluginsTitle": "In-process хуки. Ноль HTTP overhead.",
+      "externalLead2": "Внутри плагинов те же адаптеры работают in-process через useLLM() и useCache() без HTTP-запросов. Границы задают RBAC и скоупнутые токены kbl_pat_*, где права агента не превышают права пользователя.",
+      "externalLead1": "KBPlatform из @kb-labs/sdk/platform подключает внешние Node и TypeScript сервисы к Capability Gateway по APP_ID и токену kbl_app_*. У клиента нет внешних зависимостей: он использует нативный fetch и отправляет вызовы на POST /platform/v1/:adapter/:method.",
+      "adaptersLead": "Каждый адаптер даёт единый типизированный контракт поверх Gateway для LLM, embeddings, векторов, хранилища, кэша и аналитики. Платформенные лиды выдают проектам отдельные токены kbl_app_* и не держат ключи провайдеров в репозиториях сервисов.",
+      "externalEyebrow": "Внешние приложения и платформенные команды",
+      "adaptersTitle": "Один Gateway на весь стек.",
+      "pluginsEyebrow": "Внутри плагинов и RBAC",
+      "installBtn": "Установить через kb-create",
+      "ctaEyebrow": "Release 1 локально или на VPS",
+      "ctaTitle": "Один Gateway. Ноль переписываний кода.",
+      "configLead": "Модели LLM, провайдеры embeddings, бэкенды кэша, векторные БД и хранилище задаются в kb.config.json. Меняйте провайдера одной строкой, не трогая репозитории сервисов. SSO и эластичный compute относятся к плану Cloud / Release 2.",
+      "ctaNote": "Запустите локальный Gateway командой kb-create на SQLite по умолчанию или подключите @kb-labs/sdk к существующим сервисам. Облачный аккаунт не нужен.",
+      "pluginsTitle": "In-process хуки со скоупом прав.",
       "tabHooks": "хуки",
       "docsBtn": "Документация",
-      "heroTitleHighlight": "Из любого приложения.",
-      "pluginsLead2": "Доступ к адаптерам декларируется в manifest.ts через withPlatform(). Платформа применяет governance, квоты и изоляцию namespace автоматически.",
-      "configEyebrow": "Конфигурация",
-      "heroTitle": "LLM. Кэш. Поиск.",
-      "configTitle": "Меняешь адаптер. Код не трогаешь.",
-      "adaptersEyebrow": "Адаптеры",
-      "heroDescription": "Одна строка подключения — и в любом Node/TS/JS приложении появляется LLM, кэш, векторный поиск, телеметрия. Адаптер меняется в конфиге, код не трогаешь.",
-      "externalTitle": "Три строки — и платформа работает.",
-      "pluginsLead1": "Плагины работают с теми же адаптерами через хуки из SDK — напрямую в памяти, без сетевого слоя. Тот же ILLM, ICache, IAnalytics — одинаковые интерфейсы, другая доставка."
+      "heroTitleHighlight": "Один APP_ID Gateway.",
+      "pluginsLead2": "Каждый плагин объявляет нужные возможности и квоты в manifest.ts через withPlatform(). RBAC задаёт верхнюю границу, а токены агентов (kbl_pat_*) всегда держат правило agent perms <= user perms.",
+      "configEyebrow": "Смена провайдера в 1 строку",
+      "heroTitle": "Хватит переписывать провайдеров.",
+      "configTitle": "Меняйте провайдера в конфиге. Код остаётся прежним.",
+      "adaptersEyebrow": "Capability Gateway",
+      "heroDescription": "Для CTO и платформенных лидов, уставших от разрозненных SDK и API-ключей в десятках репозиториев. Выдайте каждому проекту APP_ID и токен kbl_app_* для LLM, embeddings, векторов, хранилища, кэша и аналитики. Провайдер меняется одной строкой конфига без правок кода (Release 1).",
+      "externalTitle": "Подключение сервиса в три строки.",
+      "pluginsLead1": "Плагины вызывают те же интерфейсы ILLM, ICache, IAnalytics и IStorage напрямую в памяти без сетевого слоя. Внешние приложения и внутренние плагины работают через один контракт."
     }
   }
 }
