@@ -30,7 +30,7 @@ test('M-03: every tool has name, description and an object input schema', async 
   }
 })
 
-const BUILTIN_MCP_TOOLS = new Set(['kb_plugin_propose_enable'])
+const BUILTIN_MCP_TOOLS = new Set(['kb_plugin_propose_enable', 'kb_mcp_propose_server'])
 
 test('M-04: tool names are pluginId-namespaced (collision-safe)', async ({ request }) => {
   const token = await getAccessToken(request)

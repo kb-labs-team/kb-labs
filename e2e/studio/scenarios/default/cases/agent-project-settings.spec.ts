@@ -58,7 +58,7 @@ async function settingsFixture(page: Page, failTest = false, largeCatalog = fals
     if (path.endsWith('/mcp/proposals')) return route.fulfill({ json: { ok: true, data: { proposals: [...pending].map(id => ({
       id, sessionId: 'chat-a', operation: 'add', serverId: 'search', status: 'pending', createdAt: '2026-12-15T10:00:00Z',
       config: { id: 'search', name: id === 'proposal-1' ? 'First server' : 'Search server', transport: 'stdio', command: 'search-server', enabled: true, allowedTools: largeCatalog ? Array.from({ length: 196 }, (_, index) => 'tool-' + String(index).padStart(3, '0')) : [] },
-    })) } });
+    })) } } });
     return route.fulfill({ json: {} });
   });
   await openInstalledStudio(page, '/p/agent?session=chat-a');
