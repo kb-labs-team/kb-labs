@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 import { readPlatformReleaseConfig } from './platform-release-config.mjs';
 import { configuredAdapterPackageNames, readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
-import { readMarketplacePackageJSON, verifyIntegrity } from './marketplace-release-artifact.mjs';
+import { readMarketplacePackageJSON, selectMarketplaceCandidateSource, verifyIntegrity } from './marketplace-release-artifact.mjs';
 
 const DEFAULT_VERIFY_CONCURRENCY = 8;
 const PUBLIC_REGISTRY_VISIBILITY_DEADLINE_MS = 15 * 60_000;
@@ -97,6 +97,7 @@ export async function deliverMarketplaceCandidate({
 
   // Validate every local archive and inspect every existing registry version
   // before the first npm publish can move the candidate dist-tag.
+  const allowSha512 = selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).kind === 'npm';
   for (const packageRecord of marketplacePackages) {
     const staged = stageByName.get(packageRecord.package);
     if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
@@ -104,7 +105,6 @@ export async function deliverMarketplaceCandidate({
     const bytes = readFileSync(tarballPath);
     const expectedSHA = createHash('sha256').update(bytes).digest('hex');
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    const allowSha512 = releaseConfig.marketplaceSources[0]?.kind === 'npm';
     if (expectedSHA !== packageRecord.sha256.toLowerCase()) throw new Error(`Marketplace bytes changed after verification for ${packageRecord.package}`);
     if (packageRecord.integrity && !verifyIntegrity(bytes, packageRecord.integrity, { allowSha512 })) {
       throw new Error(`Marketplace runtime dependency integrity does not match verified bytes for ${packageRecord.package}`);
@@ -258,13 +258,13 @@ export async function verifyMarketplaceCandidateRegistry({
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
   const marketplacePackages = verifiedMarketplacePackageSet(verified, stageEntries);
   const budget = resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs });
+  const allowSha512 = selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).kind === 'npm';
   const results = await mapWithConcurrency(marketplacePackages, verifyConcurrency, async packageRecord => {
     const staged = stageByName.get(packageRecord.package);
     if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
     const bytes = readFileSync(join(stageDirectory, staged.tarball));
     const expectedSHA = createHash('sha256').update(bytes).digest('hex');
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    const allowSha512 = releaseConfig.marketplaceSources[0]?.kind === 'npm';
     if (expectedSHA !== packageRecord.sha256.toLowerCase() || (packageRecord.integrity && !verifyIntegrity(bytes, packageRecord.integrity, { allowSha512 }))) {
       throw new Error(`Marketplace candidate package bytes differ from verified runtime dependency evidence for ${packageRecord.package}`);
     }
@@ -355,7 +355,7 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
   platformArtifactsDir,
   candidate,
   releaseConfig,
-  registry = new URL(releaseConfig.marketplaceSources[0].url),
+  registry = new URL(selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).url),
   fetchImpl = fetch,
   retryDelayMs = 1000,
   maxAttempts = 6,
@@ -534,7 +534,7 @@ export function verifyMarketplaceBundleBinding(bundleDir, artifactsDir) {
 }
 
 function selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry) {
-  const configured = normalizeRegistry(releaseConfig.marketplaceSources[0].url);
+  const configured = normalizeRegistry(selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).url);
   const target = new URL(expectedRegistry ? normalizeRegistry(expectedRegistry) : configured);
   const loopback = allowLoopbackRegistry && target.protocol === 'http:' && target.hostname === '127.0.0.1';
   if (normalizeRegistry(target.href) !== configured && !loopback) {

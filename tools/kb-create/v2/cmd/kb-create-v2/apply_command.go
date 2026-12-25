@@ -45,6 +45,8 @@ type applyCommandInput struct {
 	JSON                       bool
 	TelemetryEndpoint          string
 	TelemetryConsent           bool
+	TelemetryPreset            string
+	TelemetryEntry             string
 	AllowBootstrapRegistration bool
 }
 
@@ -106,8 +108,11 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	outcome, errorCode := "failure", "KB_INSTALL_OPERATION_FAILED"
 	var planned contracts.ResolvedInstallPlan
 	defer func() {
-		telemetry.Send(input.TelemetryEndpoint, input.TelemetryConsent, telemetry.New("apply", outcome, errorCode,
-			string(planned.Request.Platform.Channel), string(planned.Request.Source), len(planned.Artifacts), time.Since(started)))
+		event := telemetry.New("apply", outcome, errorCode,
+			string(planned.Request.Platform.Channel), string(planned.Request.Source), len(planned.Artifacts), time.Since(started))
+		event.Preset = input.TelemetryPreset
+		event.Entry = input.TelemetryEntry
+		telemetry.Send(input.TelemetryEndpoint, input.TelemetryConsent, event)
 	}()
 	resolved := input.Resolved
 	if resolved == nil {

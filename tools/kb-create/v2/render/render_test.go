@@ -136,6 +136,7 @@ func TestGoRenderedMarketplaceSourcesValidateAgainstCoreConfigSchema(t *testing.
 }
 
 // case: S-268.9
+// case: S-285.24
 func TestDefaultInstallRendersReleaseMarketplaceSourcesAndBootsMarketplace(t *testing.T) {
 	testworkspace.Require(t)
 	_, filename, _, ok := runtime.Caller(0)
@@ -163,8 +164,13 @@ func TestDefaultInstallRendersReleaseMarketplaceSourcesAndBootsMarketplace(t *te
 	if err := json.Unmarshal(output.Config, &config); err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Marketplace.Sources) != 1 || config.Marketplace.Sources[0]["kind"] != "npm" || config.Marketplace.Sources[0]["url"] != "https://registry.npmjs.org" {
-		t.Fatalf("default Marketplace sources = %#v; want the release-declared npm source", config.Marketplace.Sources)
+	if len(config.Marketplace.Sources) != 2 ||
+		config.Marketplace.Sources[0]["kind"] != "registry" ||
+		config.Marketplace.Sources[0]["url"] != "https://api.kblabs.ru/api/v1/registry" ||
+		config.Marketplace.Sources[0]["signingPublicKey"] == "" ||
+		config.Marketplace.Sources[1]["kind"] != "npm" ||
+		config.Marketplace.Sources[1]["url"] != "https://registry.npmjs.org" {
+		t.Fatalf("default Marketplace sources = %#v; want [registry https://api.kblabs.ru/api/v1/registry, npm https://registry.npmjs.org]", config.Marketplace.Sources)
 	}
 	validateRenderedMarketplaceSources(t, root, output.Config)
 
@@ -488,8 +494,12 @@ func TestBuildUsesRegistryForDefaultMarketplaceNpmSource(t *testing.T) {
 	if err := json.Unmarshal(output.Config, &config); err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Marketplace.Sources) != 1 || config.Marketplace.Sources[0].URL != plan.Registry {
-		t.Fatalf("Marketplace sources = %+v, want registry %s", config.Marketplace.Sources, plan.Registry)
+	if len(config.Marketplace.Sources) != 2 ||
+		config.Marketplace.Sources[0].Kind != "registry" ||
+		config.Marketplace.Sources[0].URL != "https://api.kblabs.ru/api/v1/registry" ||
+		config.Marketplace.Sources[1].Kind != "npm" ||
+		config.Marketplace.Sources[1].URL != plan.Registry {
+		t.Fatalf("Marketplace sources = %+v, want [registry https://api.kblabs.ru/api/v1/registry, npm %s]", config.Marketplace.Sources, plan.Registry)
 	}
 }
 
@@ -526,7 +536,9 @@ func TestBuildDoesNotUseAmbientPackageRegistryForMarketplaceSource(t *testing.T)
 	if err := json.Unmarshal(output.Config, &config); err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Marketplace.Sources) != 1 || config.Marketplace.Sources[0].URL != "https://registry.npmjs.org" {
+	if len(config.Marketplace.Sources) != 2 ||
+		config.Marketplace.Sources[0].URL != "https://api.kblabs.ru/api/v1/registry" ||
+		config.Marketplace.Sources[1].URL != "https://registry.npmjs.org" {
 		t.Fatalf("ambient package registry replaced Marketplace's explicit release source: %+v", config.Marketplace.Sources)
 	}
 }

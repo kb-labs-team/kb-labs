@@ -35,6 +35,51 @@
         <p class="empty-hint" id="empty-hint" hidden>No saved servers yet. Add a Studio URL below.</p>
       </section>
 
+      <section class="panel local-onboarding" id="local-onboarding" aria-label="Start KB Labs locally" hidden>
+        <div class="section-head">
+          <h2>Start KB Labs locally</h2>
+        </div>
+        <p class="local-onboarding-lead">Local Studio isn't running on localhost:3000 yet.</p>
+
+        <div id="local-installer-ready" hidden>
+          <fieldset class="preset-fieldset">
+            <legend class="sr-only">Choose a setup preset</legend>
+            <div class="preset-list" id="preset-list" role="radiogroup" aria-label="Setup presets"></div>
+          </fieldset>
+          <div class="local-actions">
+            <button type="button" class="btn btn-ghost" id="check-local-btn">Check again</button>
+            <button type="button" class="btn btn-primary" id="start-local-btn">Start locally</button>
+          </div>
+        </div>
+
+        <div id="local-installer-missing" hidden>
+          <p class="local-onboarding-note">Install the <code>kb-create</code> CLI to start KB Labs from this window.</p>
+          <div class="command-row">
+            <input
+              id="install-command-input"
+              class="command-input"
+              type="text"
+              readonly
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="none"
+              value="curl -fsSL https://kblabs.ru/install.sh | sh"
+              aria-label="Install command"
+            />
+            <button type="button" class="btn" id="copy-install-cmd-btn">Copy</button>
+          </div>
+          <p class="local-onboarding-note" id="install-command-hint">
+            Set <code>KB_INSTALL_NO_LAUNCH=1</code> before <code>sh</code> to return straight to this app after installing.
+          </p>
+          <div class="local-actions">
+            <button type="button" class="btn" id="recheck-installer-btn">Check again</button>
+          </div>
+        </div>
+
+        <p class="status-note" id="local-onboarding-status" aria-live="polite" hidden></p>
+        <p class="error-text" id="local-onboarding-error" role="alert" hidden></p>
+      </section>
+
       <section class="panel" aria-label="Add server">
         <h2>Add server</h2>
         <form id="add-server-form" class="add-form" novalidate>

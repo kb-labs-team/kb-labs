@@ -80,13 +80,14 @@ rules):
   historical sealed `sha512-<base64>` npm entries remain accepted for backward
   compatibility and historical rollback during migration.
 
-> **Rollout note:** Paired Marketplace jobs remain temporarily in
-> `release-build-candidate.yml` and `release-deliver-candidate.yml` until a
-> live public Registry endpoint and verification key are provisioned, the pilot
-> independent publication succeeds, and Phases 4–5 cut over platform CI.
-> `tools/kb-create/config/platform-release.jsonc` keeps
-> `marketplace.sources` honest until then; no placeholder URL or key is
-> committed.
+> **Rollout note:** The live public Marketplace Registry endpoint
+> (`https://api.kblabs.ru/api/v1/registry`) and its Ed25519 public verification
+> key are now provisioned and configured as the default `kind: "registry"`
+> source ahead of `https://registry.npmjs.org` in
+> `tools/kb-create/config/platform-release.jsonc` and `.kb/kb.config.jsonc`.
+> Paired Marketplace adapter npm delivery jobs remain temporarily in
+> `release-build-candidate.yml` and `release-deliver-candidate.yml` until the
+> pilot independent publication succeeds and Phases 4–5 cut over platform CI.
 
 Cases: S-375, S-217, S-338, S-339.
 

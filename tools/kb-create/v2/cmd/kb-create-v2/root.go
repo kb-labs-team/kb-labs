@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
@@ -36,20 +37,20 @@ type versionCommandInput struct{}
 type streamCompletion struct{ ExitStatus diag.ExitStatus }
 
 var operationDescriptors = []operationDescriptor{
-	{Name: "install", JSONStream: true, Short: "Install KB Labs interactively", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderInstall, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+	{Name: "install", JSONStream: true, Short: "Install KB Labs interactively", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "preset", "no-open", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderInstall, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		deps.Command = cmd
-		input := installCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Resume: flags.Bool("resume"), SecretEnv: flags.String("secret-env"), Executable: deps.Executable, TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
+		input := installCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Preset: flags.String("preset"), NoOpen: flags.Bool("no-open"), Resume: flags.Bool("resume"), SecretEnv: flags.String("secret-env"), Executable: deps.Executable, TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
 		if jsonMode(cmd) {
 			return executeInstallStream(ctx, input, deps)
 		}
 		return executeInstall(ctx, input, deps)
 	}},
-	{Name: "plan", Short: "Resolve an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderPlan, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+	{Name: "plan", Short: "Resolve an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "preset", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderPlan, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		invocation, err := flags.Invocation()
 		if err != nil {
 			return nil, contracts.NewDiag(contracts.CodeOperationFailed, "the plan invocation could not be reconstructed", "rerun the command with its original flags", err)
 		}
-		input := planCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), RetryCommand: invocation, Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Resume: flags.Bool("resume"), Executable: deps.Executable, KnownGateways: knownGatewayRoots(deps.Executable), TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
+		input := planCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), RetryCommand: invocation, Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Preset: flags.String("preset"), Resume: flags.Bool("resume"), Executable: deps.Executable, KnownGateways: knownGatewayRoots(deps.Executable), TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
 		return executePlan(ctx, input)
 	}},
 	{Name: "apply", Short: "Apply an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "telemetry-endpoint", "telemetry-consent"}, Human: renderApply, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
@@ -148,7 +149,15 @@ func newRootCommand() *cobra.Command {
 }
 
 func newRootCommandWithDependencyFactory(dependencyFactory func(*cobra.Command) commandDependencies) *cobra.Command {
-	root := &cobra.Command{Use: "kb-create", Short: "Install, update, and diagnose a local KB Labs platform", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{
+		Use:           "kb-create",
+		Short:         "Install, update, and diagnose a local KB Labs platform",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runBareRootCommand(cmd.Context(), cmd, dependencyFactory(cmd))
+		},
+	}
 	registerPersistentFlags(root)
 	for _, registered := range operationDescriptors {
 		descriptor := registered
@@ -174,9 +183,15 @@ func lookupOperationDescriptor(name string) (operationDescriptor, bool) {
 }
 
 func callDescriptor(cmd *cobra.Command, descriptor operationDescriptor, values map[string]any, deps commandDependencies) error {
+	started := time.Now()
 	output, failure := descriptor.Handler(cmd.Context(), cmd, newCommandFlagReader(cmd, values), deps)
 	if failure != nil {
+		logFile := recordInstallerLog(descriptor.Name, time.Since(started), failure)
+		failure = withActionableRecovery(failure, logFile, !jsonMode(cmd))
 		return runSafely(func() error { return failure })
+	}
+	if descriptor.Name != "version" {
+		recordInstallerLog(descriptor.Name, time.Since(started), nil)
 	}
 	if completion, ok := output.(streamCompletion); ok {
 		return result.StreamComplete(completion.ExitStatus)
