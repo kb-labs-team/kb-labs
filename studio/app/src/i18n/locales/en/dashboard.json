@@ -9,6 +9,87 @@
     "projectsUnavailable": "Projects list unavailable",
     "manageProjects": "Projects"
   },
+  "firstWin": {
+    "title": "First steps",
+    "dismiss": "Dismiss",
+    "restore": "Restore",
+    "dismissedLabel": "Getting started checklist is hidden.",
+    "promptsLabel": "Starter prompts",
+    "promptCopied": "Prompt copied",
+    "clipboardUnavailable": "Clipboard unavailable",
+    "presets": {
+      "custom-plugins": {
+        "label": "Custom plugins",
+        "summary": "Connect your coding agent, browse installed plugins, and verify activity logs."
+      },
+      "ai-control-plane": {
+        "label": "AI control plane",
+        "summary": "Start an agent session, inspect platform adapters, and track activity."
+      },
+      "git-release": {
+        "label": "Git & release",
+        "summary": "Verify installed review and release plugins, run a dry check, and inspect activity."
+      },
+      "team-gateway": {
+        "label": "Team gateway",
+        "summary": "Review platform status, issue a scoped MCP setup, and verify audit activity."
+      },
+      "minimal": {
+        "label": "Minimal baseline",
+        "summary": "Add plugins when needed, inspect platform status, and review activity logs."
+      },
+      "default": {
+        "label": "Workspace",
+        "summary": "Three short steps to verify this workspace and run your first task."
+      }
+    },
+    "steps": {
+      "connectAgent": {
+        "title": "Connect an external agent",
+        "description": "Open Agent settings and copy the MCP config or Cursor link for this project.",
+        "cta": "Open Agent"
+      },
+      "openAgent": {
+        "title": "Run a first agent task",
+        "description": "Ask the built-in agent to explain the project structure or check recent changes.",
+        "cta": "Open Agent"
+      },
+      "browseMarketplace": {
+        "title": "Inspect installed packages",
+        "description": "Check enabled plugins and adapters, or install additional ones from Marketplace.",
+        "cta": "Open Marketplace"
+      },
+      "checkApps": {
+        "title": "Verify git and release plugins",
+        "description": "Confirm commit, review, and release packages are installed and enabled.",
+        "cta": "Open Marketplace"
+      },
+      "reviewPlatform": {
+        "title": "Check platform apps",
+        "description": "Review connected platform apps, gateway tokens, and runtime status.",
+        "cta": "Open Platform Apps"
+      },
+      "checkActivity": {
+        "title": "Review activity feed",
+        "description": "Confirm tool calls, installs, and run events appear in the audit timeline.",
+        "cta": "Open Activity"
+      }
+    },
+    "prompts": {
+      "customPlugins1": "Inspect this KB Labs project and scaffold a minimal plugin idea.",
+      "customPlugins2": "List the MCP tools available in this workspace and explain each one.",
+      "aiControlPlane1": "Summarize this project structure and suggest the first safe improvement.",
+      "aiControlPlane2": "Review recent git changes and highlight potential regressions.",
+      "gitRelease1": "Review my uncommitted changes and propose a concise commit message.",
+      "gitRelease2": "Check release readiness for this project without publishing anything.",
+      "teamGateway1": "Show which plugins and adapters are configured on this gateway.",
+      "teamGateway2": "Explain the minimal MCP token permissions needed for read-only review.",
+      "minimal1": "Explain which optional plugins would help most for this repository.",
+      "minimal2": "Verify local workspace health and list available CLI commands.",
+      "default1": "Explain the structure of this codebase and its main components.",
+      "default2": "Review recent changes in this project and point out any risks."
+    }
+  },
   "healthStrip": {
     "label": "System health",
     "gateway": "Gateway",

@@ -49,6 +49,6 @@ export interface IPluginActivity {
   snapshot(input: ActivityPageInput & { view: 'live' | 'inbox' | 'history'; filters?: ActivityFilters }): Promise<ActivitySnapshot>;
   children(parentId: string, page?: ActivityPageInput): Promise<{ records: ActivityRecord[]; count: number; nextPageToken?: string }>;
   changes(cursor: string, pageSize?: number): Promise<ActivityChangesResult>;
-  pullAnswers(input?: ActivityPageInput & { id?: string }): Promise<{ records: Array<ActivityReceipt & { answer: unknown }>; nextPageToken?: string }>;
+  pullAnswers(input?: ActivityPageInput & { id?: string }): Promise<{ records: Array<ActivityReceipt & { answer: unknown; actorId?: string }>; nextPageToken?: string }>;
   acknowledgeInteraction(id: string, outcome: 'delivered' | 'uncertain' | 'rejected' | 'acknowledged', requestKey: string): Promise<ActivityReceipt>;
 }

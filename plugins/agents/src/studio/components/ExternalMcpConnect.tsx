@@ -227,6 +227,23 @@ export function ExternalMcpConnect() {
         }))}
       />
 
+      {setup.deeplink && (
+        <UIFlex gap={2} align="center" wrap="wrap">
+          <UIButton variant="primary" href={setup.deeplink}>
+            {t('connect.openInCursor', undefined, 'Open in Cursor')}
+          </UIButton>
+          {mcpAuthRequired && (
+            <UITypographyText type="secondary">
+              {t(
+                'connect.openInCursorHint',
+                undefined,
+                'Uses ${KB_MCP_TOKEN} placeholder only. Set KB_MCP_TOKEN in your environment before connecting.',
+              )}
+            </UITypographyText>
+          )}
+        </UIFlex>
+      )}
+
       {setup.command && (
         <UICodeBlock
           title={t('connect.commandTitle', undefined, 'One-line CLI setup')}

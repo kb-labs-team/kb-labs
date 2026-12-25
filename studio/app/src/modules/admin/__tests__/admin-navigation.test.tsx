@@ -51,11 +51,12 @@ describe('Administration navigation', () => {
     expect(item.key).toBe('admin');
     expect(item.path).toBeUndefined();
     expect(item.children?.map(child => child.label)).toEqual([
-      'Platform overview', 'Adapters', 'Configuration', 'API routes', 'Access', 'Diagnostics',
+      'Platform overview', 'Adapters', 'Configuration', 'API routes', 'Platform apps', 'Access', 'Diagnostics',
     ]);
-    expect(item.children?.slice(0, 4).map(child => child.path)).toEqual([
+    expect(item.children?.slice(0, 5).map(child => child.path)).toEqual([
       PLATFORM_ADMIN_PATHS.OVERVIEW, PLATFORM_ADMIN_PATHS.ADAPTERS,
       PLATFORM_ADMIN_PATHS.CONFIGURATION, PLATFORM_ADMIN_PATHS.API_ROUTES,
+      PLATFORM_ADMIN_PATHS.APPS,
     ]);
 
     const accessGroup = item.children?.find(child => child.key === 'admin-access');

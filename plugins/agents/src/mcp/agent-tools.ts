@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import { deriveProjectId, getHostServiceAddress } from '@kb-labs/sdk';
 import type { Tool } from '../tools/types.js';
 import type { McpDiscovery, McpProposal, McpServerConfig, ProjectMcpService } from './project-service.js';
 
@@ -75,4 +77,180 @@ export function createMcpAgentTools(
     define('mcp_remove', 'Propose removing a server. A person must approve the change in Studio.',
       { id }, ['id'], input => service.propose('remove', String(input.id), undefined, sessionId)),
   ];
+}
+
+export interface PluginProposeEnableToolOptions {
+  workingDir: string;
+  projectId?: string;
+  gatewayUrl?: string;
+  headers?: Readonly<Record<string, string>>;
+  fetchImpl?: typeof fetch;
+  propose?: (input: { projectId: string; packageId: string; reason?: string }) => Promise<unknown>;
+}
+
+const ALLOWED_PLUGIN_PROPOSE_KEYS = new Set(['packageId', 'reason', 'projectId']);
+
+function normalizePluginGatewayOrigin(raw: string | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function safeForwardHeaders(headers?: Readonly<Record<string, string>>): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!headers) {
+    return result;
+  }
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'authorization' || lower === 'cookie' || lower === 'x-csrf-token') {
+      result[lower] = value;
+    }
+  }
+  return result;
+}
+
+/**
+ * Proposal-only agent tool targeting Host `POST /api/v1/plugins/propose-enable`.
+ * Never enables a plugin directly and rejects spoofed permission/summary arguments.
+ */
+export function createPluginProposeEnableTool(options: PluginProposeEnableToolOptions): Tool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'plugin_propose_enable',
+        description:
+          'Propose enabling an installed plugin for the project. Host reads the real plugin manifest and opens an operator-only approval request in Studio Activity Center.',
+        parameters: {
+          type: 'object',
+          properties: {
+            packageId: {
+              type: 'string',
+              description: 'Installed plugin package ID (e.g. @kb-labs/commit).',
+            },
+            reason: {
+              type: 'string',
+              description: 'Optional brief note explaining why enabling this plugin helps.',
+            },
+            projectId: {
+              type: 'string',
+              description: 'Optional registered project ID override.',
+            },
+          },
+          required: ['packageId'],
+        },
+      },
+    },
+    executor: async (input) => {
+      const unexpected = Object.keys(input).filter((key) => !ALLOWED_PLUGIN_PROPOSE_KEYS.has(key));
+      if (unexpected.length > 0) {
+        return {
+          success: false,
+          error: `Unsupported arguments: ${unexpected.join(', ')}. Only packageId, reason, and projectId are accepted.`,
+        };
+      }
+      const packageId = typeof input.packageId === 'string' ? input.packageId.trim() : '';
+      if (!packageId) {
+        return { success: false, error: 'packageId must be a non-empty string.' };
+      }
+      const rawReason = input.reason;
+      if (rawReason !== undefined && typeof rawReason !== 'string') {
+        return { success: false, error: 'reason must be a string.' };
+      }
+      const reason = typeof rawReason === 'string' && rawReason.trim().length > 0
+        ? rawReason.trim()
+        : undefined;
+
+      let projectId = typeof input.projectId === 'string' && input.projectId.trim().length > 0
+        ? input.projectId.trim()
+        : (options.projectId?.trim() || '');
+      if (!projectId) {
+        try {
+          projectId = deriveProjectId(realpathSync(options.workingDir));
+        } catch {
+          return { success: false, error: 'Could not determine projectId for plugin-enable proposal.' };
+        }
+      }
+
+      const payload = {
+        projectId,
+        packageId,
+        ...(reason !== undefined ? { reason } : {}),
+      };
+
+      if (options.propose) {
+        try {
+          return { success: true, output: JSON.stringify(await options.propose(payload)) };
+        } catch (error) {
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Plugin-enable proposal failed.',
+          };
+        }
+      }
+
+      const gatewayOrigin = normalizePluginGatewayOrigin(
+        options.gatewayUrl ?? process.env.KB_GATEWAY_URL ?? getHostServiceAddress('gateway'),
+      );
+      if (!gatewayOrigin) {
+        return { success: false, error: 'Gateway URL is not configured for plugin-enable proposals.' };
+      }
+
+      const fetchImpl = options.fetchImpl ?? fetch;
+      const headers = safeForwardHeaders(options.headers);
+      headers['content-type'] = 'application/json';
+
+      try {
+        const response = await fetchImpl(new URL('/api/v1/plugins/propose-enable', gatewayOrigin).toString(), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const text = await response.text();
+        let parsed: unknown = null;
+        try {
+          parsed = text ? JSON.parse(text) : null;
+        } catch {
+          parsed = null;
+        }
+        if (!response.ok) {
+          const message =
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            'error' in parsed &&
+            typeof parsed.error === 'object' &&
+            parsed.error !== null &&
+            'message' in parsed.error &&
+            typeof parsed.error.message === 'string'
+              ? parsed.error.message
+              : `Plugin-enable proposal failed (HTTP ${response.status}).`;
+          return { success: false, error: message };
+        }
+        const data =
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          'ok' in parsed &&
+          parsed.ok === true &&
+          'data' in parsed
+            ? parsed.data
+            : parsed;
+        return { success: true, output: JSON.stringify(data) };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Plugin-enable proposal failed.',
+        };
+      }
+    },
+  };
 }

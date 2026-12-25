@@ -4,4 +4,5 @@ export const PLATFORM_ADMIN_PATHS = {
   ADAPTERS: '/admin/platform/adapters',
   CONFIGURATION: '/admin/platform/configuration',
   API_ROUTES: '/admin/api-routes',
+  APPS: '/admin/platform/apps',
 } as const;

@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 62
-- **With Tests:** 30/62 (48%)
+- **With Tests:** 31/62 (50%)
 
 **By Category:**
 
@@ -181,7 +181,7 @@ Form controls and inputs
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
-| **UICheckbox** | UICheckbox component - Checkbox input | ❌ |
+| **UICheckbox** | UICheckbox component - Checkbox input | ✅ |
 | **UIChoiceGroup** | UIChoiceGroup | ✅ |
 | **UIDatePicker** | UIDatePicker component - Date/time picker | ❌ |
 | **UIDropzone** | UIDropzone wraps content with file drop and an accessible file picker action. | ✅ |

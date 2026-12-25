@@ -107,7 +107,7 @@ export async function authorizeTool(
   if (request.readOnly || (request.name === 'report' && request.capability === 'interaction')) {
     return { allowed: true, reason: 'Read or reporting permitted' };
   }
-  if (request.capability === 'mcp_settings' && ['mcp_add', 'mcp_update', 'mcp_remove'].includes(request.name)) {
+  if (request.capability === 'mcp_settings' && ['mcp_add', 'mcp_update', 'mcp_remove', 'plugin_propose_enable'].includes(request.name)) {
     return { allowed: true, reason: 'Proposal only. Human approval is required to apply it.' };
   }
   if (request.capability === 'planning' && request.withinGrantedScope &&

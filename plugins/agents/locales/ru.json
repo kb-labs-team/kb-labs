@@ -515,6 +515,8 @@
     "connect.tokenCreated": "Токен MCP создан. Скопируйте его сейчас — он больше не будет показан.",
     "connect.tokenCreateFailed": "Не удалось создать токен MCP.",
     "connect.commandTitle": "Подключение одной командой",
+    "connect.openInCursor": "Открыть в Cursor",
+    "connect.openInCursorHint": "Используется только переменная ${KB_MCP_TOKEN}. Задайте KB_MCP_TOKEN в окружении перед подключением.",
     "connect.copyCommand": "Копировать команду",
     "connect.cliCommandLabel": "команда {label}",
     "connect.configTitle": "Конфигурация ({path})",
