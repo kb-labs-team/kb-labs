@@ -1,5 +1,15 @@
 # Product decisions log
 
+## 2026-12-25
+
+### Canonical product terminology: Marketplace, Apps, Plugins, and Adapters
+
+To keep navigation, Home `/`, Marketplace, and documentation consistent across EN and RU:
+
+- **Marketplace (`Маркетплейс`)**: ecosystem catalog and package manager for all extensible package types — currently Plugins and Adapters, and in future Workflows, Skills, and templates.
+- **Apps (`Приложения`)**: UI-bearing Studio workspace extensions that users open and pin in Studio navigation (a subset of installed packages; CLI-only plugins such as Mind/Review and Adapters live in Marketplace, not the Apps rail).
+- **Plugins / Adapters (`Плагины` / `Адаптеры`)**: concrete package kinds managed inside Marketplace.
+
 ## 2026-12-23
 
 ### Local plugin install/link ergonomics and unified `package.json` version

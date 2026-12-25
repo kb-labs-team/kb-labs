@@ -130,13 +130,14 @@ describe('Studio shell regressions', () => {
     expect(onNavigate).toHaveBeenCalledWith('/observability/prometheus-metrics');
   });
 
-  it('does not render a nested shell <main> landmark in KBMobileShell or KBPageLayout', () => {
+  it('renders exactly one shell <main> landmark in KBMobileShell and KBPageLayout', () => {
     const { container: mobileContainer } = render(
       <KBMobileShell sidebarProps={{ items: BASE_ITEMS, currentPath: '/' }}>
-        <main>Page content</main>
+        <div>Page content</div>
       </KBMobileShell>,
     );
     expect(mobileContainer.querySelectorAll('main')).toHaveLength(1);
+    expect(mobileContainer.querySelector('main')?.textContent).toContain('Page content');
 
     cleanup();
 
@@ -145,10 +146,11 @@ describe('Studio shell regressions', () => {
         breadcrumbTitle="Not Found"
         sidebarProps={{ items: BASE_ITEMS, currentPath: '/missing' }}
       >
-        <main>404 body</main>
+        <div>404 body</div>
       </KBPageLayout>,
     );
     expect(layoutContainer.querySelectorAll('main')).toHaveLength(1);
+    expect(layoutContainer.querySelector('main')?.textContent).toContain('404 body');
     expect(screen.getByTestId('studio-workspace-bar').textContent).toContain('Not Found');
   });
 });

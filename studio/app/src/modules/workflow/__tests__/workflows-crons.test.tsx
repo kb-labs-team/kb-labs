@@ -24,6 +24,14 @@ vi.mock('@kb-labs/studio-ui-kit', () => ({
 vi.mock('@kb-labs/studio-hooks', () => ({
   useData: hooks.useData,
   useMutateData: hooks.useMutateData,
+  useFormatters: () => ({
+    locale: 'en',
+    formatDate: (value?: string | number | Date | null, options?: Intl.DateTimeFormatOptions) =>
+      value ? new Intl.DateTimeFormat('en', options).format(new Date(value)) : '—',
+    formatRelativeTime: (value?: string | number | Date | null) => (value ? String(value) : '—'),
+    formatNumber: (value: number) => String(value),
+    compareText: (a: string, b: string) => a.localeCompare(b),
+  }),
   useLocale: () => ({
     locale: 'en',
     t: (key: string, _params?: Record<string, string | number>, fallback?: string) => fallback ?? key,
