@@ -27,10 +27,15 @@ export interface MarketplaceRegistryPackage {
   versions: Array<{ version: string; publishedAt: string; integrity: string }>;
 }
 
+export interface MarketplaceRegistryStatus {
+  configured?: boolean;
+  trustedInstallAvailable: boolean;
+}
+
 export interface MarketplaceRegistryDataSource {
   listPackages(query?: string): Promise<MarketplacePackageSummary[]>;
   getPackage(handle: string, name: string): Promise<MarketplaceRegistryPackage>;
-  getStatus(): Promise<{ trustedInstallAvailable: boolean }>;
+  getStatus(): Promise<MarketplaceRegistryStatus>;
   installPlugin(projectId: string, spec: string): Promise<unknown>;
   installAdapter(spec: string): Promise<unknown>;
 }

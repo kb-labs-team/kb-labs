@@ -41,12 +41,22 @@ export default defineCommand<unknown, SearchInput, SearchPackageSummary[]>({
         if (query) {
           params.q = query;
         }
-        const packages = await get<SearchPackageSummary[]>('/registry/catalog/packages', params);
+        const raw = await get<SearchPackageSummary[] | { packages: SearchPackageSummary[]; configured: boolean }>(
+          '/registry/catalog/packages',
+          params,
+        );
+        const notConfigured = !Array.isArray(raw) && raw.configured === false;
+        const packages = Array.isArray(raw) ? raw : raw.packages;
         const filtered = kind
           ? packages.filter((pkg) => pkg.primaryKind === kind)
           : packages;
 
         if (flags.json) {
+          return filtered;
+        }
+
+        if (notConfigured) {
+          ctx.ui?.info?.('Marketplace Registry is not configured. Configure marketplace.sources with "kb config" to browse Registry packages.');
           return filtered;
         }
 
