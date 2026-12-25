@@ -3347,6 +3347,9 @@ importers:
       '@ant-design/icons':
         specifier: ^5.4.0
         version: 5.6.1(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@kb-labs/sdk':
+        specifier: workspace:*
+        version: link:../../sdk/sdk
       '@tanstack/react-query':
         specifier: ^5.0.0
         version: 5.97.0(react@19.2.5)
@@ -3366,9 +3369,6 @@ importers:
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../infra/devkit
-      '@kb-labs/sdk':
-        specifier: workspace:*
-        version: link:../../sdk/sdk
       '@kb-labs/studio-plugin-tools':
         specifier: workspace:*
         version: link:../../studio/plugin-tools
@@ -3387,6 +3387,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.0.0
         version: 19.2.3(@types/react@19.2.14)
+      eslint:
+        specifier: ^9
+        version: 9.39.4(jiti@2.6.1)
       rimraf:
         specifier: ^6.0.1
         version: 6.1.4

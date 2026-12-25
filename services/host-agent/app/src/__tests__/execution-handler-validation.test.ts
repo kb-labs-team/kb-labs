@@ -1634,9 +1634,13 @@ describe('ExecutionHandler — cloud container isolation', () => {
       expect(typeof manifestJson.engines?.node).toBe('string');
       // Actually execute runtimePackageManifest against the staged bootstrap URL
       const { pathToFileURL } = await import('node:url');
-      const { runtimePackageManifest } = await import(
-        '../../../../../core/plugin-runtime/src/platform-resolve/node-engine.mjs'
-      );
+      const bootstrapEntry = createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/bootstrap');
+      const nodeEngineUrl = pathToFileURL(
+        join(dirname(bootstrapEntry), '..', '..', 'src', 'platform-resolve', 'node-engine.mjs'),
+      ).href;
+      const { runtimePackageManifest } = (await import(nodeEngineUrl)) as {
+        runtimePackageManifest: (entryUrl: URL) => string;
+      };
       expect(runtimePackageManifest(pathToFileURL(join(stagedBoot.stagedBootstrapDir, 'bootstrap.js')))).toBe(
         stagedManifestPath,
       );

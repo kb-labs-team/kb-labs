@@ -16,13 +16,13 @@ export async function readGatewaySuccess<T>(response: Response): Promise<T> {
         parsed = JSON.parse(trimmed);
       } catch {
         throw Object.assign(new Error('Malformed NDJSON execution stream frame.'), {
-          code: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          code: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
           events,
         });
       }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw Object.assign(new Error('Malformed NDJSON execution stream frame.'), {
-          code: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          code: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
           events,
         });
       }
@@ -57,7 +57,7 @@ export async function readGatewaySuccess<T>(response: Response): Promise<T> {
     const cancelledEvent = events.find((event) => event.type === 'execution:cancelled');
     if (cancelledEvent) {
       throw Object.assign(new Error('Execution was cancelled.'), {
-        code: 'KB_EXECUTION_CANCELLED',
+        code: 'KB_RUNTIME_REQUEST_CANCELLED',
         events,
       });
     }
@@ -74,7 +74,7 @@ export async function readGatewaySuccess<T>(response: Response): Promise<T> {
       throw Object.assign(
         new Error('Incomplete NDJSON execution stream: missing terminal execution:done event.'),
         {
-          code: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          code: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
           events,
         },
       );

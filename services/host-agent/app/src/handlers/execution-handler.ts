@@ -43,7 +43,7 @@ import {
   createContainerExecutionSpec,
   requireAttachedEnvironmentProvider,
   StdioExecutionTransport,
-} from '@kb-labs/plugin-execution-factory/construct';
+} from '@kb-labs/plugin-execution-factory';
 const DOCKER_ENV_ADAPTER_PKG = '@kb-labs/adapters-environment-docker';
 
 async function loadDockerEnvironmentProvider(config: {

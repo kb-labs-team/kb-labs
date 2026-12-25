@@ -445,46 +445,46 @@ describe('ExecutionSettings residency inheritance and cloud outage confirmation'
 
     try {
       const scenarios: Array<{ label: string; body: string; expectedCode: string }> = [
-        { label: 'empty stream', body: '', expectedCode: 'KB_PROTOCOL_INCOMPLETE_STREAM' },
+        { label: 'empty stream', body: '', expectedCode: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE' },
         {
           label: 'truncated stream without execution:done',
           body: `${JSON.stringify({ type: 'execution:output', data: 'partial\n' })}\n`,
-          expectedCode: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          expectedCode: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
         },
         {
           label: 'malformed JSON frame',
           body: '{"type":"execution:output"\n',
-          expectedCode: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          expectedCode: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
         },
         {
           label: 'null frame',
           body: 'null\n',
-          expectedCode: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          expectedCode: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
         },
         {
           label: 'execution:cancelled without execution:done',
           body: `${JSON.stringify({ type: 'execution:cancelled', reason: 'user' })}\n`,
-          expectedCode: 'KB_EXECUTION_CANCELLED',
+          expectedCode: 'KB_RUNTIME_REQUEST_CANCELLED',
         },
         {
           label: 'execution:cancelled followed by execution:done exitCode 130',
           body: `${JSON.stringify({ type: 'execution:cancelled', reason: 'user' })}\n${JSON.stringify({ type: 'execution:done', exitCode: 130 })}\n`,
-          expectedCode: 'KB_EXECUTION_CANCELLED',
+          expectedCode: 'KB_RUNTIME_REQUEST_CANCELLED',
         },
         {
           label: 'execution:done exitCode 0 followed by execution:cancelled',
           body: `${JSON.stringify({ type: 'execution:done', exitCode: 0 })}\n${JSON.stringify({ type: 'execution:cancelled', reason: 'late' })}\n`,
-          expectedCode: 'KB_EXECUTION_CANCELLED',
+          expectedCode: 'KB_RUNTIME_REQUEST_CANCELLED',
         },
         {
           label: 'execution:done followed by trailing stdout frame',
           body: `${JSON.stringify({ type: 'execution:done', exitCode: 0 })}\n${JSON.stringify({ type: 'execution:output', data: 'trailing\n' })}\n`,
-          expectedCode: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          expectedCode: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
         },
         {
           label: 'duplicate execution:done frames',
           body: `${JSON.stringify({ type: 'execution:done', exitCode: 0 })}\n${JSON.stringify({ type: 'execution:done', exitCode: 0 })}\n`,
-          expectedCode: 'KB_PROTOCOL_INCOMPLETE_STREAM',
+          expectedCode: 'KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE',
         },
       ];
 

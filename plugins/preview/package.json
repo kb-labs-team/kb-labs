@@ -27,7 +27,8 @@
   },
   "files": [
     "dist",
-    "locales"
+    "locales",
+    "README.md"
   ],
   "scripts": {
     "build": "tsup --config tsup.config.ts && node -e \"const fs=require('node:fs');fs.rmSync('dist/locales',{recursive:true,force:true});fs.cpSync('locales','dist/locales',{recursive:true});\" && pnpm run build:studio",
@@ -35,18 +36,20 @@
     "build:studio": "rspack build --config rspack.studio.config.mjs",
     "clean": "rimraf dist",
     "dev": "tsup --config tsup.config.ts --watch",
+    "lint": "eslint src --ext .ts",
+    "lint:fix": "eslint . --fix",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",
-    "@kb-labs/sdk": "workspace:*",
     "@kb-labs/studio-plugin-tools": "workspace:*",
     "@rspack/cli": "^2.2.8",
     "@rspack/core": "^2.2.8",
     "@types/node": "^24.3.3",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "eslint": "^9",
     "rimraf": "^6.0.1",
     "tsup": "^8.5.0",
     "typescript": "^5.6.3",
