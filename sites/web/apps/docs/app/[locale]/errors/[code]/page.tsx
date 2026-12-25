@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { getTranslations } from 'next-intl/server';
 import { DocsLayout } from '@/components/DocsLayout';
 import { ErrorDetailPage } from '@/components/ErrorCatalog';
 import {
@@ -39,17 +40,17 @@ export default async function ErrorCodeRoute({ params }: Props) {
   const entry = findKbCreateError(code);
   if (!entry) notFound();
 
-  const isRu = locale === 'ru';
+  const t = await getTranslations({ locale, namespace: 'errors' });
   const related = getKbCreateErrorsByCategory(entry.category)
     .filter((item) => item.code !== entry.code)
     .slice(0, 6);
 
   const toc = [
-    { id: 'cause', text: isRu ? 'Причина' : 'Cause', level: 2 as const },
-    { id: 'fix', text: isRu ? 'Как исправить' : 'Fix', level: 2 as const },
-    { id: 'inspect-logs', text: isRu ? 'Проверка логов и doctor' : 'Inspect logs and doctor', level: 2 as const },
+    { id: 'cause', text: t('tocCause'), level: 2 as const },
+    { id: 'fix', text: t('tocFix'), level: 2 as const },
+    { id: 'inspect-logs', text: t('tocDetailInspectLogs'), level: 2 as const },
     ...(related.length > 0
-      ? [{ id: 'related', text: isRu ? 'Связанные коды' : 'Related error codes', level: 2 as const }]
+      ? [{ id: 'related', text: t('tocRelated'), level: 2 as const }]
       : []),
   ];
 

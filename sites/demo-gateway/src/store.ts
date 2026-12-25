@@ -7,7 +7,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import type { DemoErrorCode } from './envelope.js';
+import type { DemoErrorCode, DemoErrorDetails } from './envelope.js';
 
 export const DEMO_PROJECT_ID = 'prj_demo_kb_labs';
 export const DEMO_PROJECT_NAME = 'demo-app';
@@ -63,7 +63,7 @@ export class DemoStoreError extends Error {
     public readonly options: {
       cause?: string;
       hint?: string;
-      details?: Record<string, string>;
+      details?: DemoErrorDetails;
     } = {},
   ) {
     super(message);

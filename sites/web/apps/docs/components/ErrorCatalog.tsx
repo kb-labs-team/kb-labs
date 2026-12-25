@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import {
   KB_CREATE_ERROR_CATEGORIES,
   KB_CREATE_ERRORS,
@@ -9,10 +10,13 @@ import {
 } from '@/lib/kb-create-errors';
 import s from './ErrorCatalog.module.css';
 
-function CopyCommandBlock({ commands, locale }: { commands: string[]; locale: string }) {
+const LOG_PATH = '<dataDir>/logs/kb-create.jsonl';
+const DOSSIER_PATH = '<correlationId>.json';
+
+function CopyCommandBlock({ commands }: { commands: string[] }) {
   const [copied, setCopied] = useState(false);
+  const t = useTranslations('errors');
   const text = commands.join('\n');
-  const isRu = locale === 'ru';
 
   const handleCopy = async () => {
     try {
@@ -29,7 +33,7 @@ function CopyCommandBlock({ commands, locale }: { commands: string[]; locale: st
       <div className={s.commandHeader}>
         <span className={s.commandLang}>bash</span>
         <button type="button" className={s.copyBtn} onClick={() => void handleCopy()}>
-          {copied ? (isRu ? 'Скопировано' : 'Copied') : isRu ? 'Копировать' : 'Copy'}
+          {copied ? t('copied') : t('copy')}
         </button>
       </div>
       <pre className={s.commandPre}>
@@ -41,6 +45,7 @@ function CopyCommandBlock({ commands, locale }: { commands: string[]; locale: st
 
 export function ErrorIndexPage({ locale }: { locale: string }) {
   const [query, setQuery] = useState('');
+  const t = useTranslations('errors');
   const isRu = locale === 'ru';
   const normalized = query.trim().toLowerCase();
 
@@ -64,37 +69,17 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
 
   return (
     <div>
-      <p>
-        {isRu
-          ? 'Ниже собраны коды ошибок kb-create, которые печатаются в терминале и записываются в структурированный журнал операций. Нажмите на код, чтобы открыть причину и команды для исправления.'
-          : 'This index lists every error code emitted by kb-create in terminal output and structured logs. Open any code for its cause and exact recovery commands.'}
-      </p>
+      <p>{t('intro')}</p>
 
-      <h2 id="inspect-logs">
-        {isRu ? 'Как смотреть логи и запускать doctor' : 'Inspect logs and run doctor'}
-      </h2>
+      <h2 id="inspect-logs">{t('tocInspectLogs')}</h2>
       <p>
-        {isRu ? (
-          <>
-            Каждая операция <code>kb-create</code> дописывает одну JSON-строку в{' '}
-            <code>&lt;dataDir&gt;/logs/kb-create.jsonl</code> с правами <code>0600</code>. Секреты
-            автоматически заменяются на <code>[REDACTED]</code>. По умолчанию <code>dataDir</code> —
-            это <code>~/.local/share/kb-create</code> (или <code>$XDG_DATA_HOME/kb-create</code>,
-            если переменная задана).
-          </>
-        ) : (
-          <>
-            Every <code>kb-create</code> operation appends one JSON line to{' '}
-            <code>&lt;dataDir&gt;/logs/kb-create.jsonl</code> with mode <code>0600</code>. Secrets
-            are redacted automatically before write. By default <code>dataDir</code> is{' '}
-            <code>~/.local/share/kb-create</code> (or <code>$XDG_DATA_HOME/kb-create</code> when
-            set).
-          </>
-        )}
+        {t.rich('inspectLogsBody', {
+          logPath: LOG_PATH,
+          code: (chunks) => <code>{chunks}</code>,
+        })}
       </p>
 
       <CopyCommandBlock
-        locale={locale}
         commands={[
           'tail -n 20 "${XDG_DATA_HOME:-$HOME/.local/share}/kb-create/logs/kb-create.jsonl"',
           'kb-create doctor',
@@ -103,26 +88,13 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
       />
 
       <div className={s.infoBox}>
-        {isRu ? (
-          <>
-            При сбое установки может создаваться файл диагностики{' '}
-            <code>&lt;correlationId&gt;.json</code> (права <code>0600</code>, секреты скрыты). Путь к
-            нему печатается в подсказке ошибки и хранится в поле <code>diagnosticPath</code>. Чтобы
-            направить ссылки из CLI на свой сервер документации, задайте{' '}
-            <code>KB_DOCS_BASE_URL</code>.
-          </>
-        ) : (
-          <>
-            Failed install operations may also write a diagnostic dossier{' '}
-            <code>&lt;correlationId&gt;.json</code> (mode <code>0600</code>, secret-redacted). Its
-            path appears in the error hint and in the <code>diagnosticPath</code> field of{' '}
-            <code>kb-create.jsonl</code>. Set <code>KB_DOCS_BASE_URL</code> to override the default{' '}
-            <code>https://docs.kblabs.ru</code> link base.
-          </>
-        )}
+        {t.rich('diagnosticDossierNote', {
+          dossierPath: DOSSIER_PATH,
+          code: (chunks) => <code>{chunks}</code>,
+        })}
       </div>
 
-      <h2 id="error-codes">{isRu ? 'Коды ошибок' : 'Error codes'}</h2>
+      <h2 id="error-codes">{t('tocErrorCodes')}</h2>
 
       <div className={s.filterWrap}>
         <input
@@ -130,17 +102,11 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
           className={s.filterInput}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={
-            isRu
-              ? 'Фильтр по коду, стадии или описанию (например, PORT_IN_USE)'
-              : 'Filter by code, stage, or description (for example, PORT_IN_USE)'
-          }
-          aria-label={isRu ? 'Фильтр кодов ошибок' : 'Filter error codes'}
+          placeholder={t('filterPlaceholder')}
+          aria-label={t('filterAriaLabel')}
         />
         <div className={s.filterCount}>
-          {isRu
-            ? `Показано ${filtered.length} из ${KB_CREATE_ERRORS.length} кодов`
-            : `Showing ${filtered.length} of ${KB_CREATE_ERRORS.length} codes`}
+          {t('filterCount', { shown: filtered.length, total: KB_CREATE_ERRORS.length })}
         </div>
       </div>
 
@@ -157,9 +123,7 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
       )}
 
       {grouped.length === 0 ? (
-        <div className={s.emptyState}>
-          {isRu ? 'По этому запросу коды не найдены.' : 'No error codes match this filter.'}
-        </div>
+        <div className={s.emptyState}>{t('emptyState')}</div>
       ) : (
         grouped.map((group) => (
           <section key={group.id}>
@@ -169,10 +133,10 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
               <table>
                 <thead>
                   <tr>
-                    <th>{isRu ? 'Код' : 'Code'}</th>
-                    <th>{isRu ? 'Стадия' : 'Stage'}</th>
-                    <th>{isRu ? 'Повтор' : 'Retry'}</th>
-                    <th>{isRu ? 'Описание' : 'Summary'}</th>
+                    <th>{t('colCode')}</th>
+                    <th>{t('colStage')}</th>
+                    <th>{t('colRetry')}</th>
+                    <th>{t('colSummary')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -186,7 +150,7 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
                       <td>
                         <code>{entry.stage}</code>
                       </td>
-                      <td>{entry.retryable ? (isRu ? 'да' : 'yes') : isRu ? 'нет' : 'no'}</td>
+                      <td>{entry.retryable ? t('retryYes') : t('retryNo')}</td>
                       <td>{entry.summary}</td>
                     </tr>
                   ))}
@@ -198,17 +162,9 @@ export function ErrorIndexPage({ locale }: { locale: string }) {
       )}
 
       <p>
-        {isRu ? (
-          <>
-            Общие коды ошибок платформы (CLI, REST API, плагины, workflow) описаны в{' '}
-            <Link href={`/${locale}/reference/errors`}>справочнике кодов ошибок</Link>.
-          </>
-        ) : (
-          <>
-            For general platform error codes (CLI, REST API, plugins, workflows), see{' '}
-            <Link href={`/${locale}/reference/errors`}>Reference: Error Codes</Link>.
-          </>
-        )}
+        {t.rich('platformErrorsNote', {
+          link: (chunks) => <Link href={`/${locale}/reference/errors`}>{chunks}</Link>,
+        })}
       </p>
     </div>
   );
@@ -223,7 +179,7 @@ export function ErrorDetailPage({
   related: KbCreateErrorEntry[];
   locale: string;
 }) {
-  const isRu = locale === 'ru';
+  const t = useTranslations('errors');
 
   return (
     <div>
@@ -236,59 +192,39 @@ export function ErrorDetailPage({
         </span>
       </div>
 
-      <h2 id="cause">{isRu ? 'Причина' : 'Cause'}</h2>
+      <h2 id="cause">{t('tocCause')}</h2>
       <p>{entry.cause}</p>
 
-      <h2 id="fix">{isRu ? 'Как исправить' : 'Fix'}</h2>
+      <h2 id="fix">{t('tocFix')}</h2>
       <ol>
         {entry.fixSteps.map((step) => (
           <li key={step}>{step}</li>
         ))}
       </ol>
-      <CopyCommandBlock locale={locale} commands={entry.fixCommands} />
+      <CopyCommandBlock commands={entry.fixCommands} />
 
-      <h2 id="inspect-logs">{isRu ? 'Проверка логов и doctor' : 'Inspect logs and doctor'}</h2>
+      <h2 id="inspect-logs">{t('tocDetailInspectLogs')}</h2>
       <p>
-        {isRu ? (
-          <>
-            Найдите эту ошибку в локальном журнале{' '}
-            <code>&lt;dataDir&gt;/logs/kb-create.jsonl</code> (права <code>0600</code>, секреты
-            скрыты) и проверьте состояние установки командой <code>kb-create doctor</code>.
-          </>
-        ) : (
-          <>
-            Filter your local log at <code>&lt;dataDir&gt;/logs/kb-create.jsonl</code> (mode{' '}
-            <code>0600</code>, secret-redacted) for this code, then inspect the installation with{' '}
-            <code>kb-create doctor</code>.
-          </>
-        )}
+        {t.rich('detailLogBody', {
+          logPath: LOG_PATH,
+          code: (chunks) => <code>{chunks}</code>,
+        })}
       </p>
       <CopyCommandBlock
-        locale={locale}
         commands={[
           `grep "${entry.code}" "\${XDG_DATA_HOME:-$HOME/.local/share}/kb-create/logs/kb-create.jsonl"`,
           'kb-create doctor',
         ]}
       />
       <p>
-        {isRu ? (
-          <>
-            Если в записи журнала есть поле <code>diagnosticPath</code>, откройте этот JSON-файл
-            (права <code>0600</code>, секреты заменены на <code>[REDACTED]</code>) перед тем, как
-            прикладывать <code>correlationId</code> к отчёту.
-          </>
-        ) : (
-          <>
-            If the log line includes a <code>diagnosticPath</code> field, inspect that JSON dossier
-            (mode <code>0600</code>, secrets replaced with <code>[REDACTED]</code>) and include its{' '}
-            <code>correlationId</code> when filing a bug report.
-          </>
-        )}
+        {t.rich('detailDossierBody', {
+          code: (chunks) => <code>{chunks}</code>,
+        })}
       </p>
 
       {related.length > 0 && (
         <>
-          <h2 id="related">{isRu ? 'Связанные коды' : 'Related error codes'}</h2>
+          <h2 id="related">{t('tocRelated')}</h2>
           <ul className={s.relatedGrid}>
             {related.map((item) => (
               <li key={item.code} className={s.relatedCard}>
@@ -303,9 +239,7 @@ export function ErrorDetailPage({
       )}
 
       <p>
-        <Link href={`/${locale}/errors`}>
-          {isRu ? '← Все коды ошибок kb-create' : '← All kb-create error codes'}
-        </Link>
+        <Link href={`/${locale}/errors`}>{t('backToAll')}</Link>
       </p>
     </div>
   );

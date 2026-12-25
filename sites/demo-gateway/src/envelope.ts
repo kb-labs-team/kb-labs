@@ -41,6 +41,14 @@ export type DemoErrorCode =
   | 'KB_RUNTIME_INPUT_INVALID'
   | 'KB_RUNTIME_RESOURCE_NOT_FOUND';
 
+export interface DemoErrorDetails {
+  permission?: string;
+  gatewayUrl?: string;
+  field?: string;
+  adapter?: string;
+  method?: string;
+}
+
 export interface DemoErrorEnvelope {
   code: DemoErrorCode;
   area: DemoErrorArea;
@@ -51,7 +59,7 @@ export interface DemoErrorEnvelope {
   cause?: string;
   hint: string;
   correlationId?: string;
-  details?: Record<string, string>;
+  details?: DemoErrorDetails;
 }
 
 export interface UxSuccessEnvelope<T> {
@@ -86,7 +94,7 @@ export function createUxError(
     cause?: string;
     hint?: string;
     correlationId?: string;
-    details?: Record<string, string>;
+    details?: DemoErrorDetails;
   } = {},
 ): UxFailureEnvelope {
   let envelope: DemoErrorEnvelope;
