@@ -57,6 +57,9 @@ info() { printf "%s[INFO]%s %s\n" "$C_CYAN" "$C_RESET" "$1"; }
 ok() { printf "%s[ OK ]%s %s\n" "$C_GREEN" "$C_RESET" "$1"; }
 warn() { printf "%s[WARN]%s %s\n" "$C_YELLOW" "$C_RESET" "$1"; }
 err() { printf "%s[ERR ]%s %s\n" "$C_RED" "$C_RESET" "$1" >&2; }
+install_troubleshoot_hint() {
+  printf "  Next: inspect the message above and check %s/install#troubleshooting\n" "${KB_DOCS_BASE_URL:-https://docs.kblabs.ru}" >&2
+}
 
 # The source is recorded as provenance; do not persist URL userinfo.
 case "$DOWNLOAD_BASE_URL" in
@@ -238,14 +241,21 @@ cleanup() {
 trap cleanup EXIT
 
 info "Downloading ${BINARY_FILE}..."
-curl_download_with_fallback "$BINARY_REL_PATH" "$TMP_BIN"
+curl_download_with_fallback "$BINARY_REL_PATH" "$TMP_BIN" || {
+  install_troubleshoot_hint
+  exit 1
+}
 
 info "Downloading checksums..."
-curl_download_with_fallback "$CHECKSUMS_REL_PATH" "$TMP_SUM"
+curl_download_with_fallback "$CHECKSUMS_REL_PATH" "$TMP_SUM" || {
+  install_troubleshoot_hint
+  exit 1
+}
 
 EXPECTED="$(grep "  ${BINARY_FILE}$" "$TMP_SUM" | awk '{print $1}' | head -n 1)"
 if [ -z "$EXPECTED" ]; then
   err "Checksum for ${BINARY_FILE} not found in checksums.txt."
+  install_troubleshoot_hint
   exit 1
 fi
 
@@ -255,6 +265,7 @@ elif command -v shasum >/dev/null 2>&1; then
   ACTUAL="$(shasum -a 256 "$TMP_BIN" | awk '{print $1}')"
 else
   err "Neither sha256sum nor shasum found for checksum verification."
+  install_troubleshoot_hint
   exit 1
 fi
 
@@ -262,6 +273,7 @@ if [ "$EXPECTED" != "$ACTUAL" ]; then
   err "Checksum mismatch for ${BINARY_FILE}."
   err "Expected: $EXPECTED"
   err "Actual:   $ACTUAL"
+  install_troubleshoot_hint
   exit 1
 fi
 
@@ -366,5 +378,16 @@ if [ -n "$INDEX_DEST" ]; then
   ok "Release index verified and saved to $INDEX_DEST"
 fi
 echo ""
+if [ -z "${KB_INSTALL_NO_LAUNCH:-}" ] && [ -t 1 ] && [ -r /dev/tty ]; then
+  printf "%sStart KB Labs setup now? [Y/n]%s " "$C_BOLD" "$C_RESET"
+  if IFS= read -r _kb_launch_ans </dev/tty; then
+    case "$_kb_launch_ans" in
+      ''|y|Y|yes|YES|Yes)
+        echo ""
+        exec "$DEST" </dev/tty
+        ;;
+    esac
+  fi
+fi
 printf "%sGet started:%s\n" "$C_BOLD" "$C_RESET"
-printf "  %skb-create install%s\n" "$C_DIM" "$C_RESET"
+printf "  %skb-create%s\n" "$C_DIM" "$C_RESET"

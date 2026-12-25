@@ -594,6 +594,32 @@ SHIM
   pass "mirror 500 no fallback: fails closed without falling back"
 }
 
+test_recommends_bare_kb_create_and_no_launch() {
+  FAKE_CHECKSUM_LINE="${FAKE_SHA256}  ${BINARY_FILE}"
+  FAKE_STABLE_TAG="v2.122.0-binaries"
+  RUN_HOME="$(mktemp -d)"
+  local fakebin
+  fakebin="$(mktemp -d)"
+  write_fake_curl "$fakebin"
+  curated_path "$fakebin"
+  RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_STABLE_TAG="$FAKE_STABLE_TAG" \
+    FAKE_CHECKSUM_LINE="$FAKE_CHECKSUM_LINE" FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" \
+    KB_INSTALL_NO_LAUNCH=1 "$SYS_BASH" "$INSTALL_SH" 2>&1)"
+  RUN_CODE=$?
+  if [ "$RUN_CODE" -ne 0 ]; then
+    fail "bare kb-create CTA" "expected exit 0, got $RUN_CODE. Output:\n$RUN_OUT"
+    return
+  fi
+  case "$RUN_OUT" in
+    *"Get started:"*"  kb-create"*) ;;
+    *) fail "bare kb-create CTA" "expected bare kb-create CTA in output:\n$RUN_OUT"; return ;;
+  esac
+  case "$RUN_OUT" in
+    *"  kb-create install"*) fail "bare kb-create CTA" "legacy 'kb-create install' CTA remained:\n$RUN_OUT"; return ;;
+  esac
+  pass "bare kb-create CTA: recommends bare kb-create and honors KB_INSTALL_NO_LAUNCH=1"
+}
+
 # ── run everything ───────────────────────────────────────────────────────────
 
 if [ ! -f "$INSTALL_SH" ]; then
@@ -629,6 +655,7 @@ test_channel_missing_value
 test_canary_pointer_missing
 test_help_flag
 test_unknown_argument
+test_recommends_bare_kb_create_and_no_launch
 
 echo ""
 echo "── install.sh test summary ──"

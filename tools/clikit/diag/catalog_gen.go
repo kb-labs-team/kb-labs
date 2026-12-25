@@ -325,6 +325,7 @@ const (
 	KB_CREATE_DOWNLOAD_BASE_URL                   = "KB_CREATE_DOWNLOAD_BASE_URL"
 	KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO = "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO"
 	KB_CREATE_PROCESS_IDENTITY                    = "KB_CREATE_PROCESS_IDENTITY"
+	KB_CREATE_PRODUCT_UI                          = "KB_CREATE_PRODUCT_UI"
 	KB_DEPLOY_BASE_REF                            = "KB_DEPLOY_BASE_REF"
 	KB_DEVKIT_FAIL_LINES                          = "KB_DEVKIT_FAIL_LINES"
 	KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY             = "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY"
@@ -340,6 +341,7 @@ const (
 	KB_DEV_PROJECT_ROOT                           = "KB_DEV_PROJECT_ROOT"
 	KB_DEV_RUNTIME_DIR                            = "KB_DEV_RUNTIME_DIR"
 	KB_DEV_SERVICE                                = "KB_DEV_SERVICE"
+	KB_DOCS_BASE_URL                              = "KB_DOCS_BASE_URL"
 	KB_ENV_HOME                                   = "KB_ENV_HOME"
 	KB_ENV_OFFSET                                 = "KB_ENV_OFFSET"
 	KB_ENV_SHELL                                  = "KB_ENV_SHELL"
@@ -370,6 +372,7 @@ const (
 	KB_JOURNEY_VIEWER_PASSWORD                    = "KB_JOURNEY_VIEWER_PASSWORD"
 	KB_LOG_FILE                                   = "KB_LOG_FILE"
 	KB_NET_OFFSET                                 = "KB_NET_OFFSET"
+	KB_NO_OPEN                                    = "KB_NO_OPEN"
 	KB_PLATFORM_ROOT                              = "KB_PLATFORM_ROOT"
 	KB_PROJECT_ID                                 = "KB_PROJECT_ID"
 	KB_PROJECT_ROOT                               = "KB_PROJECT_ROOT"
@@ -379,6 +382,7 @@ const (
 	KB_SOCKET_PATH                                = "KB_SOCKET_PATH"
 	KB_STUDIO_PORT                                = "KB_STUDIO_PORT"
 	KB_STUDIO_URL                                 = "KB_STUDIO_URL"
+	KB_TELEMETRY                                  = "KB_TELEMETRY"
 	KB_TEST_DEADLINE_SCALE                        = "KB_TEST_DEADLINE_SCALE"
 	KB_TEST_REGISTRY_URL                          = "KB_TEST_REGISTRY_URL"
 	KB_URL_PASSWORD                               = "KB_URL_PASSWORD"
@@ -392,6 +396,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_CREATE_DOWNLOAD_BASE_URL,
 		KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO,
 		KB_CREATE_PROCESS_IDENTITY,
+		KB_CREATE_PRODUCT_UI,
 		KB_DEPLOY_BASE_REF,
 		KB_DEVKIT_FAIL_LINES,
 		KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY,
@@ -407,6 +412,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_DEV_PROJECT_ROOT,
 		KB_DEV_RUNTIME_DIR,
 		KB_DEV_SERVICE,
+		KB_DOCS_BASE_URL,
 		KB_ENV_HOME,
 		KB_ENV_OFFSET,
 		KB_ENV_SHELL,
@@ -437,6 +443,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_JOURNEY_VIEWER_PASSWORD,
 		KB_LOG_FILE,
 		KB_NET_OFFSET,
+		KB_NO_OPEN,
 		KB_PLATFORM_ROOT,
 		KB_PROJECT_ID,
 		KB_PROJECT_ROOT,
@@ -446,6 +453,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_SOCKET_PATH,
 		KB_STUDIO_PORT,
 		KB_STUDIO_URL,
+		KB_TELEMETRY,
 		KB_TEST_DEADLINE_SCALE,
 		KB_TEST_REGISTRY_URL,
 		KB_URL_PASSWORD,

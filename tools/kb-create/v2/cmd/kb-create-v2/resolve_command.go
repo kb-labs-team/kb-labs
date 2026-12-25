@@ -37,6 +37,7 @@ type planInput struct {
 	Direct        directRequest
 	ScenarioID    string
 	Answers       string
+	Preset        string
 	Resume        bool
 	Executable    string
 	KnownGateways []gateway.Root
@@ -59,14 +60,14 @@ type planResult struct {
 }
 
 type planCommandInput struct {
-	Index, RequestFile, ConfigFile, ScenarioID, Answers, Executable string
-	RetryCommand                                                    string
-	Direct                                                          directRequest
-	Resume                                                          bool
-	KnownGateways                                                   []gateway.Root
-	TelemetryEndpoint                                               string
-	TelemetryConsent                                                bool
-	Arguments                                                       []string
+	Index, RequestFile, ConfigFile, ScenarioID, Answers, Preset, Executable string
+	RetryCommand                                                            string
+	Direct                                                                  directRequest
+	Resume                                                                  bool
+	KnownGateways                                                           []gateway.Root
+	TelemetryEndpoint                                                       string
+	TelemetryConsent                                                        bool
+	Arguments                                                               []string
 }
 
 func executePlan(_ context.Context, request planCommandInput) (planResult, *diag.Diag) {
@@ -79,7 +80,7 @@ func executePlan(_ context.Context, request planCommandInput) (planResult, *diag
 	}()
 
 	resolved, failure := resolvePlan(planInput{Index: request.Index, RequestFile: request.RequestFile, ConfigFile: request.ConfigFile, Direct: request.Direct,
-		Operation: "plan", ScenarioID: request.ScenarioID, Answers: request.Answers, Resume: request.Resume,
+		Operation: "plan", ScenarioID: request.ScenarioID, Answers: request.Answers, Preset: request.Preset, Resume: request.Resume,
 		Executable: request.Executable, KnownGateways: request.KnownGateways, Arguments: request.Arguments})
 	if failure != nil {
 		return planResult{}, failure
@@ -382,6 +383,9 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 		input.Index = savedReleaseIndex(home)
 	}
+	if input.ScenarioID != "" && input.Preset != "" {
+		return resolvedPlan{}, failure("KB_INSTALL_SCENARIO_INVALID", "cannot specify both --preset and --scenario", "Pass either --preset <id> or --scenario <id>, not both, then retry.", nil)
+	}
 	var config installConfig
 	if input.ConfigFile != "" {
 		var configErr error
@@ -656,12 +660,31 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 				return resolvedPlan{}, explicitCLIFailure(requestErr, input)
 			}
 		}
-		if input.ScenarioID != "" {
+		if input.ScenarioID != "" || input.Preset != "" {
 			if failure := validateInstallTarget(request.PlatformRoot); failure != nil {
 				return resolvedPlan{}, failure
 			}
 		}
-		if input.ScenarioID != "" {
+		if input.Preset != "" {
+			preset, ok := scenario.LookupPreset(input.Preset)
+			if !ok {
+				return resolvedPlan{}, failure(contracts.CodeWizardInputInvalid, fmt.Sprintf("preset %q is not available", input.Preset), "Choose one of: "+strings.Join(scenario.PresetIDs(), ", ")+".", nil)
+			}
+			var extraAnswers map[string]json.RawMessage
+			if input.Answers != "" {
+				if err := json.Unmarshal([]byte(input.Answers), &extraAnswers); err != nil {
+					return resolvedPlan{}, failure("KB_INSTALL_SCENARIO_INVALID", "preset answers could not be decoded", "pass a valid JSON object to --scenario-answers", err)
+				}
+			}
+			if input.Direct.Components == nil && input.ConfigFile == "" {
+				request.Components = nil
+			}
+			compiledRequest, compileErr := scenario.CompilePreset(preset, request, extraAnswers)
+			if compileErr != nil {
+				return resolvedPlan{}, failure("KB_INSTALL_SCENARIO_INVALID", "preset could not be compiled", "inspect preset answers and manifest requirements", compileErr)
+			}
+			request = compiledRequest
+		} else if input.ScenarioID != "" {
 			ids, idsErr := scenario.IDs()
 			if idsErr != nil {
 				return resolvedPlan{}, failure("KB_INSTALL_SCENARIO_INVALID", "scenario catalog could not be read", "reinstall kb-create", idsErr)

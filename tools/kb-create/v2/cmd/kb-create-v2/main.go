@@ -119,6 +119,7 @@ type commandDependencies struct {
 	NodeCheck        func() error
 	InstallInput     io.Reader
 	InstallOutput    io.Writer
+	OpenBrowser      func(string) error
 	ProjectRegistrar func(string, string) (projectRegistrationResult, error)
 	Marketplace      marketplace.InstallClient
 	Command          *cobra.Command
@@ -131,6 +132,7 @@ func productionCommandDependencies(command *cobra.Command) commandDependencies {
 		NodeCheck:     func() error { return preflight.EnsureNode(nil) },
 		InstallInput:  clikitcommand.FromCommand(command).Input(),
 		InstallOutput: clikitcommand.FromCommand(command).ProgressWriter(),
+		OpenBrowser:   openBrowserURL,
 		Command:       command,
 		Executable:    executablePath(),
 		ProjectRegistrar: func(platformRoot, projectRoot string) (projectRegistrationResult, error) {
