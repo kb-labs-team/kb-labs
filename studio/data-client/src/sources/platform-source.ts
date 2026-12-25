@@ -126,7 +126,32 @@ export interface FreshGatewayHealth {
   activeConfigRevision?: string;
 }
 
-export type PlatformMcpScope = 'platform' | 'project';
+export type PlatformMcpScope = 'platform' | 'project' | 'user';
+
+export interface PlatformMcpPolicy {
+  allowUserMcpServers: boolean;
+}
+
+export interface PlatformMcpProposal {
+  proposalId: string;
+  scope: 'platform' | 'project';
+  projectId?: string;
+  tenantId: string;
+  requestedByActorId: string;
+  operation: 'add' | 'update' | 'remove';
+  serverId: string;
+  config?: PlatformMcpServerConfig;
+  reason?: string;
+  sessionId?: string;
+  activityId?: string;
+  interactionId?: string;
+  status: 'pending' | 'approved' | 'declined';
+  applied: boolean;
+  createdAt: string;
+  resolvedAt?: string;
+  resolvedByActorId?: string;
+  receiptId?: string;
+}
 
 export interface PlatformMcpServerConfig {
   id: string;
@@ -157,7 +182,9 @@ export interface PlatformMcpServersSnapshot {
   projectId?: string;
   servers: PlatformMcpServerConfig[];
   inheritedPlatformServers: PlatformMcpServerConfig[];
+  sharedServerIds?: string[];
   effectiveServers?: PlatformEffectiveMcpServerConfig[];
+  mcpPolicy?: PlatformMcpPolicy;
   builtin?: PlatformBuiltinMcpEndpoint;
   securedMode: boolean;
   mcpAuthRequired: boolean;
@@ -231,4 +258,8 @@ export interface PlatformDataSource {
   saveMcpServer?(input: SavePlatformMcpServerInput): Promise<SavePlatformMcpServerResult>;
   removeMcpServer?(input: RemovePlatformMcpServerInput): Promise<RemovePlatformMcpServerResult>;
   testMcpServer?(input: TestPlatformMcpServerInput): Promise<TestPlatformMcpServerResult>;
+  updateMcpPolicy?(input: PlatformMcpPolicy): Promise<{ mcpPolicy: PlatformMcpPolicy }>;
+  listMcpProposals?(scope: 'platform' | 'project', projectId?: string | null): Promise<{ proposals: PlatformMcpProposal[] }>;
+  approveMcpProposal?(input: { id: string; scope: 'platform' | 'project'; projectId?: string | null }): Promise<{ proposal: PlatformMcpProposal }>;
+  declineMcpProposal?(input: { id: string; scope: 'platform' | 'project'; projectId?: string | null }): Promise<{ proposal: PlatformMcpProposal }>;
 }

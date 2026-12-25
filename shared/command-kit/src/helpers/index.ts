@@ -40,6 +40,7 @@ export { useVectorStore, isVectorStoreAvailable } from './use-vector-store.js';
 export { useAnalytics, trackAnalyticsEvent } from './use-analytics.js';
 export { useStorage } from './use-storage.js';
 export { useActivity } from './use-activity.js';
+export { useMcp } from './use-mcp.js';
 export { useCache, isCacheAvailable } from './use-cache.js';
 export { useDocumentDatabase, isDocumentDatabaseAvailable } from './use-document-database.js';
 export { useKVStore, isKVStoreAvailable } from './use-kv-store.js';

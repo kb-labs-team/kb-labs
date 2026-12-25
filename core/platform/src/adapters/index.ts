@@ -154,6 +154,22 @@ export type { IEventBus, EventHandler, Unsubscribe } from "./event-bus.js";
 // Invoke (inter-plugin calls)
 export type { IInvoke, InvokeRequest, InvokeResponse } from "./invoke.js";
 
+// Governed outbound MCP client (ADR-0068 / S-428)
+export type {
+  IMcpClient,
+  McpClientScope,
+  McpServerSummary,
+  McpToolInfo,
+  McpToolSearchInput,
+  McpToolPage,
+  McpToolCallInput,
+  McpToolCallResult,
+  McpProposalOperation,
+  McpServerDefinitionInput,
+  McpChangeProposalInput,
+  McpProposalReceipt,
+} from "./mcp.js";
+
 // Artifacts (plugin outputs)
 export type {
   IArtifacts,

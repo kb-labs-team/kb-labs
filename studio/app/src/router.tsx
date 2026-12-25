@@ -10,6 +10,7 @@ import {
   AccountGuard,
   RoleManagementGuard,
   TokenManagementGuard,
+  PersonalConnectionsGuard,
 } from './modules/admin/administration-page';
 import { ForbiddenPage } from './auth/guards';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
@@ -30,6 +31,7 @@ import { ActivatePage } from './pages/activate-page';
 import { SessionsPage } from './pages/sessions-page';
 import { ChangePasswordPage } from './pages/change-password-page';
 import { ApiTokensPage } from './pages/api-tokens-page';
+import { AccountConnectionsPage } from './pages/account-connections-page';
 import { AdminUsersPage } from './pages/admin-users-page';
 import { AdminInvitesPage } from './pages/admin-invites-page';
 import { AdminRolesPage } from './pages/admin-roles-page';
@@ -781,6 +783,11 @@ export const router = createBrowserRouter([
       {
         path: '/account/tokens',
         element: <TokenManagementGuard><ApiTokensPage /></TokenManagementGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/account/connections',
+        element: <PersonalConnectionsGuard><AccountConnectionsPage /></PersonalConnectionsGuard>,
         errorElement: <ErrorBoundary />,
       },
       {

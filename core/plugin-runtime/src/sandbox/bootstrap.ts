@@ -5,7 +5,7 @@ import { createStdioChannel } from '@kb-labs/core-ipc';
 import type { StdioFrame } from '@kb-labs/core-ipc';
 import type { UIFacade } from '@kb-labs/plugin-contracts';
 import type { PlatformServices } from '@kb-labs/plugin-contracts';
-import { PluginError } from '@kb-labs/plugin-contracts';
+import { PluginError, platformContext } from '@kb-labs/plugin-contracts';
 import { serializeError, toErrorEnvelope } from '@kb-labs/core-platform';
 import { createBaseStdoutUI, NOOP_PROMPTS, setJsonMode } from '@kb-labs/shared-cli-ui';
 import { createPluginContextV3 } from '../context/index.js';
@@ -157,7 +157,9 @@ async function execute(requestId: string, message: ExecuteMessage): Promise<void
     const handlerInput = descriptor.hostType === 'ws'
       ? rehydrateWSInput(input as WSInputReference, platform.websocket)
       : input;
-    result = await handler.execute(contextResult.context, handlerInput);
+    result = await platformContext.run(contextResult.context.platform, () =>
+      handler.execute(contextResult.context, handlerInput),
+    );
   } catch (error) {
     failure = error;
   } finally {

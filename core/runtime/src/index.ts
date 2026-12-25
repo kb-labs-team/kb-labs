@@ -91,6 +91,10 @@ export type {
   ExecutionConfigManifestEntry,
 } from "./execution-config-resolver.js";
 
+// First-party governed outbound MCP client (ADR-0068 / S-428).
+export { PlatformMcpClient } from "./adapters/mcp-client-adapter.js";
+export type { PlatformMcpClientOptions } from "./adapters/mcp-client-adapter.js";
+
 // Zod schemas for platform config sections (used by `kb config set`, ADR-0047).
 export {
   AdapterValueSchema,

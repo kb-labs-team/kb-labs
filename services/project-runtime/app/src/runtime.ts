@@ -10,18 +10,25 @@
 
 import { realpath } from "node:fs/promises";
 import { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
-import type { IServiceTransport } from "@kb-labs/core-platform";
+import type { IServiceTransport, McpProposalReceipt } from "@kb-labs/core-platform";
 import { platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
 import {
   collectProjectServiceDeclarations,
   type RegisteredServiceCommandOperation,
   type ServiceManifest,
 } from "@kb-labs/plugin-contracts";
-import { createProjectExecutionConfigResolver, requireProjectContext, type PlatformAssemblyHook } from "@kb-labs/core-runtime";
+import { resolveProjectStateDir } from "@kb-labs/core-project-registry";
+import {
+  PlatformMcpClient,
+  createProjectExecutionConfigResolver,
+  requireProjectContext,
+  type PlatformAssemblyHook,
+} from "@kb-labs/core-runtime";
 import {
   installPlatformResolveHook,
   makeAssemblyHook,
   setExecutionConfigResolver,
+  setMcpClientFactory,
   type PlatformResolveHook,
 } from "@kb-labs/plugin-runtime";
 import { setup as setupRest } from "@kb-labs/rest-api-app";
@@ -202,6 +209,7 @@ export async function createProjectRuntimeConfig(
   let resolveHook: PlatformResolveHook | undefined;
   const releaseResolveHook = (): void => {
     setExecutionConfigResolver(undefined);
+    setMcpClientFactory(undefined);
     resolveHook?.deregister();
     resolveHook = undefined;
   };
@@ -219,6 +227,56 @@ export async function createProjectRuntimeConfig(
         getManifests: () => ctx.runtime.catalog.snapshot().manifests,
       }),
     );
+    setMcpClientFactory((input) => {
+      const projectStateDir = resolveProjectStateDir(options.projectRoot);
+      const allowPersonalServers =
+        input.allowPersonalServers === true && Boolean(input.tenantId && input.userId);
+      return new PlatformMcpClient({
+        platformRoot: ctx.platformRoot,
+        projectStateDir,
+        cwd: options.projectRoot,
+        securedMode: input.securedMode === true,
+        tenantId: input.tenantId,
+        userId: input.userId,
+        allowPersonalServers,
+        proposeHandler: async (proposal) => {
+          const rawOrigin = process.env.KB_GATEWAY_URL?.trim()
+            || (Number(process.env.GATEWAY_PORT) > 0 ? `http://127.0.0.1:${process.env.GATEWAY_PORT}` : undefined);
+          if (!rawOrigin) {
+            throw new Error("Gateway URL is not configured for MCP server proposals.");
+          }
+          if (input.securedMode === true && !input.authHeaders?.authorization && !input.authHeaders?.cookie) {
+            throw new Error("Authenticated caller credentials are required to submit MCP server proposals in secured mode.");
+          }
+          const origin = new URL(rawOrigin).origin;
+          const scope = proposal.scope ?? "project";
+          const res = await fetch(`${origin}/api/v1/platform/mcp/proposals`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...input.authHeaders,
+            },
+            body: JSON.stringify({
+              scope,
+              ...(scope === "project" ? { projectId: options.projectId } : {}),
+              operation: proposal.operation,
+              serverId: proposal.serverId,
+              ...(proposal.config ? { config: proposal.config } : {}),
+              ...(proposal.reason ? { reason: proposal.reason } : {}),
+              ...(proposal.sessionId ? { sessionId: proposal.sessionId } : {}),
+            }),
+          });
+          const payload = (await res.json().catch(() => null)) as {
+            data?: { proposal?: McpProposalReceipt };
+            error?: { message?: string };
+          } | null;
+          if (!res.ok || !payload?.data?.proposal) {
+            throw new Error(payload?.error?.message ?? `MCP proposal request failed (HTTP ${res.status}).`);
+          }
+          return payload.data.proposal;
+        },
+      });
+    });
   };
 
   const serviceModules = modules.map((spec, index) =>

@@ -46,9 +46,11 @@ import {
   KVStoreProxy,
   ConfigProxy,
   EventBusProxy,
+  McpProxy,
 } from '@kb-labs/core-ipc';
 import type { AdapterDescriptor, AdapterMiddlewareFn } from './middleware.js';
 import { wrapDocumentDatabase, wrapKVStore } from './database-governance.js';
+import { getMcpClientFactory, wrapMcpClient } from './mcp-governance.js';
 import {
   encodeScopeSegment,
   formatCacheScopePrefix,
@@ -807,6 +809,26 @@ export const ADAPTER_REGISTRY = {
     },
   },
 
+  // Governed outbound MCP client (ADR-0068 / S-428)
+  mcp: {
+    governance: {
+      strategy: 'wrap',
+      fn: (adapter, ctx) => {
+        const resolved = adapter ?? getMcpClientFactory()?.({
+          tenantId: ctx.scope?.tenantId,
+          projectId: ctx.scope?.projectId,
+          userId: ctx.scope?.userId,
+          pluginId: ctx.pluginId,
+          securedMode: ctx.scope?.mode === 'secured',
+          allowPersonalServers: ctx.allowPersonalMcp === true,
+          authHeaders: ctx.mcpAuthHeaders,
+        });
+        return wrapMcpClient(resolved, ctx.permissions, ctx.pluginId);
+      },
+    },
+    ipc: { strategy: 'proxy', create: (t) => new McpProxy(t) },
+  },
+
   // Optional adapters — absent from IPC worker (no proxy implementation yet)
   notifier: {
     governance: { strategy: 'wrap', fn: wrapNotifier },
@@ -846,6 +868,7 @@ export {
   wrapEventBus,
   wrapLogs,
   wrapNotifier,
+  wrapMcpClient,
   createDeniedService,
 };
 

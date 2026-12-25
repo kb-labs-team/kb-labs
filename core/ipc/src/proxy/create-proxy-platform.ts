@@ -58,6 +58,7 @@ export function createProxyPlatform(
   const documentDatabase = platformAdapterTransportPolicy.documentDatabase.proxy(transport);
   const kvStore = platformAdapterTransportPolicy.kvStore.proxy(transport);
   const config = platformAdapterTransportPolicy.config.proxy(transport);
+  const mcp = platformAdapterTransportPolicy.mcp.proxy(transport);
 
   // EventBus: bidirectional proxy — subscribe/publish across process boundary
   const eventBus = new EventBusProxy(transport);
@@ -97,6 +98,7 @@ export function createProxyPlatform(
     documentDatabase,
     kvStore,
     logs,
+    mcp,
     processExecutor: undefined,
   } satisfies IPlatformAdapters;
 }

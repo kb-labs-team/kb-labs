@@ -69,6 +69,20 @@ export {
   resolveRuntimeStatePath,
 } from "@kb-labs/core-project-registry";
 export { createErrorEnvelope } from "@kb-labs/core-platform";
+export type {
+  IMcpClient,
+  McpClientScope,
+  McpServerSummary,
+  McpToolInfo,
+  McpToolSearchInput,
+  McpToolPage,
+  McpToolCallInput,
+  McpToolCallResult,
+  McpProposalOperation,
+  McpServerDefinitionInput,
+  McpChangeProposalInput,
+  McpProposalReceipt,
+} from "@kb-labs/core-platform";
 export type { ProjectEntry } from "@kb-labs/core-contracts";
 export { parseJsonc } from "@kb-labs/core-config";
 
@@ -130,6 +144,7 @@ export {
   useLoggerWithContext,
   useStorage,
   useActivity,
+  useMcp,
   useCache,
   isCacheAvailable,
   useDocumentDatabase,

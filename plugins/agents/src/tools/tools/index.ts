@@ -132,7 +132,11 @@ export function createToolRegistry(context: ToolContext): ToolRegistry {
   if (allow('report')) {registry.register(createReportTool(context));}
 
   if (context.mcp && context.sessionId) {
-    for (const tool of createMcpAgentTools(context.mcp, context.sessionId, { securedMode: context.securedMode })) {
+    for (const tool of createMcpAgentTools(context.mcp, context.sessionId, {
+      securedMode: context.securedMode,
+      workingDir: context.workingDir,
+      ...context.pluginEnableEndpoint,
+    })) {
       if (allow(tool.definition.function.name)) { registry.register(tool); }
     }
   }

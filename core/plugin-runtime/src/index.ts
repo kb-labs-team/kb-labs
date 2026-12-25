@@ -109,6 +109,13 @@ export {
   wrapKVStore,
   validateDatabaseGrants,
 } from './platform/database-governance.js';
+export {
+  wrapMcpClient,
+  getMcpClientFactory,
+  setMcpClientFactory,
+  type McpClientFactory,
+  type McpClientFactoryInput,
+} from './platform/mcp-governance.js';
 export type { ManifestForGrantValidation } from './platform/database-governance.js';
 export {
   normalizeExecutionScope,

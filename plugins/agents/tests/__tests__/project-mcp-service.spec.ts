@@ -96,7 +96,40 @@ describe('project MCP settings', () => {
       });
     `);
     await service.save({ ...config, command: process.execPath, args: [script], allowedTools: names.slice(0, 39) });
-    const registry = createToolRegistry({ workingDir: root, sessionId: 'session-one', mcp: service });
+    const mockProposalEndpoint = (svc: ProjectMcpService) => ({
+      gatewayUrl: 'http://127.0.0.1:4020',
+      projectId: 'prj_test',
+      fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as {
+          operation: 'add' | 'update' | 'remove';
+          serverId: string;
+          config?: typeof config;
+          sessionId?: string;
+        };
+        const p = await svc.propose(body.operation, body.serverId, body.config, body.sessionId);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              proposal: {
+                proposalId: p.id,
+                operation: p.action,
+                serverId: p.serverId,
+                status: p.status,
+                createdAt: p.createdAt,
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+    const registry = createToolRegistry({
+      workingDir: root,
+      sessionId: 'session-one',
+      mcp: service,
+      pluginEnableEndpoint: mockProposalEndpoint(service),
+    });
     for (const [tool, input] of [
       ['mcp_list', {}], ['mcp_test', { id: config.id }], ['mcp_tools', { id: config.id }],
       ['mcp_add', { config: { ...config, id: 'new-server', allowedTools: names.slice(0, 39) } }],
@@ -215,7 +248,39 @@ describe('project MCP settings', () => {
   // case: S-374.4
   it('exposes proposal-only agent tools with serializable definitions and trusted session identity', async () => {
     const { root, service } = await fixture();
-    const registry = createToolRegistry({ workingDir: root, sessionId: 'session-one', mcp: service });
+    const registry = createToolRegistry({
+      workingDir: root,
+      sessionId: 'session-one',
+      mcp: service,
+      pluginEnableEndpoint: {
+        gatewayUrl: 'http://127.0.0.1:4020',
+        projectId: 'prj_test',
+        fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body)) as {
+            operation: 'add' | 'update' | 'remove';
+            serverId: string;
+            config?: typeof config;
+            sessionId?: string;
+          };
+          const p = await service.propose(body.operation, body.serverId, body.config, body.sessionId);
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                proposal: {
+                  proposalId: p.id,
+                  operation: p.action,
+                  serverId: p.serverId,
+                  status: p.status,
+                  createdAt: p.createdAt,
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }) as typeof fetch,
+      },
+    });
     expect(registry.getToolNames()).toEqual(expect.arrayContaining([
       'mcp_list', 'mcp_add', 'mcp_test', 'mcp_tools', 'mcp_update', 'mcp_remove',
     ]));

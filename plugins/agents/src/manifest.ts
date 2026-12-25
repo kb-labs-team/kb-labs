@@ -128,6 +128,9 @@ const buildPluginPermissions = () => combinePermissions()
   });
 
 const pluginPermissions = buildPluginPermissions().build();
+if (pluginPermissions.platform) {
+  pluginPermissions.platform.mcp = { discover: true, call: true, propose: true };
+}
 
 const qualityReportPermissions = buildPluginPermissions()
   .withQuotas({ timeoutMs: 5_000 })
@@ -154,7 +157,7 @@ export const manifest = {
 
   platform: {
     requires: ['llm'],
-    optional: ['cache', 'analytics', 'logger', 'documentDatabase'],
+    optional: ['cache', 'analytics', 'logger', 'documentDatabase', 'mcp'],
   },
 
   cli: {
@@ -461,12 +464,6 @@ export const manifest = {
         handler: './rest/handlers/project-settings-handler.js#saveInstructionHandler', security: ['none'] },
       { method: 'GET', path: '/settings/instructions/effective', description: 'effectiveInstructionHandler',
         handler: './rest/handlers/project-settings-handler.js#effectiveInstructionHandler', security: ['none'] },
-      { method: 'GET', path: '/settings/mcp/proposals', description: 'mcpProposalsHandler',
-        handler: './rest/handlers/project-settings-handler.js#mcpProposalsHandler', security: ['none'] },
-      { method: 'POST', path: '/settings/mcp/proposals/:id/approve', description: 'approveMcpProposalHandler',
-        handler: './rest/handlers/project-settings-handler.js#approveMcpProposalHandler', security: ['none'] },
-      { method: 'POST', path: '/settings/mcp/proposals/:id/decline', description: 'declineMcpProposalHandler',
-        handler: './rest/handlers/project-settings-handler.js#declineMcpProposalHandler', security: ['none'] },
       {
         method: 'POST',
         path: AGENTS_ROUTES.RUN,

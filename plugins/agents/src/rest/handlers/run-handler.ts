@@ -407,6 +407,32 @@ const runHandler = defineHandler({
           dispatchThreadMessage(ctx, target, delivery, policy, effectiveAccessProfile),
       } : {}),
     });
+    const rawHeaders =
+      ctx.hostContext &&
+      typeof ctx.hostContext === 'object' &&
+      'headers' in ctx.hostContext &&
+      ctx.hostContext.headers &&
+      typeof ctx.hostContext.headers === 'object'
+        ? ctx.hostContext.headers
+        : undefined;
+    const forwardedAuthHeaders: Record<string, string> = {};
+    if (rawHeaders) {
+      for (const [key, value] of Object.entries(rawHeaders)) {
+        const lower = key.toLowerCase();
+        if (
+          (lower === 'authorization' || lower === 'cookie' || lower === 'x-csrf-token') &&
+          typeof value === 'string' &&
+          value.trim()
+        ) {
+          forwardedAuthHeaders[lower] = value;
+        }
+      }
+    }
+    const pluginEnableEndpoint = {
+      projectId: ctx.projectId,
+      ...(process.env.KB_GATEWAY_URL ? { gatewayUrl: process.env.KB_GATEWAY_URL } : {}),
+      ...(Object.keys(forwardedAuthHeaders).length > 0 ? { headers: forwardedAuthHeaders } : {}),
+    };
     const toolRegistry = createToolRegistry({
       workingDir,
       securedMode,
@@ -415,6 +441,7 @@ const runHandler = defineHandler({
       documentDatabase: ctx.platform?.documentDatabase,
       threads,
       mcp,
+      pluginEnableEndpoint,
       currentTask: body.task,
       sessionId,
       verbose: body.verbose,

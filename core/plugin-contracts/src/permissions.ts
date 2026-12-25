@@ -56,6 +56,19 @@ export interface PermissionSpec {
   platform?: {
     /** Governed Activity publication and reading within the current project. */
     activity?: { read?: boolean | { sources: string[] }; publish?: boolean; update?: boolean };
+    /** Governed outbound MCP client access (ADR-0068 / S-428). */
+    mcp?: {
+      /** Can list approved servers and search their allowed tools. */
+      discover?: boolean;
+      /**
+       * Can call approved outbound MCP tools.
+       * `true` allows any server/tool permitted by caller RBAC and server allowlist;
+       * an array restricts calls to the listed server IDs and optional tool subsets.
+       */
+      call?: boolean | ReadonlyArray<{ serverId: string; tools?: readonly string[] }>;
+      /** Can propose adding, updating, or removing MCP servers (requires human approval). */
+      propose?: boolean;
+    };
     /** LLM access */
     llm?: boolean | { models?: string[] };
     /** Vector store access */

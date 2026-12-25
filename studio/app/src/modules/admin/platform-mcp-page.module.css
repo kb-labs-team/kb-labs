@@ -319,6 +319,17 @@
   gap: 14px;
 }
 
+.segmentedScroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.segmentedScroll::-webkit-scrollbar {
+  display: none;
+}
+
 .tokenTopGrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -359,6 +370,64 @@
   line-height: 17px;
   color: var(--text-tertiary);
 }
+
+.policyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.proposalItem {
+  padding: 14px 16px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.proposalItem:first-child {
+  border-top: none;
+}
+
+.proposalTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.proposalMetaLine {
+  margin-top: 4px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.proposalReason {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.proposalTools {
+  margin-top: 8px;
+}
+
+.proposalToolsBody {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.proposalToolTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 
 @media (max-width: 720px) {
   .row {

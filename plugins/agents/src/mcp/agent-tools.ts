@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { deriveProjectId, getHostServiceAddress } from '@kb-labs/sdk';
+import { deriveProjectId, getHostServiceAddress, useMcp } from '@kb-labs/sdk';
 import type { Tool } from '../tools/types.js';
 import type { McpDiscovery, McpProposal, McpServerConfig, ProjectMcpService } from './project-service.js';
 
@@ -19,10 +19,81 @@ function summarizeDiscovery(discovery: McpDiscovery, config: McpServerConfig) {
     definitionTokens: discovery.definitionTokens, hint: catalogHint };
 }
 
+export interface McpAgentToolsOptions {
+  securedMode?: boolean;
+  workingDir?: string;
+  gatewayUrl?: string;
+  projectId?: string;
+  headers?: Readonly<Record<string, string>>;
+  fetchImpl?: typeof fetch;
+  /** Test-only opt-in to write into the retired local JSON proposal list. */
+  allowLegacyLocalProposals?: boolean;
+}
+
+async function submitHostMcpProposal(
+  input: {
+    operation: 'add' | 'update' | 'remove';
+    serverId: string;
+    config?: McpServerConfig;
+    sessionId: string;
+  },
+  opts?: McpAgentToolsOptions,
+) {
+  const origin = normalizePluginGatewayOrigin(
+    opts?.gatewayUrl ?? getHostServiceAddress('gateway') ?? process.env.KB_GATEWAY_URL,
+  );
+  if (!origin) {
+    throw new Error(
+      'Platform MCP proposal endpoint is unavailable: governed useMcp() capability is absent and no Gateway URL is configured.',
+    );
+  }
+  const fetchFn = opts?.fetchImpl ?? fetch;
+  let projectId = opts?.projectId;
+  if (!projectId && opts?.workingDir) {
+    try {
+      projectId = deriveProjectId(realpathSync(opts.workingDir));
+    } catch {
+      // Leave undefined if workingDir cannot be resolved.
+    }
+  }
+  const res = await fetchFn(`${origin}/api/v1/platform/mcp/proposals`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...safeForwardHeaders(opts?.headers),
+    },
+    body: JSON.stringify({
+      scope: projectId ? 'project' : 'platform',
+      ...(projectId ? { projectId } : {}),
+      operation: input.operation,
+      serverId: input.serverId,
+      ...(input.config ? { config: input.config } : {}),
+      sessionId: input.sessionId,
+    }),
+  });
+  const payload = (await res.json().catch(() => null)) as {
+    data?: { proposal?: { proposalId: string; operation: string; serverId: string; status: string; createdAt: string } };
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !payload?.data?.proposal) {
+    throw new Error(payload?.error?.message ?? `MCP proposal request failed (HTTP ${res.status}).`);
+  }
+  const receipt = payload.data.proposal;
+  return {
+    id: receipt.proposalId,
+    action: receipt.operation,
+    serverId: receipt.serverId,
+    status: receipt.status,
+    createdAt: receipt.createdAt,
+    sessionId: input.sessionId,
+    ...(input.config ? { config: summarizeConfig(input.config) } : {}),
+  };
+}
+
 export function createMcpAgentTools(
   service: ProjectMcpService,
   sessionId: string,
-  opts?: { securedMode?: boolean },
+  opts?: McpAgentToolsOptions,
 ): Tool[] {
   const configSchema = {
     type: 'object',
@@ -58,7 +129,29 @@ export function createMcpAgentTools(
     define('mcp_add', 'Propose adding an MCP server. A person must approve the proposal in Studio before it takes effect.',
       { config: configSchema }, ['config'], async input => {
         const config = input.config as McpServerConfig;
-        return summarizeProposal(await service.propose('add', config.id, config, sessionId));
+        const governed = useMcp();
+        if (governed) {
+          const receipt = await governed.proposeChange({
+            scope: 'project',
+            operation: 'add',
+            serverId: config.id,
+            config,
+            sessionId,
+          });
+          return {
+            id: receipt.proposalId,
+            action: receipt.operation,
+            serverId: receipt.serverId,
+            status: receipt.status,
+            createdAt: receipt.createdAt,
+            sessionId,
+            config: summarizeConfig(config),
+          };
+        }
+        if (opts?.allowLegacyLocalProposals) {
+          return summarizeProposal(await service.propose('add', config.id, config, sessionId));
+        }
+        return submitHostMcpProposal({ operation: 'add', serverId: config.id, config, sessionId }, opts);
       }),
     define('mcp_test', 'Test an enabled approved MCP server.', { id }, ['id'], async input => {
       const server = await approved(input);
@@ -72,10 +165,55 @@ export function createMcpAgentTools(
     define('mcp_update', 'Propose a complete replacement configuration. A person must approve the change in Studio.',
       { config: configSchema }, ['config'], async input => {
         const config = input.config as McpServerConfig;
-        return summarizeProposal(await service.propose('update', config.id, config, sessionId));
+        const governed = useMcp();
+        if (governed) {
+          const receipt = await governed.proposeChange({
+            scope: 'project',
+            operation: 'update',
+            serverId: config.id,
+            config,
+            sessionId,
+          });
+          return {
+            id: receipt.proposalId,
+            action: receipt.operation,
+            serverId: receipt.serverId,
+            status: receipt.status,
+            createdAt: receipt.createdAt,
+            sessionId,
+            config: summarizeConfig(config),
+          };
+        }
+        if (opts?.allowLegacyLocalProposals) {
+          return summarizeProposal(await service.propose('update', config.id, config, sessionId));
+        }
+        return submitHostMcpProposal({ operation: 'update', serverId: config.id, config, sessionId }, opts);
       }),
     define('mcp_remove', 'Propose removing a server. A person must approve the change in Studio.',
-      { id }, ['id'], input => service.propose('remove', String(input.id), undefined, sessionId)),
+      { id }, ['id'], async input => {
+        const serverId = String(input.id);
+        const governed = useMcp();
+        if (governed) {
+          const receipt = await governed.proposeChange({
+            scope: 'project',
+            operation: 'remove',
+            serverId,
+            sessionId,
+          });
+          return {
+            id: receipt.proposalId,
+            action: receipt.operation,
+            serverId: receipt.serverId,
+            status: receipt.status,
+            createdAt: receipt.createdAt,
+            sessionId,
+          };
+        }
+        if (opts?.allowLegacyLocalProposals) {
+          return service.propose('remove', serverId, undefined, sessionId);
+        }
+        return submitHostMcpProposal({ operation: 'remove', serverId, sessionId }, opts);
+      }),
   ];
 }
 

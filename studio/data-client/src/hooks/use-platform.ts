@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   PatchPlatformAdapterInput,
   PlatformDataSource,
+  PlatformMcpPolicy,
   PlatformMcpScope,
   RemovePlatformMcpServerInput,
   SavePlatformMcpServerInput,
@@ -98,10 +99,11 @@ export function usePlatformMcpServers(
   source: PlatformDataSource,
   scope: PlatformMcpScope,
   projectId?: string | null,
+  userScopeKey?: string | null,
 ) {
   const normalizedProjectId = projectId ?? undefined;
   return useQuery({
-    queryKey: qk.platform.mcpServers(scope, normalizedProjectId),
+    queryKey: qk.platform.mcpServers(scope, normalizedProjectId, userScopeKey ?? undefined),
     enabled: Boolean(source.getMcpServers && (scope === 'platform' || normalizedProjectId)),
     queryFn: () => {
       if (!source.getMcpServers) {
@@ -110,7 +112,12 @@ export function usePlatformMcpServers(
       return source.getMcpServers(scope, normalizedProjectId);
     },
     staleTime: 10_000,
-    retry: 1,
+    retry: (failureCount, error) =>
+      failureCount < 1
+      && !/disabled by platform policy|allowUserMcpServers/i.test(
+        error instanceof Error ? error.message : String(error),
+      )
+      && (error as { status?: number } | null)?.status !== 403,
   });
 }
 
@@ -151,6 +158,71 @@ export function useTestPlatformMcpServer(source: PlatformDataSource) {
         throw new Error('Testing platform MCP servers is unavailable.');
       }
       return source.testMcpServer(input);
+    },
+  });
+}
+
+export function useUpdatePlatformMcpPolicy(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PlatformMcpPolicy) => {
+      if (!source.updateMcpPolicy) {
+        throw new Error('Updating platform MCP policy is unavailable.');
+      }
+      return source.updateMcpPolicy(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function usePlatformMcpProposals(
+  source: PlatformDataSource,
+  scope: 'platform' | 'project',
+  projectId?: string | null,
+) {
+  const normalizedProjectId = projectId ?? undefined;
+  return useQuery({
+    queryKey: qk.platform.mcpProposals(scope, normalizedProjectId),
+    enabled: Boolean(source.listMcpProposals && (scope === 'platform' || normalizedProjectId)),
+    queryFn: () => {
+      if (!source.listMcpProposals) {
+        throw new Error('Listing platform MCP proposals is unavailable.');
+      }
+      return source.listMcpProposals(scope, normalizedProjectId);
+    },
+    staleTime: 5_000,
+    retry: 1,
+  });
+}
+
+export function useApprovePlatformMcpProposal(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: string; scope: 'platform' | 'project'; projectId?: string | null }) => {
+      if (!source.approveMcpProposal) {
+        throw new Error('Approving platform MCP proposals is unavailable.');
+      }
+      return source.approveMcpProposal(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function useDeclinePlatformMcpProposal(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: string; scope: 'platform' | 'project'; projectId?: string | null }) => {
+      if (!source.declineMcpProposal) {
+        throw new Error('Declining platform MCP proposals is unavailable.');
+      }
+      return source.declineMcpProposal(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
     },
   });
 }

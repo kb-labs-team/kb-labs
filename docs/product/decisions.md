@@ -2,6 +2,14 @@
 
 ## 2026-12-25
 
+### Platform-owned outbound MCP capability, proposals, and personal connections
+
+- **Governed `useMcp()` / `IMcpClient` SDK capability:** Outbound MCP consumption is exposed through `@kb-labs/sdk` (`useMcp()`) backed by a first-party governed `PlatformMcpClient` in `@kb-labs/core-runtime`, enforced both in-process and over IPC via `permissions.platform.mcp` (`discover`, `call`, `propose`). Effective authorization intersects plugin grant, caller RBAC, policy, and server allowlist on every call. `@kb-labs/agents` keeps only agent-specific `>32` tool budgeting and isolated worktree omission.
+- **Host-owned MCP proposals via Activity Center:** MCP server add/update/remove proposals move into `McpServerProposalService` in `@kb-labs/host-app` (`/api/v1/platform/mcp/proposals`), creating `operatorOnly: true` Activity Center approval interactions under `host:mcp-server-approvals` (mirroring `S-416`). External MCP clients propose via built-in `kb_mcp_propose_server`. Legacy `/settings/mcp/proposals*` routes in `@kb-labs/agents` are retired.
+- **Additive `user`-scoped personal MCP connections:** Personal servers are stored per `(tenantId, projectId, userId)` and cannot shadow shared platform/project server IDs (`409`). Controlled by `mcpPolicy.allowUserMcpServers` (default `true` in `local`, `false` in `secured`); `stdio` and private/loopback/NAT64/metadata targets remain forbidden in `secured` mode. Delegated PATs and background automations never implicitly inherit personal servers.
+
+Cases: S-428, S-429, S-430. See [ADR-0068](../adr/0068-governed-outbound-mcp-capabilities-and-proposals.md).
+
 ### Platform-owned MCP server registry and external MCP connect
 
 - **Platform ownership over MCP configuration and onboarding:** Outbound MCP server definitions (platform defaults at `<platformRoot>/.kb/mcp-servers.json`, project overrides reusing `<projectStateDir>/agents/mcp-servers.json`) and inbound *Connect external agent* onboarding (client snippets + project-scoped PAT minting) belong to the platform (`@kb-labs/core-config`, `@kb-labs/host-app` `/api/v1/platform/mcp/*`, Studio Shell `/admin/platform/mcp`).
