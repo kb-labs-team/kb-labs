@@ -37,6 +37,11 @@ interface StatusData {
   hasPlan: boolean;
   planStatus: string;
   branch?: string;
+  gitStatus?: {
+    staged: string[];
+    unstaged: string[];
+    untracked: string[];
+  };
   planStale?: boolean;
   planStaleReason?: string;
 }
@@ -326,21 +331,40 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
       {/* Toolbar */}
       <UICard size="small" styles={{ body: { padding: '10px 14px' } }}>
-        <UIFlex justify="between" align="center" wrap="wrap" gap={12}>
-          <UIFlex align="center" wrap="wrap" gap={10} style={{ minWidth: 0, flex: '1 1 220px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 10px', minWidth: 0, flex: '1 1 240px' }}>
             {isStale ? (
               <UITooltip title={statusData?.planStaleReason ?? t('plan.staleReasonFallback', undefined, 'Plan no longer matches the current changes')}>
                 {pill}
               </UITooltip>
             ) : pill}
             {hasPlan && (
-              <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+              <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                 {t('plan.commitsCount', { count: commits.length }, '{count, plural, one {# commit} other {# commits}}')}
               </Text>
             )}
-            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
               {t('plan.filesChangedCount', { count: filesChanged }, '{count, plural, one {# file changed} other {# files changed}}')}
             </Text>
+            {statusData?.gitStatus && (statusData.gitStatus.staged.length > 0 || statusData.gitStatus.unstaged.length > 0 || statusData.gitStatus.untracked.length > 0) && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                {statusData.gitStatus.staged.length > 0 && (
+                  <UITag color="green" style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                    {t('plan.badge.staged', { count: statusData.gitStatus.staged.length }, 'Staged: {count}')}
+                  </UITag>
+                )}
+                {statusData.gitStatus.unstaged.length > 0 && (
+                  <UITag color="orange" style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                    {t('plan.badge.unstaged', { count: statusData.gitStatus.unstaged.length }, 'Unstaged: {count}')}
+                  </UITag>
+                )}
+                {statusData.gitStatus.untracked.length > 0 && (
+                  <UITag style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                    {t('plan.badge.untracked', { count: statusData.gitStatus.untracked.length }, 'Untracked: {count}')}
+                  </UITag>
+                )}
+              </div>
+            )}
             {statusData?.branch && (
               <UITooltip title={statusData.branch}>
                 <span
@@ -354,7 +378,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                     fontSize: 12,
                     fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                     color: semantic.textSecondary,
-                    maxWidth: '100%',
+                    maxWidth: 'min(480px, 100%)',
                     minWidth: 0,
                   }}
                 >
@@ -363,9 +387,9 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 </span>
               </UITooltip>
             )}
-          </UIFlex>
+          </div>
 
-          <UISpace size={8} style={{ flexShrink: 0 }}>
+          <UISpace size={8} wrap style={{ flexShrink: 0, maxWidth: '100%' }}>
             {!hasPlan && (
               <>
                 <UICheckbox checked={allowSecrets} onChange={(v) => setAllowSecrets(v)}>
@@ -420,7 +444,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
               </>
             )}
           </UISpace>
-        </UIFlex>
+        </div>
       </UICard>
 
       {/* Generating — skeleton with a rotating status line on top of it */}
@@ -488,8 +512,23 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 {isEditing ? (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }} onClick={(e) => e.stopPropagation()}>
                     <UIInput size="small" value={editMsg} onChange={(v) => setEditMsg(v)} onPressEnter={() => handleSaveEdit(commit.id)} autoFocus style={{ flex: 1 }} />
-                    <UIButton size="small" variant="text" icon={<UIIcon name="CheckOutlined" />} onClick={() => handleSaveEdit(commit.id)} loading={patch.isLoading} />
-                    <UIButton size="small" variant="text" icon={<UIIcon name="CloseOutlined" />} onClick={() => setEditingId(null)} />
+                    <UIButton
+                      size="small"
+                      variant="text"
+                      aria-label={t('plan.saveMessageAria', undefined, 'Save commit message')}
+                      title={t('plan.saveMessageAria', undefined, 'Save commit message')}
+                      icon={<UIIcon name="CheckOutlined" />}
+                      onClick={() => handleSaveEdit(commit.id)}
+                      loading={patch.isLoading}
+                    />
+                    <UIButton
+                      size="small"
+                      variant="text"
+                      aria-label={t('plan.cancelEditAria', undefined, 'Cancel editing')}
+                      title={t('plan.cancelEditAria', undefined, 'Cancel editing')}
+                      icon={<UIIcon name="CloseOutlined" />}
+                      onClick={() => setEditingId(null)}
+                    />
                   </div>
                 ) : (
                   <Text ellipsis>
@@ -520,7 +559,14 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                     { key: 'regen', label: t('plan.regenerate', undefined, 'Regenerate'), icon: <UIIcon name="ReloadOutlined" />, onClick: () => handleRegenerate(commit.id) },
                   ],
                 }}>
-                  <UIButton variant="text" size="small" icon={<UIIcon name="MoreOutlined" />} onClick={(e) => e.stopPropagation()} />
+                  <UIButton
+                    variant="text"
+                    size="small"
+                    aria-label={t('plan.commitActionsAria', undefined, 'Commit actions')}
+                    title={t('plan.commitActionsAria', undefined, 'Commit actions')}
+                    icon={<UIIcon name="MoreOutlined" />}
+                    onClick={(e) => e.stopPropagation()}
+                  />
                 </UIDropdown>
               )}
             </UIFlex>

@@ -1,4 +1,5 @@
 import React from 'react';
+import './ops-studio.css';
 
 export type StatusTone = 'ok' | 'warn' | 'error' | 'neutral';
 
@@ -119,14 +120,16 @@ export interface MetricBandItem {
 }
 
 export function MetricBand({ items }: { items: MetricBandItem[] }) {
+  const countClass =
+    items.length === 4
+      ? 'kb-ops-metric-band--4'
+      : items.length === 5
+        ? 'kb-ops-metric-band--5'
+        : items.length === 6
+          ? 'kb-ops-metric-band--6'
+          : '';
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
-        gap: '12px 20px',
-      }}
-    >
+    <div className={['kb-ops-metric-band', countClass].filter(Boolean).join(' ')}>
       {items.map((item) => {
         const valueColor =
           item.tone === 'error'
@@ -158,9 +161,7 @@ export function MetricBand({ items }: { items: MetricBandItem[] }) {
                   color: 'var(--text-tertiary)',
                   fontVariantNumeric: 'tabular-nums',
                   marginTop: 2,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
+                  overflowWrap: 'anywhere',
                 }}
                 title={item.sub}
               >

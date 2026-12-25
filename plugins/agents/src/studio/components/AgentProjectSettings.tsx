@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   UIButton, UIInput, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
-  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal, UIMarkdownViewer, UIMarkdownEditor, useData, useMutateData, usePluginI18n, useShellBack,
+  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal, UIMarkdownEditor, useData, useMutateData, usePluginI18n, useShellBack,
 } from '@kb-labs/sdk/studio';
+import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions } from '../../contracts/index.js';
 import { CommandPermissions } from './CommandPermissions';
 import { McpSettings } from './McpSettings';
@@ -69,7 +70,7 @@ function SkillsSettings() {
     <UIModal open={!!selected} title={selected ? t('settings.skillContentTitle', { name: selected }, selected + ' · Skill content') : t('settings.skillContentFallback', undefined, 'Skill content')} width="large"
       onCancel={() => setSelected(null)} footer={<UIButton autoFocus onClick={() => setSelected(null)}>{t('common.close', undefined, 'Close')}</UIButton>}>
       {detail.isLoading ? <UISkeleton active lines={5} /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error, fallbackErr)} />
-        : <UIMarkdownViewer content={skillMarkdown(detail.data?.skill.content ?? '')} style={{ padding: 0 }} />}
+        : <WorkspaceMarkdown content={skillMarkdown(detail.data?.skill.content ?? '')} style={{ padding: 0 }} />}
     </UIModal>
     {error && <UIAlert variant="error" showIcon message={error} />}
   </UIStack>;
@@ -120,7 +121,7 @@ function InstructionsSettings() {
         </UIStack>
       </> : <>
         <div><UIButton disabled={file.isLoading || file.isError} onClick={() => { setEditing(true); setNotice(''); }}>{t('common.edit', undefined, 'Edit')}</UIButton></div>
-        {file.isLoading ? <UISkeleton active lines={4} /> : file.data && <UIMarkdownViewer content={file.data.content ?? ''} style={{ padding: 0 }} />}
+        {file.isLoading ? <UISkeleton active lines={4} /> : file.data && <WorkspaceMarkdown content={file.data.content ?? ''} style={{ padding: 0 }} />}
       </>}
     </UIStack>}
     <UIForm layout="vertical">
@@ -136,7 +137,7 @@ function InstructionsSettings() {
       {effective.isLoading ? <UISkeleton active lines={4} /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error, fallbackErr)} /> : <>
         <UITypographyText strong>{t('common.tokens', { count: effective.data?.tokenEstimate ?? 0 }, '{count, plural, one {# token} other {# tokens}}')}</UITypographyText>
         {effective.data?.files.map(item => <UITypographyText key={item.path}>{item.path}</UITypographyText>)}
-        <UIMarkdownViewer content={effective.data?.content ?? ''} style={{ padding: 0 }} />
+        <WorkspaceMarkdown content={effective.data?.content ?? ''} style={{ padding: 0 }} />
       </>}
     </UIStack>}
   </UIStack>;

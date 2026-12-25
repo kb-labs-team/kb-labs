@@ -225,6 +225,7 @@ function AgentsPage() {
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [contextRequest, setContextRequest] = useState<{ mode: 'context' | 'compact'; instructions?: string; id: number }>();
   const [branchOpen, setBranchOpen] = useState(false);
   const commandData = useData<{ commands: SlashCommandDescriptor[] }>('/v1/plugins/agents/commands');
@@ -990,19 +991,74 @@ function AgentsPage() {
               borderTop: '1px solid var(--border-hairline, var(--border-primary))' }}>
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
                 flex: '1 1 140px', minWidth: 0, maxWidth: '100%' }}>
-                <UIDropdown trigger={['click']} placement="topLeft" menu={{
-                  items: [{ key: 'attach', label: t('page.attachFiles', undefined, 'Attach files') }, { key: 'commands', label: commandsGroupLabel }],
-                  onClick: ({ key }) => {
-                    if (key === 'attach') { openFilePicker(); }
-                    else {
-                      setTask(previous => previous ? previous + ' /' : '/');
-                      setSuggestionsDismissed(false); setSuggestionIndex(0); focusComposer();
-                    }
-                  },
-                }}>
-                  <UIButton size="small" shape="circle" variant="text" aria-label={t('page.addToConversationAria', undefined, 'Add to conversation')}
-                    disabled={runStatus === 'stopping'} icon={<UIIcon name="PlusOutlined" size="sm" />} />
-                </UIDropdown>
+                <UIPopover
+                  trigger="click"
+                  placement="topLeft"
+                  open={addMenuOpen}
+                  onOpenChange={setAddMenuOpen}
+                  content={
+                    <div
+                      role="menu"
+                      aria-label={t('page.addToConversationAria', undefined, 'Add to conversation')}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 180 }}
+                    >
+                      <UIButton
+                        size="small"
+                        variant="text"
+                        icon={<UIIcon name="PaperClipOutlined" size="sm" />}
+                        style={{ justifyContent: 'flex-start' }}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          openFilePicker();
+                        }}
+                      >
+                        {t('page.attachFiles', undefined, 'Attach files')}
+                      </UIButton>
+                      <UIButton
+                        size="small"
+                        variant="text"
+                        icon={<UIIcon name="CodeOutlined" size="sm" />}
+                        style={{ justifyContent: 'flex-start' }}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          setTask(previous => previous ? previous + ' /' : '/');
+                          setSuggestionsDismissed(false);
+                          setSuggestionIndex(0);
+                          focusComposer();
+                        }}
+                      >
+                        {t('page.insertCommand', undefined, 'Commands (/)')}
+                      </UIButton>
+                      <UIButton
+                        size="small"
+                        variant="text"
+                        icon={<UIIcon name="ThunderboltOutlined" size="sm" />}
+                        style={{ justifyContent: 'flex-start' }}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          setTask(previous => previous ? previous + ' $' : '$');
+                          setSuggestionsDismissed(false);
+                          setSuggestionIndex(0);
+                          focusComposer();
+                        }}
+                      >
+                        {t('page.insertSkill', undefined, 'Skills ($)')}
+                      </UIButton>
+                    </div>
+                  }
+                >
+                  <UIButton
+                    size="small"
+                    shape="circle"
+                    variant="text"
+                    aria-label={t('page.addToConversationAria', undefined, 'Add to conversation')}
+                    aria-expanded={addMenuOpen}
+                    title={t('page.addToConversationAria', undefined, 'Add to conversation')}
+                    disabled={runStatus === 'stopping'}
+                    onClick={() => setAddMenuOpen(prev => !prev)}
+                    icon={<UIIcon name="PlusOutlined" size="sm" />}
+                  />
+                </UIPopover>
                 {agentMode === 'plan' && <UIButton size="small" variant="text" aria-label={t('page.removePlanModeAria', undefined, 'Remove plan mode')}
                   onClick={() => setAgentMode('execute')} disabled={isRunning}
                   icon={<UIIcon name="CloseOutlined" size="xs" />}>{t('page.planBadge', undefined, 'Plan')}</UIButton>}

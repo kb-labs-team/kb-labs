@@ -132,14 +132,20 @@ export function evaluateAnomalies({
     }
 
     if (snap.cacheUsageBytes !== null && snap.cacheUsageBytes >= thresholds.cacheWarnBytes) {
+      const cacheCapBytes = 10 * 1024 ** 3;
+      const exceeded = snap.cacheUsageBytes >= cacheCapBytes;
       const gb = Math.round((snap.cacheUsageBytes / (1024 ** 3)) * 100) / 100;
       const limitGb = Math.round((thresholds.cacheWarnBytes / (1024 ** 3)) * 100) / 100;
       anomalies.push({
         entityId: `ci:${snap.repoId}:cache`,
         kind: 'ci_heavy_usage',
-        severity: 'warn',
-        title: `GitHub Actions cache nearing 10 GB cap: ${snap.label}`,
-        evidence: `Active Actions cache is ${gb} GiB (warning threshold ${limitGb} GiB).`,
+        severity: exceeded ? 'critical' : 'warn',
+        title: exceeded
+          ? `GitHub Actions cache exceeded 10 GB cap: ${snap.label}`
+          : `GitHub Actions cache nearing 10 GB cap: ${snap.label}`,
+        evidence: exceeded
+          ? `Active Actions cache is ${gb} GiB (exceeds 10 GiB cap; warning threshold ${limitGb} GiB).`
+          : `Active Actions cache is ${gb} GiB (warning threshold ${limitGb} GiB).`,
         nextTools: ['kb finops ci show --json'],
         detectedAt,
       });

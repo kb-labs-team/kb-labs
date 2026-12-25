@@ -46,6 +46,7 @@
     "page.packageNotFoundDescription": "No architecture.yaml found in the selected package.",
 
     "diagram.renderError": "Unable to render diagram.",
+    "diagram.inlineFallback": "Could not render Mermaid diagram; showing source.",
 
     "export.successTitle": "Exported {fileName}",
     "export.successExcluded": "{count, plural, one {Included # file; } other {Included # files; }}{excluded, plural, one {excluded # hidden or sensitive file.} other {excluded # hidden or sensitive files.}}",

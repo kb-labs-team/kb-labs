@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  UIButton, UIIcon, UITooltip, UIModal, UISpin, UIMarkdownViewer, UITypographyText,
+  UIButton, UIIcon, UITooltip, UIModal, UISpin, UITypographyText,
   UIList, UIListItem, UIStack, UIFlex, useData, useMutateData, usePluginI18n, useUIMessage,
 } from '@kb-labs/sdk/studio';
+import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ToolAccess } from './WorkspaceControls';
 import type { ModelSettings, TaskPlan } from '../../contracts/index.js';
 
@@ -84,7 +85,7 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
       {plan.data?.plan && <div>
         <UITypographyText strong>{plan.data.plan.task}</UITypographyText>
         {plan.data.plan.markdown
-          ? <UIMarkdownViewer content={plan.data.plan.markdown} />
+          ? <WorkspaceMarkdown content={plan.data.plan.markdown} />
           : !!plan.data.plan.phases.length && <UIList size="small" dataSource={plan.data.plan.phases} renderItem={phase =>
             <UIListItem><UIStack spacing={1}>
               <UITypographyText strong>{phase.name}</UITypographyText>
@@ -92,7 +93,7 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
             </UIStack></UIListItem>} />}
         {plan.data.specMarkdown && <section aria-label={t('plan.specAria', undefined, 'Detailed specification')}>
           <UITypographyText strong>{t('plan.specAria', undefined, 'Detailed specification')}</UITypographyText>
-          <UIMarkdownViewer content={plan.data.specMarkdown} />
+          <WorkspaceMarkdown content={plan.data.specMarkdown} />
         </section>}
         <UIFlex gap={2} wrap="wrap">
           <UIButton size="small" disabled={!revision || decline.isLoading} onClick={() => void declineCurrent()}>{t('plan.decline', undefined, 'Decline plan')}</UIButton>
