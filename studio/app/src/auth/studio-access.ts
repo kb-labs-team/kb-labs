@@ -7,26 +7,49 @@ export interface StudioAccess {
   canViewUsers: boolean;
   canViewInvites: boolean;
   canViewRoles?: boolean;
+  canManageRoles?: boolean;
+  canManageApiTokens?: boolean;
+  isLocalOperator?: boolean;
   isMachine: boolean;
 }
 
 export function getStudioAccess(auth: AuthState): StudioAccess {
   const isMachine = auth.status === 'authenticated' && auth.user.namespaceId !== undefined;
+  const isLocalOperator =
+    auth.status === 'authenticated' &&
+    auth.user.principalKind === 'local' &&
+    auth.user.accessMode === 'local';
   const authenticated = auth.status === 'authenticated';
   const has = (permission: string) =>
     auth.permissions.has(WILDCARD_PERMISSION) || auth.permissions.has(permission);
+  const caps = auth.status === 'authenticated' ? auth.user.capabilities : undefined;
 
   const canViewPlatform = authenticated && has('platform-settings:read');
   const canViewUsers = authenticated && !isMachine && has('users:read');
   const canViewInvites = authenticated && !isMachine && has('invites:read');
-  const canViewRoles = authenticated && !isMachine && has('iam:roles:manage');
+  const canManageRoles =
+    authenticated &&
+    (caps?.manageRoles !== undefined
+      ? caps.manageRoles
+      : (!isMachine && has('iam:roles:manage')));
+  const canManageApiTokens =
+    authenticated &&
+    (caps?.manageApiTokens !== undefined
+      ? caps.manageApiTokens
+      : (isLocalOperator || !isMachine));
 
   return {
-    canAdminister: canViewPlatform || canViewUsers || canViewInvites || canViewRoles,
+    canAdminister:
+      canViewPlatform ||
+      canViewUsers ||
+      canViewInvites ||
+      canManageRoles,
     canViewPlatform,
     canViewUsers,
     canViewInvites,
-    ...(canViewRoles ? { canViewRoles: true } : {}),
+    ...(canManageRoles ? { canViewRoles: true, canManageRoles: true } : {}),
+    ...(canManageApiTokens ? { canManageApiTokens: true } : {}),
+    ...(isLocalOperator ? { isLocalOperator: true } : {}),
     isMachine,
   };
 }

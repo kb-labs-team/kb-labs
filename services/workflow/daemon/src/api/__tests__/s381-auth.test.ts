@@ -13,7 +13,7 @@ const browserIdentity = forwardedIdentityHeaders({
   source: 'browser-session',
   namespaceId: 'ns-real',
   tier: 'pro',
-  permissions: [],
+  permissions: ['workflows:read', 'workflows:write'],
 }, internalSecret);
 const apiTokenIdentity = forwardedIdentityHeaders({
   type: 'user',

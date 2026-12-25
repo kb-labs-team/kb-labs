@@ -1,0 +1,368 @@
+/**
+ * Base runner for allowlisted local CLI vendor backends (`S-413.4`).
+ *
+ * Enforces:
+ *  - Strict `local`-mode-only gate (fail-closed `403 KB_AUTH_FORBIDDEN` in secured mode, no env override).
+ *  - Strict policy-capability gate BEFORE spawning any subprocess.
+ *  - Positive env allowlist (`buildCliAllowedEnv`).
+ *  - Prompt delivery via stdin (never argv).
+ *  - Process-group termination on `requestStop()` or timeout.
+ *  - Cross-chunk secret redaction on stdout/stderr before event emission.
+ *  - Workspace- and identity-bound `vendorSessionId` validation before `--resume`.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { constants as fsConstants, accessSync, realpathSync } from 'node:fs';
+import { join, isAbsolute } from 'node:path';
+import { PluginError } from '@kb-labs/sdk';
+import type { IAgentRunner } from '../sdk/index.js';
+import type { TaskResult } from '../contracts/index.js';
+import { buildCliAllowedEnv } from './env-allowlist.js';
+import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
+import type {
+  AgentBackendCapabilities,
+  CliRunnerConfig,
+  VendorSessionBinding,
+} from './types.js';
+
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+const STOP_GRACE_MS = 1500;
+const MAX_LINE_BYTES = 1024 * 1024;
+
+export function findExecutableOnPath(binaryName: string, pathEnv = process.env.PATH ?? ''): string | null {
+  if (isAbsolute(binaryName)) {
+    try {
+      accessSync(binaryName, fsConstants.X_OK);
+      return binaryName;
+    } catch {
+      return null;
+    }
+  }
+  for (const dir of pathEnv.split(':')) {
+    if (!dir) { continue; }
+    const candidate = join(dir, binaryName);
+    try {
+      accessSync(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch {
+      // Keep searching PATH.
+    }
+  }
+  return null;
+}
+
+export function isBindingCompatible(
+  binding: VendorSessionBinding | undefined,
+  config: CliRunnerConfig,
+  vendorId: Exclude<AgentBackendCapabilities['id'], 'native'>,
+  canonicalCwd: string,
+): binding is VendorSessionBinding {
+  if (!binding) { return false; }
+  return (
+    binding.tenantId === config.tenantId &&
+    binding.projectId === config.projectId &&
+    binding.userId === config.userId &&
+    binding.sessionId === config.sessionId &&
+    binding.vendorId === vendorId &&
+    binding.workspaceId === config.workspaceId &&
+    binding.canonicalCwd === canonicalCwd &&
+    binding.profileId === config.accessProfileId &&
+    binding.policyRevision === config.policyRevision &&
+    binding.vendorSessionId.length > 0
+  );
+}
+
+export function assertCliBackendPermitted(
+  capabilities: AgentBackendCapabilities,
+  config: Pick<CliRunnerConfig, 'securedMode' | 'mode' | 'toolPolicyMode' | 'accessProfileId'>,
+): void {
+  if (config.securedMode) {
+    throw new PluginError(
+      `CLI backend "${capabilities.id}" is disabled in secured mode.`,
+      'KB_AUTH_FORBIDDEN',
+      { permission: `backend:${capabilities.id}` },
+      'Use the native KB Labs runner in secured mode.',
+    );
+  }
+  if (!capabilities.implemented) {
+    throw new PluginError(
+      `CLI backend "${capabilities.id}" is not yet implemented.`,
+      'KB_RUNTIME_INPUT_INVALID',
+      { field: 'backendId' },
+      'Select the native runner or an implemented local CLI backend.',
+    );
+  }
+  const requiresReadOnly = config.mode === 'plan' || config.accessProfileId === 'read-only';
+  if (requiresReadOnly) {
+    if (!capabilities.controlledReadOnly) {
+      throw new PluginError(
+        `CLI backend "${capabilities.id}" cannot guarantee read-only execution.`,
+        'KB_AUTH_FORBIDDEN',
+        { permission: `backend:${capabilities.id}:read-only` },
+        'Use the native KB Labs runner for read-only or Plan mode.',
+      );
+    }
+    return;
+  }
+  if (!capabilities.supportsExecuteWithPolicy.includes(config.toolPolicyMode)) {
+    throw new PluginError(
+      `CLI backend "${capabilities.id}" does not support "${config.toolPolicyMode}" tool policy because interactive approval is unavailable.`,
+      'KB_AUTH_FORBIDDEN',
+      { permission: `backend:${capabilities.id}:execute` },
+      'Switch to Plan/Read-only, select the native KB Labs runner for Ask/Auto approvals, or explicitly use Full access.',
+    );
+  }
+}
+
+export interface ParsedVendorEvent {
+  readonly ignore?: boolean;
+  readonly vendorSessionId?: string;
+  readonly textDelta?: string;
+  readonly toolStart?: { name: string; input: Record<string, unknown> };
+  readonly toolEnd?: { name: string; output: string; success: boolean };
+  readonly summary?: string;
+  readonly error?: string;
+  readonly usage?: { inputTokens?: number; outputTokens?: number };
+}
+
+export abstract class BaseCliAgentRunner implements IAgentRunner {
+  abstract readonly agentId: string;
+  abstract readonly capabilities: AgentBackendCapabilities;
+  protected abstract readonly defaultBinaryName: string;
+
+  private child: ChildProcess | null = null;
+  private stopped = false;
+
+  constructor(protected readonly config: CliRunnerConfig) {}
+
+  protected abstract buildArgs(options: {
+    readOnly: boolean;
+    resumeVendorSessionId?: string;
+  }): string[];
+
+  protected abstract parseJsonLine(line: string): ParsedVendorEvent | null;
+
+  requestStop(): void {
+    this.stopped = true;
+    const proc = this.child;
+    if (!proc || proc.pid === undefined || proc.exitCode !== null) { return; }
+    this.killProcessGroup(proc.pid, 'SIGTERM');
+    const timer = setTimeout(() => {
+      if (proc.exitCode === null) {
+        this.killProcessGroup(proc.pid!, 'SIGKILL');
+      }
+    }, STOP_GRACE_MS);
+    timer.unref?.();
+  }
+
+  injectUserContext(_message: string, _onApplied?: () => void): void {
+    // Headless CLI backends without mid-run correction support intentionally do NOT call onApplied().
+  }
+
+  private killProcessGroup(pid: number, signal: NodeJS.Signals): void {
+    try {
+      if (process.platform !== 'win32') {
+        process.kill(-pid, signal);
+      } else {
+        process.kill(pid, signal);
+      }
+    } catch {
+      try { process.kill(pid, signal); } catch { /* Already exited. */ }
+    }
+  }
+
+  private resolveExecutable(): string {
+    const requested = this.config.binaryPath ?? this.defaultBinaryName;
+    const found = findExecutableOnPath(requested);
+    if (!found) {
+      throw new PluginError(
+        `CLI executable "${requested}" was not found or is not executable.`,
+        'KB_RUNTIME_INPUT_INVALID',
+        { field: 'binaryPath' },
+        `Install "${this.defaultBinaryName}" or configure plugins.agents.backends.${this.capabilities.id}.binaryPath.`,
+      );
+    }
+    return found;
+  }
+
+  async execute(task: string): Promise<TaskResult> {
+    assertCliBackendPermitted(this.capabilities, this.config);
+    const startedAt = Date.now();
+    const vendorId = this.capabilities.id as Exclude<AgentBackendCapabilities['id'], 'native'>;
+    const executable = this.resolveExecutable();
+    const canonicalCwd = realpathSync(this.config.workingDir);
+    const readOnly = this.config.mode === 'plan' || this.config.accessProfileId === 'read-only';
+    const validBinding = isBindingCompatible(this.config.existingBinding, this.config, vendorId, canonicalCwd)
+      ? this.config.existingBinding
+      : undefined;
+
+    const args = this.buildArgs({
+      readOnly,
+      resumeVendorSessionId: validBinding?.vendorSessionId,
+    });
+    const env = buildCliAllowedEnv(process.env);
+    const prompt = this.config.systemInstructions
+      ? `${this.config.systemInstructions}\n\n---\n\n${task}`
+      : task;
+
+    const emit = (type: string, data: Record<string, unknown>) => {
+      this.config.onEvent?.({
+        type: type as never,
+        timestamp: new Date().toISOString(),
+        agentId: this.agentId,
+        sessionId: this.config.sessionId,
+        runId: this.config.runId,
+        data,
+        metadata: { backendId: this.capabilities.id },
+      });
+    };
+
+    emit('agent:start', { task: redactSecrets(task), mode: this.config.mode, backendId: this.capabilities.id });
+
+    const stdoutRedactor = new StreamingSecretRedactor();
+    const stderrRedactor = new StreamingSecretRedactor();
+    let lineRemainder = '';
+    let accumulatedText = '';
+    let finalSummary = '';
+    let lastError = '';
+    let hadVendorError = false;
+    let capturedVendorSessionId = validBinding?.vendorSessionId;
+    let totalTokens = 0;
+
+    const handleRedactedStdout = (chunk: string) => {
+      lineRemainder += chunk;
+      let idx = lineRemainder.indexOf('\n');
+      while (idx >= 0) {
+        const rawLine = lineRemainder.slice(0, idx).slice(0, MAX_LINE_BYTES);
+        lineRemainder = lineRemainder.slice(idx + 1);
+        idx = lineRemainder.indexOf('\n');
+        const trimmed = rawLine.trim();
+        if (!trimmed) { continue; }
+        const parsed = this.parseJsonLine(trimmed);
+        if (!parsed) {
+          accumulatedText += trimmed + '\n';
+          emit('llm:stream', { content: trimmed + '\n', delta: trimmed + '\n' });
+          continue;
+        }
+        if (parsed.ignore) {
+          continue;
+        }
+        if (parsed.vendorSessionId) {
+          capturedVendorSessionId = parsed.vendorSessionId;
+        }
+        if (parsed.textDelta) {
+          accumulatedText += parsed.textDelta;
+          emit('llm:stream', { content: parsed.textDelta, delta: parsed.textDelta });
+        }
+        if (parsed.toolStart) {
+          emit('tool:start', { toolName: parsed.toolStart.name, input: parsed.toolStart.input });
+        }
+        if (parsed.toolEnd) {
+          emit('tool:end', {
+            toolName: parsed.toolEnd.name,
+            output: parsed.toolEnd.output,
+            success: parsed.toolEnd.success,
+          });
+        }
+        if (parsed.summary) {
+          finalSummary = parsed.summary;
+        }
+        if (parsed.error) {
+          hadVendorError = true;
+          lastError = parsed.error;
+        }
+        if (parsed.usage) {
+          totalTokens += (parsed.usage.inputTokens ?? 0) + (parsed.usage.outputTokens ?? 0);
+        }
+      }
+    };
+
+    const timeoutMs = this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+    return new Promise<TaskResult>((resolve) => {
+      const child = spawn(executable, args, {
+        cwd: canonicalCwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+      });
+      this.child = child;
+
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        this.requestStop();
+      }, timeoutMs);
+      timer.unref?.();
+
+      child.stdout?.setEncoding('utf8');
+      child.stderr?.setEncoding('utf8');
+
+      child.stdout?.on('data', (chunk: string) => {
+        const redacted = stdoutRedactor.push(chunk);
+        if (redacted) { handleRedactedStdout(redacted); }
+      });
+      child.stderr?.on('data', (chunk: string) => {
+        const redacted = stderrRedactor.push(chunk);
+        if (redacted) { lastError += redacted; }
+      });
+
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        this.child = null;
+        const message = redactSecrets(err.message);
+        emit('agent:end', { success: false, summary: message });
+        resolve({
+          success: false,
+          summary: message,
+          iterations: 1,
+          tokensUsed: totalTokens,
+          durationMs: Date.now() - startedAt,
+          error: message,
+        });
+      });
+
+      child.on('close', (code, signal) => {
+        clearTimeout(timer);
+        this.child = null;
+        const tailOut = stdoutRedactor.flush();
+        if (tailOut) { handleRedactedStdout(tailOut + '\n'); }
+        else if (lineRemainder.trim()) { handleRedactedStdout('\n'); }
+        const tailErr = stderrRedactor.flush();
+        if (tailErr) { lastError += tailErr; }
+
+        if (capturedVendorSessionId) {
+          this.config.onBinding?.({
+            tenantId: this.config.tenantId,
+            projectId: this.config.projectId,
+            userId: this.config.userId,
+            sessionId: this.config.sessionId,
+            vendorId,
+            vendorSessionId: capturedVendorSessionId,
+            workspaceId: this.config.workspaceId,
+            canonicalCwd,
+            profileId: this.config.accessProfileId,
+            policyRevision: this.config.policyRevision,
+          });
+        }
+
+        const success = !this.stopped && !timedOut && !hadVendorError && code === 0 && !lastError.includes('fatal:');
+        const summary = finalSummary
+          || accumulatedText.trim()
+          || (this.stopped ? 'Run stopped.' : timedOut ? 'CLI backend timed out.' : lastError.trim() || `CLI exited with code ${code ?? signal ?? 'unknown'}.`);
+        emit('agent:end', { success, summary, tokensUsed: totalTokens });
+        resolve({
+          success,
+          summary,
+          iterations: 1,
+          tokensUsed: totalTokens,
+          durationMs: Date.now() - startedAt,
+          ...(success ? {} : { error: summary }),
+        });
+      });
+
+      // Deliver prompt strictly via stdin (never argv).
+      child.stdin?.end(prompt, 'utf8');
+    });
+  }
+}

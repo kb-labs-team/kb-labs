@@ -247,11 +247,18 @@
       "integrations": "Integrations",
       "other": "Other"
     },
+    "settingsGroups": {
+      "account": "Account",
+      "project": "Project"
+    },
     "settingsTabs": {
       "appearance": "Appearance",
       "navigation": "Navigation",
       "privacy": "Data & Privacy",
       "experimental": "Experimental",
+      "apiTokens": "API tokens",
+      "sessions": "Sessions",
+      "changePassword": "Change password",
       "projectAccess": "Project access"
     },
     "workflowTabs": {

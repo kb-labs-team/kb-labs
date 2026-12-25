@@ -24,6 +24,8 @@ cases:
   - S-322.2
   - S-270.1
   - S-270.5
+  - S-253.7
+  - S-413.1
 vars:
   kbBin: kb
   kbCreateBin: kb-create
@@ -248,6 +250,7 @@ scenarios:
       - S-045.13
       - S-199.3
       - S-199.4
+      - S-253.7
     auth:
       role: local-admin
       mode: local
@@ -264,14 +267,122 @@ scenarios:
         with:
           kbBin: "${{ vars.kbBin }}"
           projectDir: "${{ vars.repoBPath }}"
+      - id: mcp-unauth-rejected
+        name: Reject unauthenticated MCP initialize request under default localMcpAuth required
+        cases:
+          - S-045.4
+          - S-253.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
+          allowErrorHttp: true
+          headers:
+            Accept: "application/json, text/event-stream"
+            Content-Type: "application/json"
+          body:
+            jsonrpc: "2.0"
+            id: 4541
+            method: initialize
+            params:
+              protocolVersion: "2025-03-26"
+              capabilities: {}
+              clientInfo:
+                name: kb-journey
+                version: "1.0.0"
+        expect:
+          status: 401
+          noSecret: true
+      - id: mcp-invalid-pat-rejected
+        name: Reject invalid PAT on MCP initialize with 401 and no fallback to local-admin
+        cases:
+          - S-253.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
+          allowErrorHttp: true
+          headers:
+            Accept: "application/json, text/event-stream"
+            Content-Type: "application/json"
+            Authorization: "Bearer kbl_pat_invalid_000000"
+          body:
+            jsonrpc: "2.0"
+            id: 25371
+            method: initialize
+            params:
+              protocolVersion: "2025-03-26"
+              capabilities: {}
+              clientInfo:
+                name: kb-journey
+                version: "1.0.0"
+        expect:
+          status: 401
+          noSecret: true
+      - id: mint-local-mcp-token
+        name: Mint local MCP token for foreign-repo smoke verification
+        cases:
+          - S-045.4
+          - S-253.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          json:
+            name: "journey-foreign-smoke-mcp"
+            profile: "all"
+            purpose: "mcp"
+        expect:
+          status: 201
+          noSecret: true
+      - id: mint-project-b-only-token
+        name: Mint local MCP token restricted strictly to project B
+        cases:
+          - S-253.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          json:
+            name: "journey-proj-b-only"
+            profile: "all"
+            allowedProjectIds:
+              - "${{ steps.register-project-b.out.projectId }}"
+            purpose: "mcp"
+        expect:
+          status: 201
+          noSecret: true
+      - id: mcp-cross-project-pat-denied
+        name: Deny project-B-scoped PAT on project A MCP endpoint
+        cases:
+          - S-253.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
+          allowErrorHttp: true
+          headers:
+            Accept: "application/json, text/event-stream"
+            Content-Type: "application/json"
+            Authorization: "Bearer ${{ steps.mint-project-b-only-token.out.token }}"
+          body:
+            jsonrpc: "2.0"
+            id: 25372
+            method: initialize
+            params:
+              protocolVersion: "2025-03-26"
+              capabilities: {}
+              clientInfo:
+                name: kb-journey
+                version: "1.0.0"
+        expect:
+          status: 403
+          noSecret: true
       - id: mcp-init-local
-        name: Initialize project A MCP endpoint in local mode without Authorization
+        name: Initialize project A MCP endpoint in local mode with scoped Bearer PAT
         cases:
           - S-045.1
           - S-045.4
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
           method: initialize
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
           params:
             protocolVersion: "2025-03-26"
             capabilities: {}
@@ -291,6 +402,8 @@ scenarios:
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
           method: tools/list
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
         expect:
           status: 200
           contains:
@@ -309,6 +422,8 @@ scenarios:
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
           method: tools/call
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
           params:
             name: kb-labs__mcp_diagnostics
             arguments: {}
@@ -325,6 +440,8 @@ scenarios:
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-b.out.projectId }}/mcp"
           method: tools/list
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
         expect:
           status: 200
           notContains:
@@ -338,6 +455,8 @@ scenarios:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-b.out.projectId }}/mcp"
           method: tools/call
           allowError: true
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
           params:
             name: kb-labs-review__review_run
             arguments: {}
@@ -507,11 +626,12 @@ scenarios:
           noSecret: true
 
   - id: wow4-agent-mcp-settings-boundary
-    name: WOW-4 Verify project MCP settings preserve explicit human confirmation invariant
+    name: WOW-4 Verify project MCP settings preserve explicit human confirmation invariant and CLI MCP config output
     cases:
       - S-374.4
       - S-374.8
       - S-374.9
+      - S-413.1
     steps:
       - id: register-project-a
         name: Resolve dynamic project ID for foreign repository A
@@ -530,6 +650,20 @@ scenarios:
         expect:
           status: 200
           noSecret: true
+      - id: mint-local-mcp-token-w4
+        name: Mint local MCP token for WOW-4 catalog recovery check
+        cases:
+          - S-374.8
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          json:
+            name: "journey-w4-mcp"
+            profile: "all"
+            purpose: "mcp"
+        expect:
+          status: 201
+          noSecret: true
       - id: mcp-settings-recovery
         name: Inspect MCP server catalog metadata for built-in endpoint recovery
         cases:
@@ -537,10 +671,46 @@ scenarios:
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
           method: tools/list
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-mcp-token-w4.out.token }}"
         expect:
           status: 200
           contains:
             - kb-labs__mcp_diagnostics
+          noSecret: true
+      - id: cli-mcp-config-claude
+        name: Render Claude external MCP config referencing KB_MCP_TOKEN
+        cases:
+          - S-413.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - claude
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - KB_MCP_TOKEN
+          noSecret: true
+      - id: cli-mcp-config-codex
+        name: Render Codex external MCP config referencing KB_MCP_TOKEN
+        cases:
+          - S-413.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - codex
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - KB_MCP_TOKEN
           noSecret: true
 
   - id: wow5-commit-release-workflows-and-logs

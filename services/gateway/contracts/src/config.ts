@@ -144,6 +144,12 @@ export const GatewayPolicyConfigSchema = z.object({
  */
 export const AccessConfigSchema = z.object({
   mode: z.enum(['local', 'secured']),
+  /**
+   * Controls whether external MCP requests in `local` mode must present a valid
+   * scoped PAT (`kbl_pat_*`). Defaults to `'required'` at runtime so anonymous
+   * callers cannot inherit `local-admin` on the external MCP surface.
+   */
+  localMcpAuth: z.enum(['optional', 'required']).optional(),
 });
 
 export const AuthConfigSchema = z.object({

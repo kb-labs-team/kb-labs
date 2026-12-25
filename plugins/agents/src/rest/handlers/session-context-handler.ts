@@ -102,6 +102,26 @@ export const branchHandler = defineHandler({
     if (summary && summary.throughSequence <= target.sequence) {
       await ContextHistory.copySummary(ctx.cwd, branch.id, summary);
     }
+    const { ThreadAccessProfileStore, resolveEffectiveThreadProfile } = await import('../../core/tools/access-profile.js');
+    const { SessionControls } = await import('../session-controls.js');
+    const profileStore = new ThreadAccessProfileStore(ctx.cwd, { docs: ctx.platform?.documentDatabase });
+    const parentControls = await SessionControls.read(ctx.cwd, id);
+    const parentRecord = await profileStore.get(ctx.tenantId ?? 'local', ctx.projectId ?? ctx.cwd, id);
+    const inheritedProfile = resolveEffectiveThreadProfile({
+      trustedRecord: parentRecord,
+      controlsProfile: parentControls.accessProfileId,
+    });
+    if (inheritedProfile !== 'all' || parentRecord) {
+      await profileStore.set({
+        tenantId: ctx.tenantId ?? 'local',
+        projectId: ctx.projectId ?? ctx.cwd,
+        sessionId: branch.id,
+        profileId: inheritedProfile,
+        createdByUserId: parentRecord?.createdByUserId,
+      });
+      await SessionControls.saveAccessProfileDisplay(ctx.cwd, branch.id, inheritedProfile);
+    }
+    // Never copy vendorSessionBinding to a branched conversation (`S-413.4`).
     return { session: branch };
   },
 });

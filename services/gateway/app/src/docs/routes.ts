@@ -27,7 +27,7 @@ export function registerAggregatedDocsRoutes(
 
   // Merged OpenAPI spec from all upstreams
   app.get('/openapi-merged.json', { config: { ux: 'raw' }, schema: { tags: ['Documentation'], summary: 'Merged OpenAPI document', querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { openapi: { type: 'string' }, swagger: { type: 'string' }, info: { type: 'object', properties: { title: { type: 'string' }, version: { type: 'string' } }, required: ['title', 'version'] }, paths: { type: 'object', additionalProperties: { type: 'object' } }, components: { type: 'object' } }, required: ['info', 'paths'] } } } }, async (request, reply) => {
-    if (options?.authEnabled !== false) {
+    if (options?.authEnabled !== false || request.authContext?.source === 'api-token') {
       const auth = request.authContext;
       if (!auth) {
         return sendAuthError(reply, 401);

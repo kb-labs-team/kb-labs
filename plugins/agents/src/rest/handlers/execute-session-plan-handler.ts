@@ -73,6 +73,8 @@ export default defineHandler({
       }
       const workspace = plan.executionOptions?.workspace ?? selectedWorkspace;
 
+      const { SessionControls } = await import('../session-controls.js');
+      const controls = await SessionControls.read(ctx.cwd, sessionId);
       const runInput: RestInput<unknown, RunRequest> = {
         body: {
           task: executionTask,
@@ -80,6 +82,8 @@ export default defineHandler({
           workingDir: workspace ? undefined : plan.executionOptions?.workingDir ?? workingDir,
           workspace,
           toolPolicy: body.toolPolicy ?? plan.executionOptions?.toolPolicy,
+          accessProfileId: controls.accessProfileId,
+          backendId: controls.backendId,
           effort: body.effort ?? plan.executionOptions?.effort,
           mode: 'execute',
           tier: body.tier ?? plan.executionOptions?.tier,

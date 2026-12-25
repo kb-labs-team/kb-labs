@@ -21,6 +21,7 @@ export interface ThreadReceipt extends ThreadDispatchResult {
 }
 export interface ThreadServiceOptions {
   root: string;
+  tenantId?: string;
   currentId: string;
   lineage?: string[];
   runId?: string;
@@ -70,7 +71,7 @@ async function saveDeliveries(file: string, records: Record<string, DeliveryReco
 
 export function createProjectThreadService(options: ThreadServiceOptions) {
   const root = resolve(options.root);
-  const manager = new SessionManager(root);
+  const manager = new SessionManager(root, options.tenantId);
   const requireThread = async (value: unknown) => {
     const threadId = id(value === 'current' ? options.currentId : value);
     const session = await manager.getSessionInfo(threadId);

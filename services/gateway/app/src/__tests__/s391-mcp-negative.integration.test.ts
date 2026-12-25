@@ -130,7 +130,7 @@ describe('S-391.5 — MCP Streamable HTTP negative protocol conformance through 
     app = await createServer(
       GatewayConfigSchema.parse({
         port: 0,
-        access: { mode: 'local' },
+        access: { mode: 'local', localMcpAuth: 'optional' },
         upstreams: {},
         staticTokens: {},
       }),

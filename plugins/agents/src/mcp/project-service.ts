@@ -139,19 +139,28 @@ export class ProjectMcpService {
     return configSchema.parse(config);
   }
   async remove(id: string): Promise<void> { await this.approve((await this.propose('remove', id)).id); }
-  createPack(config: McpServerConfig, discover = false, endpoint?: string): MCPToolPack {
+  createPack(
+    config: McpServerConfig,
+    discover = false,
+    endpoint?: string,
+    extra?: { allowedToolFilter?: (serverId: string, toolName: string) => boolean },
+  ): MCPToolPack {
     const parsed = configSchema.parse(config);
     const env = resolveReferences(parsed.envRefs);
     const headers = resolveReferences(parsed.headerRefs);
+    const filter = extra?.allowedToolFilter;
     return new MCPToolPack({
       name: parsed.id, transport: parsed.transport, command: parsed.command, args: parsed.args, cwd: this.root,
       url: endpoint ?? parsed.url, env, headers, ...(endpoint ? { noRedirect: true } : {}),
       permissions: { networkAllowed: true, auditTrail: true },
       ...(discover ? {} : { allowedTools: parsed.allowedTools, restrictTools: true, deferLargeCatalog: true }),
     }, discover ? {} : {
-      canCall: async toolName => (await this.list()).some(server =>
-        server.id === parsed.id && server.enabled && server.allowedTools.includes(toolName) &&
-        JSON.stringify(server) === JSON.stringify(parsed)),
+      canCall: async toolName => {
+        if (filter && !filter(parsed.id, toolName)) { return false; }
+        return (await this.list()).some(server =>
+          server.id === parsed.id && server.enabled && server.allowedTools.includes(toolName) &&
+          JSON.stringify(server) === JSON.stringify(parsed));
+      },
     });
   }
   async test(id: string, opts?: { securedMode?: boolean }): Promise<McpDiscovery> {
@@ -185,10 +194,18 @@ export class ProjectMcpService {
     finally { await pack?.dispose(); }
   }
 
-  private async connectPack(config: McpServerConfig, discover = false, opts?: { securedMode?: boolean }): Promise<MCPToolPack> {
-    const securedMode = opts?.securedMode ?? (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+  private async connectPack(
+    config: McpServerConfig,
+    discover = false,
+    opts?: { securedMode?: boolean; allowedToolFilter?: (serverId: string, toolName: string) => boolean },
+  ): Promise<MCPToolPack> {
+    const explicitLocalMode =
+      process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true';
+    const securedMode =
+      opts?.securedMode ??
+      (!explicitLocalMode && (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)));
     await assertSafeMcpTargetResolved(config, { securedMode });
-    let pack = this.createPack(config, discover);
+    let pack = this.createPack(config, discover, undefined, opts);
     try { await pack.connect(); return pack; }
     catch (error) {
       await pack.dispose();
@@ -198,7 +215,7 @@ export class ProjectMcpService {
         endpoint = resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
       } catch { throw error; }
       if (!endpoint || endpoint === config.url) { throw error; }
-      pack = this.createPack(config, discover, endpoint);
+      pack = this.createPack(config, discover, endpoint, opts);
       try { await pack.connect(); return pack; }
       catch (fallbackError) { await pack.dispose(); throw fallbackError; }
     }
@@ -211,11 +228,14 @@ export class ProjectMcpService {
     if (!config || !cached || cached.config !== JSON.stringify(config)) { throw new Error('Test the server to discover its tools first'); }
     return cached.discovery;
   }
-  async activePacks(): Promise<MCPToolPack[]> {
+  async activePacks(opts?: {
+    securedMode?: boolean;
+    allowedToolFilter?: (serverId: string, toolName: string) => boolean;
+  }): Promise<MCPToolPack[]> {
     const results = await Promise.all((await this.list()).filter(config => config.enabled).map(async config => {
       let pack: MCPToolPack | undefined;
       try {
-        pack = await this.connectPack(config);
+        pack = await this.connectPack(config, false, opts);
         // A connected pack contains only allowed tools. Discovery for the
         // settings view is recorded by an explicit test.
         return pack;

@@ -41,6 +41,7 @@ import {
 } from '@kb-labs/gateway-auth';
 import { readSessionAssuranceMeta } from '../auth/session-assurance.js';
 import { extractBearerToken, resolveToken } from '../auth/tokens.js';
+import { hasDuplicateAuthorizationHeader } from '../auth/user-auth-middleware.js';
 import { COOKIE_ACCESS } from '../auth/user-cookies.js';
 import { createClientWsHandler } from '../clients/ws-handler.js';
 import type { HostRegistry } from '../hosts/registry.js';
@@ -162,7 +163,7 @@ async function authenticateWsUpgrade(
           concurrentUserId = cv.payload.userId;
         } else if (bearer) {
           if (bearer.startsWith('kbl_pat_') && userAuth.apiTokens) {
-            const pat = await userAuth.apiTokens.findActive(bearer);
+            const pat = await userAuth.apiTokens.findActive(bearer, { realm: 'secured' });
             if (!pat) {
               return { kind: 'unauthorized' };
             }
@@ -268,8 +269,14 @@ async function authenticateWsUpgrade(
       return { kind: 'forbidden' };
     }
     if (userAuth?.apiTokens) {
-      const apiToken = await userAuth.apiTokens.findActive(bearer);
-      if (apiToken) {
+      if (bearer.startsWith('kbl_pat_') && !isUnifiedPdp(userAuth.pdp)) {
+        return { kind: 'unauthorized' };
+      }
+      const apiToken = await userAuth.apiTokens.findActive(bearer, { realm: 'secured' });
+      if (apiToken && apiToken.tenantId !== 'local') {
+        if (!isUnifiedPdp(userAuth.pdp)) {
+          return { kind: 'unauthorized' };
+        }
         const user = await userAuth.users.getById(apiToken.userId);
         if (!user || user.status !== 'active') {
           return { kind: 'unauthorized' };
@@ -287,17 +294,7 @@ async function authenticateWsUpgrade(
           allowedPermissions: apiToken.allowedPermissions ?? null,
           assurance: 'none',
         };
-        const scoped = isUnifiedPdp(userAuth.pdp)
-          ? await userAuth.pdp.enumerateScopedPermissions(patPrincipal)
-          : {
-              permissions: await userAuth.pdp.enumeratePermissions({
-                userId: apiToken.userId,
-                tenantId: apiToken.tenantId,
-                type: 'user',
-              }),
-              policyRevision: undefined,
-              authorityValidUntil: undefined,
-            };
+        const scoped = await userAuth.pdp.enumerateScopedPermissions(patPrincipal);
         return {
           kind: 'ok',
           auth: {
@@ -513,14 +510,17 @@ export function attachGatewayWs(
   const hostsHandler = createWsHandler(cache, jwtConfig, logger, hostRegistry, {
     allowHelloProjectScope,
   });
-  const clientsHandler = createClientWsHandler(cache, jwtConfig, logger, options?.userAuth);
+  const clientsHandler = createClientWsHandler(cache, jwtConfig, logger, options?.userAuth ? {
+    ...options.userAuth,
+    localMode: options?.authEnabled === false,
+  } : undefined);
 
   const existingListeners = server.listeners('upgrade').slice() as Array<
     (req: IncomingMessage, socket: Duplex, head: Buffer) => void
   >;
   server.removeAllListeners('upgrade');
 
-  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  server.on('upgrade', async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     stripForwardedIdentityHeaders(req.headers as Record<string, unknown>);
     const rawPath = (req.url ?? '/').split('?', 1)[0] ?? '/';
 
@@ -567,8 +567,8 @@ export function attachGatewayWs(
 
     const dispatchRelay = (authCtx?: AuthContext): void => {
       const identityHeaders =
-        options?.authEnabled === true && authCtx
-          ? forwardedIdentityHeaders(authCtx, options.internalSecret)
+        (options?.authEnabled === true || authCtx?.source === 'api-token') && authCtx
+          ? forwardedIdentityHeaders(authCtx, options?.internalSecret)
           : {};
 
       if (socketUpstream) {
@@ -607,7 +607,7 @@ export function attachGatewayWs(
       }
 
       stripForwardedIdentityHeaders(req.headers as Record<string, unknown>);
-      if (options?.authEnabled === true && authCtx) {
+      if ((options?.authEnabled === true || authCtx?.source === 'api-token') && authCtx) {
         Object.assign(req.headers, identityHeaders);
       }
       for (const listener of existingListeners) {
@@ -615,7 +615,98 @@ export function attachGatewayWs(
       }
     };
 
+    if (hasDuplicateAuthorizationHeader(req.rawHeaders)) {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+
     if (options?.authEnabled !== true) {
+      if (req.headers.origin !== undefined) {
+        const trustedOrigin = isTrustedGatewayOrigin(
+          {
+            origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+            host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+            peerAddress: req.socket?.remoteAddress,
+            localPort: req.socket?.localPort,
+          },
+          { authEnabled: false, publicUrl: options?.publicUrl },
+        );
+        if (!trustedOrigin) {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+      }
+      const queryToken = new URL(req.url ?? '/', 'http://localhost').searchParams.get('access_token');
+      const authHeader = req.headers.authorization;
+      if (authHeader !== undefined || queryToken !== null) {
+        let token: string | undefined;
+        if (authHeader !== undefined) {
+          if (typeof authHeader !== 'string') {
+            socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+            return;
+          }
+          const match = authHeader.match(/^Bearer\s+(.+)$/i);
+          token = match?.[1]?.trim();
+        } else {
+          token = queryToken?.trim();
+        }
+        if (!token || !token.startsWith('kbl_pat_') || !options?.userAuth?.apiTokens || !isUnifiedPdp(options.userAuth.pdp)) {
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        try {
+          const apiToken = await options.userAuth.apiTokens.findActive(token, { realm: 'local' });
+          if (!apiToken || apiToken.tenantId !== 'local') {
+            socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+            return;
+          }
+          const user = await options.userAuth.users.getById(apiToken.userId);
+          if (!user || user.status !== 'active') {
+            socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+            return;
+          }
+          const patPrincipal: PatPrincipal = {
+            kind: 'pat',
+            tokenId: apiToken.tokenId,
+            ownerUserId: apiToken.userId,
+            tenantId: 'local',
+            allowedProjectIds: apiToken.allowedProjectIds ?? null,
+            allowedPermissions: apiToken.allowedPermissions ?? null,
+            assurance: 'none',
+          };
+          const scoped = await options.userAuth.pdp.enumerateScopedPermissions(patPrincipal);
+          const patCtx: AuthContext = {
+            type: 'user',
+            source: 'api-token',
+            assurance: 'none',
+            userId: apiToken.userId,
+            tokenId: apiToken.tokenId,
+            namespaceId: 'local',
+            tier: 'free',
+            permissions: scoped.permissions,
+            ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
+            ...(scoped.authorityValidUntil !== undefined ? { authorityValidUntil: scoped.authorityValidUntil } : {}),
+            ...(apiToken.allowedProjectIds !== undefined && apiToken.allowedProjectIds !== null
+              ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] }
+              : {}),
+            ...(apiToken.allowedPermissions !== undefined && apiToken.allowedPermissions !== null
+              ? { patAllowedPermissions: [...apiToken.allowedPermissions] }
+              : {}),
+          };
+          dispatchRelay(patCtx);
+          return;
+        } catch (err) {
+          logger.error(
+            'Local WS PAT auth error',
+            err instanceof Error ? err : new Error(String(err)),
+            { pathname },
+          );
+          if (!socket.destroyed) {
+            socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          }
+          return;
+        }
+      }
       dispatchRelay();
       return;
     }

@@ -14,7 +14,11 @@ import {
   ProviderRegistry,
   SessionsStore,
   UsersStore,
-  createStubPDP,
+  createPolicyPDP,
+  RolesStore,
+  RoleBindingsStore,
+  ProjectMembershipsStore,
+  PolicyRevisionsStore,
   createTenantResolver,
   signUserAccessToken,
   type JwtConfig,
@@ -106,7 +110,15 @@ async function createHarness(): Promise<TestHarness> {
   const invites = new InvitesStore(docs);
   const authAudit = new PlatformAuditStore(docs);
   const providers = new ProviderRegistry();
-  const pdp = createStubPDP({ memberships });
+  const pdp = createPolicyPDP({
+    users,
+    roles: new RolesStore(docs),
+    roleBindings: new RoleBindingsStore(docs),
+    projectMemberships: new ProjectMembershipsStore(docs),
+    policyRevisions: new PolicyRevisionsStore(docs),
+    legacyMemberships: memberships,
+    apiTokens,
+  });
   const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.test' });
   const tenantId = 'tenant-a';
 

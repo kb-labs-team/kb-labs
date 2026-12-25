@@ -11,7 +11,7 @@ import { initialRunRecovery, reduceRunRecovery, type StopOutcome } from '../run-
 import { attachmentKind, draftKey, readAttachment, readDraft, writeDraft, type DraftAttachment } from '../chat-workspace';
 import { ContextInspector } from '../components/ContextInspector';
 import { SLASH_COMMANDS, resolveSlashCommand, parseSlashCommand, type SlashCommandDescriptor } from '../../shared/slash-commands';
-import { WorkspaceControls, WorkspaceChoice, type WorkspaceOptions, type ToolAccess } from '../components/WorkspaceControls';
+import { WorkspaceControls, WorkspaceChoice, AccessProfileChoice, type WorkspaceOptions, type ToolAccess, type ThreadAccessProfileOption } from '../components/WorkspaceControls';
 import { ModelControls, type ModelSettings } from '../components/ModelControls';
 import { PlanReview } from '../components/PlanReview';
 import { ToolApprovals } from '../components/ToolApprovals';
@@ -350,6 +350,13 @@ function AgentsPage() {
   const [responseMode, setResponseMode] = useState<AgentResponseMode>('auto');
   const [workspace, setWorkspace] = useState<WorkspaceOptions>({ mode: 'local' });
   const [toolAccess, setToolAccess] = useState<ToolAccess>('ask');
+  const [accessProfile, setAccessProfile] = useState<ThreadAccessProfileOption>('all');
+  const [backendId, setBackendId] = useState<string>('native');
+  const backendsQuery = useData<{
+    securedMode: boolean;
+    backends: Array<{ id: string; label: string; kind: 'native' | 'cli'; implemented: boolean; available: boolean; enabled: boolean }>;
+  }>('/v1/plugins/agents/backends', { staleTime: 30000, retry: false });
+  const availableRunners = (backendsQuery.data?.backends ?? []).filter(b => b.implemented && b.available && b.enabled);
   const [modelSettings, setModelSettings] = useState<ModelSettings>({ tier: 'auto', effort: 'default' });
   const tier = modelSettings.tier;
   const [enableEscalation, setEnableEscalation] = useState(true);
@@ -583,6 +590,8 @@ function AgentsPage() {
         workspace: !currentSessionId && workspace.mode === 'worktree'
           ? { mode: 'worktree', sourceRef: workspace.sourceRef?.trim() || undefined } : undefined,
         toolPolicy: { mode: toolAccess },
+        ...(!currentSessionId ? { accessProfileId: accessProfile } : {}),
+        ...(backendId !== 'native' ? { backendId: backendId as RunRequest['backendId'] } : {}),
         enableEscalation,
         responseMode,
         mode: agentMode,
@@ -1067,6 +1076,28 @@ function AgentsPage() {
                   onPermissions={() => openSettings('commands')} />
                 <ModelControls key={currentSessionId ?? 'new'} sessionId={currentSessionId} value={modelSettings}
                   onChange={setModelSettings} disabled={isRunning} open={modelOpen} onOpenChange={setModelOpen}>
+                  {availableRunners.length > 1 && (
+                    <div style={{ width: '100%', borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 8 }}>
+                      <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>
+                        {t('page.runnerLabel', undefined, 'Runner')}
+                      </UITypographyText>
+                      <UISegmented
+                        block
+                        size="small"
+                        aria-label={t('page.runnerLabel', undefined, 'Runner')}
+                        value={backendId}
+                        onChange={(v) => setBackendId(String(v))}
+                        disabled={isRunning || !!currentSessionId}
+                        style={{ marginTop: 6 }}
+                        options={availableRunners.map((runner) => ({ value: runner.id, label: runner.label }))}
+                      />
+                      {backendId !== 'native' && (
+                        <UITypographyText type="secondary" style={{ fontSize: 11.5, display: 'block', marginTop: 6 }}>
+                          {t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
+                        </UITypographyText>
+                      )}
+                    </div>
+                  )}
                   <ComposerSettings responseMode={responseMode} setResponseMode={setResponseMode}
                     enableEscalation={enableEscalation} setEnableEscalation={setEnableEscalation}
                     disabled={isRunning} token={token} />
@@ -1121,8 +1152,15 @@ function AgentsPage() {
           </div>}
           </UIDropzone>
           {!currentSessionId && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingTop: 12 }}>
-            <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
-              open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
+            <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
+                open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
+              <AccessProfileChoice value={accessProfile} onChange={setAccessProfile} disabled={isRunning} />
+              <UIButton size="small" variant="text" onClick={() => openSettings('connect')}
+                icon={<UIIcon name="ApiOutlined" size="sm" />}>
+                {t('page.connectExternalMcp', undefined, 'Connect external agent')}
+              </UIButton>
+            </div>
             <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{t('page.composerHint', undefined, 'Enter to send · / commands · $ skills')}</span>
           </div>}
         </div>

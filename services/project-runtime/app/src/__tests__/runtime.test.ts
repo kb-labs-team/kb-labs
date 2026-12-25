@@ -103,7 +103,7 @@ describe("project MCP service tools", () => {
       mcpToolName(module.manifest.id, ""),
     );
     const workflowPrefix = mcpToolName("workflow", "");
-    const running = await startRuntime({ modules, env: { KB_MCP_AUTH_MODE: "local" } });
+    const running = await startRuntime({ modules, env: { KB_MCP_AUTH_MODE: "local", KB_MCP_LOCAL_AUTH: "optional" } });
 
     try {
       const response = await fetch(`${running.base}/mcp/`, {
@@ -187,7 +187,7 @@ describe("project MCP calls over the HTTP service transport", () => {
     };
     const mcp = DEFAULT_PROJECT_MODULES.find((module) => module.manifest.projectApi?.serviceId === "mcp");
     expect(mcp).toBeDefined();
-    const running = await startRuntime({ modules: [service, mcp!], env: { KB_MCP_AUTH_MODE: "local" } });
+    const running = await startRuntime({ modules: [service, mcp!], env: { KB_MCP_AUTH_MODE: "local", KB_MCP_LOCAL_AUTH: "optional" } });
     try {
       for (const params of [
         { name: "catalog__catalog_health", arguments: {} },
@@ -574,7 +574,7 @@ describe("project runtime composition (real runHost, minimal modules)", () => {
     expect(mcpModule).toBeDefined();
     const running = await startRuntime({
       modules: [mcpModule!],
-      env: { KB_MCP_AUTH_MODE: "local" },
+      env: { KB_MCP_AUTH_MODE: "local", KB_MCP_LOCAL_AUTH: "optional" },
       executionMode: "in-process",
       prepareProject: async (root) => {
         const pluginRoot = join(root, "plugins", "ui-fixture");

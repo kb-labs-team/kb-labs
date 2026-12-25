@@ -1,0 +1,150 @@
+/* Double `.wrapper` + `:global(.ant-checkbox-wrapper)` keeps specificity above AntD v5 CSS-in-JS. */
+.wrapper.wrapper:global(.ant-checkbox-wrapper) {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 20px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox) {
+  align-self: flex-start;
+  top: 0;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox) + span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-start: 10px;
+  padding-inline-end: 0;
+  min-width: 0;
+  color: inherit;
+}
+
+.label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: inherit;
+}
+
+.description {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+/* Interactive checkbox styling (monochrome-luxury across light & dark themes).
+   Double `.wrapper` + `:global(.ant-checkbox-wrapper)` keeps specificity above AntD v5 CSS-in-JS. */
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox-inner) {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background-color: transparent;
+  border-color: var(--border-control, var(--border-secondary));
+  transition:
+    background-color var(--motion-fast, 140ms) ease,
+    border-color var(--motion-fast, 140ms) ease;
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper):not(:global(.ant-checkbox-wrapper-disabled)):hover :global(.ant-checkbox-inner) {
+  border-color: var(--text-primary);
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox-checked:not(.ant-checkbox-disabled) .ant-checkbox-inner) {
+  background-color: var(--text-primary);
+  border-color: var(--text-primary);
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox-checked:not(.ant-checkbox-disabled)::after) {
+  border-color: var(--text-primary);
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox-checked:not(.ant-checkbox-disabled) .ant-checkbox-inner::after) {
+  border-color: var(--text-inverse);
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper):not(:global(.ant-checkbox-wrapper-disabled)):hover :global(.ant-checkbox-checked:not(.ant-checkbox-disabled) .ant-checkbox-inner) {
+  background-color: var(--text-primary);
+  border-color: var(--text-primary);
+  opacity: 0.9;
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox-indeterminate:not(.ant-checkbox-disabled) .ant-checkbox-inner) {
+  background-color: transparent;
+  border-color: var(--text-primary);
+}
+
+.wrapper.wrapper:global(.ant-checkbox-wrapper) :global(.ant-checkbox-indeterminate:not(.ant-checkbox-disabled) .ant-checkbox-inner::after) {
+  background-color: var(--text-primary);
+}
+
+/* Read-only state: unmistakably locked/muted surface (distinct from vivid active controls) */
+.wrapper.readOnly:global(.ant-checkbox-wrapper-disabled) {
+  cursor: default;
+}
+
+.wrapper.readOnly :global(.ant-checkbox-disabled),
+.wrapper.readOnly :global(.ant-checkbox-disabled .ant-checkbox-input) {
+  cursor: default;
+}
+
+.wrapper.readOnly :global(.ant-checkbox-checked.ant-checkbox-disabled .ant-checkbox-inner) {
+  background-color: var(--bg-tertiary);
+  border-color: var(--border-secondary);
+  opacity: 1;
+}
+
+.wrapper.readOnly :global(.ant-checkbox-checked.ant-checkbox-disabled .ant-checkbox-inner::after) {
+  border-color: var(--text-primary);
+}
+
+.wrapper.readOnly.readOnlyChecked .label {
+  color: var(--text-primary);
+  font-weight: 400;
+}
+
+.wrapper.readOnly :global(.ant-checkbox-disabled:not(.ant-checkbox-checked)) {
+  opacity: 0.5;
+}
+
+.wrapper.readOnly :global(.ant-checkbox-disabled:not(.ant-checkbox-checked) .ant-checkbox-inner) {
+  background-color: transparent;
+  border-color: var(--border-primary);
+}
+
+.wrapper.readOnly:not(.readOnlyChecked) .label {
+  color: var(--text-tertiary);
+}
+
+/* True disabled state (unavailable / out-of-ceiling control) */
+.wrapper.disabled:global(.ant-checkbox-wrapper-disabled) {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+
+.wrapper.disabled :global(.ant-checkbox-disabled) {
+  opacity: 0.45;
+}
+
+.wrapper.disabled :global(.ant-checkbox-disabled .ant-checkbox-inner) {
+  background-color: var(--bg-tertiary);
+  border-color: var(--border-primary);
+}
+
+.wrapper.disabled :global(.ant-checkbox-checked.ant-checkbox-disabled .ant-checkbox-inner) {
+  background-color: var(--bg-tertiary);
+  border-color: var(--border-secondary);
+}
+
+.wrapper.disabled :global(.ant-checkbox-checked.ant-checkbox-disabled .ant-checkbox-inner::after) {
+  border-color: var(--text-secondary);
+}

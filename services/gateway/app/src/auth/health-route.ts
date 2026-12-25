@@ -54,6 +54,60 @@ export const isLocalOperatorRequest = (request: FastifyRequest): boolean => {
   return typeof host === 'string' && isLoopbackHostname(hostnameOf(host));
 };
 
+/**
+ * Stricter provenance check for privileged local-mode management surfaces
+ * (`/auth/tokens*`, `/auth/token-profiles`, `/auth/roles*`, RBAC catalog).
+ *
+ * Defends against cross-origin browser CSRF and DNS rebinding when no auth
+ * cookie exists:
+ *  - Loopback socket peer + zero forwarding headers + strict loopback Host.
+ *  - If `Origin` is supplied, it must be non-null and match the exact `Host:port`.
+ *  - If `Sec-Fetch-Site` is supplied, reject `cross-site` and `same-site`
+ *    (mutations require `same-origin` when Fetch Metadata is present).
+ */
+export const isVerifiedLocalOperatorRequest = (
+  request: FastifyRequest,
+  options: { readonly mutating?: boolean } = {},
+): boolean => {
+  if (!isLocalOperatorRequest(request)) {
+    return false;
+  }
+  const hostHeader = typeof request.headers.host === 'string' ? request.headers.host.trim() : '';
+  if (!hostHeader) {
+    return false;
+  }
+  const originHeader = request.headers.origin;
+  if (originHeader !== undefined) {
+    if (typeof originHeader !== 'string' || originHeader === 'null' || !originHeader.trim()) {
+      return false;
+    }
+    try {
+      const parsedOrigin = new URL(originHeader);
+      const expected = new URL(`${request.protocol}://${hostHeader}`);
+      if (parsedOrigin.origin !== expected.origin) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  const secFetchSite = request.headers['sec-fetch-site'];
+  if (secFetchSite !== undefined) {
+    if (typeof secFetchSite !== 'string') {
+      return false;
+    }
+    const normalized = secFetchSite.toLowerCase();
+    if (options.mutating) {
+      if (normalized !== 'same-origin') {
+        return false;
+      }
+    } else if (normalized !== 'same-origin' && normalized !== 'none') {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const registerAuthHealthRoute = (
   app: Pick<FastifyInstance, 'get'>,
   getReadiness: () => Promise<AuthReadiness>,

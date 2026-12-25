@@ -6,7 +6,10 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { BuiltinMcpEndpoint, McpServerConfig, McpDiscovery, McpProposal } from '../../contracts/index.js';
 
-export function builtinMcpServerDraft(builtin: BuiltinMcpEndpoint): McpServerConfig {
+export function builtinMcpServerDraft(
+  builtin: BuiltinMcpEndpoint,
+  requireAuth = true,
+): McpServerConfig {
   return {
     id: builtin.id,
     name: builtin.name,
@@ -14,12 +17,28 @@ export function builtinMcpServerDraft(builtin: BuiltinMcpEndpoint): McpServerCon
     url: builtin.url,
     enabled: true,
     allowedTools: [],
+    ...(requireAuth
+      ? { headerRefs: { Authorization: 'Bearer ${KB_MCP_TOKEN}' } }
+      : {}),
   };
 }
 
-export function builtinMcpClientConfigJson(builtin: BuiltinMcpEndpoint): string {
+export function builtinMcpClientConfigJson(
+  builtin: BuiltinMcpEndpoint,
+  requireAuth = true,
+): string {
   return JSON.stringify(
-    { mcpServers: { [builtin.id]: { type: builtin.transport, url: builtin.url } } },
+    {
+      mcpServers: {
+        [builtin.id]: {
+          type: builtin.transport,
+          url: builtin.url,
+          ...(requireAuth
+            ? { headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' } }
+            : {}),
+        },
+      },
+    },
     null,
     2,
   );
@@ -105,7 +124,11 @@ const emptyServer = (): McpServerConfig => ({
 export function McpSettings() {
   const { t } = usePluginI18n('@kb-labs/agents');
   const fallbackErr = t('common.requestFailed', undefined, 'Request failed');
-  const servers = useData<{ servers: McpServerConfig[]; builtin?: BuiltinMcpEndpoint }>(base + '/mcp/servers', { retry: false });
+  const servers = useData<{
+    servers: McpServerConfig[];
+    builtin?: BuiltinMcpEndpoint;
+    mcpAuthRequired?: boolean;
+  }>(base + '/mcp/servers', { retry: false });
   const save = useMutateData<{ config: McpServerConfig }>(base + '/mcp/servers', 'PUT');
   const remove = useMutateData<{ id: string }>(input => base + '/mcp/servers/' + encodeURIComponent(input.id), { method: 'DELETE', mapBody: () => undefined });
   const test = useMutateData<{ config: McpServerConfig }, { discovery: McpDiscovery }>(base + '/mcp/test');
@@ -123,6 +146,7 @@ export function McpSettings() {
   const [manualCopyConfig, setManualCopyConfig] = useState('');
   const revision = useRef(0);
   const builtin = servers.data?.builtin;
+  const mcpAuthRequired = servers.data?.mcpAuthRequired ?? true;
   const showConnectBuiltin = canConnectBuiltinMcp(builtin, servers.data?.servers);
 
   function clearDiscovery() { revision.current++; setDiscovery(null); setToolFilter(''); setToolPage(0); setNotice(''); }
@@ -134,13 +158,13 @@ export function McpSettings() {
   }
   function connectBuiltin() {
     if (!builtin) { return; }
-    edit(builtinMcpServerDraft(builtin));
+    edit(builtinMcpServerDraft(builtin, mcpAuthRequired));
     // S-374.4: activating an MCP server always requires explicit human confirmation.
     setConfirmation('enable');
   }
   async function copyBuiltinConfig() {
     if (!builtin) { return; }
-    const text = builtinMcpClientConfigJson(builtin);
+    const text = builtinMcpClientConfigJson(builtin, mcpAuthRequired);
     try {
       if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
         throw new Error('Clipboard unavailable');

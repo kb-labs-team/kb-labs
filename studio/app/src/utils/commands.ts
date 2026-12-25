@@ -94,6 +94,9 @@ export function getCommands(config: CommandsConfig): Command[] {
       path: '/settings/privacy', icon: icon(Shield), tags: ['security'], priority: 60 },
     { id: 'nav-settings-experimental', title: 'Experimental features', category: 'setting',
       path: '/settings/experimental', icon: icon(FlaskConical), tags: ['features', 'flags', 'beta'], priority: 60 },
+    { id: 'nav-api-tokens', title: 'API tokens', description: 'Create and revoke personal API tokens',
+      category: 'setting', path: '/account/tokens', icon: icon(KeyRound),
+      tags: ['tokens', 'pat', 'mcp', 'agent', 'ci', 'account'], priority: 72 },
     { id: 'action-toggle-theme', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`,
       description: 'Change the Studio appearance', category: 'action', path: '', action: toggleTheme,
       shortcut: formatShortcut('toggleTheme'),
@@ -119,6 +122,7 @@ export function getCommands(config: CommandsConfig): Command[] {
       case 'nav-administration': return access.canAdminister;
       case 'nav-users': return access.canViewUsers;
       case 'nav-roles': return Boolean(access.canViewRoles);
+      case 'nav-api-tokens': return Boolean(access.canManageApiTokens);
       case 'nav-invites': return access.canViewInvites;
       case 'nav-project-access': return Boolean(config.canManageProjectAccess);
       case 'action-invalidate-cache': return Boolean(config.canInvalidateCache);

@@ -89,6 +89,8 @@ export interface AgentsPluginConfig {
   smartTiering?: AgentSmartTieringConfig;
   /** Token budget policy for long-running tasks */
   tokenBudget?: AgentTokenBudgetConfig;
+  /** Optional local CLI vendor backend configuration (strictly local-mode only). */
+  backends?: import('../backends/types.js').AgentsBackendsConfig;
   /** File history tracking configuration */
   fileHistory: FileHistoryConfig;
 }

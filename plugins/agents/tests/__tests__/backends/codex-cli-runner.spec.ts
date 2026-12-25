@@ -1,0 +1,358 @@
+/**
+ * Deterministic mock-CLI tests for `CodexCliRunner` and `BaseCliAgentRunner` (`S-413.4`).
+ *
+ * IMPORTANT: Never invokes any real external vendor CLI binary (`codex`, `agy`, `claude`, `gemini`).
+ * Uses a temporary executable Node script passed via `binaryPath`.
+ */
+
+import { describe, it, expect, afterEach } from 'vitest';
+import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CodexCliRunner } from '../../../src/backends/codex-cli-runner.js';
+import { buildCliAllowedEnv } from '../../../src/backends/env-allowlist.js';
+import { listAvailableBackends } from '../../../src/backends/registry.js';
+import type { AgentEvent } from '../../../src/contracts/index.js';
+import type { VendorSessionBinding } from '../../../src/backends/types.js';
+
+const tempDirs: string[] = [];
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeMockCliScript(dir: string, code: string): string {
+  const scriptPath = join(dir, 'mock-codex.mjs');
+  writeFileSync(scriptPath, `#!/usr/bin/env node\n${code}\n`, 'utf8');
+  chmodSync(scriptPath, 0o755);
+  return scriptPath;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
+  // case: S-413.4
+  it('hides all CLI backends in secured mode and rejects CLI execution before spawn', async () => {
+    const dir = makeTempDir('kb-mock-sec-');
+    const markerFile = join(dir, 'spawned.txt');
+    const binaryPath = makeMockCliScript(dir, `
+      import fs from 'node:fs';
+      fs.writeFileSync(${JSON.stringify(markerFile)}, 'ran');
+    `);
+
+    const prevSec = process.env.KB_SECURED_MODE;
+    delete process.env.KB_SECURED_MODE;
+    try {
+      const list = listAvailableBackends({ securedMode: true, config: { codex: { enabled: true, binaryPath } } });
+      expect(list.map((b) => b.id)).toEqual(['native']);
+
+      const runner = new CodexCliRunner({
+        sessionId: 's1',
+        runId: 'r1',
+        tenantId: 't1',
+        projectId: 'p1',
+        userId: 'u1',
+        workspaceId: 'checkout',
+        workingDir: dir,
+        securedMode: true,
+        mode: 'plan',
+        toolPolicyMode: 'ask',
+        accessProfileId: 'read-only',
+        policyRevision: 1,
+        binaryPath,
+      });
+
+      await expect(runner.execute('hello')).rejects.toMatchObject({ code: 'KB_AUTH_FORBIDDEN' });
+      expect(existsSync(markerFile)).toBe(false);
+    } finally {
+      if (prevSec !== undefined) { process.env.KB_SECURED_MODE = prevSec; }
+    }
+  });
+
+  // case: S-413.4
+  it('forwards only allowlisted env vars and rejects execute under ask/auto before spawn', async () => {
+    const env = buildCliAllowedEnv({
+      PATH: '/usr/bin:/bin',
+      HOME: '/tmp/home',
+      KB_API_TOKEN: 'secret-kb',
+      GATEWAY_INTERNAL_SECRET: 'secret-gw',
+      KB_MCP_TOKEN: 'secret-mcp',
+      OPENAI_API_KEY: 'mock-provider-key-excluded',
+      NODE_OPTIONS: '--require evil.js',
+      LD_PRELOAD: '/tmp/evil.so',
+      GIT_SSH_COMMAND: 'ssh -o ProxyCommand=evil',
+    });
+    expect(Object.keys(env).sort()).toEqual(['HOME', 'PATH']);
+
+    const dir = makeTempDir('kb-mock-policy-');
+    const binaryPath = makeMockCliScript(dir, `process.exit(0);`);
+
+    for (const toolPolicyMode of ['ask', 'auto'] as const) {
+      const runner = new CodexCliRunner({
+        sessionId: 's1',
+        runId: 'r1',
+        tenantId: 'local',
+        projectId: 'p1',
+        userId: 'local-op',
+        workspaceId: 'checkout',
+        workingDir: dir,
+        securedMode: false,
+        mode: 'execute',
+        toolPolicyMode,
+        accessProfileId: 'all',
+        policyRevision: 1,
+        binaryPath,
+      });
+      await expect(runner.execute('edit file')).rejects.toMatchObject({ code: 'KB_AUTH_FORBIDDEN' });
+    }
+  });
+
+  // case: S-413.4
+  it('runs plan/read-only with stdin prompt, sanitized env, normalized events, and split-secret redaction', async () => {
+    const dir = makeTempDir('kb-mock-ro-');
+    const prevSecret = process.env.KB_API_TOKEN;
+    process.env.KB_API_TOKEN = 'kbl_pat_MUST_NOT_LEAK_ENV';
+
+    const binaryPath = makeMockCliScript(dir, `
+      import fs from 'node:fs';
+      const args = process.argv.slice(2);
+      const stdin = fs.readFileSync(0, 'utf8');
+      const hasSecretEnv = 'KB_API_TOKEN' in process.env;
+      const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+      emit({ type: 'thread.started', thread_id: 'codex-thread-42' });
+      emit({ type: 'item.started', item: { type: 'command_execution', command: 'git status' } });
+      emit({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: JSON.stringify({ args, stdin, hasSecretEnv }), exit_code: 0 } });
+      // Split secret across two stdout chunks
+      process.stdout.write('{"type":"item.completed","item":{"type":"agent_message","text":"token kbl_pat_');
+      setTimeout(() => {
+        process.stdout.write('SPLIT1234567890 done"}}\\n');
+        emit({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 5 } });
+      }, 20);
+    `);
+
+    try {
+      const events: AgentEvent[] = [];
+      let capturedBinding: VendorSessionBinding | undefined;
+      const runner = new CodexCliRunner({
+        sessionId: 'sess-ro',
+        runId: 'run-ro',
+        tenantId: 'local',
+        projectId: 'proj-1',
+        userId: 'local-op',
+        workspaceId: 'checkout',
+        workingDir: dir,
+        securedMode: false,
+        mode: 'plan',
+        toolPolicyMode: 'ask',
+        accessProfileId: 'read-only',
+        policyRevision: 1,
+        binaryPath,
+        onEvent: (e) => events.push(e),
+        onBinding: (b) => { capturedBinding = b; },
+      });
+
+      const result = await runner.execute('Summarize repo architecture');
+      expect(result.success).toBe(true);
+      expect(result.tokensUsed).toBe(15);
+      expect(capturedBinding?.vendorSessionId).toBe('codex-thread-42');
+      expect(capturedBinding?.canonicalCwd).toBe(realpathSync(dir));
+
+      const toolEnd = events.find((e) => e.type === 'tool:end');
+      const output = JSON.parse(String(toolEnd?.data?.output));
+      expect(output.args).toEqual(['exec', '--json', '--sandbox', 'read-only', '-']);
+      expect(output.stdin).toBe('Summarize repo architecture');
+      expect(output.hasSecretEnv).toBe(false);
+
+      const serialized = JSON.stringify(events);
+      expect(serialized).not.toContain('SPLIT1234567890');
+      expect(serialized).toContain('[REDACTED]');
+    } finally {
+      if (prevSecret === undefined) { delete process.env.KB_API_TOKEN; }
+      else { process.env.KB_API_TOKEN = prevSecret; }
+    }
+  });
+
+  // case: S-413.4
+  it('supports full-policy execute, requestStop(), and workspace-bound resume vs reset', async () => {
+    const dirA = makeTempDir('kb-mock-exec-a-');
+    const dirB = makeTempDir('kb-mock-exec-b-');
+    const binaryPath = makeMockCliScript(dirA, `
+      import fs from 'node:fs';
+      const args = process.argv.slice(2);
+      const stdin = fs.readFileSync(0, 'utf8');
+      if (stdin.includes('SLEEP')) {
+        setTimeout(() => process.exit(0), 30000);
+      } else {
+        process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(args) } }) + '\\n');
+        process.exit(0);
+      }
+    `);
+
+    const binding: VendorSessionBinding = {
+      tenantId: 'local',
+      projectId: 'proj-1',
+      userId: 'local-op',
+      sessionId: 'sess-1',
+      vendorId: 'codex',
+      vendorSessionId: 'prev-thread-77',
+      workspaceId: 'checkout',
+      canonicalCwd: realpathSync(dirA),
+      profileId: 'all',
+      policyRevision: 1,
+    };
+
+    // Matching binding -> resume
+    const matched = new CodexCliRunner({
+      sessionId: 'sess-1',
+      runId: 'r2',
+      tenantId: 'local',
+      projectId: 'proj-1',
+      userId: 'local-op',
+      workspaceId: 'checkout',
+      workingDir: dirA,
+      securedMode: false,
+      mode: 'execute',
+      toolPolicyMode: 'full',
+      accessProfileId: 'all',
+      policyRevision: 1,
+      binaryPath,
+      existingBinding: binding,
+    });
+    const resMatched = await matched.execute('continue');
+    expect(resMatched.success).toBe(true);
+    expect(JSON.parse(resMatched.summary)).toEqual([
+      'exec', '--sandbox', 'workspace-write', 'resume', 'prev-thread-77', '--json', '-',
+    ]);
+
+    // Mismatched workingDir -> fresh session without resume
+    const mismatched = new CodexCliRunner({
+      sessionId: 'sess-1',
+      runId: 'r3',
+      tenantId: 'local',
+      projectId: 'proj-1',
+      userId: 'local-op',
+      workspaceId: 'checkout',
+      workingDir: dirB,
+      securedMode: false,
+      mode: 'execute',
+      toolPolicyMode: 'full',
+      accessProfileId: 'all',
+      policyRevision: 1,
+      binaryPath,
+      existingBinding: binding,
+    });
+    const resMismatched = await mismatched.execute('fresh');
+    expect(resMismatched.success).toBe(true);
+    expect(JSON.parse(resMismatched.summary)).toEqual([
+      'exec', '--json', '--sandbox', 'workspace-write', '-',
+    ]);
+
+    // Stop terminates sleeping process cleanly
+    const stopper = new CodexCliRunner({
+      sessionId: 'sess-stop',
+      runId: 'r-stop',
+      tenantId: 'local',
+      projectId: 'proj-1',
+      userId: 'local-op',
+      workspaceId: 'checkout',
+      workingDir: dirA,
+      securedMode: false,
+      mode: 'plan',
+      toolPolicyMode: 'ask',
+      accessProfileId: 'read-only',
+      policyRevision: 1,
+      binaryPath,
+    });
+    const execPromise = stopper.execute('SLEEP');
+    setTimeout(() => stopper.requestStop(), 50);
+    const stoppedRes = await execPromise;
+    expect(stoppedRes.success).toBe(false);
+    expect(stoppedRes.summary).toContain('stopped');
+  });
+
+  // case: S-413.4
+  it('ignores lifecycle/warning/unknown JSON events without leaking raw JSON and separates commentary from final_answer', async () => {
+    const dir = makeTempDir('kb-mock-events-');
+    const binaryPath = makeMockCliScript(dir, `
+      const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+      process.stderr.write('WARNING: This thread is configured to ask a human for approval.\\n');
+      emit({ type: 'thread.started', thread_id: 'thread-clean-1' });
+      emit({ type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'deprecated flag', severity: 'warning' } });
+      emit({ type: 'turn.started' });
+      emit({ type: 'item.started', item: { id: 'item_1', type: 'reasoning' } });
+      emit({ type: 'item.completed', item: { id: 'item_1', type: 'reasoning', text: 'thinking' } });
+      emit({ type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: 'Checking package.json.', phase: 'commentary' } });
+      emit({ type: 'item.started', item: { id: 'item_3', type: 'tool_call', tool: 'exec' } });
+      emit({ type: 'item.completed', item: { id: 'item_3', type: 'tool_call', tool: 'exec' } });
+      emit({ type: 'future.unknown_event', payload: { ok: true } });
+      emit({ type: 'item.completed', item: { id: 'item_4', type: 'agent_message', text: '@kb-labs/monorepo', phase: 'final_answer' } });
+      emit({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 20 } });
+    `);
+
+    const events: AgentEvent[] = [];
+    const runner = new CodexCliRunner({
+      sessionId: 'sess-clean',
+      runId: 'run-clean',
+      tenantId: 'local',
+      projectId: 'proj-1',
+      userId: 'local-op',
+      workspaceId: 'checkout',
+      workingDir: dir,
+      securedMode: false,
+      mode: 'plan',
+      toolPolicyMode: 'ask',
+      accessProfileId: 'read-only',
+      policyRevision: 1,
+      binaryPath,
+      onEvent: (e) => events.push(e),
+    });
+
+    const result = await runner.execute('read package name');
+    expect(result.success).toBe(true);
+    expect(result.summary).toBe('@kb-labs/monorepo');
+    expect(result.tokensUsed).toBe(120);
+
+    const streamed = events
+      .filter((e) => e.type === 'llm:stream')
+      .map((e) => String(e.data?.delta ?? ''))
+      .join('');
+    expect(streamed).toBe('Checking package.json.\n@kb-labs/monorepo');
+    expect(streamed).not.toContain('{"type":');
+    expect(streamed).not.toContain('deprecated flag');
+    expect(streamed).not.toContain('thinking');
+  });
+
+  // case: S-413.4
+  it('marks turn.failed as failure with the vendor error message', async () => {
+    const dir = makeTempDir('kb-mock-fail-');
+    const binaryPath = makeMockCliScript(dir, `
+      process.stdout.write(JSON.stringify({ type: 'turn.started' }) + '\\n');
+      process.stdout.write(JSON.stringify({ type: 'turn.failed', error: { message: 'model quota exceeded' } }) + '\\n');
+    `);
+
+    const runner = new CodexCliRunner({
+      sessionId: 'sess-fail',
+      runId: 'run-fail',
+      tenantId: 'local',
+      projectId: 'proj-1',
+      userId: 'local-op',
+      workspaceId: 'checkout',
+      workingDir: dir,
+      securedMode: false,
+      mode: 'plan',
+      toolPolicyMode: 'ask',
+      accessProfileId: 'read-only',
+      policyRevision: 1,
+      binaryPath,
+    });
+
+    const result = await runner.execute('trigger failure');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('model quota exceeded');
+  });
+});

@@ -746,6 +746,9 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
 
     switch (principal.kind) {
       case 'local': {
+        if (!opts.localMode) {
+          return { permissions: [], policyRevision };
+        }
         if (principal.simulatedPermissions !== undefined) {
           return {
             permissions: [...principal.simulatedPermissions],
@@ -793,22 +796,23 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
       }
 
       case 'pat': {
-        let tokenDeadline: number | undefined;
-        if (opts.apiTokens) {
-          const stored = await opts.apiTokens.getById(principal.tokenId, tx);
-          if (stored) {
-            if (
-              stored.tenantId !== principal.tenantId ||
-              stored.revokedAt !== undefined ||
-              (stored.expiresAt !== undefined && stored.expiresAt <= ts)
-            ) {
-              return { permissions: [], policyRevision };
-            }
-            if (stored.expiresAt !== undefined) {
-              tokenDeadline = stored.expiresAt;
-            }
-          }
+        if (!opts.apiTokens) {
+          return { permissions: [], policyRevision };
         }
+        const expectedRealm = opts.localMode ? 'local' : 'secured';
+        const stored = await opts.apiTokens.getById(principal.tokenId, tx);
+        // Fail closed on missing, revoked, expired, owner/tenant-mismatched, or wrong-realm PAT records.
+        if (
+          !stored ||
+          stored.tenantId !== principal.tenantId ||
+          stored.userId !== principal.ownerUserId ||
+          (stored.realm ?? 'secured') !== expectedRealm ||
+          stored.revokedAt !== undefined ||
+          (stored.expiresAt !== undefined && stored.expiresAt <= ts)
+        ) {
+          return { permissions: [], policyRevision };
+        }
+        const tokenDeadline: number | undefined = stored.expiresAt;
 
         if (
           (principal.allowedPermissions !== null && principal.allowedPermissions.length === 0) ||

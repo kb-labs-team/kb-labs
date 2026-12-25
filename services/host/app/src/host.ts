@@ -135,6 +135,8 @@ interface PreparedHost {
   platformDataRoot: string;
   gatewayAddress?: string;
   components?: readonly PlatformComponent[];
+  localMcpAuth: "required" | "optional";
+  gatewayInternalSecret: string;
 }
 
 function isSelected(settings: HostSettings, id: HostModuleId): boolean {
@@ -368,6 +370,7 @@ export async function createHostConfig(
   const hostServiceEnvironment: {
     KB_STATE_DAEMON_URL: string | undefined;
     KB_STATE_DAEMON_SECRET?: string | undefined;
+    GATEWAY_INTERNAL_SECRET?: string | undefined;
   } = {
     KB_STATE_DAEMON_URL: undefined,
   };
@@ -463,15 +466,23 @@ export async function createHostConfig(
         if (stateDaemonSecret) {
           hostServiceEnvironment.KB_STATE_DAEMON_SECRET = stateDaemonSecret;
         }
+        const gatewayInternalSecret =
+          process.env.GATEWAY_INTERNAL_SECRET || randomBytes(32).toString("hex");
+        hostServiceEnvironment.GATEWAY_INTERNAL_SECRET = gatewayInternalSecret;
         const upstreams = generatedUpstreams(settings);
         let gatewayAddress: string | undefined;
+        let localMcpAuth: "required" | "optional" = "required";
         if (isSelected(settings, "gateway")) {
           const gatewayConfig = await loadGatewayConfig(ctx.platformRoot);
           // Dry run: refuse an unsafe exposure before any module binds a port.
-          applyHostGatewayPolicy(gatewayConfig, {
+          const effectiveGatewayConfig = applyHostGatewayPolicy(gatewayConfig, {
             auth: settings.auth,
             upstreams,
           });
+          localMcpAuth =
+            settings.auth === "off"
+              ? (effectiveGatewayConfig.access?.localMcpAuth ?? "required")
+              : "required";
           const listenAddress = resolveServiceListenAddress(
             ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
             {
@@ -489,7 +500,15 @@ export async function createHostConfig(
         const platformDataRoot = await resolvePlatformDataRoot(
           ctx.platformRoot,
         );
-        return { settings, upstreams, platformDataRoot, gatewayAddress, components };
+        return {
+          settings,
+          upstreams,
+          platformDataRoot,
+          gatewayAddress,
+          components,
+          localMcpAuth,
+          gatewayInternalSecret,
+        };
       } catch (error) {
         releaseResolveHook();
         throw error;
@@ -566,7 +585,14 @@ export async function createHostConfig(
     ...GATEWAY_SERVICE_NETWORK,
     id: GATEWAY_SERVICE_NETWORK.serviceId,
     setup: async (ctx) => {
-      const { settings, upstreams, gatewayAddress, components } = await prepare(ctx);
+      const {
+        settings,
+        upstreams,
+        gatewayAddress,
+        components,
+        localMcpAuth,
+        gatewayInternalSecret,
+      } = await prepare(ctx);
       if (!isSelected(settings, "gateway")) {
         ctx.logger.info("Module disabled by host.modules", {
           moduleId: "gateway",
@@ -587,19 +613,17 @@ export async function createHostConfig(
           env: {
             KB_HOME: registry.root,
             KB_PLATFORM_ROOT: ctx.platformRoot,
+            KB_DEPLOYMENT_MODE: settings.auth === "off" ? "local" : "secured",
             KB_MCP_AUTH_MODE: settings.auth === "off" ? "local" : "secured",
+            KB_MCP_LOCAL_AUTH: localMcpAuth,
             KB_STATE_DAEMON_URL: stateDaemonUrl!,
             KB_GATEWAY_URL: gatewayAddress,
             ...(stateDaemonSecret
               ? { KB_STATE_DAEMON_SECRET: stateDaemonSecret }
               : {}),
+            GATEWAY_INTERNAL_SECRET: gatewayInternalSecret,
             ...(settings.auth !== "off"
-              ? {
-                  KB_SECURED_MODE: "true",
-                  ...(process.env.GATEWAY_INTERNAL_SECRET
-                    ? { GATEWAY_INTERNAL_SECRET: process.env.GATEWAY_INTERNAL_SECRET }
-                    : {}),
-                }
+              ? { KB_SECURED_MODE: "true" }
               : {}),
           },
           ...(components !== undefined ? { components } : {}),
@@ -697,7 +721,7 @@ export async function createHostConfig(
                 ? await createConfiguredActivityService(ctx.platform.documentDatabase, ctx.platform.config)
                 : undefined,
               registry,
-              marketplace: new MarketplaceClient(marketplaceBaseUrl, process.env.GATEWAY_INTERNAL_SECRET),
+              marketplace: new MarketplaceClient(marketplaceBaseUrl, gatewayInternalSecret),
               authEnabled,
               getRbac: () =>
                 hostRbacDeps
@@ -722,7 +746,8 @@ export async function createHostConfig(
           denyWidgetsInSecuredMode: authEnabled,
           resolveCaller: async (request) => {
             const reqAuth = (request as typeof request & { authContext?: AuthContext }).authContext;
-            if (!authEnabled) {
+            const isPatCaller = reqAuth?.source === "api-token";
+            if (!authEnabled && !isPatCaller) {
               return {
                 authenticated: true,
                 mode: "local",
@@ -733,8 +758,8 @@ export async function createHostConfig(
             if (!reqAuth) {
               return {
                 authenticated: false,
-                mode: "secured",
-                securedMode: true,
+                mode: authEnabled ? "secured" : "local",
+                securedMode: authEnabled,
                 permissions: [],
               };
             }
@@ -744,21 +769,24 @@ export async function createHostConfig(
                 ? rawQuery.projectId.trim()
                 : undefined;
             if (hostRbacDeps && queryProjectId) {
-              const principal = buildHostPrincipalFromRequest(request, hostRbacDeps.bootstrapTenantId);
+              const principal = buildHostPrincipalFromRequest(
+                request,
+                authEnabled ? hostRbacDeps.bootstrapTenantId : "local",
+              );
               const scoped = await hostRbacDeps.pdp.enumerateScopedPermissions(principal, {
                 projectId: queryProjectId,
               });
               return {
                 authenticated: true,
-                mode: "secured",
-                securedMode: true,
+                mode: isPatCaller ? "secured" : authEnabled ? "secured" : "local",
+                securedMode: isPatCaller || authEnabled,
                 permissions: scoped.permissions,
               };
             }
             return {
               authenticated: true,
-              mode: "secured",
-              securedMode: true,
+              mode: isPatCaller ? "secured" : authEnabled ? "secured" : "local",
+              securedMode: isPatCaller || authEnabled,
               permissions: reqAuth.permissions,
             };
           },
@@ -835,6 +863,7 @@ export async function createHostConfig(
             ? { readinessControlAddress: activeWorkControl.address }
             : {}),
           ...(stateDaemonSecret ? { stateDaemonSecret } : {}),
+          internalSecret: gatewayInternalSecret,
         },
       );
       return releaseHookBeforeTeardown(async () => {

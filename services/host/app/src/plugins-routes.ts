@@ -360,6 +360,9 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     auth: AuthContext | undefined,
     principal: AuthenticatedPrincipal | undefined,
   ): boolean {
+    if (principal?.kind === "pat" || auth?.source === "api-token") {
+      return false;
+    }
     if (!authEnabled) {
       return true;
     }

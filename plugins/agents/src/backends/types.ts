@@ -1,0 +1,85 @@
+/**
+ * Execution backend contracts for `@kb-labs/agents` (`S-413.4`).
+ *
+ * Separates backend selection from LLM tier routing and Tool Policy so Studio,
+ * REST, and tests share one versioned capability contract per runner.
+ */
+
+import type { ToolPolicyMode } from '../core/tools/tool-authority.js';
+import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
+import type { AgentEvent } from '../contracts/index.js';
+
+export const AGENT_BACKEND_IDS = ['native', 'codex', 'agy', 'claude', 'gemini'] as const;
+export type AgentBackendId = (typeof AGENT_BACKEND_IDS)[number];
+
+export function isAgentBackendId(value: unknown): value is AgentBackendId {
+  return typeof value === 'string' && (AGENT_BACKEND_IDS as readonly string[]).includes(value);
+}
+
+export interface AgentBackendCapabilities {
+  readonly schemaVersion: 1;
+  readonly id: AgentBackendId;
+  readonly label: string;
+  readonly kind: 'native' | 'cli';
+  readonly implemented: boolean;
+  readonly localOnly: boolean;
+  readonly streaming: boolean;
+  readonly controlledReadOnly: boolean;
+  readonly supportsInteractiveApproval: boolean;
+  readonly supportsMidRunCorrection: boolean;
+  readonly supportsMcpInjection: boolean;
+  readonly supportsResume: boolean;
+  /** Tool policy modes in which non-read-only `execute` is permitted. */
+  readonly supportsExecuteWithPolicy: readonly ToolPolicyMode[];
+}
+
+export interface VendorSessionBinding {
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly vendorId: Exclude<AgentBackendId, 'native'>;
+  readonly vendorSessionId: string;
+  readonly workspaceId: string;
+  readonly canonicalCwd: string;
+  readonly profileId: ThreadAccessProfileId;
+  readonly policyRevision: number;
+}
+
+export interface CliBackendConfigEntry {
+  enabled?: boolean;
+  /** Optional explicit executable path (used for custom installs or deterministic mock-CLI tests). */
+  binaryPath?: string;
+  model?: string;
+  timeoutMs?: number;
+}
+
+export interface AgentsBackendsConfig {
+  default?: AgentBackendId;
+  codex?: CliBackendConfigEntry;
+  agy?: CliBackendConfigEntry;
+  claude?: CliBackendConfigEntry;
+  gemini?: CliBackendConfigEntry;
+}
+
+export interface CliRunnerConfig {
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly userId: string;
+  readonly workspaceId: string;
+  readonly workingDir: string;
+  readonly securedMode: boolean;
+  readonly mode: 'execute' | 'plan';
+  readonly toolPolicyMode: ToolPolicyMode;
+  readonly accessProfileId: ThreadAccessProfileId;
+  readonly policyRevision: number;
+  readonly systemInstructions?: string;
+  readonly model?: string;
+  readonly binaryPath?: string;
+  readonly timeoutMs?: number;
+  readonly existingBinding?: VendorSessionBinding;
+  readonly onEvent?: (event: AgentEvent) => void;
+  readonly onBinding?: (binding: VendorSessionBinding) => void;
+}

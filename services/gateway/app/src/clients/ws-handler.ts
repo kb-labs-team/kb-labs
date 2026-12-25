@@ -32,6 +32,7 @@ import {
 import {
   RBAC_UPDATED_TOPIC,
   verifyUserAccessToken,
+  type ApiTokenRealm,
   type ApiTokensStore,
   type IPolicyDecisionPoint,
   type JwtConfig,
@@ -86,6 +87,7 @@ function isUnifiedPdp(
 }
 
 export interface ClientWsUserAuthDeps {
+  localMode?: boolean;
   users: Pick<UsersStore, 'getById'>;
   sessions: Pick<SessionsStore, 'hasActiveFamily'>;
   apiTokens?: Pick<ApiTokensStore, 'findActive'> & Partial<Pick<ApiTokensStore, 'findActiveById'>>;
@@ -117,42 +119,56 @@ export function createClientWsHandler(
       return;
     }
 
+    const tokenRealm: ApiTokenRealm = userAuth?.localMode ? 'local' : 'secured';
     let authenticatedContext: AuthContext | undefined;
     let authenticatedPrincipal: AuthenticatedPrincipal | undefined;
     let activeFamilyId: string | undefined;
     let activePatId: string | undefined;
 
-    if (userAuth?.apiTokens && !cookieToken) {
-      const apiToken = await userAuth.apiTokens.findActive(token);
-      if (apiToken) {
-        const user = await userAuth.users.getById(apiToken.userId);
-        if (!user || user.status !== 'active') {
-          socket.close(1008, 'User inactive');
-          return;
-        }
-        activePatId = apiToken.tokenId;
-        authenticatedPrincipal = {
-          kind: 'pat',
-          tokenId: apiToken.tokenId,
-          ownerUserId: apiToken.userId,
-          tenantId: apiToken.tenantId,
-          allowedProjectIds: apiToken.allowedProjectIds ?? null,
-          allowedPermissions: apiToken.allowedPermissions ?? null,
-          assurance: 'none',
-        };
-        authenticatedContext = {
-          type: 'user',
-          source: 'api-token',
-          assurance: 'none',
-          userId: apiToken.userId,
-          tokenId: apiToken.tokenId,
-          namespaceId: apiToken.tenantId,
-          tier: 'free',
-          permissions: [],
-          ...(apiToken.allowedProjectIds ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] } : {}),
-          ...(apiToken.allowedPermissions ? { patAllowedPermissions: [...apiToken.allowedPermissions] } : {}),
-        };
+    if (token.startsWith('kbl_pat_')) {
+      if (!userAuth?.apiTokens || !isUnifiedPdp(userAuth.pdp)) {
+        socket.close(1008, 'Token authentication unavailable');
+        return;
       }
+      const apiToken = await userAuth.apiTokens.findActive(token, { realm: tokenRealm });
+      if (!apiToken) {
+        socket.close(1008, 'Invalid token');
+        return;
+      }
+      if (
+        (tokenRealm === 'local' && apiToken.tenantId !== 'local') ||
+        (tokenRealm === 'secured' && apiToken.tenantId === 'local')
+      ) {
+        socket.close(1008, 'Invalid token');
+        return;
+      }
+      const user = await userAuth.users.getById(apiToken.userId);
+      if (!user || user.status !== 'active') {
+        socket.close(1008, 'User inactive');
+        return;
+      }
+      activePatId = apiToken.tokenId;
+      authenticatedPrincipal = {
+        kind: 'pat',
+        tokenId: apiToken.tokenId,
+        ownerUserId: apiToken.userId,
+        tenantId: apiToken.tenantId,
+        allowedProjectIds: apiToken.allowedProjectIds ?? null,
+        allowedPermissions: apiToken.allowedPermissions ?? null,
+        assurance: 'none',
+      };
+      authenticatedContext = {
+        type: 'user',
+        source: 'api-token',
+        assurance: 'none',
+        userId: apiToken.userId,
+        tokenId: apiToken.tokenId,
+        namespaceId: apiToken.tenantId,
+        tier: 'free',
+        permissions: [],
+        ...(apiToken.allowedProjectIds ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] } : {}),
+        ...(apiToken.allowedPermissions ? { patAllowedPermissions: [...apiToken.allowedPermissions] } : {}),
+      };
     }
 
     if (!authenticatedContext) {
@@ -285,11 +301,14 @@ export function createClientWsHandler(
           return false;
         }
         if (activePatId && userAuth.apiTokens?.findActiveById) {
-          const livePat = await userAuth.apiTokens.findActiveById(activePatId);
+          const livePat = await userAuth.apiTokens.findActiveById(activePatId, authenticatedContext?.namespaceId, undefined, tokenRealm);
           if (!livePat) {
             return false;
           }
         }
+      }
+      if (activePatId && (!execution.projectId || !isUnifiedPdp(userAuth?.pdp))) {
+        return false;
       }
       if (execution.projectId && isUnifiedPdp(userAuth?.pdp) && authenticatedPrincipal) {
         const scoped = await userAuth.pdp.enumerateScopedPermissions(authenticatedPrincipal, {
@@ -316,7 +335,7 @@ export function createClientWsHandler(
         const patOk =
           !activePatId ||
           !userAuth.apiTokens?.findActiveById ||
-          Boolean(await userAuth.apiTokens.findActiveById(activePatId));
+          Boolean(await userAuth.apiTokens.findActiveById(activePatId, authenticatedContext?.namespaceId, undefined, tokenRealm));
         if (!liveUser || liveUser.status !== 'active' || !familyOk || !patOk) {
           subscriptionRegistry.removeConnection(connectionId);
           socket.close(1008, 'Credential or user revoked');

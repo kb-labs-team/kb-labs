@@ -106,16 +106,7 @@ export function buildHostPrincipalFromRequest(
     return reqWithAuth.principal;
   }
   const auth = reqWithAuth.authContext;
-  if (!auth || auth.userId === "local-admin") {
-    return {
-      kind: "local",
-      principalId: "local-admin",
-      userId: "local-admin",
-      tenantId: auth?.namespaceId ?? fallbackTenantId,
-      assurance: "owner-reauthenticated",
-    };
-  }
-  if (auth.source === "api-token") {
+  if (auth?.source === "api-token") {
     return {
       kind: "pat",
       tokenId: auth.tokenId ?? auth.userId,
@@ -124,6 +115,15 @@ export function buildHostPrincipalFromRequest(
       allowedProjectIds: auth.patAllowedProjectIds ?? null,
       allowedPermissions: auth.patAllowedPermissions ?? null,
       assurance: "none",
+    };
+  }
+  if (!auth || auth.userId === "local-admin") {
+    return {
+      kind: "local",
+      principalId: "local-admin",
+      userId: "local-admin",
+      tenantId: auth?.namespaceId ?? fallbackTenantId,
+      assurance: "owner-reauthenticated",
     };
   }
   if (auth.source === "proxy-session") {
@@ -825,6 +825,7 @@ export function createProjectsRoutes(
     );
 
     // ── Project Access & Membership Policy (`S-401.2`, `S-401.3`, `S-401.5`, `S-401.7`) ──
+    if (options.authEnabled !== false) {
     app.get<{ Params: { projectId: string } }>(
       "/api/v1/projects/:projectId/access",
       async (request, reply) => {
@@ -1049,6 +1050,7 @@ export function createProjectsRoutes(
         });
       },
     );
+    }
 
     // ── Project Automation Grants (`S-400.11`, `S-402.7`, `S-403.7`) ──
     app.get<{ Params: { projectId: string } }>(

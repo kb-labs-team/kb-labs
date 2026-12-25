@@ -11,6 +11,7 @@ import {
   AUTH_TOKEN_TOOLS,
   executeAuthTokenToolCall,
   extractCallerAuthHeaders,
+  isHumanUserSession,
   listAuthTokenTools,
 } from '../mcp/auth-tokens.js';
 import { McpDaemonServer } from '../server.js';
@@ -45,6 +46,7 @@ const humanBrowserCtx: AuthContext = {
 
 const humanCliCtx: AuthContext = {
   type: 'user',
+  source: 'cli-session',
   userId: 'user-1',
   tokenId: 'cli-jti-1',
   namespaceId: 'tenant-1',
@@ -101,6 +103,16 @@ describe('MCP human-only token management helpers', () => {
     expect(listAuthTokenTools(apiTokenCtx)).toEqual([]);
     expect(listAuthTokenTools(machineCtx)).toEqual([]);
     expect(listAuthTokenTools(null)).toEqual([]);
+  });
+
+  // case: S-103.7
+  it('allows only canonical browser-session and cli-session human auth sources', () => {
+    expect(isHumanUserSession(humanBrowserCtx)).toBe(true);
+    expect(isHumanUserSession(humanCliCtx)).toBe(true);
+    expect(isHumanUserSession({ ...humanCliCtx, source: undefined })).toBe(false);
+    expect(isHumanUserSession({ ...humanCliCtx, source: 'local-studio' })).toBe(false);
+    expect(isHumanUserSession(apiTokenCtx)).toBe(false);
+    expect(isHumanUserSession(machineCtx)).toBe(false);
   });
 
   // case: S-103.7

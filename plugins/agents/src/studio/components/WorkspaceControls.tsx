@@ -100,3 +100,54 @@ export function WorkspaceControls({ access, onAccess, disabled, onPermissions, a
       </ControlTrigger>
     </UIPopover>;
 }
+
+export type ThreadAccessProfileOption = 'all' | 'dev' | 'read-only';
+
+export function AccessProfileChoice({ value, onChange, disabled, locked }: {
+  value: ThreadAccessProfileOption;
+  onChange: (value: ThreadAccessProfileOption) => void;
+  disabled: boolean;
+  locked?: boolean;
+}) {
+  const { t } = usePluginI18n('@kb-labs/agents');
+  const label = t('workspace.profileLabel', undefined, 'Access profile');
+  const labels: Record<ThreadAccessProfileOption, string> = {
+    all: t('workspace.profileAll', undefined, 'All'),
+    dev: t('workspace.profileDev', undefined, 'Dev'),
+    'read-only': t('workspace.profileReadOnly', undefined, 'Read-only'),
+  };
+  if (locked) {
+    return (
+      <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+        {label}: {labels[value]}
+      </UITypographyText>
+    );
+  }
+  return (
+    <UIPopover trigger="click" placement="topLeft" content={
+      <ControlMenu>
+        <ControlChoices
+          label={label}
+          value={value}
+          options={[
+            { value: 'all', label: labels.all },
+            { value: 'dev', label: labels.dev },
+            { value: 'read-only', label: labels['read-only'] },
+          ]}
+          onChange={(next) => onChange(next as ThreadAccessProfileOption)}
+        />
+        <UITypographyText type="secondary">
+          {value === 'read-only'
+            ? t('workspace.profileReadOnlyHint', undefined, 'Read, search, and report only. Mutations and thread sending are blocked.')
+            : value === 'dev'
+              ? t('workspace.profileDevHint', undefined, 'Standard development tools; MCP configuration changes are blocked.')
+              : t('workspace.profileAllHint', undefined, 'All tools allowed by your selected tool policy.')}
+        </UITypographyText>
+      </ControlMenu>
+    }>
+      <ControlTrigger label={label} icon="LockOutlined" disabled={disabled}>
+        {labels[value]}
+      </ControlTrigger>
+    </UIPopover>
+  );
+}

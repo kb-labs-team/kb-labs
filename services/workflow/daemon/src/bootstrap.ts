@@ -32,6 +32,7 @@ import { inspectLegacyProjectStorageOrigin } from "./legacy-storage-origin.js";
 import { shutdownWorkflowComponents } from "./shutdown-components.js";
 import { WorkflowAdmission } from "./workflow-admission.js";
 import { createWorkflowDaemonRbacDeps, syncWorkflowRbacPluginCatalog } from "./rbac-deps.js";
+import { isWorkflowSecuredMode } from "./api/auth-guard.js";
 
 /**
  * Bootstrap workflow daemon.
@@ -180,7 +181,7 @@ export async function setup({
   const engine = new WorkflowEngine({
     activityService,
     // Standalone local installations have a single trusted namespace.
-    ...(process.env.GATEWAY_INTERNAL_SECRET || process.env.KB_SECURED_MODE === "true" ? {} : { activityTenantId: "local" }),
+    ...(isWorkflowSecuredMode() ? {} : { activityTenantId: "local" }),
     cache: platform.cache,
     storage: platform.storage,
     documentDatabase: platform.documentDatabase,
@@ -312,11 +313,10 @@ export async function setup({
   });
 
   bootstrapLogger.info("Creating HTTP server");
-  const isSecuredMode =
-    Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === "true";
-  const rbacDeps = isSecuredMode && platform.documentDatabase
+  const isSecuredMode = isWorkflowSecuredMode();
+  const rbacDeps = (isSecuredMode || Boolean(process.env.GATEWAY_INTERNAL_SECRET)) && platform.documentDatabase
     ? createWorkflowDaemonRbacDeps(platform.documentDatabase, platform.eventBus, {
-        localMode: false,
+        localMode: !isSecuredMode,
       })
     : undefined;
   if (rbacDeps) {

@@ -28,12 +28,18 @@ export default defineConfig({
     // 'src/jobs/**/*.ts' // TODO: Jobs not supported in V3 SDK yet
   ],
   external: [
+    '@kb-labs/sdk',
+    /^@kb-labs\//,
     '@kb-labs/plugin-manifest',
     '@kb-labs/shared-cli-ui',
     '@kb-labs/core-platform',
     'react',
     'react-dom'
   ],
+  dts: {
+    resolve: false,
+    skipLibCheck: true,
+  },
   esbuildOptions(options) {
     options.jsx = 'automatic';
     return options;

@@ -1,6 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ModelSettings, PendingMessage, QueueMutationResult } from '../contracts/index.js';
+import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
+import type { AgentBackendId, VendorSessionBinding } from '../backends/types.js';
 
 interface ControlsState {
   pendingMessages: PendingMessage[];
@@ -13,6 +15,10 @@ interface ControlsState {
   unread?: boolean;
   lastRunStatus?: 'completed' | 'failed' | 'stopped';
   modelSettings?: ModelSettings;
+  /** Display mirror only. Authoritative grant lives in ThreadAccessProfileStore outside checkout. */
+  accessProfileId?: ThreadAccessProfileId;
+  backendId?: AgentBackendId;
+  vendorSessionBinding?: VendorSessionBinding;
 }
 
 const queueKey = '__kb_agent_controls_writes__';
@@ -119,6 +125,18 @@ export const SessionControls = {
   },
   saveModelSettings(root: string, sessionId: string, settings: ModelSettings): Promise<void> {
     return mutate(root, sessionId, state => { state.modelSettings = settings; });
+  },
+  saveAccessProfileDisplay(root: string, sessionId: string, profileId: ThreadAccessProfileId): Promise<void> {
+    return mutate(root, sessionId, state => { state.accessProfileId = profileId; });
+  },
+  saveBackendId(root: string, sessionId: string, backendId: AgentBackendId): Promise<void> {
+    return mutate(root, sessionId, state => { state.backendId = backendId; });
+  },
+  saveVendorSessionBinding(root: string, sessionId: string, binding: VendorSessionBinding | undefined): Promise<void> {
+    return mutate(root, sessionId, state => {
+      if (binding) { state.vendorSessionBinding = binding; }
+      else { delete state.vendorSessionBinding; }
+    });
   },
   claim(root: string, sessionId: string): Promise<PendingMessage | undefined> {
     return mutate(root, sessionId, state => {

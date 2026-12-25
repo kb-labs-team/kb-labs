@@ -20,6 +20,8 @@ cases:
   - S-107.2
   - S-107.3
   - S-107.4
+  - S-103.9
+  - S-103.11
 vars:
   kbBin: kb
   baseUrl: "http://127.0.0.1:5050"
@@ -200,6 +202,122 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          noSecret: true
+
+  - id: local-rbac-and-scoped-pats
+    name: Verify local-mode scoped PAT minting, removed heuristic presets, foreign-origin rejection, and fail-closed PAT checks
+    cases:
+      - S-103.9
+      - S-103.11
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: health-local-rbac
+        name: Confirm local platform gateway health before RBAC PAT checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: mint-local-viewer-pat
+        name: Mint a role-scoped local PAT using role:viewer snapshot
+        cases:
+          - S-103.9
+          - S-103.11
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          json:
+            name: "journey-local-viewer"
+            profile: "role:viewer"
+            purpose: "mcp"
+        expect:
+          status: 201
+          contains:
+            - "role:viewer"
+          noSecret: true
+      - id: reject-removed-heuristic-preset
+        name: Reject removed heuristic preset read-only with HTTP 400
+        cases:
+          - S-103.9
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          allowErrorHttp: true
+          json:
+            name: "bad-preset"
+            profile: "read-only"
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: reject-foreign-origin-token-mint
+        name: Reject cross-site foreign Origin token minting with HTTP 403
+        cases:
+          - S-103.11
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          allowErrorHttp: true
+          headers:
+            Origin: "https://evil.example"
+            Sec-Fetch-Site: "cross-site"
+          json:
+            name: "cross-site"
+            profile: "all"
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: reject-invalid-pat-fail-closed
+        name: Fail closed with HTTP 401 on invalid PAT without falling back to local-admin
+        cases:
+          - S-103.11
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+          allowErrorHttp: true
+          headers:
+            Authorization: "Bearer kbl_pat_invalid_000000"
+        expect:
+          status: 401
+          noSecret: true
+      - id: reject-pat-managing-tokens
+        name: Reject local PAT attempting to list account tokens
+        cases:
+          - S-103.11
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          allowErrorHttp: true
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-viewer-pat.out.token }}"
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: reject-pat-managing-roles
+        name: Reject local PAT attempting to create roles
+        cases:
+          - S-103.11
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          allowErrorHttp: true
+          headers:
+            Authorization: "Bearer ${{ steps.mint-local-viewer-pat.out.token }}"
+          json:
+            slug: "nope"
+            title: "Nope"
+            scope: "project"
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
           noSecret: true
 
   - id: secured-auth-gates-and-permissions

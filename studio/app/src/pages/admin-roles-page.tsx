@@ -12,6 +12,7 @@ import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import {
   UIAlert,
   UIButton,
+  UICard,
   UICheckbox,
   UIConfirmModal,
   UIEmptyState,
@@ -23,8 +24,10 @@ import {
   UISegmented,
   UISkeleton,
   UISpace,
+  UIStatusMark,
   UISwitch,
   UITag,
+  UIText,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '../auth/auth-provider.js';
 import { ForbiddenPage, RequireAuth } from '../auth/guards.js';
@@ -156,6 +159,70 @@ function slugifyRoleTitle(input: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+type PermissionDomainKey =
+  | 'projects'
+  | 'workflows'
+  | 'platform'
+  | 'iam'
+  | 'account'
+  | 'plugins'
+  | 'other';
+
+const DOMAIN_ORDER: readonly PermissionDomainKey[] = [
+  'projects',
+  'workflows',
+  'plugins',
+  'platform',
+  'iam',
+  'account',
+  'other',
+];
+
+function classifyPermissionDomain(permissionId: string): PermissionDomainKey {
+  if (permissionId.startsWith('projects:') || permissionId.startsWith('project:')) {
+    return 'projects';
+  }
+  if (permissionId.startsWith('workflows:') || permissionId.startsWith('workflow:')) {
+    return 'workflows';
+  }
+  if (
+    permissionId.startsWith('plugins:') ||
+    permissionId.startsWith('marketplace:') ||
+    permissionId.startsWith('registry:')
+  ) {
+    return 'plugins';
+  }
+  if (
+    permissionId.startsWith('platform:') ||
+    permissionId.startsWith('platform-settings:') ||
+    permissionId.startsWith('observability:') ||
+    permissionId.startsWith('analytics:') ||
+    permissionId.startsWith('activity:') ||
+    permissionId.startsWith('machine:') ||
+    permissionId.startsWith('logs:') ||
+    permissionId.startsWith('audit:')
+  ) {
+    return 'platform';
+  }
+  if (
+    permissionId.startsWith('users:') ||
+    permissionId.startsWith('invites:') ||
+    permissionId.startsWith('iam:') ||
+    permissionId.startsWith('auth:') ||
+    permissionId.startsWith('groups:')
+  ) {
+    return 'iam';
+  }
+  if (
+    permissionId.startsWith('account:') ||
+    permissionId.startsWith('tokens:') ||
+    permissionId.startsWith('sessions:')
+  ) {
+    return 'account';
+  }
+  return 'other';
+}
+
 // ── Inner Matrix Component ────────────────────────────────────────────────────
 
 function RolesMatrix() {
@@ -197,6 +264,8 @@ function RolesMatrix() {
   const [draftDescription, setDraftDescription] = React.useState('');
   const [draftScope, setDraftScope] = React.useState<'organization' | 'project'>('project');
   const [draftPermissions, setDraftPermissions] = React.useState<Set<string>>(new Set());
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [visibilityFilter, setVisibilityFilter] = React.useState<'all' | 'enabled'>('all');
 
   const applyRoleToDraft = React.useCallback((role: RoleRecord) => {
     setDraftTitle(role.title);
@@ -257,10 +326,12 @@ function RolesMatrix() {
     ? undefined
     : roles.find((r) => r.roleId === selectedRoleId);
 
+  const isLocalMode = auth.status === 'authenticated' && auth.user.accessMode === 'local';
   const isImmutable = Boolean(
     !creatingNew &&
       selectedRole &&
       (selectedRole.immutablePermissions ||
+        (isLocalMode && selectedRole.builtIn) ||
         selectedRole.slug === 'system:owner' ||
         selectedRole.roleId === 'system:owner' ||
         selectedRole.permissions.includes(WILDCARD_PERMISSION)),
@@ -280,6 +351,29 @@ function RolesMatrix() {
     setDraftDescription('');
     setDraftScope('project');
     setDraftPermissions(new Set());
+    setSearchQuery('');
+    setVisibilityFilter('all');
+  };
+
+  const duplicateSelectedRole = (role: RoleRecord) => {
+    setError(null);
+    setStatusMessage(null);
+    setCreatingNew(true);
+    setSelectedRoleId(null);
+    setDraftTitle(
+      t('admin.roles.duplicateCopySuffix', { title: role.title }, '{title} (copy)'),
+    );
+    setDraftSlug(slugifyRoleTitle(`${role.slug}-custom`));
+    setSlugTouched(false);
+    setDraftDescription(role.description ?? '');
+    setDraftScope(role.scope);
+    setDraftPermissions(
+      new Set(
+        role.permissions.filter((perm) => perm !== WILDCARD_PERMISSION && callerCanGrant(perm)),
+      ),
+    );
+    setSearchQuery('');
+    setVisibilityFilter('all');
   };
 
   const selectExistingRole = (role: RoleRecord) => {
@@ -442,8 +536,168 @@ function RolesMatrix() {
       ? t('admin.roles.scopeOrganization', undefined, 'Organization')
       : t('admin.roles.scopeProject', undefined, 'Project');
 
+  const formatPermissionTitle = (perm: CatalogPlatformPermission): string => {
+    if (perm.title && perm.title !== perm.id) {
+      return perm.title;
+    }
+    return t(`admin.roles.permissions.${perm.id}`, undefined, perm.id);
+  };
+
+  const formatRoleDescription = (role: RoleRecord | undefined): string | undefined => {
+    if (!role) {
+      return undefined;
+    }
+    if (role.builtIn) {
+      const translated = t(
+        `admin.roles.builtInDescriptions.${role.slug}`,
+        undefined,
+        role.description ?? '',
+      );
+      return translated || undefined;
+    }
+    return role.description;
+  };
+
+  const domainLabel = (domain: PermissionDomainKey): string => {
+    switch (domain) {
+      case 'projects': return t('admin.roles.domainProjects', undefined, 'Projects');
+      case 'workflows': return t('admin.roles.domainWorkflows', undefined, 'Workflows');
+      case 'plugins': return t('admin.roles.domainPlugins', undefined, 'Plugins & marketplace');
+      case 'platform': return t('admin.roles.domainPlatform', undefined, 'Platform & observability');
+      case 'iam': return t('admin.roles.domainIam', undefined, 'Users & access');
+      case 'account': return t('admin.roles.domainAccount', undefined, 'Account & tokens');
+      default: return t('admin.roles.domainOther', undefined, 'Other');
+    }
+  };
+
+  const projectRoles = roles.filter((r) => r.scope === 'project');
+  const orgRoles = roles.filter((r) => r.scope === 'organization');
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const grantedPlatformCount = platformPermissions.filter(
+    (p) => hasWildcard || draftPermissions.has(p.id),
+  ).length;
+  const grantedPluginsCount = plugins.filter(
+    (p) => hasWildcard || draftPermissions.has(p.accessPermissionId),
+  ).length;
+  const grantedTotalCount = grantedPlatformCount + grantedPluginsCount;
+
+  const filteredPlatformPermissions = platformPermissions.filter((perm) => {
+    const checked = hasWildcard || draftPermissions.has(perm.id);
+    if (visibilityFilter === 'enabled' && !checked) {
+      return false;
+    }
+    if (!normalizedQuery) {
+      return true;
+    }
+    return (
+      formatPermissionTitle(perm).toLowerCase().includes(normalizedQuery) ||
+      perm.id.toLowerCase().includes(normalizedQuery)
+    );
+  });
+
+  const groupedPlatformPermissions = DOMAIN_ORDER.map((domain) => {
+    const items = filteredPlatformPermissions.filter(
+      (perm) => classifyPermissionDomain(perm.id) === domain,
+    );
+    const totalInDomain = platformPermissions.filter(
+      (perm) => classifyPermissionDomain(perm.id) === domain,
+    );
+    const enabledInDomain = totalInDomain.filter(
+      (perm) => hasWildcard || draftPermissions.has(perm.id),
+    ).length;
+    return { domain, items, enabled: enabledInDomain, total: totalInDomain.length };
+  }).filter((group) => group.items.length > 0);
+
+  const filteredPlugins = plugins.filter((plugin) => {
+    const isEnabled = hasWildcard || draftPermissions.has(plugin.accessPermissionId);
+    const hasEnabledCap = plugin.capabilities.some(
+      (cap) => hasWildcard || draftPermissions.has(cap.permissionId),
+    );
+    if (visibilityFilter === 'enabled' && !isEnabled && !hasEnabledCap) {
+      return false;
+    }
+    if (!normalizedQuery) {
+      return true;
+    }
+    if (
+      plugin.title.toLowerCase().includes(normalizedQuery) ||
+      plugin.pluginId.toLowerCase().includes(normalizedQuery) ||
+      plugin.accessPermissionId.toLowerCase().includes(normalizedQuery)
+    ) {
+      return true;
+    }
+    return plugin.capabilities.some(
+      (cap) =>
+        cap.title.toLowerCase().includes(normalizedQuery) ||
+        cap.permissionId.toLowerCase().includes(normalizedQuery),
+    );
+  });
+
+  const renderRoleGroup = (label: string, items: RoleRecord[]) => {
+    if (items.length === 0) {
+      return null;
+    }
+    return (
+      <div className={styles.roleGroup}>
+        <div className={styles.roleGroupHeader}>
+          <span>{label}</span>
+          <span>{items.length}</span>
+        </div>
+        <ul className={styles.roleList}>
+          {items.map((role) => {
+            const active = !creatingNew && role.roleId === selectedRole?.roleId;
+            const roleLocked =
+              role.immutablePermissions ||
+              (isLocalMode && role.builtIn) ||
+              role.slug === 'system:owner' ||
+              role.permissions.includes(WILDCARD_PERMISSION);
+            const permSummary = role.permissions.includes(WILDCARD_PERMISSION)
+              ? t('admin.roles.allPermissions', undefined, 'All permissions')
+              : t('admin.roles.permsCount', { count: role.permissions.length }, '{count} perms');
+            const originLabel = role.builtIn
+              ? t('admin.roles.builtInBadge', undefined, 'Built-in')
+              : t('admin.roles.customBadge', undefined, 'Custom');
+            return (
+              <li key={role.roleId} className={styles.roleItem}>
+                <button
+                  type="button"
+                  className={[
+                    styles.roleButton,
+                    active && styles.roleButtonActive,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => selectExistingRole(role)}
+                >
+                  <span className={styles.roleButtonTop}>
+                    <span className={styles.roleTitle}>{role.title}</span>
+                    {roleLocked && (
+                      <span
+                        className={styles.roleLockIcon}
+                        title={t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
+                      >
+                        <UIIcon name="lock" />
+                      </span>
+                    )}
+                  </span>
+                  <span className={styles.roleMeta}>
+                    <span>{permSummary}</span>
+                    <span>·</span>
+                    <span>{originLabel}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  };
+
   return (
-    <UIPage width="wide">
+    <UIPage width="default">
       <UIPageHeader
         title={t('admin.roles.title', undefined, 'Roles & permissions')}
         description={t(
@@ -480,89 +734,150 @@ function RolesMatrix() {
       ) : (
         <div className={styles.layout}>
           {/* Left role directory */}
-          <aside className={styles.roleListPanel} aria-label={t('admin.roles.directoryAria', undefined, 'Roles directory')}>
-            <div className={styles.roleListHeader}>
-              <span>{t('admin.roles.listHeader', { count: roles.length }, 'Roles ({count})')}</span>
-            </div>
-            {roles.length === 0 && !creatingNew ? (
-              <div style={{ padding: 16 }}>
-                <UIEmptyState
-                  title={t('admin.roles.emptyTitle', undefined, 'No roles found')}
-                  description={t(
-                    'admin.roles.emptyDescription',
-                    undefined,
-                    'Create a custom organization or project role to begin.',
+          <aside className={styles.roleSidebar} aria-label={t('admin.roles.directoryAria', undefined, 'Roles directory')}>
+            <UICard className={styles.roleListCard} styles={{ body: { padding: 0 } }}>
+              {roles.length === 0 && !creatingNew ? (
+                <div style={{ padding: 16 }}>
+                  <UIEmptyState
+                    title={t('admin.roles.emptyTitle', undefined, 'No roles found')}
+                    description={t(
+                      'admin.roles.emptyDescription',
+                      undefined,
+                      'Create a custom organization or project role to begin.',
+                    )}
+                  />
+                </div>
+              ) : (
+                <>
+                  {renderRoleGroup(
+                    t('admin.roles.groupProjectRoles', undefined, 'Project roles'),
+                    projectRoles,
                   )}
-                />
-              </div>
-            ) : (
-              <ul className={styles.roleList}>
-                {roles.map((role) => {
-                  const active = !creatingNew && role.roleId === selectedRole?.roleId;
-                  const roleLocked =
-                    role.immutablePermissions ||
-                    role.slug === 'system:owner' ||
-                    role.permissions.includes(WILDCARD_PERMISSION);
-                  return (
-                    <li key={role.roleId} className={styles.roleItem}>
-                      <button
-                        type="button"
-                        className={[
-                          styles.roleButton,
-                          active && styles.roleButtonActive,
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        aria-current={active ? 'true' : undefined}
-                        onClick={() => selectExistingRole(role)}
-                      >
-                        <span className={styles.roleButtonTop}>
-                          <span className={styles.roleTitle}>{role.title}</span>
-                          <UISpace size="small">
-                            {roleLocked && (
-                              <UITag variant="info">
-                                <UIIcon name="lock" /> {t('admin.roles.immutable', undefined, 'Immutable')}
-                              </UITag>
-                            )}
-                            <UITag variant="neutral">{role.scope}</UITag>
-                          </UISpace>
-                        </span>
-                        <span className={styles.roleSlug}>{role.slug}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                  {renderRoleGroup(
+                    t('admin.roles.groupOrgRoles', undefined, 'Organization roles'),
+                    orgRoles,
+                  )}
+                </>
+              )}
+            </UICard>
           </aside>
 
           {/* Right permission matrix */}
           {(creatingNew || selectedRole) && (
             <section
-              className={styles.matrixPanel}
+              className={styles.matrixSection}
               aria-label={
                 creatingNew
                   ? t('admin.roles.createAria', undefined, 'Create custom role')
                   : t('admin.roles.editAria', { title: selectedRole?.title ?? '' }, 'Edit role {title}')
               }
             >
+              <UICard size="lg" className={styles.matrixCard}>
+                <div
+                  className={[
+                    styles.matrixCardBody,
+                    !isImmutable && styles.matrixEditable,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
               <div className={styles.matrixHeader}>
-                <div>
-                  <h2 className={styles.sectionTitle}>
-                    {creatingNew ? t('admin.roles.newCustomRole', undefined, 'New custom role') : selectedRole?.title}
-                  </h2>
-                  <p className={styles.sectionSubtitle}>
-                    {isImmutable
-                      ? t(
-                          'admin.roles.ownerImmutableHint',
-                          undefined,
-                          'Root Owner permissions are immutable and protected by platform invariant.',
-                        )
-                      : creatingNew
+                <div className={styles.matrixHeaderTop}>
+                  <div className={styles.roleHeadingBlock}>
+                    <div className={styles.roleHeadingRow}>
+                      <h2 className={styles.roleHeading}>
+                        {creatingNew ? t('admin.roles.newCustomRole', undefined, 'New custom role') : selectedRole?.title}
+                      </h2>
+                      {!creatingNew && selectedRole && (
+                        <UITag variant="neutral">{roleScopeLabel(selectedRole.scope)}</UITag>
+                      )}
+                      {isImmutable && (
+                        <UITag variant="info">
+                          <UIIcon name="lock" /> {t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
+                        </UITag>
+                      )}
+                    </div>
+                  </div>
+
+                  <UISpace size="small" wrap className={styles.headerActions}>
+                    {creatingNew && roles.length > 0 && (
+                      <UIButton
+                        disabled={saving}
+                        onClick={() => {
+                          if (roles[0]) selectExistingRole(roles[0]);
+                        }}
+                      >
+                        {t('common.cancel', undefined, 'Cancel')}
+                      </UIButton>
+                    )}
+                    {!creatingNew && selectedRole && canManageRoles && (
+                      <UIButton
+                        disabled={saving}
+                        onClick={() => duplicateSelectedRole(selectedRole)}
+                      >
+                        {t('admin.roles.duplicateRole', undefined, 'Duplicate')}
+                      </UIButton>
+                    )}
+                    {!creatingNew && selectedRole && !selectedRole.builtIn && !isImmutable && canManageRoles && (
+                      <UIButton
+                        danger
+                        disabled={saving || deleting}
+                        onClick={() => setDeleteConfirmOpen(true)}
+                      >
+                        {t('admin.roles.deleteRole', undefined, 'Delete role')}
+                      </UIButton>
+                    )}
+                    {canManageRoles && (
+                      <UIButton
+                        variant={isImmutable ? 'default' : 'primary'}
+                        loading={saving}
+                        disabled={saving || isImmutable}
+                        onClick={() => {
+                          void handleSave();
+                        }}
+                      >
+                        {creatingNew
+                          ? t('admin.roles.createRole', undefined, 'Create role')
+                          : t('admin.roles.saveChanges', undefined, 'Save changes')}
+                      </UIButton>
+                    )}
+                  </UISpace>
+                </div>
+
+                <div className={styles.roleHeaderMeta}>
+                  {!creatingNew && isImmutable && formatRoleDescription(selectedRole) && (
+                    <p className={styles.roleDescription}>{formatRoleDescription(selectedRole)}</p>
+                  )}
+                  {isImmutable ? (
+                    <UIAlert
+                      className={styles.readOnlyBanner}
+                      variant="info"
+                      showIcon
+                      icon={<UIIcon name="lock" />}
+                      message={
+                        isLocalMode &&
+                        selectedRole?.builtIn &&
+                        !selectedRole.immutablePermissions &&
+                        selectedRole.slug !== 'system:owner'
+                          ? t(
+                              'admin.roles.builtInLocalImmutableHint',
+                              undefined,
+                              'Built-in roles cannot be edited directly. Duplicate this role to customize its permissions.',
+                            )
+                          : t(
+                              'admin.roles.ownerImmutableHint',
+                              undefined,
+                              'The owner role always has full access and cannot be edited.',
+                            )
+                      }
+                    />
+                  ) : (
+                    <p className={styles.roleSubMeta}>
+                      {creatingNew
                         ? t(
                             'admin.roles.createHint',
                             undefined,
-                            'Define scope and select permissions within your privilege ceiling.',
+                            'Choose a scope and select from the permissions available to your account.',
                           )
                         : t(
                             'admin.roles.scopeMeta',
@@ -572,160 +887,212 @@ function RolesMatrix() {
                             },
                             '{scope} scope · {slug}',
                           )}
-                  </p>
+                    </p>
+                  )}
                 </div>
-
-                <UISpace size="small" wrap>
-                  {creatingNew && roles.length > 0 && (
-                    <UIButton
-                      disabled={saving}
-                      onClick={() => {
-                        if (roles[0]) selectExistingRole(roles[0]);
-                      }}
-                    >
-                      {t('common.cancel', undefined, 'Cancel')}
-                    </UIButton>
-                  )}
-                  {!creatingNew && selectedRole && !selectedRole.builtIn && !isImmutable && canManageRoles && (
-                    <UIButton
-                      danger
-                      disabled={saving || deleting}
-                      onClick={() => setDeleteConfirmOpen(true)}
-                    >
-                      {t('admin.roles.deleteRole', undefined, 'Delete role')}
-                    </UIButton>
-                  )}
-                  {canManageRoles && (
-                    <UIButton
-                      variant="primary"
-                      loading={saving}
-                      disabled={saving || isImmutable}
-                      onClick={() => {
-                        void handleSave();
-                      }}
-                    >
-                      {creatingNew
-                        ? t('admin.roles.createRole', undefined, 'Create role')
-                        : t('admin.roles.saveChanges', undefined, 'Save changes')}
-                    </UIButton>
-                  )}
-                </UISpace>
               </div>
 
-              {/* Role metadata inputs */}
-              <div className={styles.metaGrid}>
-                <UIField label={t('admin.roles.roleTitleLabel', undefined, 'Role title')} htmlFor="role-title">
-                  <UIInput
-                    id="role-title"
-                    aria-label={t('admin.roles.roleTitleLabel', undefined, 'Role title')}
-                    value={draftTitle}
-                    disabled={!canManageRoles || isImmutable || saving}
-                    placeholder={t('admin.roles.roleTitlePlaceholder', undefined, 'e.g. QA Observer')}
-                    onChange={(val) => {
-                      setDraftTitle(val);
-                      if (creatingNew && !slugTouched) {
-                        setDraftSlug(slugifyRoleTitle(val));
-                      }
-                    }}
+              {/* Editable metadata inputs (hidden on read-only roles to remove disabled-input clutter) */}
+              {(creatingNew || !isImmutable) && (
+                <div className={styles.metaGrid}>
+                  <UIField label={t('admin.roles.roleTitleLabel', undefined, 'Role title')} htmlFor="role-title">
+                    <UIInput
+                      id="role-title"
+                      aria-label={t('admin.roles.roleTitleLabel', undefined, 'Role title')}
+                      value={draftTitle}
+                      disabled={!canManageRoles || isImmutable || saving}
+                      placeholder={t('admin.roles.roleTitlePlaceholder', undefined, 'e.g. QA Observer')}
+                      onChange={(val) => {
+                        setDraftTitle(val);
+                        if (creatingNew && !slugTouched) {
+                          setDraftSlug(slugifyRoleTitle(val));
+                        }
+                      }}
+                    />
+                  </UIField>
+
+                  {creatingNew && (
+                    <>
+                      <UIField label={t('admin.roles.roleSlugLabel', undefined, 'Role slug')} htmlFor="role-slug">
+                        <UIInput
+                          id="role-slug"
+                          aria-label={t('admin.roles.roleSlugLabel', undefined, 'Role slug')}
+                          value={draftSlug}
+                          disabled={!canManageRoles || saving}
+                          placeholder={t('admin.roles.roleSlugPlaceholder', undefined, 'e.g. qa-observer')}
+                          onChange={(val) => {
+                            setSlugTouched(true);
+                            setDraftSlug(val);
+                          }}
+                        />
+                      </UIField>
+
+                      <UIField label={t('admin.roles.roleScopeLabel', undefined, 'Role scope')} htmlFor="role-scope">
+                        <UISegmented
+                          id="role-scope"
+                          aria-label={t('admin.roles.roleScopeLabel', undefined, 'Role scope')}
+                          value={draftScope}
+                          disabled={!canManageRoles || saving}
+                          options={[
+                            { label: t('admin.roles.scopeProject', undefined, 'Project'), value: 'project' },
+                            { label: t('admin.roles.scopeOrganization', undefined, 'Organization'), value: 'organization' },
+                          ]}
+                          onChange={(val) => {
+                            if (val === 'organization' || val === 'project') {
+                              setDraftScope(val);
+                            }
+                          }}
+                        />
+                      </UIField>
+                    </>
+                  )}
+
+                  <UIField label={t('admin.roles.roleDescriptionLabel', undefined, 'Description')} htmlFor="role-description">
+                    <UIInput
+                      id="role-description"
+                      aria-label={t('admin.roles.roleDescriptionLabel', undefined, 'Role description')}
+                      value={draftDescription}
+                      disabled={!canManageRoles || isImmutable || saving}
+                      placeholder={t('admin.roles.roleDescriptionPlaceholder', undefined, 'Optional summary of responsibilities')}
+                      onChange={setDraftDescription}
+                    />
+                  </UIField>
+                </div>
+              )}
+
+              {/* Compact filter & summary bar */}
+              <div className={styles.filterBar}>
+                <div className={styles.filterControls}>
+                  <div className={styles.searchBox}>
+                    <UIInput
+                      allowClear
+                      value={searchQuery}
+                      onChange={setSearchQuery}
+                      placeholder={t('admin.roles.searchPlaceholder', undefined, 'Filter permissions and plugins…')}
+                      aria-label={t('admin.roles.searchPlaceholder', undefined, 'Filter permissions and plugins…')}
+                    />
+                  </div>
+                  <UISegmented
+                    value={visibilityFilter}
+                    onChange={(value) => setVisibilityFilter(value === 'enabled' ? 'enabled' : 'all')}
+                    options={[
+                      { value: 'all', label: t('admin.roles.filterAll', undefined, 'All') },
+                      {
+                        value: 'enabled',
+                        label: t('admin.roles.filterEnabled', { count: grantedTotalCount }, 'Granted ({count})'),
+                      },
+                    ]}
                   />
-                </UIField>
-
-                {creatingNew && (
-                  <>
-                    <UIField label={t('admin.roles.roleSlugLabel', undefined, 'Role slug')} htmlFor="role-slug">
-                      <UIInput
-                        id="role-slug"
-                        aria-label={t('admin.roles.roleSlugLabel', undefined, 'Role slug')}
-                        value={draftSlug}
-                        disabled={!canManageRoles || saving}
-                        placeholder={t('admin.roles.roleSlugPlaceholder', undefined, 'e.g. qa-observer')}
-                        onChange={(val) => {
-                          setSlugTouched(true);
-                          setDraftSlug(val);
-                        }}
-                      />
-                    </UIField>
-
-                    <UIField label={t('admin.roles.roleScopeLabel', undefined, 'Role scope')} htmlFor="role-scope">
-                      <UISegmented
-                        id="role-scope"
-                        aria-label={t('admin.roles.roleScopeLabel', undefined, 'Role scope')}
-                        value={draftScope}
-                        disabled={!canManageRoles || saving}
-                        options={[
-                          { label: t('admin.roles.scopeProject', undefined, 'Project'), value: 'project' },
-                          { label: t('admin.roles.scopeOrganization', undefined, 'Organization'), value: 'organization' },
-                        ]}
-                        onChange={(val) => {
-                          if (val === 'organization' || val === 'project') {
-                            setDraftScope(val);
-                          }
-                        }}
-                      />
-                    </UIField>
-                  </>
-                )}
-
-                <UIField label={t('admin.roles.roleDescriptionLabel', undefined, 'Description')} htmlFor="role-description">
-                  <UIInput
-                    id="role-description"
-                    aria-label={t('admin.roles.roleDescriptionLabel', undefined, 'Role description')}
-                    value={draftDescription}
-                    disabled={!canManageRoles || isImmutable || saving}
-                    placeholder={t('admin.roles.roleDescriptionPlaceholder', undefined, 'Optional summary of responsibilities')}
-                    onChange={setDraftDescription}
-                  />
-                </UIField>
-              </div>
-
-              {/* Platform permissions */}
-              <div className={styles.section}>
-                <div>
-                  <h3 className={styles.sectionTitle}>{t('admin.roles.platformPermissionsTitle', undefined, 'Platform permissions')}</h3>
-                  <p className={styles.sectionSubtitle}>
+                </div>
+                <div className={styles.summaryStrip}>
+                  <span>
                     {t(
-                      'admin.roles.platformPermissionsHint',
-                      undefined,
-                      'Core platform capabilities governed by your active privilege ceiling.',
+                      'admin.roles.summaryPlatform',
+                      { enabled: grantedPlatformCount, total: platformPermissions.length },
+                      'Platform {enabled}/{total}',
                     )}
+                  </span>
+                  <span>
+                    {t(
+                      'admin.roles.summaryPlugins',
+                      { enabled: grantedPluginsCount, total: plugins.length },
+                      'Plugins {enabled}/{total}',
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {/* Domain-grouped platform permissions */}
+              <div className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <div>
+                    <div className={styles.sectionTitleRow}>
+                      <h3 className={styles.sectionTitle}>{t('admin.roles.platformPermissionsTitle', undefined, 'Platform permissions')}</h3>
+                      {isImmutable && (
+                        <UITag variant="neutral">
+                          <UIIcon name="lock" /> {t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
+                        </UITag>
+                      )}
+                    </div>
+                    <p className={styles.sectionSubtitle}>
+                      {t(
+                        'admin.roles.platformPermissionsHint',
+                        undefined,
+                        'Access to projects, workflows, settings, and administration.',
+                      )}
+                    </p>
+                  </div>
+                  <span className={styles.sectionCount}>
+                    {grantedPlatformCount}/{platformPermissions.length}
+                  </span>
+                </div>
+
+                {groupedPlatformPermissions.length === 0 ? (
+                  <p className={styles.emptyFilter}>
+                    {t('admin.roles.noMatches', undefined, 'No permissions match the current filter.')}
                   </p>
-                </div>
-                <div className={styles.permissionGrid}>
-                  {platformPermissions.map((perm) => {
-                    const checked = hasWildcard || draftPermissions.has(perm.id);
-                    const outOfCeiling = !callerCanGrant(perm.id);
-                    const disabled = !canManageRoles || isImmutable || outOfCeiling || saving;
-                    return (
-                      <div key={perm.id} className={styles.permissionItem}>
-                        <UICheckbox
-                          checked={checked}
-                          disabled={disabled}
-                          onChange={(next) => togglePermission(perm.id, next)}
-                        >
-                          <span>{perm.title}</span>
-                        </UICheckbox>
-                        {perm.title !== perm.id && (
-                          <span className={styles.monoCode} style={{ marginLeft: 24 }}>
-                            {perm.id}
-                          </span>
-                        )}
+                ) : (
+                  <div className={styles.domainGroups}>
+                    {groupedPlatformPermissions.map((group) => (
+                      <div key={group.domain} className={styles.domainGroup}>
+                        <div className={styles.domainGroupHeader}>
+                          <span>{domainLabel(group.domain)}</span>
+                          <span>{group.enabled}/{group.total}</span>
+                        </div>
+                        <div className={styles.permissionGrid}>
+                          {group.items.map((perm) => {
+                            const checked = hasWildcard || draftPermissions.has(perm.id);
+                            const outOfCeiling = !callerCanGrant(perm.id);
+                            const disabled = !canManageRoles || isImmutable || outOfCeiling || saving;
+                            const displayTitle = formatPermissionTitle(perm);
+                            return (
+                              <div key={perm.id} className={styles.permissionRow}>
+                                <UICheckbox
+                                  checked={checked}
+                                  readOnly={isImmutable}
+                                  disabled={!isImmutable && disabled}
+                                  description={
+                                    <UIText mono size="xs" color="tertiary" className={styles.permCode}>
+                                      {perm.id}
+                                    </UIText>
+                                  }
+                                  onChange={(next) => togglePermission(perm.id, next)}
+                                >
+                                  {displayTitle}
+                                </UICheckbox>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Plugin Tier-1 (Enabled / Hidden) & Tier-2 custom capabilities (S-402.1, S-403.1) */}
               <div className={styles.section}>
-                <div>
-                  <h3 className={styles.sectionTitle}>{t('admin.roles.pluginAccessTitle', undefined, 'Plugin access & capabilities')}</h3>
-                  <p className={styles.sectionSubtitle}>
-                    {t(
-                      'admin.roles.pluginAccessHint',
-                      undefined,
-                      'Toggle per-plugin Enabled / Hidden perimeter access and granular plugin capabilities.',
-                    )}
-                  </p>
+                <div className={styles.sectionHeader}>
+                  <div>
+                    <div className={styles.sectionTitleRow}>
+                      <h3 className={styles.sectionTitle}>{t('admin.roles.pluginAccessTitle', undefined, 'Plugin access & capabilities')}</h3>
+                      {isImmutable && (
+                        <UITag variant="neutral">
+                          <UIIcon name="lock" /> {t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
+                        </UITag>
+                      )}
+                    </div>
+                    <p className={styles.sectionSubtitle}>
+                      {t(
+                        'admin.roles.pluginAccessHint',
+                        undefined,
+                        'Choose which plugins and actions are available to this role.',
+                      )}
+                    </p>
+                  </div>
+                  <span className={styles.sectionCount}>
+                    {grantedPluginsCount}/{plugins.length}
+                  </span>
                 </div>
 
                 {plugins.length === 0 ? (
@@ -737,9 +1104,13 @@ function RolesMatrix() {
                       'Installed plugins automatically appear here with an Enabled / Hidden access toggle.',
                     )}
                   />
+                ) : filteredPlugins.length === 0 ? (
+                  <p className={styles.emptyFilter}>
+                    {t('admin.roles.noPluginMatches', undefined, 'No plugins match the current filter.')}
+                  </p>
                 ) : (
                   <div className={styles.pluginList}>
-                    {plugins.map((plugin) => {
+                    {filteredPlugins.map((plugin) => {
                       const isPluginEnabled =
                         hasWildcard || draftPermissions.has(plugin.accessPermissionId);
                       const hasOutOfCeilingGrantedCap = plugin.capabilities.some(
@@ -762,16 +1133,26 @@ function RolesMatrix() {
                         >
                           <div className={styles.pluginRow}>
                             <div className={styles.pluginMeta}>
-                              <span className={styles.pluginName}>{plugin.title}</span>
-                              <span className={styles.monoCode}>{plugin.accessPermissionId}</span>
+                              <span
+                                className={
+                                  isPluginEnabled ? styles.pluginName : styles.pluginNameMuted
+                                }
+                              >
+                                {plugin.title}
+                              </span>
+                              <UIText variant="code" color="tertiary">{plugin.pluginId}</UIText>
                             </div>
 
                             <div className={styles.pluginControls}>
-                              <UITag variant={isPluginEnabled ? 'success' : 'neutral'}>
-                                {isPluginEnabled
-                                  ? t('admin.roles.pluginEnabled', undefined, 'Enabled')
-                                  : t('admin.roles.pluginHidden', undefined, 'Hidden')}
-                              </UITag>
+                              <UIStatusMark
+                                tone={isPluginEnabled ? 'success' : 'default'}
+                                muted={!isPluginEnabled}
+                                label={
+                                  isPluginEnabled
+                                    ? t('admin.roles.pluginEnabled', undefined, 'Enabled')
+                                    : t('admin.roles.pluginHidden', undefined, 'Hidden')
+                                }
+                              />
                               <UISwitch
                                 aria-label={t(
                                   'admin.roles.pluginAccessAria',
@@ -805,21 +1186,30 @@ function RolesMatrix() {
                                   (!callerCanGrant(plugin.accessPermissionId) && !isPluginEnabled);
                                 return (
                                   <div key={cap.permissionId} className={styles.capabilityItem}>
-                                    <UICheckbox
-                                      checked={capChecked}
-                                      disabled={capDisabled}
-                                      onChange={(next) =>
-                                        togglePluginCapability(plugin, cap, next)
-                                      }
-                                    >
-                                      <span>{cap.title}</span>{' '}
-                                      <code className={styles.monoCode}>({cap.permissionId})</code>
-                                    </UICheckbox>
-                                    {cap.description && (
-                                      <span className={styles.capabilityHint}>
-                                        {cap.description}
-                                      </span>
-                                    )}
+                                    <div className={styles.capabilityRow}>
+                                      <UICheckbox
+                                        checked={capChecked}
+                                        readOnly={isImmutable}
+                                        disabled={!isImmutable && capDisabled}
+                                        description={
+                                          <>
+                                            <UIText mono size="xs" color="tertiary" className={styles.permCode}>
+                                              {cap.permissionId}
+                                            </UIText>
+                                            {cap.description && (
+                                              <span className={styles.capabilityHint}>
+                                                {cap.description}
+                                              </span>
+                                            )}
+                                          </>
+                                        }
+                                        onChange={(next) =>
+                                          togglePluginCapability(plugin, cap, next)
+                                        }
+                                      >
+                                        {cap.title}
+                                      </UICheckbox>
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -831,6 +1221,8 @@ function RolesMatrix() {
                   </div>
                 )}
               </div>
+                </div>
+              </UICard>
             </section>
           )}
         </div>
@@ -846,7 +1238,7 @@ function RolesMatrix() {
         description={t(
           'admin.roles.confirmDeleteDescription',
           undefined,
-          'Bindings referencing this custom role will immediately lose its permissions.',
+          'Users and tokens assigned this role will immediately lose its permissions.',
         )}
         confirmLabel={t('admin.roles.deleteRole', undefined, 'Delete role')}
         danger

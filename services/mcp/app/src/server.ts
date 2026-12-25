@@ -106,6 +106,8 @@ export interface McpDaemonServerOptions {
   endpointPath?: string;
   /** Local gateway mode has no login; secured mode requires a valid gateway token. */
   authMode?: McpAuthMode;
+  /** Whether local mode requires an authenticated PAT (`'required'` by default). */
+  localMcpAuth?: 'required' | 'optional';
   /** Enforce Tier-1 `plugin:<id>:access` + Tier-2 `requiredPermissions` across `tools/list` and `tools/call`. */
   enforcePluginRbac?: boolean;
   /** Simulated restricted permissions in `local` mode (`policy.localSimulatePermissions`). */
@@ -232,21 +234,34 @@ export class McpDaemonServer {
       const forwardedIdentity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
       const authCtx = forwardedIdentity.kind === 'identity' ? forwardedIdentity.auth : null;
       const effectiveAuthMode: 'local' | 'secured' = (this.opts.authMode ?? 'secured') === 'local' ? 'local' : 'secured';
+      const isPatCaller = authCtx?.source === 'api-token';
       const authorityExpired =
-        effectiveAuthMode === 'secured' &&
+        (effectiveAuthMode === 'secured' || isPatCaller) &&
         authCtx?.authorityValidUntil !== undefined &&
         Date.now() >= authCtx.authorityValidUntil;
-      const localGatewayIdentity = authCtx?.type === 'machine' && authCtx.userId === 'local-admin'
+      const localGatewayIdentity = !isPatCaller && authCtx?.type === 'machine' && authCtx.userId === 'local-admin'
         && authCtx.namespaceId === 'local' && !authCtx.tokenId;
+      const localMcpRequired =
+        effectiveAuthMode === 'local' &&
+        (this.opts.localMcpAuth ?? process.env.KB_MCP_LOCAL_AUTH) !== 'optional';
       const securedTokenIdentity =
-        effectiveAuthMode === 'local' ||
-        (!authorityExpired && (Boolean(authCtx?.tokenId) || localGatewayIdentity));
-      if (rejectsUnauthenticatedRequest(effectiveAuthMode, securedTokenIdentity)) {
+        (effectiveAuthMode === 'local' && !localMcpRequired && !authorityExpired) ||
+        (!authorityExpired && (Boolean(authCtx?.tokenId) || (effectiveAuthMode === 'secured' && localGatewayIdentity)));
+      if (rejectsUnauthenticatedRequest(localMcpRequired ? 'secured' : effectiveAuthMode, securedTokenIdentity)) {
         const unauthenticated = mcpUnauthenticatedResponse(
           this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
           authCtx && !authorityExpired ? 'unsupported-credential' : 'missing-identity',
         );
         return reply.code(unauthenticated.statusCode).send(unauthenticated.body);
+      }
+      if (isPatCaller && this.opts.projectId && authCtx?.projectId && authCtx.projectId !== this.opts.projectId) {
+        return reply.code(403).send({
+          ok: false,
+          error: {
+            code: 'KB_AUTH_FORBIDDEN',
+            message: 'Token is not authorized for this project MCP endpoint.',
+          },
+        });
       }
 
       // Non-preflight OPTIONS requests still pass through the secured gate.
@@ -255,9 +270,9 @@ export class McpDaemonServer {
       }
       const tenantId = authCtx?.namespaceId ?? 'anonymous';
 
-      // Check dynamic `policy.localSimulatePermissions` in local mode (`S-403.5`).
-      let simulatedPermissions = this.opts.localSimulatePermissions;
-      if (effectiveAuthMode === 'local' && simulatedPermissions === undefined && this.opts.platform.config?.getConfig) {
+      // Check dynamic `policy.localSimulatePermissions` in local mode (`S-403.5`), never for PAT callers.
+      let simulatedPermissions = isPatCaller ? undefined : this.opts.localSimulatePermissions;
+      if (!isPatCaller && effectiveAuthMode === 'local' && simulatedPermissions === undefined && this.opts.platform.config?.getConfig) {
         const policyCfg = await Promise.resolve(this.opts.platform.config.getConfig('policy')).catch(() => undefined);
         if (policyCfg && typeof policyCfg === 'object' && 'localSimulatePermissions' in policyCfg) {
           const rawSim = (policyCfg as { localSimulatePermissions?: unknown }).localSimulatePermissions;
@@ -275,21 +290,22 @@ export class McpDaemonServer {
           : null;
 
       const callerPermissions =
-        effectiveAuthMode === 'local' && simulatedPermissions !== undefined
+        !isPatCaller && effectiveAuthMode === 'local' && simulatedPermissions !== undefined
           ? [...simulatedPermissions]
           : localGatewayIdentity || (!authCtx && effectiveAuthMode === 'local')
             ? ['*']
             : authCtx?.permissions ?? [];
 
       const enforcePluginRbac =
-        this.opts.enforcePluginRbac ??
-        (effectiveAuthMode === 'local'
-          ? simulatedPermissions !== undefined
-          : Boolean(
-              authCtx &&
-                (authCtx.policyRevision !== undefined ||
-                  authCtx.permissions.some((perm) => perm === '*' || perm.includes(':'))),
-            ));
+        isPatCaller ||
+        (this.opts.enforcePluginRbac ??
+          (effectiveAuthMode === 'local'
+            ? simulatedPermissions !== undefined
+            : Boolean(
+                authCtx &&
+                  (authCtx.policyRevision !== undefined ||
+                    authCtx.permissions.some((perm) => perm === '*' || perm.includes(':'))),
+              )));
 
       const callerDescriptor = buildMcpCallerDescriptor({
         authCtx,

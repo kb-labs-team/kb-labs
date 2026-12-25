@@ -125,6 +125,8 @@ export interface GatewayEmbedOptions {
   readinessControlAddress?: string;
   /** Host-managed secret for the internal loopback state-daemon upstream. */
   stateDaemonSecret?: string;
+  /** Internal forwarding secret between Gateway and internal modules/runtimes. */
+  internalSecret?: string;
   /** Optional shared documentDatabase injected by embedding host when fallback in-memory DB is shared. */
   documentDatabase?: IDocumentDatabase;
   /** Optional project existence check backed by the embedding host's project registry (`R3-H7`). */
@@ -257,8 +259,10 @@ export async function startGateway(
     const replayGuard = new KvAssertionReplayGuard(kv);
     const recoveryTokens = new RecoveryTokensStore(docs);
 
-    // Sweep expired local recovery code files at startup (`S-400.15`)
-    await sweepExpiredOwnerRecoveryArtifacts(recoveryTokens, platformRoot).catch(() => undefined);
+    // Sweep expired local recovery code files at startup (`S-400.15`, secured mode only).
+    if (access.authEnabled) {
+      await sweepExpiredOwnerRecoveryArtifacts(recoveryTokens, platformRoot).catch(() => undefined);
+    }
 
     const providerDeps = {
       users,
@@ -352,12 +356,69 @@ export async function startGateway(
       ...(options.projectExists ? { projectExists: options.projectExists } : {}),
     });
 
-    // Seed bootstrap admin account (step 1.14). Idempotent.
+    let bootstrapStatus: BootstrapStatus = "not-configured";
     const adminEmail =
       config.auth?.bootstrap?.adminEmail ??
       process.env.GATEWAY_BOOTSTRAP_ADMIN_EMAIL;
+
+    if (!access.authEnabled) {
+      // Local realm seeding (`tenantId: "local"`): completely isolated from secured
+      // owner bootstrap/migration so `local-admin` never contaminates `owner-ambiguous`
+      // or secured Owner accounts when transitioning `local` -> `secured`.
+      try {
+        await roles.ensureBuiltInRoles("local");
+        const existingLocalAdmin = await users.getById("local-admin");
+        if (!existingLocalAdmin) {
+          await users.create({
+            userId: "local-admin",
+            tenantId: "local",
+            username: "local-admin",
+            displayName: "Local Admin",
+            status: "active",
+            isOwner: true,
+            bootstrapManaged: true,
+          });
+        } else if (existingLocalAdmin.tenantId !== "local") {
+          throw new Error(
+            `Cannot seed local-admin: existing user "local-admin" belongs to tenant "${existingLocalAdmin.tenantId}", expected reserved tenant "local".`,
+          );
+        } else if (existingLocalAdmin.status !== "active") {
+          await users.setStatus("local-admin", "active");
+        }
+        const existingBindings = await roleBindings.listBindingsForUser("local", "local-admin", {
+          scopeType: "organization",
+        });
+        const hasOwnerBinding = existingBindings.some(
+          (b) => b.scopeType === "organization" && b.roleId === BUILTIN_ROLE_IDS.SYSTEM_OWNER,
+        );
+        if (!hasOwnerBinding) {
+          await roleBindings.addBinding({
+            tenantId: "local",
+            scopeType: "organization",
+            userId: "local-admin",
+            roleId: BUILTIN_ROLE_IDS.SYSTEM_OWNER,
+            originType: "system",
+            originRef: "local-system-owner",
+            grantedBy: "system",
+          });
+        }
+        await syncCatalogFromEntityRegistry("local", rbacPluginCatalog, runtime.catalog);
+      } catch (err) {
+        logger.error(
+          "Local RBAC realm seeding failed (non-fatal)",
+          err instanceof Error ? err : new Error(String(err)),
+          { tenantId: "local" },
+        );
+      }
+    } else {
+    if (bootstrapTenantId === "local") {
+      throw new Error(
+        'Secured mode cannot use reserved tenantId "local". Configure a separate tenantId.',
+      );
+    }
+    // Seed bootstrap admin account (step 1.14). Idempotent.
     const adminPassword = process.env.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD;
-    let bootstrapStatus: BootstrapStatus = await ensureBootstrapAdmin({
+    bootstrapStatus = await ensureBootstrapAdmin({
       bootstrap:
         adminEmail && adminPassword
           ? { adminEmail, adminPassword, tenantId: bootstrapTenantId }
@@ -480,6 +541,7 @@ export async function startGateway(
 
     // Sync discovered plugin permissions into RBAC catalog (`S-402.1`, `S-403.1`)
     await syncCatalogFromEntityRegistry(bootstrapTenantId, rbacPluginCatalog, runtime.catalog);
+    }
 
     const inviteTtlMs = process.env.AUTH_INVITE_TTL_MS
       ? parseInt(process.env.AUTH_INVITE_TTL_MS, 10)
@@ -714,6 +776,7 @@ export async function startGateway(
     options.readinessControlAddress,
     (await loadEffectiveConfig({ platformRoot }))?.data,
     options.stateDaemonSecret,
+    options.internalSecret,
   );
 
   // 11. Listen

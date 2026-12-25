@@ -75,6 +75,7 @@ export interface IArchiveMemory {
  */
 export interface ToolContext {
   workingDir: string;
+  securedMode?: boolean;
   mcp?: import('../mcp/project-service.js').ProjectMcpService;
   /** Trusted project thread service, when the runtime supports thread operations. */
   threads?: import('./tools/threads/thread-service.js').ProjectThreadService;

@@ -119,12 +119,56 @@
   word-break: break-all;
 }
 
-.tokenForm {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 140px auto;
-  align-items: end;
-  gap: 12px;
+.tokenCreateCard {
   margin-bottom: 24px;
+}
+
+.tokenFormGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.tokenFormSpanFull {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .tokenFormGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tokenFormFooterRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.tokenFormHint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.tokenFormHint a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.tokenFormHint a:hover {
+  text-decoration: underline;
+}
+
+.hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
 }
 
 .nativeSelect {
@@ -169,6 +213,33 @@
   border-bottom: 1px solid var(--border-primary);
   font-size: 13px;
   color: var(--text-primary);
+}
+
+.tokenRowMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tokenRowTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tokenName {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.tokenExpiry {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .inviteForm {

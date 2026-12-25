@@ -1,55 +1,74 @@
 .layout {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 20px;
   align-items: start;
+  min-width: 0;
 }
 
-.roleListPanel {
-  border: 1px solid var(--border-primary);
-  border-radius: 10px;
-  background: var(--bg-secondary);
+.layout > * {
+  min-width: 0;
+}
+
+.roleSidebar {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+}
+
+.matrixSection {
+  min-width: 0;
+}
+
+.matrixCard {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.roleListCard {
   overflow: hidden;
 }
 
-.roleListHeader {
+.roleGroup + .roleGroup {
+  border-top: 1px solid var(--border-primary);
+}
+
+.roleGroupHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-primary);
-  font-size: 12px;
+  padding: 12px 14px 6px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .roleList {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 0 6px;
 }
 
 .roleItem {
-  border-bottom: 1px solid var(--border-primary);
-}
-
-.roleItem:last-child {
-  border-bottom: none;
+  margin: 0;
 }
 
 .roleButton {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 9px 14px;
   border: none;
+  border-left: 2px solid transparent;
   background: transparent;
   text-align: left;
   cursor: pointer;
   color: var(--text-primary);
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
 }
 
 .roleButton:hover {
@@ -58,6 +77,7 @@
 
 .roleButtonActive {
   background: var(--bg-tertiary);
+  border-left-color: var(--text-primary);
 }
 
 .roleButtonTop {
@@ -69,53 +89,189 @@
 
 .roleTitle {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 18px;
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.roleSlug {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+.roleButtonActive .roleTitle {
+  font-weight: 600;
+}
+
+.roleLockIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
   font-size: 12px;
-  color: var(--text-secondary);
 }
 
-.matrixPanel {
+.roleMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.matrixCardBody {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  padding: 20px;
-  border: 1px solid var(--border-primary);
-  border-radius: 10px;
-  background: var(--bg-secondary);
+  gap: 0;
+  min-width: 0;
+}
+
+.matrixEditable {
+  /* Marker class enabling hover highlights only on editable roles. */
+}
+
+.readOnlyBanner {
+  margin-top: 4px;
 }
 
 .matrixHeader {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-primary);
+  min-width: 0;
+}
+
+.roleHeaderMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.matrixHeaderTop {
+  display: flex;
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-primary);
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.roleHeadingBlock {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.headerActions {
+  flex-shrink: 0;
+}
+
+.roleHeadingRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.roleHeading {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.roleSubMeta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.roleDescription {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
 }
 
 .metaGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.filterBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 14px 0;
+  min-width: 0;
+}
+
+.filterControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.searchBox {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 260px;
+}
+
+.summaryStrip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .section {
   display: flex;
   flex-direction: column;
+  gap: 16px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.section + .section {
+  margin-top: 20px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 12px;
+}
+
+.sectionTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .sectionTitle {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 22px;
+  line-height: 20px;
   color: var(--text-primary);
 }
 
@@ -126,39 +282,79 @@
   color: var(--text-secondary);
 }
 
-.permissionGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 10px 16px;
-  padding: 14px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-
-.permissionItem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.monoCode {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+.sectionCount {
   font-size: 12px;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.domainGroups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.domainGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.domainGroupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-primary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.permissionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 24px;
+  min-width: 0;
+}
+
+.permissionGrid > * {
+  min-width: 0;
+}
+
+.permissionRow {
+  min-width: 0;
+  margin-inline: -8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.matrixEditable .permissionRow:hover {
+  background: var(--bg-hover);
+}
+
+.permCode {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .pluginList {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-primary);
-  overflow: hidden;
+  min-width: 0;
 }
 
 .pluginBlock {
   border-bottom: 1px solid var(--border-primary);
+  min-width: 0;
 }
 
 .pluginBlock:last-child {
@@ -169,54 +365,105 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 12px;
-  padding: 14px 16px;
+  margin-inline: -8px;
+  padding: 10px 8px;
+  border-radius: 6px;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.matrixEditable .pluginRow:hover {
+  background: var(--bg-hover);
 }
 
 .pluginMeta {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
   min-width: 0;
 }
 
 .pluginName {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
+}
+
+.pluginNameMuted {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .pluginControls {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .capabilityList {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px 14px 32px;
-  border-top: 1px solid var(--border-primary);
-  background: var(--bg-tertiary);
+  gap: 4px;
+  margin: 0 0 10px 12px;
+  padding-left: 14px;
+  border-left: 2px solid var(--border-primary);
+  min-width: 0;
 }
 
 .capabilityItem {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.capabilityRow {
+  min-width: 0;
+  margin-inline: -6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.matrixEditable .capabilityRow:hover {
+  background: var(--bg-hover);
 }
 
 .capabilityHint {
-  margin-left: 24px;
+  display: block;
+  margin-top: 2px;
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
   color: var(--text-secondary);
 }
 
-@media (max-width: 900px) {
+.emptyFilter {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1100px) {
   .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .roleSidebar {
+    position: static;
+  }
+}
+
+@media (max-width: 780px) {
+  .permissionGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .metaGrid {
     grid-template-columns: 1fr;
   }
 }

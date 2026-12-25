@@ -6,6 +6,7 @@ import {
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions } from '../../contracts/index.js';
 import { CommandPermissions } from './CommandPermissions';
+import { ExternalMcpConnect } from './ExternalMcpConnect';
 import { McpSettings } from './McpSettings';
 
 const base = '/v1/plugins/agents/settings';
@@ -34,6 +35,7 @@ export function AgentProjectSettings({ onBack, section, onSection }: {
           <UITabs activeKey={section} onChange={onSection} items={[
             { key: 'skills', label: t('settings.tabSkills', undefined, 'Skills'), children: <SkillsSettings /> },
             { key: 'mcp', label: t('settings.tabMcp', undefined, 'MCP servers'), children: <McpSettings /> },
+            { key: 'connect', label: t('settings.tabConnect', undefined, 'Connect external agent'), children: <ExternalMcpConnect /> },
             { key: 'instructions', label: t('settings.tabInstructions', undefined, 'Instructions'), children: <InstructionsSettings /> },
             { key: 'commands', label: t('settings.tabCommands', undefined, 'Command permissions'), children: <CommandPermissions /> },
           ]} />

@@ -20,7 +20,7 @@ import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
 import { redactSecretsDeep, type WorkflowEngine } from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
-import { requireWorkflowIdentity } from './auth-guard.js';
+import { isWorkflowSecuredMode, requireWorkflowIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 export interface ApprovalsAPIOptions {
@@ -164,14 +164,16 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
           )
         : false;
       if (!handled) {
-        const secretConfigured = Boolean(process.env.GATEWAY_INTERNAL_SECRET);
-        if (step.approvalInteractionId || (secretConfigured && options.projectId)) {
+        const securedMode = isWorkflowSecuredMode();
+        const isPatCaller =
+          identity.kind === 'identity' && identity.auth.source === 'api-token';
+        if (isPatCaller || step.approvalInteractionId || (securedMode && options.projectId)) {
           return fail(reply, {
             code: 'KB_AUTH_FORBIDDEN',
             message: 'Approval resolution requires an authorized activity interaction answer.',
           });
         }
-        if (secretConfigured && (identity.kind !== 'identity' || identity.auth.source !== 'browser-session')) {
+        if (securedMode && (identity.kind !== 'identity' || identity.auth.source !== 'browser-session')) {
           return fail(reply, {
             code: 'KB_AUTH_FORBIDDEN',
             message: 'Legacy approval resolution requires a browser session identity.',

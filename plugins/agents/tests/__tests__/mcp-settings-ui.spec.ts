@@ -194,8 +194,26 @@ describe('built-in MCP endpoint and McpSettings preset flows', () => {
       url: builtin.url,
       enabled: true,
       allowedTools: [],
+      headerRefs: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
+    });
+    expect(builtinMcpServerDraft(builtin, false)).toEqual({
+      id: 'kb-labs',
+      name: 'KB Labs',
+      transport: 'http',
+      url: builtin.url,
+      enabled: true,
+      allowedTools: [],
     });
     expect(JSON.parse(builtinMcpClientConfigJson(builtin))).toEqual({
+      mcpServers: {
+        'kb-labs': {
+          type: 'http',
+          url: builtin.url,
+          headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
+        },
+      },
+    });
+    expect(JSON.parse(builtinMcpClientConfigJson(builtin, false))).toEqual({
       mcpServers: {
         'kb-labs': {
           type: 'http',
@@ -266,7 +284,7 @@ describe('built-in MCP endpoint and McpSettings preset flows', () => {
         name: 'KB Labs',
         transport: 'http',
         url: builtin.url,
-        headerRefs: {},
+        headerRefs: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
         enabled: true,
         allowedTools: [],
       },
@@ -291,7 +309,11 @@ describe('built-in MCP endpoint and McpSettings preset flows', () => {
 
     expect(JSON.parse(writeText.mock.calls[0]![0] as string)).toEqual({
       mcpServers: {
-        'kb-labs': { type: 'http', url: builtin.url },
+        'kb-labs': {
+          type: 'http',
+          url: builtin.url,
+          headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
+        },
       },
     });
     tree = renderTree();
@@ -312,7 +334,11 @@ describe('built-in MCP endpoint and McpSettings preset flows', () => {
     expect(fallback).toBeDefined();
     expect(JSON.parse(fallback!.props.value as string)).toEqual({
       mcpServers: {
-        'kb-labs': { type: 'http', url: builtin.url },
+        'kb-labs': {
+          type: 'http',
+          url: builtin.url,
+          headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
+        },
       },
     });
   });

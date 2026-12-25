@@ -5,9 +5,28 @@
  */
 
 import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
+import {
+  ThreadAccessProfileStore,
+  intersectAccessProfiles,
+  isThreadAccessProfileId,
+  isToolPermittedByAccessProfile,
+  resolveEffectiveThreadProfile,
+  wouldWidenAccessProfile,
+  type ThreadAccessProfileId,
+} from '../../core/tools/access-profile.js';
+import {
+  assertCliBackendPermitted,
+  createCliBackendRunner,
+  getBackendCapabilities,
+  isAgentBackendId,
+  type AgentBackendId,
+  type VendorSessionBinding,
+} from '../../backends/index.js';
+import { isSecuredMode } from './operator-gate.js';
+import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
-import { defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
@@ -39,7 +58,12 @@ import { SessionEventPublisher } from '../session-event-publisher.js';
 
 // Internal metadata never comes from the REST body.
 const THREAD_DELIVERY = Symbol.for('kb.agents.thread-delivery');
-type ThreadDeliveryContext = { senderId: string; lineage: string[]; policy: 'ask' | 'auto' | 'full' };
+type ThreadDeliveryContext = {
+  senderId: string;
+  lineage: string[];
+  policy: 'ask' | 'auto' | 'full';
+  senderProfileId?: ThreadAccessProfileId;
+};
 type InternalRunInput = RestInput<RunRequest> & { [THREAD_DELIVERY]?: ThreadDeliveryContext };
 
 function withThreadDelivery(input: RestInput<RunRequest>, delivery: ThreadDeliveryContext): InternalRunInput {
@@ -172,6 +196,42 @@ const runHandler = defineHandler({
       catch (error) { ctx.platform.logger.error(`[run-handler] Analytics unavailable: ${String(error)}`); }
     };
     const runId = RunManager.generateRunId();
+    const securedMode = isSecuredMode(ctx);
+    const agentsConfig = await useConfig<AgentsPluginConfig>();
+    const requestedProfile = body.accessProfileId;
+    if (requestedProfile !== undefined && !isThreadAccessProfileId(requestedProfile)) {
+      throw new PluginError('Invalid access profile.', 'KB_RUNTIME_INPUT_INVALID', { field: 'accessProfileId' }, 'Choose all, dev, or read-only.');
+    }
+    const requestedBackend = body.backendId;
+    if (requestedBackend !== undefined && !isAgentBackendId(requestedBackend)) {
+      throw new PluginError('Invalid execution backend.', 'KB_RUNTIME_INPUT_INVALID', { field: 'backendId' }, 'Choose native or an allowlisted local CLI backend.');
+    }
+    const policyMode = body.toolPolicy?.mode ?? 'auto';
+    const tenantKey = ctx.tenantId ?? 'local';
+    const projectKey = ctx.projectId ?? ctx.cwd;
+    const profileStore = new ThreadAccessProfileStore(ctx.cwd, { docs: ctx.platform.documentDatabase });
+
+    // Pre-flight CLI backend check BEFORE creating worktrees, sessions, or user turns (`S-413.4`).
+    const preflightBackendId: AgentBackendId = requestedBackend ?? agentsConfig?.backends?.default ?? 'native';
+    if (preflightBackendId !== 'native') {
+      if (!body.sessionId) {
+        assertCliBackendPermitted(getBackendCapabilities(preflightBackendId), {
+          securedMode,
+          mode: body.mode ?? 'execute',
+          toolPolicyMode: policyMode,
+          accessProfileId: requestedProfile ?? 'all',
+        });
+      } else if (securedMode) {
+        // Early fail-closed block in secured mode before loading session or touching disk.
+        assertCliBackendPermitted(getBackendCapabilities(preflightBackendId), {
+          securedMode: true,
+          mode: body.mode ?? 'execute',
+          toolPolicyMode: policyMode,
+          accessProfileId: 'all',
+        });
+      }
+    }
+
     if (body.workspace && (body.workspace.mode !== 'worktree' || body.workingDir)) {
       throw new Error('Select a worktree or a working directory, and provide a supported workspace mode');
     }
@@ -242,19 +302,71 @@ const runHandler = defineHandler({
       throw new Error('This session already has a running task. Queue the message or stop the current run.');
     }
     reservedSession = sessionId;
-    const savedSettings = (await SessionControls.read(ctx.cwd, sessionId)).modelSettings;
+    const savedControls = await SessionControls.read(ctx.cwd, sessionId);
+    const savedSettings = savedControls.modelSettings;
+    const isNewSession = !body.sessionId;
+    const trustedProfileRecord = isNewSession ? null : await profileStore.get(tenantKey, projectKey, sessionId);
+    const currentEffectiveProfile = isNewSession
+      ? (requestedProfile ?? 'all')
+      : resolveEffectiveThreadProfile({
+          trustedRecord: trustedProfileRecord,
+          controlsProfile: savedControls.accessProfileId,
+        });
+    if (!isNewSession && requestedProfile && wouldWidenAccessProfile(currentEffectiveProfile, requestedProfile)) {
+      throw new PluginError(
+        `Cannot widen thread access profile from "${currentEffectiveProfile}" to "${requestedProfile}".`,
+        'KB_AUTH_FORBIDDEN',
+        { permission: 'access-profile:widen' },
+        'Start a new chat to use a broader access profile.',
+      );
+    }
+    const threadDelivery = (input as InternalRunInput)[THREAD_DELIVERY];
+    let effectiveAccessProfile: ThreadAccessProfileId = isNewSession
+      ? (requestedProfile ?? 'all')
+      : (requestedProfile ? intersectAccessProfiles(currentEffectiveProfile, requestedProfile) : currentEffectiveProfile);
+    if (threadDelivery?.senderProfileId) {
+      effectiveAccessProfile = intersectAccessProfiles(effectiveAccessProfile, threadDelivery.senderProfileId);
+    }
+    if (isNewSession && (effectiveAccessProfile !== 'all' || requestedProfile !== undefined)) {
+      await profileStore.set({
+        tenantId: tenantKey,
+        projectId: projectKey,
+        sessionId,
+        profileId: effectiveAccessProfile,
+      });
+      await SessionControls.saveAccessProfileDisplay(ctx.cwd, sessionId, effectiveAccessProfile);
+    }
+
+    const effectiveBackendId: AgentBackendId =
+      requestedBackend ?? savedControls.backendId ?? agentsConfig?.backends?.default ?? 'native';
+    if (effectiveBackendId !== 'native') {
+      assertCliBackendPermitted(getBackendCapabilities(effectiveBackendId), {
+        securedMode,
+        mode: body.mode ?? 'execute',
+        toolPolicyMode: policyMode,
+        accessProfileId: effectiveAccessProfile,
+      });
+      await SessionControls.saveBackendId(ctx.cwd, sessionId, effectiveBackendId);
+    } else if (isNewSession && requestedBackend === 'native') {
+      await SessionControls.saveBackendId(ctx.cwd, sessionId, 'native');
+    }
+
     const settings = resolveModelSettings({
       tier: body.tier ?? savedSettings?.tier,
       effort: body.effort ?? savedSettings?.effort,
     });
-    const initial = selectInitialTier(settings.tier, body.task);
-    validateTierLimit(initial.tier, body.maxTier);
-    await validateEffort(initial.tier, settings.effort);
-    if (body.tier !== undefined || body.effort !== undefined) {
-      await SessionControls.saveModelSettings(ctx.cwd, sessionId, settings);
+    const initial = effectiveBackendId === 'native'
+      ? selectInitialTier(settings.tier, body.task)
+      : { tier: settings.tier === 'auto' ? 'medium' as const : settings.tier, reason: `backend:${effectiveBackendId}` };
+    if (effectiveBackendId === 'native') {
+      validateTierLimit(initial.tier, body.maxTier);
+      await validateEffort(initial.tier, settings.effort);
+      if (body.tier !== undefined || body.effort !== undefined) {
+        await SessionControls.saveModelSettings(ctx.cwd, sessionId, settings);
+      }
     }
     let modelInfo: TurnModelInfo = { ...initial, effort: settings.effort };
-    ctx.platform.logger.info(`[run-handler] Starting run ${runId} for task: ${body.task}`);
+    ctx.platform.logger.info(`[run-handler] Starting run ${runId} (backend=${effectiveBackendId}, profile=${effectiveAccessProfile})`);
 
     if (isolatedWorkspace) {
       workingDir = isolatedWorkspace.rootPath;
@@ -262,7 +374,6 @@ const runHandler = defineHandler({
     }
 
     // Create user turn with task/question
-    const threadDelivery = (input as InternalRunInput)[THREAD_DELIVERY];
     const userTurn = await sessionManager.createUserTurn(sessionId, body.task, runId, body.clientId, threadDelivery?.senderId);
 
     // Track run started
@@ -286,18 +397,19 @@ const runHandler = defineHandler({
     // Project MCP processes can act on the project checkout. Isolated runs
     // cannot grant that broader scope.
     const mcp = workingDir === projectRoot ? new ProjectMcpService(projectRoot) : undefined;
-    const policy = body.toolPolicy?.mode ?? 'auto';
+    const policy = policyMode;
     // Sending to another thread executes in its project checkout. An isolated
-    // checkout cannot grant that broader scope to the target.
+    // checkout or read-only profile cannot grant that broader scope to the target.
     const threads = createProjectThreadService({
-      root: ctx.cwd, currentId: sessionId, runId, lineage: threadDelivery?.lineage,
-      ...(workingDir === projectRoot ? {
+      root: ctx.cwd, tenantId: ctx.tenantId, currentId: sessionId, runId, lineage: threadDelivery?.lineage,
+      ...(workingDir === projectRoot && effectiveAccessProfile !== 'read-only' ? {
         dispatch: (target: string, delivery: ThreadDelivery) =>
-          dispatchThreadMessage(ctx, target, delivery, policy),
+          dispatchThreadMessage(ctx, target, delivery, policy, effectiveAccessProfile),
       } : {}),
     });
     const toolRegistry = createToolRegistry({
       workingDir,
+      securedMode,
       threads,
       mcp,
       currentTask: body.task,
@@ -316,7 +428,6 @@ const runHandler = defineHandler({
           task: task ?? body.task,
         }),
     });
-    const agentsConfig = await useConfig<AgentsPluginConfig>();
 
     const finalSessionId = sessionId; // Capture for closure
     const eventPublisher = new SessionEventPublisher(async event => {
@@ -326,21 +437,94 @@ const runHandler = defineHandler({
     const traceDir = resolveTraceDir(workingDir);
     const traceWriter = new IncrementalTraceWriter(runId, {}, traceDir);
 
-    // Create agent with event broadcasting and session persistence
-    const sdk = new AgentSDK().register(createCoreToolPack(toolRegistry));
-    mcpPacks = mcp ? await mcp.activePacks() : [];
-    for (const pack of mcpPacks) {
-      // The request owns these connections across tier attempts. The runner
-      // disposes its own packs at the end of each attempt.
-      sdk.register({
-        id: pack.id, namespace: pack.namespace, version: pack.version,
-        priority: pack.priority, conflictPolicy: pack.conflictPolicy,
-        source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
-        capabilities: pack.capabilities, tools: pack.tools,
+    const publishAgentEvent = (event: import('../../contracts/index.js').AgentEvent) => {
+      if (!event.parentAgentId && event.metadata?.modelRouting) {
+        modelInfo = event.metadata.modelRouting as TurnModelInfo;
+      }
+      const enriched = {
+        ...event,
+        metadata: {
+          ...event.metadata,
+          modelRouting: event.parentAgentId ? event.metadata?.modelRouting : modelInfo,
+        },
+      };
+      if (enriched.type !== 'llm:stream') { activityPublisher.event(enriched); }
+      eventPublisher.publish({
+        ...enriched,
+        sessionId: finalSessionId,
+        runId,
+        metadata: {
+          ...enriched.metadata,
+          sessionId: finalSessionId,
+          runId,
+          workingDir,
+        },
       });
-    }
+    };
+
     const approvals = projectToolApprovals(ctx);
-    const agent = sdk.createRunner({
+    let agent: import('../../sdk/index.js').IAgentRunner;
+
+    if (effectiveBackendId !== 'native') {
+      const backendCfg = agentsConfig?.backends?.[effectiveBackendId];
+      const entryCfg = typeof backendCfg === 'object' ? backendCfg : undefined;
+      let systemInstructions: string | undefined;
+      try {
+        const relDir = path.relative(projectRoot, workingDir);
+        const eff = effectiveInstructions(projectRoot, relDir && !relDir.startsWith('..') ? relDir : '');
+        if (eff.content.trim()) {
+          systemInstructions = eff.content;
+        }
+      } catch {
+        // Missing or unreadable instructions must not block execution.
+      }
+      agent = createCliBackendRunner(effectiveBackendId, {
+        sessionId: finalSessionId,
+        runId,
+        tenantId: tenantKey,
+        projectId: projectKey,
+        userId: (ctx as unknown as { caller?: { userId?: string } }).caller?.userId ?? 'local-operator',
+        workspaceId: isolatedWorkspace?.ownerRunId ?? 'checkout',
+        workingDir,
+        securedMode,
+        mode: body.mode ?? 'execute',
+        toolPolicyMode: policyMode,
+        accessProfileId: effectiveAccessProfile,
+        policyRevision: 1,
+        systemInstructions,
+        model: entryCfg?.model,
+        binaryPath: entryCfg?.binaryPath,
+        timeoutMs: entryCfg?.timeoutMs,
+        existingBinding: savedControls.vendorSessionBinding,
+        onEvent: publishAgentEvent,
+        onBinding: (binding: VendorSessionBinding) => {
+          void SessionControls.saveVendorSessionBinding(ctx.cwd, finalSessionId, binding);
+        },
+      });
+    } else {
+      // Create agent with event broadcasting and session persistence
+      const sdk = new AgentSDK().register(createCoreToolPack(toolRegistry));
+      mcpPacks = mcp ? await mcp.activePacks({
+        securedMode,
+        allowedToolFilter: (_serverId, toolName) =>
+          isToolPermittedByAccessProfile(effectiveAccessProfile, {
+            name: toolName,
+            readOnly: false,
+            capability: 'mcp',
+            isMcp: true,
+          }).allowed,
+      }) : [];
+      for (const pack of mcpPacks) {
+        // The request owns these connections across tier attempts. The runner
+        // disposes its own packs at the end of each attempt.
+        sdk.register({
+          id: pack.id, namespace: pack.namespace, version: pack.version,
+          priority: pack.priority, conflictPolicy: pack.conflictPolicy,
+          source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
+          capabilities: pack.capabilities, tools: pack.tools,
+        });
+      }
+      agent = sdk.createRunner({
         sessionId: finalSessionId,
         runId,
         workingDir,
@@ -355,7 +539,8 @@ const runHandler = defineHandler({
         mode: body.mode === 'plan' ? { mode: 'plan', context: { mode: 'plan', task: body.task } } : undefined,
         tokenBudget: agentsConfig?.tokenBudget,
         toolPolicy: {
-          mode: body.toolPolicy?.mode ?? 'auto',
+          mode: policyMode,
+          accessProfile: effectiveAccessProfile,
           isApproved: approvals.allows,
           confirm: createToolConfirmation(activity, () => activityPublisher.getRootId(), {
             projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
@@ -364,31 +549,9 @@ const runHandler = defineHandler({
             timestamp: new Date().toISOString(), data: { interaction, pending },
           })),
         },
-        onEvent: (event) => {
-          if (!event.parentAgentId && event.metadata?.modelRouting) {
-            modelInfo = event.metadata.modelRouting as TurnModelInfo;
-          }
-          event = { ...event, metadata: { ...event.metadata, modelRouting: event.parentAgentId ? event.metadata?.modelRouting : modelInfo } };
-          if (event.type !== 'llm:stream') { activityPublisher.event(event); }
-          // Persist FIRST, broadcast only once that's confirmed — deltas are
-          // computed from what was actually written, so a WS listener can
-          // never observe turn state that isn't safely on disk yet. This
-          // ordering (previously reversed: broadcast raced ahead of persist)
-          // was the root cause of the WS stream silently lagging one event
-          // behind the true state.
-          eventPublisher.publish({
-            ...event,
-            sessionId: finalSessionId,
-            runId,
-            metadata: {
-              ...event.metadata,
-              sessionId: finalSessionId,
-              runId,
-              workingDir,
-            },
-          });
-        },
+        onEvent: publishAgentEvent,
       });
+    }
 
     // Register run (session-level WS listeners are registered separately via addSessionListener)
     const run = await RunManager.register(runId, body.task, agent, sessionManager, finalSessionId, ctx.cwd);
@@ -465,7 +628,11 @@ const runHandler = defineHandler({
         release();
         if (!stopped && result.success) {
           try {
-            await dispatchNext(ctx, finalSessionId, body);
+            await dispatchNext(ctx, finalSessionId, {
+              ...body,
+              accessProfileId: effectiveAccessProfile,
+              backendId: effectiveBackendId,
+            });
           } catch (error) {
             ctx.platform.logger.error(`[run-handler] Could not dispatch queue: ${String(error)}`);
           }
@@ -550,9 +717,18 @@ const runHandler = defineHandler({
 });
 
 async function dispatchThreadMessage(
-  ctx: PluginContextV3, target: string, delivery: ThreadDelivery, policy: ThreadDeliveryContext['policy'],
+  ctx: PluginContextV3,
+  target: string,
+  delivery: ThreadDelivery,
+  policy: ThreadDeliveryContext['policy'],
+  senderProfileId: ThreadAccessProfileId,
 ): Promise<{ status: 'started' | 'queued'; runId?: string }> {
-  const threadDelivery = { senderId: delivery.senderId, lineage: delivery.lineage, policy };
+  const threadDelivery: ThreadDeliveryContext = {
+    senderId: delivery.senderId,
+    lineage: delivery.lineage,
+    policy,
+    senderProfileId,
+  };
   for (let attempt = 0; attempt < 3; attempt++) {
     const active = RunManager.getActiveRunId(target, ctx.cwd);
     if (active) {
@@ -593,10 +769,15 @@ async function dispatchNext(ctx: PluginContextV3, sessionId: string, previous: R
       const rank = { ask: 0, auto: 1, full: 2 };
       const previousMode = previous.toolPolicy?.mode ?? 'auto';
       const policy = rank[previousMode] < rank[message.threadDelivery.policy] ? previousMode : message.threadDelivery.policy;
+      const senderProfileId = message.threadDelivery.senderProfileId ?? 'all';
+      const effectiveProfile = previous.accessProfileId
+        ? intersectAccessProfiles(previous.accessProfileId, senderProfileId)
+        : senderProfileId;
       await runHandler.execute(ctx, withThreadDelivery({
         params: {}, body: { sessionId, task: message.text, clientId: message.id,
-          toolPolicy: { mode: policy } },
-      } as RestInput<RunRequest>, { ...message.threadDelivery, policy }));
+          toolPolicy: { mode: policy },
+          accessProfileId: effectiveProfile },
+      } as RestInput<RunRequest>, { ...message.threadDelivery, policy, senderProfileId: effectiveProfile }));
     } else {
       await runHandler.execute(ctx, {
         params: {},

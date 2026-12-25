@@ -130,6 +130,7 @@ describe('project MCP wire fixture producer', () => {
       projectRoot,
       policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
       authMode: 'local',
+      localMcpAuth: 'optional',
     });
     const address = await daemon.start();
     const port = Number(new URL(address).port);
@@ -176,6 +177,7 @@ describe('project MCP wire fixture producer', () => {
       projectRoot,
       policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
       authMode: 'local',
+      localMcpAuth: 'optional',
     });
     const address = await daemon.start();
     const port = Number(new URL(address).port);
@@ -255,6 +257,7 @@ describe('project MCP wire fixture producer', () => {
       projectRoot,
       policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
       authMode: 'local',
+      localMcpAuth: 'optional',
       gatewayUrl: 'https://gateway.test',
       serviceManifests: [workflowManifest],
       serviceTransport,

@@ -124,14 +124,14 @@ describe('local operator Activity boundary', () => {
     expect(crossOrigin.status).toBe(403);
     expect(crossOrigin.body).toMatchObject({ ok: false, code: 'FORBIDDEN', localOperator: false, actorType: 'machine' });
 
-    // Ordinary machine request carrying an Authorization header must NOT receive localOperator authority.
+    // Ordinary machine request carrying an unrecognized Authorization header must fail closed with 401 (S-103.9).
     const machine = await sendRaw(address.port, `/api/v1/test/answer/${operatorReq.id}`, {
       origin,
       'sec-fetch-site': 'same-origin',
       authorization: 'Bearer ordinary-machine-token',
     }, { answer: 'approve' });
-    expect(machine.status).toBe(403);
-    expect(machine.body).toMatchObject({ ok: false, code: 'FORBIDDEN', localOperator: false, actorType: 'machine' });
+    expect(machine.status).toBe(401);
+    expect(machine.body).toMatchObject({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } });
 
     // Cross-origin request spoofing sec-fetch-site: same-origin must still be rejected.
     const forgedOrigin = await sendRaw(address.port, `/api/v1/test/answer/${operatorReq.id}`, {

@@ -4,7 +4,14 @@ import { createBrowserRouter, matchPath, Navigate, Outlet, useLocation, useMatch
 import { useAuth } from './auth/auth-provider';
 import { RequireAuth, RequirePermission } from './auth/guards';
 import { getStudioAccess } from './auth/studio-access';
-import { AdministrationPage, UserAdministrationGuard, HumanOnlyGuard, AccountGuard } from './modules/admin/administration-page';
+import {
+  AdministrationPage,
+  UserAdministrationGuard,
+  HumanOnlyGuard,
+  AccountGuard,
+  RoleManagementGuard,
+  TokenManagementGuard,
+} from './modules/admin/administration-page';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
@@ -64,7 +71,8 @@ import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { adminNavigation } from './modules/admin/admin-navigation';
-import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, KeyRound, Plus } from 'lucide-react';
+import { buildSettingsNavigation } from './modules/settings/settings-navigation';
+import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
 import { workflowRoutes, workflowNavigation } from './modules/workflow/routes';
 import { getStudioEnv } from './config/env';
@@ -163,17 +171,16 @@ function LayoutContent() {
     { ...pluginsNavigation, label: t('nav.marketplace', undefined, 'Marketplace') },
   ], [t]);
 
-  const localizedSettingsSection = React.useMemo<NavigationItem>(() => ({
-    ...settingsNavigation,
-    label: t('nav.settings', undefined, 'Settings'),
-    path: undefined,
-    children: [
-      { key: 'appearance', path: '/settings', label: t('nav.settingsTabs.appearance', undefined, 'Appearance'), icon: <Palette size={16} /> },
-      { key: 'navigation', path: '/settings/navigation', label: t('nav.settingsTabs.navigation', undefined, 'Navigation'), icon: <ListTree size={16} /> },
-      { key: 'privacy', path: '/settings/privacy', label: t('nav.settingsTabs.privacy', undefined, 'Data & Privacy'), icon: <Shield size={16} /> },
-      { key: 'experimental', path: '/settings/experimental', label: t('nav.settingsTabs.experimental', undefined, 'Experimental'), icon: <FlaskConical size={16} /> },
-    ],
-  }), [t]);
+  const canManageProjectAccess =
+    auth.status === 'authenticated' &&
+    !access.isMachine &&
+    (auth.permissions.has('*') ||
+      auth.permissions.has('project:members:manage') ||
+      auth.permissions.has('users:read'));
+  const localizedSettingsSection = React.useMemo<NavigationItem>(
+    () => buildSettingsNavigation({ access, canManageProjectAccess, t }),
+    [access, canManageProjectAccess, t],
+  );
 
   // Notifications hook
   const {
@@ -495,27 +502,7 @@ function LayoutContent() {
     const adminItem = adminNavigation(access, locale);
     allNavigationItems.push({ ...adminItem, label: t('nav.administration', undefined, adminItem.label) });
   }
-  const canManageProjectAccess =
-    auth.status === 'authenticated' &&
-    !access.isMachine &&
-    (auth.permissions.has('*') ||
-      auth.permissions.has('project:members:manage') ||
-      auth.permissions.has('users:read'));
-  const effectiveSettingsSection: NavigationItem = canManageProjectAccess
-    ? {
-        ...localizedSettingsSection,
-        children: [
-          ...(localizedSettingsSection.children ?? []),
-          {
-            key: 'project-access',
-            path: '/settings/access',
-            label: t('nav.settingsTabs.projectAccess', undefined, 'Project access'),
-            icon: <KeyRound size={16} />,
-          },
-        ],
-      }
-    : localizedSettingsSection;
-  allNavigationItems.push(effectiveSettingsSection);
+  allNavigationItems.push(localizedSettingsSection);
   const hiddenSet = new Set(settings.navigation.hidden);
   const annotateAttention = (items: NavigationItem[]): NavigationItem[] => items.map(item => ({
     ...item,
@@ -602,6 +589,9 @@ function LayoutContent() {
           onLogout: access.isMachine ? undefined : () => { void handleLogout(); },
           profileMenuItems: access.isMachine
             ? [
+                ...(access.canManageApiTokens
+                  ? [{ key: 'tokens', label: locale === 'ru' ? 'API-токены' : 'API tokens', onClick: () => navigate('/account/tokens') }]
+                  : []),
                 ...(!isMobile
                   ? [{ key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) }]
                   : []),
@@ -756,7 +746,7 @@ export const router = createBrowserRouter([
       },
       {
         path: '/account/tokens',
-        element: <AccountGuard><ApiTokensPage /></AccountGuard>,
+        element: <TokenManagementGuard><ApiTokensPage /></TokenManagementGuard>,
         errorElement: <ErrorBoundary />,
       },
       {
@@ -766,7 +756,7 @@ export const router = createBrowserRouter([
       },
       {
         path: '/admin/roles',
-        element: <HumanOnlyGuard><AdminRolesPage /></HumanOnlyGuard>,
+        element: <RoleManagementGuard><AdminRolesPage /></RoleManagementGuard>,
         errorElement: <ErrorBoundary />,
       },
       {

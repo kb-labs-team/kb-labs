@@ -4,15 +4,19 @@ import { createErrorEnvelope } from '@kb-labs/core-platform';
 import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 
 function isSecuredRestMode(): boolean {
+  if (process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true') {
+    return false;
+  }
   return Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === 'true';
 }
 
-/** Require a Gateway-verified tenant administrator for REST operator surfaces in secured mode. */
+/** Require a Gateway-verified tenant administrator for REST operator surfaces in secured mode (and always deny delegated PATs lacking `USERS_READ`). */
 export async function requireRestOperator(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
-  if (!isSecuredRestMode()) {
+  const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+  const isPatCaller = identity.kind === 'identity' && identity.auth.source === 'api-token';
+  if (!isSecuredRestMode() && !isPatCaller) {
     return;
   }
-  const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
   if (
     identity.kind === 'identity' &&
     identity.auth.source !== 'host-runner' &&
@@ -57,10 +61,7 @@ export async function requireRestIdentityWhenSecured(request: FastifyRequest, re
   });
 }
 
-/** Require a Gateway-verified operator when secured mode is active. */
+/** Require a Gateway-verified operator when secured mode is active (or when a PAT is presented). */
 export async function requireRestOperatorWhenSecured(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
-  if (!isSecuredRestMode()) {
-    return;
-  }
   return requireRestOperator(request, reply);
 }

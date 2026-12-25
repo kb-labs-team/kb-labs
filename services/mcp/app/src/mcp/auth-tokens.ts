@@ -58,6 +58,10 @@ export const AUTH_TOKEN_TOOLS: readonly AuthTokenToolDescriptor[] = [
       properties: {
         name: { type: 'string', minLength: 1, maxLength: 80 },
         expiresInDays: { type: 'integer', minimum: 1, maximum: 365 },
+        allowedProjectIds: { type: 'array', items: { type: 'string', minLength: 1 } },
+        allowedPermissions: { type: 'array', items: { type: 'string', minLength: 1 } },
+        profile: { type: 'string', minLength: 1 },
+        purpose: { type: 'string', enum: ['ci', 'mcp', 'agent', 'cli'] },
       },
       required: ['name'],
       additionalProperties: false,
@@ -83,9 +87,12 @@ export function isAuthTokenToolName(name: string): boolean {
   return AUTH_TOKEN_TOOL_NAME_SET.has(name);
 }
 
-/** True only for a human user session (cookie session or CLI bearer JWT), never API tokens or machine identities. */
+/** True only for a verified human user session (cookie session or CLI bearer JWT), never API tokens, proxy, local-admin, or machine identities. */
 export function isHumanUserSession(authCtx: AuthContext | null): boolean {
-  return authCtx?.type === 'user' && authCtx.source !== 'api-token';
+  if (!authCtx || authCtx.type !== 'user') {
+    return false;
+  }
+  return authCtx.source === 'browser-session' || authCtx.source === 'cli-session';
 }
 
 export function listAuthTokenTools(authCtx: AuthContext | null): readonly AuthTokenToolDescriptor[] {
@@ -201,11 +208,19 @@ export async function executeAuthTokenToolCall(
         hint: 'Provide an integer expiry from 1 to 365 days, or omit it for no expiry.',
       });
     }
+    const allowedProjectIds = args.allowedProjectIds;
+    const allowedPermissions = args.allowedPermissions;
+    const profile = args.profile;
+    const purpose = args.purpose;
     path = '/auth/tokens';
     method = 'POST';
     body = JSON.stringify({
       name: trimmedName,
       ...(expiresInDays === undefined ? {} : { expiresInDays }),
+      ...(allowedProjectIds === undefined ? {} : { allowedProjectIds }),
+      ...(allowedPermissions === undefined ? {} : { allowedPermissions }),
+      ...(profile === undefined ? {} : { profile }),
+      ...(purpose === undefined ? {} : { purpose }),
     });
   } else {
     const rawTokenId = args.tokenId;

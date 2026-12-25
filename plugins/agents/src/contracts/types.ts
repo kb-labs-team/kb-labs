@@ -338,6 +338,7 @@ export interface AgentConfig {
   /** Tool authority is inherited by delegated agents. */
   toolPolicy?: {
     mode: import('../core/tools/tool-authority.js').ToolPolicyMode;
+    accessProfile?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
     isApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isApproved'];
     confirm?: import('../core/tools/tool-authority.js').ToolAuthorityServices['confirm'];
   };

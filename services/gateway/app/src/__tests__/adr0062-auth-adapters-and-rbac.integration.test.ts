@@ -134,6 +134,7 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
   let cache: InMemoryCache;
   let eventBus: InMemoryEventBus;
   let userAuth: UserAuthServerDeps;
+  let localPdp: ReturnType<typeof createPolicyPDP>;
   let ownerUserId: string;
   let ownerPassword: string;
 
@@ -201,6 +202,20 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
       sessions,
       platformApps,
       localMode: false,
+    });
+    localPdp = createPolicyPDP({
+      users,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      idpGroupMappings,
+      automationGrants,
+      pluginCatalog: rbacPluginCatalog,
+      apiTokens,
+      sessions,
+      platformApps,
+      localMode: true,
     });
 
     const accountResolver = new AccountResolver({
@@ -1101,6 +1116,7 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
     }
 
     // 4. Local mode includes WILDCARD_PERMISSION '*' by default and honors policy.localSimulatePermissions override (S-403.5)
+    const localUserAuth = { ...userAuth, pdp: localPdp };
     const localDefaultApp = await createServer(
       { port: 0, access: { mode: "local" }, upstreams: {}, staticTokens: {} },
       cache,
@@ -1108,7 +1124,7 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
       { secret: JWT_SECRET },
       undefined,
       mockServiceTransport(),
-      userAuth,
+      localUserAuth,
     );
     await localDefaultApp.ready();
     try {
@@ -1135,7 +1151,7 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
       { secret: JWT_SECRET },
       undefined,
       mockServiceTransport(),
-      userAuth,
+      localUserAuth,
     );
     await localSimApp.ready();
     try {
