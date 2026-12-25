@@ -12,23 +12,23 @@
   min-width: 0;
 }
 
-.activity {
-  grid-column: span 8;
+.apps {
+  grid-column: span 5;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.plugins {
-  grid-column: span 4;
+.activity {
+  grid-column: span 7;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
 @media (max-width: 1023px) {
-  .activity,
-  .plugins {
+  .apps,
+  .activity {
     grid-column: 1 / -1;
   }
 }

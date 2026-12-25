@@ -83,7 +83,7 @@ export function UIPage({
   };
 
   return (
-    <UIBox as="main" className={[styles.page, className].filter(Boolean).join(' ')} style={style}>
+    <UIBox as="div" className={[styles.page, className].filter(Boolean).join(' ')} style={style}>
       {children}
     </UIBox>
   );

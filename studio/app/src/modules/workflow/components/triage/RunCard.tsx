@@ -2,10 +2,11 @@
  * A compact, keyboard accessible workflow run row used by triage and board views.
  */
 
-import { useLocale } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UITag } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { StatusDot } from '../pipeline/shared';
+import { formatWorkflowDate } from '../shared/format-date';
 import { formatWorkflowDuration } from '../shared/format-duration';
 import { PhaseProgressBar } from '../shared/PhaseProgressBar';
 import { usePipelineModel } from '../../hooks/use-pipeline-graph';
@@ -62,6 +63,7 @@ interface RunCardProps {
 
 export function RunCard({ run, onClick, variant = 'triage', showStatus = false }: RunCardProps) {
   const { locale, t } = useLocale();
+  const { formatDate } = useFormatters();
   const model = usePipelineModel(run);
   const phases: PhaseStatus[] = model.phases.map((phase) => {
     const allDone = phase.steps.every((step) => step.stepRun.status === 'success');
@@ -97,7 +99,7 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
       </span>
       <span className={styles.runTiming}>
         {variant === 'board' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
-        {startedAt && <time dateTime={startedAt} title={new Date(startedAt).toLocaleString(locale)}>{timeAgo(startedAt, t)}</time>}
+        {startedAt && <time dateTime={startedAt} title={formatWorkflowDate(formatDate, startedAt)}>{timeAgo(startedAt, t)}</time>}
         {duration && <span>{duration}</span>}
       </span>
       {error && <span className={styles.runError}>{error}</span>}

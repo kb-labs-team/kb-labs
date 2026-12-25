@@ -4,17 +4,18 @@
  */
 
 import * as React from 'react';
-import { useMutateData, useData, useShellBack, useLocale } from '@kb-labs/studio-hooks';
+import { useMutateData, useData, useFormatters, useShellBack, useLocale } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   UISkeleton, UISpace, UITypographyText, UITable, UIButton, UIIcon, UIEmptyState, UIStatusMark,
-  formatCompactDateTime, useAsyncAction,
+  useAsyncAction,
   type UIStatusMarkTone, useUIMessage,
 } from '@kb-labs/studio-ui-kit';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRunInfo, WorkflowInfo, WorkflowRun } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { RunWorkflowModal } from '../components/RunWorkflowModal';
+import { formatWorkflowDate } from '../components/shared/format-date';
 import { formatWorkflowDuration } from '../components/shared/format-duration';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './workflow-collections.module.css';
@@ -51,10 +52,6 @@ function formatStatusLabel(status: string): string {
     .join(' ');
 }
 
-function formatDate(dateStr?: string) {
-  return dateStr ? formatCompactDateTime(dateStr) : '—';
-}
-
 function formatDuration(ms: number | undefined, locale: string) {
   return ms ? (formatWorkflowDuration(ms, locale, { decimals: true }) ?? '—') : '—';
 }
@@ -89,6 +86,7 @@ function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; r
 
 export default function WorkflowDefinitionDetail() {
   const { locale, t } = useLocale();
+  const { formatDate } = useFormatters();
   useShellBack({ to: '/p/workflows/definitions', label: t('workflow.actions.backToDefinitions', undefined, 'Back to Definitions') });
   const translateStatus = (status: string) => {
     const key = STATUS_LABEL_KEYS[status];
@@ -174,7 +172,7 @@ export default function WorkflowDefinitionDetail() {
       width: 160,
       render: (date?: string) => (
         <span className={styles.cellTabular} title={date ? new Date(date).toISOString() : undefined}>
-          {formatDate(date)}
+          {formatWorkflowDate(formatDate, date)}
         </span>
       ),
     },

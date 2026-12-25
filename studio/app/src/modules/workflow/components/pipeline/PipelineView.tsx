@@ -13,8 +13,9 @@ import { usePipelineModel } from '../../hooks/use-pipeline-graph'
 import type { PipelineStep, PipelinePhase } from '../../hooks/use-pipeline-graph'
 import { StepDetailDrawer } from './StepDetailDrawer'
 import { UIButton } from '@kb-labs/studio-ui-kit';
-import { useLocale, useElapsedTimer } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale, useElapsedTimer } from '@kb-labs/studio-hooks';
 import { JobSelector } from '../shared/JobSelector'
+import { formatWorkflowDate } from '../shared/format-date'
 import { formatWorkflowDuration } from '../shared/format-duration'
 import styles from './pipeline.module.css'
 // ─── CSS ──────────────────────────────────────────────────────────────────────
@@ -246,6 +247,7 @@ interface StepRowProps {
 
 function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepName, onClick, rowRef, reducedMotion, selected, onDetails, events = [] }: StepRowProps) {
   const { locale, t } = useLocale()
+  const { formatDate } = useFormatters()
   const { stepRun, stepType, iteration } = step
   const status    = stepRun.status
   const statusLabel = S_LABEL_KEY[status] ? t(S_LABEL_KEY[status], undefined, S_LABEL[status] ?? status) : status
@@ -407,8 +409,8 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
         <div className={styles.inlineDetail} aria-label={t('workflow.pipeline.inlineDetailAria', { name: stepRun.name }, `${stepRun.name} execution details`)}>
           <div className={styles.inlineMeta}>
             <span>{statusLabel}</span>
-            {stepRun.startedAt && <span>{t('workflow.runDetail.stepPanel.startedWithDate', { date: new Date(stepRun.startedAt).toLocaleString(locale) }, `Started ${new Date(stepRun.startedAt).toLocaleString()}`)}</span>}
-            {stepRun.finishedAt && <span>{t('workflow.runDetail.stepPanel.finishedWithDate', { date: new Date(stepRun.finishedAt).toLocaleString(locale) }, `Finished ${new Date(stepRun.finishedAt).toLocaleString()}`)}</span>}
+            {stepRun.startedAt && <span>{t('workflow.runDetail.stepPanel.startedWithDate', { date: formatWorkflowDate(formatDate, stepRun.startedAt) }, `Started ${formatWorkflowDate(formatDate, stepRun.startedAt)}`)}</span>}
+            {stepRun.finishedAt && <span>{t('workflow.runDetail.stepPanel.finishedWithDate', { date: formatWorkflowDate(formatDate, stepRun.finishedAt) }, `Finished ${formatWorkflowDate(formatDate, stepRun.finishedAt)}`)}</span>}
             {formattedDuration && <span>{formattedDuration}</span>}
           </div>
           {stepRun.error?.message && <div className={styles.inlineError}>{stepRun.error.message}</div>}

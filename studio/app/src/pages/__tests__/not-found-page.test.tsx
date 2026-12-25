@@ -20,7 +20,7 @@ describe('NotFoundPage', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('main')).toBeTruthy();
+    expect(screen.queryByRole('main')).toBeNull();
     expect(screen.getByText('404')).toBeTruthy();
     expect(screen.getByText('Route not found')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy();
