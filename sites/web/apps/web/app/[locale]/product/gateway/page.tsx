@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -114,7 +115,7 @@ export default async function GatewayPage({ params }: Props) {
               </p>
               <div className="flex flex-wrap justify-center gap-3">
                 <Button asChild size="lg">
-                  <a href="https://docs.kblabs.ru/gateway" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/gateway`} target="_blank" rel="noopener noreferrer">
                     {t('heroDocsBtn')}
                     <ExternalLink className="ml-2 size-4" />
                   </a>
@@ -144,7 +145,7 @@ export default async function GatewayPage({ params }: Props) {
                   {t('platformLead')}
                 </p>
                 <Button asChild variant="outline" size="sm">
-                  <a href="https://docs.kblabs.ru/gateway" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/gateway`} target="_blank" rel="noopener noreferrer">
                     {t('platformDocsBtn')}
                     <ExternalLink className="ml-2 size-3.5" />
                   </a>
@@ -184,7 +185,7 @@ export default async function GatewayPage({ params }: Props) {
                   {t('aiLead')}
                 </p>
                 <Button asChild variant="outline" size="sm">
-                  <a href="https://docs.kblabs.ru/gateway" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/gateway`} target="_blank" rel="noopener noreferrer">
                     {t('aiDocsBtn')}
                     <ExternalLink className="ml-2 size-3.5" />
                   </a>
@@ -208,7 +209,7 @@ export default async function GatewayPage({ params }: Props) {
                   {t('telemetryLead')}
                 </p>
                 <Button asChild variant="outline" size="sm">
-                  <a href="https://docs.kblabs.ru/gateway" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/gateway`} target="_blank" rel="noopener noreferrer">
                     {t('telemetryDocsBtn')}
                     <ExternalLink className="ml-2 size-3.5" />
                   </a>
@@ -245,7 +246,7 @@ export default async function GatewayPage({ params }: Props) {
                     <Button variant="primary" size="lg" href={`/${locale}/install`}>
                       {t('ctaInstallBtn')}
                     </Button>
-                    <Button variant="secondary" size="lg" href="https://docs.kblabs.ru/gateway" target="_blank" rel="noopener noreferrer">
+                    <Button variant="secondary" size="lg" href={`${DOCS_URL}/gateway`} target="_blank" rel="noopener noreferrer">
                       {t('ctaDocsBtn')}
                     </Button>
                   </div>

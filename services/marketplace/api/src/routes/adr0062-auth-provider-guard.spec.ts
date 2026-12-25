@@ -60,7 +60,13 @@ describe('ADR-0063 Marketplace API wildcard Owner permissions and authProvider o
     );
 
     const uninstallSpy = vi.fn(async () => undefined);
+    const enableSpy = vi.fn(async () => undefined);
+    const disableSpy = vi.fn(async () => undefined);
+    const getEntrySpy = vi.fn(async (_ctx: { scope: 'platform' }, _id: string): Promise<{ primaryKind: string; provides: string[] } | null> => null);
     const service = {
+      getEntry: getEntrySpy,
+      enable: enableSpy,
+      disable: disableSpy,
       install: vi.fn(async () => ({
         installed: [
           {
@@ -146,6 +152,31 @@ describe('ADR-0063 Marketplace API wildcard Owner permissions and authProvider o
     expect(adapterInstallDenied.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
     expect(uninstallSpy).toHaveBeenCalledWith({ scope: 'platform' }, ['@corp/ldap-auth']);
 
+    // Once installed, enable/disable of an authProvider adapter also requires owner-reauthenticated assurance.
+    getEntrySpy.mockImplementation(async (_ctx, id) => (
+      id === '@corp/ldap-auth' ? { primaryKind: 'adapter', provides: ['authProvider'] } : null
+    ));
+
+    const disableDenied = await server.inject({
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/disable',
+      headers: delegatedAdminHeaders,
+      payload: { packageId: '@corp/ldap-auth', scope: 'platform' },
+    });
+    expect(disableDenied.statusCode).toBe(403);
+    expect(disableDenied.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+    expect(disableSpy).not.toHaveBeenCalled();
+
+    const enableDenied = await server.inject({
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/enable',
+      headers: delegatedAdminHeaders,
+      payload: { packageId: '@corp/ldap-auth', scope: 'platform' },
+    });
+    expect(enableDenied.statusCode).toBe(403);
+    expect(enableDenied.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+    expect(enableSpy).not.toHaveBeenCalled();
+
     // 2. Owner with `owner-reauthenticated` assurance and wildcard `'*'` permission succeeds!
     const ownerReauthHeaders = forwardedIdentityHeaders(
       {
@@ -167,6 +198,24 @@ describe('ADR-0063 Marketplace API wildcard Owner permissions and authProvider o
       payload: { spec: '@corp/ldap-auth@1.0.0' },
     });
     expect(ownerInstallOk.statusCode).toBe(201);
+
+    const ownerDisableOk = await server.inject({
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/disable',
+      headers: ownerReauthHeaders,
+      payload: { packageId: '@corp/ldap-auth', scope: 'platform' },
+    });
+    expect(ownerDisableOk.statusCode).toBe(200);
+    expect(disableSpy).toHaveBeenCalledWith({ scope: 'platform' }, '@corp/ldap-auth');
+
+    const ownerEnableOk = await server.inject({
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/enable',
+      headers: ownerReauthHeaders,
+      payload: { packageId: '@corp/ldap-auth', scope: 'platform' },
+    });
+    expect(ownerEnableOk.statusCode).toBe(200);
+    expect(enableSpy).toHaveBeenCalledWith({ scope: 'platform' }, '@corp/ldap-auth');
 
     const ownerLinkOk = await server.inject({
       method: 'POST',

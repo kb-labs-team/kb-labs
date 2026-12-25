@@ -1,0 +1,78 @@
+---
+title: "Security in the Agentic Era: Defending an OSS Platform Against Frontier Models"
+description: How public source plus frontier models change the threat model for open-source platforms, with four real fail-closed fixes from KB Labs master.
+lang: en
+slug: security-in-the-agentic-era
+date: '2026-12-21'
+author: Kirill Baranov
+tag: Security
+excerpt: "When anyone can point a frontier model at your public repo and audit every path check, race condition, and fallback in minutes, security-by-obscurity and polite prompt rules are dead."
+readTime: 8 min read
+tags:
+  - security
+  - oss
+  - agents
+---
+
+Publishing your source code used to buy you slow eyeballs. A handful of maintainers and an occasional researcher might eventually spot a subtle prefix check bug or a TOCTOU race inside a download handler.
+
+That lag is gone. Today, an attacker can point a frontier model at an open-source repository and systematically scan every filesystem write, auth check, lockfile parser, and HTTP handler in minutes. It does not get bored reading boilerplate, and it happily chains three minor oversights into a working exploit.
+
+If you run an OSS platform — especially one that executes tools and agents — you have to assume every weak boundary will be found quickly. Prompt instructions ("please do not read outside this directory") are useless against adversarial input. The only defenses that hold are deterministic, host-owned, re-checked at execution time, and fail-closed.
+
+Here are four real hardening invariants we shipped straight into KB Labs `master`, grounded in actual product scenarios.
+
+## 1. Sibling prefix traversal in filesystem storage (`S-335`)
+
+The classic Node.js mistake looks harmless:
+
+```typescript
+const resolved = path.resolve(baseDir, userPath);
+if (!resolved.startsWith(baseDir)) {
+  throw new Error('Path traversal detected');
+}
+```
+
+Point `baseDir` at `/tmp/storage` and pass `../storage-evil/escape.txt`. `path.resolve` produces `/tmp/storage-evil/escape.txt`, which happily **starts with** `/tmp/storage`.
+
+Our filesystem adapter test scenario `S-335` explicitly provisions sibling directories `storage` and `storage-evil` and asserts that `write('../storage-evil/escape.txt', ...)` rejects with `Path traversal detected` and creates zero files outside the root. Checking `path.relative(root, resolved)` (and rejecting absolute outputs or `..` segments) closes the sibling-prefix class completely.
+
+Paired with atomic file replacement (`fix(adapters-fs): atomically replace stored files`, `#876`), writes neither escape the root nor leave torn partial files when a process dies mid-flush.
+
+## 2. Bearer entropy, hashed cache keys, and read-time authorization (`S-340`)
+
+Private package share links in the Marketplace Registry are bearer secrets. Treating them like display IDs creates two bugs: guessable tokens and leaked secrets inside Redis/State Daemon dumps.
+
+`S-340` locks down both sides:
+
+- **Token generation and storage.** Every new share credential is `kbrt_` followed by 43 URL-safe characters derived from 32 cryptographically random bytes. The cache stores it **only** under a SHA-256 digest key — the raw bearer credential is never persisted in the cache. Malformed strings and raw digest keys are rejected before cache lookup even runs.
+- **No stale route-level auth.** A route middleware check can pass, and a millisecond later the package owner can revoke access before the tarball bytes are streamed. So authorization is re-checked inside the Registry service against the **freshly loaded Registry entry at the exact moment bytes are read**. If access was revoked mid-flight, the caller receives HTTP `404` (`VERSION_NOT_FOUND`), zero bytes are read, and install stats are not incremented.
+
+Returning `404` instead of `403` also prevents unauthorized callers from probing which private versions exist.
+
+## 3. Fail-closed lockfile parsing (`S-332`)
+
+When developers hit malformed JSON in `.kb/marketplace.lock`, the tempting shortcut is a `try/catch` that logs a warning and falls back to `{}`.
+
+That silently strips provenance, hides tampering, and makes `uninstall`, `update`, or `list` behave as if the environment is clean and empty.
+
+Under `S-332`, malformed project or platform lockfiles always **fail closed**: every command (`list`, `doctor`, `uninstall`, `update`, `sync`) exits non-zero with `KB_MARKETPLACE_LOCK_INVALID`, prints the exact lock path and parse reason, refuses to mutate the broken file, and tells the operator to run `kb marketplace sync` to recover explicitly. Provenance pinning (`#872`, `#874`) only means something if a corrupted lock cannot silently downgrade to "no lock at all."
+
+## 4. Host-owned execution boundaries (`ADR-0058` / `S-369`)
+
+When an AI agent decides which tools to call, the model cannot be trusted to enforce its own permissions:
+
+- **Worktree isolation disables project MCP.** Inside an isolated git worktree (`workingDir !== projectRoot`), `ProjectMcpService` and cross-thread dispatch are intentionally `undefined` so an isolated run cannot pivot back into your primary checkout.
+- **Approvals live outside repo files.** Saved command grants (`projectToolApprovals`) are scoped by a host-computed SHA-256 of `[tenant, projectId, realpathSync(ctx.cwd)]` inside the document database. No file committed to a repo, chat prompt, or tool argument can swap the scope or widen a grant.
+- **Fail-closed safety classification.** In `Auto` mode, uncertain operations pass through a small structured risk classifier. If the classifier returns invalid output or is unavailable, the operation is **blocked**, never defaulted to allow.
+
+## The rule going forward
+
+Open source in the agentic era does not reward secrecy. It rewards boring, verifiable invariants:
+
+1. **Deterministic checks** in host code, never prompt wishes.
+2. **Host-owned identity and scopes**, never read from repo text or model arguments.
+3. **Authorization at the byte boundary**, not only at the HTTP router.
+4. **Fail closed** on corrupted locks, missing grants, and unavailable classifiers.
+
+A frontier model can read every line of your codebase in an afternoon. Make sure reading the code only confirms there is no shortcut around the gates.

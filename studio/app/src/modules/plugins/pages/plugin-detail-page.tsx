@@ -12,8 +12,8 @@ import {
   UIPageHeader,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
-import { useProjectPlugins } from '@kb-labs/studio-data-client';
-import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
+import { usePlatformPlugins, useProjectPlugins } from '@kb-labs/studio-data-client';
+import type { MarketplaceInstalledPackage, PluginManifestEntry } from '@kb-labs/studio-data-client';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
 import { canManagePackage } from '../model/marketplace-access';
@@ -36,12 +36,19 @@ export function PluginDetailPage() {
   const { pluginId: encodedPluginId, tab } = useParams();
   const { search } = useLocation();
   const navigate = useNavigate();
-  const { plugins: pluginsSource, projectPlugins } = useDataSources();
+  const { plugins: pluginsSource, projectPlugins, marketplaceInventory } = useDataSources();
   const { projectId } = useProjectContext();
   const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry } = useRegistryV2();
   const canInstall = canManagePackage(useAuth(), 'plugin');
-  const { data: installedPlugins, isLoading: installedPluginsLoading, isError: inventoryError, refetch } = useProjectPlugins(projectPlugins, projectId);
+  const { data: installedProjectPlugins, isLoading: installedProjectLoading, isError: projectInventoryError, refetch: refetchProject } = useProjectPlugins(projectPlugins, projectId);
+  const { data: installedPlatformPlugins, isLoading: installedPlatformLoading, isError: platformInventoryError, refetch: refetchPlatform } = usePlatformPlugins(marketplaceInventory);
+  const installedPluginsLoading = (Boolean(projectId) && installedProjectLoading) || installedPlatformLoading;
+  const inventoryError = (Boolean(projectId) && projectInventoryError) || platformInventoryError;
+  const refetch = () => {
+    if (projectId && projectInventoryError) void refetchProject();
+    if (platformInventoryError) void refetchPlatform();
+  };
   const [loading, setLoading] = useState(true);
   const [plugin, setPlugin] = useState<PluginManifestEntry | null>(null);
   const [apiBasePath, setApiBasePath] = useState<string>('');
@@ -143,9 +150,16 @@ export function PluginDetailPage() {
   const hasCapabilities = cliCommands.length > 0 || restRoutes.length > 0 || workflowHandlers.length > 0 || jobs.length > 0;
   const displayName = localizedDisplay?.name || display?.name || manifest.id;
   const displayDescription = localizedDisplay?.description || display?.description;
-  const installed = installedPlugins?.some((entry) => entry.id === plugin.pluginId) ?? false;
-
-  const installedEntry = installedPlugins?.find((entry) => entry.id === plugin.pluginId);
+  const mergedInstalled = new Map<string, MarketplaceInstalledPackage>();
+  for (const entry of installedPlatformPlugins ?? []) {
+    mergedInstalled.set(entry.id, entry);
+  }
+  for (const entry of installedProjectPlugins ?? []) {
+    mergedInstalled.set(entry.id, entry);
+  }
+  const installedEntry = mergedInstalled.get(plugin.pluginId);
+  const installed = Boolean(installedEntry);
+  const installedPath = `/marketplace/installed/plugin/${encodeURIComponent(plugin.pluginId)}${search}`;
   const page = installedEntry?.enabled
     ? registry.plugins.find((entry) => entry.pluginId === plugin.pluginId)?.pages.find((entry) => !entry.route.includes(':'))
     : undefined;
@@ -216,11 +230,14 @@ export function PluginDetailPage() {
         description={displayDescription}
         actions={
           <>
-            {inventoryError ? (
+            {installed ? (
+              <>
+                {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>}
+                <UIButton variant={page ? 'default' : 'primary'} onClick={() => navigate(installedPath)}>{t('plugins.common.manage', undefined, 'Manage')}</UIButton>
+              </>
+            ) : inventoryError ? (
               <UIButton onClick={() => { void refetch(); }}>{t('plugins.detail.retryInventory', undefined, 'Retry inventory')}</UIButton>
-            ) : page ? (
-              <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>
-            ) : !installed ? (
+            ) : (
               <UIButton
                 variant="primary"
                 disabled={!canInstall || !projectId || installedPluginsLoading}
@@ -235,7 +252,7 @@ export function PluginDetailPage() {
               >
                 {t('plugins.detail.installName', { name: displayName }, 'Install {name}')}
               </UIButton>
-            ) : null}
+            )}
             <UIButton
               icon={<UIIcon name="QuestionCircleOutlined" />}
               onClick={() => setAiModalOpen(true)}

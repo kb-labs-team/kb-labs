@@ -1,0 +1,80 @@
+---
+title: "Isolated git worktrees and host-owned approval gates for coding agents"
+description: How KB Labs isolates coding agent runs in git worktrees, disables project-scoped MCP inside isolated runs, and enforces SHA-256 scoped command approvals in host code.
+lang: en
+slug: git-worktree-agents-and-approval-gates
+date: '2026-12-14'
+author: Kirill Baranov
+tag: Agents
+excerpt: "Agents editing your active checkout create messy diffs and force a bad choice between YOLO mode and approval fatigue. Worktree isolation plus strict host-owned approvals fixes both."
+readTime: 7 min read
+tags:
+  - agents
+  - git
+  - workflows
+---
+
+When a coding agent edits the same working directory you are working in, two bad things happen right away: its half-finished edits collide with yours, and one stray command breaks your local build state.
+
+Teams usually react by swinging between two extremes:
+
+1. **YOLO mode** — let the agent run anything automatically and pray `git reset --hard` saves you.
+2. **Approval fatigue** — click "Allow" forty times on `git status` and `pwd` until you stop reading the dialog altogether and accidentally approve something destructive.
+
+KB Labs splits the problem into three small, boring mechanisms enforced by the host.
+
+## 1. One isolated git worktree per run
+
+Instead of touching your active branch, a run executes inside an isolated git worktree (`workingDir`). The agent edits files, runs checks, and leaves a clean diff on its own checkout. You inspect the unified diff per file in Studio, approve what you want, or roll the run back without ever scrambling your local editor state.
+
+Git worktrees cost milliseconds and a few megabytes of disk — far lighter than spinning up a full VM or container image for every question.
+
+## 2. Never let an isolated run pivot back to the main checkout
+
+Worktree isolation breaks instantly if the agent can call a tool that operates on your real `projectRoot`. That invariant is enforced explicitly in `plugins/agents/src/rest/handlers/run-handler.ts`:
+
+```typescript
+const projectRoot = await fs.promises.realpath(ctx.cwd);
+// Project MCP processes can act on the project checkout. Isolated runs
+// cannot grant that broader scope.
+const mcp = workingDir === projectRoot ? new ProjectMcpService(projectRoot) : undefined;
+
+const threads = createProjectThreadService({
+  root: ctx.cwd, currentId: sessionId, runId, lineage: threadDelivery?.lineage,
+  ...(workingDir === projectRoot ? {
+    dispatch: (target: string, delivery: ThreadDelivery) =>
+      dispatchThreadMessage(ctx, target, delivery, policy),
+  } : {}),
+});
+```
+
+Both `workingDir` and `projectRoot` are canonicalized with `fs.promises.realpath` before comparison, so symlinks cannot spoof equality. When a run is inside an isolated worktree:
+
+- `ProjectMcpService` is `undefined` — no project-scoped MCP server can reach back into your main checkout.
+- Cross-thread `dispatch` is omitted — the isolated run cannot delegate commands to another thread running with main-checkout authority.
+
+## 3. Host-owned, exact-match command approvals
+
+To kill approval fatigue without opening a hole, saved command approvals live in `projectToolApprovals` (`plugins/agents/src/core/tools/project-tool-approvals.ts`). No repository file, chat prompt, or tool argument can select the tenant, project, or approval scope.
+
+```typescript
+function scope() {
+  const tenant = ctx.tenantId ?? (ctx.hostContext?.host === 'rest' ? ctx.hostContext.tenantId : undefined);
+  return createHash('sha256').update(JSON.stringify([
+    tenant ?? null, ctx.projectId ?? null, realpathSync(ctx.cwd),
+  ])).digest('hex');
+}
+```
+
+Before any command can be saved or auto-approved, `candidate()` runs four checks:
+
+1. **Path containment.** Rejects `..` segments, resolves `realpathSync(resolve(request.workingDir, cwd.trim()))`, computes `relative(realpathSync(ctx.cwd), dir)`, and rejects anything absolute, escaping above root, or not a directory.
+2. **Exact routine commands only.** Checks `eligibleForAutomaticExecution(request)` — no wildcards, no script invocations, no arbitrary argument rewriting.
+3. **No sneaky `echo` chains.** Explicitly rejects chained `&&` parts starting with `echo `.
+4. **Re-verification on lookup.** Even after finding a matching DB record, `allows()` re-computes `candidate(request)` and re-checks `command`, `cwd`, and `scope` before returning `true`.
+
+That means `git status` and `pwd` in `.` run silently once you save them. `npm run arbitrary-script` or a symlink escape into `../other-repo` still stops at the gate.
+
+## Where the boundary sits
+
+Git worktrees are not a kernel sandbox. They isolate git state, workspace files, and host-mediated MCP/thread authority with almost zero startup cost — which is ideal for everyday engineering on trusted repos. If an agent needs to install arbitrary OS packages or execute untrusted third-party binaries, pair the workflow with a container runtime.

@@ -15,6 +15,6 @@ export default function middleware(req: NextRequest): NextResponse {
 }
 
 export const config = {
-  // Match all paths except: Next.js internals, static files, and install.sh
-  matcher: ['/((?!_next/static|_next/image|favicon\\.ico|install\\.sh|.*\\..*).*)'],
+  // Match all paths except: API routes, Next.js internals, static files, and install.sh
+  matcher: ['/((?!api|_next/static|_next/image|favicon\\.ico|install\\.sh|.*\\..*).*)'],
 };

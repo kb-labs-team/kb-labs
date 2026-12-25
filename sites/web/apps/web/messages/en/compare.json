@@ -1,230 +1,150 @@
 {
   "compare": {
     "meta": {
-      "title": "Why KB Labs — Honest Comparison",
-      "description": "How KB Labs compares to GitHub Actions, n8n, Temporal, and AI agents."
+      "title": "Compare KB Labs — vs Claude Code, OpenHands, n8n & GitHub Actions",
+      "description": "Honest breakdown of how KB Labs compares to Claude Code, Codex, OpenHands, n8n, and GitHub Actions — including when you don't need it."
     },
-    "ctaTitle": "Easier to try than to compare.",
-    "ctaDescription": "One install, five minutes — first workflow running on your machine.",
-    "kbLabel": "Where KB Labs adds value",
-    "objectionsTitle": "Common questions — straight answers.",
-    "heroDescription": "We're not for everyone — and we're upfront about that. Here's a concrete breakdown of each alternative, including cases where the right answer is something else.",
-    "matrixTitle": "Who does what.",
-    "docsBtn": "Documentation",
-    "heroTitleHighlight": "and where it doesn't.",
-    "matrixEyebrow": "Feature matrix",
-    "matrixLegend": "✓ yes · ~ partial · – no · — not applicable",
-    "goodLabel": "What they do well",
-    "installBtn": "Install KB Labs",
-    "objections": [
-      {
-        "q": "We're already on GitHub Actions — why switch?",
-        "a": "You don't have to switch. KB Labs handles what CI/CD doesn't — review gates, AI orchestration, QA trends, agent workflows. Run it beside Actions."
-      },
-      {
-        "q": "Is this just another workflow tool?",
-        "a": "No. KB Labs is a runtime with a permissions model, an extension system, and observability built in. Workflows are one capability, not the whole product."
-      },
-      {
-        "q": "We have 2 engineers. Too complex?",
-        "a": "One-command install. First workflow in under an hour. The complexity scales with your team, not the other way around."
-      },
-      {
-        "q": "What about data privacy?",
-        "a": "Self-hosted by default. Nothing leaves your network unless you explicitly route it. No telemetry, no analytics, no cloud backend owned by anyone else."
-      },
-      {
-        "q": "We don't have a dedicated DevOps person.",
-        "a": "KB Labs is designed for engineers who own their own infra. The CLI is the primary interface. No GUI required, no YAML wizards."
-      },
-      {
-        "q": "How do agents fit in?",
-        "a": "As first-class workflow steps with typed contracts and permission enforcement. The same runtime governs humans, bots, and agents."
-      }
-    ],
     "heroEyebrow": "Honest comparison",
+    "heroTitle": "Where KB Labs fits —",
+    "heroTitleHighlight": "and where it doesn't.",
+    "heroDescription": "We are not trying to replace your editor or your CI runner. Here is a blunt breakdown of each tool, including when you should skip KB Labs.",
+    "matrixEyebrow": "Feature matrix",
+    "matrixTitle": "Who does what.",
+    "matrixLegend": "✓ yes · ~ partial · – no",
+    "youBadge": "you",
+    "goodLabel": "What they do well",
+    "kbLabel": "Where KB Labs adds control",
+    "objectionsEyebrow": "Objections",
+    "objectionsTitle": "Straight answers.",
+    "ctaTitle": "Easier to test than to debate.",
+    "ctaDescription": "Two minutes on your machine. Point it at one real repository and judge for yourself.",
+    "installBtn": "Install KB Labs",
+    "docsBtn": "Documentation",
     "tableHeaders": [
       "Feature",
       "KB Labs",
-      "GitHub Actions",
-      "n8n / Zapier",
-      "Temporal",
-      "LangChain"
+      "Claude Code / Codex",
+      "OpenHands",
+      "n8n",
+      "GitHub Actions"
     ],
     "tableCategories": [
       {
-        "label": "INFRASTRUCTURE",
+        "label": "SETUP & RUNTIME",
         "rows": [
-          {
-            "feature": "Self-hosted / on-prem",
-            "values": [
-              true,
-              false,
-              true,
-              true,
-              true
-            ]
-          },
-          {
-            "feature": "Vendor-neutral adapters",
-            "values": [
-              true,
-              false,
-              false,
-              false,
-              "~"
-            ]
-          },
-          {
-            "feature": "Install in 5 minutes",
-            "values": [
-              true,
-              false,
-              true,
-              false,
-              true
-            ]
-          }
+          { "feature": "Local-first, no Docker required", "values": [true, true, false, "~", false] },
+          { "feature": "Self-hosted on a 4/8 VPS", "values": [true, false, true, true, false] },
+          { "feature": "Apache-2.0 open source", "values": [true, false, true, false, false] }
         ]
       },
       {
-        "label": "WORKFLOW & AUTOMATION",
+        "label": "AGENTS & MCP",
         "rows": [
-          {
-            "feature": "Code-first workflows",
-            "values": [
-              true,
-              true,
-              false,
-              true,
-              false
-            ]
-          },
-          {
-            "feature": "Plugin system",
-            "values": [
-              true,
-              true,
-              true,
-              false,
-              false
-            ]
-          },
-          {
-            "feature": "Human approval gates",
-            "values": [
-              true,
-              false,
-              true,
-              true,
-              false
-            ]
-          }
+          { "feature": "Single auto-MCP hub for plugins", "values": [true, false, false, false, false] },
+          { "feature": "MCP token cost & >32 auto-search", "values": [true, false, false, false, false] },
+          { "feature": "Isolated git worktrees + approvals", "values": [true, "~", "~", false, false] }
         ]
       },
       {
-        "label": "AI & DEV LOOP",
+        "label": "POLICY & WORKFLOWS",
         "rows": [
-          {
-            "feature": "AI steps out of the box",
-            "values": [
-              true,
-              false,
-              true,
-              false,
-              true
-            ]
-          },
-          {
-            "feature": "Dev loop focus",
-            "values": [
-              true,
-              false,
-              false,
-              false,
-              false
-            ]
-          },
-          {
-            "feature": "Audit log & tracing",
-            "values": [
-              true,
-              true,
-              false,
-              true,
-              false
-            ]
-          }
+          { "feature": "Capability manifests (env/net/shell)", "values": [true, false, false, false, false] },
+          { "feature": "1 handler → CLI + UI + Workflow + MCP", "values": [true, false, false, false, false] },
+          { "feature": "Git-versioned YAML & approval gates", "values": [true, false, false, false, "~"] }
         ]
       }
     ],
     "alternatives": [
       {
         "num": "01",
-        "label": "GitHub Actions / GitLab CI",
-        "verdict": "Great for build and deploy. Not designed for developer tooling.",
+        "label": "Claude Code / Codex / Cursor",
+        "verdict": "Keep them. They are great at writing code in a chat. KB Labs adds the runtime around them.",
         "good": [
-          "Tight integration with GitHub/GitLab events",
-          "Huge action marketplace",
-          "Handles build and deploy pipelines well"
+          "Fastest interactive editing loop inside your terminal or IDE",
+          "Strong built-in reasoning and code navigation",
+          "Low friction for single-task sessions"
         ],
         "kb": [
-          "Runs on your infra — secrets never leave your network",
-          "Covers what CI/CD ignores: review gates, QA trends, agent workflows",
-          "Works beside Actions, not instead of it"
+          "One auto-MCP endpoint exposes Mind RAG, review, commits, and releases",
+          "Capability manifests keep raw tokens out of agent prompts",
+          "Isolated worktrees, token budgets, and Activity approvals tame parallel tasks"
         ],
-        "note": ""
+        "note": "We designed KB Labs to sit beside Claude Code, Codex, and Cursor — not force you to cancel them."
       },
       {
         "num": "02",
-        "label": "n8n / Make / Zapier",
-        "verdict": "Fast to start. Hard to maintain at engineering scale.",
+        "label": "OpenHands",
+        "verdict": "OpenHands puts an autonomous agent in a Docker box. KB Labs builds a policy layer and control plane.",
         "good": [
-          "No-code setup for simple integrations",
-          "Wide library of pre-built connectors",
-          "Good for business process automation"
+          "Strong autonomous task loop inside a full container environment",
+          "Good for isolated throwaway sandboxes and benchmark runs",
+          "Well-known OSS community"
         ],
         "kb": [
-          "Workflows are code — reviewable, testable, version-controlled",
-          "Typed plugin contracts replace GUI nodes",
-          "Every run is traceable end-to-end"
+          "Two-minute local start with SQLite defaults — no container rebuild per repo",
+          "Declarative capability manifests instead of passing raw secrets into a box",
+          "Reusable 1→4 plugins, Studio UI, and git-versioned approval workflows"
+        ],
+        "note": "Honest trade-off: worker-pool/subprocess protect against agent mistakes fast; use the container backend (Release 2) for untrusted code."
+      },
+      {
+        "num": "03",
+        "label": "n8n / Make / Zapier",
+        "verdict": "Great for ops and business glue. Awkward for real git-native software engineering.",
+        "good": [
+          "Fast no-code wiring across SaaS APIs and CRMs",
+          "Large library of business connectors",
+          "Easy for non-engineers to tweak"
+        ],
+        "kb": [
+          "Workflows live in Git as YAML — reviewed and diffed like code",
+          "Built around worktrees, commits, code review, releases, and MCP",
+          "Typed TypeScript plugin contracts instead of GUI blobs in a database"
         ],
         "note": ""
       },
       {
-        "num": "03",
-        "label": "Temporal / Prefect / Airflow",
-        "verdict": "Excellent for distributed systems. KB Labs solves a different problem.",
-        "good": [
-          "Industry-proven for distributed workflow orchestration",
-          "Strong durability and retry guarantees",
-          "Built for data pipelines and long-running jobs"
-        ],
-        "kb": [
-          "Designed for development teams, not data engineers",
-          "No distributed systems infrastructure to operate",
-          "Covers code review, release, QA — not data pipelines"
-        ],
-        "note": "Different tools for different problems. We complement, not compete."
-      },
-      {
         "num": "04",
-        "label": "Custom internal tools",
-        "verdict": "You own the code. You also own every bug and upgrade.",
+        "label": "GitHub Actions / GitLab CI",
+        "verdict": "Use CI for builds and deploys. Use KB Labs for the AI dev loop before push.",
         "good": [
-          "Fully custom to your exact requirements",
-          "No external dependencies or vendor risk",
-          "You control the roadmap"
+          "Native PR checks, build matrices, and deployment triggers",
+          "Huge ecosystem of off-the-shelf actions",
+          "Battle-tested hosted runners"
         ],
         "kb": [
-          "Open source — fork it, own it, no vendor lock-in",
-          "Plugin SDK means you extend without maintaining core",
-          "Community-maintained, not just you"
+          "Runs locally with interactive human approvals and live agent sessions",
+          "Handles Mind RAG, AI review, commit planning, and release previews",
+          "Works beside CI without duplicating your deploy pipelines"
         ],
         "note": ""
       }
     ],
-    "heroTitle": "Where KB Labs fits —",
-    "objectionsEyebrow": "Objections"
+    "objections": [
+      {
+        "q": "When should I NOT use KB Labs?",
+        "a": "If you are building a quick weekend prototype in one terminal chat and don't care about worktrees, permission boundaries, MCP token budgets, or repeatable review and release steps — stick with Claude Code or Cursor alone."
+      },
+      {
+        "q": "We already have GitHub Actions — why add another tool?",
+        "a": "CI excels at builds and deploys after code is pushed. KB Labs handles the messy loop before push: local RAG, coding agents in worktrees, approvals, reviews, commits, and release previews."
+      },
+      {
+        "q": "We have 3 engineers. Is this overkill?",
+        "a": "No. Small teams get hit hardest by chaotic AI PRs because there is no platform team to build guardrails. One command installs local SQLite defaults and opens Studio in two minutes."
+      },
+      {
+        "q": "What about privacy and telemetry?",
+        "a": "The installed platform sends zero phone-home telemetry; local analytics stay in SQLite on your machine. Only kb-create has optional, opt-in anonymous install diagnostics (off by default, respects DO_NOT_TRACK=1, zero paths or secrets)."
+      },
+      {
+        "q": "Can we inspect every line of code before trusting it?",
+        "a": "Yes. The entire local platform is Apache-2.0 on GitHub, and every plugin declares its env, network, and shell permissions in manifest.ts."
+      },
+      {
+        "q": "How do you scale beyond one laptop later?",
+        "a": "The control plane runs on a cheap 4 vCPU / 8 GB VPS. Heavy jobs go through backend.execute, so you can offload builds and untrusted plugins to remote compute nodes or containers without rewriting plugins."
+      }
+    ]
   }
 }

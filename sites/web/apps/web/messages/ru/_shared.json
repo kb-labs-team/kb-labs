@@ -146,82 +146,80 @@
   },
   "footer": {
     "sections": {
-      "community": {
-        "title": "Сообщество",
-        "github": "GitHub",
-        "founder": "Кирилл Баранов"
-      },
-      "resources": {
-        "title": "Ресурсы",
-        "useCases": "Сценарии"
-      },
       "platform": {
         "title": "Платформа",
-        "pluginSystem": "Система плагинов",
-        "productOverview": "Обзор продукта",
-        "stateBroker": "State Broker",
-        "workflowEngine": "Workflow Engine"
-      },
-      "secure": {
-        "title": "Безопасность",
-        "terms": "Условия",
-        "dpa": "DPA",
-        "privacy": "Конфиденциальность",
-        "cookies": "Cookies",
-        "security": "Безопасность"
-      },
-      "developers": {
-        "title": "Разработчикам",
-        "kbDev": "kb-dev",
-        "cli": "CLI Reference",
-        "sdk": "SDK Reference",
-        "restApi": "REST API"
-      },
-      "build": {
+        "overview": "Обзор",
         "studio": "Studio",
-        "docs": "Документация"
+        "workflows": "Воркфлоу",
+        "plugins": "Плагины",
+        "gateway": "Шлюз",
+        "stateBroker": "Брокер состояний"
       },
-      "start": {
-        "pricing": "Цены",
-        "enterprise": "Enterprise"
-      },
-      "learn": {
-        "title": "Узнать",
-        "demo": "Демо",
-        "roadmap": "Дорожная карта",
-        "changelog": "Changelog",
-        "blog": "Блог"
-      },
-      "marketplace": {
-        "title": "Маркетплейс",
-        "community": "Сообщество",
-        "browse": "Все плагины",
-        "official": "Официальные"
+      "tools": {
+        "title": "Инструменты",
+        "kbDev": "kb-dev",
+        "kbDevkit": "kb-devkit",
+        "kbDeploy": "kb-deploy",
+        "kbMonitor": "kb-monitor"
       },
       "solutions": {
         "title": "Решения",
         "releaseAutomation": "Автоматизация релизов",
-        "aiGateway": "Gateway",
-        "monorepoOps": "Монорепо операции",
-        "platformApi": "Platform Client",
-        "codeIntelligence": "Code Intelligence",
-        "observability": "Наблюдаемость",
-        "codeQuality": "Качество кода"
+        "codeIntelligence": "Поиск по коду",
+        "codeQuality": "Качество кода",
+        "monorepoOps": "Операции в монорепо",
+        "platformApi": "Платформенный API",
+        "observability": "Наблюдаемость"
+      },
+      "developers": {
+        "title": "Документация",
+        "docs": "Вся документация",
+        "sdk": "Справочник SDK",
+        "cli": "Справочник CLI",
+        "restApi": "Справочник REST API",
+        "studioGuide": "Руководство по Studio"
+      },
+      "marketplace": {
+        "title": "Маркетплейс",
+        "browse": "Все плагины",
+        "official": "Официальные",
+        "community": "От сообщества",
+        "extensions": "Расширения"
+      },
+      "resources": {
+        "title": "Материалы",
+        "blog": "Блог",
+        "useCases": "Сценарии",
+        "compare": "Сравнение",
+        "changelog": "История изменений",
+        "roadmap": "Дорожная карта"
       },
       "getStarted": {
         "title": "Начать",
-        "demo": "Демо",
         "install": "Установка",
-        "pricing": "Цены",
-        "enterprise": "Enterprise"
+        "demo": "Демо",
+        "pricing": "Тарифы",
+        "enterprise": "Для компаний"
       },
-      "roadmap": "Дорожная карта",
-      "compare": "Сравнение",
+      "legal": {
+        "title": "Безопасность",
+        "security": "Безопасность",
+        "privacy": "Конфиденциальность",
+        "terms": "Условия использования",
+        "dpa": "Обработка данных (DPA)",
+        "cookies": "Файлы cookie"
+      },
       "company": {
-        "title": "Компания",
-        "contact": "Контакты",
-        "about": "О нас",
-        "blog": "Блог"
+        "title": "Проект",
+        "about": "О проекте",
+        "contact": "Контакты"
+      },
+      "community": {
+        "title": "Сообщество",
+        "github": "GitHub",
+        "x": "X",
+        "discord": "Discord",
+        "founder": "Кирилл Баранов"
       }
     },
     "legal": "Все права защищены."
@@ -240,6 +238,14 @@
     "title": "Страница не найдена"
   },
   "meta": {
-    "siteDescription": "KB Labs: self-hosted open-source платформа для инженеров — workflow-движок, AI-инфраструктура, система плагинов и инструменты разработки."
+    "siteDescription": "Self-hosted Studio и MCP-платформа плагинов для стабильной AI-разработки. Агенты в worktree, манифесты прав, approval-гейты и ноль зависимости от облака."
+  },
+  "cookieBanner": {
+    "ariaLabel": "Настройки аналитики",
+    "title": "Аналитика и хранилище",
+    "description": "Мы собираем минимальную обезличенную статистику без cookies и IP-адресов. Разрешите локальное хранилище, чтобы мы видели повторные визиты.",
+    "privacyLink": "Политика конфиденциальности",
+    "decline": "Только базовое",
+    "accept": "Принять"
   }
 }

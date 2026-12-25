@@ -5,6 +5,9 @@
       "description": "Свяжитесь с командой KB Labs."
     },
     "securityLabel": "Безопасность",
+    "salesLabel": "Продажи",
+    "privacyLabel": "Приватность",
+    "legalLabel": "Юр. вопросы",
     "channelsEyebrow": "Чем можем помочь?",
     "heroTitle": "Свяжитесь с нами",
     "community": [
@@ -16,19 +19,19 @@
       {
         "label": "Telegram",
         "description": "Написать основателю напрямую — самый быстрый способ.",
-        "href": "https://t.me/kirill_baranov"
+        "href": "https://t.me/kirill_baranov_official"
       }
     ],
     "communityEyebrow": "Сообщество",
     "generalLabel": "Общие вопросы",
-    "locationDesc": "Удалённая команда. Россия.",
+    "locationDesc": "Удалённая команда.",
     "heroDescription": "Мы небольшая команда — читаем всё и отвечаем быстро.",
     "channels": [
       {
         "label": "Продажи",
         "description": "Обсудить цены, enterprise-планы или кастомные контракты.",
         "action": "Написать в продажи →",
-        "href": "mailto:kirillBaranovJob@yandex.ru"
+        "href": "mailto:sales@kblabs.dev"
       },
       {
         "label": "Поддержка",
@@ -40,13 +43,13 @@
         "label": "Партнёрства",
         "description": "Интеграции, реселлерские программы или co-marketing.",
         "action": "Написать →",
-        "href": "mailto:kirillBaranovJob@yandex.ru"
+        "href": "mailto:partners@kblabs.dev"
       },
       {
         "label": "Пресса",
         "description": "Медиазапросы, интервью и пресс-кит.",
         "action": "Написать в пресс-службу →",
-        "href": "mailto:kirillBaranovJob@yandex.ru"
+        "href": "mailto:press@kblabs.dev"
       }
     ],
     "heroEyebrow": "Контакты",

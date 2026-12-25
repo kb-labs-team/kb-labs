@@ -290,6 +290,30 @@ export interface QueryScopeContext {
  * Public read-only API of MarketplaceService exposed to strategies.
  * Strategies must not depend on the full implementation.
  */
+/**
+ * Public metadata hint for a single adapter configSchema option.
+ * Never includes default values or runtime secret material.
+ */
+export interface MarketplaceAdapterConfigHint {
+  key: string;
+  env?: string;
+  required?: boolean;
+  secret?: boolean;
+  description?: string;
+}
+
+/**
+ * Structured metadata extracted statically from an installed adapter's
+ * AdapterManifest and active platform slot bindings.
+ */
+export interface MarketplaceAdapterMeta {
+  implements?: string[];
+  type?: string;
+  capabilities?: Record<string, unknown>;
+  activeSlots?: string[];
+  configHints?: MarketplaceAdapterConfigHint[];
+}
+
 /** Marketplace entry with its package ID (key from lock record). */
 export type MarketplaceEntryWithId = MarketplaceLockEntry & {
   id: string;
@@ -297,6 +321,11 @@ export type MarketplaceEntryWithId = MarketplaceLockEntry & {
   integrity?: string;
   primaryKind?: EntityKind;
   provides?: EntityKind[];
+  displayName?: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  adapterMeta?: MarketplaceAdapterMeta;
 };
 
 /**

@@ -2,6 +2,7 @@
   "common": {
     "retry": "Retry",
     "open": "Open",
+    "manage": "Manage",
     "remove": "Remove",
     "install": "Install",
     "installed": "Installed",
@@ -22,6 +23,8 @@
     "adapter": "Adapter",
     "publisher": "Publisher",
     "author": "Author",
+    "license": "License",
+    "integrity": "Integrity",
     "details": "Details",
     "permissions": "Permissions",
     "overview": "Overview",
@@ -86,6 +89,7 @@
   "discover": {
     "regionAria": "Discover packages",
     "sourceUnavailable": "{name} unavailable",
+    "sourceConfigError": "{name} configuration error",
     "registryTrustNotice": "Registry installation requires a trusted Registry URL and signing key on this host.",
     "reviewLoadError": "Could not load package details for installation review.",
     "loading": "Loading packages…",
@@ -129,8 +133,30 @@
     "updateErrorShort": "Could not update the plugin.",
     "uninstalledToast": "Uninstalled {id} from this project",
     "uninstallError": "Failed to uninstall the plugin",
+    "updateErrorAdapter": "Could not update the adapter.",
     "enableAria": "Enable {name}",
-    "moreActionsAria": "More actions for {name}"
+    "moreActionsAria": "More actions for {name}",
+    "unboundSlot": "Unbound"
+  },
+  "adapters": {
+    "implements": "Implements",
+    "activeSlots": "Active slots",
+    "unbound": "Unbound",
+    "noBoundSlots": "Not bound to any active platform slot.",
+    "type": "Adapter type",
+    "typeCore": "Core",
+    "typeExtension": "Extension",
+    "typeProxy": "Proxy",
+    "capabilities": "Capabilities",
+    "configEnvTitle": "Configuration & environment variables",
+    "configEnvEmpty": "No configuration options declared.",
+    "configKey": "Option",
+    "configEnvVar": "Environment variable",
+    "configFlags": "Attributes",
+    "configRequired": "Required",
+    "configSecret": "Secret",
+    "configDescription": "Description",
+    "noDescription": "No adapter description provided."
   },
   "available": {
     "catalogStatus": "Plugin catalog status",
@@ -337,9 +363,18 @@
     "confirm": "Confirm removal",
     "removing": "Removing {name} from {project}",
     "removed": "Removed {name} from {project}",
+    "removingPlatform": "Removing {name} from the platform",
+    "removedPlatform": "Removed {name} from the platform",
     "failed": "Could not remove the plugin.",
+    "failedAdapter": "Could not remove the adapter.",
     "couldNotRemove": "Could not remove {name}: {message}",
-    "selectedProject": "the selected project"
+    "selectedProject": "the selected project",
+    "thePlatform": "the platform",
+    "platformWarningTitle": "Platform-wide removal",
+    "platformPluginWarning": "This plugin is installed at platform scope and shared across projects. Removing it affects the entire platform.",
+    "platformAdapterWarning": "This adapter is installed at platform scope. Removing it affects the entire platform.",
+    "boundSlotWarningTitle": "Bound to active platform slot",
+    "boundSlotWarning": "Currently bound to: {slots}. Unbind active slots first (`kb adapter unbind <slot>`) before uninstalling."
   },
   "directInstall": {
     "title": "Install a plugin",

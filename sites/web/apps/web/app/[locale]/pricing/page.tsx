@@ -127,13 +127,33 @@ export default async function PricingPage({ params }: Props) {
     },
   ];
 
+  const faqJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: FAQ_ITEMS.map((item) => ({
+      '@type': 'Question',
+      name: item.question,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.answer,
+      },
+    })),
+  };
+
   return (
     <>
       <SiteHeader />
       <main>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        />
 
         {/* ── Hero ── */}
-        <section className="relative overflow-hidden border-b border-line py-12 pb-10 sm:py-24 sm:pb-20">
+        <section
+          data-analytics-section="pricing_hero"
+          className="relative overflow-hidden border-b border-line py-12 pb-10 sm:py-24 sm:pb-20"
+        >
           <DotPattern className="absolute inset-0 z-0 opacity-40" />
           <Container className="relative z-10">
             <AnimateOnScroll>
@@ -153,7 +173,7 @@ export default async function PricingPage({ params }: Props) {
         </section>
 
         {/* ── Tiers ── */}
-        <Section className="border-b border-line">
+        <Section data-analytics-section="pricing_tiers" className="border-b border-line">
           <Container>
             <AnimateOnScroll>
               <div className="grid gap-6 lg:grid-cols-3 lg:items-stretch">
@@ -198,7 +218,7 @@ export default async function PricingPage({ params }: Props) {
         </Section>
 
         {/* ── Comparison ── */}
-        <Section className="border-b border-line bg-surface/40">
+        <Section data-analytics-section="pricing_comparison" className="border-b border-line bg-surface/40">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-3xl">
@@ -217,7 +237,7 @@ export default async function PricingPage({ params }: Props) {
         </Section>
 
         {/* ── FAQ ── */}
-        <Section className="border-b border-line">
+        <Section data-analytics-section="pricing_faq" className="border-b border-line">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-2xl">
@@ -232,7 +252,7 @@ export default async function PricingPage({ params }: Props) {
         </Section>
 
         {/* ── CTA ── */}
-        <Section>
+        <Section data-analytics-section="pricing_cta">
           <Container>
             <AnimateOnScroll>
               <div className="relative overflow-hidden rounded-3xl border border-line bg-surface px-5 py-10 sm:px-8 sm:py-16 text-center">

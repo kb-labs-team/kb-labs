@@ -19,6 +19,13 @@
     "allPosts": "Все посты",
     "prevPost": "Предыдущий",
     "nextPost": "Следующий",
-    "relatedPosts": "Похожие посты"
+    "relatedPosts": "Похожие посты",
+    "articleCta": {
+      "eyebrow": "Попробуйте KB Labs локально",
+      "title": "Разверните эту архитектуру на своём репозитории за две минуты",
+      "description": "Ядро под Apache-2.0 со Studio, авто-MCP плагинами, агентами в worktree и локальным SQLite RAG. Без Docker на старте.",
+      "installCta": "Установить локально",
+      "githubCta": "Открыть GitHub"
+    }
   }
 }

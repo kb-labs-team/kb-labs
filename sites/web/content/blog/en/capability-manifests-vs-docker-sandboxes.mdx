@@ -1,0 +1,90 @@
+---
+title: "Capability manifests vs Docker sandboxes: least privilege for AI plugins"
+description: Why Docker alone leaves ambient secrets and network exposed inside an agent container, and how KB Labs combines kb.plugin/3 capability manifests with trust-tiered execution.
+lang: en
+slug: capability-manifests-vs-docker-sandboxes
+date: '2026-12-17'
+author: Kirill Baranov
+tag: Security
+excerpt: "Docker isolates the container from your host, not the plugin from your secrets. Capability manifests define what code is allowed to touch; the execution backend decides how hard that wall is."
+readTime: 6 min read
+tags:
+  - security
+  - plugins
+  - manifests
+---
+
+The default answer to AI agent safety right now is "just run it inside Docker."
+
+Containers are a real OS boundary and you should use them when running untrusted code. But Docker by itself solves only half the problem. Once code executes inside a container, it usually shares the container's entire filesystem, every environment variable mounted into it, every secret needed by adjacent steps, and outbound network access. If a release helper only needs to edit `CHANGELOG.md` and `package.json`, a container still lets it read `.env` and POST it anywhere unless you hand-craft custom seccomp, proxy, and mount rules per task.
+
+In KB Labs, permissions start before the runtime is even chosen — inside the plugin manifest (`kb.plugin/3`).
+
+## What a real manifest looks like
+
+Here is the actual permission declaration from `@kb-labs/release` (`plugins/release/src/manifest.ts`), stripped of surrounding comments:
+
+```typescript
+const pluginPermissions = combinePermissions()
+  .with(gitWorkflowPreset)
+  .with(kbPlatformPreset)
+  .with(npmPublishPreset)
+  .with(ciEnvironmentPreset)
+  .withEnv(['KB_RELEASE_*', 'NODE_ENV'])
+  .withFs({
+    mode: 'readWrite',
+    allow: [
+      '.kb/release/**',
+      'package.json',
+      '**/package.json',
+      'pnpm-workspace.yaml',
+      '**/*.yml',
+      '**/*.yaml',
+      'CHANGELOG.md',
+      '**/CHANGELOG.md',
+    ],
+  })
+  .withShell({
+    allow: ['bash', 'git', 'npm', 'npx', 'pnpm'],
+    maxConcurrent: CHECKS_CONCURRENCY,
+  })
+  .withPlatform({
+    cache: [RELEASE_CACHE_PREFIX],
+    llm: true,
+    analytics: true,
+  })
+  .withQuotas({
+    timeoutMs: Number(process.env.KB_RELEASE_CHECKS_TIMEOUT_MS) || 1800000,
+    memoryMb: 6144,
+    cpuMs: 300000,
+  })
+  .build();
+```
+
+Notice what this gives a human reviewer in ten seconds:
+
+- **Default deny.** Anything not declared is blocked. Platform-level deny patterns (`*.key`, `*.secret`, `node_modules`) apply on top of `allow` lists.
+- **Scoped platform capabilities.** Cache access is prefixed to `RELEASE_CACHE_PREFIX`. LLM and analytics access are explicit booleans.
+- **Bounded concurrency and quotas.** `maxConcurrent` caps simultaneous shell spawns in the process broker so a misbehaving plugin cannot fork-bomb your laptop or blow past the memory limit.
+- **Static auditability.** You can diff a plugin's permission surface on every version bump the same way you diff a lockfile — before installing it.
+
+## Two separate axes: policy vs isolation strength
+
+This is where marketing usually lies, so let's be direct about the trade-off.
+
+A capability manifest defines **policy** (what a plugin is allowed to request). The execution backend defines **isolation strength** (how hard it is for hostile code to break out):
+
+| Backend | Startup latency | Resource cost | Best fit |
+|---|---|---|---|
+| `worker-pool` | Milliseconds | Low (shared host) | First-party and audited plugins in tight local loops |
+| `container` | Seconds | Higher (isolated FS/OS) | Untrusted third-party plugins or hostile inputs |
+
+In `worker-pool`, KB Labs mediates filesystem, env, shell, and platform calls through the host runtime and manifest policy. That stops accidental overreach, prompt-injected tool abuse, and buggy plugins — fast, with zero Docker daemon tax.
+
+It is **not** a substitute for an OS boundary against deliberately malicious native code. If someone tries to execute arbitrary native exploits from an unverified third-party package, run that plugin in the `container` backend. You keep the exact same manifest and narrow capabilities, backed by kernel-level isolation.
+
+## Why both beat either alone
+
+- **Manifests without containers** keep first-party workflows fast and auditable, while stopping stray reads and secret leaks.
+- **Containers without manifests** turn every task into a fat sandbox with ambient credentials and slow feedback.
+- **Manifests plus trust-tiered backends** let you run trusted plugins in milliseconds and quarantine untrusted ones in containers without rewriting a single line of plugin code.

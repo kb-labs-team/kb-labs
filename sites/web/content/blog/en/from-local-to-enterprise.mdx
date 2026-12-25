@@ -1,0 +1,56 @@
+---
+title: "From Local to Enterprise: Designing One Platform Across Radically Different Runtimes"
+description: How KB Labs evolved from 10 services per project to a single ~800ms local host process and config-externalized Kubernetes containers without changing plugin code.
+lang: en
+slug: from-local-to-enterprise
+date: '2026-12-13'
+author: Kirill Baranov
+tag: Architecture
+excerpt: "Local-first tools often collapse into a port-shifting zoo on laptops. Enterprise-first tools force Docker Compose and Helm just to try a hello-world. Here is how one contract layer covers both."
+readTime: 7 min read
+tags:
+  - architecture
+  - containers
+  - self-hosted
+---
+
+Most developer platforms optimize for one end of the spectrum and apologize for the other.
+
+- **Enterprise-first platforms** assume you have a Kubernetes cluster, Postgres, Redis, and a DevOps engineer ready before you run your first command. Solo devs bounce off the Quickstart in 30 seconds.
+- **Local-first tools** boot fast on a laptop, then hit a brick wall when a team asks for shared auth, HA replicas, or Kubernetes deployment.
+
+We ran straight into both walls while building KB Labs — and documented the scars in `ADR-0014`, `ADR-0037`, and `ADR-0043`.
+
+## The local sprawl trap (`ADR-0043`)
+
+Early on, our architecture followed "one process = one application = one project." That meant spinning up roughly **ten services per project**, manually offsetting ports with `--net-offset` whenever two workspaces ran side by side. It worked for internal dogfooding, and it was brutal for a new developer.
+
+`ADR-0043` proved out a much calmer split:
+
+- **One machine-level host process (`kb-host`)** co-locating Gateway, Marketplace, State Daemon, and Studio static assets on a single `PlatformRuntime`. In our initial spike, it booted to ready in **723–900 ms**, routed internal traffic via `IServiceTransport`, and tore everything down cleanly on one `SIGTERM`.
+- **Lazy per-project runtimes** started only for active projects, bound to ephemeral ports (`#857`) so two open repositories never collide.
+- **Local SQLite + filesystem defaults** via `kb-create`, requiring zero Docker containers just to open Studio and connect a repo.
+
+## The baked-container trap (`ADR-0037` vs `ADR-0014`)
+
+Moving toward cloud and enterprise exposed the opposite mistake.
+
+Our earlier delivery design (`ADR-0014`) shipped npm releases with atomic SSH symlink swaps orchestrated by `kb-deploy`. That worked on a single VM, but it has no place inside Kubernetes, where the orchestrator owns pod lifecycles, restarts, and scaling.
+
+When we audited our existing Docker images (`ADR-0037`), we found an equally painful flaw: **composition (adapters and plugins) was baked into images at build time**. If an external user wanted to swap an adapter, they had to rebuild the container from our monorepo — impossible for real self-hosting. At the same time, installing plugins dynamically on every pod startup (`GF_INSTALL_PLUGINS`-style) turns the package registry into a hard runtime dependency during autoscaling or OOM restarts.
+
+The architectural exit was clear:
+
+1. **Keep `kb-create` as a first-class non-container path** for laptops and single-host installs — never force Docker on people who do not need it.
+2. **Use containers as the canonical cloud/enterprise delivery path**, with runtime configuration **externalized out of the image** (no monorepo rebuild to swap adapters or config).
+3. **Separate the thin control plane from heavy compute** via `backend.execute` — a 4 vCPU / 8 GB VPS runs Gateway, Studio, Workflows, and MCP while build/test/agent workloads scale onto remote nodes.
+
+## The rule that makes both ends share one codebase
+
+Plugins, workflows, and agents **never branch on "am I running on a laptop or in Kubernetes?"**
+
+Every boundary goes through typed platform contracts (`ILLM`, `ICache`, `IStorage`, `IVectorStore`, `IServiceTransport`), with strict IPC adapter parity (`ADR-0039`) when a plugin runs inside a worker process or container instead of the host process.
+
+On a laptop, `IStorage` maps to atomic local files and `IVectorStore` maps to a `STRICT` SQLite table. In a team cluster, config swaps them to S3 and Qdrant. The plugin code stays identical down to the last line.
+
+Start boring on a single machine. Earn distributed complexity only when your workload forces it — without throwing away a single plugin when it does.

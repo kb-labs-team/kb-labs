@@ -7,7 +7,9 @@ import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { useLocale, useTranslations } from 'next-intl';
 import { LanguageSwitcher } from './LanguageSwitcher';
-import { Sparkles } from 'lucide-react';
+import { Github, Sparkles } from 'lucide-react';
+import { GITHUB_URL } from '@/lib/site-config';
+import { useRuntimeConfig } from './RuntimeConfigProvider';
 import { NAV_DROPDOWNS, NAV_LINKS, MOBILE_EXTRA_PRODUCT_ITEMS, MENU_ORDER as MENU_ORDER_CFG } from './nav-config';
 
 const AiAssistant = dynamic(
@@ -249,6 +251,7 @@ export function SiteHeader() {
   const pathname = usePathname();
   const locale = useLocale();
   const t = useTranslations();
+  const { features } = useRuntimeConfig();
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
@@ -410,11 +413,31 @@ export function SiteHeader() {
         </div>
         <div className="nav-actions">
           <LanguageSwitcher />
-          <button className="nav-btn ai-ask" onClick={() => setAiOpen(true)} aria-label="Ask AI">
-            <Sparkles size={15} />
-          </button>
-          <Link className="nav-btn ghost" href={lp('/signup')}>{t('nav.login')}</Link>
-          <Link className="nav-btn solid" href={lp('/install')}>{t('nav.start')}</Link>
+          {features.aiAssistantEnabled && (
+            <button className="nav-btn ai-ask" onClick={() => setAiOpen(true)} aria-label="Ask AI">
+              <Sparkles size={15} />
+            </button>
+          )}
+          <a
+            className="nav-btn ghost inline-flex items-center gap-1.5"
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-analytics="cta_github"
+            data-analytics-location="header"
+          >
+            <Github size={15} />
+            {/* i18n-ignore */}
+            GitHub
+          </a>
+          <Link
+            className="nav-btn solid"
+            href={lp('/install')}
+            data-analytics="cta_install"
+            data-analytics-location="header"
+          >
+            {t('nav.start')}
+          </Link>
         </div>
         {/* Mobile right: Install CTA + Burger (mobile only) */}
         <div className="nav-mobile-right">
@@ -475,15 +498,37 @@ export function SiteHeader() {
           <div className="nav-mobile-bottom">
             <LanguageSwitcher />
             <div className="nav-mobile-ctas">
-              <Link className="nav-btn ghost" href={lp('/signup')} onClick={closeMobile}>{t('nav.login')}</Link>
-              <Link className="nav-btn solid" href={lp('/install')} onClick={closeMobile}>{t('nav.start')}</Link>
+              <a
+                className="nav-btn ghost inline-flex items-center justify-center gap-1.5"
+                href={GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={closeMobile}
+                data-analytics="cta_github"
+                data-analytics-location="header_mobile"
+              >
+                <Github size={15} />
+                {/* i18n-ignore */}
+                GitHub
+              </a>
+              <Link
+                className="nav-btn solid"
+                href={lp('/install')}
+                onClick={closeMobile}
+                data-analytics="cta_install"
+                data-analytics-location="header_mobile"
+              >
+                {t('nav.start')}
+              </Link>
             </div>
           </div>
         </div>,
         document.body,
       )}</>}
 
-      <AiAssistant open={aiOpen} onClose={() => setAiOpen(false)} locale={locale} />
+      {features.aiAssistantEnabled && (
+        <AiAssistant open={aiOpen} onClose={() => setAiOpen(false)} locale={locale} />
+      )}
     </header>
   );
 }

@@ -1,0 +1,79 @@
+---
+title: "Why dumping 100 MCP tools into your prompt breaks agents — and how bounded discovery fixes it"
+description: How MCPToolPack replaces oversized MCP tool catalogs (> 32 tools) with bounded search and call meta-tools, plus host-side allowlists, redaction, and SSRF protections.
+lang: en
+slug: mcp-bounded-tool-discovery
+date: '2026-12-19'
+author: Kirill Baranov
+tag: Architecture
+excerpt: "Once you connect 5–10 MCP servers, you burn thousands of tokens per turn on JSON schemas before the model reads a single line of code. Here is how KB Labs bounds discovery without trusting the prompt."
+readTime: 6 min read
+tags:
+  - mcp
+  - agents
+  - architecture
+---
+
+Model Context Protocol (MCP) makes it easy to wire external systems into a coding agent. It also makes it easy to destroy your context window.
+
+Attach one issue tracker, one docs server, a browser automation server, a git host, and two internal plugins. Before the model sees your question, you are shipping 80 to 200 JSON tool schemas on every single turn. You pay twice: once in input tokens, and again in tool-selection errors where the model hallucinates arguments or picks the wrong lookalike method.
+
+In KB Labs, we fixed this inside `MCPToolPack` (`plugins/agents/src/mcp/client/mcp-tool-pack.ts`) rather than asking the user to manually curate tool subsets for every chat.
+
+## The threshold: `> 32` tools switches to bounded discovery
+
+When `deferLargeCatalog` is enabled and an MCP server exposes more than 32 approved tools, `MCPToolPack` stops dumping the full tool list into the prompt:
+
+```typescript
+if (this.config.deferLargeCatalog && this._tools.length > 32) {
+  this._catalogTools = this.createCatalogTools();
+}
+```
+
+Instead of 120 tool definitions, the agent sees exactly two meta-tools for that server:
+
+- `mcp_<server>_search` — read-only keyword or exact-name lookup across the approved catalog. Returns up to 10 matching tools along with their `inputSchema` and `totalMatches`.
+- `mcp_<server>_call` — invokes one approved tool by exact name and validated argument object.
+
+Two details matter here in practice:
+
+1. **Exact matches sort first.** If the model already knows the tool name from a previous step, searching for it returns that exact definition at index 0.
+2. **Search only indexes approved tools.** Tools stripped by `allowedTools` never show up in search results and cannot be called through `_call`.
+
+## Security lives in the pack, not in the prompt
+
+Prompt instructions are suggestions. If a model reads untrusted text from a PR comment or an issue description, instructions do not stop a bad tool call. Every enforcement check in `MCPToolPack` runs in host TypeScript code around the transport:
+
+- **Explicit allowlist (`allowedTools` + `restrictTools`).** When `restrictTools` is `true`, an empty allowlist exposes zero tools instead of defaulting to everything.
+- **Just-in-time grant recheck (`canCall`).** Before `_search` returns schemas or `_call` executes a remote method, the pack re-checks the host-owned grant. Revoking access in the UI takes effect on the very next call, even mid-run.
+- **Input redaction (`redactInputFields`).** Secret fields are stripped from tool inputs before audit callbacks record the call.
+- **Output redaction (`redactOutputPatterns`).** Regex patterns scrub tokens or credentials from server responses, replacing matches with `[REDACTED]` before the output ever enters the model context.
+- **No SSRF redirects (`noRedirect: true`).** On HTTP transports targeting platform-resolved endpoints, `fetch` runs with `redirect: 'error'` so a compromised or misconfigured endpoint cannot bounce the request onto an internal address.
+
+```typescript
+const pack = new MCPToolPack(
+  {
+    name: 'internal-ops',
+    transport: 'http',
+    url: resolvedEndpoint,
+    headers: resolvedAuthHeaders,
+    noRedirect: true,
+    restrictTools: true,
+    allowedTools: approvedToolNames,
+    deferLargeCatalog: true,
+    redactInputFields: ['token', 'secret', 'password'],
+    redactOutputPatterns: [/ghp_[A-Za-z0-9]{36}/g],
+  },
+  { canCall: hostGrantCheck, onAudit: writeAuditLog },
+);
+```
+
+## Auto-MCP removes the glue layer
+
+Most teams end up maintaining a pile of brittle wrapper scripts just to expose internal workflows over MCP. In KB Labs, installing a plugin gives you its CLI commands, REST routes, Studio screens, and MCP tools from the same manifest. You do not write a separate MCP server per workflow — and the agent gets the same bounded discovery and grant envelope automatically.
+
+## The honest trade-off
+
+Bounded discovery adds one extra round-trip on the first call to a large server: search first, then call. On a one-shot turn that uses a single tiny server, direct exposure is faster. That is why the threshold sits at `> 32` tools rather than `> 0`.
+
+Once a server crosses 32 tools — or you run a multi-step agent loop — paying one short search call beats resending 10,000+ schema tokens on every turn.
