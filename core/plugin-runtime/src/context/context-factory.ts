@@ -95,10 +95,10 @@ export interface CreateContextOptions {
   /** True when the host already applied ExecutionScope prefixing over IPC. */
   alreadyGoverned?: boolean;
 
-  /** Host-only platform root for execution-scoped config resolution (ADR-0064). */
+  /** Host-only platform root for execution-scoped config resolution (ADR-0065). */
   platformRoot?: string;
 
-  /** Pre-resolved immutable config snapshot for this execution (ADR-0064). */
+  /** Pre-resolved immutable config snapshot for this execution (ADR-0065). */
   resolvedConfigSnapshot?: unknown;
 
   /** True when `resolvedConfigSnapshot` was explicitly supplied (even if `undefined`). */

@@ -42,7 +42,7 @@ the host, or exposing shared settings to regular project users.
 
 ## Dependencies
 
-- [ADR-0064](../../adr/0064-execution-scoped-plugin-settings-and-user-preferences.md) defines the settings contract, ALS runtime snapshot, and RBAC rules.
+- [ADR-0065](../../adr/0065-execution-scoped-plugin-settings-and-user-preferences.md) defines the settings contract, ALS runtime snapshot, and RBAC rules.
 - [S-204](S-204-project-plugin-settings.md) defines platform-owned per-project storage and CLI parity (ADR-0052).
 - [S-374](S-374-agent-project-settings.md) covers `@kb-labs/agents`'s custom settings experience.
 - [S-402](S-402-platform-enforced-plugin-visibility-and-perimeter-rbac.md) covers Tier-1 plugin perimeter RBAC (ADR-0063).

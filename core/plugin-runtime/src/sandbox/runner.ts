@@ -180,7 +180,7 @@ export async function runInProcess<T = unknown>(
 
     // Pre-resolve immutable execution-scoped config snapshot before invoking handler
     // so both `ctx.config` and `await useConfig()` see the same snapshot with zero
-    // cross-plugin / cross-user global state mutation (ADR-0064).
+    // cross-plugin / cross-user global state mutation (ADR-0065).
     if (descriptor.configSection && context.platform.config) {
       const snapshot = await context.platform.config.getConfig(descriptor.configSection);
       (context as { config?: unknown }).config = snapshot;

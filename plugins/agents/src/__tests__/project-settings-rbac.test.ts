@@ -27,7 +27,7 @@ function makeCtx(options: {
   } as unknown as PluginContextV3;
 }
 
-describe('agents shared project settings RBAC (ADR-0064)', () => {
+describe('agents shared project settings RBAC (ADR-0065)', () => {
   // case: S-417.6
   it('denies developer lacking plugins:write in secured mode and allows project-admin and local mode', () => {
     expect(() =>

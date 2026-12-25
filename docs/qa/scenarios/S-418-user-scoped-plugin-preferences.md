@@ -35,5 +35,5 @@ tenant, project, or user scope.
 
 ## Dependencies
 
-- [ADR-0064](../../adr/0064-execution-scoped-plugin-settings-and-user-preferences.md) defines the 4-level precedence, `userOverridable` opt-in, ALS snapshot, and separation of config, policy, and entities.
+- [ADR-0065](../../adr/0065-execution-scoped-plugin-settings-and-user-preferences.md) defines the 4-level precedence, `userOverridable` opt-in, ALS snapshot, and separation of config, policy, and entities.
 - [S-204](S-204-project-plugin-settings.md) and [S-417](S-417-studio-plugin-settings-ui.md) cover project-scoped plugin settings and Studio UI.

@@ -3,7 +3,7 @@
  *
  * Pure snippet & CLI command generator for connecting external coding agents
  * (Claude Code, Codex CLI, Gemini CLI, AGY, Cursor) to a KB Labs project MCP
- * endpoint (ADR-0066 / S-413.1 / S-413.2).
+ * endpoint (ADR-0067 / S-413.1 / S-413.2).
  *
  * Security invariants:
  *   - Never embeds raw secrets or tokens in generated snippets or commands.

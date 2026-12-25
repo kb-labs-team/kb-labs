@@ -64,7 +64,7 @@ function renderSettings(
   );
 }
 
-describe('PluginSettingsPage (ADR-0064)', () => {
+describe('PluginSettingsPage (ADR-0065)', () => {
   beforeEach(() => {
     localStorage.setItem('kb-studio-active-project', 'prj_1');
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({

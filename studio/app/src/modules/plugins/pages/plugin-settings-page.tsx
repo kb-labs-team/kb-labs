@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/modules/plugins/pages/plugin-settings-page
  *
- * Human-first, hairline-grouped Plugin Settings page (ADR-0064 / S-417 / S-418):
+ * Human-first, hairline-grouped Plugin Settings page (ADR-0065 / S-417 / S-418):
  *   - Lives at `/marketplace/settings?pluginId=...` (avoids `/plugins/` proxy collision).
  *   - Uses `useShellBack({ to: '/marketplace' })`, typographic `UIPageHeader` with
  *     integrated `UITabs` (single hairline separator).

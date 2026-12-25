@@ -255,7 +255,7 @@ func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOper
 		defer release()
 	}
 
-	// Re-check active work immediately before stopping the host (S-420.1).
+	// Re-check active work immediately before stopping the host (S-426.1).
 	if !op.Interrupt {
 		s.mu.Lock()
 		items, queryErr := s.queryActiveWork(ctx)
@@ -345,7 +345,7 @@ func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOper
 		return
 	}
 
-	// Config-only rollback to confirmed last-known-good (S-421.2 / S-421.3).
+	// Config-only rollback to confirmed last-known-good (S-427.2 / S-427.3).
 	if nextRunner != nil {
 		_, _ = nextRunner.Stop(context.Background())
 	}

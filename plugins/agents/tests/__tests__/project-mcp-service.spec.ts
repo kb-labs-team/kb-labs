@@ -256,7 +256,7 @@ describe('project MCP settings', () => {
     await service.remove(config.id);
     expect(await service.list()).toEqual([]);
   });
-  // ADR-0066: platform MCP inheritance
+  // ADR-0067: platform MCP inheritance
   it('inherits platform MCP servers from KB_PLATFORM_ROOT and lets project overrides win by id', async () => {
     const { root, service } = await fixture();
     const platformRoot = join(root, 'platform');

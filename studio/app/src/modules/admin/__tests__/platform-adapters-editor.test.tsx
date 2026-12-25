@@ -88,7 +88,7 @@ function renderEditor(platform: Partial<DataSources['platform']>) {
   );
 }
 
-describe('PlatformAdaptersEditor (ADR-0065)', () => {
+describe('PlatformAdaptersEditor (ADR-0066)', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
       matches: false,
@@ -118,7 +118,7 @@ describe('PlatformAdaptersEditor (ADR-0065)', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
-  // cases: S-183.2, S-419.3, S-420.4
+  // cases: S-183.2, S-419.3, S-426.4
   it('opens focused drawer inspector, formats integers cleanly, shows secret status, and handles manual restart mode', async () => {
     const patchAdapter = vi.fn().mockResolvedValue({
       slot: 'llm',
@@ -165,7 +165,7 @@ describe('PlatformAdaptersEditor (ADR-0065)', () => {
     expect(screen.queryByDisplayValue('[object Object]')).toBeNull();
   });
 
-  // cases: S-420.1, S-420.2
+  // cases: S-426.1, S-426.2
   it('opens active-work confirmation modal on 409 and reconnects cleanly after bootId changes', async () => {
     const restartHost = vi.fn()
       .mockRejectedValueOnce(new KBError(
@@ -208,7 +208,7 @@ describe('PlatformAdaptersEditor (ADR-0065)', () => {
     await waitFor(() => expect(getRestartOperation).toHaveBeenCalledWith('rst_1'));
   });
 
-  // cases: S-421.2
+  // cases: S-427.2
   it('displays rollback warning banner with sanitized failure reason', async () => {
     renderEditor({
       getAdapters: vi.fn().mockResolvedValue(makeSnapshot({

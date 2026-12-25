@@ -37,6 +37,6 @@ secrets, while externally managed deployments stay honestly read-only and
 
 ## Dependencies
 
-- [ADR-0065](../../adr/0065-staged-adapter-config-and-async-host-restart.md) defines staged adapter configuration, secret reference hygiene, and RBAC rules.
+- [ADR-0066](../../adr/0066-staged-adapter-config-and-async-host-restart.md) defines staged adapter configuration, secret reference hygiene, and RBAC rules.
 - [S-183](S-183-studio-platform-settings.md) aligns core vs adapter platform settings behavior.
 - [S-293](S-293-vibeproxy-adapter-selection.md), [S-338](S-338-marketplace-registry-adapter-catalog-install.md), [S-400](S-400-owner-protection-delegated-iam-and-break-glass-recovery.md), and [S-401](S-401-organization-and-project-scoped-rbac.md) cover adapter selection and Owner/RBAC invariants.

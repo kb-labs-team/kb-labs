@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-config/mcp-servers-store
  *
- * Platform-owned MCP server registry & layered inheritance store (ADR-0066).
+ * Platform-owned MCP server registry & layered inheritance store (ADR-0067).
  *
  * - Platform defaults live at `<platformRoot>/.kb/mcp-servers.json`.
  * - Project overrides reuse `<projectStateDir>/agents/mcp-servers.json` for
@@ -129,7 +129,9 @@ export function platformMcpServersPath(platformRoot: string): string {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 function isProcessAlive(pid: number): boolean {

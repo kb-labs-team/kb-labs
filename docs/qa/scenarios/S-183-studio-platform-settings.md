@@ -15,7 +15,7 @@ surfaces: [studio, api]
 An administrator edits supported platform adapter options in Studio, sees the
 staged value persist across reload with a pending-restart indicator, receives a
 field-level validation error without losing the last valid value, and keeps
-low-level core platform sections read-only (ADR-0065).
+low-level core platform sections read-only (ADR-0066).
 
 ## Prerequisites
 
@@ -36,6 +36,6 @@ low-level core platform sections read-only (ADR-0065).
 
 Personal preferences remain available independently of platform permissions.
 Low-level platform configuration stays read-only on `/admin/platform/configuration`,
-while supported adapter edits follow the staged activation contract in ADR-0065
-(`S-419`, `S-420`, `S-421`). S-362 covers navigation to existing administration
+while supported adapter edits follow the staged activation contract in ADR-0066
+(`S-419`, `S-426`, `S-427`). S-362 covers navigation to existing administration
 tools.

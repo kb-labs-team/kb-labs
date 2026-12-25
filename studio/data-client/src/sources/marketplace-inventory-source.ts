@@ -16,7 +16,7 @@ export interface MarketplaceAdapterMeta {
   configHints?: MarketplaceAdapterConfigHint[];
 }
 
-/** Per-plugin settings availability and RBAC summary returned by `/api/v1/plugins` (ADR-0064). */
+/** Per-plugin settings availability and RBAC summary returned by `/api/v1/plugins` (ADR-0065). */
 export interface ProjectPluginSettingsMeta {
   mode: 'custom' | 'schema';
   pageId?: string;

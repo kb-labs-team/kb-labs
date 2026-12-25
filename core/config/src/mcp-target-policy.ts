@@ -2,7 +2,7 @@
  * @module @kb-labs/core-config/mcp-target-policy
  *
  * Canonical outbound MCP transport, SSRF, and subprocess-environment policy
- * shared across Host connection testing and runtime connectors (ADR-0066).
+ * shared across Host connection testing and runtime connectors (ADR-0067).
  *
  * Security invariants:
  *   - In `securedMode`, `stdio` MCP execution is ALWAYS forbidden (no env escape hatch).

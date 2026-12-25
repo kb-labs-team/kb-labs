@@ -1,8 +1,8 @@
-# ADR-0066: Platform-Owned MCP Server Registry & External MCP Connect
+# ADR-0067: Platform-Owned MCP Server Registry & External MCP Connect
 
 - **Status:** Accepted
 - **Date:** 2026-12-25
-- **Related ADRs:** ADR-0050, ADR-0052, ADR-0058, ADR-0061, ADR-0063, ADR-0064, ADR-0065, ADR-0067
+- **Related ADRs:** ADR-0050, ADR-0052, ADR-0058, ADR-0061, ADR-0063, ADR-0065, ADR-0066, ADR-0068
 - **Related Cases:** S-374, S-384, S-413
 
 ## Architectural Principle
@@ -49,10 +49,10 @@ That created two architectural leaks:
    - `ExternalMcpConnect.tsx`, `McpSettings.tsx`, and `external-mcp-config.ts` are removed from `plugins/agents/src/studio/`.
    - `AgentProjectSettings.tsx` retains only agent-domain tabs (`Skills`, `Instructions`, `Command permissions`) plus a concise link panel pointing to `/admin/platform/mcp` and `/admin/platform/mcp?tab=connect`.
 
-## Phasing (ADR-0066 Phase 1 vs ADR-0067 Phase 2)
+## Phasing (ADR-0067 Phase 1 vs ADR-0068 Phase 2)
 
 - **Phase 1 (this ADR):** Authoritative platform/project MCP registry with cross-process advisory locking, normalized state shape preserving `proposals`/`discoveries`, shared outbound SSRF/env target policy (`core/config/src/mcp-target-policy.ts`), pure-TS paginated discovery connector in Host, resource-specific PDP authorization, Studio Shell `/admin/platform/mcp` (`servers` + `connect` tabs), and retirement of legacy `/settings/mcp/servers` & `/settings/mcp/test` routes in `@kb-labs/agents`. In-chat `McpProposals` temporarily stays compatible with project state until Phase 2.
-- **Phase 2 (ADR-0067):** Governed outbound `IMcpClient` / `useMcp()` SDK capability with `permissions.platform.mcp`, Host-owned durable `McpServerProposalService` backed by Activity Center `operatorOnly` approvals + inbound `kb_mcp_propose_server`, and additive `user`-scoped personal MCP connections with `mcpPolicy.allowUserMcpServers` and `/account/connections`.
+- **Phase 2 (ADR-0068):** Governed outbound `IMcpClient` / `useMcp()` SDK capability with `permissions.platform.mcp`, Host-owned durable `McpServerProposalService` backed by Activity Center `operatorOnly` approvals + inbound `kb_mcp_propose_server`, and additive `user`-scoped personal MCP connections with `mcpPolicy.allowUserMcpServers` and `/account/connections`.
 
 ## Consequences
 

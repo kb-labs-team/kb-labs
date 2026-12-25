@@ -2,7 +2,7 @@
  * @module @kb-labs/host-app/mcp-discovery-client
  *
  * Pure TypeScript JSON-RPC 2.0 discovery client for outbound MCP servers
- * (ADR-0066). Used by Host `/api/v1/platform/mcp/test` without adding
+ * (ADR-0067). Used by Host `/api/v1/platform/mcp/test` without adding
  * `@modelcontextprotocol/sdk` to `@kb-labs/host-app`.
  *
  * Security invariants:
@@ -379,7 +379,9 @@ async function discoverSseMcp(
 
     const waitStart = Date.now();
     while (!rawEndpointData && !streamClosed && Date.now() - waitStart < 5_000) {
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise<void>((r) => {
+        setTimeout(r, 25);
+      });
     }
     if (!rawEndpointData) {
       throw streamError ?? new Error("SSE MCP server did not provide an endpoint event.");

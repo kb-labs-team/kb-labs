@@ -2,7 +2,7 @@
  * @module @kb-labs/host-app/platform-adapters-routes
  *
  * Host-owned admin platform adapter editor and async host restart routes
- * (ADR-0065 / S-183 / S-419 / S-420 / S-421):
+ * (ADR-0066 / S-183 / S-419 / S-426 / S-427):
  *
  *   - `GET    /api/v1/admin/platform/adapters`
  *   - `PATCH  /api/v1/admin/platform/adapters`
@@ -800,7 +800,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
           targetConfigRevision: op.targetConfigRevision,
         });
 
-        // Two-phase async handoff (ADR-0065): flush 202 Accepted to browser BEFORE
+        // Two-phase async handoff (ADR-0066): flush 202 Accepted to browser BEFORE
         // instructing the launcher to send SIGTERM to this host process.
         if (!prepared.deduplicated || op.status === "prepared") {
           reply.raw.once("finish", () => {

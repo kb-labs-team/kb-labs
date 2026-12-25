@@ -80,7 +80,7 @@ import { platformContext } from '@kb-labs/plugin-contracts';
 
 export async function useConfig<T = any>(productId?: string, profileId?: string): Promise<T | undefined> {
   // Always prefer the execution-scoped governed `platform.config` stored in
-  // `platformContext` ALS (ADR-0064). This eliminates cross-plugin and
+  // `platformContext` ALS (ADR-0065). This eliminates cross-plugin and
   // cross-user races on process globals and enforces section isolation.
   const activePlatform = platformContext.getStore();
   if (activePlatform?.config) {
@@ -113,7 +113,7 @@ export async function useConfig<T = any>(productId?: string, profileId?: string)
 /**
  * Select a product's config section from the raw kb.config.json object.
  *
- * Canonical order (ADR-0052 / ADR-0064):
+ * Canonical order (ADR-0052 / ADR-0065):
  *   1. `plugins[productId]` (ADR-0052 plugin settings store)
  *   2. Profiles v2 (`profiles[].products[productId]`)
  *   3. Legacy flat structure (top-level key, with `mind` -> `knowledge` alias)

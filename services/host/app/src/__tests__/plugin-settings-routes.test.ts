@@ -129,7 +129,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe("Host /api/v1/plugins/settings (ADR-0064)", () => {
+describe("Host /api/v1/plugins/settings (ADR-0065)", () => {
   // case: S-417.2
   it("returns projected schema, defaults, provenance, and zod-json-editor without exposing code", async () => {
     const { app, projA } = await setupFixture();

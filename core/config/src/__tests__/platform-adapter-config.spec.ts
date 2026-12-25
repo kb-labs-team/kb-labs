@@ -31,7 +31,7 @@ async function writeFakeAdapter(platformRoot: string, pkgName: string, manifest:
   await writeFile(path.join(pkgDir, 'index.js'), 'export default {};\n');
 }
 
-describe('platform-adapter-config (ADR-0065)', () => {
+describe('platform-adapter-config (ADR-0066)', () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
@@ -147,7 +147,7 @@ describe('platform-adapter-config (ADR-0065)', () => {
     });
   });
 
-  // cases: S-421.1, S-183.2, S-183.3
+  // cases: S-427.1, S-183.2, S-183.3
   it('isolates multiple staged saves from live kb.config.jsonc until activation', async () => {
     const { root, initial } = await setupPlatform();
     const liveBefore = await readLivePlatformConfigRevision(root);

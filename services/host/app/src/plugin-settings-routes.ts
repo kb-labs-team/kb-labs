@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/host-app/plugin-settings-routes
  *
- * Host-owned `/api/v1/plugins/settings` API (ADR-0064 / S-417 / S-418).
+ * Host-owned `/api/v1/plugins/settings` API (ADR-0065 / S-417 / S-418).
  *
  * - `GET  /api/v1/plugins/settings?projectId=...&pluginId=...&scope=project|user`
  * - `PATCH /api/v1/plugins/settings`

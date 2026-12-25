@@ -48,7 +48,7 @@ type StatusResponse struct {
 	LastRestartOperation *RestartOperation `json:"lastRestartOperation,omitempty"`
 }
 
-// RestartOperation describes a durable two-phase async host restart (ADR-0065).
+// RestartOperation describes a durable two-phase async host restart (ADR-0066).
 type RestartOperation struct {
 	OperationID          string     `json:"operationId"`
 	Status               string     `json:"status"`

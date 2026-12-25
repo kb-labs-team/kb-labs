@@ -84,7 +84,7 @@ export type {
   LoadPlatformConfigResult,
 } from "./config-loader.js";
 
-// Live execution-scoped plugin settings resolver (ADR-0064).
+// Live execution-scoped plugin settings resolver (ADR-0065).
 export { createProjectExecutionConfigResolver } from "./execution-config-resolver.js";
 export type {
   CreateExecutionConfigResolverOptions,

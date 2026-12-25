@@ -1,4 +1,4 @@
-# ADR-0064: Execution-Scoped Plugin Settings and Personal Preferences
+# ADR-0065: Execution-Scoped Plugin Settings and Personal Preferences
 
 **Date:** 2026-12-25  
 **Status:** Accepted  

@@ -2,7 +2,7 @@
  * @module @kb-labs/studio-app/modules/admin/platform-adapters-editor
  *
  * Human-first, Linear/Vercel-craft Platform Adapters editor & async host
- * restart workflow (ADR-0065 / S-183 / S-419 / S-420 / S-421):
+ * restart workflow (ADR-0066 / S-183 / S-419 / S-426 / S-427):
  *   - 3 calm capability groups (AI & Models, Data & Storage, Observability & Notifications)
  *     in L1 inset hairline containers with 0 primary buttons on the list.
  *   - Clicking a capability row opens a focused `UIDrawer` inspector with humanized
@@ -178,7 +178,7 @@ export function PlatformAdaptersEditor() {
     }
   }, [snapshot?.lastRestartOperation?.operationId, snapshot?.lastRestartOperation?.status]);
 
-  // Poll /health?fresh=1 for bootId change and then durable operation status (S-420.2).
+  // Poll /health?fresh=1 for bootId change and then durable operation status (S-426.2).
   React.useEffect(() => {
     if (!restartingState) {
       return;

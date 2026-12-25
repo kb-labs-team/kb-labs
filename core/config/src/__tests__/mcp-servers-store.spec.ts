@@ -25,7 +25,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('mcp-servers-store (ADR-0066)', () => {
+describe('mcp-servers-store (ADR-0067)', () => {
   it('validates strict transport rules and ${KB_MCP_*} secret references', () => {
     const validHttp: McpServerConfig = {
       id: 'kb-labs',

@@ -145,7 +145,7 @@ export interface GatewayEmbedOptions {
   ) => Promise<boolean>;
   /** Callback invoked once ADR-0063 stores and PolicyPDP are initialized so embedding host routes share them. */
   onUserAuthReady?: (userAuth: UserAuthServerDeps) => void;
-  /** Optional host-supplied bootId, activeConfigRevision, and live admin capabilities metadata (ADR-0065). */
+  /** Optional host-supplied bootId, activeConfigRevision, and live admin capabilities metadata (ADR-0066). */
   platformAdmin?: GatewayPlatformAdminOptions;
   /** Optional project residency lookup (`local-only` / `prefer-local` / `prefer-cloud`). */
   resolveProjectResidency?: DistributedExecutionServerOptions['resolveProjectResidency'];

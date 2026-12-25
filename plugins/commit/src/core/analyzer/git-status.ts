@@ -127,7 +127,7 @@ function matchesBranchPattern(branch: string, pattern: string): boolean {
 
 /**
  * Check if branch is protected by mandatory platform branches unioned with
- * configured project/platform protected branches (ADR-0064).
+ * configured project/platform protected branches (ADR-0065).
  */
 export function isProtectedBranch(
   branch: string,

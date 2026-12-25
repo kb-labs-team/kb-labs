@@ -147,7 +147,7 @@ function renderPage(opts: {
   return { saveMcpServer, removeMcpServer, testMcpServer, getMcpServers };
 }
 
-describe('PlatformMcpPage (ADR-0066 / S-374.3 / S-374.9 / S-413.2)', () => {
+describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
   beforeEach(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,

@@ -154,7 +154,7 @@ export function assertHumanOperator(ctx: PluginContextV3): void {
 
 /**
  * Enforces `plugins:write` on shared project settings routes in secured mode
- * (ADR-0064 / S-417.6). In local mode, access stays unrestricted.
+ * (ADR-0065 / S-417.6). In local mode, access stays unrestricted.
  */
 export function assertProjectPluginsWrite(ctx: PluginContextV3): void {
   if (!isSecuredMode(ctx)) {

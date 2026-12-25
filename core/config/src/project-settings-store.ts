@@ -1,4 +1,4 @@
-/** Platform-owned project & user plugin settings store (ADR-0052, ADR-0064). */
+/** Platform-owned project & user plugin settings store (ADR-0052, ADR-0065). */
 
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -50,7 +50,7 @@ export function safeUserSettingsKey(userId: string, tenantId?: string): string {
   return slug ? `${slug}-${hash}` : `user-${hash}`;
 }
 
-/** Platform-owned durable file path for project-scoped user plugin preferences (ADR-0064). */
+/** Platform-owned durable file path for project-scoped user plugin preferences (ADR-0065). */
 export function userSettingsPath(options: UserSettingsStoreOptions): string {
   const home = options.root ?? resolveKbHome(options.env);
   const projectFile = projectSettingsFilePath(home, options.projectId);
@@ -85,7 +85,7 @@ export async function readProjectSettings(
   return (await readJsoncObjectIfExists(filePath, 'Project settings file')).data;
 }
 
-/** Read a user's personal plugin preferences for one registered project (ADR-0064). */
+/** Read a user's personal plugin preferences for one registered project (ADR-0065). */
 export async function readUserPluginSettings(
   options: UserSettingsStoreOptions,
 ): Promise<Record<string, unknown>> {
@@ -110,7 +110,7 @@ function isScalarSettingValue(value: unknown): boolean {
 }
 
 /**
- * Enforce deny-by-default `settings.userOverridable` allowlist (ADR-0064 §3).
+ * Enforce deny-by-default `settings.userOverridable` allowlist (ADR-0065 §3).
  * Only exact scalar dotted paths listed in `allowlist` may be written or reset at user scope.
  */
 export function validateUserOverridablePaths(
@@ -344,7 +344,7 @@ export async function patchProjectPluginSettings(
 
 /**
  * Atomically apply a batch of `set` / `unset` edits to one user's personal
- * plugin preferences for a project, strictly enforcing `userOverridable` (ADR-0064).
+ * plugin preferences for a project, strictly enforcing `userOverridable` (ADR-0065).
  */
 export async function patchUserPluginSettings(
   options: UserSettingsStoreOptions & PatchPluginSettingsOptions & {
@@ -440,7 +440,7 @@ function stableHash(value: unknown): string {
 }
 
 /**
- * Single shared resolver for plugin settings across CLI, Studio, and runtime (ADR-0064).
+ * Single shared resolver for plugin settings across CLI, Studio, and runtime (ADR-0065).
  * Precedence: manifest < generated < platform < local < container < project < overlay < user.
  */
 export async function resolvePluginSettingsDocument(

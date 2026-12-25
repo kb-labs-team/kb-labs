@@ -1,4 +1,4 @@
-# ADR-0065: Staged Platform Adapter Configuration and Async Launcher-Supervised Host Restart
+# ADR-0066: Staged Platform Adapter Configuration and Async Launcher-Supervised Host Restart
 
 **Date:** 2026-12-25  
 **Status:** Accepted  
@@ -137,4 +137,4 @@ current architecture has four gaps:
 - [ADR-0053](./0053-staged-platform-updates.md)
 - [ADR-0061](./0061-platform-trust-boundaries-and-capability-scoping.md)
 - [ADR-0063](./0063-pluggable-auth-adapters-and-project-rbac.md)
-- [S-183](../qa/scenarios/S-183-studio-platform-settings.md), [S-419](../qa/scenarios/S-419-studio-admin-adapter-configuration.md), [S-420](../qa/scenarios/S-420-managed-async-host-restart.md), [S-421](../qa/scenarios/S-421-staged-config-activation-and-recovery.md)
+- [S-183](../qa/scenarios/S-183-studio-platform-settings.md), [S-419](../qa/scenarios/S-419-studio-admin-adapter-configuration.md), [S-426](../qa/scenarios/S-426-managed-async-host-restart.md), [S-427](../qa/scenarios/S-427-staged-config-activation-and-recovery.md)

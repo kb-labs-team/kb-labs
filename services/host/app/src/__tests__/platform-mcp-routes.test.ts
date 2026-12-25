@@ -75,7 +75,7 @@ async function setupHost(opts: { authEnabled?: boolean; permissions?: string[]; 
   return { app, platformRoot, projectRoot, projectId };
 }
 
-describe('createPlatformMcpRoutes (ADR-0066)', () => {
+describe('createPlatformMcpRoutes (ADR-0067)', () => {
   it('supports platform CRUD, project overrides, inheritance, and builtin endpoint', async () => {
     const { app, projectId } = await setupHost();
     try {
@@ -362,7 +362,9 @@ describe('createPlatformMcpRoutes (ADR-0066)', () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
     const addr = server.address();
     if (!addr || typeof addr === 'string') {
       throw new Error('No address');
@@ -450,7 +452,9 @@ describe('createPlatformMcpRoutes (ADR-0066)', () => {
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
     const addr = server.address();
     if (!addr || typeof addr === 'string') {
       throw new Error('No address');

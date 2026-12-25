@@ -37,7 +37,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
 });
 
-describe("live execution-scoped config resolver (ADR-0064)", () => {
+describe("live execution-scoped config resolver (ADR-0065)", () => {
   // case: S-417.4
   // case: S-418.2
   it("resolves updated project and user settings on the next execution while keeping in-flight snapshots immutable", async () => {

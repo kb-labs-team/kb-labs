@@ -1,6 +1,6 @@
 /**
  * @module @kb-labs/studio-data-client/sources/platform-source
- * Platform configuration, adapter editor, and async host restart contracts (ADR-0065).
+ * Platform configuration, adapter editor, and async host restart contracts (ADR-0066).
  */
 
 import type { PlatformConfigPayload } from '@kb-labs/rest-api-contracts';

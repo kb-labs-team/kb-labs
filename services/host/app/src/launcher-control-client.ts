@@ -2,7 +2,7 @@
  * @module @kb-labs/host-app/launcher-control-client
  *
  * Thin loopback HTTP client for the `kb-create` launcher control channel
- * (ADR-0045, ADR-0065). Discovers `control.json` from the installation host
+ * (ADR-0045, ADR-0066). Discovers `control.json` from the installation host
  * state directory and authenticates with its bearer token (never setting Origin).
  */
 

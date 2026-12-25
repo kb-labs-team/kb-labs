@@ -57,7 +57,7 @@ afterEach(() => {
   setExecutionConfigResolver(undefined);
 });
 
-describe('execution-scoped plugin config (ADR-0064)', () => {
+describe('execution-scoped plugin config (ADR-0065)', () => {
   // case: S-418.3
   it('isolates concurrent multi-user and multi-plugin snapshots inside platformContext ALS', async () => {
     const seen: ExecutionConfigResolverInput[] = [];
@@ -105,15 +105,21 @@ describe('execution-scoped plugin config (ADR-0064)', () => {
 
     const [aliceCfg, bobCfg, agentsCfg] = await Promise.all([
       platformContext.run(alice.platform, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 15));
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 15);
+        });
         return alice.platform.config!.getConfig();
       }),
       platformContext.run(bob.platform, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 5);
+        });
         return bob.platform.config!.getConfig();
       }),
       platformContext.run(agents.platform, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 10);
+        });
         return agents.platform.config!.getConfig();
       }),
     ]);

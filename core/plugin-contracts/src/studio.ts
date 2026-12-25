@@ -60,7 +60,7 @@ export interface StudioPluginEntryV2 {
   menus: StudioMenuEntry[];
   navigation?: { section: StudioNavigationSection };
   panel?: StudioPanelEntry;
-  /** Custom Settings page reference validated against declared `pages` (ADR-0064). */
+  /** Custom Settings page reference validated against declared `pages` (ADR-0065). */
   settings?: StudioSettingsRef;
   /** True when the plugin declares `configSection` and `settings.schema`. */
   hasSettingsSchema?: boolean;

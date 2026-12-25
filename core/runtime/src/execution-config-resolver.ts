@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-runtime/execution-config-resolver
  *
- * Platform-owned live execution-scoped plugin config resolver (ADR-0064).
+ * Platform-owned live execution-scoped plugin config resolver (ADR-0065).
  *
  * Registered inside `kb-project-runtime` so every plugin execution resolves
  * the latest immutable snapshot (`manifest < ... < project < overlay < user`)

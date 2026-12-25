@@ -12,7 +12,7 @@
  *   5. `container`  `<platformRoot>/.kb/kb.config.override.json` (Helm/container topology)
  *   6. `project`    `$KB_HOME/state/<projectId>/config.jsonc`
  *   7. `overlay`    `$KB_HOME/state/<projectId>/overlays/*.jsonc`
- *   8. `user`       `$KB_HOME/state/<projectId>/users/<userKey>/config.jsonc` (opt-in preferences, ADR-0064)
+ *   8. `user`       `$KB_HOME/state/<projectId>/users/<userKey>/config.jsonc` (opt-in preferences, ADR-0065)
  *
  * The user config files are written ONLY by `setUserConfigValue`,
  * `unsetUserConfigValue`, and `patchUserConfigDocument`. One writer per file.

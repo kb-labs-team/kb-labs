@@ -59,7 +59,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('ADR-0064 plugin settings store & resolver', () => {
+describe('ADR-0065 plugin settings store & resolver', () => {
   // case: S-417.3
   it('applies atomic sparse batch PATCH and reset without materializing untouched defaults', async () => {
     const { platformRoot, storeRoot } = await makeTempRoots();

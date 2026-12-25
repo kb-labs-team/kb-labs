@@ -2,7 +2,7 @@
  * @module @kb-labs/studio-app/modules/plugins/utils/plugin-settings-navigation
  *
  * Resolves the Settings route and RBAC-filtered metadata for a plugin entry
- * (ADR-0064):
+ * (ADR-0065):
  *  - `mode: 'custom'` -> declared `studio.settings.pageId` route + `query`
  *  - `mode: 'schema'` -> generic `/marketplace/settings?pluginId=...` page
  *

@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/modules/admin/platform-mcp-page
  *
- * Studio Shell-owned Platform & Project MCP management page (ADR-0066):
+ * Studio Shell-owned Platform & Project MCP management page (ADR-0067):
  *   - Tab `servers`: Platform / Project scope switcher, built-in KB Labs MCP
  *     activation with explicit confirmation (`S-374.9`), server list with
  *     clear inheritance provenance, scrollable form/JSON drawer (`S-374.7`),

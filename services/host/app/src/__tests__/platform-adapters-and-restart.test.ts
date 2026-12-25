@@ -72,7 +72,7 @@ function makeFakeLauncher(overrides: Partial<LauncherControlClient> = {}): Launc
   };
 }
 
-describe('platform adapters & async host restart routes (ADR-0065)', () => {
+describe('platform adapters & async host restart routes (ADR-0066)', () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
@@ -237,7 +237,7 @@ describe('platform adapters & async host restart routes (ADR-0065)', () => {
     'x-csrf-token': 'csrf-123',
   };
 
-  // cases: S-183.1, S-183.2, S-183.3, S-183.4, S-419.1, S-419.2, S-419.3, S-421.1
+  // cases: S-183.1, S-183.2, S-183.3, S-183.4, S-419.1, S-419.2, S-419.3, S-427.1
   it('stages adapter updates atomically, exposes Set/Not set secret badges, and isolates live kb.config.jsonc', async () => {
     const sentinel = ['fixture', 'env', 'sentinel'].join('-');
     const f = await setupFixture({ env: { OPENAI_API_KEY: sentinel } });
@@ -279,7 +279,7 @@ describe('platform adapters & async host restart routes (ADR-0065)', () => {
         expect.arrayContaining(['platform.adapterOptions.llm.temperature', 'platform.adapterOptions.llm.maxTokens']),
       );
 
-      // Live config untouched (S-421.1)
+      // Live config untouched (S-427.1)
       expect(await readFile(path.join(f.platformRoot, '.kb', 'kb.config.jsonc'), 'utf8')).toBe(f.initialConfig);
 
       // Invalid option rejected (S-183.4)
@@ -385,7 +385,7 @@ describe('platform adapters & async host restart routes (ADR-0065)', () => {
     }
   });
 
-  // cases: S-183.5, S-419.4, S-419.5, S-420.5
+  // cases: S-183.5, S-419.4, S-419.5, S-426.5
   it('enforces RBAC, CSRF/Origin, multi-tenant scope, and authProvider owner protection', async () => {
     const f = await setupFixture({ multiTenantHost: true });
     try {
@@ -460,7 +460,7 @@ describe('platform adapters & async host restart routes (ADR-0065)', () => {
     }
   });
 
-  // cases: S-420.1, S-420.2, S-420.3, S-420.4
+  // cases: S-426.1, S-426.2, S-426.3, S-426.4
   it('handles active-work 409, two-phase async 202 + commit, deduplication, and manual mode', async () => {
     let blockWork = true;
     const launcher = makeFakeLauncher({
@@ -518,7 +518,9 @@ describe('platform adapters & async host restart routes (ADR-0065)', () => {
         operationId: 'rst_async_1',
         priorBootId: 'boot-1',
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 20);
+      });
       expect(launcher.commitRestart).toHaveBeenCalledWith('rst_async_1');
     } finally {
       await f.app.close();

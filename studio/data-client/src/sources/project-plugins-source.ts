@@ -2,7 +2,7 @@
  * @module @kb-labs/studio-data-client/sources/project-plugins-source
  *
  * Per-project plugin enable/disable (stage 6, second slice) and plugin
- * settings API contracts (ADR-0064). Backed by the host's `/api/v1/plugins`
+ * settings API contracts (ADR-0065). Backed by the host's `/api/v1/plugins`
  * and `/api/v1/plugins/settings` APIs.
  */
 

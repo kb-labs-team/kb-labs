@@ -790,7 +790,7 @@ export interface ManifestV3 {
   settings?: {
     schema: Record<string, unknown> | SchemaRef;
     defaults?: Record<string, unknown>;
-    /** Concrete scalar dotted paths explicitly allowed for per-user customization (ADR-0064). */
+    /** Concrete scalar dotted paths explicitly allowed for per-user customization (ADR-0065). */
     userOverridable?: readonly string[];
   };
 

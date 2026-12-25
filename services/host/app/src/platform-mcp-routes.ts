@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/host-app/platform-mcp-routes
  *
- * Host-owned platform & project MCP server registry routes (ADR-0066):
+ * Host-owned platform & project MCP server registry routes (ADR-0067):
  *
  *   - `GET    /api/v1/platform/mcp/servers?scope=platform|project&projectId=...`
  *   - `PUT    /api/v1/platform/mcp/servers`

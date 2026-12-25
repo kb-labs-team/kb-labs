@@ -34,7 +34,7 @@ type StagedConfigMeta struct {
 }
 
 // StagedActivation records an activated staged config so failed restarts can
-// roll back only user configuration to last-known-good (ADR-0065).
+// roll back only user configuration to last-known-good (ADR-0066).
 type StagedActivation struct {
 	Activated        bool
 	TargetPath       string

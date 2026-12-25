@@ -2,7 +2,7 @@
  * @module @kb-labs/core-config/platform-adapter-config
  *
  * Staged platform adapter configuration, allowlisted `${ENV_VAR}` secret
- * reference hygiene, and provider-switch isolation (ADR-0065).
+ * reference hygiene, and provider-switch isolation (ADR-0066).
  *
  * Live `kb.config.jsonc` is never mutated by Studio adapter edits until the
  * launcher activates the staged candidate during a managed restart.
@@ -181,7 +181,7 @@ export function lastKnownGoodConfigPath(platformRoot: string): string {
 
 /**
  * Checks whether an environment variable name is permitted for a `secret: true`
- * adapter configuration reference (ADR-0065). Denies host/runtime variables
+ * adapter configuration reference (ADR-0066). Denies host/runtime variables
  * like `HOME`, `PATH`, or internal control tokens.
  */
 export function isAllowlistedSecretEnvVar(

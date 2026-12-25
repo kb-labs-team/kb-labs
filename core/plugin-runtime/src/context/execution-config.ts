@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/plugin-runtime/context/execution-config
  *
- * Execution-scoped governed `IConfig` adapter (ADR-0064).
+ * Execution-scoped governed `IConfig` adapter (ADR-0065).
  *
  * Replaces process-global `globalThis.__KB_CONFIG_SECTION__` and direct
  * `globalThis.__KB_EFFECTIVE_CONFIG__` reads inside plugin handlers with an
