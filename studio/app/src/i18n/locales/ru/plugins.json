@@ -244,7 +244,18 @@
     "failedToLoadContent": "Не удалось загрузить содержимое",
     "detailsAria": "Сведения о пакете",
     "pluginDetailsAria": "Сведения о плагине",
-    "readmeAria": "README"
+    "readmeAria": "README",
+    "share": "Поделиться",
+    "shareTitle": "Поделиться: {name}",
+    "shareDescription": "Скопируйте команду CLI или очищенную спецификацию JSON. Токены, секреты и локальные пути исключены.",
+    "shareCommandLabel": "Команда установки (CLI)",
+    "shareCopyCommand": "Скопировать команду",
+    "sharePermissionsLabel": "Заявленные разрешения",
+    "sharePermissionsEmpty": "Дополнительные права не объявлены.",
+    "shareCapabilitiesLabel": "Заявленные возможности",
+    "shareSpecLabel": "Спецификация (JSON)",
+    "shareCopySpec": "Скопировать JSON",
+    "shareDone": "Готово"
   },
   "statusStrip": {
     "validManifest": "Манифест действителен",
