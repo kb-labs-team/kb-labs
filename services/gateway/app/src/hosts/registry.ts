@@ -313,7 +313,7 @@ export class HostRegistry {
     if (!stored) {return null;}
 
     // Warm cache
-    await this.cache.set(this.tokenKey(token), stored);
+    await this.cache.set(this.tokenKey(token), { ...stored, kind: 'host-runner' as const });
     return stored;
   }
 

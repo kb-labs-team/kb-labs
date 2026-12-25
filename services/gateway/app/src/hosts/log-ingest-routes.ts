@@ -420,7 +420,7 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
       // or synthetic admin calls are still rejected.
       let auth = request.authContext;
       if (!auth || auth.type !== 'machine') {
-        const resolved = await resolveToken(headerBearer, deps.cache, deps.jwtConfig);
+        const resolved = await resolveToken(headerBearer, deps.cache, deps.jwtConfig, deps.hostRegistry);
         if (!resolved.ok) {
           return sendAuthError(reply, 401, undefined, `Invalid machine token (${resolved.reason}).`);
         }

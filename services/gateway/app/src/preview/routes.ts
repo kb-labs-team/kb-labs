@@ -291,6 +291,7 @@ export interface PreviewTunnelOptions {
   readonly pdp?: IPolicyDecisionPoint;
   readonly cache: ICache;
   readonly jwtConfig: JwtConfig;
+  readonly hostRegistry?: Pick<HostRegistry, 'get'> & Partial<Pick<HostRegistry, 'resolveToken'>>;
   readonly previewProxy?: PreviewProxyHandler;
   readonly now?: () => number;
   readonly resolveProjectResidency?: (
@@ -565,7 +566,15 @@ export function registerPreviewDomainHook(
         });
       }
     } else if (bearer) {
-      const verification = await resolveToken(bearer, options.cache, options.jwtConfig);
+      const hostTokenResolver = options.hostRegistry?.resolveToken
+        ? { resolveToken: (token: string) => options.hostRegistry!.resolveToken!(token) }
+        : undefined;
+      const verification = await resolveToken(
+        bearer,
+        options.cache,
+        options.jwtConfig,
+        hostTokenResolver,
+      );
       if (!verification.ok) {
         return reply.code(401).send({
           ok: false,
@@ -695,7 +704,7 @@ export function registerPreviewDomainHook(
 export interface PreviewRouteOptions {
   readonly authEnabled?: boolean;
   readonly pdp?: IPolicyDecisionPoint;
-  readonly hostRegistry?: Pick<HostRegistry, 'get'>;
+  readonly hostRegistry?: Pick<HostRegistry, 'get'> & Partial<Pick<HostRegistry, 'resolveToken'>>;
   readonly resolveProjectResidency?: (
     projectId: string,
     namespaceId: string,

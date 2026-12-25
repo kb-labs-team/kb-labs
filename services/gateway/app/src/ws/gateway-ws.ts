@@ -131,6 +131,7 @@ async function authenticateWsUpgrade(
   cache: ICache,
   jwtConfig: JwtConfig,
   options?: GatewayWsOptions,
+  hostRegistry?: HostRegistry,
 ): Promise<WsAuthResult> {
   const bearer = extractBearerToken(req.headers.authorization);
   const cookieToken = parseCookieValue(req.headers.cookie, COOKIE_ACCESS);
@@ -384,7 +385,7 @@ async function authenticateWsUpgrade(
       };
     }
 
-    const verification = await resolveToken(bearer, cache, jwtConfig);
+    const verification = await resolveToken(bearer, cache, jwtConfig, hostRegistry);
     if (!verification.ok) {
       return { kind: 'unauthorized' };
     }
@@ -727,7 +728,7 @@ export function attachGatewayWs(
       }
     }
 
-    authenticateWsUpgrade(req, cache, jwtConfig, options)
+    authenticateWsUpgrade(req, cache, jwtConfig, options, hostRegistry)
       .then((result) => {
         if (socket.destroyed) {
           return;

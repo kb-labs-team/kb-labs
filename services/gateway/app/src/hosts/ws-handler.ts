@@ -92,7 +92,7 @@ export function createWsHandler(
       rejectHello(new Error('Socket closed before hello'));
     });
 
-    const tokenEntry = await resolveToken(token, cache, jwtConfig);
+    const tokenEntry = await resolveToken(token, cache, jwtConfig, registry);
     if (!tokenEntry.ok || tokenEntry.payload.type !== 'machine') {
       clearTimeout(helloTimeout);
       logDiagnosticEvent(logger, {

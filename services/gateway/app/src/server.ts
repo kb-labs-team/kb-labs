@@ -324,6 +324,13 @@ export async function createServer(
   // visible when the global auth hook validates the request.
   await app.register(fastifyCookie);
 
+  if (!registry) {
+    gatewayLogger.warn(
+      "No persistent HostRegistry injected — hosts will be lost on restart",
+    );
+  }
+  const hostRegistry = registry ?? new HostRegistry(cache);
+
   // Isolated preview domain tunnel (`S-424`): intercept requests targeting
   // `*.<previewDomain>` before Studio/auth hooks so Studio cookies never leak.
   if (previewManager && distributedExecution?.previewDomain) {
@@ -334,6 +341,7 @@ export async function createServer(
       pdp: userAuth?.pdp,
       cache,
       jwtConfig,
+      hostRegistry,
       previewProxy: distributedExecution.previewProxy,
       now: distributedExecution.now,
       resolveProjectResidency: distributedExecution.resolveProjectResidency,
@@ -347,6 +355,7 @@ export async function createServer(
     studioEnabled,
     internalSecret: effectiveInternalSecret,
     webhookManifests,
+    hostTokenResolver: hostRegistry,
     localSimulatePermissions: config.policy?.localSimulatePermissions,
     ...(userAuth?.projectMemberships ? {
       getLocalSimulatePermissions: async () => {
@@ -1048,13 +1057,6 @@ export async function createServer(
     );
 
     // Host registration (public)
-    // Use injected registry (with persistence) or fallback to cache-only
-    if (!registry) {
-      gatewayLogger.warn(
-        "No persistent HostRegistry injected — hosts will be lost on restart",
-      );
-    }
-    const hostRegistry = registry ?? new HostRegistry(cache);
     const parseHostEnrollmentBody = (
       body: unknown,
     ):
@@ -2914,7 +2916,7 @@ export async function createServer(
     cache,
     jwtConfig,
     logger,
-    registry,
+    hostRegistry,
     socketWsUpstreams,
     projectWsServer,
     {

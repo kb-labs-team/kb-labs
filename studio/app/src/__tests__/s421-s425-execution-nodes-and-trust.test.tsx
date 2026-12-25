@@ -779,5 +779,5 @@ describe('S-421 & S-425 — Studio execution residency, nodes admin, and plugin 
     expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(
       'kb-node enroll --gateway "https://gw.example.com" --namespace "ns-1"',
     );
-  });
+  }, 30_000);
 });

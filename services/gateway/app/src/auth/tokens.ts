@@ -30,19 +30,25 @@ export function authRejectionEnvelope(
   });
 }
 
+export interface HostTokenResolver {
+  resolveToken(token: string): Promise<{ hostId: string; namespaceId: string } | null>;
+}
+
 /**
  * Resolve a Bearer token to an AuthContext.
  *
  * Priority:
  *   1. JWT verification (machine tokens issued via /auth/token).
  *   2. Host-registry opaque token (issued by /hosts/register, stored in cache
- *      as host:token:{uuid}). These are runtime-issued tokens for WebSocket agents,
- *      distinct from the removed static pre-seeded config tokens.
+ *      as host:token:{uuid} with optional durable fallback via hostTokenResolver).
+ *      These are runtime-issued tokens for WebSocket agents, distinct from the
+ *      removed static pre-seeded config tokens.
  */
 export async function resolveToken(
   token: string,
   cache: ICache,
   jwtConfig: JwtConfig,
+  hostTokenResolver?: HostTokenResolver,
 ): Promise<TokenVerification<AuthContext>> {
   const authService = new AuthService(cache, jwtConfig);
 
@@ -52,7 +58,7 @@ export async function resolveToken(
 
   // Fallback: host-registry opaque token (issued by /hosts/register).
   // Permissions default to ['host:connect'] for backward compatibility.
-  const hostEntry = await cache.get<{
+  let hostEntry = await cache.get<{
     hostId: string;
     namespaceId: string;
     permissions?: string[];
@@ -60,6 +66,16 @@ export async function resolveToken(
   }>(
     `host:token:${token}`,
   );
+  if (!hostEntry && hostTokenResolver) {
+    const stored = await hostTokenResolver.resolveToken(token);
+    if (stored) {
+      hostEntry = {
+        hostId: stored.hostId,
+        namespaceId: stored.namespaceId,
+        kind: 'host-runner',
+      };
+    }
+  }
   if (hostEntry) {
     const isHostRunner = token.startsWith('kbl_host_') || hostEntry.kind === 'host-runner';
     return { ok: true, payload: {
