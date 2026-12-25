@@ -638,6 +638,11 @@
   "marketplace": {
     "sources": [
       {
+        "kind": "registry",
+        "url": "https://api.kblabs.ru/api/v1/registry",
+        "signingPublicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n"
+      },
+      {
         "kind": "npm",
         "url": "https://registry.npmjs.org"
       }

@@ -42,7 +42,9 @@ describe("Marketplace image default config", () => {
     tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "kb-marketplace-image-default-"));
     const configPath = path.join(tempRoot, ".kb", "kb.config.json");
     execFileSync(process.execPath, [producerPath, configPath], { cwd: workspaceRoot });
-    const generatedConfig = JSON.parse(await fs.readFile(configPath, "utf8")) as { marketplace: { sources: Array<{ url: string }> } };
+    const generatedConfig = JSON.parse(await fs.readFile(configPath, "utf8")) as {
+      marketplace: { sources: Array<{ kind: string; url: string; signingPublicKey?: string }> };
+    };
     mocks.createServer.mockResolvedValue({
       listen: vi.fn(),
       close: vi.fn(),
@@ -64,11 +66,22 @@ describe("Marketplace image default config", () => {
     } as unknown as Parameters<typeof setup>[0];
     await expect(setup(context)).resolves.toBeTypeOf("function");
 
+    expect(generatedConfig.marketplace.sources.map(({ kind, url }) => ({ kind, url }))).toEqual([
+      { kind: "registry", url: "https://api.kblabs.ru/api/v1/registry" },
+      { kind: "npm", url: "https://registry.npmjs.org" },
+    ]);
     expect(mocks.MarketplaceService).toHaveBeenCalledWith(expect.objectContaining({
-      sources: [expect.objectContaining({ options: expect.objectContaining({
-        registryUrl: generatedConfig.marketplace.sources[0]?.url,
-        redactSensitiveValues: expect.any(Function),
-      }) })],
+      sources: [
+        expect.objectContaining({ options: expect.objectContaining({
+          registryUrl: generatedConfig.marketplace.sources[0]?.url,
+          signingPublicKey: generatedConfig.marketplace.sources[0]?.signingPublicKey,
+        }) }),
+        expect.objectContaining({ options: expect.objectContaining({
+          registryUrl: generatedConfig.marketplace.sources[1]?.url,
+          redactSensitiveValues: expect.any(Function),
+        }) }),
+      ],
+      registryCatalog: expect.objectContaining({ url: generatedConfig.marketplace.sources[0]?.url }),
     }));
   });
 
