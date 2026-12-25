@@ -4,6 +4,10 @@ import {
   UIAreaChart,
   UIButton,
   UICol,
+  UICopyButton,
+  UIDescriptions,
+  UIDescriptionsItem,
+  UIDrawer,
   UIEmptyState,
   UIIcon,
   UILineChart,
@@ -22,7 +26,9 @@ import {
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import {
+  buildThrottledTickSet,
   formatBytes,
+  formatDaysToQuota,
   formatEntityLabel,
   formatRelativeTime,
   formatShortDateTime,
@@ -61,6 +67,7 @@ export default function OverviewPage() {
   const collectMutation = useMutateData<{ mode: 'fast' | 'slow' }, unknown>('/v1/plugins/ops/collect', 'POST');
   const { navigate } = useNavigation();
   const [incidentFilterChoice, setIncidentFilterChoice] = useState<'open' | 'all' | null>(null);
+  const [selectedIncident, setSelectedIncident] = useState<IncidentRow | null>(null);
 
   const openIncidents = useMemo(
     () => (data?.incidents ?? []).filter((inc) => inc.status === 'open'),
@@ -144,6 +151,10 @@ export default function OverviewPage() {
         { time: formatShortDateTime(snap.collectedAt, locale), value: snap.disk.usedPct, metric: t('overview.chart.diskPct', undefined, 'Disk %') },
       ])
     : [];
+  const hostTickSet = buildThrottledTickSet(
+    validHostSamples.map((snap) => formatShortDateTime(snap.collectedAt, locale)),
+    5,
+  );
 
   const primaryBucketHistory = primaryBucket
     ? data.bucketHistory.filter((s) => s.bucketId === primaryBucket.bucketId)
@@ -157,6 +168,11 @@ export default function OverviewPage() {
         gb: Math.round((sample.usedBytes / 1_000_000_000) * 1000) / 1000,
       }))
     : [];
+  const bucketTickSet = buildThrottledTickSet(
+    bucketChartData.map((sample) => sample.time),
+    5,
+  );
+  const bucketQuotaForecast = formatDaysToQuota(primaryBucket?.forecast?.daysToQuota, t);
 
   const filteredIncidents = incidentFilter === 'open' ? openIncidents : data.incidents;
 
@@ -521,7 +537,24 @@ export default function OverviewPage() {
 
               <div style={{ borderTop: '1px solid var(--border-primary)', marginTop: 12, paddingTop: 12 }}>
                 {showHostTrend ? (
-                  <UILineChart data={hostChartData} xField="time" yField="value" colorField="metric" height={165} />
+                  <UILineChart
+                    data={hostChartData}
+                    xField="time"
+                    yField="value"
+                    colorField="metric"
+                    height={170}
+                    axis={{
+                      x: {
+                        tick: false,
+                        labelAutoRotate: false,
+                        labelAutoHide: true,
+                        labelFormatter: (value: string) => (hostTickSet.has(value) ? value : ''),
+                      },
+                      y: {
+                        labelFormatter: (value: number) => `${value}%`,
+                      },
+                    }}
+                  />
                 ) : (
                   <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
                     {t(
@@ -589,17 +622,40 @@ export default function OverviewPage() {
                             ' · latest Restic {time}',
                           )
                         : ''}
-                      {primaryBucket.forecast?.daysToQuota !== null && primaryBucket.forecast?.daysToQuota !== undefined
-                        ? t(
-                            'overview.backups.forecast',
-                            { days: primaryBucket.forecast.daysToQuota, rate: primaryBucket.forecast.mbPerDay },
-                            ' · ~{days}d to quota ({rate} MB/d)',
-                          )
+                      {bucketQuotaForecast
+                        ? bucketQuotaForecast.stable
+                          ? t(
+                              'overview.backups.forecastCapped',
+                              { horizon: bucketQuotaForecast.value, status: t('common.stable', undefined, 'Stable') },
+                              ' · {horizon} to quota ({status})',
+                            )
+                          : t(
+                              'overview.backups.forecast',
+                              { days: primaryBucket.forecast?.daysToQuota ?? 0, rate: primaryBucket.forecast?.mbPerDay ?? 0 },
+                              ' · ~{days}d to quota ({rate} MB/d)',
+                            )
                         : ''}
                     </div>
                     {bucketChartData.length > 0 && (
                       <div style={{ marginTop: 4 }}>
-                        <UIAreaChart data={bucketChartData} xField="time" yField="gb" height={120} />
+                        <UIAreaChart
+                          data={bucketChartData}
+                          xField="time"
+                          yField="gb"
+                          height={130}
+                          axis={{
+                            x: {
+                              tick: false,
+                              labelAutoRotate: false,
+                              labelAutoHide: true,
+                              labelFormatter: (value: string) => (bucketTickSet.has(value) ? value : ''),
+                            },
+                            y: {
+                              title: 'GB',
+                              labelFormatter: (value: number) => `${value.toFixed(2)} GB`,
+                            },
+                          }}
+                        />
                       </div>
                     )}
                   </div>
@@ -718,13 +774,53 @@ export default function OverviewPage() {
             ariaLabel={t('overview.incidents.ariaLabel', undefined, 'Ops incidents')}
             dataSource={filteredIncidents}
             rowKey="id"
+            tableLayout="fixed"
             pagination={filteredIncidents.length > 10 ? { pageSize: 10 } : false}
+            onRow={(row) => ({
+              onClick: () => setSelectedIncident(row),
+            })}
+            mobileCardRender={(row) => {
+              const sevLabel = translateSeverity(row.severity);
+              const { name } = formatEntityLabel(row.entityId);
+              return (
+                <div className="kb-ops-mobile-card">
+                  <div className="kb-ops-mobile-card-row">
+                    {row.status === 'resolved' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)' }}>
+                        <StatusDot tone="neutral" label={t('incident.ariaResolved', { severity: sevLabel }, '{severity} (resolved)')} />
+                        {sevLabel}
+                      </span>
+                    ) : row.severity === 'critical' ? (
+                      <UITag variant="error">{sevLabel}</UITag>
+                    ) : row.severity === 'warn' ? (
+                      <UITag variant="warning">{sevLabel}</UITag>
+                    ) : (
+                      <UITag variant="info">{sevLabel}</UITag>
+                    )}
+                    {row.status === 'open' ? (
+                      <UITag variant="warning">{t('incident.status.open', undefined, 'open')}</UITag>
+                    ) : (
+                      <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('incident.status.resolved', undefined, 'resolved')}</span>
+                    )}
+                  </div>
+                  <div style={{ fontFamily: MONO_FONT, fontSize: 12, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+                    {name}
+                  </div>
+                  <div className="kb-ops-incident-summary" style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                    {row.summary}
+                  </div>
+                  <div className="kb-ops-mobile-card-meta">
+                    <span>{formatShortDateTime(row.openedAt, locale)} ({formatRelativeTime(row.openedAt, t)})</span>
+                  </div>
+                </div>
+              );
+            }}
             columns={[
               {
                 key: 'severity',
                 title: t('overview.incidents.colSeverity', undefined, 'Severity'),
                 dataIndex: 'severity',
-                width: 120,
+                width: 108,
                 render: (_: unknown, row) => {
                   const sev = row.severity;
                   const sevLabel = translateSeverity(sev);
@@ -745,12 +841,13 @@ export default function OverviewPage() {
                 key: 'entityId',
                 title: t('overview.incidents.colEntity', undefined, 'Entity'),
                 dataIndex: 'entityId',
-                width: 210,
+                width: 170,
+                responsive: ['lg'],
                 render: (val: unknown) => {
                   const { scope, name } = formatEntityLabel(String(val));
                   return (
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontFamily: MONO_FONT, fontSize: 12, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={String(val)}>
+                      <div className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12, color: 'var(--text-primary)' }} title={String(val)}>
                         {name}
                       </div>
                       {scope && <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{scope}</div>}
@@ -762,13 +859,33 @@ export default function OverviewPage() {
                 key: 'summary',
                 title: t('overview.incidents.colSummary', undefined, 'Summary'),
                 dataIndex: 'summary',
-                render: (val: unknown) => <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-primary)' }}>{String(val)}</span>,
+                render: (val: unknown, row) => (
+                  <button
+                    type="button"
+                    aria-label={t('overview.incidents.inspectAria', undefined, 'Inspect incident details')}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedIncident(row);
+                    }}
+                    style={{
+                      all: 'unset',
+                      display: 'block',
+                      width: '100%',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span className="kb-ops-incident-summary" style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-primary)' }}>
+                      {String(val)}
+                    </span>
+                  </button>
+                ),
               },
               {
                 key: 'status',
                 title: t('overview.incidents.colStatus', undefined, 'Status'),
                 dataIndex: 'status',
-                width: 96,
+                width: 92,
                 render: (val: unknown) =>
                   val === 'open' ? (
                     <UITag variant="warning">{t('incident.status.open', undefined, 'open')}</UITag>
@@ -780,13 +897,15 @@ export default function OverviewPage() {
                 key: 'openedAt',
                 title: t('overview.incidents.colOpened', undefined, 'Opened'),
                 dataIndex: 'openedAt',
-                width: 190,
+                width: 165,
+                responsive: ['md'],
                 render: (val: unknown) => {
                   const iso = String(val);
                   return (
                     <span
                       title={iso}
-                      style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}
+                      className="kb-ops-table-ellipsis"
+                      style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}
                     >
                       {formatShortDateTime(iso, locale)}{' '}
                       <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso, t)})</span>
@@ -798,6 +917,64 @@ export default function OverviewPage() {
           />
         </Surface>
       </UIStack>
+
+      <UIDrawer
+        open={Boolean(selectedIncident)}
+        title={t('overview.incidents.drawerTitle', undefined, 'Incident details')}
+        width={520}
+        mobileBottomSheet
+        onClose={() => setSelectedIncident(null)}
+      >
+        {selectedIncident && (
+          <UIStack spacing={4} align="stretch">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {selectedIncident.severity === 'critical' ? (
+                <UITag variant="error">{translateSeverity(selectedIncident.severity)}</UITag>
+              ) : selectedIncident.severity === 'warn' ? (
+                <UITag variant="warning">{translateSeverity(selectedIncident.severity)}</UITag>
+              ) : (
+                <UITag variant="info">{translateSeverity(selectedIncident.severity)}</UITag>
+              )}
+              {selectedIncident.status === 'open' ? (
+                <UITag variant="warning">{t('incident.status.open', undefined, 'open')}</UITag>
+              ) : (
+                <UITag>{t('incident.status.resolved', undefined, 'resolved')}</UITag>
+              )}
+            </div>
+            <UIDescriptions column={1} size="small" bordered wrapValues>
+              <UIDescriptionsItem label={t('overview.incidents.fieldEntity', undefined, 'Entity')}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontFamily: MONO_FONT, fontSize: 12, overflowWrap: 'anywhere' }}>{selectedIncident.entityId}</span>
+                  <UICopyButton value={selectedIncident.entityId} size="small" aria-label={t('common.copy', undefined, 'Copy')} />
+                </span>
+              </UIDescriptionsItem>
+              <UIDescriptionsItem label={t('overview.incidents.fieldKind', undefined, 'Kind')}>
+                <span style={{ fontFamily: MONO_FONT, fontSize: 12 }}>{selectedIncident.kind}</span>
+              </UIDescriptionsItem>
+              <UIDescriptionsItem label={t('overview.incidents.fieldSummary', undefined, 'Summary')}>
+                <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selectedIncident.summary}</span>
+              </UIDescriptionsItem>
+              <UIDescriptionsItem label={t('overview.incidents.fieldOpened', undefined, 'Opened')}>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {formatShortDateTime(selectedIncident.openedAt, locale)} ({formatRelativeTime(selectedIncident.openedAt, t)})
+                </span>
+              </UIDescriptionsItem>
+              <UIDescriptionsItem label={t('overview.incidents.fieldLastSeen', undefined, 'Last seen')}>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {formatShortDateTime(selectedIncident.lastSeenAt, locale)} ({formatRelativeTime(selectedIncident.lastSeenAt, t)})
+                </span>
+              </UIDescriptionsItem>
+              {selectedIncident.resolvedAt && (
+                <UIDescriptionsItem label={t('overview.incidents.fieldResolved', undefined, 'Resolved')}>
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {formatShortDateTime(selectedIncident.resolvedAt, locale)} ({formatRelativeTime(selectedIncident.resolvedAt, t)})
+                  </span>
+                </UIDescriptionsItem>
+              )}
+            </UIDescriptions>
+          </UIStack>
+        )}
+      </UIDrawer>
     </UIPage>
   );
 }

@@ -78,14 +78,47 @@ export default function EndpointsPage() {
               ariaLabel={t('endpoints.tableAriaLabel', undefined, 'HTTPS endpoints')}
               dataSource={data.endpoints}
               rowKey="endpointId"
+              tableLayout="fixed"
               pagination={false}
+              mobileCardRender={(row) => {
+                const statusLabel = row.statusCode !== undefined
+                  ? t('common.httpCode', { code: row.statusCode }, 'HTTP {code}')
+                  : t('endpoints.errorStatus', undefined, 'ERROR');
+                const tlsToneValue = row.tlsDaysRemaining !== undefined ? tlsTone(row.tlsDaysRemaining) : 'neutral';
+                return (
+                  <div className="kb-ops-mobile-card">
+                    <div className="kb-ops-mobile-card-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <StatusDot tone={row.ok ? 'ok' : 'error'} label={row.ok ? t('status.reachable', undefined, 'reachable') : t('status.error', undefined, 'error')} />
+                        <span className="kb-ops-table-ellipsis" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                          {row.label ?? row.endpointId}
+                        </span>
+                      </div>
+                      <span style={{ fontFamily: MONO_FONT, fontSize: 12, color: row.ok ? 'var(--text-secondary)' : 'var(--error)', flexShrink: 0 }}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <div className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 11.5, color: 'var(--text-tertiary)' }} title={row.url}>
+                      {row.url}
+                    </div>
+                    <div className="kb-ops-mobile-card-meta">
+                      <span>{row.latencyMs !== undefined ? t('common.ms', { value: row.latencyMs }, '{value} ms') : '—'}</span>
+                      <span style={{ color: tlsToneValue === 'error' ? 'var(--error)' : tlsToneValue === 'warn' ? 'var(--warning)' : 'var(--text-secondary)' }}>
+                        TLS: {row.tlsDaysRemaining !== undefined ? t('common.daysShort', { count: row.tlsDaysRemaining }, '{count}d') : row.tlsError ? t('common.unavailable', undefined, 'unavailable') : '—'}
+                      </span>
+                      <span>{formatRelativeTime(row.checkedAt, t)}</span>
+                    </div>
+                  </div>
+                );
+              }}
               columns={[
                 {
                   key: 'endpointId',
                   title: t('endpoints.colEndpoint', undefined, 'Endpoint'),
+                  ellipsis: true,
                   render: (_, row) => (
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                      <div className="kb-ops-table-ellipsis" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
                         {row.label ?? row.endpointId}
                       </div>
                       {row.url.startsWith('http://') || row.url.startsWith('https://') ? (
@@ -93,6 +126,8 @@ export default function EndpointsPage() {
                           href={row.url}
                           target="_blank"
                           rel="noreferrer"
+                          title={row.url}
+                          className="kb-ops-table-ellipsis"
                           style={{
                             fontFamily: MONO_FONT,
                             fontSize: 11.5,
@@ -104,6 +139,8 @@ export default function EndpointsPage() {
                         </a>
                       ) : (
                         <span
+                          title={row.url}
+                          className="kb-ops-table-ellipsis"
                           style={{
                             fontFamily: MONO_FONT,
                             fontSize: 11.5,
@@ -119,7 +156,7 @@ export default function EndpointsPage() {
                 {
                   key: 'status',
                   title: t('endpoints.colStatus', undefined, 'Status'),
-                  width: 120,
+                  width: 108,
                   render: (_, row) => (
                     <span
                       style={{
@@ -127,7 +164,7 @@ export default function EndpointsPage() {
                         alignItems: 'center',
                         gap: 6,
                         fontFamily: MONO_FONT,
-                        fontSize: 12.5,
+                        fontSize: 12,
                         color: row.ok ? 'var(--text-secondary)' : 'var(--error)',
                         whiteSpace: 'nowrap',
                       }}
@@ -145,10 +182,10 @@ export default function EndpointsPage() {
                 {
                   key: 'latencyMs',
                   title: t('endpoints.colLatency', undefined, 'Latency'),
-                  width: 96,
+                  width: 82,
                   align: 'right',
                   render: (_, row) => (
-                    <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                       {row.latencyMs !== undefined ? t('common.ms', { value: row.latencyMs }, '{value} ms') : '—'}
                     </span>
                   ),
@@ -156,17 +193,17 @@ export default function EndpointsPage() {
                 {
                   key: 'tls',
                   title: t('endpoints.colTlsExpiry', undefined, 'TLS expiry'),
-                  width: 180,
+                  width: 152,
                   render: (_, row) => {
                     if (row.tlsDaysRemaining !== undefined) {
                       const tone = tlsTone(row.tlsDaysRemaining);
                       return (
                         <span
+                          className="kb-ops-table-ellipsis"
                           style={{
                             fontSize: 12.5,
                             fontVariantNumeric: 'tabular-nums',
                             color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)',
-                            whiteSpace: 'nowrap',
                           }}
                         >
                           {t('common.daysShort', { count: row.tlsDaysRemaining }, '{count}d')}
@@ -188,7 +225,8 @@ export default function EndpointsPage() {
                 {
                   key: 'checkedAt',
                   title: t('endpoints.colChecked', undefined, 'Checked'),
-                  width: 120,
+                  width: 108,
+                  responsive: ['md'],
                   align: 'right',
                   dataIndex: 'checkedAt',
                   render: (val: unknown) => {
@@ -214,14 +252,37 @@ export default function EndpointsPage() {
                 ariaLabel={t('endpoints.hostCertsAriaLabel', undefined, 'Host TLS certificates')}
                 dataSource={hostCerts}
                 rowKey={(r) => `${r.hostId}:${r.name}`}
+                tableLayout="fixed"
                 pagination={false}
+                mobileCardRender={(row) => {
+                  const tone = tlsTone(row.daysRemaining);
+                  return (
+                    <div className="kb-ops-mobile-card">
+                      <div className="kb-ops-mobile-card-row">
+                        <span className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                          {row.name}
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontVariantNumeric: 'tabular-nums', color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)', flexShrink: 0 }}>
+                          <StatusDot tone={tone} label={t('endpoints.daysLeftAria', { days: row.daysRemaining }, '{days, plural, one {# day left} other {# days left}}')} />
+                          {t('common.daysShort', { count: row.daysRemaining }, '{count}d')}
+                        </span>
+                      </div>
+                      <div className="kb-ops-mobile-card-meta">
+                        <span>{row.hostLabel}</span>
+                        <span>{formatShortDate(row.notAfter, locale)}</span>
+                      </div>
+                    </div>
+                  );
+                }}
                 columns={[
                   {
                     key: 'hostLabel',
                     title: t('endpoints.colHost', undefined, 'Host'),
-                    width: 180,
+                    width: 140,
+                    responsive: ['md'],
+                    ellipsis: true,
                     render: (_, row) => (
-                      <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                      <span className="kb-ops-table-ellipsis" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                         {row.hostLabel}
                       </span>
                     ),
@@ -230,8 +291,9 @@ export default function EndpointsPage() {
                     key: 'name',
                     title: t('endpoints.colCertificate', undefined, 'Certificate'),
                     dataIndex: 'name',
+                    ellipsis: true,
                     render: (val: unknown) => (
-                      <span style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                      <span className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }} title={String(val)}>
                         {String(val)}
                       </span>
                     ),
@@ -239,9 +301,9 @@ export default function EndpointsPage() {
                   {
                     key: 'notAfter',
                     title: t('endpoints.colExpires', undefined, 'Expires'),
-                    width: 150,
+                    width: 132,
                     render: (_, row) => (
-                      <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
+                      <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                         {formatShortDate(row.notAfter, locale)}
                       </span>
                     ),
@@ -249,7 +311,7 @@ export default function EndpointsPage() {
                   {
                     key: 'daysRemaining',
                     title: t('endpoints.colDaysRemaining', undefined, 'Days remaining'),
-                    width: 140,
+                    width: 118,
                     align: 'right',
                     render: (_, row) => {
                       const tone = tlsTone(row.daysRemaining);

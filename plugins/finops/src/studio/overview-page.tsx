@@ -149,8 +149,8 @@ export default function OverviewPage() {
           ? 'warning'
           : 'default') as 'error' | 'warning' | 'default',
       hint: data.budgetLimit
-        ? `${formatPercent(data.budgetPct ?? 0, { digits: 0 })} of ${formatMoney(data.budgetLimit, data.baseCurrency)}`
-        : `${formatMoney(data.renewals.yearlyBurn, data.baseCurrency)} / yr`,
+        ? t('overview.hint.budgetPct', { pct: formatPercent(data.budgetPct ?? 0, { digits: 0 }), limit: formatMoney(data.budgetLimit, data.baseCurrency) }, '{pct} of {limit}')
+        : t('overview.hint.yearly', { amount: formatMoney(data.renewals.yearlyBurn, data.baseCurrency) }, '{amount} / yr'),
     },
     {
       key: 'due14',
@@ -158,22 +158,22 @@ export default function OverviewPage() {
       value: formatMoney(data.renewals.dueNext14d, data.baseCurrency),
       tone: (data.renewals.overdueCount > 0 ? 'error' : data.renewals.dueSoonCount > 0 ? 'warning' : 'default') as 'error' | 'warning' | 'default',
       hint: data.renewals.overdueCount > 0
-        ? `${data.renewals.overdueCount} overdue`
-        : `${data.renewals.dueSoonCount} due soon`,
+        ? t('overview.hint.overdueCount', { count: data.renewals.overdueCount }, '{count} overdue')
+        : t('overview.hint.dueSoonCount', { count: data.renewals.dueSoonCount }, '{count} due soon'),
     },
     {
       key: 'ciBillable',
       label: t('overview.metrics.ciBillable', undefined, 'CI billable min'),
       value: formatNumber(data.ci.totalBillableMinutes),
       tone: 'default' as const,
-      hint: `${data.ci.dailyRunnerHours} runner-hrs/day`,
+      hint: t('overview.hint.runnerHrsPerDay', { hours: data.ci.dailyRunnerHours }, '{hours} runner-hrs/day'),
     },
     {
       key: 'ciWasted',
       label: t('overview.metrics.ciWasted', undefined, 'Wasted CI share'),
       value: formatPercent(data.ci.wastedSharePct, { digits: 1 }),
       tone: (data.ci.wastedSharePct >= 50 ? 'error' : data.ci.wastedSharePct >= 35 ? 'warning' : 'default') as 'error' | 'warning' | 'default',
-      hint: `${formatNumber(data.ci.totalWastedBillableMinutes)} wasted min`,
+      hint: t('overview.hint.wastedMin', { count: formatNumber(data.ci.totalWastedBillableMinutes) }, '{count} wasted min'),
     },
   ];
 
@@ -272,7 +272,7 @@ export default function OverviewPage() {
                           {item.name}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                          {item.nextDueDate} · {formatDueDelta(item.daysUntilDue)}
+                          {item.nextDueDate} · {formatDueDelta(item.daysUntilDue, t)}
                         </div>
                       </div>
                       <UITag color={statusTagColor(item.status)}>
@@ -324,7 +324,7 @@ export default function OverviewPage() {
                         </div>
                       </div>
                       <span style={{ fontSize: 13, fontWeight: 500, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)', flexShrink: 0 }}>
-                        {formatNumber(job.billableMinutes)}m
+                        {t('common.minutesShort', { value: formatNumber(job.billableMinutes) }, '{value}m')}
                       </span>
                     </div>
                   ))}
@@ -340,7 +340,15 @@ export default function OverviewPage() {
         title={confirmItem ? `${t('common.markPaid', undefined, 'Mark paid')}: ${confirmItem.name}` : ''}
         description={
           confirmItem
-            ? `${formatMoney(confirmItem.amount, confirmItem.currency)} · advances ${confirmItem.nextDueDate} by one ${confirmItem.cycle} cycle.`
+            ? t(
+                'overview.markPaidDescription',
+                {
+                  amount: formatMoney(confirmItem.amount, confirmItem.currency),
+                  date: confirmItem.nextDueDate,
+                  cycle: confirmItem.cycle,
+                },
+                '{amount} · advances {date} by one {cycle} cycle.',
+              )
             : undefined
         }
         confirmLabel={t('common.markPaid', undefined, 'Mark paid')}

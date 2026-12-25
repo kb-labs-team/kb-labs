@@ -1,0 +1,95 @@
+.kb-finops-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.kb-finops-kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 18px;
+  border-inline-start: 1px solid var(--border-primary);
+}
+
+.kb-finops-kpi-item:first-child {
+  border-inline-start: 0;
+}
+
+.kb-finops-kpi-value {
+  font-size: 20px;
+  font-weight: 700;
+  font-family: var(--font-heading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.kb-finops-kpi-value--warning {
+  color: var(--warning-text, var(--warning));
+}
+
+.kb-finops-kpi-value--error {
+  color: var(--error-text, var(--error));
+}
+
+.kb-finops-kpi-label {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.kb-finops-kpi-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1099px) {
+  .kb-finops-kpi-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .kb-finops-kpi-item:nth-child(1),
+  .kb-finops-kpi-item:nth-child(2),
+  .kb-finops-kpi-item:nth-child(3) {
+    grid-column: span 2;
+  }
+
+  .kb-finops-kpi-item:nth-child(4),
+  .kb-finops-kpi-item:nth-child(5) {
+    grid-column: span 3;
+    border-top: 1px solid var(--border-primary);
+  }
+
+  .kb-finops-kpi-item:nth-child(4) {
+    border-inline-start: 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .kb-finops-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kb-finops-kpi-item {
+    grid-column: auto !important;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border-primary);
+    padding: 12px 14px;
+  }
+
+  .kb-finops-kpi-item:nth-child(1) {
+    grid-column: 1 / -1 !important;
+    border-top: 0;
+  }
+
+  .kb-finops-kpi-item:nth-child(3),
+  .kb-finops-kpi-item:nth-child(5) {
+    border-inline-start: 1px solid var(--border-primary);
+  }
+}

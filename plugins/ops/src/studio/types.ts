@@ -241,6 +241,46 @@ export function formatUptime(seconds: number | undefined, t?: OpsTranslateFn): s
   return t ? t('time.uptimeMinutes', { minutes }, `${minutes}m`) : `${minutes}m`;
 }
 
+export function formatDaysToQuota(
+  days: number | null | undefined,
+  t?: OpsTranslateFn,
+): { value: string; stable: boolean } | null {
+  if (days === null || days === undefined || !Number.isFinite(days)) { return null; }
+  if (days > 3650) {
+    return {
+      value: t ? t('common.moreThanTenYears', undefined, '>10y') : '>10y',
+      stable: true,
+    };
+  }
+  return {
+    value: `~${t ? t('common.daysShort', { count: days }, `${days}d`) : `${days}d`}`,
+    stable: false,
+  };
+}
+
+export function buildThrottledTickSet(labels: string[], maxTicks = 5): Set<string> {
+  const unique: string[] = [];
+  for (const label of labels) {
+    if (unique[unique.length - 1] !== label) {
+      unique.push(label);
+    }
+  }
+  if (unique.length <= maxTicks) {
+    return new Set(unique);
+  }
+  const result = new Set<string>();
+  const lastIdx = unique.length - 1;
+  const slots = Math.max(2, maxTicks) - 1;
+  for (let i = 0; i <= slots; i++) {
+    const idx = Math.round((i / slots) * lastIdx);
+    const label = unique[idx];
+    if (label !== undefined) {
+      result.add(label);
+    }
+  }
+  return result;
+}
+
 export function formatEntityLabel(entityId: string): { scope: string; name: string } {
   const parts = entityId.split(':');
   if (parts.length >= 3 && parts[0] === 'source') {

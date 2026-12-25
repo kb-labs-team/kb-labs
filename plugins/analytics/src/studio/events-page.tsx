@@ -6,6 +6,13 @@ import type { Overview } from './types.js';
 const pageSize = 50;
 type EventSummary = Omit<AnalyticsEvent, 'payload'>;
 
+function matchesActorFilter(row: EventSummary, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) { return true; }
+  const candidates = [row.actor?.name, row.actor?.id, row.actor?.type];
+  return candidates.some((value) => typeof value === 'string' && value.toLowerCase().includes(q));
+}
+
 export default function EventsPage() {
   const { t, locale } = usePluginI18n('@kb-labs/analytics');
   const [type, setType] = useState('');
@@ -15,14 +22,20 @@ export default function EventsPage() {
   const [to, setTo] = useState('');
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<EventSummary | null>(null);
+  const hasActorQuery = actor.trim().length > 0;
   const params = {
-    limit: pageSize, offset,
-    ...(type ? { type } : {}), ...(source ? { source } : {}), ...(actor ? { actor } : {}),
+    limit: hasActorQuery ? 100 : pageSize,
+    offset: hasActorQuery ? 0 : offset,
+    ...(type ? { type } : {}),
+    ...(source ? { source } : {}),
     ...(from ? { from: `${from}T00:00:00.000Z` } : {}),
     ...(to ? { to: `${to}T23:59:59.999Z` } : {}),
   };
   const events = useData<{ events: EventSummary[]; total: number; hasMore: boolean }>(
     '/v1/plugins/analytics/events', { params });
+  const visibleEvents = hasActorQuery
+    ? (events.data?.events ?? []).filter((row) => matchesActorFilter(row, actor))
+    : (events.data?.events ?? []);
   const options = useData<Overview>('/v1/plugins/analytics/overview');
   const detail = useData<EventsResponse>('/v1/plugins/analytics/events', {
     params: selected ? {
@@ -33,6 +46,8 @@ export default function EventsPage() {
   });
   const event = detail.data?.events[0];
   const reset = () => { setOffset(0); setSelected(null); };
+  const clearAll = () => { setType(''); setSource(''); setActor(''); setFrom(''); setTo(''); reset(); };
+  const activeFilterCount = (type ? 1 : 0) + (source ? 1 : 0) + (from ? 1 : 0) + (to ? 1 : 0);
   return <UIPage>
     <UIPageHeader
       title={t('events.title', undefined, 'Event Log')}
@@ -41,28 +56,41 @@ export default function EventsPage() {
     />
     <UIStack spacing={4} align="stretch">
       <UIFilterBar
-        activeFilterCount={(type ? 1 : 0) + (source ? 1 : 0) + (from ? 1 : 0) + (to ? 1 : 0)}
-        onClear={() => { setType(''); setSource(''); setActor(''); setFrom(''); setTo(''); reset(); }}
-        primary={
+        activeFilterCount={activeFilterCount}
+        onReset={clearAll}
+        search={
           <UIInput
+            allowClear
             aria-label={t('events.filter.actorAria', undefined, 'Actor')}
-            placeholder={t('events.filter.actorPlaceholder', undefined, 'Filter by actor ID')}
+            placeholder={t('events.filter.actorPlaceholder', undefined, 'Filter by actor name or ID')}
             value={actor}
             onChange={value => { setActor(value); reset(); }}
-            style={{ flex: '1 1 180px', minWidth: 0 }}
           />
         }
-        filters={
+        primary={
           <>
-            <UISelect fullWidth wrapLabels aria-label={t('events.filter.typeAria', undefined, 'Event type')} placeholder={t('events.filter.typePlaceholder', undefined, 'All event types')} allowClear showSearch value={type || undefined}
+            <UISelect aria-label={t('events.filter.typeAria', undefined, 'Event type')} placeholder={t('events.filter.typePlaceholder', undefined, 'All event types')} allowClear showSearch value={type || undefined}
+              style={{ minWidth: 160, maxWidth: '100%' }}
               options={Object.keys(options.data?.stats.byType ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setType(typeof value === 'string' ? value : ''); reset(); }} />
-            <UISelect fullWidth wrapLabels aria-label={t('events.filter.sourceAria', undefined, 'Source')} placeholder={t('events.filter.sourcePlaceholder', undefined, 'All sources')} allowClear showSearch value={source || undefined}
+            <UISelect aria-label={t('events.filter.sourceAria', undefined, 'Source')} placeholder={t('events.filter.sourcePlaceholder', undefined, 'All sources')} allowClear showSearch value={source || undefined}
+              style={{ minWidth: 140, maxWidth: '100%' }}
               options={Object.keys(options.data?.stats.bySource ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setSource(typeof value === 'string' ? value : ''); reset(); }} />
-            <UIInput aria-label={t('events.filter.fromDateAria', undefined, 'From date')} type="date" value={from} onChange={value => { setFrom(value); reset(); }} />
-            <UIInput aria-label={t('events.filter.toDateAria', undefined, 'To date')} type="date" value={to} onChange={value => { setTo(value); reset(); }} />
           </>
+        }
+        secondary={
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <UIInput aria-label={t('events.filter.fromDateAria', undefined, 'From date')} type="date" value={from} onChange={value => { setFrom(value); reset(); }} style={{ width: 150, maxWidth: '100%' }} />
+            <UIInput aria-label={t('events.filter.toDateAria', undefined, 'To date')} type="date" value={to} onChange={value => { setTo(value); reset(); }} style={{ width: 150, maxWidth: '100%' }} />
+          </div>
+        }
+        actions={
+          (activeFilterCount > 0 || hasActorQuery) ? (
+            <UIButton variant="text" size="small" onClick={clearAll}>
+              {t('events.filter.clear', undefined, 'Clear')}
+            </UIButton>
+          ) : undefined
         }
       />
       {options.error && <UIAlert variant="warning" message={options.error.message} />}
@@ -71,7 +99,7 @@ export default function EventsPage() {
         <UICard title={t('events.cardTitle', undefined, 'Events')}>
           <UITable<EventSummary>
             ariaLabel={t('events.cardTitle', undefined, 'Events')}
-            dataSource={events.data?.events ?? []}
+            dataSource={visibleEvents}
             rowKey="id"
             loading={events.isLoading}
             pagination={false}
@@ -104,13 +132,15 @@ export default function EventsPage() {
             ]}
           />
           <UIFlex direction="row" gap={2} align="center" wrap="wrap" style={{ marginTop: 12 }}>
-            <UIButton disabled={!offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>{t('events.pagination.previous', undefined, 'Previous')}</UIButton>
+            <UIButton disabled={hasActorQuery || !offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>{t('events.pagination.previous', undefined, 'Previous')}</UIButton>
             <UIText color="secondary">
-              {events.data?.total !== undefined
-                ? t('events.pagination.total', { count: events.data.total }, '{count, plural, =0 {0 events} one {# event} other {# events}}')
-                : t('events.pagination.totalUnknown', undefined, '— events')}
+              {hasActorQuery
+                ? t('events.pagination.total', { count: visibleEvents.length }, '{count, plural, =0 {0 events} one {# event} other {# events}}')
+                : events.data?.total !== undefined
+                  ? t('events.pagination.total', { count: events.data.total }, '{count, plural, =0 {0 events} one {# event} other {# events}}')
+                  : t('events.pagination.totalUnknown', undefined, '— events')}
             </UIText>
-            <UIButton disabled={!events.data?.hasMore} onClick={() => setOffset(offset + pageSize)}>{t('events.pagination.next', undefined, 'Next')}</UIButton>
+            <UIButton disabled={hasActorQuery || !events.data?.hasMore} onClick={() => setOffset(offset + pageSize)}>{t('events.pagination.next', undefined, 'Next')}</UIButton>
           </UIFlex>
         </UICard>}
     </UIStack>

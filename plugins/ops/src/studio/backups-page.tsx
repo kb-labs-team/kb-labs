@@ -18,6 +18,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import {
   formatBytes,
+  formatDaysToQuota,
   formatRelativeTime,
   formatShortDateTime,
   type BackupsPayload,
@@ -140,14 +141,21 @@ export default function BackupsPage() {
                         {
                           key: 'forecast',
                           label: t('backups.metric.daysToQuota', undefined, 'Days to quota'),
-                          value:
-                            bucket.forecast?.daysToQuota !== null && bucket.forecast?.daysToQuota !== undefined
-                              ? `~${t('common.daysShort', { count: bucket.forecast.daysToQuota }, '{count}d')}`
-                              : '—',
-                          sub:
-                            bucket.forecast?.mbPerDay !== undefined
+                          value: (() => {
+                            const formatted = formatDaysToQuota(bucket.forecast?.daysToQuota, t);
+                            return formatted ? formatted.value : '—';
+                          })(),
+                          sub: (() => {
+                            const formatted = formatDaysToQuota(bucket.forecast?.daysToQuota, t);
+                            if (formatted?.stable) {
+                              return bucket.forecast?.mbPerDay !== undefined
+                                ? `${t('common.stable', undefined, 'Stable')} · ${t('common.mbPerDay', { value: bucket.forecast.mbPerDay }, '{value} MB/day')}`
+                                : t('common.stable', undefined, 'Stable');
+                            }
+                            return bucket.forecast?.mbPerDay !== undefined
                               ? t('common.mbPerDay', { value: bucket.forecast.mbPerDay }, '{value} MB/day')
-                              : t('backups.metric.forecastNeedSamples', undefined, 'Needs 2+ samples over 1h'),
+                              : t('backups.metric.forecastNeedSamples', undefined, 'Needs 2+ samples over 1h');
+                          })(),
                         },
                       ]}
                     />
@@ -258,7 +266,26 @@ export default function BackupsPage() {
                           ariaLabel={t('backups.resticAriaLabel', undefined, 'Restic snapshots')}
                           dataSource={backup.resticSnapshots}
                           rowKey="shortId"
+                          tableLayout="fixed"
                           pagination={backup.resticSnapshots.length > 10 ? { pageSize: 10 } : false}
+                          mobileCardRender={(row) => (
+                            <div className="kb-ops-mobile-card">
+                              <div className="kb-ops-mobile-card-row">
+                                <span style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                                  {row.shortId}
+                                </span>
+                                <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                                  {formatRelativeTime(row.time, t)}
+                                </span>
+                              </div>
+                              <div className="kb-ops-mobile-card-meta">
+                                <span>{formatShortDateTime(row.time, locale)}</span>
+                                {row.tags && row.tags.length > 0 && row.tags.map((tag) => (
+                                  <UITag key={tag}>{tag}</UITag>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           columns={[
                             {
                               key: 'shortId',
