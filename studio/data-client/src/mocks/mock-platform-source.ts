@@ -276,4 +276,12 @@ export class MockPlatformSource implements PlatformDataSource {
       },
     };
   }
+
+  async updateMcpPolicy(input: { allowUserMcpServers: boolean }) {
+    return { mcpPolicy: input };
+  }
+
+  async listMcpProposals() {
+    return { proposals: [] };
+  }
 }

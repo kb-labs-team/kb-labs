@@ -86,6 +86,7 @@ export {
   ConfigProxy,
   EventBusProxy,
   ProcessExecutorProxy,
+  McpProxy,
   createProxyPlatform,
   type CreateProxyPlatformOptions,
 } from './proxy/index';

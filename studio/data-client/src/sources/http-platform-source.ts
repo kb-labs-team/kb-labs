@@ -11,6 +11,8 @@ import type {
   PlatformAdaptersSnapshot,
   PlatformConfigWithMeta,
   PlatformDataSource,
+  PlatformMcpPolicy,
+  PlatformMcpProposal,
   PlatformMcpScope,
   PlatformMcpServersSnapshot,
   PlatformPendingRestart,
@@ -117,5 +119,49 @@ export class HttpPlatformSource implements PlatformDataSource {
         ...(id ? { id } : {}),
       },
     });
+  }
+
+  async updateMcpPolicy(input: PlatformMcpPolicy): Promise<{ mcpPolicy: PlatformMcpPolicy }> {
+    return this.client.fetch<{ mcpPolicy: PlatformMcpPolicy }>('/platform/mcp/policy', {
+      method: 'PATCH',
+      data: input,
+    });
+  }
+
+  async listMcpProposals(
+    scope: 'platform' | 'project',
+    projectId?: string | null,
+  ): Promise<{ proposals: PlatformMcpProposal[] }> {
+    return this.client.fetch<{ proposals: PlatformMcpProposal[] }>('/platform/mcp/proposals', {
+      params: { scope, ...(projectId ? { projectId } : {}) },
+    });
+  }
+
+  async approveMcpProposal(input: {
+    id: string;
+    scope: 'platform' | 'project';
+    projectId?: string | null;
+  }): Promise<{ proposal: PlatformMcpProposal }> {
+    return this.client.fetch<{ proposal: PlatformMcpProposal }>(
+      `/platform/mcp/proposals/${encodeURIComponent(input.id)}/approve`,
+      {
+        method: 'POST',
+        data: { scope: input.scope, ...(input.projectId ? { projectId: input.projectId } : {}) },
+      },
+    );
+  }
+
+  async declineMcpProposal(input: {
+    id: string;
+    scope: 'platform' | 'project';
+    projectId?: string | null;
+  }): Promise<{ proposal: PlatformMcpProposal }> {
+    return this.client.fetch<{ proposal: PlatformMcpProposal }>(
+      `/platform/mcp/proposals/${encodeURIComponent(input.id)}/decline`,
+      {
+        method: 'POST',
+        data: { scope: input.scope, ...(input.projectId ? { projectId: input.projectId } : {}) },
+      },
+    );
   }
 }

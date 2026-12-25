@@ -22,6 +22,7 @@ import type { ITransport } from '../transport/transport.js';
 import type { IAnalyticsReadHost, IActivityHost } from '@kb-labs/core-platform';
 import { AnalyticsReadHostProxy } from '../proxy/analytics-read-host-proxy.js';
 import { ActivityHostProxy } from '../proxy/activity-host-proxy.js';
+import { McpProxy } from '../proxy/mcp-proxy.js';
 import { createDocumentDatabaseProxy } from '../proxy/document-database-proxy.js';
 import { createKVStoreProxy } from '../proxy/kv-store-proxy.js';
 import { createCacheProxy } from '../proxy/cache-proxy.js';
@@ -191,6 +192,17 @@ export const platformAdapterTransportPolicy = {
   activity: {
     mode: 'local-only',
     reason: 'Activity is bound to the execution scope by the plugin runtime.',
+  },
+  mcp: {
+    mode: 'ipc',
+    adapter: 'mcp',
+    operations: defineIPCOperations<import('@kb-labs/core-platform').IMcpClient>()({
+      listServers: 'unary',
+      searchTools: 'unary',
+      callTool: 'unary',
+      proposeChange: 'unary',
+    }),
+    proxy: (transport) => new McpProxy(transport),
   },
   analyticsReadHost: {
     mode: 'ipc', adapter: 'analyticsReadHost',

@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-config/mcp-servers-store
  *
- * Platform-owned MCP server registry & layered inheritance store (ADR-0067).
+ * Platform-owned MCP server registry & layered inheritance store (ADR-0068).
  *
  * - Platform defaults live at `<platformRoot>/.kb/mcp-servers.json`.
  * - Project overrides reuse `<projectStateDir>/agents/mcp-servers.json` for
@@ -11,11 +11,16 @@
  */
 
 import { promises as fs } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 
-export type McpScope = 'platform' | 'project';
+export type McpScope = 'platform' | 'project' | 'user';
+
+export interface McpPolicyConfig {
+  /** Whether individual developers may add personal user-scoped MCP servers. */
+  allowUserMcpServers?: boolean;
+}
 
 export interface BuiltinMcpEndpoint {
   id: 'kb-labs';
@@ -56,6 +61,7 @@ export interface McpDiscovery {
 
 interface McpServersFileState {
   servers: McpServerConfig[];
+  policy?: McpPolicyConfig;
   proposals: unknown[];
   discoveries?: Record<string, unknown>;
 }
@@ -227,10 +233,19 @@ function normalizeState(raw: unknown): McpServersFileState {
     obj.discoveries && typeof obj.discoveries === 'object' && !Array.isArray(obj.discoveries)
       ? (obj.discoveries as Record<string, unknown>)
       : undefined;
+  const policyObj =
+    obj.policy && typeof obj.policy === 'object' && !Array.isArray(obj.policy)
+      ? (obj.policy as Record<string, unknown>)
+      : undefined;
+  const policy: McpPolicyConfig | undefined =
+    policyObj && typeof policyObj.allowUserMcpServers === 'boolean'
+      ? { allowUserMcpServers: policyObj.allowUserMcpServers }
+      : undefined;
   return {
     ...obj,
     servers,
     proposals,
+    ...(policy ? { policy } : {}),
     ...(discoveries ? { discoveries } : {}),
   };
 }
@@ -314,6 +329,64 @@ export async function removeMcpServerFromFile(
   });
 }
 
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) {
+        out[key] = canonicalizeValue(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Deterministic SHA-256 hash of a server config (`""` when absent). */
+export function hashMcpServerConfig(config: McpServerConfig | undefined): string {
+  if (!config) {
+    return '';
+  }
+  return createHash('sha256')
+    .update(JSON.stringify(canonicalizeValue(config)))
+    .digest('hex');
+}
+
+/**
+ * Atomically compare the current server config hash against `expectedHash` and
+ * apply an add/update/remove mutation under the single registry lock (ADR-0068).
+ */
+export async function applyMcpServerChangeIfHashMatches(
+  filePath: string,
+  serverId: string,
+  expectedHash: string,
+  nextConfig: McpServerConfig | undefined,
+): Promise<{ applied: true } | { applied: false; actualHash: string }> {
+  const parsed = nextConfig ? mcpServerConfigSchema.parse(nextConfig) : undefined;
+  return mutateState(filePath, (state) => {
+    const existing = state.servers.find((entry) => entry.id === serverId);
+    const actualHash = hashMcpServerConfig(existing);
+    if (actualHash !== expectedHash) {
+      return { applied: false as const, actualHash };
+    }
+    if (!parsed) {
+      state.servers = state.servers.filter((entry) => entry.id !== serverId);
+    } else {
+      const idx = state.servers.findIndex((entry) => entry.id === parsed.id);
+      if (idx >= 0) {
+        state.servers[idx] = parsed;
+      } else {
+        state.servers.push(parsed);
+      }
+    }
+    return { applied: true as const };
+  });
+}
+
 export async function readPlatformMcpServers(platformRoot: string): Promise<McpServerConfig[]> {
   return readMcpServersFile(platformMcpServersPath(platformRoot));
 }
@@ -333,6 +406,59 @@ export async function removePlatformMcpServer(
 }
 
 /**
+ * Reads platform-level MCP policy from `<platformRoot>/.kb/mcp-servers.json`.
+ * Defaults `allowUserMcpServers` to `true` in `local` mode and `false` in `secured` mode.
+ */
+export async function readMcpPolicy(
+  platformRoot: string,
+  opts?: { securedMode?: boolean },
+): Promise<Required<McpPolicyConfig>> {
+  const filePath = platformMcpServersPath(platformRoot);
+  await fileWriteLocks.get(filePath);
+  const state = await readState(filePath);
+  const defaultAllow = !(opts?.securedMode ?? false);
+  return {
+    allowUserMcpServers:
+      typeof state.policy?.allowUserMcpServers === 'boolean'
+        ? state.policy.allowUserMcpServers
+        : defaultAllow,
+  };
+}
+
+export async function saveMcpPolicy(
+  platformRoot: string,
+  policy: McpPolicyConfig,
+  opts?: { securedMode?: boolean },
+): Promise<Required<McpPolicyConfig>> {
+  const filePath = platformMcpServersPath(platformRoot);
+  const defaultAllow = !(opts?.securedMode ?? false);
+  return mutateState(filePath, (state) => {
+    const next: Required<McpPolicyConfig> = {
+      allowUserMcpServers:
+        typeof policy.allowUserMcpServers === 'boolean'
+          ? policy.allowUserMcpServers
+          : (state.policy?.allowUserMcpServers ?? defaultAllow),
+    };
+    state.policy = next;
+    return next;
+  });
+}
+
+/**
+ * Returns the tenant- and user-isolated file path for personal MCP servers
+ * inside a project's runtime state directory. Uses SHA-256 to eliminate path
+ * traversal and keep filenames filesystem-safe.
+ */
+export function userMcpServersPath(
+  projectStateDir: string,
+  tenantId: string,
+  userId: string,
+): string {
+  const bucket = createHash('sha256').update(`${tenantId}\0${userId}`).digest('hex').slice(0, 32);
+  return path.join(projectStateDir, 'users', bucket, 'mcp-servers.json');
+}
+
+/**
  * Merges platform-level MCP servers with project overrides (project wins by `id`).
  */
 export function mergePlatformAndProjectMcpServers(
@@ -347,4 +473,26 @@ export function mergePlatformAndProjectMcpServers(
     merged.set(server.id, { ...server, source: 'project' });
   }
   return [...merged.values()];
+}
+
+/**
+ * Strictly additive merge (ADR-0068 / S-430):
+ * shared servers (`platform` overridden by `project`) plus personal `user`
+ * servers whose IDs do NOT collide with any shared server ID.
+ */
+export function mergeEffectiveMcpServers(
+  platformServers: readonly McpServerConfig[],
+  projectServers: readonly McpServerConfig[],
+  userServers: readonly McpServerConfig[] = [],
+): EffectiveMcpServerConfig[] {
+  const shared = mergePlatformAndProjectMcpServers(platformServers, projectServers);
+  const sharedIds = new Set(shared.map((server) => server.id));
+  const result = [...shared];
+  for (const server of userServers) {
+    if (sharedIds.has(server.id)) {
+      continue;
+    }
+    result.push({ ...server, source: 'user' });
+  }
+  return result;
 }

@@ -119,7 +119,8 @@ export type AdapterType =
   | 'database.document'
   | 'database.kv'
   | 'processExecutor'
-  | 'websocket';
+  | 'websocket'
+  | 'mcp';
 
 /**
  * Execution context for adapter calls.

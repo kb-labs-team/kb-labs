@@ -53,9 +53,9 @@ async function settingsFixture(page: Page, failTest = false, largeCatalog = fals
         : [{ name: 'search', description: 'Search files', inputSchema: {}, definitionTokens: 40 }];
       return route.fulfill({ json: { discovery: { serverId: 'search', tools, definitionTokens: tools.length * 40 } } });
     }
-    if (path.endsWith('/mcp/proposals/proposal-1/decline')) { pending.delete('proposal-1'); writes.push('decline'); return route.fulfill({ json: { proposal: { status: 'declined' } } }); }
-    if (path.endsWith('/mcp/proposals/proposal-2/approve')) { pending.delete('proposal-2'); writes.push('approve'); return route.fulfill({ json: { proposal: { status: 'approved' } } }); }
-    if (path.endsWith('/mcp/proposals')) return route.fulfill({ json: { proposals: [...pending].map(id => ({
+    if (path.endsWith('/mcp/proposals/proposal-1/decline')) { pending.delete('proposal-1'); writes.push('decline'); return route.fulfill({ json: { ok: true, data: { proposal: { status: 'declined' } } } }); }
+    if (path.endsWith('/mcp/proposals/proposal-2/approve')) { pending.delete('proposal-2'); writes.push('approve'); return route.fulfill({ json: { ok: true, data: { proposal: { status: 'approved' } } } }); }
+    if (path.endsWith('/mcp/proposals')) return route.fulfill({ json: { ok: true, data: { proposals: [...pending].map(id => ({
       id, sessionId: 'chat-a', operation: 'add', serverId: 'search', status: 'pending', createdAt: '2026-12-15T10:00:00Z',
       config: { id: 'search', name: id === 'proposal-1' ? 'First server' : 'Search server', transport: 'stdio', command: 'search-server', enabled: true, allowedTools: largeCatalog ? Array.from({ length: 196 }, (_, index) => 'tool-' + String(index).padStart(3, '0')) : [] },
     })) } });

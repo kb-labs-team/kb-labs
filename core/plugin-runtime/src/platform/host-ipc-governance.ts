@@ -11,6 +11,12 @@ import { PermissionError, type PermissionSpec, type PluginContextDescriptor } fr
 import { applyPluginGovernance } from './pipeline.js';
 import { encodeScopeSegment, normalizeExecutionScope } from './execution-scope.js';
 import { wrapCache } from './adapter-registry.js';
+import {
+  extractSafeCallerAuthHeaders,
+  getMcpClientFactory,
+  isEligibleForPersonalMcp,
+  wrapMcpClient,
+} from './mcp-governance.js';
 
 const NOOP_LIFECYCLE = {
   onReady: () => {},
@@ -62,6 +68,9 @@ export function computeAllowedIpcAdapters(
   }
   if (Boolean(p?.activity) && (!descriptor || Boolean(descriptor.activityScope))) {
     allowed.push('activityHost');
+  }
+  if (Boolean(p?.mcp)) {
+    allowed.push('mcp');
   }
   if (Boolean(permissions.invoke?.allow?.length)) {
     allowed.push('invoke');
@@ -119,6 +128,9 @@ export function createHostGovernedIpcPlatform(
     });
   }
 
+  const allowPersonalMcp = isEligibleForPersonalMcp(descriptor, descriptor.caller, mode);
+  const mcpAuthHeaders = extractSafeCallerAuthHeaders(descriptor.hostContext);
+
   const governedServices = applyPluginGovernance(
     scopedPlatform,
     descriptor.permissions,
@@ -127,6 +139,8 @@ export function createHostGovernedIpcPlatform(
     NOOP_LIFECYCLE,
     undefined,
     scope,
+    false,
+    { allowPersonalMcp, mcpAuthHeaders },
   );
 
   // If only `state.namespaces` is granted (not general `platform.cache`), allow
@@ -257,6 +271,19 @@ export function createHostGovernedIpcPlatform(
     };
   }
 
+  const rawMcp = rawPlatform.mcp ?? getMcpClientFactory()?.({
+    tenantId: descriptor.tenantId,
+    projectId: descriptor.projectId,
+    userId: descriptor.userId,
+    pluginId: descriptor.pluginId,
+    securedMode: mode === 'secured',
+    allowPersonalServers: allowPersonalMcp,
+    authHeaders: mcpAuthHeaders,
+  });
+  const mcp = rawMcp
+    ? wrapMcpClient(rawMcp, descriptor.permissions, descriptor.pluginId)
+    : undefined;
+
   const governed: IPlatformAdapters = {
     ...governedServices,
     processExecutor: undefined,
@@ -265,6 +292,7 @@ export function createHostGovernedIpcPlatform(
     websocket,
     config,
     invoke,
+    ...(mcp ? { mcp } : {}),
   };
 
   return { governed, allowedAdapters };

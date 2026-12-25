@@ -82,7 +82,8 @@ import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes
 import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
-import { createPlatformMcpRoutes } from "./platform-mcp-routes.js";
+import { authorizeMcpProposalActor, createPlatformMcpRoutes } from "./platform-mcp-routes.js";
+import { McpServerProposalService } from "./mcp-server-proposals.js";
 import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
 import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
@@ -717,7 +718,11 @@ export async function createHostConfig(
       // internal loopback address so `/api/v1/plugins` never opens a second
       // writer of `.kb/marketplace.lock`.
       const authEnabled = settings.auth !== "off";
+      const durableDocsAdapter = ctx.platform.isReal("documentDatabase")
+        ? ctx.platform.getAdapter<IDocumentDatabase>("documentDatabase")
+        : undefined;
       const configuredDocsAdapter =
+        durableDocsAdapter ??
         ctx.platform.getAdapter<IDocumentDatabase>("documentDatabase");
       const sharedDocs =
         configuredDocsAdapter ??
@@ -887,10 +892,59 @@ export async function createHostConfig(
         return `http://127.0.0.1:${port}`;
       };
 
+      // Require durable shared document storage (`isReal`) for MCP proposals & Activity approvals (fail closed without it).
+      const mcpActivity = durableDocsAdapter
+        ? (pluginActivity ?? await createConfiguredActivityService(durableDocsAdapter, ctx.platform.config))
+        : undefined;
+
+      const mcpServerProposals = new McpServerProposalService({
+        platformRoot: ctx.platformRoot,
+        docs: durableDocsAdapter,
+        activity: mcpActivity,
+        requireDurableDocs: true,
+        securedMode: authEnabled,
+        trustedBuiltinUrlFor: (scope, projectId) => {
+          const origin = resolveGatewayOrigin();
+          if (scope !== "project" || !projectId || !origin) {
+            return undefined;
+          }
+          return `${origin.replace(/\/+$/, "")}/api/v1/projects/${encodeURIComponent(projectId)}/mcp`;
+        },
+        authorizeActor: async ({ actorId, proposal }) => {
+          if (!authEnabled) {
+            return true;
+          }
+          if (!hostRbacDeps?.pdp) {
+            return false;
+          }
+          const user = await hostRbacDeps.users.getById(actorId);
+          if (!user || user.status !== "active" || user.tenantId !== proposal.tenantId) {
+            return false;
+          }
+          return authorizeMcpProposalActor({
+            principal: {
+              kind: "human",
+              tenantId: user.tenantId,
+              userId: user.userId,
+              isOwner: Boolean(user.isOwner),
+              assurance: "browser-operator",
+            },
+            proposal,
+            pdp: hostRbacDeps.pdp,
+            bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+            authEnabled,
+          });
+        },
+      });
+      const stopMcpProposalsPoller = mcpServerProposals.startPolling();
+
       const platformMcpRoutes = createPlatformMcpRoutes({
         platformRoot: ctx.platformRoot,
         registry,
         authEnabled,
+        docs: sharedDocs,
+        activity: mcpActivity,
+        proposalService: mcpServerProposals,
         getGatewayOrigin: resolveGatewayOrigin,
         getRbac: () =>
           hostRbacDeps
@@ -1002,6 +1056,7 @@ export async function createHostConfig(
           clearInterval(scheduleRefreshTimer);
         }
         stopPluginEnablePoller?.();
+        stopMcpProposalsPoller();
         // Stop taking requests first, then stop the runtimes they were for.
         try {
           await stopGateway();

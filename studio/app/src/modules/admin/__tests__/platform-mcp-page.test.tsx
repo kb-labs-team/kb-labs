@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext, type AuthState } from '@/auth/auth-provider';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
-import type { DataSources, PlatformMcpServerConfig } from '@kb-labs/studio-data-client';
+import type { DataSources, PlatformMcpProposal, PlatformMcpServerConfig } from '@kb-labs/studio-data-client';
 import { PlatformMcpPage } from '../platform-mcp-page';
 
 vi.mock('@/providers/project-context-provider', () => ({
@@ -48,8 +48,13 @@ function renderPage(opts: {
   permissions?: string[];
   platformServers?: PlatformMcpServerConfig[];
   projectServers?: PlatformMcpServerConfig[];
+  proposals?: PlatformMcpProposal[];
+  allowUserMcpServers?: boolean;
   saveMcpServer?: ReturnType<typeof vi.fn>;
   testMcpServer?: ReturnType<typeof vi.fn>;
+  updateMcpPolicy?: ReturnType<typeof vi.fn>;
+  approveMcpProposal?: ReturnType<typeof vi.fn>;
+  declineMcpProposal?: ReturnType<typeof vi.fn>;
 } = {}) {
   const saveMcpServer = opts.saveMcpServer ?? vi.fn(async (input) => ({
     scope: input.scope,
@@ -74,6 +79,14 @@ function renderPage(opts: {
       definitionTokens: 240,
     },
   }));
+  const updateMcpPolicy = opts.updateMcpPolicy ?? vi.fn(async (policy) => ({ mcpPolicy: policy }));
+  const approveMcpProposal = opts.approveMcpProposal ?? vi.fn(async (input) => ({
+    proposal: { proposalId: input.id, status: 'approved', applied: true },
+  }));
+  const declineMcpProposal = opts.declineMcpProposal ?? vi.fn(async (input) => ({
+    proposal: { proposalId: input.id, status: 'declined', applied: false },
+  }));
+  const listMcpProposals = vi.fn(async () => ({ proposals: opts.proposals ?? [] }));
 
   const platformServers = opts.platformServers ?? [
     {
@@ -111,6 +124,7 @@ function renderPage(opts: {
     securedMode: false,
     mcpAuthRequired: true,
     canMintTokens: true,
+    mcpPolicy: { allowUserMcpServers: opts.allowUserMcpServers ?? true },
   }));
 
   const sources = {
@@ -125,6 +139,10 @@ function renderPage(opts: {
       saveMcpServer,
       removeMcpServer,
       testMcpServer,
+      updateMcpPolicy,
+      listMcpProposals,
+      approveMcpProposal,
+      declineMcpProposal,
     },
   } as unknown as DataSources;
 
@@ -144,7 +162,7 @@ function renderPage(opts: {
     </QueryClientProvider>,
   );
 
-  return { saveMcpServer, removeMcpServer, testMcpServer, getMcpServers };
+  return { saveMcpServer, removeMcpServer, testMcpServer, getMcpServers, updateMcpPolicy, approveMcpProposal, declineMcpProposal };
 }
 
 describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
@@ -220,5 +238,60 @@ describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
     expect(screen.getByText(/bearer_token_env_var = "KB_MCP_TOKEN"/)).toBeTruthy();
     expect(screen.getByText('~/.codex/config.toml')).toBeTruthy();
     expect(screen.getByText('Create MCP token')).toBeTruthy();
+  });
+
+  // case: S-429.4, S-430.1
+  it('renders pending MCP proposals with approve/decline and platform policy switch', async () => {
+    const { updateMcpPolicy, approveMcpProposal, declineMcpProposal } = renderPage({
+      allowUserMcpServers: true,
+      proposals: [
+        {
+          proposalId: 'prop-1',
+          scope: 'platform',
+          tenantId: 'default',
+          requestedByActorId: 'agent:coder',
+          operation: 'add',
+          serverId: 'proposed-docs',
+          reason: 'Need docs search',
+          status: 'pending',
+          applied: false,
+          createdAt: '2026-12-25T10:00:00Z',
+          config: {
+            id: 'proposed-docs',
+            name: 'Proposed Docs',
+            transport: 'http',
+            url: 'https://docs.example.com/mcp',
+            enabled: true,
+            allowedTools: ['search_docs'],
+          },
+        },
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByText('Pending MCP proposals')).toBeTruthy());
+    expect(screen.getByText('Proposed Docs')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() =>
+      expect(approveMcpProposal).toHaveBeenCalledWith({
+        id: 'prop-1',
+        scope: 'platform',
+        projectId: null,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    await waitFor(() =>
+      expect(declineMcpProposal).toHaveBeenCalledWith({
+        id: 'prop-1',
+        scope: 'platform',
+        projectId: null,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow personal user MCP servers' }));
+    await waitFor(() =>
+      expect(updateMcpPolicy).toHaveBeenCalledWith({ allowUserMcpServers: false }),
+    );
   });
 });

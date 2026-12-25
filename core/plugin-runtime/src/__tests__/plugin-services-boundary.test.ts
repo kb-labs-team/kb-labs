@@ -73,7 +73,7 @@ describe('applyPluginGovernance — platform boundary', () => {
       'cache', 'config', 'storage', 'eventBus', 'invoke',
       'documentDatabase', 'kvStore', 'logs',
       // optional
-      'activity', 'artifacts', 'snapshotManager', 'notifier',
+      'activity', 'artifacts', 'snapshotManager', 'notifier', 'mcp',
     ]);
 
     for (const key of Object.keys(governed)) {

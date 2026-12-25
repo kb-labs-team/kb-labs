@@ -12,6 +12,8 @@ export interface MiddlewareContext {
   readonly pluginId: string;
   readonly lifecycle: AdapterLifecycle;
   readonly scope?: ExecutionScope;
+  readonly allowPersonalMcp?: boolean;
+  readonly mcpAuthHeaders?: Readonly<Record<string, string>>;
 }
 
 /** Lifecycle hooks available to middleware. Registered during wrap(), called by the platform. */

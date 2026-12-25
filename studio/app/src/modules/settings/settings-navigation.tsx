@@ -1,4 +1,4 @@
-import { Cpu, FlaskConical, KeyRound, ListTree, Lock, Monitor, Palette, Shield, Users } from 'lucide-react';
+import { Cpu, FlaskConical, KeyRound, ListTree, Lock, Monitor, Palette, Plug, Shield, Users } from 'lucide-react';
 import type { StudioAccess } from '@/auth/studio-access';
 import type { NavigationItem } from '@/components/ui';
 import { settingsNavigation } from './routes';
@@ -31,6 +31,14 @@ export function buildSettingsNavigation(options: {
       path: '/account/tokens',
       label: t('nav.settingsTabs.apiTokens', undefined, 'API tokens'),
       icon: <KeyRound size={16} />,
+    });
+  }
+  if (access.canManagePersonalConnections) {
+    accountChildren.push({
+      key: 'account-connections',
+      path: '/account/connections',
+      label: t('nav.settingsTabs.connections', undefined, 'My connections'),
+      icon: <Plug size={16} />,
     });
   }
   if (!access.isMachine) {

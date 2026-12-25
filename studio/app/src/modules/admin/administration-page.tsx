@@ -146,3 +146,22 @@ export function TokenManagementGuard({ children }: { children: ReactNode }) {
 
   return <RequireAuth>{children}</RequireAuth>;
 }
+
+export function PersonalConnectionsGuard({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+  if (auth.status === 'loading') return null;
+  if (access.canManagePersonalConnections) {
+    return <>{children}</>;
+  }
+  if (access.isMachine) {
+    return (
+      <HumanAccountRequired
+        account
+        local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'}
+      />
+    );
+  }
+
+  return <RequireAuth>{children}</RequireAuth>;
+}

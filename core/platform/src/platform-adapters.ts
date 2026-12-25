@@ -22,6 +22,7 @@ import type { IDocumentDatabase, IKVStore } from './adapters/database.js';
 import type { IArtifacts } from './adapters/artifacts.js';
 import type { ISnapshotManager } from './snapshot/snapshot-provider.js';
 import type { INotifier } from './adapters/notifier.js';
+import type { IMcpClient } from './adapters/mcp.js';
 import type { IServiceTransport } from './adapters/service-transport.js';
 import type { IProcessExecutor } from './adapters/process-executor.js';
 import type { IWebSocketHostOperations } from './adapters/websocket.js';
@@ -83,6 +84,9 @@ export interface IPluginAdapters {
 
   /** Snapshot manager (optional — only available when a snapshot provider is configured) */
   readonly snapshotManager?: ISnapshotManager;
+
+  /** Governed outbound MCP client (ADR-0068 / S-428). */
+  readonly mcp?: IMcpClient;
 
   /** Notifier adapter (optional — only when adapters.notifier is configured). */
   readonly notifier?: INotifier;

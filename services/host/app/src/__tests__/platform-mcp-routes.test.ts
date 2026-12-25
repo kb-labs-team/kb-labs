@@ -2,11 +2,11 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PERMISSIONS, type AuthenticatedPrincipal } from '@kb-labs/core-contracts';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import type { IProjectRegistry } from '@kb-labs/core-project-registry';
-import { createPlatformMcpRoutes } from '../platform-mcp-routes.js';
+import { authorizeMcpProposalActor, createPlatformMcpRoutes } from '../platform-mcp-routes.js';
 
 const tempDirs: string[] = [];
 
@@ -63,11 +63,24 @@ async function setupHost(opts: { authEnabled?: boolean; permissions?: string[]; 
     (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = principal;
   });
 
+  const mockActivity = {
+    execute: vi.fn(async (_ctx: unknown, op: string) => {
+      if (op === 'activity.create') {
+        return { id: 'act-test-1', version: 1 };
+      }
+      if (op === 'activity.interaction.open') {
+        return { id: 'int-test-1', operatorOnly: true };
+      }
+      return { records: [] };
+    }),
+  };
+
   await app.register(
     createPlatformMcpRoutes({
       platformRoot,
       registry,
       authEnabled: opts.authEnabled ?? false,
+      activity: mockActivity as never,
       getGatewayOrigin: () => 'http://127.0.0.1:4020',
     }),
   );
@@ -479,6 +492,500 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(res.statusCode).toBe(403);
     } finally {
       server.close();
+      await app.close();
+    }
+  });
+
+  // case: S-430.1, S-430.2, S-430.3
+  it('supports user-scoped additive CRUD, 409 shared ID conflict, policy toggle, and blocks PAT callers', async () => {
+    const { app, projectId } = await setupHost({ authEnabled: false });
+    try {
+      // Seed a platform server
+      const addPlatform = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'platform',
+          config: {
+            id: 'shared-docs',
+            name: 'Shared Docs',
+            transport: 'http',
+            url: 'https://docs.example.com/mcp',
+            enabled: true,
+            allowedTools: [],
+          },
+        },
+      });
+      expect(addPlatform.statusCode).toBe(200);
+
+      // Personal server collision with shared ID -> 409 KB_CONFIG_CONFLICT
+      const conflict = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'user',
+          projectId,
+          config: {
+            id: 'shared-docs',
+            name: 'My Shadow Attempt',
+            transport: 'http',
+            url: 'https://personal.example.com/mcp',
+            enabled: true,
+            allowedTools: [],
+          },
+        },
+      });
+      expect(conflict.statusCode).toBe(409);
+
+      // Unique personal server succeeds
+      const saveUser = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'user',
+          projectId,
+          config: {
+            id: 'my-notes',
+            name: 'My Notes',
+            transport: 'http',
+            url: 'https://notes.example.com/mcp',
+            enabled: true,
+            allowedTools: ['search'],
+          },
+        },
+      });
+      expect(saveUser.statusCode).toBe(200);
+
+      // Disable personal servers via policy
+      const disablePolicy = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/platform/mcp/policy',
+        headers: { origin: 'http://localhost' },
+        payload: { allowUserMcpServers: false },
+      });
+      expect(disablePolicy.statusCode).toBe(200);
+      expect(disablePolicy.json().data.mcpPolicy.allowUserMcpServers).toBe(false);
+
+      // P1 #3: GET returns 403 when policy is off (per S-430.1)
+      const listDisabled = await app.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/servers?scope=user&projectId=${projectId}`,
+      });
+      expect(listDisabled.statusCode).toBe(403);
+
+      // Re-enable policy and verify personal GET never leaks inheritedPlatformServers or effectiveServers (P1 #3)
+      const enablePolicy = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/platform/mcp/policy',
+        headers: { origin: 'http://localhost' },
+        payload: { allowUserMcpServers: true },
+      });
+      expect(enablePolicy.statusCode).toBe(200);
+      const listEnabled = await app.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/servers?scope=user&projectId=${projectId}`,
+      });
+      expect(listEnabled.statusCode).toBe(200);
+      expect(listEnabled.json().data.inheritedPlatformServers).toBeUndefined();
+      expect(listEnabled.json().data.effectiveServers).toBeUndefined();
+      expect(listEnabled.json().data.sharedServerIds).toContain('shared-docs');
+
+      // P1 #1: Personal connections cannot reference host environment variables or header refs
+      const secretRefBlocked = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'user',
+          projectId,
+          config: {
+            id: 'my-secret-ref',
+            name: 'Secret Ref',
+            transport: 'http',
+            url: 'https://personal.example.com/mcp',
+            headerRefs: { Authorization: '${KB_MCP_HOST_SECRET}' },
+            enabled: true,
+            allowedTools: [],
+          },
+        },
+      });
+      expect(secretRefBlocked.statusCode).toBe(403);
+
+      const secretRefTestBlocked = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/test',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'user',
+          projectId,
+          config: {
+            id: 'my-secret-ref',
+            name: 'Secret Ref',
+            transport: 'http',
+            url: 'https://personal.example.com/mcp',
+            headerRefs: { Authorization: '${KB_MCP_HOST_SECRET}' },
+            enabled: true,
+            allowedTools: [],
+          },
+        },
+      });
+      expect(secretRefTestBlocked.statusCode).toBe(403);
+
+      // Disable again to verify PUT fails closed with 403
+      await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/platform/mcp/policy',
+        headers: { origin: 'http://localhost' },
+        payload: { allowUserMcpServers: false },
+      });
+
+      // PUT fails closed with 403 when policy is off
+      const blockedWrite = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'user',
+          projectId,
+          config: {
+            id: 'my-other',
+            name: 'Blocked',
+            transport: 'http',
+            url: 'https://blocked.example.com/mcp',
+            enabled: true,
+            allowedTools: [],
+          },
+        },
+      });
+      expect(blockedWrite.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+
+    // Delegated PAT cannot read or write personal MCP servers
+    const pat = await setupHost({ authEnabled: true, source: 'api-token', permissions: ['*'] });
+    try {
+      const patGet = await pat.app.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/servers?scope=user&projectId=${pat.projectId}`,
+      });
+      expect(patGet.statusCode).toBe(403);
+    } finally {
+      await pat.app.close();
+    }
+  });
+
+  // case: S-429.1, S-429.2, S-429.3, S-429.4
+  it('enforces stored proposal scope/tenant on approve/decline and rejects cross-scope and PAT approvals', async () => {
+    const admin = await setupHost({
+      authEnabled: false,
+      permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE],
+    });
+    const platformProposalRes = await admin.app.inject({
+      method: 'POST',
+      url: '/api/v1/platform/mcp/proposals',
+      headers: { origin: 'http://localhost' },
+      payload: {
+        scope: 'platform',
+        operation: 'add',
+        serverId: 'plat-linear',
+        reason: 'Team issue tracker',
+        config: {
+          id: 'plat-linear',
+          name: 'Platform Linear',
+          transport: 'http',
+          url: 'https://1.1.1.1/mcp',
+          enabled: true,
+          allowedTools: ['list_issues'],
+        },
+      },
+    });
+    expect(platformProposalRes.statusCode).toBe(200);
+    const platformProposalId = platformProposalRes.json().data.proposal.proposalId as string;
+    const platformRoot = admin.platformRoot;
+    await admin.app.close();
+
+    // Project-only admin trying to approve a platform proposal by spoofing body.scope='project' -> 403!
+    const projAdminApp = Fastify();
+    const projectOnlyPerms = [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE];
+    projAdminApp.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'browser-session',
+        namespaceId: 'default',
+        tier: 'pro',
+        userId: 'proj-admin',
+        permissions: projectOnlyPerms,
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'default',
+        userId: 'proj-admin',
+        isOwner: false,
+        assurance: 'browser-operator',
+      };
+    });
+    await projAdminApp.register(
+      createPlatformMcpRoutes({
+        platformRoot,
+        registry: { getById: async () => { throw new Error('unused'); } } as unknown as IProjectRegistry,
+        authEnabled: true,
+      }),
+    );
+    try {
+      const spoofed = await projAdminApp.inject({
+        method: 'POST',
+        url: `/api/v1/platform/mcp/proposals/${platformProposalId}/approve`,
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId: 'prj_0123456789abcdef' },
+      });
+      expect(spoofed.statusCode).toBe(403);
+    } finally {
+      await projAdminApp.close();
+    }
+
+    // Human platform admin can approve cleanly; missing proposal returns 404
+    const ownerApp = Fastify();
+    const ownerPerms = [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE];
+    ownerApp.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'browser-session',
+        namespaceId: 'default',
+        tier: 'pro',
+        userId: 'owner-1',
+        permissions: ownerPerms,
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'default',
+        userId: 'owner-1',
+        isOwner: true,
+        assurance: 'browser-operator',
+      };
+    });
+    await ownerApp.register(
+      createPlatformMcpRoutes({
+        platformRoot,
+        registry: { getById: async () => { throw new Error('unused'); } } as unknown as IProjectRegistry,
+        authEnabled: true,
+        getRbac: () => ({
+          bootstrapTenantId: 'default',
+          pdp: {
+            authorize: vi.fn(async ({ action }: { action: string }) => ({
+              allow: ownerPerms.includes(action as typeof ownerPerms[number]),
+              reason: 'test',
+            })),
+          } as never,
+        }),
+      }),
+    );
+    try {
+      const approved = await ownerApp.inject({
+        method: 'POST',
+        url: `/api/v1/platform/mcp/proposals/${platformProposalId}/approve`,
+        headers: { origin: 'http://localhost' },
+      });
+      expect(approved.statusCode).toBe(200);
+      expect(approved.json().data.proposal.status).toBe('approved');
+      expect(approved.json().data.proposal.applied).toBe(true);
+
+      const missing = await ownerApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/proposals/does-not-exist/decline',
+        headers: { origin: 'http://localhost' },
+      });
+      expect(missing.statusCode).toBe(404);
+    } finally {
+      await ownerApp.close();
+    }
+
+    // Delegated PAT cannot approve or decline proposals -> 403
+    const patApp = Fastify();
+    patApp.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'api-token',
+        namespaceId: 'default',
+        tier: 'pro',
+        userId: 'owner-1',
+        permissions: ['*'],
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'default',
+        userId: 'owner-1',
+        isOwner: false,
+        assurance: 'none',
+      };
+    });
+    await patApp.register(
+      createPlatformMcpRoutes({
+        platformRoot,
+        registry: { getById: async () => { throw new Error('unused'); } } as unknown as IProjectRegistry,
+        authEnabled: true,
+      }),
+    );
+    try {
+      const patApprove = await patApp.inject({
+        method: 'POST',
+        url: `/api/v1/platform/mcp/proposals/${platformProposalId}/approve`,
+        headers: { origin: 'http://localhost' },
+      });
+      expect(patApprove.statusCode).toBe(403);
+    } finally {
+      await patApp.close();
+    }
+  });
+
+  // P1 #4: multi-tenant non-owner policy guard
+  // case: S-430.1
+  it('blocks tenant-scoped non-owner admins from changing installation-wide MCP policy on multi-tenant hosts', async () => {
+    const platformRoot = await makeTempDir();
+    await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+    const app = Fastify();
+    app.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'browser-session',
+        namespaceId: 'tenant-b',
+        tier: 'pro',
+        userId: 'tenant-b-admin',
+        permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE],
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'tenant-b',
+        userId: 'tenant-b-admin',
+        isOwner: false,
+        assurance: 'browser-operator',
+      };
+    });
+    await app.register(
+      createPlatformMcpRoutes({
+        platformRoot,
+        registry: { getById: async () => { throw new Error('unused'); } } as unknown as IProjectRegistry,
+        authEnabled: true,
+        multiTenantHost: true,
+      }),
+    );
+    try {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/platform/mcp/policy',
+        headers: { origin: 'http://localhost' },
+        payload: { allowUserMcpServers: true },
+      });
+      expect(res.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-429.3
+  it('rejects foreign-tenant owner on platform policy/writes and checks read+write in authorizeMcpProposalActor', async () => {
+    const platformRoot = await makeTempDir();
+    const app = Fastify();
+    app.addHook('onRequest', async (request) => {
+      (request as typeof request & { authContext?: AuthContext }).authContext = {
+        type: 'user',
+        source: 'browser-session',
+        namespaceId: 'tenant-foreign',
+        tier: 'pro',
+        userId: 'foreign-owner',
+        permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE],
+      };
+      (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+        kind: 'human',
+        tenantId: 'tenant-foreign',
+        userId: 'foreign-owner',
+        isOwner: true,
+        assurance: 'browser-operator',
+      };
+    });
+    const pdp = {
+      authorize: vi.fn(async ({ action }: { action: string }) => ({
+        allow: action !== PERMISSIONS.PROJECTS_READ,
+        reason: 'test',
+      })),
+    };
+    await app.register(
+      createPlatformMcpRoutes({
+        platformRoot,
+        registry: { getById: async () => { throw new Error('unused'); } } as unknown as IProjectRegistry,
+        authEnabled: true,
+        multiTenantHost: true,
+        getRbac: () => ({ bootstrapTenantId: 'tenant-bootstrap', pdp: pdp as never }),
+      }),
+    );
+    try {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/platform/mcp/policy',
+        headers: { origin: 'http://localhost' },
+        payload: { allowUserMcpServers: true },
+      });
+      expect(res.statusCode).toBe(403);
+
+      // Foreign tenant owner also denied in authorizeMcpProposalActor for platform proposals
+      const platformAllowed = await authorizeMcpProposalActor({
+        principal: {
+          kind: 'human',
+          tenantId: 'tenant-foreign',
+          userId: 'foreign-owner',
+          isOwner: true,
+          assurance: 'browser-operator',
+        },
+        proposal: {
+          proposalId: 'p1',
+          scope: 'platform',
+          tenantId: 'tenant-foreign',
+          requestedByActorId: 'agent',
+          operation: 'add',
+          serverId: 'docs',
+          expectedServerHash: '',
+          status: 'pending',
+          applied: false,
+          createdAt: '2026-12-25T00:00:00.000Z',
+        },
+        pdp: { authorize: vi.fn(async () => ({ allow: true })) } as never,
+        bootstrapTenantId: 'tenant-bootstrap',
+        multiTenantHost: true,
+        authEnabled: true,
+      });
+      expect(platformAllowed).toBe(false);
+
+      // Project proposal requires BOTH projects:read and plugins:write
+      const projectAllowed = await authorizeMcpProposalActor({
+        principal: {
+          kind: 'human',
+          tenantId: 'tenant-bootstrap',
+          userId: 'u1',
+          isOwner: false,
+          assurance: 'browser-operator',
+        },
+        proposal: {
+          proposalId: 'p2',
+          scope: 'project',
+          projectId: 'prj_1',
+          tenantId: 'tenant-bootstrap',
+          requestedByActorId: 'agent',
+          operation: 'add',
+          serverId: 'docs',
+          expectedServerHash: '',
+          status: 'pending',
+          applied: false,
+          createdAt: '2026-12-25T00:00:00.000Z',
+        },
+        pdp: pdp as never,
+        bootstrapTenantId: 'tenant-bootstrap',
+        authEnabled: true,
+      });
+      expect(projectAllowed).toBe(false);
+    } finally {
       await app.close();
     }
   });

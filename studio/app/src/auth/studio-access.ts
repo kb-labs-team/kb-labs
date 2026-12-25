@@ -10,6 +10,7 @@ export interface StudioAccess {
   canViewRoles?: boolean;
   canManageRoles?: boolean;
   canManageApiTokens?: boolean;
+  canManagePersonalConnections?: boolean;
   isLocalOperator?: boolean;
   isMachine: boolean;
 }
@@ -39,6 +40,8 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
     (caps?.manageApiTokens !== undefined
       ? caps.manageApiTokens
       : (isLocalOperator || !isMachine));
+  const canManagePersonalConnections =
+    authenticated && (isLocalOperator || !isMachine);
 
   return {
     canAdminister:
@@ -53,6 +56,7 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
     canViewInvites,
     ...(canManageRoles ? { canViewRoles: true, canManageRoles: true } : {}),
     ...(canManageApiTokens ? { canManageApiTokens: true } : {}),
+    ...(canManagePersonalConnections ? { canManagePersonalConnections: true } : {}),
     ...(isLocalOperator ? { isLocalOperator: true } : {}),
     isMachine,
   };

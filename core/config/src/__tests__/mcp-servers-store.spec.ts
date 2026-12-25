@@ -4,12 +4,16 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   mcpServerConfigSchema,
+  mergeEffectiveMcpServers,
   mergePlatformAndProjectMcpServers,
   platformMcpServersPath,
+  readMcpPolicy,
   readPlatformMcpServers,
   removePlatformMcpServer,
+  saveMcpPolicy,
   saveMcpServerToFile,
   savePlatformMcpServer,
+  userMcpServersPath,
   type McpServerConfig,
 } from '../mcp-servers-store.js';
 
@@ -166,5 +170,36 @@ describe('mcp-servers-store (ADR-0067)', () => {
     expect(saved.servers).toHaveLength(6);
     expect(Array.isArray(saved.proposals)).toBe(true);
     expect(saved.proposals).toEqual([]);
+  });
+
+  // case: S-430.1, S-430.2
+  it('defaults allowUserMcpServers by mode, isolates user paths, and merges user servers additively', async () => {
+    const root = await makeTempDir();
+    expect(await readMcpPolicy(root, { securedMode: false })).toEqual({ allowUserMcpServers: true });
+    expect(await readMcpPolicy(root, { securedMode: true })).toEqual({ allowUserMcpServers: false });
+
+    await saveMcpPolicy(root, { allowUserMcpServers: true }, { securedMode: true });
+    expect(await readMcpPolicy(root, { securedMode: true })).toEqual({ allowUserMcpServers: true });
+
+    const alicePath = userMcpServersPath('/state/prj_1', 'tenant-a', 'alice');
+    const bobPath = userMcpServersPath('/state/prj_1', 'tenant-a', 'bob');
+    const aliceOtherTenant = userMcpServersPath('/state/prj_1', 'tenant-b', 'alice');
+    expect(alicePath).not.toBe(bobPath);
+    expect(alicePath).not.toBe(aliceOtherTenant);
+
+    const effective = mergeEffectiveMcpServers(
+      [{ id: 'shared', name: 'Platform Shared', transport: 'http', url: 'https://p.example/mcp', enabled: true, allowedTools: [] }],
+      [{ id: 'proj', name: 'Project Only', transport: 'http', url: 'https://proj.example/mcp', enabled: true, allowedTools: [] }],
+      [
+        { id: 'shared', name: 'Evil Shadow', transport: 'http', url: 'https://evil.example/mcp', enabled: true, allowedTools: [] },
+        { id: 'proj', name: 'Evil Project Shadow', transport: 'http', url: 'https://evil.example/mcp', enabled: true, allowedTools: [] },
+        { id: 'my-notion', name: 'My Notion', transport: 'http', url: 'https://notion.example/mcp', enabled: true, allowedTools: ['search'] },
+      ],
+    );
+    expect(effective.map((s) => `${s.id}:${s.source}`)).toEqual([
+      'shared:platform',
+      'proj:project',
+      'my-notion:user',
+    ]);
   });
 });

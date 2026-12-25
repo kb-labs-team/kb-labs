@@ -155,6 +155,11 @@ export function assemblePlatform(
  * @param adapterMiddlewares - Resolved middlewares from loaded adapter manifests
  * @param lifecycle        - Lifecycle hooks (onReady/onDispose/on) for this plugin instance
  */
+export interface ApplyPluginGovernanceMcpOptions {
+  readonly allowPersonalMcp?: boolean;
+  readonly mcpAuthHeaders?: Readonly<Record<string, string>>;
+}
+
 export function applyPluginGovernance(
   platform: PlatformServices,
   permissions: PermissionSpec,
@@ -164,8 +169,16 @@ export function applyPluginGovernance(
   diagLogger?: DiagLogger,
   scope?: ExecutionScope,
   alreadyGoverned = false,
+  mcpOptions?: ApplyPluginGovernanceMcpOptions,
 ): PluginServices {
-  const ctx = { permissions, pluginId, lifecycle, ...(scope ? { scope } : {}) };
+  const ctx = {
+    permissions,
+    pluginId,
+    lifecycle,
+    ...(scope ? { scope } : {}),
+    ...(mcpOptions?.allowPersonalMcp !== undefined ? { allowPersonalMcp: mcpOptions.allowPersonalMcp } : {}),
+    ...(mcpOptions?.mcpAuthHeaders ? { mcpAuthHeaders: mcpOptions.mcpAuthHeaders } : {}),
+  };
   // Only keys in ADAPTER_REGISTRY are included — platform-only fields (not in the registry)
   // are automatically excluded, enforcing the PlatformServices → PluginServices boundary.
   const result = Object.fromEntries(
@@ -175,7 +188,10 @@ export function applyPluginGovernance(
   for (const key of Object.keys(ADAPTER_REGISTRY) as Array<keyof PluginServices>) {
     const def = ADAPTER_REGISTRY[key as keyof typeof ADAPTER_REGISTRY];
     let adapter = result[key] as unknown;
-    if (adapter === undefined) {continue;}
+    // Allow factory-backed MCP resolution even when `platform.mcp` starts undefined (P1 #6a).
+    if (adapter === undefined && !(key === 'mcp' && Boolean(permissions.platform?.mcp))) {
+      continue;
+    }
 
     // Collect adapter-provided middlewares that target this adapter key
     const adapterMws = adapterMiddlewares

@@ -39,12 +39,17 @@ import {
   UITag,
 } from '@kb-labs/studio-ui-kit';
 import {
+  useApprovePlatformMcpProposal,
+  useDeclinePlatformMcpProposal,
+  usePlatformMcpProposals,
   usePlatformMcpServers,
   useProjects,
   useRemovePlatformMcpServer,
   useSavePlatformMcpServer,
   useTestPlatformMcpServer,
+  useUpdatePlatformMcpPolicy,
   type PlatformMcpDiscovery,
+  type PlatformMcpProposal,
   type PlatformMcpScope,
   type PlatformMcpServerConfig,
 } from '@kb-labs/studio-data-client';
@@ -237,7 +242,14 @@ export function PlatformMcpPage() {
   }, [canManagePlatform, projectId, scope]);
 
   const queryScope: PlatformMcpScope = scope === 'project' && projectId ? 'project' : 'platform';
-  const mcpQuery = usePlatformMcpServers(sources.platform, queryScope, projectId);
+  const userScopeKey = auth.user ? `${auth.user.tenantId ?? ''}:${auth.user.userId ?? ''}` : 'anon';
+  const proposalScope: 'platform' | 'project' = queryScope === 'project' ? 'project' : 'platform';
+  const mcpQuery = usePlatformMcpServers(sources.platform, queryScope, projectId, userScopeKey);
+  const proposalsQuery = usePlatformMcpProposals(
+    sources.platform,
+    proposalScope,
+    proposalScope === 'project' ? projectId : null,
+  );
   const projectBuiltinQuery = usePlatformMcpServers(
     sources.platform,
     'project',
@@ -248,6 +260,15 @@ export function PlatformMcpPage() {
   const saveMutation = useSavePlatformMcpServer(sources.platform);
   const removeMutation = useRemovePlatformMcpServer(sources.platform);
   const testMutation = useTestPlatformMcpServer(sources.platform);
+  const policyMutation = useUpdatePlatformMcpPolicy(sources.platform);
+  const approveProposalMutation = useApprovePlatformMcpProposal(sources.platform);
+  const declineProposalMutation = useDeclinePlatformMcpProposal(sources.platform);
+  const [expandedProposalIds, setExpandedProposalIds] = React.useState<Set<string>>(() => new Set());
+  const [proposalToolFilters, setProposalToolFilters] = React.useState<Record<string, string>>({});
+  const pendingProposals = React.useMemo(
+    () => (proposalsQuery.data?.proposals ?? []).filter((item) => item.status === 'pending'),
+    [proposalsQuery.data?.proposals],
+  );
 
   const snapshot = mcpQuery.data;
   const securedMode = snapshot?.securedMode ?? false;
@@ -713,6 +734,62 @@ export function PlatformMcpPage() {
     return t('admin.mcp.provenanceProject', undefined, 'Project server');
   };
 
+  const handleToggleUserMcpPolicy = async (checked: boolean) => {
+    try {
+      await policyMutation.mutateAsync({ allowUserMcpServers: checked });
+      UIMessage.success(
+        checked
+          ? t('admin.mcp.policyUpdatedEnabled', undefined, 'Personal user MCP servers enabled.')
+          : t('admin.mcp.policyUpdatedDisabled', undefined, 'Personal user MCP servers disabled.'),
+      );
+    } catch (err) {
+      UIMessage.error(
+        err instanceof Error ? err.message : t('admin.mcp.policyUpdateFailed', undefined, 'Failed to update MCP policy.'),
+      );
+    }
+  };
+
+  const handleProposalAction = async (proposal: PlatformMcpProposal, action: 'approve' | 'decline') => {
+    const label = proposal.config?.name ?? proposal.serverId;
+    try {
+      if (action === 'approve') {
+        await approveProposalMutation.mutateAsync({
+          id: proposal.proposalId,
+          scope: proposal.scope,
+          projectId: proposal.projectId ?? null,
+        });
+        UIMessage.success(
+          t('admin.mcp.proposalApprovedToast', { name: label }, `Approved MCP proposal for ${label}.`),
+        );
+      } else {
+        await declineProposalMutation.mutateAsync({
+          id: proposal.proposalId,
+          scope: proposal.scope,
+          projectId: proposal.projectId ?? null,
+        });
+        UIMessage.success(
+          t('admin.mcp.proposalDeclinedToast', { name: label }, `Declined MCP proposal for ${label}.`),
+        );
+      }
+    } catch (err) {
+      UIMessage.error(
+        err instanceof Error ? err.message : t('admin.mcp.proposalActionFailed', undefined, 'Failed to update proposal.'),
+      );
+    }
+  };
+
+  const toggleProposalTools = (proposalId: string) => {
+    setExpandedProposalIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(proposalId)) {
+        next.delete(proposalId);
+      } else {
+        next.add(proposalId);
+      }
+      return next;
+    });
+  };
+
   const activeScopeLabel =
     queryScope === 'platform'
       ? t('admin.mcp.scopePlatformNote', undefined, 'Platform defaults apply to all projects unless overridden by a project.')
@@ -785,6 +862,176 @@ export function PlatformMcpPage() {
           )}
 
           <p className={styles.scopeNote}>{activeScopeLabel}</p>
+
+          {queryScope === 'platform' && canManagePlatform && snapshot && (
+            <section className={styles.panel}>
+              <div className={styles.policyRow}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>
+                    {t('admin.mcp.policyTitle', undefined, 'Personal user MCP connections')}
+                  </h2>
+                  <p className={styles.panelDesc}>
+                    {t(
+                      'admin.mcp.policyDesc',
+                      undefined,
+                      'Allow individual developers to connect their own personal MCP servers additively in Account → My connections. Personal servers never override platform or project servers, and default to off in secured mode.',
+                    )}
+                  </p>
+                </div>
+                <UISwitch
+                  aria-label={t('admin.mcp.policyToggleLabel', undefined, 'Allow personal user MCP servers')}
+                  checked={snapshot.mcpPolicy?.allowUserMcpServers !== false}
+                  loading={policyMutation.isPending}
+                  onChange={(checked: boolean) => void handleToggleUserMcpPolicy(checked)}
+                />
+              </div>
+            </section>
+          )}
+
+          {pendingProposals.length > 0 && (
+            <section className={styles.panel} aria-label={t('admin.mcp.proposalsTitle', undefined, 'Pending MCP proposals')}>
+              <div className={styles.panelHeader}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>
+                    {t('admin.mcp.proposalsTitle', undefined, 'Pending MCP proposals')}
+                  </h2>
+                  <p className={styles.panelDesc}>
+                    {t(
+                      'admin.mcp.proposalsDesc',
+                      undefined,
+                      'Review server change requests from agents or external MCP clients before they take effect.',
+                    )}
+                  </p>
+                </div>
+                <UITag>{pendingProposals.length}</UITag>
+              </div>
+              <ul className={styles.list}>
+                {pendingProposals.map((proposal) => {
+                  const cfg = proposal.config;
+                  const target = cfg
+                    ? cfg.transport === 'stdio'
+                      ? [cfg.command ?? '', ...(cfg.args ?? [])].filter(Boolean).join(' ')
+                      : (cfg.url ?? '')
+                    : '';
+                  const tools = cfg?.allowedTools ?? [];
+                  const isLarge = tools.length > 10;
+                  const isExpanded = expandedProposalIds.has(proposal.proposalId);
+                  const filter = (proposalToolFilters[proposal.proposalId] ?? '').trim().toLowerCase();
+                  const filteredProposalTools = filter
+                    ? tools.filter((name) => name.toLowerCase().includes(filter))
+                    : tools;
+                  const opLabel =
+                    proposal.operation === 'add'
+                      ? t('admin.mcp.proposalOpAdd', undefined, 'Add')
+                      : proposal.operation === 'update'
+                        ? t('admin.mcp.proposalOpUpdate', undefined, 'Update')
+                        : t('admin.mcp.proposalOpRemove', undefined, 'Remove');
+                  return (
+                    <li key={proposal.proposalId} className={styles.proposalItem}>
+                      <div className={styles.proposalTop}>
+                        <div className={styles.rowMain}>
+                          <div className={styles.rowTitleLine}>
+                            <UITag>{opLabel}</UITag>
+                            <span className={styles.rowName}>{cfg?.name ?? proposal.serverId}</span>
+                            {cfg && <UITag>{cfg.transport.toUpperCase()}</UITag>}
+                          </div>
+                          <div className={styles.rowMeta}>
+                            <span className={styles.rowId}>{proposal.serverId}</span>
+                            <span>·</span>
+                            <span>
+                              {t(
+                                'admin.mcp.proposalRequestedBy',
+                                { actor: proposal.requestedByActorId },
+                                `Requested by ${proposal.requestedByActorId}`,
+                              )}
+                            </span>
+                            {cfg && (
+                              <>
+                                <span>·</span>
+                                <span>
+                                  {t(
+                                    'admin.mcp.proposalToolsCount',
+                                    { count: tools.length },
+                                    `${tools.length} allowed tools`,
+                                  )}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          {target && (
+                            <div className={styles.proposalMetaLine}>
+                              {t('admin.mcp.proposalTarget', { target }, `Target: ${target}`)}
+                            </div>
+                          )}
+                          {proposal.reason && (
+                            <div className={styles.proposalReason}>{proposal.reason}</div>
+                          )}
+                        </div>
+                        <div className={styles.rowActions}>
+                          <UIButton
+                            variant="default"
+                            size="small"
+                            loading={declineProposalMutation.isPending}
+                            onClick={() => void handleProposalAction(proposal, 'decline')}
+                          >
+                            {t('admin.mcp.proposalDecline', undefined, 'Decline')}
+                          </UIButton>
+                          <UIButton
+                            variant="primary"
+                            size="small"
+                            loading={approveProposalMutation.isPending}
+                            onClick={() => void handleProposalAction(proposal, 'approve')}
+                          >
+                            {t('admin.mcp.proposalApprove', undefined, 'Approve')}
+                          </UIButton>
+                        </div>
+                      </div>
+                      {tools.length > 0 && (
+                        <div className={styles.proposalTools}>
+                          {isLarge ? (
+                            <UIButton
+                              variant="text"
+                              size="small"
+                              onClick={() => toggleProposalTools(proposal.proposalId)}
+                            >
+                              {isExpanded
+                                ? t('admin.mcp.proposalHideTools', undefined, 'Hide allowed tools')
+                                : t(
+                                    'admin.mcp.proposalShowTools',
+                                    { count: tools.length },
+                                    `Show allowed tools (${tools.length})`,
+                                  )}
+                            </UIButton>
+                          ) : null}
+                          {(!isLarge || isExpanded) && (
+                            <div className={styles.proposalToolsBody}>
+                              {isLarge && (
+                                <UIInput
+                                  value={proposalToolFilters[proposal.proposalId] ?? ''}
+                                  onChange={(value: string) =>
+                                    setProposalToolFilters((prev) => ({
+                                      ...prev,
+                                      [proposal.proposalId]: value,
+                                    }))
+                                  }
+                                  placeholder={t('admin.mcp.proposalFilterTools', undefined, 'Filter proposed tools…')}
+                                />
+                              )}
+                              <div className={styles.proposalToolTags}>
+                                {filteredProposalTools.slice(0, 60).map((toolName) => (
+                                  <UITag key={toolName}>{toolName}</UITag>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           {queryScope === 'project' && builtin && !builtinEnabled && (
             <section className={styles.panel}>
@@ -1015,15 +1262,17 @@ export function PlatformMcpPage() {
                   </div>
                 </div>
                 <div className={styles.panelBodyStack}>
-                  <UISegmented
-                    aria-label={t('admin.mcp.clientAriaLabel', undefined, 'External MCP client')}
-                    value={selectedClient}
-                    onChange={(val) => setSelectedClient(val as ExternalMcpClient)}
-                    options={EXTERNAL_MCP_CLIENTS.map((client) => ({
-                      value: client.id,
-                      label: client.label,
-                    }))}
-                  />
+                  <div className={styles.segmentedScroll}>
+                    <UISegmented
+                      aria-label={t('admin.mcp.clientAriaLabel', undefined, 'External MCP client')}
+                      value={selectedClient}
+                      onChange={(val) => setSelectedClient(val as ExternalMcpClient)}
+                      options={EXTERNAL_MCP_CLIENTS.map((client) => ({
+                        value: client.id,
+                        label: client.label,
+                      }))}
+                    />
+                  </div>
 
                   {generated && (
                     <>
@@ -1088,15 +1337,17 @@ export function PlatformMcpPage() {
                           />
                         </UIField>
                         <UIField label={t('admin.mcp.tokenScopeLabel', undefined, 'Permissions scope')}>
-                          <UISegmented
-                            value={tokenScopeMode}
-                            onChange={(value) => setTokenScopeMode(value as TokenScopeMode)}
-                            options={[
-                              { value: 'role', label: t('admin.mcp.scopeRole', undefined, 'By role') },
-                              { value: 'permissions', label: t('admin.mcp.scopePermissions', undefined, 'Custom') },
-                              { value: 'all', label: t('admin.mcp.scopeAll', undefined, 'Full access') },
-                            ]}
-                          />
+                          <div className={styles.segmentedScroll}>
+                            <UISegmented
+                              value={tokenScopeMode}
+                              onChange={(value) => setTokenScopeMode(value as TokenScopeMode)}
+                              options={[
+                                { value: 'role', label: t('admin.mcp.scopeRole', undefined, 'By role') },
+                                { value: 'permissions', label: t('admin.mcp.scopePermissions', undefined, 'Custom') },
+                                { value: 'all', label: t('admin.mcp.scopeAll', undefined, 'Full access') },
+                              ]}
+                            />
+                          </div>
                         </UIField>
                       </div>
 

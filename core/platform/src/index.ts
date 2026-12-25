@@ -161,6 +161,21 @@ export type {
 
 export type { IConfig } from "./adapters/config.js";
 
+export type {
+  IMcpClient,
+  McpClientScope,
+  McpServerSummary,
+  McpToolInfo,
+  McpToolSearchInput,
+  McpToolPage,
+  McpToolCallInput,
+  McpToolCallResult,
+  McpProposalOperation,
+  McpServerDefinitionInput,
+  McpChangeProposalInput,
+  McpProposalReceipt,
+} from "./adapters/mcp.js";
+
 export type { IStorage } from "./adapters/storage.js";
 
 export type {
