@@ -1,0 +1,45 @@
+---
+title: "Security & Isolation"
+description: "C3 component diagrams for the 3-axis trust boundary, execution backends, platform MCP governance, and the C4 inbound/outbound MCP call sequence."
+updatedAt: "2026-12-26"
+order: 4
+caseRefs: ["S-270", "S-369", "S-428"]
+keywords: ["kb.plugin/3", "kbl_pat", "execution modes", "mcp security", "c3 diagram", "c4 sequence"]
+---
+
+Containers isolate a filesystem. They do not stop a valid token inside the container from hitting production. KB Labs enforces three orthogonal control axes (`Caller RBAC`, `Manifest Capability Governance`, and transparent `ExecutionScope`) alongside hardened OCI containers for untrusted code.
+
+## C3 — Plugin Execution & 3-Axis Trust Boundary
+
+<C4Diagram id="c3-execution" />
+
+### Execution modes
+
+`core/plugin-execution-factory/src/factory.ts` dispatches three active backends (`auto` selects `worker-pool` in container/Kubernetes environments and `in-process` locally; standalone `subprocess` has been retired in favor of `worker-pool`):
+
+| Mode | Isolation | Intended code |
+| --- | --- | --- |
+| `in-process` | Same Node.js process with ALS `platformContext` | Trusted code (fast CLI & local tools) |
+| `worker-pool` | Pooled child workers over allowlisted IPC | Concurrency and fault isolation for trusted code |
+| `container` | Hardened OCI sandbox (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--network=none`, `.git/hooks` & `.kb` protected) | Defense-in-depth for untrusted or third-party code |
+
+<Callout type="warning">
+`in-process` and `worker-pool` provide cooperative capability governance for trusted code. Run untrusted plugins only with `container` isolation.
+</Callout>
+
+## C3 — Platform MCP Governance & Approvals
+
+<C4Diagram id="c3-mcp-governance" />
+
+- **Secret references only:** MCP configs accept `${KB_MCP_<NAME>}` references, never raw credentials or secret-bearing query strings.
+- **Target policy & DNS pinning:** In `secured` mode, `stdio` transports and loopback, private, link-local, CGNAT, NAT64, or metadata targets are blocked before connecting, and resolved DNS addresses are pinned to stop rebinding.
+- **Capability intersection:** Outbound `useMcp()` calls check `manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`.
+- **Human-only approvals & personal connections:** MCP change proposals require `operatorOnly` confirmation in Activity Center. Personal `user`-scoped MCP servers are additive (`409 KB_CONFIG_CONFLICT` on ID shadowing) and are never inherited by PATs, workflows, cron, or webhooks.
+
+## C4 — Inbound & Outbound MCP Tool Call Sequence
+
+<C4Diagram id="c4-mcp-sequence" />
+
+## Secret redaction
+
+`kb-create` writes structured logs to `<dataDir>/logs/kb-create.jsonl` with mode `0600` and redacted causes. CLI envelopes, `kb-create doctor`, and `kb logs query` redact configured secret values before storage and display.

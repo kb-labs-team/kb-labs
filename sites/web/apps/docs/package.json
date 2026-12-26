@@ -3,10 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "next build",
+    "build": "node scripts/optimize-images.mjs && next build",
     "dev": "next dev -p 3001",
+    "docs:images": "node scripts/optimize-images.mjs",
     "docs:source-check": "node scripts/docs-source-check.mjs",
     "docs:source-sync": "node scripts/docs-source-check.mjs --write",
+    "docs:staleness": "node scripts/docs-staleness.mjs --git-diff --summary",
     "lint": "eslint .",
     "start": "next start -p 3001",
     "test": "node --test scripts/*.test.mjs",
@@ -31,6 +33,7 @@
     "react-router-dom": "^7.0.0",
     "rehype-pretty-code": "^0.14.3",
     "remark-gfm": "^4.0.1",
+    "sharp": "^0.35.4",
     "shiki": "^4.0.2"
   },
   "devDependencies": {

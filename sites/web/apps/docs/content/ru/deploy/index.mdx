@@ -1,0 +1,37 @@
+---
+title: "Развёртывание и масштаб"
+description: "Масштабирование KB Labs по трём независимым осям — доступ, исполнение и хранилище — от ноутбука до VPS с флотом нод kb-host-agent и командного режима secured."
+updatedAt: "2026-12-26"
+sourceHash: "5c7a9f71d3d7"
+order: 0
+caseRefs: ["S-362", "S-380", "S-420"]
+keywords: ["развёртывание kb labs", "self-hosted", "vps", "командный режим", "kb-host-agent", "secured"]
+---
+
+KB Labs не делится на разные продукты для solo, облака и команды. Плагины, воркфлоу, MCP-инструменты и агенты везде одни и те же — вы просто включаете нужные уровни по **трём независимым осям**.
+
+## Три ортогональные оси
+
+| Ось | Старт (локально) | Рост (облако / команда) |
+|---|---|---|
+| **Доступ (Identity)** | `local` — авто-владелец на loopback (`local-admin`), токены `kbl_pat_*` для агентов | `secured` — логин, сессии, инвайты, RBAC-роли, OIDC/SAML/Proxy IdP, доступ к проектам |
+| **Исполнение (Compute)** | Локальный `kb-project-runtime` (`in-process` / `worker-pool` / `container`) | Флот исходящих воркеров `kb-host-agent` (`kb-node`) с изолированными Docker-ячейками |
+| **Хранилище (Storage)** | SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`), FS, `StateBroker` | MongoDB (replica set), Redis, Qdrant, S3/MinIO, DuckDB |
+
+Поэтому **Solo в облаке + флот нод** — абсолютно штатная конфигурация: один владелец за `secured` HTTPS на компактном VPS плюс одна или несколько воркер-машин `kb-host-agent` под параллельных агентов и сборки. Внешние базы данных при этом не обязательны, пока не упрётесь в SQLite.
+
+## Типовые топологии
+
+| Топология | Доступ | Исполнение | Хранилище | Руководство |
+|---|---|---|---|---|
+| **Solo Local** | `local` | Локальный рантайм | SQLite / FS | [Быстрый старт](/ru/use/quick-start) |
+| **Solo Cloud + ноды** | `secured` (1 владелец) | VPS + флот `kb-host-agent` | SQLite / FS (или S3/MinIO) | [Облако и VPS](/ru/deploy/cloud-and-vps) + [Флот нод](/ru/deploy/node-fleet) |
+| **Команда (Team)** | `secured` (RBAC + IdP) | VPS + общие ноды проектов | MongoDB / Redis / Qdrant / S3 | [Командный режим и доступ](/ru/deploy/team-access) + [Внешние хранилища](/ru/deploy/storage-and-adapters) |
+| **Enterprise** | `secured` + SSO/SAML/Proxy | Изолированные пулы нод | HA-хранилища + приватный Registry | См. [Лицензия и планы развития](/ru/architecture/licensing-and-roadmap) |
+
+## Руководства раздела
+
+- [Облако и VPS (Self-Host)](/ru/deploy/cloud-and-vps) — запуск через `kb-create --preset team-gateway` или Docker Compose за nginx с поддержкой SSE/WebSocket, проверками здоровья, бэкапами и обновлениями.
+- [Флот нод (kb-host-agent)](/ru/deploy/node-fleet) — подключение удалённых VPS и GPU-машин без входящих портов, привязка к проектам, безопасный drain и политика резидентности.
+- [Командный режим и доступ (secured)](/ru/deploy/team-access) — включение `secured`, OIDC и внешние `IAuthAdapter`, матрица встроенных ролей и отличия политик MCP/плагинов.
+- [Внешние хранилища и адаптеры](/ru/deploy/storage-and-adapters) — замена SQLite и FS на MongoDB, Redis, Qdrant, S3/MinIO и DuckDB со ссылками `${ENV_VAR}`.

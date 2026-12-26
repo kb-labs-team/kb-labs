@@ -1,0 +1,50 @@
+---
+title: "Mind RAG и код-ревью"
+description: "Локальная индексация и поиск по коду на SQLite, а также эвристическое и LLM-ревью изменений перед коммитом."
+updatedAt: "2026-12-25"
+sourceHash: "99f6b7aa7719"
+order: 6
+caseRefs: ["S-016", "S-015", "S-199"]
+keywords: ["mind rag", "sqlite vector store", "код-ревью", "эвристический анализ"]
+---
+
+`@kb-labs/mind` и `@kb-labs/review` помогают быстро ориентироваться в репозитории и проверять изменения перед коммитом — как вручную, так и через агентов. Mind строит отдельный векторный индекс для каждого проекта прямо в локальном SQLite, без Docker и Qdrant.
+
+## Индексация и поиск по коду
+
+```bash
+kb mind index update
+kb mind status
+kb mind search --text "how does authentication work"
+kb mind search --text "how does authentication work" --json
+```
+
+`kb mind index update` покажет число проиндексированных файлов, а `kb mind search` вернёт подходящие фрагменты с путями и номерами строк.
+
+Чтобы получить связный ответ со ссылками на источники (понадобится привязанный LLM-адаптер):
+
+```bash
+kb mind ask --text "explain the plugin system" --agent
+```
+
+Флаг `--agent` возвращает JSON с полями `answer` и `sources`. Если адаптер LLM не подключён, команда выдаст понятную ошибку с подсказкой для `kb adapter bind llm <installed-adapter-package>`.
+
+## Режимы код-ревью
+
+| Режим | Нужна LLM | Когда использовать |
+| --- | --- | --- |
+| `heuristic` | Нет | Быстрая оффлайн-проверка каждого диффа без ключей API |
+| `llm` | Да | Семантический разбор изменений через выбранный адаптер LLM |
+
+Эвристический режим работает сразу после установки `@kb-labs/review`:
+
+```bash
+kb review run --mode=heuristic
+kb review run --json
+```
+
+Каждое замечание ссылается на файл и строку (либо явно сообщает, что проблем нет). При запуске `--mode=llm` без адаптера подмены не происходит: вернётся типизированная ошибка с подсказкой для `kb adapter bind`.
+
+<AgentTask title="Проиндексировать репозиторий и прогнать эвристическое ревью" verify="kb mind status">
+Проверь, что `@kb-labs/mind` и `@kb-labs/review` установлены в проекте. Выполни `kb mind index update`, сверь счётчики через `kb mind status`, сделай запрос `kb mind search --text "entry point" --json` и запусти `kb review run --mode=heuristic --json`.
+</AgentTask>

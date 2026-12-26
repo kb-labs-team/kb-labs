@@ -1,0 +1,26 @@
+---
+title: "Use KB Labs"
+description: "Install KB Labs locally with kb-create presets and explore the core day-to-day workflows."
+updatedAt: "2026-12-25"
+order: 1
+caseRefs: ["S-348", "S-350", "S-016", "S-364", "S-351"]
+keywords: ["kb labs", "local setup", "mcp", "developer workflows"]
+---
+
+KB Labs runs locally on macOS or Linux using SQLite and filesystem defaults, so you can start without Docker or a cloud account.
+
+## Core guides
+
+| Guide | What it covers |
+| --- | --- |
+| [Quick Start](/en/use/quick-start) | Preset install with optional API keys and connecting an existing Git repository without adding `.kb/`. |
+| [Plugins & MCP](/en/use/plugins-and-mcp) | Five official plugins from Marketplace, one local MCP endpoint, change proposals, and personal connections. |
+| [Mind RAG & Code Review](/en/use/mind-and-review) | Local vector search on SQLite and heuristic or LLM diff reviews. |
+| [Controlled Studio Agent](/en/use/studio-agent) | Isolated worktree chats with Ask approvals, Skills, MCP allowlists, and `AGENTS.md`. |
+| [Workflows, Commit & Releases](/en/use/workflows-and-releases) | Commit plans, release templates, parameterized workflows, and Activity Center approvals. |
+
+## Operations and setup
+
+- [Installation & Presets](/en/use/installation) covers the 5 `kb-create` presets, non-interactive installs, updates, rollback, and installer error codes.
+- [Projects & Context](/en/use/projects) explains multi-repo registration and isolation across CLI, Studio, and MCP.
+- [Settings & Diagnostics](/en/use/settings-and-diagnostics) covers plugin settings (`/marketplace/settings`), staged adapter configuration with async host restart (`/admin/platform/adapters`), `kb-create doctor`, and redacted logs.

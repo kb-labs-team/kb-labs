@@ -1,0 +1,49 @@
+---
+title: "Mind RAG & Code Review"
+description: "Index repositories locally for semantic code search and run heuristic or LLM-powered diff reviews before committing."
+updatedAt: "2026-12-25"
+order: 6
+caseRefs: ["S-016", "S-015", "S-199"]
+keywords: ["mind rag", "sqlite vector store", "code review", "heuristic review"]
+---
+
+`@kb-labs/mind` and `@kb-labs/review` help both you and coding agents understand a repository quickly and catch issues before a commit. Mind builds an isolated vector index per project in local SQLite — no Docker or Qdrant required.
+
+## Index and search your repository
+
+```bash
+kb mind index update
+kb mind status
+kb mind search --text "how does authentication work"
+kb mind search --text "how does authentication work" --json
+```
+
+`kb mind index update` reports how many files were indexed, and `kb mind search` returns matching snippets with file paths and line numbers.
+
+To generate a grounded answer with source citations (requires a bound LLM adapter):
+
+```bash
+kb mind ask --text "explain the plugin system" --agent
+```
+
+The `--agent` flag emits JSON with `answer` and `sources`. If no LLM adapter is configured, the command fails cleanly with a hint pointing to `kb adapter bind llm <installed-adapter-package>`.
+
+## Choosing a code review mode
+
+| Mode | Requires LLM | When to use |
+| --- | --- | --- |
+| `heuristic` | No | Fast, deterministic offline checks for every diff |
+| `llm` | Yes | Deeper semantic feedback using your bound LLM adapter |
+
+Run a heuristic review immediately after installing `@kb-labs/review`:
+
+```bash
+kb review run --mode=heuristic
+kb review run --json
+```
+
+Findings point to exact files and lines (or explicitly report no issues). Running `--mode=llm` without an LLM adapter never falls back silently — it returns a typed error suggesting `kb adapter bind`.
+
+<AgentTask title="Index the repo and run a heuristic review" verify="kb mind status">
+Confirm `@kb-labs/mind` and `@kb-labs/review` are installed for this project. Run `kb mind index update`, verify counts with `kb mind status`, query `kb mind search --text "entry point" --json`, and run `kb review run --mode=heuristic --json`.
+</AgentTask>

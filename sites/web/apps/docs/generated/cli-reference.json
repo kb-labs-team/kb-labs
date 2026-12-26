@@ -1,0 +1,2076 @@
+{
+  "sources": [
+    "cli/commands/src/commands/system",
+    "services/workflow/contracts/src/service-commands.ts"
+  ],
+  "totalCommands": 80,
+  "groups": [
+    {
+      "group": "adapter",
+      "commands": [
+        {
+          "name": "adapter bind",
+          "description": "Bind an installed adapter to a platform slot",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Validate without writing platform config"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/adapter/bind.ts"
+        },
+        {
+          "name": "adapter list",
+          "description": "List effective platform adapters",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/adapter/list.ts"
+        },
+        {
+          "name": "adapter unbind",
+          "description": "Remove an adapter binding from the platform",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Validate without writing platform config"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/adapter/unbind.ts"
+        }
+      ]
+    },
+    {
+      "group": "auth",
+      "commands": [
+        {
+          "name": "auth login",
+          "description": "Authenticate CLI with Gateway",
+          "flags": [
+            {
+              "name": "client-id",
+              "type": "string",
+              "description": "Client ID from service account registration"
+            },
+            {
+              "name": "client-secret",
+              "type": "string",
+              "description": "Client Secret from service account registration"
+            },
+            {
+              "name": "device",
+              "type": "boolean",
+              "description": "Sign in via RFC 8628 headless device authorization code"
+            },
+            {
+              "name": "email",
+              "type": "string",
+              "description": "Email for human (admin) login"
+            },
+            {
+              "name": "field",
+              "type": "array",
+              "description": "Additional non-secret provider credential field as key=value (repeatable)"
+            },
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Gateway server URL"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "otp",
+              "type": "string",
+              "description": "One-time passcode for multi-factor credential providers"
+            },
+            {
+              "name": "password",
+              "type": "string",
+              "description": "Password for human (admin) login"
+            },
+            {
+              "name": "password-stdin",
+              "type": "boolean",
+              "description": "Read the human password from stdin"
+            },
+            {
+              "name": "provider",
+              "type": "string",
+              "description": "Authentication provider ID (for example corp-ldap or corp-sso)"
+            },
+            {
+              "name": "sso",
+              "type": "boolean",
+              "description": "Sign in via browser SSO using an RFC 8252 loopback callback"
+            },
+            {
+              "name": "step-up",
+              "type": "boolean",
+              "description": "Reauthenticate the active human CLI session for Owner step-up operations"
+            },
+            {
+              "name": "token-stdin",
+              "type": "boolean",
+              "description": "Read a Personal Access Token (kbl_pat_*) from stdin"
+            },
+            {
+              "name": "username",
+              "type": "string",
+              "description": "Username for directory or custom credential providers"
+            }
+          ],
+          "examples": [
+            "kb auth login --gateway-url <gateway-url> --client-id clt_xxx --client-secret cs_xxx",
+            "kb auth login --gateway-url <gateway-url> --email admin@example.com",
+            "kb auth login --gateway-url <gateway-url> --email admin@example.com --password-stdin < password.txt",
+            "kb auth login --gateway-url <gateway-url> --provider corp-ldap --username ivanov.i --password-stdin",
+            "kb auth login --gateway-url <gateway-url> --sso --provider corp-sso",
+            "kb auth login --gateway-url <gateway-url> --device --provider corp-sso",
+            "kb auth login --gateway-url <gateway-url> --token-stdin < pat.txt",
+            "kb auth login --gateway-url https://gateway.example.com --client-id clt_xxx --client-secret cs_xxx --json"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-login.ts"
+        },
+        {
+          "name": "auth logout",
+          "description": "Remove stored Gateway credentials",
+          "flags": [
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Sign out from this Gateway only"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [
+            "kb auth logout",
+            "kb auth logout --gateway-url https://gateway.example.com",
+            "kb auth logout --json"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-logout.ts"
+        },
+        {
+          "name": "auth recover",
+          "description": "Exchange an offline Owner recovery code for an elevated repair session",
+          "flags": [
+            {
+              "name": "code-stdin",
+              "type": "boolean",
+              "description": "Read the one-time Owner recovery code from stdin"
+            },
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Gateway server URL (defaults to active platform Gateway)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [
+            "kb auth recover --gateway-url <gateway-url> --code-stdin < /path/to/.kb/recovery/owner-recovery.code",
+            "kb auth recover --code-stdin --json < /path/to/.kb/recovery/owner-recovery.code"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-recover.ts"
+        },
+        {
+          "name": "auth register",
+          "description": "Register a new service account with Gateway",
+          "flags": [
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Gateway server URL"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "description": "Service account name (1-64 chars)"
+            },
+            {
+              "name": "namespace-id",
+              "type": "string",
+              "description": "Namespace ID (1-64 chars)"
+            }
+          ],
+          "examples": [
+            "kb auth register --gateway-url <gateway-url> --name my-cli --namespace-id default",
+            "kb auth register --gateway-url <gateway-url> --name ci-agent --namespace-id default --json"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-register.ts"
+        },
+        {
+          "name": "auth reset-link",
+          "description": "Create an admin password reset link for a user",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "user-id",
+              "type": "string",
+              "description": "User ID from `kb` user administration"
+            }
+          ],
+          "examples": [
+            "kb auth reset-link --user-id usr_123",
+            "kb auth reset-link --user-id usr_123 --json"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-reset-link.ts"
+        },
+        {
+          "name": "auth status",
+          "description": "Show Gateway authentication status",
+          "flags": [
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Show authentication status for this Gateway or Registry origin only"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [
+            "kb auth status",
+            "kb auth status --gateway-url https://hub.example.com",
+            "kb auth status --json"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-status.ts"
+        },
+        {
+          "name": "auth tokens",
+          "description": "List, create, or revoke your API tokens",
+          "flags": [
+            {
+              "name": "expires-in-days",
+              "type": "string",
+              "description": "Expire this token after 1 to 365 days (default: never)"
+            },
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Target a specific Gateway or Registry origin instead of the active platform Gateway"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "description": "Create a token with this name; its secret is shown once"
+            },
+            {
+              "name": "permissions",
+              "type": "string",
+              "description": "Comma-separated explicit permission IDs (mutually exclusive with --role/--profile)"
+            },
+            {
+              "name": "profile",
+              "type": "string",
+              "description": "Scope profile: all or role:<roleId>"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Restrict token to comma-separated project ID(s) (never inferred from cwd)"
+            },
+            {
+              "name": "purpose",
+              "type": "string",
+              "description": "Informational purpose tag: ci, mcp, agent, or cli"
+            },
+            {
+              "name": "revoke",
+              "type": "string",
+              "description": "Revoke one of your tokens by token ID"
+            },
+            {
+              "name": "role",
+              "type": "string",
+              "description": "Snapshot permissions from a non-wildcard role ID (shorthand for --profile role:<id>)"
+            }
+          ],
+          "examples": [
+            "kb auth tokens",
+            "kb auth tokens --gateway-url https://hub.example.com",
+            "kb auth tokens --name \"nightly CI\" --project proj-a --role developer --purpose ci",
+            "kb auth tokens --name \"mcp viewer\" --project proj-a --role viewer --purpose mcp --expires-in-days 30",
+            "kb auth tokens --revoke <token-id>"
+          ],
+          "source": "cli/commands/src/commands/system/auth/auth-tokens.ts"
+        }
+      ]
+    },
+    {
+      "group": "config",
+      "commands": [
+        {
+          "name": "config get",
+          "description": "Read a configuration value and show which layer it came from",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Read only this scope (platform | project). Default: the effective merged value"
+            },
+            {
+              "name": "trace",
+              "type": "boolean",
+              "description": "Show layer override history for this key"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/config/get.ts"
+        },
+        {
+          "name": "config set",
+          "description": "Set a configuration value in the user config (comments are preserved)",
+          "flags": [
+            {
+              "name": "allow-missing-env",
+              "type": "boolean",
+              "description": "Allow a secret reference whose environment variable is not set"
+            },
+            {
+              "name": "allow-plain-secret",
+              "type": "boolean",
+              "description": "Allow a raw secret value instead of an ${ENV_VAR} reference"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Validate and show the outcome without writing"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Which user config to write: project (default) or platform"
+            },
+            {
+              "name": "string",
+              "type": "boolean",
+              "description": "Store the value as a string even if it parses as JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/config/set.ts"
+        },
+        {
+          "name": "config show",
+          "description": "Show the effective (merged) platform config with per-field provenance",
+          "flags": [
+            {
+              "name": "field",
+              "type": "string",
+              "description": "Filter output to fields matching a dotted prefix"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "overrides-only",
+              "type": "boolean",
+              "description": "Show only fields overridden across multiple layers"
+            },
+            {
+              "name": "trace",
+              "type": "boolean",
+              "description": "Show per-field layer override history (low to high)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/config/show.ts"
+        }
+      ]
+    },
+    {
+      "group": "core",
+      "commands": [
+        {
+          "name": "completion",
+          "description": "Generate or install shell completion",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/completion.ts"
+        }
+      ]
+    },
+    {
+      "group": "docs",
+      "commands": [
+        {
+          "name": "generate-cli-reference",
+          "description": "Generate CLI reference documentation from command registry",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "output",
+              "type": "string",
+              "description": "Output file path (default: CLI-REFERENCE.md)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/docs-generate-cli-reference.ts"
+        }
+      ]
+    },
+    {
+      "group": "info",
+      "commands": [
+        {
+          "name": "diag",
+          "description": "Comprehensive system diagnostics (plugins, environment, versions)",
+          "flags": [
+            {
+              "name": "command",
+              "type": "string",
+              "description": "Trace a specific command through the discovery pipeline (e.g. \"workflow run\")"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/diag.ts"
+        },
+        {
+          "name": "health",
+          "description": "Report overall CLI health snapshot",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/health.ts"
+        },
+        {
+          "name": "hello",
+          "description": "Print Hello World",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/hello.ts"
+        },
+        {
+          "name": "version",
+          "description": "Show CLI version",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/version.ts"
+        }
+      ]
+    },
+    {
+      "group": "logs",
+      "commands": [
+        {
+          "name": "logs context",
+          "description": "Show full timeline for an execution, trace, or request",
+          "flags": [
+            {
+              "name": "execution-id",
+              "type": "string",
+              "description": "Filter by execution ID"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "description": "Max records (default: 200)"
+            },
+            {
+              "name": "node-id",
+              "type": "string",
+              "description": "Filter by execution node ID (hostId)"
+            },
+            {
+              "name": "project-id",
+              "type": "string",
+              "description": "Filter by project ID"
+            },
+            {
+              "name": "request-id",
+              "type": "string",
+              "description": "Filter by request ID"
+            },
+            {
+              "name": "trace-id",
+              "type": "string",
+              "description": "Filter by trace ID"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-context.ts"
+        },
+        {
+          "name": "logs diagnose",
+          "description": "Analyze recent errors and warnings (agent-friendly diagnostic report)",
+          "flags": [
+            {
+              "name": "from",
+              "type": "string",
+              "description": "Time period (default: \"1h\"). Relative: 1h, 30m, 2d"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "description": "Filter by source (rest, workflow, cli)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-diagnose.ts"
+        },
+        {
+          "name": "logs get",
+          "description": "Get single log by ID (with optional related logs)",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "related",
+              "type": "boolean",
+              "description": "Include related logs (same trace/execution/request)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-get.ts"
+        },
+        {
+          "name": "logs query",
+          "description": "Query logs by level, platform context, correlation, and time range",
+          "flags": [
+            {
+              "name": "application-id",
+              "type": "string",
+              "description": "Filter by application ID"
+            },
+            {
+              "name": "component",
+              "type": "string",
+              "description": "Filter by component"
+            },
+            {
+              "name": "correlation-id",
+              "type": "string",
+              "description": "Filter by error correlation ID"
+            },
+            {
+              "name": "execution-id",
+              "type": "string",
+              "description": "Filter by execution ID"
+            },
+            {
+              "name": "from",
+              "type": "string",
+              "description": "Start time (relative: 1h, 30m, 2d or ISO date)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "level",
+              "type": "string",
+              "description": "Filter by level (trace/debug/info/warn/error/fatal)"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "description": "Max records (default: 50)"
+            },
+            {
+              "name": "node-id",
+              "type": "string",
+              "description": "Filter by execution node ID (hostId)"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "description": "Skip N records for pagination"
+            },
+            {
+              "name": "operation",
+              "type": "string",
+              "description": "Filter by operation"
+            },
+            {
+              "name": "plugin-id",
+              "type": "string",
+              "description": "Filter by plugin ID"
+            },
+            {
+              "name": "project-id",
+              "type": "string",
+              "description": "Filter by project ID"
+            },
+            {
+              "name": "request-id",
+              "type": "string",
+              "description": "Filter by request ID"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Filter by workflow run ID"
+            },
+            {
+              "name": "service-id",
+              "type": "string",
+              "description": "Filter by service ID"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "description": "Filter by source (rest, workflow, cli, etc.)"
+            },
+            {
+              "name": "to",
+              "type": "string",
+              "description": "End time (relative or ISO date)"
+            },
+            {
+              "name": "trace-id",
+              "type": "string",
+              "description": "Filter by trace ID"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-query.ts"
+        },
+        {
+          "name": "logs search",
+          "description": "Full-text search across logs",
+          "flags": [
+            {
+              "name": "application-id",
+              "type": "string",
+              "description": "Filter by application ID"
+            },
+            {
+              "name": "component",
+              "type": "string",
+              "description": "Filter by component"
+            },
+            {
+              "name": "execution-id",
+              "type": "string",
+              "description": "Filter by execution ID"
+            },
+            {
+              "name": "from",
+              "type": "string",
+              "description": "Start time (relative or ISO)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "level",
+              "type": "string",
+              "description": "Minimum log level"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "description": "Max records (default: 50)"
+            },
+            {
+              "name": "node-id",
+              "type": "string",
+              "description": "Filter by execution node ID (hostId)"
+            },
+            {
+              "name": "offset",
+              "type": "number",
+              "description": "Skip N records for pagination"
+            },
+            {
+              "name": "operation",
+              "type": "string",
+              "description": "Filter by operation"
+            },
+            {
+              "name": "plugin-id",
+              "type": "string",
+              "description": "Filter by plugin ID"
+            },
+            {
+              "name": "project-id",
+              "type": "string",
+              "description": "Filter by project ID"
+            },
+            {
+              "name": "request-id",
+              "type": "string",
+              "description": "Filter by request ID"
+            },
+            {
+              "name": "service-id",
+              "type": "string",
+              "description": "Filter by service ID"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "description": "Filter by source"
+            },
+            {
+              "name": "to",
+              "type": "string",
+              "description": "End time (relative or ISO)"
+            },
+            {
+              "name": "trace-id",
+              "type": "string",
+              "description": "Filter by trace ID"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-search.ts"
+        },
+        {
+          "name": "logs stats",
+          "description": "Show log storage statistics and capabilities",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-stats.ts"
+        },
+        {
+          "name": "logs summarize",
+          "description": "AI-powered log analysis — ask a question about your logs",
+          "flags": [
+            {
+              "name": "from",
+              "type": "string",
+              "description": "Start time (default: \"1h\"). Relative: 1h, 30m, 2d"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "level",
+              "type": "string",
+              "description": "Filter by level"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "description": "Filter by source"
+            },
+            {
+              "name": "to",
+              "type": "string",
+              "description": "End time"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/logs/logs-summarize.ts"
+        }
+      ]
+    },
+    {
+      "group": "marketplace",
+      "commands": [
+        {
+          "name": "marketplace commands",
+          "description": "Show all plugin commands with their real invocation syntax",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "plugin",
+              "type": "string",
+              "description": "Filter by plugin ID"
+            },
+            {
+              "name": "sort",
+              "type": "string",
+              "description": "Sort order: alpha (default), count, type"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/plugins/plugins-commands.ts"
+        },
+        {
+          "name": "marketplace install",
+          "description": "Install package(s) from marketplace",
+          "flags": [
+            {
+              "name": "dev",
+              "type": "boolean"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "replace",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            },
+            {
+              "name": "token",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/install.ts"
+        },
+        {
+          "name": "marketplace list",
+          "description": "List installed marketplace packages across plugins and adapters",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/list.ts"
+        },
+        {
+          "name": "marketplace plugin:validate",
+          "description": "Validate plugin manifest and contracts",
+          "flags": [
+            {
+              "name": "contracts",
+              "type": "string",
+              "description": "Path to contracts file for cross-validation"
+            },
+            {
+              "name": "fix",
+              "type": "boolean",
+              "description": "Automatically fix common issues"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "manifest",
+              "type": "string",
+              "description": "Path to manifest file (default: manifest.v2.ts)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/plugins/plugins-validate.ts"
+        },
+        {
+          "name": "marketplace plugins add",
+          "description": "Register a local project plugin",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "external",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "link",
+              "type": "string"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/add.ts"
+        },
+        {
+          "name": "marketplace plugins disable",
+          "description": "Disable a plugin",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/disable.ts"
+        },
+        {
+          "name": "marketplace plugins doctor",
+          "description": "Diagnose marketplace health",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/doctor.ts"
+        },
+        {
+          "name": "marketplace plugins enable",
+          "description": "Enable a plugin",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/enable.ts"
+        },
+        {
+          "name": "marketplace plugins list",
+          "description": "List installed plugins",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/list.ts"
+        },
+        {
+          "name": "marketplace plugins remove",
+          "description": "Remove a local project plugin registration",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/remove.ts"
+        },
+        {
+          "name": "marketplace registry",
+          "description": "List all REST API plugin manifests for REST API server",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/plugins/plugins-registry.ts"
+        },
+        {
+          "name": "marketplace scaffold",
+          "description": "Generate a new KB CLI plugin template",
+          "flags": [
+            {
+              "name": "format",
+              "type": "string",
+              "description": "Module format: esm or cjs"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/plugins/plugins-scaffold.ts"
+        },
+        {
+          "name": "marketplace search",
+          "description": "Search public packages in the Marketplace Registry",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/search.ts"
+        },
+        {
+          "name": "marketplace sync",
+          "description": "Sync workspace — scan for entities and populate lock",
+          "flags": [
+            {
+              "name": "auto-enable",
+              "type": "boolean"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/sync.ts"
+        },
+        {
+          "name": "marketplace uninstall",
+          "description": "Uninstall package(s) from marketplace",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/uninstall.ts"
+        },
+        {
+          "name": "marketplace update",
+          "description": "Update marketplace package(s)",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/update.ts"
+        }
+      ]
+    },
+    {
+      "group": "mcp",
+      "commands": [
+        {
+          "name": "mcp config",
+          "description": "Print MCP client configuration for the current project",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "no-auth",
+              "type": "boolean",
+              "description": "Omit Authorization header (only valid with localMcpAuth: 'optional')"
+            }
+          ],
+          "examples": [
+            "kb mcp config claude",
+            "kb mcp config codex",
+            "kb mcp config gemini",
+            "kb mcp config agy",
+            "kb mcp config cursor"
+          ],
+          "source": "cli/commands/src/commands/system/mcp/config.ts"
+        }
+      ]
+    },
+    {
+      "group": "platform",
+      "commands": [
+        {
+          "name": "platform provision",
+          "description": "Reconcile .kb/marketplace.lock with installed adapters & plugins",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Never install, fail on drift"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "description": "Sync mode: validate | reconcile | auto (default: auto)"
+            },
+            {
+              "name": "root",
+              "type": "string",
+              "description": "Workspace root (default: current working directory)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/platform/sync.ts"
+        }
+      ]
+    },
+    {
+      "group": "project",
+      "commands": [
+        {
+          "name": "project add",
+          "description": "Register a project folder with the platform",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Show what would happen without changing anything"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "description": "Alias for the project (default: folder name)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/project/add.ts"
+        },
+        {
+          "name": "project list",
+          "description": "List registered projects",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/project/list.ts"
+        },
+        {
+          "name": "project remove",
+          "description": "Unregister a project (files are not deleted)",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Show what would be removed without changing anything"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "yes",
+              "type": "boolean",
+              "description": "Do not ask for confirmation"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/project/remove.ts"
+        },
+        {
+          "name": "project show",
+          "description": "Show one registered project",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/project/show.ts"
+        }
+      ]
+    },
+    {
+      "group": "registry",
+      "commands": [
+        {
+          "name": "commands",
+          "description": "List command paths and their authentication protection classes",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/registry-commands.ts"
+        },
+        {
+          "name": "diagnostics",
+          "description": "Show registry diagnostic report",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "refresh",
+              "type": "boolean",
+              "description": "Force fresh discovery (ignore cache)"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/registry-diagnostics.ts"
+        }
+      ]
+    },
+    {
+      "group": "webhook",
+      "commands": [
+        {
+          "name": "webhook history",
+          "description": "Inspect a webhook delivery history record",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [
+            "kb webhook history <webhookId>",
+            "kb webhook history <webhookId> --json"
+          ],
+          "source": "cli/commands/src/commands/system/webhook/webhook-history.ts"
+        },
+        {
+          "name": "webhook list",
+          "description": "List declared webhook endpoints",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "plugin",
+              "type": "string",
+              "description": "Filter by plugin ID"
+            }
+          ],
+          "examples": [
+            "kb webhook list",
+            "kb webhook list --plugin @kb-labs/rollout",
+            "kb webhook list --json"
+          ],
+          "source": "cli/commands/src/commands/system/webhook/webhook-list.ts"
+        },
+        {
+          "name": "webhook provision",
+          "description": "Provision (or rotate) a webhook secret",
+          "flags": [
+            {
+              "name": "event",
+              "type": "string",
+              "description": "Webhook event name declared in the plugin manifest"
+            },
+            {
+              "name": "instance",
+              "type": "string",
+              "description": "Instance ID for multi-instance webhooks (optional)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "plugin",
+              "type": "string",
+              "description": "Plugin ID (e.g. @kb-labs/rollout)"
+            }
+          ],
+          "examples": [
+            "kb webhook provision --plugin @kb-labs/rollout --event alert",
+            "kb webhook provision --plugin @kb-labs/rollout --event alert --instance prod",
+            "kb webhook provision --plugin @kb-labs/rollout --event alert --json"
+          ],
+          "source": "cli/commands/src/commands/system/webhook/webhook-provision.ts"
+        },
+        {
+          "name": "webhook revoke",
+          "description": "Revoke a provisioned webhook secret",
+          "flags": [
+            {
+              "name": "event",
+              "type": "string",
+              "description": "Webhook event name"
+            },
+            {
+              "name": "instance",
+              "type": "string",
+              "description": "Instance ID for multi-instance webhooks (optional)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "plugin",
+              "type": "string",
+              "description": "Plugin ID (e.g. @kb-labs/rollout)"
+            }
+          ],
+          "examples": [
+            "kb webhook revoke --plugin @kb-labs/rollout --event alert",
+            "kb webhook revoke --plugin @kb-labs/rollout --event alert --instance prod",
+            "kb webhook revoke --plugin @kb-labs/rollout --event alert --json"
+          ],
+          "source": "cli/commands/src/commands/system/webhook/webhook-revoke.ts"
+        }
+      ]
+    },
+    {
+      "group": "workflow",
+      "commands": [
+        {
+          "name": "workflow create",
+          "description": "Create a runnable local workflow example",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow crons disable",
+          "description": "Disable a user workflow cron",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow crons enable",
+          "description": "Enable a user workflow cron",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow crons list",
+          "description": "List user and plugin workflow crons",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow defs list",
+          "description": "List workflow definitions",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "description": "Filter by source: manifest, standalone, plugin"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "description": "Filter by status: active, inactive"
+            },
+            {
+              "name": "tags",
+              "type": "string",
+              "description": "Filter by comma-separated tags"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow defs view",
+          "description": "View a workflow definition",
+          "flags": [
+            {
+              "name": "id",
+              "type": "string",
+              "description": "Workflow ID to inspect (alias for positional argument)"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow health",
+          "description": "Check workflow daemon health status",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow job list",
+          "description": "List active raw jobs",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "description": "Filter by status"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow job run",
+          "description": "Submit a raw job for execution",
+          "flags": [
+            {
+              "name": "handler",
+              "type": "string",
+              "description": "Plugin handler to run (e.g., \"mind:rag-query\")"
+            },
+            {
+              "name": "input",
+              "type": "string",
+              "description": "JSON string of input parameters"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "priority",
+              "type": "number",
+              "description": "Job priority (1-10, default: 5)"
+            },
+            {
+              "name": "wait",
+              "type": "boolean",
+              "description": "Wait for job completion"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow job status",
+          "description": "Get raw job status",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow lint",
+          "description": "Validate workflow files against the schema",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "description": "File or directory to lint (default: .kb/workflows)"
+            },
+            {
+              "name": "strict",
+              "type": "boolean",
+              "description": "Treat warnings as errors"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow log show",
+          "description": "Get raw job logs",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow metrics",
+          "description": "Get workflow daemon metrics",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow run",
+          "description": "Run a workflow by workflow ID",
+          "flags": [
+            {
+              "name": "input",
+              "type": "string",
+              "description": "JSON string of workflow input payload"
+            },
+            {
+              "name": "isolation",
+              "type": "string",
+              "description": "Isolation profile: strict, balanced, or relaxed"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "target-environment-id",
+              "type": "string",
+              "description": "Execution target environment ID"
+            },
+            {
+              "name": "target-namespace",
+              "type": "string",
+              "description": "Execution target namespace"
+            },
+            {
+              "name": "target-workdir",
+              "type": "string",
+              "description": "Execution target workdir override"
+            },
+            {
+              "name": "target-workspace-id",
+              "type": "string",
+              "description": "Execution target workspace ID"
+            },
+            {
+              "name": "trigger-type",
+              "type": "string",
+              "description": "Trigger type: manual"
+            },
+            {
+              "name": "trigger-user",
+              "type": "string",
+              "description": "Trigger user"
+            },
+            {
+              "name": "workflow-id",
+              "type": "string",
+              "description": "Workflow ID to run (e.g., \"release-manager/create-release\")"
+            }
+          ],
+          "examples": [
+            "kb workflow run --workflow-id=release-manager/create-release",
+            "kb workflow run --workflow-id=release-manager/create-release --isolation=strict --target-namespace=team-a/prod",
+            "kb workflow run --workflow-id=release-manager/create-release --target-environment-id=env-123 --json",
+            "kb workflow run --workflow-id=<workflow-id> --input='{\"key\":\"value\"}'"
+          ],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs approve",
+          "description": "Approve or reject a pending workflow step",
+          "flags": [
+            {
+              "name": "action",
+              "type": "string",
+              "description": "Action to take: \"approve\" or \"reject\" (default: approve)"
+            },
+            {
+              "name": "comment",
+              "type": "string",
+              "description": "Optional comment to attach to the approval decision"
+            },
+            {
+              "name": "job-id",
+              "type": "string",
+              "description": "Job ID containing the approval step"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID to approve/reject (alias for positional argument)"
+            },
+            {
+              "name": "step-id",
+              "type": "string",
+              "description": "Step ID to approve or reject"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs cancel",
+          "description": "Cancel a workflow run",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID to cancel (alias for positional argument)"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs list",
+          "description": "List workflow runs",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "description": "Maximum number of runs to show (default: 20)"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "description": "Filter by status: failed, running, success, queued, cancelled"
+            },
+            {
+              "name": "workflow",
+              "type": "string",
+              "description": "Filter by workflow ID or name"
+            }
+          ],
+          "examples": [
+            "kb workflow runs list",
+            "kb workflow runs list --status=failed",
+            "kb workflow runs list --status=failed --limit=5",
+            "kb workflow runs list --workflow=my-workflow --json"
+          ],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs logs",
+          "description": "Show workflow run logs",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "log-failed",
+              "type": "boolean",
+              "description": "Show only logs from failed steps"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID (alias for positional argument)"
+            },
+            {
+              "name": "step",
+              "type": "string",
+              "description": "Filter logs to a specific step name"
+            }
+          ],
+          "examples": [
+            "kb workflow runs logs <runId>",
+            "kb workflow runs logs <runId> --log-failed",
+            "kb workflow runs logs <runId> --step=build",
+            "kb workflow runs logs <runId> --json"
+          ],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs rerun",
+          "description": "Rerun a workflow run",
+          "flags": [
+            {
+              "name": "failed-only",
+              "type": "boolean",
+              "description": "Rerun only jobs that failed or were interrupted"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID to rerun (alias for positional argument)"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs restart",
+          "description": "Restart a workflow run from a step",
+          "flags": [
+            {
+              "name": "from-step",
+              "type": "string",
+              "description": "Step ID to restart from; all preceding steps inherit their stored outputs"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID to restart (alias for positional argument)"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs status",
+          "description": "Get workflow run status",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID (alias for positional argument)"
+            }
+          ],
+          "examples": [
+            "kb workflow runs status <runId>",
+            "kb workflow runs status --run-id=<runId>",
+            "kb workflow runs status <runId> --json"
+          ],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs view",
+          "description": "View a workflow run",
+          "flags": [
+            {
+              "name": "json",
+              "type": "string",
+              "description": "Output specific fields as JSON. Use --json (no value) or --json=all for full output, or --json=field1,field2 for selective fields."
+            },
+            {
+              "name": "log",
+              "type": "boolean",
+              "description": "Show full run logs"
+            },
+            {
+              "name": "log-failed",
+              "type": "boolean",
+              "description": "Show logs only from failed steps (most useful for investigation)"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID to inspect (alias for positional argument)"
+            },
+            {
+              "name": "step",
+              "type": "string",
+              "description": "Filter logs to a specific step name"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow runs watch",
+          "description": "Watch a workflow run",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output events as JSON"
+            },
+            {
+              "name": "run-id",
+              "type": "string",
+              "description": "Run ID to watch (alias for positional argument)"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        }
+      ]
+    },
+    {
+      "group": "workspace-agent",
+      "commands": [
+        {
+          "name": "workspace-agent list",
+          "description": "List Workspace Agents connected to a Gateway",
+          "flags": [
+            {
+              "name": "gateway",
+              "type": "string",
+              "description": "Gateway URL (defaults to saved configuration or platform Gateway)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/workspace-agent/list.ts"
+        },
+        {
+          "name": "workspace-agent register",
+          "description": "Register this machine with a Platform Gateway",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Show the registration operation without contacting the Gateway or writing credentials"
+            },
+            {
+              "name": "gateway",
+              "type": "string",
+              "description": "Gateway URL (http:// or https://)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "description": "Display name for this host (default: hostname)"
+            },
+            {
+              "name": "namespace",
+              "type": "string",
+              "description": "Namespace ID (default: default)"
+            },
+            {
+              "name": "workspace",
+              "type": "array",
+              "description": "Workspace paths this agent may access"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/workspace-agent/register.ts"
+        },
+        {
+          "name": "workspace-agent status",
+          "description": "Show Workspace Agent connection status",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/workspace-agent/status.ts"
+        }
+      ]
+    }
+  ]
+}

@@ -1,57 +1,44 @@
 #!/usr/bin/env node
 import { writeCheckResult } from '../../../../../scripts/checks/lib/check-result.mjs';
 /**
- * docs-audit.mjs — KB Labs Docs structural audit
- *
- * Checks (all rules sourced from CONVENTIONS.md):
- *   1. Coverage    — every sitemap.config.json slug has a matching MDX file
- *   2. Orphans     — every MDX file in content/en/ is listed in the sitemap
- *   3. Frontmatter — every MDX has a required `title` field
- *   4. Naming      — all filenames and directories are kebab-case
- *   5. Index       — every content directory has index.mdx + _meta.json
- *   6. Depth       — no file or directory exceeds 2 levels inside content/en/
- *   7. Owners      — every non-auto page has at least one owner defined
- *
- * Runs in two modes:
- *   Devkit (KB_DEVKIT_MODE=true) → JSON result for the declared docs-site anchor
- *   Standalone                   → human-readable output (run from docs app root)
+ * docs-audit.mjs — KB Labs Docs structural, link, anchor, owner, caseRef & i18n audit
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, basename } from 'node:path';
+import path, { basename, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import matter from 'gray-matter';
+import { extractC4DiagramPaths, extractC4DiagramUsagesFromMdx } from '../lib/c4-diagram-paths.mjs';
+import { computeSourceHash, extractSourceDirectives, syncDocSources } from '../lib/expand-doc-sources.mjs';
+import { createHeadingSlugger } from '../lib/slugify.mjs';
 
 const DEVKIT_MODE = Boolean(process.env.KB_DEVKIT_MODE);
-
-const cwd = DEVKIT_MODE ? (process.env.KB_DEVKIT_PACKAGE_DIR ?? process.cwd()) : process.cwd();
-const contentDir = join(cwd, 'content', 'en');
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const cwd = DEVKIT_MODE ? (process.env.KB_DEVKIT_PACKAGE_DIR ?? path.resolve(scriptDir, '..')) : path.resolve(scriptDir, '..');
+const repoRoot = path.resolve(cwd, '../../../..');
+const contentRoot = join(cwd, 'content');
+const contentDir = join(contentRoot, 'en');
 const sitemapPath = join(cwd, 'sitemap.config.json');
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+const scenariosDir = join(repoRoot, 'docs/qa/scenarios');
 
 function isKebabCase(str) {
   return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(str);
 }
 
-function extractTitle(content) {
-  const match = content.match(/^---\s*\n([\s\S]*?)\n---/);
-  if (!match) return null;
-  const m = match[1].match(/^title:\s*(.+)$/m);
-  return m ? m[1].trim().replace(/^['"]|['"]$/g, '') : null;
-}
-
-function walkContent(dir, depth = 0) {
+function walkContent(dir, baseRoot = dir, depth = 0) {
   const files = [];
   const dirs = [];
+  if (!existsSync(dir)) return { files, dirs };
   for (const entry of readdirSync(dir)) {
     if (entry.startsWith('_') || entry.startsWith('.')) continue;
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) {
-      dirs.push({ path: full, rel: relative(contentDir, full), depth });
-      const sub = walkContent(full, depth + 1);
+      dirs.push({ path: full, rel: relative(baseRoot, full).split(path.sep).join('/'), depth });
+      const sub = walkContent(full, baseRoot, depth + 1);
       files.push(...sub.files);
       dirs.push(...sub.dirs);
     } else if (entry.endsWith('.mdx')) {
-      files.push({ path: full, rel: relative(contentDir, full) });
+      files.push({ path: full, rel: relative(baseRoot, full).split(path.sep).join('/') });
     }
   }
   return { files, dirs };
@@ -73,16 +60,89 @@ function collectSlugs(sitemap) {
   return map;
 }
 
-// ─── Main ─────────────────────────────────────────────────────────────────────
+function ownerBasePath(ownerGlob) {
+  const idx = ownerGlob.search(/[*?[{]/);
+  if (idx === -1) return ownerGlob;
+  const prefix = ownerGlob.slice(0, idx).replace(/\/+$/, '');
+  return prefix || '.';
+}
+
+function loadKnownScenarios() {
+  const ids = new Set();
+  if (!existsSync(scenariosDir)) return ids;
+  for (const entry of readdirSync(scenariosDir)) {
+    if (!entry.endsWith('.md')) continue;
+    const raw = readFileSync(join(scenariosDir, entry), 'utf8');
+    const match = raw.match(/^---\s*\n([\s\S]*?)\n---/);
+    if (match) {
+      const idMatch = match[1].match(/^id:\s*([A-Z]+-\d+)/m);
+      if (idMatch) ids.add(idMatch[1]);
+    }
+    const stem = entry.match(/^([A-Z]+-\d+)/);
+    if (stem) ids.add(stem[1]);
+  }
+  return ids;
+}
+
+function loadSnapshots() {
+  const loadJson = (name) => {
+    const file = join(cwd, 'generated', name);
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+  };
+  return {
+    generatedSources: loadJson('doc-source-snippets.json'),
+    snapshots: {
+      errorsCatalog: loadJson('errors-catalog.json'),
+      cliReference: loadJson('cli-reference.json'),
+      sdkExports: loadJson('sdk-exports.json'),
+    },
+  };
+}
+
+function extractAnchorsFromMarkdown(markdown) {
+  const anchors = new Set();
+  const nextSlug = createHeadingSlugger();
+  let inCode = false;
+  for (const line of markdown.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    const m = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (m) anchors.add(nextSlug(m[2]));
+  }
+  return anchors;
+}
+
+function extractMarkdownLinks(markdown) {
+  const links = [];
+  let inCode = false;
+  for (const line of markdown.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    const withoutInlineCode = line.replace(/`[^`]*`/g, '');
+    for (const match of withoutInlineCode.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+      links.push(match[1]);
+    }
+  }
+  return links;
+}
+
+function normalizeUrlPath(slug) {
+  return '/' + slug.replace(/\/index$/, '').replace(/^index$/, '');
+}
 
 function main() {
   const items = [];
 
   if (!existsSync(sitemapPath)) {
-    items.push({ target: 'sitemap.config.json', severity: 'error', message: 'sitemap.config.json not found — run from the docs app root' });
+    items.push({ target: 'sitemap.config.json', severity: 'error', message: 'sitemap.config.json not found' });
     return finish(items);
   }
-
   if (!existsSync(contentDir)) {
     items.push({ target: 'content/en/', severity: 'error', message: 'content/en/ directory not found' });
     return finish(items);
@@ -91,170 +151,286 @@ function main() {
   const sitemap = JSON.parse(readFileSync(sitemapPath, 'utf-8'));
   const slugMap = collectSlugs(sitemap);
   const { files, dirs } = walkContent(contentDir);
-  const fileSet = new Set(files.map(f => f.rel));
+  const fileSet = new Set(files.map((f) => f.rel));
+  const knownScenarios = loadKnownScenarios();
+  const { generatedSources, snapshots } = loadSnapshots();
 
-  // ── 1. Coverage: every sitemap slug → file exists ────────────────────────
+  // 1. Coverage
   for (const [slug, page] of slugMap) {
-    if (page.type === 'auto') continue;
     if (page.status === 'missing') continue;
-
-    // slug can resolve as direct file OR as /index.mdx
     const direct = `${slug}.mdx`;
     const asIndex = `${slug}/index.mdx`;
-    // handle slugs already ending in /index (file path style)
-    const resolved = slug.endsWith('/index')
-      ? `${slug}.mdx`
-      : null;
-
-    const found = fileSet.has(direct) || fileSet.has(asIndex) || (resolved && fileSet.has(resolved));
-    if (!found) {
-      items.push({
-        target: `content/en/${direct}`,
-        severity: 'error',
-        message: `Sitemap slug "${slug}" has no matching MDX file`,
-      });
+    if (!fileSet.has(direct) && !fileSet.has(asIndex)) {
+      items.push({ target: `content/en/${direct}`, severity: 'error', message: `Sitemap slug "${slug}" has no matching MDX file` });
     }
   }
 
-  // ── 2. Orphans: every file → in sitemap ──────────────────────────────────
+  // 2. Orphans
   const knownFiles = new Set();
   for (const [slug] of slugMap) {
     knownFiles.add(`${slug}.mdx`);
     knownFiles.add(`${slug}/index.mdx`);
-    if (slug.endsWith('/index')) knownFiles.add(`${slug}.mdx`);
   }
-  // Section and subsection index.mdx files are implicit roots — always known
   for (const section of sitemap.sections ?? []) {
     knownFiles.add(`${section.id}/index.mdx`);
-    for (const sub of section.subsections ?? []) {
-      knownFiles.add(`${sub.id}/index.mdx`);
-    }
   }
-
   for (const file of files) {
     if (!knownFiles.has(file.rel)) {
-      items.push({
-        target: `content/en/${file.rel}`,
-        severity: 'warning',
-        message: `Not listed in sitemap.config.json — add an entry or delete the file`,
-      });
+      items.push({ target: `content/en/${file.rel}`, severity: 'error', message: 'Not listed in sitemap.config.json' });
     }
   }
 
-  // ── 3. Frontmatter: title required ────────────────────────────────────────
+  // 3. Frontmatter
+  const parsedEnBySlug = new Map();
   for (const file of files) {
-    const content = readFileSync(file.path, 'utf-8');
-    if (!extractTitle(content)) {
-      items.push({
-        target: `content/en/${file.rel}`,
-        severity: 'error',
-        message: 'Missing required frontmatter field: title',
-      });
+    const raw = readFileSync(file.path, 'utf-8');
+    const { data, content } = matter(raw);
+    const slug = file.rel.replace(/\.mdx$/, '');
+    parsedEnBySlug.set(slug, { file, raw, data, content });
+
+    if (!data.title || typeof data.title !== 'string') {
+      items.push({ target: `content/en/${file.rel}`, severity: 'error', message: 'Missing required frontmatter field: title' });
+    }
+    if (!data.description || typeof data.description !== 'string') {
+      items.push({ target: `content/en/${file.rel}`, severity: 'error', message: 'Missing required frontmatter field: description' });
+    }
+    if (!data.updatedAt || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.updatedAt))) {
+      items.push({ target: `content/en/${file.rel}`, severity: 'error', message: 'Missing or invalid frontmatter field: updatedAt (expected YYYY-MM-DD)' });
+    }
+    for (const ref of data.caseRefs ?? []) {
+      const baseId = String(ref).split('.')[0];
+      if (knownScenarios.size > 0 && !knownScenarios.has(baseId)) {
+        items.push({ target: `content/en/${file.rel}`, severity: 'error', message: `Unknown caseRef "${ref}"` });
+      }
     }
   }
 
-  // ── 4. Naming: kebab-case ─────────────────────────────────────────────────
+  // 4. Naming
   for (const file of files) {
     const name = basename(file.rel, '.mdx');
     if (name !== 'index' && !isKebabCase(name)) {
-      items.push({
-        target: `content/en/${file.rel}`,
-        severity: 'error',
-        message: `Filename "${name}" violates kebab-case convention (CONVENTIONS.md §File Naming)`,
-      });
+      items.push({ target: `content/en/${file.rel}`, severity: 'error', message: `Filename "${name}" violates kebab-case` });
     }
   }
   for (const dir of dirs) {
     const name = basename(dir.rel);
     if (!isKebabCase(name)) {
-      items.push({
-        target: `content/en/${dir.rel}/`,
-        severity: 'error',
-        message: `Directory "${name}" violates kebab-case convention (CONVENTIONS.md §File Naming)`,
-      });
+      items.push({ target: `content/en/${dir.rel}/`, severity: 'error', message: `Directory "${name}" violates kebab-case` });
     }
   }
 
-  // ── 5. Index: every dir has index.mdx + _meta.json ───────────────────────
+  // 5. Index & _meta.json
   for (const dir of dirs) {
     if (!existsSync(join(dir.path, 'index.mdx'))) {
-      items.push({
-        target: `content/en/${dir.rel}/index.mdx`,
-        severity: 'error',
-        message: `Directory "${dir.rel}" has no index.mdx — section root required by CONVENTIONS.md`,
-      });
+      items.push({ target: `content/en/${dir.rel}/index.mdx`, severity: 'error', message: `Directory "${dir.rel}" has no index.mdx` });
     }
     if (!existsSync(join(dir.path, '_meta.json'))) {
-      items.push({
-        target: `content/en/${dir.rel}/_meta.json`,
-        severity: 'warning',
-        message: `Directory "${dir.rel}" has no _meta.json — sidebar order and title will be auto-derived`,
-      });
+      items.push({ target: `content/en/${dir.rel}/_meta.json`, severity: 'error', message: `Directory "${dir.rel}" has no _meta.json` });
     }
   }
 
-  // ── 6. Depth: max 2 levels ────────────────────────────────────────────────
+  // 6. Depth
   for (const dir of dirs) {
-    if (dir.depth > 1) {
-      items.push({
-        target: `content/en/${dir.rel}/`,
-        severity: 'error',
-        message: `Exceeds max depth of 2: "${dir.rel}" (depth ${dir.depth + 1}) — CONVENTIONS.md §URL Structure`,
-      });
-    }
+    if (dir.depth > 1) items.push({ target: `content/en/${dir.rel}/`, severity: 'error', message: `Exceeds max depth of 2: "${dir.rel}"` });
   }
   for (const file of files) {
     const depth = file.rel.split('/').length - 1;
-    if (depth > 2) {
-      items.push({
-        target: `content/en/${file.rel}`,
-        severity: 'error',
-        message: `Exceeds max depth of 2: "${file.rel}" (depth ${depth}) — CONVENTIONS.md §URL Structure`,
-      });
-    }
+    if (depth > 2) items.push({ target: `content/en/${file.rel}`, severity: 'error', message: `Exceeds max depth of 2: "${file.rel}"` });
   }
 
-  // ── 7. Owners: every non-auto, non-static page has at least one owner ──────
+  // 7. Owners existence & caseRefs validation
   for (const [slug, page] of slugMap) {
-    if (page.type === 'auto') continue;
-    if (page.static) continue;
-    if (!page.owners || page.owners.length === 0) {
-      items.push({
-        target: `sitemap.config.json#${slug}`,
-        severity: 'warning',
-        message: `Slug "${slug}" has no owners — PR-bot cannot flag it. Add owners or set "static": true if it has no code dependency.`,
-      });
+    if (page.type !== 'auto' && !page.static && (!page.owners || page.owners.length === 0)) {
+      items.push({ target: `sitemap.config.json#${slug}`, severity: 'error', message: `Slug "${slug}" has no owners defined` });
+    }
+    for (const owner of page.owners ?? []) {
+      const base = ownerBasePath(owner);
+      if (!existsSync(join(repoRoot, base))) {
+        items.push({ target: `sitemap.config.json#${slug}`, severity: 'error', message: `Owner path "${owner}" (base "${base}") does not exist` });
+      }
+    }
+    for (const ref of page.caseRefs ?? []) {
+      const baseId = String(ref).split('.')[0];
+      if (knownScenarios.size > 0 && !knownScenarios.has(baseId)) {
+        items.push({ target: `sitemap.config.json#${slug}`, severity: 'error', message: `Unknown caseRef "${ref}" in sitemap` });
+      }
     }
   }
 
-  // ── 8. i18n parity (only when content/ru/ exists) ─────────────────────────
-  const locales = readdirSync(join(cwd, 'content'))
-    .filter(l => l !== 'en' && existsSync(join(cwd, 'content', l)));
+  // 8. i18n parity, sourceHash, and directive parity
+  const ruDir = join(contentRoot, 'ru');
+  const { files: ruFiles, dirs: ruDirs } = walkContent(ruDir);
+  const parsedRuBySlug = new Map();
 
-  for (const locale of locales) {
-    const localeDir = join(cwd, 'content', locale);
-    const { files: localeFiles } = walkContent(localeDir);
-    const localeSet = new Set(localeFiles.map(f => f.rel));
+  for (const ruFile of ruFiles) {
+    const raw = readFileSync(ruFile.path, 'utf-8');
+    const { data, content } = matter(raw);
+    const slug = ruFile.rel.replace(/\.mdx$/, '');
+    parsedRuBySlug.set(slug, { file: ruFile, raw, data, content });
+    if (!fileSet.has(ruFile.rel)) {
+      items.push({ target: `content/ru/${ruFile.rel}`, severity: 'error', message: `Orphan RU translation content/ru/${ruFile.rel}` });
+    }
+  }
 
-    // Pages in en/ missing from locale
-    for (const file of files) {
-      if (!localeSet.has(file.rel)) {
+  for (const [slug, page] of slugMap) {
+    const policy = page.translation ?? 'optional';
+    const rel = `${slug}.mdx`;
+    if (policy === 'shared') continue;
+    const enEntry = parsedEnBySlug.get(slug);
+    const ruEntry = parsedRuBySlug.get(slug);
+    if (!ruEntry) {
+      items.push({
+        target: `content/ru/${rel}`,
+        severity: policy === 'required' ? 'error' : 'warning',
+        message: `Missing ${policy} RU translation for content/en/${rel}`,
+      });
+      continue;
+    }
+    if (enEntry) {
+      if (!ruEntry.data.title || !ruEntry.data.description || !ruEntry.data.updatedAt) {
+        items.push({ target: `content/ru/${rel}`, severity: 'error', message: 'RU frontmatter must include title, description, and updatedAt' });
+      }
+      const expectedHash = computeSourceHash(enEntry.data, enEntry.content);
+      if (ruEntry.data.sourceHash !== expectedHash) {
         items.push({
-          target: `content/${locale}/${file.rel}`,
+          target: `content/ru/${rel}`,
           severity: 'warning',
-          message: `Missing ${locale}/ translation for content/en/${file.rel}`,
+          message: `Outdated RU translation: sourceHash is "${ruEntry.data.sourceHash ?? 'missing'}", expected "${expectedHash}"`,
+        });
+      }
+      const enDirectives = extractSourceDirectives(enEntry.content);
+      const ruDirectives = extractSourceDirectives(ruEntry.content);
+      if (JSON.stringify(enDirectives) !== JSON.stringify(ruDirectives)) {
+        items.push({
+          target: `content/ru/${rel}`,
+          severity: 'error',
+          message: `Source directive mismatch with EN: EN [${enDirectives.join(', ')}] vs RU [${ruDirectives.join(', ')}]`,
         });
       }
     }
+  }
 
-    // Pages in locale/ missing from en/ (orphaned translation)
-    for (const localeFile of localeFiles) {
-      if (!fileSet.has(localeFile.rel)) {
+  for (const dir of ruDirs) {
+    if (!existsSync(join(dir.path, '_meta.json'))) {
+      items.push({ target: `content/ru/${dir.rel}/_meta.json`, severity: 'error', message: `RU directory "${dir.rel}" has no _meta.json` });
+    }
+  }
+
+  // 9. Internal link & anchor validation
+  const validRoutes = new Set([
+    '/',
+    '/en',
+    '/ru',
+    '/en/errors',
+    '/ru/errors',
+    '/mcp',
+    '/llms.txt',
+  ]);
+  const anchorsByLocaleAndRoute = new Map();
+
+  for (const locale of ['en', 'ru']) {
+    for (const [slug] of slugMap) {
+      const route = normalizeUrlPath(slug);
+      validRoutes.add(`/${locale}${route === '/' ? '' : route}`);
+      const entry = locale === 'ru' && parsedRuBySlug.has(slug)
+        ? parsedRuBySlug.get(slug)
+        : parsedEnBySlug.get(slug);
+      if (!entry) continue;
+      let expanded = entry.content;
+      try {
+        if (generatedSources) {
+          expanded = syncDocSources(entry.content, `content/${locale}/${slug}.mdx`, generatedSources, snapshots);
+        }
+      } catch {
+        // reported by docs-source-check
+      }
+      anchorsByLocaleAndRoute.set(`/${locale}${route === '/' ? '' : route}`, {
+        anchors: extractAnchorsFromMarkdown(expanded),
+        markdown: expanded,
+        sourcePath: `content/${entry === parsedRuBySlug.get(slug) ? 'ru' : 'en'}/${slug}.mdx`,
+        ownLocale: locale,
+      });
+    }
+  }
+
+  for (const [fullRoute, info] of anchorsByLocaleAndRoute) {
+    if (fullRoute.startsWith('/ru/') && info.sourcePath.startsWith('content/en/')) continue;
+
+    for (const href of extractMarkdownLinks(info.markdown)) {
+      if (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('mailto:')) continue;
+      const [rawPath, hash] = href.split('#');
+      if (rawPath.endsWith('.md') || rawPath.startsWith('/api/')) continue;
+
+      let targetRoute = fullRoute;
+      if (rawPath) {
+        let normalizedPath = rawPath.replace(/\/+$/, '') || '/';
+        if (normalizedPath === '/llms.txt' || normalizedPath === '/mcp') continue;
+        if (!normalizedPath.startsWith('/en') && !normalizedPath.startsWith('/ru')) {
+          if (normalizedPath.startsWith('/')) {
+            normalizedPath = `/${info.ownLocale}${normalizedPath}`;
+          } else {
+            continue;
+          }
+        }
+        targetRoute = normalizedPath;
+        const isDynamicKnown = targetRoute.startsWith(`/${info.ownLocale}/reference/ui-kit/`)
+          || targetRoute.startsWith('/en/errors/')
+          || targetRoute.startsWith('/ru/errors/');
+        if (!validRoutes.has(targetRoute) && !isDynamicKnown) {
+          items.push({ target: info.sourcePath, severity: 'error', message: `Broken internal link "${href}" (target "${targetRoute}" does not exist)` });
+          continue;
+        }
+      }
+
+      if (hash && anchorsByLocaleAndRoute.has(targetRoute)) {
+        const targetAnchors = anchorsByLocaleAndRoute.get(targetRoute).anchors;
+        const decodedHash = decodeURIComponent(hash);
+        if (!targetAnchors.has(decodedHash)) {
+          items.push({ target: info.sourcePath, severity: 'error', message: `Broken anchor "${href}" (heading "#${decodedHash}" not found on "${targetRoute}")` });
+        }
+      }
+    }
+  }
+
+  // 10. C4 diagram paths and MDX usage validation
+  const c4FilePath = join(cwd, 'lib/c4-diagrams.ts');
+  const { diagrams: c4Diagrams, allEntries: c4PathEntries } = extractC4DiagramPaths(c4FilePath);
+  if (c4PathEntries.length === 0) {
+    items.push({
+      target: 'lib/c4-diagrams.ts',
+      severity: 'error',
+      message: 'No repo paths extracted from lib/c4-diagrams.ts (parser drift or empty diagram definitions)',
+    });
+  } else {
+    for (const { diagramId, path: relPath } of c4PathEntries) {
+      if (!existsSync(join(repoRoot, relPath))) {
         items.push({
-          target: `content/${locale}/${localeFile.rel}`,
+          target: 'lib/c4-diagrams.ts',
           severity: 'error',
-          message: `Translation content/${locale}/${localeFile.rel} has no matching en/ source — source was deleted or renamed`,
+          message: `C4 diagram "${diagramId}" references non-existent repo path "${relPath}"`,
         });
+      }
+    }
+    for (const [slug, entry] of parsedEnBySlug) {
+      for (const diagramId of extractC4DiagramUsagesFromMdx(entry.content)) {
+        if (!c4Diagrams.has(diagramId)) {
+          items.push({
+            target: `content/en/${slug}.mdx`,
+            severity: 'error',
+            message: `Unknown C4Diagram id "${diagramId}" (not defined in lib/c4-diagrams.ts)`,
+          });
+        }
+      }
+    }
+    for (const [slug, entry] of parsedRuBySlug) {
+      for (const diagramId of extractC4DiagramUsagesFromMdx(entry.content)) {
+        if (!c4Diagrams.has(diagramId)) {
+          items.push({
+            target: `content/ru/${slug}.mdx`,
+            severity: 'error',
+            message: `Unknown C4Diagram id "${diagramId}" (not defined in lib/c4-diagrams.ts)`,
+          });
+        }
       }
     }
   }
@@ -263,25 +439,22 @@ function main() {
 }
 
 function finish(items) {
-  const errors = items.filter(i => i.severity === 'error');
-  const warnings = items.filter(i => i.severity === 'warning');
-  const result = { ok: errors.length === 0, items };
+  const errors = items.filter((i) => i.severity === 'error');
+  const warnings = items.filter((i) => i.severity === 'warning');
 
   if (DEVKIT_MODE) {
     writeCheckResult(items.map(({ target, ...issue }) => ({ ...issue, file: target })));
+  } else if (items.length === 0) {
+    console.log('✓ All doc conventions, owners, caseRefs, links, anchors, and EN/RU checks pass');
   } else {
-    if (items.length === 0) {
-      console.log('✓ All doc conventions pass');
-    } else {
-      for (const item of items) {
-        const icon = item.severity === 'error' ? '✗' : '⚠';
-        console.log(`\n${icon} [${item.severity}] ${item.target}`);
-        console.log(`  ${item.message}`);
-      }
-      console.log(`\n─────────────────────────────────────`);
-      console.log(`${errors.length} error(s)   ${warnings.length} warning(s)`);
-      if (errors.length > 0) process.exitCode = 1;
+    for (const item of items) {
+      const icon = item.severity === 'error' ? '✗' : '⚠';
+      console.log(`\n${icon} [${item.severity}] ${item.target}`);
+      console.log(`  ${item.message}`);
     }
+    console.log('\n─────────────────────────────────────');
+    console.log(`${errors.length} error(s)   ${warnings.length} warning(s)`);
+    if (errors.length > 0) process.exitCode = 1;
   }
 }
 

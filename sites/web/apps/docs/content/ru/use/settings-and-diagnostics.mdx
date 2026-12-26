@@ -1,0 +1,54 @@
+---
+title: "Настройки и диагностика"
+description: "Цепочка настроек плагинов, поэтапная правка адаптеров с безопасным перезапуском хоста, kb-create doctor и поиск по логам."
+updatedAt: "2026-12-25"
+sourceHash: "486a9c4e319b"
+order: 9
+caseRefs: ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-426", "S-427"]
+keywords: ["настройки плагинов", "перезапуск адаптеров", "kb-create doctor", "kb logs query", "аналитика"]
+---
+
+Этот раздел пригодится для настройки установленных плагинов и адаптеров, а также при разборе сбоев установки или команд.
+
+## Многоуровневые настройки плагинов (`/marketplace/settings`)
+
+Плагины с `manifest.settings` отображаются на `/marketplace/settings` или на собственной странице настроек в Studio. Итоговое значение вычисляется по предсказуемой цепочке:
+
+`manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`
+
+На уровне пользователя можно переопределять только скалярные пути из `userOverridable`. Тема, язык и навигация по-прежнему живут в глобальных `UserSettings`.
+
+## Адаптеры и безопасный перезапуск (`/admin/platform/adapters`)
+
+На странице `/admin/platform/adapters` администратор привязывает адаптеры и меняет их параметры:
+
+- Сохранение пишет **черновую ревизию (staged)** и не меняет работающий `kb.config.jsonc` до успешного перезапуска.
+- Секретные поля принимают только ссылки `${ENV_VAR}`; сырые значения не сохраняются и не возвращаются в API.
+- Под управлением лаунчера перезапуск идёт в две фазы (`prepare` → `202` → `commit` → проверка `bootId`, `activeConfigRevision` и `/ready` → `finalize`). Активная работа блокирует рестарт кодом `409 KB_RESTART_WORK_IN_FLIGHT`, а сбой откатывает конфиг на `last-known-good`.
+- Поля `authProvider` и `gateway.auth.*` закрыты от общего редактора адаптеров, чтобы нельзя было потерять доступ владельца.
+
+## Проверка состояния установки
+
+```bash
+kb-create doctor --json
+```
+
+Если платформа стоит в нестандартной папке, добавьте `--platform-root ~/kb-platform`. При отсутствии или повреждении `.kb/v2/receipt.json` команда вернёт `KB_INSTALL_RECEIPT_UNAVAILABLE`, подсказку по восстановлению и `correlationId`, не затрагивая файлы проектов.
+
+Операции установщика записываются в `<dataDir>/logs/kb-create.jsonl` (права `0600`, секреты скрыты). Подробности по каждому коду есть в разделе [Коды ошибок kb-create](/ru/errors).
+
+## Логи и аналитика
+
+```bash
+kb logs query --json
+kb logs query --plugin-id <plugin-id> --execution-id <execution-id> --level error --json
+kb logs query --plugin-id <plugin-id> --run-id <workflow-run-id> --level error --json
+```
+
+Ищите сбой по `correlationId` из конверта ошибки в CLI или в разделе Logs в Studio. Секреты вырезаются до записи и вывода.
+
+На странице `/p/analytics/overview` в Studio показываются продуктовые события и расход моделей (сохраняются после перезапуска, служебная телеметрия кэша, хранилища и векторной БД туда не попадает). Все 314 кодов платформы собраны в разделе [Коды ошибок платформы](/ru/reference/errors).
+
+<AgentTask title="Разобрать сбой установки или команды" verify="kb logs query --level error --json">
+Выполни `kb-create doctor --json` и `kb logs query --level error --json`. Сверь найденный код со страницами `/ru/errors` или `/en/reference/errors.md`, не меняй файлы проекта и предложи минимальный план исправления.
+</AgentTask>

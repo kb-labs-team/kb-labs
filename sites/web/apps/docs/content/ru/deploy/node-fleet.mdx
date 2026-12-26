@@ -1,0 +1,119 @@
+---
+title: "Флот нод (kb-host-agent)"
+description: "Подключение исходящих воркер-нод к Solo Cloud или командному шлюзу KB Labs для параллельных агентов и сборок без открытых входящих портов."
+updatedAt: "2026-12-26"
+sourceHash: "8a8cb4fc7e5f"
+order: 2
+caseRefs: ["S-420", "S-421", "S-422", "S-423", "S-424", "S-425"]
+keywords: ["kb-host-agent", "kb-node", "флот нод", "KB_ENROLL_TOKEN", "drain", "резидентность"]
+---
+
+Флот нод полезен, даже если вы работаете один. Держите `kb-gateway` на компактном VPS и подключайте свою GPU-машину, билд-VM или дополнительные облачные воркеры через **`kb-host-agent`**. Ноды сами держат исходящий WebSocket — открывать SSH или входящие порты не нужно.
+
+<Callout type="info">
+**Что работает сейчас:** бинарник `kb-host-agent`, одноразовые токены подключения, исходящий WSS, очередь pull-leases (`KB_DISTRIBUTED_EXECUTION=true`), снапшоты через Gateway (до 50 МиБ) и усиленные read-only Docker-ячейки. Sysbox/Firecracker/Kata и прямой S3-бэкенд снапшотов — в дорожной карте.
+</Callout>
+
+<StudioScreen
+  id="admin-nodes"
+  route="/admin/platform/nodes"
+  title="Ноды и подключение воркеров"
+  layout="table"
+  highlights="Список нод с фильтрами online / draining / offline|Модалка добавления ноды: готовый промпт для агента или CLI-команда|Назначение проектам, безопасный drain и панель живых логов"
+  caption="Управление воркерами kb-host-agent в Studio: Администрирование → Платформа → Ноды."
+/>
+
+## Как подключить ноду
+
+Сначала включите очередь pull-leases на `kb-gateway` (нужна SQLite или MongoDB):
+
+```bash
+export KB_DISTRIBUTED_EXECUTION=true
+export KB_REQUIRE_HOST_ENROLLMENT=true
+```
+
+Затем добавьте машину:
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    <Steps>
+      <Step title="Откройте раздел Ноды">
+        Перейдите в **Администрирование → Платформа → Ноды** (`/admin/platform/nodes`) и нажмите **Добавить ноду**.
+      </Step>
+      <Step title="Выберите проекты и скопируйте команду">
+        Отметьте проекты, с которыми будет работать машина, и выберите **Промпт для агента** (можно сразу отдать агенту на сервере) или **CLI-команду**. Studio выпустит одноразовый токен `kbl_enroll_*` на 15 минут.
+      </Step>
+      <Step title="Запустите на воркер-машине">
+        Экспортируйте `KB_ENROLL_TOKEN` и выполните `kb-host-agent enroll ... --connect`. Флаг `--token` намеренно запрещён, чтобы секрет не оседал в истории шелла.
+      </Step>
+      <Step title="Следите и обслуживайте из таблицы">
+        Нода появится со статусом **online** и паспортом CPU/RAM/GPU. Из строки можно менять привязанные проекты, открывать логи или запускать **Drain** перед перезагрузкой.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab label="CLI">
+    1. Выпустите одноразовый токен подключения (TTL `15m`):
+
+       ```bash
+       curl -fsS -X POST https://kb.example.com/hosts/enrollments \
+         -H "Authorization: Bearer $ADMIN_TOKEN" \
+         -H "Content-Type: application/json" \
+         -d '{"projectIds":["prj_example"]}'
+       ```
+
+    2. Экспортируйте токен и запустите агента:
+
+       ```bash
+       export KB_ENROLL_TOKEN="kbl_enroll_..."
+
+       kb-host-agent enroll \
+         --gateway-url https://kb.example.com \
+         --namespace acme \
+         --name gpu-worker-01 \
+         --host-type cloud \
+         --execution-mode container \
+         --container-image ghcr.io/org/kb-sandbox-runner@sha256:<64-hex> \
+         --connect
+       ```
+
+       Токен ноды сохраняется в `~/.kb/agent.json` (`0600`). Для повторных запусков достаточно `kb-host-agent start`.
+
+    3. Перед обслуживанием выведите ноду через `drain`, чтобы активные задачи безопасно переехали:
+
+       ```bash
+       curl -fsS -X POST https://kb.example.com/hosts/host_<id>/drain \
+         -H "Authorization: Bearer $ADMIN_TOKEN"
+       ```
+  </Tab>
+</Tabs>
+
+## Подключение своего ноутбука
+
+Для локальной машины разработчика (через OAuth, без токенов подключения):
+
+```bash
+kb workspace register --gateway https://kb.example.com --name my-laptop --workspace ~/code/app
+kb workspace status --json
+```
+
+## Где запускать проект (резидентность)
+
+| Политика | Что происходит |
+| --- | --- |
+| `local-only` | Всё остаётся локально — удалённый запуск, снапшоты и экспорт логов заблокированы. |
+| `prefer-local` | Запускается локально, а при необходимости уходит на ноды проекта. |
+| `prefer-cloud` | Всегда целится в удалённые ноды. Если они офлайн, сначала спросит подтверждение. |
+
+<details>
+  <summary>Переменные проверки целостности (обязательны для hostType: "cloud")</summary>
+
+Облачная нода не стартует в `in-process`/`subprocess` и требует:
+
+- `KB_PLUGIN_CONTAINER_IMAGE` — образ с дайджестом `@sha256:<64-hex>`
+- `KB_RUNTIME_BOOTSTRAP_INTEGRITY` — ожидаемый SRI `sha256-<base64>`
+- `KB_TRUSTED_ARTIFACT_PUBLIC_KEY` и `KB_RUNTIME_PROVENANCE_SIGNATURE` — подпись Ed25519
+- `KB_MARKETPLACE_LOCK_PATH` и `KB_EXTENSION_STORE_ROOT`
+
+</details>
+
+Подробная схема pull-leases и фейловера — на странице [Распределённое исполнение и флот нод](/ru/architecture/distributed-nodes).

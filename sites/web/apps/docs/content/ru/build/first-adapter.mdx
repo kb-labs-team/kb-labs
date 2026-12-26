@@ -1,0 +1,60 @@
+---
+title: "Первый адаптер"
+description: "Шаблон standalone-адаптера под ILLM или другой контракт платформы, сборка, локальная привязка и поэтапная правка конфига."
+updatedAt: "2026-12-25"
+sourceHash: "4177e7f2b059"
+order: 4
+caseRefs: ["S-346", "S-048", "S-292", "S-419"]
+keywords: ["kb scaffold run adapter", "kb adapter bind", "ILLM", "свой адаптер"]
+---
+
+Адаптеры отделяют плагины и Platform Apps от конкретных вендоров (LLM, эмбеддинги, кэш, БД, векторное хранилище, файлы, логи). Реализуйте контракт из `@kb-labs/sdk/adapters`, привяжите к слоту, и все потребители подхватят его без правок кода.
+
+## Локальный цикл разработки
+
+<Steps>
+  <Step title="Сгенерируйте шаблон адаптера">
+    ```bash
+    kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes
+    ```
+    Создаётся `adapters/demo-adapter` (`@acme/demo-adapter`) с манифестом `ILLM`.
+  </Step>
+  <Step title="Поставьте зависимости и соберите">
+    ```bash
+    cd adapters/demo-adapter
+    pnpm install
+    pnpm build
+    ```
+    Неизменённый шаблон должен собираться чисто поверх `@kb-labs/sdk/adapters`.
+  </Step>
+  <Step title="Реализуйте логику провайдера">
+    Поправьте `src/llm.ts`, чтобы `complete()` возвращал ответ `ILLM` с содержимым и метриками usage, и пересоберите через `pnpm build`.
+  </Step>
+  <Step title="Подключите, привяжите и перезапустите хост">
+    ```bash
+    kb marketplace plugins add --scope platform --link adapters/demo-adapter
+    kb adapter bind llm @acme/demo-adapter
+    kb-create restart --platform-root "$PLATFORM_ROOT"
+    kb adapter list --json
+    ```
+    Убедитесь, что слот `llm` указывает на `@acme/demo-adapter` со статусом `mode: "real"`.
+  </Step>
+</Steps>
+
+## Настройка параметров в Studio
+
+Установленные адаптеры видны на `/admin/platform/adapters` (поля `secret: true` принимают только ссылки `${ENV_VAR}`). Сохранение пишет черновую ревизию, а рестарт под управлением лаунчера проверяет `bootId`, `activeConfigRevision` и `/ready` перед фиксацией.
+
+## Сквозная проверка
+
+При установленном `@kb-labs/commit` и подготовленных изменениях в Git:
+
+```bash
+kb commit commit --dry-run --json
+```
+
+Ответ с `plan.metadata.llmUsed: true` и `applied: false` подтверждает, что плагин вызвал именно ваш адаптер. Все интерфейсы собраны в [SDK Exports](/ru/reference/sdk-api).
+
+<AgentTask title="Собрать и привязать локальный адаптер ILLM" verify="kb adapter list --json">
+Выполни `kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes`, проверь `pnpm install && pnpm build`, подключи пакет на уровне платформы (`kb marketplace plugins add --scope platform --link adapters/demo-adapter`), привяжи слот `llm` и сверь `kb adapter list --json`.
+</AgentTask>

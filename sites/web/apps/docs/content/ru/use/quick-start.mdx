@@ -1,0 +1,76 @@
+---
+title: "Быстрый старт"
+description: "Локальная установка KB Labs через kb-create, первый запуск Studio и подключение Git-репозитория без лишних файлов внутри проекта."
+updatedAt: "2026-12-26"
+sourceHash: "7ae28adaadb2"
+order: 2
+caseRefs: ["S-348", "S-349", "S-336"]
+keywords: ["kb labs быстрый старт", "kb-create", "ai-control-plane", "локальная установка"]
+---
+
+За пару минут вы поднимете локальный хост KB Labs на macOS или Linux, откроете Studio в браузере и подключите существующий Git-репозиторий — без папки `.kb/` внутри проекта, без Docker и без обязательных API-ключей на старте.
+
+## Что понадобится
+
+- macOS или Linux.
+- Node.js <NodePolicy />.x.
+- `curl` для загрузки лаунчера `kb-create`.
+
+## Первый запуск
+
+<Steps>
+  <Step title="Установите и запустите kb-create">
+    ```bash
+    curl -fsSL https://kblabs.ru/install.sh | sh
+    kb-create
+    ```
+    Выберите пресет `ai-control-plane` — в нём сразу идут Studio, MCP и Workflows. Запросы про API-ключи можно пропустить через Enter и добавить провайдеров позже. Если не нужно открывать браузер автоматически, передайте `--no-open`.
+  </Step>
+  <Step title="Откройте Studio и проверьте статус">
+    `kb-create` сам откроет Studio (`http://localhost:4000` по умолчанию). Убедитесь, что Gateway в статусе **Healthy** — либо проверьте из терминала командами `kb-create doctor --json` и `kb --version`.
+
+    <StudioScreen
+      id="studio-dashboard"
+      route="/"
+      title="Дашборд Studio"
+      layout="cards"
+      highlights="Статус Gateway и установленных компонентов|Переключатель проектов в верхней панели|Быстрый переход к добавлению проекта, маркетплейсу и воркфлоу"
+      caption="Чистое рабочее пространство Studio сразу после установки."
+    />
+  </Step>
+  <Step title="Подключите Git-репозиторий">
+    <Tabs syncKey="interface">
+      <Tab label="Studio">
+        Откройте **Проекты → Добавить проект**, укажите путь к репозиторию и подтвердите. KB Labs сохранит ссылку в `~/.kb/projects.json` — в самом репозитории не появится ни одного лишнего файла.
+      </Tab>
+      <Tab label="CLI">
+        ```bash
+        kb project add /path/to/your-repo --json
+        cd /path/to/your-repo
+        kb project show
+        ```
+        Рабочее дерево репозитория остаётся чистым: метаданные хранятся в `KB_HOME/projects.json` (по умолчанию `~/.kb`).
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+## Установка без мастера
+
+Для скриптов и чистых ноутбуков передайте пресет напрямую:
+
+```bash
+kb-create install --preset ai-control-plane
+```
+
+Сравнение всех пресетов, обновлений и откатов — в разделе [Установка и пресеты](/ru/use/installation).
+
+## Что дальше
+
+- Поставить плагины и подключить Cursor, Claude Code, Codex или Gemini CLI: [Плагины и MCP](/ru/use/plugins-and-mcp).
+- Нужен VPS или флот нод для параллельных агентов? Переходите в [Развёртывание и масштаб](/ru/deploy).
+- Ошибка установщика? Справочник [Коды ошибок kb-create](/ru/errors).
+
+<AgentTask title="Проверить локальную установку KB Labs" verify="kb-create doctor --json">
+Убедись, что установлен Node.js <NodePolicy />.x, выполни `kb-create doctor --json` и `kb --version`, проверь, что `kb auth status --json` отвечает без логина в режиме local, и зарегистрируй текущий Git-репозиторий через `kb project add . --json`, не создавая в нём каталог `.kb/`.
+</AgentTask>

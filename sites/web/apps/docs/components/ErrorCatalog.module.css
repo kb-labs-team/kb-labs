@@ -15,7 +15,7 @@
   background: var(--surface);
   color: var(--fg-muted);
   font-size: 0.75rem;
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
 }
 
 .badgeRetry {
@@ -87,7 +87,7 @@
 }
 
 .codeLink {
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
   font-size: 0.8rem;
   white-space: nowrap;
 }
@@ -99,6 +99,8 @@
   border-radius: 8px;
   background: var(--code-block-bg);
   overflow: hidden;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .commandHeader {
@@ -111,7 +113,7 @@
 }
 
 .commandLang {
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
   font-size: 0.72rem;
   color: var(--code-block-lang);
   text-transform: lowercase;
@@ -136,7 +138,8 @@
   margin: 0 !important;
   padding: 0.875rem 1rem !important;
   overflow-x: auto;
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  max-width: 100%;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
   font-size: 0.82rem;
   line-height: 1.55;
   color: var(--fg);
@@ -188,7 +191,7 @@
 
 .relatedCode {
   display: block;
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
   font-size: 0.78rem;
   color: var(--accent);
   margin-bottom: 0.2rem;
