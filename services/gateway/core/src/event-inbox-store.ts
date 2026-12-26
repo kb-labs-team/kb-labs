@@ -863,6 +863,49 @@ export class EventInboxStore {
     return docToDeliveryRecord(doc);
   }
 
+  async expirePendingDeliveriesForSubscription(
+    projectId: string,
+    subscriptionId: string,
+    reason = 'subscription_deleted',
+    now?: number,
+  ): Promise<number> {
+    await this.ensureSchema();
+    const ts = now ?? this.now();
+    const docs = await this.docs.find<DeliveryDoc>(EVENT_DELIVERIES_COLLECTION, {
+      $and: [
+        { projectId: { $eq: projectId } },
+        { subscriptionId: { $eq: subscriptionId } },
+        { status: { $in: ['pending', 'retry'] } },
+      ],
+    });
+    let expiredCount = 0;
+    for (const doc of docs) {
+      const updated = await this.docs.updateOne<DeliveryDoc>(
+        EVENT_DELIVERIES_COLLECTION,
+        {
+          $and: [
+            { deliveryId: { $eq: doc.deliveryId } },
+            { status: { $in: ['pending', 'retry'] } },
+          ],
+        },
+        {
+          $set: {
+            status: 'expired',
+            reason,
+            leaseOwner: undefined,
+            leaseExpiresAt: undefined,
+            deliveryUpdatedAt: ts,
+            retentionUntil: ts + this.defaultRetentionMs,
+          },
+        },
+      );
+      if (updated) {
+        expiredCount += 1;
+      }
+    }
+    return expiredCount;
+  }
+
   async listDeliveries(filter: ListDeliveriesFilter = {}): Promise<DeliveryRecord[]> {
     await this.ensureSchema();
     const clauses: DocumentFilter<DeliveryDoc>[] = [];
