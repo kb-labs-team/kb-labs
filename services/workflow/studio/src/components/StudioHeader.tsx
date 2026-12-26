@@ -5,6 +5,8 @@ import {
   Code2,
   Layers,
   ListTree,
+  Maximize2,
+  Minimize2,
   Package,
   PanelRight,
   Play,
@@ -33,6 +35,7 @@ export interface StudioHeaderProps {
   splitYamlOpen: boolean;
   outlineOpen: boolean;
   inspectorOpen?: boolean;
+  isFullscreen?: boolean;
   isVisualReadOnly: boolean;
   pendingAiProposalCount?: number;
   isStartingRun?: boolean;
@@ -44,6 +47,7 @@ export interface StudioHeaderProps {
   onToggleSplitYaml: () => void;
   onToggleOutline: () => void;
   onToggleInspector?: () => void;
+  onToggleFullscreen?: () => void;
   onOpenPalette: () => void;
   onOpenSaveDrawer: () => void;
   onOpenAiReview?: () => void;
@@ -74,6 +78,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   splitYamlOpen,
   outlineOpen,
   inspectorOpen = true,
+  isFullscreen = false,
   isVisualReadOnly,
   pendingAiProposalCount = 0,
   isStartingRun = false,
@@ -85,6 +90,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onToggleSplitYaml,
   onToggleOutline,
   onToggleInspector,
+  onToggleFullscreen,
   onOpenPalette,
   onOpenSaveDrawer,
   onOpenAiReview,
@@ -244,6 +250,25 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             },
           ]
         : []),
+      ...(onToggleFullscreen
+        ? [
+            {
+              id: 'fullscreen',
+              label: isFullscreen ? t('header.fullscreenExit') : t('header.fullscreenEnter'),
+              icon: isFullscreen ? (
+                <Minimize2 size={14} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={14} aria-hidden="true" />
+              ),
+              iconOnly: true,
+              shortcut: '⇧F',
+              active: isFullscreen,
+              priority: 35,
+              testId: 'toggle-fullscreen-btn',
+              onClick: onToggleFullscreen,
+            },
+          ]
+        : []),
     ];
     groups.push({ id: 'view', items: viewItems });
 
@@ -320,6 +345,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
     canRedo,
     canUndo,
     inspectorOpen,
+    isFullscreen,
     isStartingRun,
     isVisualReadOnly,
     layersContent,
@@ -331,6 +357,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
     onRedo,
     onRunDryRun,
     onRunLive,
+    onToggleFullscreen,
     onToggleInspector,
     onToggleOutline,
     onToggleSplitYaml,

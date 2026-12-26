@@ -1582,4 +1582,44 @@ jobs:
       expect(screen.getByTestId('step-status-step:prepare:checkout').textContent).toContain('120ms'),
     );
   });
+
+  it('27. toggles fullscreen mode via button, Shift+F, and Escape without blocking modals', async () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      authoringClient: client,
+    });
+
+    const page = screen.getByTestId('workflow-studio-page');
+    const fsBtn = screen.getByTestId('toggle-fullscreen-btn');
+    expect(page.getAttribute('data-fullscreen')).toBe('false');
+    expect(fsBtn.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(fsBtn);
+    expect(page.getAttribute('data-fullscreen')).toBe('true');
+    expect(fsBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(document.body.style.overflow).toBe('hidden');
+
+    // Escape closes Step Palette first without leaving fullscreen
+    fireEvent.click(screen.getByTestId('open-step-palette-btn'));
+    await waitFor(() => expect(screen.getByTestId('step-palette')).toBeTruthy());
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('step-palette')).toBeNull();
+    expect(page.getAttribute('data-fullscreen')).toBe('true');
+
+    // Next Escape exits fullscreen and restores body overflow
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(page.getAttribute('data-fullscreen')).toBe('false');
+    expect(document.body.style.overflow).toBe('');
+
+    // Shift+F re-enters fullscreen
+    fireEvent.keyDown(window, { key: 'F', shiftKey: true });
+    expect(page.getAttribute('data-fullscreen')).toBe('true');
+
+    // Exit cleanly
+    fireEvent.keyDown(window, { key: 'F', shiftKey: true });
+    expect(page.getAttribute('data-fullscreen')).toBe('false');
+    expect(document.body.style.overflow).toBe('');
+  });
 });

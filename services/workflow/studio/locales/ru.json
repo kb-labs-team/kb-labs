@@ -57,6 +57,8 @@
     "header.heatmap": "Тепловая карта",
     "header.publish": "Публикация в маркетплейс",
     "header.moreActions": "Ещё действия",
+    "header.fullscreenEnter": "На весь экран",
+    "header.fullscreenExit": "Выйти из полного экрана",
     "inspector.toggle": "Показать/скрыть инспектор",
     "newModal.title": "Новый сценарий",
     "newModal.subtitle": "Выберите готовый шаблон — любой шаг потом можно изменить на графе или в YAML.",

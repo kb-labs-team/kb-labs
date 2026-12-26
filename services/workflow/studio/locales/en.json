@@ -57,6 +57,8 @@
     "header.heatmap": "Heatmap",
     "header.publish": "Publish",
     "header.moreActions": "More actions",
+    "header.fullscreenEnter": "Full screen",
+    "header.fullscreenExit": "Exit full screen",
     "inspector.toggle": "Toggle inspector",
     "newModal.title": "Create workflow",
     "newModal.subtitle": "Pick a starter template — you can customize every step visually or in YAML.",

@@ -43,6 +43,8 @@ const EN_MESSAGES: Record<string, string> = {
   'header.heatmap': 'Heatmap',
   'header.publish': 'Publish',
   'header.moreActions': 'More actions',
+  'header.fullscreenEnter': 'Full screen',
+  'header.fullscreenExit': 'Exit full screen',
   'inspector.toggle': 'Toggle inspector',
 
   'newModal.title': 'Create workflow',
@@ -491,6 +493,8 @@ const RU_MESSAGES: Record<string, string> = {
   'header.heatmap': 'Тепловая карта',
   'header.publish': 'Публикация в маркетплейс',
   'header.moreActions': 'Ещё действия',
+  'header.fullscreenEnter': 'На весь экран',
+  'header.fullscreenExit': 'Выйти из полного экрана',
   'inspector.toggle': 'Показать/скрыть инспектор',
 
   'newModal.title': 'Новый сценарий',

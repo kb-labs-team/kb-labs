@@ -341,10 +341,28 @@ export default function WorkflowStudioPage({
   const [workflowTriggers, setWorkflowTriggers] = useState<ProjectTriggerRecord[]>([]);
   const [workflowCrons, setWorkflowCrons] = useState<ProjectCronRecord[]>([]);
 
-  // Guided starter template modal & collapsible desktop inspector
+  // Guided starter template modal, collapsible desktop inspector & fullscreen focus mode
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const activeTemplateIdFromUrl = searchParams.get('tpl');
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    if (showGallery) {
+      setIsFullscreen(false);
+    }
+  }, [showGallery]);
 
   // Real Live-Run history state (when no initialLiveRunOverlay prop is injected)
   const [runsList, setRunsList] = useState<WorkflowRunSummary[]>([]);
@@ -761,6 +779,7 @@ export default function WorkflowStudioPage({
 
   const handleBackToGallery = useCallback(() => {
     loadedWorkflowIdRef.current = null;
+    setIsFullscreen(false);
     setGallerySelectedId(null);
     setIsNewWorkflow(false);
     setSelectedRunId(null);
@@ -1430,6 +1449,12 @@ export default function WorkflowStudioPage({
           event.preventDefault();
           dispatch({ type: 'UNDO' });
         }
+      } else if (!meta && !event.altKey && !event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'f') {
+        if (editable) {
+          return;
+        }
+        event.preventDefault();
+        setIsFullscreen((prev) => !prev);
       } else if (event.key === 'Escape') {
         if (editable) {
           return;
@@ -1444,6 +1469,8 @@ export default function WorkflowStudioPage({
           setPublishDrawerOpen(false);
         } else if (rerunModalOpen) {
           setRerunModalOpen(false);
+        } else if (isFullscreen) {
+          setIsFullscreen(false);
         }
       }
     };
@@ -1453,6 +1480,7 @@ export default function WorkflowStudioPage({
   }, [
     showGallery,
     isVisualReadOnly,
+    isFullscreen,
     state.mode,
     state.lastValidProjection,
     state.splitYamlOpen,
@@ -1521,7 +1549,11 @@ export default function WorkflowStudioPage({
     'main';
 
   return (
-    <div className={styles.studioRoot} data-testid="workflow-studio-page">
+    <div
+      className={`${styles.studioRoot} ${isFullscreen ? styles.studioRootFullscreen : ''}`}
+      data-testid="workflow-studio-page"
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
+    >
       <StudioHeader
         workflowId={state.workflowId}
         filePath={state.filePath}
@@ -1537,6 +1569,7 @@ export default function WorkflowStudioPage({
         splitYamlOpen={state.splitYamlOpen}
         outlineOpen={state.outlineOpen}
         inspectorOpen={inspectorOpen}
+        isFullscreen={isFullscreen}
         isVisualReadOnly={isVisualReadOnly}
         pendingAiProposalCount={pendingAiProposalCount}
         t={t}
@@ -1551,6 +1584,7 @@ export default function WorkflowStudioPage({
           dispatch({ type: 'SET_OUTLINE', open: !state.outlineOpen })
         }
         onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+        onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
         onOpenPalette={() =>
           dispatch({ type: 'OPEN_PALETTE', target: { jobKey: targetJobKey } })
         }
