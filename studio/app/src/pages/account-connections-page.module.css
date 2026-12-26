@@ -52,7 +52,7 @@
 
 .quietDangerBtn:hover,
 .quietDangerBtn:focus-visible {
-  color: var(--error, #ef4444) !important;
+  color: var(--error) !important;
 }
 
 .list {
