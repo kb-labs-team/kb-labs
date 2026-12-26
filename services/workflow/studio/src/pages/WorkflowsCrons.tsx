@@ -26,9 +26,9 @@ function pluralEn(count: number, singular: string, plural: string): string {
 
 export function describeSchedule(expression: string, t: TranslateFn): string {
   const fields = expression.trim().split(/\s+/);
-  if (fields.length !== 5) return expression;
+  if (fields.length !== 5) {return expression;}
   const [minute, hour, day, month, weekday] = fields;
-  if (!minute || !hour || !day || !month || !weekday) return expression;
+  if (!minute || !hour || !day || !month || !weekday) {return expression;}
 
   if (day === '*' && month === '*' && weekday === '*') {
     if (hour === '*' && minute === '*') {
@@ -83,8 +83,8 @@ export function describeSchedule(expression: string, t: TranslateFn): string {
   if (day === '*' && month === '*') {
     if (/^\d+$/.test(hour) && /^\d+$/.test(minute)) {
       const time = `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
-      if (weekday === '*') return t('workflow.crons.cadence.everyDayAt', { time }, `Every day at ${time}`);
-      if (weekday === '1-5') return t('workflow.crons.cadence.weekdaysAt', { time }, `Weekdays at ${time}`);
+      if (weekday === '*') {return t('workflow.crons.cadence.everyDayAt', { time }, `Every day at ${time}`);}
+      if (weekday === '1-5') {return t('workflow.crons.cadence.weekdaysAt', { time }, `Weekdays at ${time}`);}
       const days: Record<string, { key: string; fallback: string }> = {
         '0': { key: 'workflow.crons.cadence.days.sunday', fallback: 'Sundays' },
         '7': { key: 'workflow.crons.cadence.days.sunday', fallback: 'Sundays' },

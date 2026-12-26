@@ -402,8 +402,8 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
             }).join('\n')
             const log = [stdout, stderr].filter(Boolean).join('\n') || streamed
             const structured = Object.fromEntries(Object.entries(outputs).filter(([key]) => key !== 'stdout' && key !== 'stderr'))
-            if (log) return <UICodeBlock code={log} copyable wrappable defaultWrap maxHeight={320} />
-            if (Object.keys(structured).length) return <UICodeBlock code={JSON.stringify(outputs, null, 2)} copyable wrappable defaultWrap maxHeight={320} />
+            if (log) {return <UICodeBlock code={log} copyable wrappable defaultWrap maxHeight={320} />}
+            if (Object.keys(structured).length) {return <UICodeBlock code={JSON.stringify(outputs, null, 2)} copyable wrappable defaultWrap maxHeight={320} />}
             return <span className={styles.noOutput}>{status === 'queued' ? t('workflow.runDetail.stepPanel.notStartedYet', undefined, 'Not started yet') : t('workflow.runDetail.stepPanel.noOutputCaptured', undefined, 'No output captured')}</span>
           })()}
         </UICard>

@@ -9,8 +9,8 @@ export function LogViewer({ data }: { data: unknown }) {
   const [wrapLines, setWrapLines] = useState(false)
 
   const fullText = useMemo(() => {
-    if (typeof data === 'string') return data
-    if (data == null) return ''
+    if (typeof data === 'string') {return data}
+    if (data == null) {return ''}
     try {
       return JSON.stringify(data, null, 2) ?? ''
     } catch {
@@ -19,7 +19,7 @@ export function LogViewer({ data }: { data: unknown }) {
   }, [data])
 
   const filteredText = useMemo(() => {
-    if (!search.trim()) return fullText
+    if (!search.trim()) {return fullText}
     const needle = search.trim().toLowerCase()
     return fullText
       .split('\n')

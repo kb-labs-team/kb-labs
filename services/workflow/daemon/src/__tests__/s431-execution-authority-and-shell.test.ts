@@ -357,7 +357,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     expect(finishedNoGrant.jobs[0]?.steps[0]?.error?.code).toBe("KB_AUTH_FORBIDDEN");
     expect(executedRequests).toHaveLength(0);
 
-    // 2. With explicit sandbox shell allowlist on an in-process daemon -> fails closed with KB_SANDBOX_REQUIRED
+    // 2. With explicit sandbox shell allowlist on an in-process daemon -> fails closed with WORKFLOW_SHELL_SANDBOX_REQUIRED
     const shellGrant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
@@ -385,7 +385,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     });
     const finishedHostBlocked = await waitForTerminalRun(engine, hostBlockedRun.id);
     expect(finishedHostBlocked.status).toBe("failed");
-    expect(finishedHostBlocked.jobs[0]?.steps[0]?.error?.code).toBe("KB_SANDBOX_REQUIRED");
+    expect(finishedHostBlocked.jobs[0]?.steps[0]?.error?.code).toBe("WORKFLOW_SHELL_SANDBOX_REQUIRED");
     expect(executedRequests).toHaveLength(0);
 
     // 3. With explicit sandbox shell allowlist AND isolated sandbox target environment -> allowed
@@ -726,7 +726,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     expect(finishedDeniedNoRuntime.jobs[0]?.steps[0]?.error?.code).toBe("KB_AUTH_FORBIDDEN");
     expect(executedRequests).toHaveLength(0);
 
-    // Local mode WITH rbac AND explicit sandbox shell grant on in-process daemon -> fails closed with KB_SANDBOX_REQUIRED
+    // Local mode WITH rbac AND explicit sandbox shell grant on in-process daemon -> fails closed with WORKFLOW_SHELL_SANDBOX_REQUIRED
     const sandboxGrant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
@@ -752,7 +752,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     });
     const finishedBlockedLocalHost = await waitForTerminalRun(engine, blockedLocalHost.id);
     expect(finishedBlockedLocalHost.status).toBe("failed");
-    expect(finishedBlockedLocalHost.jobs[0]?.steps[0]?.error?.code).toBe("KB_SANDBOX_REQUIRED");
+    expect(finishedBlockedLocalHost.jobs[0]?.steps[0]?.error?.code).toBe("WORKFLOW_SHELL_SANDBOX_REQUIRED");
     expect(executedRequests).toHaveLength(0);
 
     // Local mode WITH rbac AND explicit sandbox shell grant AND isolated target -> allowed with sandboxRequired: true

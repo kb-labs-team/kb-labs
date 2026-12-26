@@ -301,7 +301,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
                 ? 'normal'
                 : 'active'
           const strokeColor = record.status === 'failed'
-            ? 'var(--error-text, var(--color-error, #dc2626))'
+            ? 'var(--error-text, var(--color-error))'
             : record.status === 'cancelled'
               ? 'var(--text-tertiary)'
               : undefined

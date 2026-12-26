@@ -234,7 +234,7 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
   };
 
   const submit = async (workflowId: string, values: Record<string, unknown>) => {
-    if (launchLock.current || pending) return;
+    if (launchLock.current || pending) {return;}
     launchLock.current = true;
     setStarting(true);
     setLaunchError(null);
@@ -252,7 +252,7 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
     if (hasSchema) {
       const errors = requiredInputErrors(inputs!, fieldValues, (name) => t('workflow.runModal.requiredError', { name }, `${name} is required`));
       setRequiredErrors(errors);
-      if (Object.keys(errors).length === 0) void submit(activeWorkflow.id, fieldValues);
+      if (Object.keys(errors).length === 0) {void submit(activeWorkflow.id, fieldValues);}
       return;
     } else {
       const trimmed = jsonValue.trim();
@@ -271,7 +271,7 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
 
   const footer = (
     <UISpace style={{ justifyContent: 'flex-end' }}>
-      <UIButton onClick={() => { if (!pending) onClose(); }} disabled={pending}>
+      <UIButton onClick={() => { if (!pending) {onClose();} }} disabled={pending}>
         {t('workflow.actions.cancel', undefined, 'Cancel')}
       </UIButton>
       <UIButton
@@ -294,7 +294,7 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
     <UIModal
       open={open}
       title={<h2 style={{ margin: 0, font: 'inherit' }}>{title}</h2>}
-      onCancel={() => { if (!pending) onClose(); }}
+      onCancel={() => { if (!pending) {onClose();} }}
       closable={!pending}
       footer={footer}
       maskClosable={!pending}

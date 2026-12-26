@@ -16,6 +16,7 @@ import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import { WebhookHistoryStore } from '../webhook/history-store.js';
 import { WebhookSecretStore } from '../webhook/secret-store.js';
 import { WebhookIdempotencyStore } from '../webhook/idempotency-store.js';
+import { createAuthMiddleware } from '../auth/middleware.js';
 
 // ── Mock globalDispatcher before importing router ──────────────────────────────
 
@@ -702,6 +703,83 @@ describe('Legacy webhook idempotency: header keys, instanceId isolation, and non
       });
       expect(resDupA.statusCode).toBe(200);
       expect((resDupA.json() as { status: string }).status).toBe('duplicate');
+    } finally {
+      await app.close();
+    }
+  });
+
+  // Regression for E2E WH-10a: durable webhook ingress with empty plugin manifests
+  // must not register wildcard legacy /webhooks/:pluginId/:event routes that get
+  // intercepted by the global auth gate as 401 instead of Fastify 404.
+  it('returns 404 (not 401) for unknown legacy plugin webhooks when only durable ingress is active in secured mode', async () => {
+    const cache = new InMemoryCache();
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend());
+    const logger = new NoOpLogger();
+    const historyStore = new WebhookHistoryStore(createInMemoryDocumentDatabase());
+    const connections = new InMemoryConnectionLookup();
+    connections.set(makeConnection());
+    const eventIngestor = new InMemoryDurableEventIngestor();
+
+    const app: FastifyInstance = Fastify({ logger: false });
+    app.addHook(
+      'onRequest',
+      createAuthMiddleware(
+        cache,
+        { secret: 'test-jwt-secret-at-least-32-chars-long!' },
+        { authEnabled: true, webhookManifests: [] },
+      ),
+    );
+    await registerWebhookRoutes(app, {
+      cache,
+      broker,
+      logger,
+      manifests: [],
+      historyStore,
+      connections,
+      eventIngestor,
+    });
+    await app.ready();
+
+    try {
+      const legacyUnknownRes = await app.inject({
+        method: 'POST',
+        url: `/webhooks/${encodeURIComponent('@nonexistent/plugin-xyz')}/no-such-event`,
+        headers: {
+          'content-type': 'application/json',
+          'x-kb-namespace': 'e2e',
+        },
+        payload: JSON.stringify({ foo: 'bar' }),
+      });
+      expect(legacyUnknownRes.statusCode).toBe(404);
+
+      const legacyMultiUnknownRes = await app.inject({
+        method: 'POST',
+        url: `/webhooks/${encodeURIComponent('@nonexistent/plugin-xyz')}/no-such-event/inst-1`,
+        headers: {
+          'content-type': 'application/json',
+          'x-kb-namespace': 'e2e',
+        },
+        payload: JSON.stringify({ foo: 'bar' }),
+      });
+      expect(legacyMultiUnknownRes.statusCode).toBe(404);
+
+      const payload = JSON.stringify({
+        action: 'completed',
+        installation: { id: 4242 },
+        repository: { id: 100200300 },
+      });
+      const durableRes = await app.inject({
+        method: 'POST',
+        url: `/webhooks/v1/${CONN_ID}`,
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'workflow_run',
+          'x-github-delivery': 'wh10a-durable-ok',
+          'x-hub-signature-256': hmacSha256(payload, CURRENT_SECRET),
+        },
+        payload,
+      });
+      expect(durableRes.statusCode).toBe(202);
     } finally {
       await app.close();
     }

@@ -159,12 +159,12 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
   const recalculatedPermissions = useMemo(() => {
     const set = new Set<string>();
     const perms = activeProposal?.derivedPermissions ?? basePermissions;
-    for (const s of perms.secrets) set.add(`secret:${s}`);
-    if (perms.usesShell) set.add('shell');
-    if (perms.usesWorkspacePatch) set.add('workspace-patch');
-    if (perms.usesApproval) set.add('approval');
-    if (perms.usesWaitEvent) set.add('wait-event');
-    for (const p of perms.plugins) set.add(`plugin:${p}`);
+    for (const s of perms.secrets) {set.add(`secret:${s}`);}
+    if (perms.usesShell) {set.add('shell');}
+    if (perms.usesWorkspacePatch) {set.add('workspace-patch');}
+    if (perms.usesApproval) {set.add('approval');}
+    if (perms.usesWaitEvent) {set.add('wait-event');}
+    for (const p of perms.plugins) {set.add(`plugin:${p}`);}
 
     if (activeProposal) {
       for (const op of activeProposal.ops) {

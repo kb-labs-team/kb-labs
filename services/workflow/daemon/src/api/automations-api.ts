@@ -81,6 +81,7 @@ function requireInternalOrAutomationCaller(
       ok: false,
       error: createErrorEnvelope('KB_AUTH_REQUIRED', {
         message: 'Valid internal gateway or authenticated identity is required.',
+        hint: 'Authenticate through the gateway or provide a valid internal service secret.',
       }),
     });
     return null;

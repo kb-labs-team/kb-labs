@@ -190,9 +190,9 @@ function inferContainmentBadge(uses?: string): StepContainmentMode {
   }
   const builtin = getBuiltinSchema(uses);
   if (builtin) {
-    if (builtin.testBehavior === 'sandbox_required') return 'sandbox_required';
-    if (builtin.testBehavior === 'pure') return 'pure';
-    if (builtin.testBehavior === 'synthetic_decision') return 'synthetic_decision';
+    if (builtin.testBehavior === 'sandbox_required') {return 'sandbox_required';}
+    if (builtin.testBehavior === 'pure') {return 'pure';}
+    if (builtin.testBehavior === 'synthetic_decision') {return 'synthetic_decision';}
   }
   return 'simulated';
 }
@@ -301,7 +301,7 @@ function extractLeafExpressionPaths(
       } else {
         out.push(next);
       }
-      if (out.length >= 12) return;
+      if (out.length >= 12) {return;}
     }
   }
 }
@@ -395,7 +395,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   }, [selectedNodeId, workflowScopeKey]);
 
   const rawStepHasRunKey = useMemo(() => {
-    if (!rawYaml || !selectedStep) return false;
+    if (!rawYaml || !selectedStep) {return false;}
     try {
       const doc = parseDocument(rawYaml);
       const stepNode = doc.getIn(['jobs', selectedStep.jobKey, 'steps', selectedStep.index], true);

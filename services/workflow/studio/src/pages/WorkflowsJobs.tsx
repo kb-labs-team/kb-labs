@@ -32,9 +32,9 @@ import { formatShortRunId, presentWorkflowIdentity } from '../components/shared/
 import styles from './workflow-collections.module.css';
 
 function statusTone(status: string): UIStatusMarkTone {
-  if (status === 'success' || status === 'completed') return 'success';
-  if (status === 'failed' || status === 'dlq') return 'error';
-  if (status === 'running' || status === 'cancelled') return 'warning';
+  if (status === 'success' || status === 'completed') {return 'success';}
+  if (status === 'failed' || status === 'dlq') {return 'error';}
+  if (status === 'running' || status === 'cancelled') {return 'warning';}
   return 'default';
 }
 
@@ -53,7 +53,7 @@ function capitalize(status: string): string {
 }
 
 function formatElapsed(start?: Date | string, end?: Date | string, locale?: string) {
-  if (!start) return '—';
+  if (!start) {return '—';}
   const elapsedMs = new Date(end ?? Date.now()).getTime() - new Date(start).getTime();
   return formatWorkflowDuration(elapsedMs >= 0 ? elapsedMs : 0, locale, { decimals: true }) ?? '—';
 }

@@ -76,10 +76,10 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allEntries.filter((entry) => {
-      if (activeTab === 'builtins' && entry.kind !== 'builtin') return false;
-      if (activeTab === 'plugins' && entry.kind !== 'plugin') return false;
-      if (activeTab === 'workflows' && entry.kind !== 'workflow') return false;
-      if (!q) return true;
+      if (activeTab === 'builtins' && entry.kind !== 'builtin') {return false;}
+      if (activeTab === 'plugins' && entry.kind !== 'plugin') {return false;}
+      if (activeTab === 'workflows' && entry.kind !== 'workflow') {return false;}
+      if (!q) {return true;}
       return (
         entry.title.toLowerCase().includes(q) ||
         entry.subtitle.toLowerCase().includes(q) ||

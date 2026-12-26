@@ -91,10 +91,10 @@ describe('WorkflowsTriggers', () => {
 
   it('shows 5 starter recipes in empty state and opens create drawer with derived permissions', async () => {
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -139,9 +139,9 @@ describe('WorkflowsTriggers', () => {
           runsCreated: 0,
         };
       }
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -173,7 +173,7 @@ describe('WorkflowsTriggers', () => {
           ],
         };
       }
-      if (path.endsWith('/sub_ci/disable')) return { ok: true };
+      if (path.endsWith('/sub_ci/disable')) {return { ok: true };}
       if (path.includes('/deliveries?') || path.endsWith('/deliveries')) {
         return {
           deliveries: [
@@ -209,7 +209,7 @@ describe('WorkflowsTriggers', () => {
       if (path.endsWith('/trigger-proposals/prop_1/approve') && init?.method === 'POST') {
         return { ok: true };
       }
-      if (path === '/v1/connections') return { connections: [] };
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -252,10 +252,10 @@ describe('WorkflowsTriggers', () => {
   it('localizes tabs and empty state in Russian without raw jargon', async () => {
     state.locale = 'ru';
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -272,13 +272,13 @@ describe('WorkflowsTriggers', () => {
   it('submits starter recipes with canonical permission IDs, resolved connection source, and real workflowRef', async () => {
     let capturedBody: Record<string, unknown> | undefined;
     fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) return { triggers: [] };
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {return { triggers: [] };}
       if (path === '/v1/projects/prj_demo/triggers' && init?.method === 'POST') {
         capturedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return { trigger: { subscriptionId: 'sub_new' } };
       }
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
       if (path === '/v1/connections') {
         return {
           connections: [{ connectionId: 'qa-review-github', provider: 'github', enabled: true }],
@@ -314,10 +314,10 @@ describe('WorkflowsTriggers', () => {
       } as unknown as (typeof state.crons)[number],
     ];
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -336,15 +336,15 @@ describe('WorkflowsTriggers', () => {
 
   it('sanitizes internal AutomationGrant error text and avoids “selected” placeholder in blank drawer', async () => {
     fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) return { triggers: [] };
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {return { triggers: [] };}
       if (path === '/v1/projects/prj_demo/triggers' && init?.method === 'POST') {
         const err = Object.assign(new Error('Invalid permission "foo" in AutomationGrant.'), {
           body: { error: { message: 'Invalid permission "foo" in AutomationGrant.' } },
         });
         throw err;
       }
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
       if (path === '/v1/connections') {
         return {
           connections: [{ connectionId: 'qa-review-github', provider: 'github', enabled: true }],
@@ -368,8 +368,8 @@ describe('WorkflowsTriggers', () => {
 
   it('renders requiredPermissions and derivedPermissions chips on proposal cards without duplicates', async () => {
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
       if (path.endsWith('/trigger-proposals')) {
         return {
           proposals: [
@@ -386,7 +386,7 @@ describe('WorkflowsTriggers', () => {
           ],
         };
       }
-      if (path === '/v1/connections') return { connections: [] };
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -422,9 +422,9 @@ describe('WorkflowsTriggers', () => {
           runsCreated: 0,
         };
       }
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -452,10 +452,10 @@ describe('WorkflowsTriggers', () => {
 
   it('switches cleanly across all tabs and back to Events without URL/tab desync', async () => {
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -497,7 +497,7 @@ describe('WorkflowsTriggers', () => {
           ],
         };
       }
-      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
       if (path.endsWith('/trigger-proposals')) {
         if (failProposals) {
           throw new Error('Proposals service unavailable');
@@ -515,7 +515,7 @@ describe('WorkflowsTriggers', () => {
           ],
         };
       }
-      if (path === '/v1/connections') return { connections: [] };
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -536,10 +536,10 @@ describe('WorkflowsTriggers', () => {
   it('surfaces inline error state with Retry when schedules fail instead of showing No schedules yet', async () => {
     state.cronsError = new Error('Scheduler unavailable');
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -558,10 +558,10 @@ describe('WorkflowsTriggers', () => {
 
   it('does not fabricate conn:github, conn:argocd, or conn:sentry options when connections are empty', async () => {
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -608,9 +608,9 @@ describe('WorkflowsTriggers', () => {
           ],
         };
       }
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -649,8 +649,8 @@ describe('WorkflowsTriggers', () => {
     let proposalsCallCount = 0;
     let resolveSlowFirstProposals!: (value: { proposals: Array<{ proposalId: string; title: string; source: string; event: string; workflowRef: string; reason: string }> }) => void;
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
       if (path.endsWith('/trigger-proposals')) {
         proposalsCallCount += 1;
         if (proposalsCallCount === 1) {
@@ -676,7 +676,7 @@ describe('WorkflowsTriggers', () => {
           ],
         };
       }
-      if (path === '/v1/connections') return { connections: [] };
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 
@@ -741,10 +741,10 @@ describe('WorkflowsTriggers', () => {
           resolveProjectBTriggers = resolve;
         });
       }
-      if (path.endsWith('/triggers')) return { triggers: [] };
-      if (path.includes('/deliveries')) return { deliveries: [] };
-      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
-      if (path === '/v1/connections') return { connections: [] };
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
       return {};
     });
 

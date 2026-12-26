@@ -3,7 +3,7 @@ import { COMPACT_DATE_TIME_OPTIONS, formatWorkflowDate } from '../components/sha
 
 describe('formatWorkflowDate', () => {
   const formatDate = (value: string | number | Date | null | undefined, options?: Intl.DateTimeFormatOptions) => {
-    if (!value) return '—';
+    if (!value) {return '—';}
     return new Intl.DateTimeFormat('en', options).format(new Date(value));
   };
 

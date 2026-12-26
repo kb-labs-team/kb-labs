@@ -92,32 +92,32 @@ beforeAll(() => {
       offsetHeight: {
         configurable: true,
         get() {
-          if (this.classList?.contains('react-flow')) return 800;
-          if (this.classList?.contains('react-flow__node')) return 160;
-          if (this.classList?.contains('react-flow__handle')) return 28;
+          if (this.classList?.contains('react-flow')) {return 800;}
+          if (this.classList?.contains('react-flow__node')) {return 160;}
+          if (this.classList?.contains('react-flow__handle')) {return 28;}
           return origOffsetHeight?.call(this) ?? 0;
         },
       },
       offsetWidth: {
         configurable: true,
         get() {
-          if (this.classList?.contains('react-flow')) return 1200;
-          if (this.classList?.contains('react-flow__node')) return 292;
-          if (this.classList?.contains('react-flow__handle')) return 28;
+          if (this.classList?.contains('react-flow')) {return 1200;}
+          if (this.classList?.contains('react-flow__node')) {return 292;}
+          if (this.classList?.contains('react-flow__handle')) {return 28;}
           return origOffsetWidth?.call(this) ?? 0;
         },
       },
       clientWidth: {
         configurable: true,
         get() {
-          if (this.classList?.contains('react-flow')) return 1200;
+          if (this.classList?.contains('react-flow')) {return 1200;}
           return origClientWidth?.call(this) ?? 0;
         },
       },
       clientHeight: {
         configurable: true,
         get() {
-          if (this.classList?.contains('react-flow')) return 800;
+          if (this.classList?.contains('react-flow')) {return 800;}
           return origClientHeight?.call(this) ?? 0;
         },
       },

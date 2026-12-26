@@ -388,37 +388,39 @@ export async function registerWebhookRoutes(
     });
   }
 
-  // ── Single-instance handler ─────────────────────────────────────────────────
-  // NOTE: pluginIds containing '/' (e.g. @scope/name) must be URL-encoded by
-  // callers: '@scope%2Fname' → Fastify decodes back to '@scope/name' in params.
+  // ── Legacy plugin webhook handlers ──────────────────────────────────────────
+  // Only register wildcard plugin routes when at least one plugin manifest
+  // declares a webhook handler so unknown /webhooks/<plugin>/<event> requests
+  // return Fastify 404 (not auth-gate 401) when only durable ingress is active.
+  if (declMap.size > 0) {
+    // NOTE: pluginIds containing '/' (e.g. @scope/name) must be URL-encoded by
+    // callers: '@scope%2Fname' → Fastify decodes back to '@scope/name' in params.
+    scope.post<{ Params: { pluginId: string; event: string } }>(
+      '/webhooks/:pluginId/:event',
+      async (request, reply) => {
+        const { pluginId, event } = request.params;
+        const entry = declMap.get(`${pluginId}:${event}:single`);
+        if (!entry) {
+          return reply.code(404).send({ error: 'Webhook not found' });
+        }
 
-  scope.post<{ Params: { pluginId: string; event: string } }>(
-    '/webhooks/:pluginId/:event',
-    async (request, reply) => {
-      const { pluginId, event } = request.params;
-      const entry = declMap.get(`${pluginId}:${event}:single`);
-      if (!entry) {
-        return reply.code(404).send({ error: 'Webhook not found' });
-      }
+        return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId: undefined, secretStore, idempotencyStore, broker, logger, historyStore, ingress, gatewayUrl: options.baseUrl });
+      },
+    );
 
-      return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId: undefined, secretStore, idempotencyStore, broker, logger, historyStore, ingress, gatewayUrl: options.baseUrl });
-    },
-  );
+    scope.post<{ Params: { pluginId: string; event: string; instanceId: string } }>(
+      '/webhooks/:pluginId/:event/:instanceId',
+      async (request, reply) => {
+        const { pluginId, event, instanceId } = request.params;
+        const entry = declMap.get(`${pluginId}:${event}:multi`);
+        if (!entry) {
+          return reply.code(404).send({ error: 'Webhook not found' });
+        }
 
-  // ── Multi-instance handler ──────────────────────────────────────────────────
-
-  scope.post<{ Params: { pluginId: string; event: string; instanceId: string } }>(
-    '/webhooks/:pluginId/:event/:instanceId',
-    async (request, reply) => {
-      const { pluginId, event, instanceId } = request.params;
-      const entry = declMap.get(`${pluginId}:${event}:multi`);
-      if (!entry) {
-        return reply.code(404).send({ error: 'Webhook not found' });
-      }
-
-      return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId, secretStore, idempotencyStore, broker, logger, historyStore, ingress, gatewayUrl: options.baseUrl });
-    },
-  );
+        return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId, secretStore, idempotencyStore, broker, logger, historyStore, ingress, gatewayUrl: options.baseUrl });
+      },
+    );
+  }
 
   // ── Durable connection-backed webhook ingress (ADR-0071, S-440) ───────────
   if (options.connections && options.eventIngestor) {

@@ -23,12 +23,12 @@ import styles from './run-card.module.css';
 
 function timeAgo(iso: string, t: (key: string, params?: Record<string, string | number>, fallback?: string) => string): string {
   const timestamp = new Date(iso).getTime();
-  if (!Number.isFinite(timestamp)) return iso;
+  if (!Number.isFinite(timestamp)) {return iso;}
   const minutes = Math.floor((Date.now() - timestamp) / 60_000);
-  if (minutes < 1) return t('workflow.runs.timeAgo.justNow', undefined, 'just now');
-  if (minutes < 60) return t('workflow.runs.timeAgo.minutesAgo', { count: minutes }, `${minutes}m ago`);
+  if (minutes < 1) {return t('workflow.runs.timeAgo.justNow', undefined, 'just now');}
+  if (minutes < 60) {return t('workflow.runs.timeAgo.minutesAgo', { count: minutes }, `${minutes}m ago`);}
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t('workflow.runs.timeAgo.hoursAgo', { count: hours }, `${hours}h ago`);
+  if (hours < 24) {return t('workflow.runs.timeAgo.hoursAgo', { count: hours }, `${hours}h ago`);}
   const days = Math.floor(hours / 24);
   return t('workflow.runs.timeAgo.daysAgo', { count: days }, `${days}d ago`);
 }

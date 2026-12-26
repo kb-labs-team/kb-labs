@@ -1550,7 +1550,7 @@ export async function createWorkflowWorker(
             if (!waitEventStore) {
               const err = Object.assign(
                 new Error('builtin:wait-event requires a configured WaitEventStore / documentDatabase'),
-                { code: 'KB_RUNTIME_UNAVAILABLE' },
+                { code: 'WAIT_EVENT_STORE_UNAVAILABLE' },
               );
               await engine.markStepFailed(run.id, job.id, step.id, err);
               failedStepId = step.id;
@@ -2026,7 +2026,7 @@ export async function createWorkflowWorker(
               result = {
                 status: 'failed',
                 error: {
-                  code: 'KB_SANDBOX_REQUIRED',
+                  code: 'WORKFLOW_SHELL_SANDBOX_REQUIRED',
                   message:
                     'Autonomous builtin:shell requires an isolated sandbox runner/environment and cannot execute on the workflow daemon host.',
                 },

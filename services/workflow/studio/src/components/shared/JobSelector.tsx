@@ -22,7 +22,7 @@ export function JobSelector({
   allLabel?: string;
 }) {
   const { locale, t } = useWorkflowStudioI18n();
-  if (jobs.length < 2) return null;
+  if (jobs.length < 2) {return null;}
   const allSelected = selectedJobId === '__all__';
   const handleKeyDown = (event: React.KeyboardEvent, jobId: string) => {
     if (event.key === 'Enter' || event.key === ' ') {

@@ -148,13 +148,13 @@ function getTableProps<T>(element: React.ReactElement<{ children?: React.ReactNo
     (child): child is React.ReactElement<TableProps<T>> =>
       React.isValidElement(child) && Array.isArray((child.props as { columns?: unknown }).columns),
   );
-  if (!table) throw new Error('UITable not found');
+  if (!table) {throw new Error('UITable not found');}
   return table.props;
 }
 
 function childText(node: React.ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(childText).join(' ');
+  if (typeof node === 'string' || typeof node === 'number') {return String(node);}
+  if (Array.isArray(node)) {return node.map(childText).join(' ');}
   if (React.isValidElement<{ label?: string; children?: React.ReactNode }>(node)) {
     if (typeof node.type === 'function') {
       return childText((node.type as (props: unknown) => React.ReactNode)(node.props));

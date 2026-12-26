@@ -219,13 +219,16 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
 
       const sweepIntervalMs = options.waitEventSweepIntervalMs ?? 5_000;
       if (waitEventStore && sweepIntervalMs > 0) {
+        const isUnavailable = () =>
+          Boolean(options.isStopping?.()) || options.admission?.isOpen === false;
+
         const reclaimAndSettleStuckWaits = async () => {
-          if (options.isStopping?.() || options.admission?.isOpen === false) {
+          if (isUnavailable()) {
             return;
           }
           const reclaimed = await waitEventStore.reclaimStuckSettling();
           for (const item of reclaimed) {
-            if (options.isStopping?.() || options.admission?.isOpen === false) {
+            if (isUnavailable()) {
               return;
             }
             const settled = await settleWaitEventStep({
@@ -249,12 +252,12 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         });
 
         const waitSweepTimer = setInterval(() => {
-          if (options.isStopping?.() || options.admission?.isOpen === false) {
+          if (isUnavailable()) {
             return;
           }
           void reclaimAndSettleStuckWaits()
             .then(async () => {
-              if (options.isStopping?.() || options.admission?.isOpen === false) {
+              if (isUnavailable()) {
                 return;
               }
               const timedOut = await waitEventStore.sweepTimeouts();

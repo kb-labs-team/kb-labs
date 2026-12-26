@@ -32,8 +32,8 @@ export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
   };
   const hasUsefulOutput = (step: StepRun) => {
     const status = deriveEffectiveStepStatus(step, run.status);
-    if (status === 'failed' || status === 'waiting_approval' || status === 'running') return true;
-    if (step.spec?.artifacts && Object.values(step.spec.artifacts).some(artifact => resolveArtifactData(artifact.source, step.outputs, step.spec?.id) != null)) return true;
+    if (status === 'failed' || status === 'waiting_approval' || status === 'running') {return true;}
+    if (step.spec?.artifacts && Object.values(step.spec.artifacts).some(artifact => resolveArtifactData(artifact.source, step.outputs, step.spec?.id) != null)) {return true;}
     const outputs = step.outputs;
     return Boolean(outputs && (typeof outputs.stdout === 'string' && outputs.stdout.trim() || typeof outputs.stderr === 'string' && outputs.stderr.trim()));
   };
