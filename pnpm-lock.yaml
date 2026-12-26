@@ -5369,6 +5369,9 @@ importers:
       '@kb-labs/shared-testing':
         specifier: workspace:*
         version: link:../../../shared/testing
+      '@kb-labs/workflow-studio':
+        specifier: workspace:*
+        version: link:../studio
       '@types/node':
         specifier: ^24.3.3
         version: 24.19.0
