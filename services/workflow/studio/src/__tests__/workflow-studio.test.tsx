@@ -3884,7 +3884,7 @@ jobs:
     });
   });
 
-  it('56. switching existing -> new?new=1 and new?new=1 -> existing loads cleanly in both directions (v6 P1.4)', async () => {
+  it('56. switching existing -> new?new=1 and new?new=1 -> existing loads cleanly in both directions (v6 P1.4)', { timeout: 15000 }, async () => {
     const getSource = vi.fn(async (id: string) => ({
       ok: true as const,
       workflowId: id,

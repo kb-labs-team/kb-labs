@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { useLocale } from '@kb-labs/studio-hooks'
-import { UIButton, UICopyButton, UIEmptyState, UIInput } from '@kb-labs/studio-ui-kit'
+import { UIButton, UICopyButton, UIEmptyState, UIInput } from '@kb-labs/sdk/studio'
+import { useWorkflowStudioI18n } from '../../i18n/messages'
 import styles from './artifacts.module.css'
 
 export function LogViewer({ data }: { data: unknown }) {
-  const { t } = useLocale()
+  const { t } = useWorkflowStudioI18n()
   const [search, setSearch] = useState('')
   const [wrapLines, setWrapLines] = useState(false)
 

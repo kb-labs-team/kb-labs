@@ -23,7 +23,6 @@ import {
   User,
 } from 'lucide-react';
 import { KBNotificationBell } from './kb-notification-bell';
-import { isGlobalScopePath } from './utils';
 import {
   containsItem,
   filterApps,
