@@ -243,82 +243,22 @@ export class WaitEventStore {
     }
   }
 
-  private findPreArrivalMatch(
-    input: RegisterWaitInput,
-    nowMs: number,
-    preArrivalEvents?: ReadonlyArray<WaitEventCandidate>,
-  ): WaitEventCandidate | undefined {
-    if (!preArrivalEvents || preArrivalEvents.length === 0) {
-      return undefined
-    }
-    const minReceivedAtMs = input.lookbackMs !== undefined ? nowMs - input.lookbackMs : undefined
-    return preArrivalEvents.find((candidate) => {
-      if (candidate.tenantId !== input.tenantId) {
-        return false
-      }
-      if (candidate.projectId !== input.projectId) {
-        return false
-      }
-      if (candidate.eventType !== input.eventType) {
-        return false
-      }
-      if (candidate.correlationKey !== input.correlationKey) {
-        return false
-      }
-      if (minReceivedAtMs !== undefined) {
-        const receivedAtMs = candidate.receivedAtMs ?? nowMs
-        if (receivedAtMs < minReceivedAtMs) {
-          return false
-        }
-      }
-      return matchesWaitFilter(candidate.payload, input.matchFilter)
-    })
-  }
-
+  /**
+   * Persist a new wait-event suspension strictly in `'waiting'` state so every
+   * match flows through two-phase `waiting -> settling -> matched | timed_out`
+   * settlement (`P0-5-A`). Any optional `preArrivalEvents` argument is kept for
+   * signature compatibility and ignored here; callers must feed candidates
+   * through `deliverEvent()` after parking the job/step.
+   */
   async registerWait(
     input: RegisterWaitInput,
-    preArrivalEvents?: ReadonlyArray<WaitEventCandidate>,
+    _preArrivalEvents?: ReadonlyArray<WaitEventCandidate>,
   ): Promise<RegisterWaitResult> {
     await this.ready()
     const nowMs = input.nowMs ?? Date.now()
     const createdAtIso = new Date(nowMs).toISOString()
     const onTimeout: WaitEventOnTimeout = input.onTimeout ?? 'fail'
     const timeoutAtMs = nowMs + input.timeoutMs
-
-    const matchedCandidate = this.findPreArrivalMatch(input, nowMs, preArrivalEvents)
-    if (matchedCandidate) {
-      const settledAt = createdAtIso
-      const doc = await this.database.insertOne<WaitEventDocument>(COLLECTION, {
-        tenantId: input.tenantId,
-        projectId: input.projectId,
-        runId: input.runId,
-        stepId: input.stepId,
-        eventType: input.eventType,
-        correlationKey: input.correlationKey,
-        ...(input.matchFilter !== undefined ? { matchFilter: input.matchFilter } : {}),
-        status: 'matched',
-        timeoutAtMs,
-        onTimeout,
-        createdAtIso,
-        settledAt,
-        matchedEventId: matchedCandidate.eventId,
-        ...(matchedCandidate.payload !== undefined ? { matchedPayload: matchedCandidate.payload } : {}),
-        revision: 1,
-      })
-      const output: WaitEventOutput = {
-        matched: true,
-        timedOut: false,
-        eventId: matchedCandidate.eventId,
-        eventType: matchedCandidate.eventType,
-        ...(matchedCandidate.payload !== undefined ? { payload: matchedCandidate.payload } : {}),
-        matchedAt: settledAt,
-      }
-      return {
-        record: this.toRecord(doc),
-        resumedImmediately: true,
-        output,
-      }
-    }
 
     const doc = await this.database.insertOne<WaitEventDocument>(COLLECTION, {
       tenantId: input.tenantId,

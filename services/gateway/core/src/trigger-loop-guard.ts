@@ -4,12 +4,14 @@
  * runaway cooldown/window storms (ADR-0069 §3.3; `S-431.7`, `S-434.2`).
  */
 
-import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
+import type { BaseDocument, DocumentFilter, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import type { PlatformEvent } from '@kb-labs/gateway-contracts';
 
 export const TRIGGER_LOOP_GUARD_COLLECTION = 'trigger_loop_guard_state';
 export const DEFAULT_MAX_CAUSATION_DEPTH = 3;
 export const DEFAULT_LOOP_WINDOW_MS = 60 * 60 * 1000;
+export const DEFAULT_MAX_RECENT_DELIVERY_IDS = 50;
+export const DEFAULT_MAX_CAS_RETRIES = 16;
 
 export type TriggerLoopGuardReason =
   | 'self_loop'
@@ -28,6 +30,8 @@ export type TriggerLoopCheckResult =
 export interface TriggerLoopGuardOptions {
   readonly docs: IDocumentDatabase;
   readonly now?: () => number;
+  readonly maxRecentDeliveryIds?: number;
+  readonly maxCasRetries?: number;
 }
 
 export interface TriggerLoopCheckInput {
@@ -35,6 +39,7 @@ export interface TriggerLoopCheckInput {
   readonly projectId: string;
   readonly subscriptionId: string;
   readonly event: PlatformEvent;
+  readonly deliveryId?: string;
   readonly cooldownMs?: number;
   readonly maxRunsPerWindow?: number;
   readonly windowMs?: number;
@@ -47,8 +52,10 @@ interface TriggerLoopGuardDoc extends BaseDocument {
   tenantId: string;
   projectId: string;
   subscriptionId: string;
+  revision: number;
   lastRunAt?: number;
   runTimestamps: number[];
+  recentDeliveryIds?: string[];
   recordUpdatedAt: number;
 }
 
@@ -79,26 +86,15 @@ function isDirectSelfLoop(event: PlatformEvent, subscriptionId: string): boolean
 export class TriggerLoopGuard {
   private readonly docs: IDocumentDatabase;
   private readonly now: () => number;
+  private readonly maxRecentDeliveryIds: number;
+  private readonly maxCasRetries: number;
   private initialised: Promise<void> | null = null;
-  private lockChain: Promise<void> = Promise.resolve();
 
   constructor(options: TriggerLoopGuardOptions) {
     this.docs = options.docs;
     this.now = options.now ?? Date.now;
-  }
-
-  private async withLock<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.lockChain;
-    let release!: () => void;
-    this.lockChain = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
+    this.maxRecentDeliveryIds = options.maxRecentDeliveryIds ?? DEFAULT_MAX_RECENT_DELIVERY_IDS;
+    this.maxCasRetries = options.maxCasRetries ?? DEFAULT_MAX_CAS_RETRIES;
   }
 
   private async ensureSchema(): Promise<void> {
@@ -120,6 +116,8 @@ export class TriggerLoopGuard {
     const subscriptionId = assertNonEmpty(input.subscriptionId, 'subscriptionId');
     const maxCausationDepth = input.maxCausationDepth ?? DEFAULT_MAX_CAUSATION_DEPTH;
     const windowMs = input.windowMs ?? DEFAULT_LOOP_WINDOW_MS;
+    const deliveryId =
+      input.deliveryId !== undefined ? assertNonEmpty(input.deliveryId, 'deliveryId') : undefined;
 
     if (!input.allowSelfLoop && isDirectSelfLoop(input.event, subscriptionId)) {
       return { allowed: false, reason: 'self_loop' };
@@ -131,13 +129,18 @@ export class TriggerLoopGuard {
 
     const guardKey = buildGuardKey(tenantId, projectId, subscriptionId);
 
-    return this.withLock(async () => {
+    for (let attempt = 0; attempt < this.maxCasRetries; attempt++) {
       const ts = this.now();
       const [existing] = await this.docs.find<TriggerLoopGuardDoc>(
         TRIGGER_LOOP_GUARD_COLLECTION,
         { guardKey: { $eq: guardKey } },
         { limit: 1 },
       );
+
+      const recentDeliveryIds = existing?.recentDeliveryIds ?? [];
+      if (deliveryId !== undefined && recentDeliveryIds.includes(deliveryId)) {
+        return { allowed: true };
+      }
 
       if (
         input.cooldownMs !== undefined &&
@@ -165,31 +168,73 @@ export class TriggerLoopGuard {
       }
 
       const nextTimestamps = [...recentRuns, ts];
+      const nextDeliveryIds =
+        deliveryId !== undefined
+          ? [...recentDeliveryIds, deliveryId].slice(-this.maxRecentDeliveryIds)
+          : [...recentDeliveryIds];
+
       if (existing) {
-        await this.docs.updateOne<TriggerLoopGuardDoc>(
+        const hasRevision = typeof existing.revision === 'number';
+        const filter: DocumentFilter<TriggerLoopGuardDoc> = hasRevision
+          ? {
+              $and: [
+                { guardKey: { $eq: guardKey } },
+                { revision: { $eq: existing.revision } },
+              ],
+            }
+          : {
+              $and: [
+                { guardKey: { $eq: guardKey } },
+                { revision: { $exists: false } },
+              ],
+            };
+        const nextRevision = (hasRevision ? existing.revision : 0) + 1;
+
+        const updated = await this.docs.updateOne<TriggerLoopGuardDoc>(
           TRIGGER_LOOP_GUARD_COLLECTION,
-          { guardKey: { $eq: guardKey } },
+          filter,
           {
             $set: {
+              revision: nextRevision,
               lastRunAt: ts,
               runTimestamps: nextTimestamps,
+              recentDeliveryIds: nextDeliveryIds,
               recordUpdatedAt: ts,
             },
           },
         );
-      } else {
+        if (updated) {
+          return { allowed: true };
+        }
+        continue;
+      }
+
+      try {
         await this.docs.insertOne<TriggerLoopGuardDoc>(TRIGGER_LOOP_GUARD_COLLECTION, {
           guardKey,
           tenantId,
           projectId,
           subscriptionId,
+          revision: 1,
           lastRunAt: ts,
           runTimestamps: nextTimestamps,
+          recentDeliveryIds: nextDeliveryIds,
           recordUpdatedAt: ts,
         });
+        return { allowed: true };
+      } catch (err) {
+        const [raced] = await this.docs.find<TriggerLoopGuardDoc>(
+          TRIGGER_LOOP_GUARD_COLLECTION,
+          { guardKey: { $eq: guardKey } },
+          { limit: 1 },
+        );
+        if (raced) {
+          continue;
+        }
+        throw err;
       }
+    }
 
-      return { allowed: true };
-    });
+    throw new Error(`TriggerLoopGuard CAS retry limit exceeded for guard "${guardKey}"`);
   }
 }

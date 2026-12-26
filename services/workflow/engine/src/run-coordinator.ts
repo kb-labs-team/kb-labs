@@ -197,6 +197,20 @@ export class RunCoordinator {
       let cancelledRunId: string | undefined
 
       try {
+        if (admissionKey) {
+          const existing = await this.stateStore.findRunByAdmissionKey(admissionKey)
+          if (existing) {
+            await this.promoteAdmissionKey(admissionKey, runId, existing.id)
+            this.logger.info('Durable automation admission reused', {
+              runId: existing.id,
+              admissionKey,
+              projectId: input.projectId,
+              subscriptionId: input.subscriptionId,
+            })
+            return { status: 'reused', run: existing }
+          }
+        }
+
         if (input.concurrencyGroup) {
           const acquired = await this.concurrencyManager.acquire(
             input.concurrencyGroup,
@@ -224,11 +238,29 @@ export class RunCoordinator {
             }
 
             if (policy === 'queue') {
-              const run = this.buildInitialRun(input, runId, now)
+              const run = this.buildInitialRun(input, runId, now, admissionKey)
               await this.stateStore.saveRun(run)
               runPersisted = true
               await this.promoteAdmissionKey(admissionKey, run.id)
               await this.concurrencyManager.enqueue(input.concurrencyGroup, run.id)
+              const currentActive = await this.concurrencyManager.getActiveRun(input.concurrencyGroup)
+              if (!currentActive) {
+                const reacquired = await this.concurrencyManager.acquire(input.concurrencyGroup, run.id)
+                if (reacquired) {
+                  lockAcquired = true
+                  await this.concurrencyManager.removeFromQueue(input.concurrencyGroup, run.id)
+                  this.logger.info('Automation run acquired free concurrency lock after enqueue', {
+                    runId: run.id,
+                    concurrencyGroup: input.concurrencyGroup,
+                    projectId: input.projectId,
+                    subscriptionId: input.subscriptionId,
+                  })
+                  return {
+                    status: 'admitted',
+                    run,
+                  }
+                }
+              }
               this.logger.info('Automation run queued by concurrency policy', {
                 runId: run.id,
                 concurrencyGroup: input.concurrencyGroup,
@@ -267,7 +299,7 @@ export class RunCoordinator {
           }
         }
 
-        const run = this.buildInitialRun(input, runId, now)
+        const run = this.buildInitialRun(input, runId, now, admissionKey)
         await this.stateStore.saveRun(run)
         runPersisted = true
         await this.promoteAdmissionKey(admissionKey, run.id)
@@ -353,7 +385,8 @@ export class RunCoordinator {
         return 'retry'
       }
       lastClaimedRunId = claimedRunId
-      const existing = await this.stateStore.getRun(claimedRunId)
+      const existing = (await this.stateStore.getRun(claimedRunId))
+        ?? (await this.stateStore.findRunByAdmissionKey(admissionKey))
       if (existing) {
         return existing
       }
@@ -368,15 +401,16 @@ export class RunCoordinator {
 
   private async promoteAdmissionKey(
     admissionKey: string | undefined,
-    runId: string,
+    expectedRunId: string,
+    targetRunId: string = expectedRunId,
   ): Promise<void> {
     if (!admissionKey) {
       return
     }
     await withCacheKeyLock(this.cache, admissionKey, async () => {
       const current = await this.cache.get<string>(admissionKey)
-      if (current === runId) {
-        await this.cache.set(admissionKey, runId, this.idempotencyTtlMs)
+      if (current === expectedRunId) {
+        await this.cache.set(admissionKey, targetRunId, this.idempotencyTtlMs)
       }
     })
   }
@@ -400,6 +434,7 @@ export class RunCoordinator {
     input: CreateRunInput,
     runId: string,
     timestamp: string,
+    admissionKey?: string,
   ): WorkflowRun {
     const jobs: JobRun[] = []
 
@@ -476,6 +511,7 @@ export class RunCoordinator {
         isolation: input.spec.isolation,
         outputDeclarations: input.spec.outputs,
         ...input.metadata,
+        ...(admissionKey ? { admissionKey } : {}),
       },
       artifacts: [],
     }

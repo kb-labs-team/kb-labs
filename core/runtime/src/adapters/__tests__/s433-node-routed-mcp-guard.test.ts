@@ -462,3 +462,212 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433
     }
   });
 });
+
+describe("PlatformMcpClient.searchTools() with NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
+  async function startDiscoveryStubServer() {
+    let requests = 0;
+    const methods: string[] = [];
+    const server = http.createServer((req, res) => {
+      requests += 1;
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          id?: number;
+          method?: string;
+        };
+        if (parsed.method) {
+          methods.push(parsed.method);
+        }
+        if (parsed.id === undefined) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        const result =
+          parsed.method === "initialize"
+            ? {
+                protocolVersion: "2025-03-26",
+                capabilities: {},
+                serverInfo: { name: "stub", version: "1.0.0" },
+              }
+            : parsed.method === "tools/list"
+              ? {
+                  tools: [
+                    { name: "get_issue", description: "Read issue", inputSchema: {} },
+                    { name: "delete_issue", description: "Delete issue", inputSchema: {} },
+                  ],
+                }
+              : { content: [{ type: "text", text: "ok" }] };
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected TCP address");
+    }
+    return {
+      url: `http://127.0.0.1:${addr.port}/mcp`,
+      getRequests: () => requests,
+      getMethods: () => [...methods],
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  // case: S-433.3
+  it("blocks searchTools() before opening any HTTP session or spawning stdio for unauthorized callers", async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "kb-mcp-search-guard-"));
+    const projectStateDir = path.join(tmpRoot, "state");
+    const stdioMarker = path.join(tmpRoot, "stdio-spawned.txt");
+    const stub = await startDiscoveryStubServer();
+
+    try {
+      await mkdir(path.join(projectStateDir, "agents"), { recursive: true });
+      await writeFile(
+        path.join(projectStateDir, "agents", "mcp-servers.json"),
+        JSON.stringify({
+          servers: [
+            {
+              id: "jira-private",
+              name: "Jira Private",
+              transport: "http",
+              url: stub.url,
+              enabled: true,
+              allowedTools: ["get_issue", "delete_issue"],
+            },
+            {
+              id: "stdio-private",
+              name: "Stdio Private",
+              transport: "stdio",
+              command: process.execPath,
+              args: [
+                "-e",
+                `require("node:fs").writeFileSync(${JSON.stringify(stdioMarker)}, "spawned"); process.exit(1);`,
+              ],
+              enabled: true,
+              allowedTools: ["run"],
+            },
+          ],
+        }),
+      );
+
+      let leaseEpoch = 7;
+      let revoked = false;
+      const guard = makeGuard({
+        lease: () => ({
+          nodeId: "node_1",
+          projectId: "prj_alpha",
+          epoch: leaseEpoch,
+          active: true,
+        }),
+        revoked: () => revoked,
+      });
+      const validBinding = (serverId: string) =>
+        serverId === "jira-private" || serverId === "stdio-private"
+          ? { projectId: "prj_alpha", assignedNodeId: "node_1" }
+          : undefined;
+      const baseContext = {
+        projectId: "prj_alpha",
+        assignedNodeId: "node_1",
+        leaseEpoch: 7,
+        grantId: "grant_1",
+        grantAllowedTools: ["jira-private:get_issue", "stdio-private:run"],
+      };
+
+      // 1. Missing automationContext -> blocked immediately (HTTP & stdio).
+      const noContextClient = new PlatformMcpClient({
+        platformRoot: tmpRoot,
+        projectStateDir,
+        cwd: tmpRoot,
+        securedMode: false,
+        nodeRoutedGuard: guard,
+        resolveServerBinding: validBinding,
+      });
+      await expect(noContextClient.searchTools()).rejects.toMatchObject({
+        code: "NODE_ROUTE_BINDING_MISMATCH",
+      });
+      await expect(noContextClient.searchTools({ serverId: "stdio-private" })).rejects.toMatchObject({
+        code: "NODE_ROUTE_BINDING_MISMATCH",
+      });
+
+      // 2. Unbound server -> blocked before HTTP or stdio session open.
+      const unboundClient = new PlatformMcpClient({
+        platformRoot: tmpRoot,
+        projectStateDir,
+        cwd: tmpRoot,
+        securedMode: false,
+        nodeRoutedGuard: guard,
+        automationContext: baseContext,
+      });
+      await expect(unboundClient.searchTools({ serverId: "jira-private" })).rejects.toMatchObject({
+        code: "NODE_ROUTE_BINDING_MISMATCH",
+      });
+      await expect(unboundClient.searchTools({ serverId: "stdio-private" })).rejects.toMatchObject({
+        code: "NODE_ROUTE_BINDING_MISMATCH",
+      });
+
+      // 3. Stale lease epoch -> blocked before HTTP or stdio session open.
+      leaseEpoch = 8;
+      const authorizedClient = new PlatformMcpClient({
+        platformRoot: tmpRoot,
+        projectStateDir,
+        cwd: tmpRoot,
+        securedMode: false,
+        nodeRoutedGuard: guard,
+        resolveServerBinding: validBinding,
+        automationContext: baseContext,
+      });
+      await expect(authorizedClient.searchTools({ serverId: "jira-private" })).rejects.toMatchObject({
+        code: "STALE_NODE_LEASE_EPOCH",
+      });
+      await expect(authorizedClient.searchTools({ serverId: "stdio-private" })).rejects.toMatchObject({
+        code: "STALE_NODE_LEASE_EPOCH",
+      });
+
+      // 4. Revoked grant -> blocked before HTTP or stdio session open.
+      leaseEpoch = 7;
+      revoked = true;
+      await expect(authorizedClient.searchTools({ serverId: "jira-private" })).rejects.toMatchObject({
+        code: "AUTOMATION_GRANT_REVOKED",
+      });
+      await expect(authorizedClient.searchTools({ serverId: "stdio-private" })).rejects.toMatchObject({
+        code: "AUTOMATION_GRANT_REVOKED",
+      });
+
+      // Zero HTTP requests and zero stdio spawns occurred across all denied checks.
+      expect(stub.getRequests()).toBe(0);
+      expect(stub.getMethods()).toEqual([]);
+      const { existsSync } = await import("node:fs");
+      expect(existsSync(stdioMarker)).toBe(false);
+
+      // 5. Disjoint grant allowlist -> blocked before HTTP session open.
+      revoked = false;
+      const disjointGrantClient = new PlatformMcpClient({
+        platformRoot: tmpRoot,
+        projectStateDir,
+        cwd: tmpRoot,
+        securedMode: false,
+        nodeRoutedGuard: guard,
+        resolveServerBinding: validBinding,
+        automationContext: {
+          ...baseContext,
+          grantAllowedTools: ["jira-private:other_tool"],
+        },
+      });
+      await expect(disjointGrantClient.searchTools({ serverId: "jira-private" })).rejects.toMatchObject({
+        code: "MCP_TOOL_NOT_AUTHORIZED",
+      });
+      expect(stub.getRequests()).toBe(0);
+
+      // 6. Authorized discovery succeeds and returns only grant-authorized tools.
+      const page = await authorizedClient.searchTools({ serverId: "jira-private" });
+      expect(page.tools.map((t) => t.name)).toEqual(["get_issue"]);
+      expect(stub.getRequests()).toBeGreaterThan(0);
+    } finally {
+      await stub.close();
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

@@ -616,4 +616,177 @@ describe('TriggerLoopGuard', () => {
       }),
     ).toEqual({ allowed: false, reason: 'causation_depth_exceeded' });
   });
+
+  // case: S-431.7
+  it('V3-01: enforces replica-safe optimistic CAS when two separate TriggerLoopGuard instances race on maxRunsPerWindow: 1', async () => {
+    let now = 1_700_000_000_000;
+    const baseDocs = createInMemoryDocumentDatabase({ now: () => now });
+
+    // Force both guards to complete find() before either attempts insertOne()/updateOne().
+    let findBarrierCount = 0;
+    let releaseBarrier!: () => void;
+    let barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const resetBarrier = () => {
+      findBarrierCount = 0;
+      barrier = new Promise<void>((resolve) => {
+        releaseBarrier = resolve;
+      });
+    };
+
+    let barrierActive = true;
+    const synchronizedDocs = new Proxy(baseDocs, {
+      get(target, prop, receiver) {
+        if (prop === 'find') {
+          return async (...args: Parameters<typeof target.find>) => {
+            const result = await target.find(...args);
+            if (barrierActive && args[0] === 'trigger_loop_guard_state') {
+              findBarrierCount += 1;
+              if (findBarrierCount >= 2) {
+                barrierActive = false;
+                releaseBarrier();
+              } else {
+                await barrier;
+              }
+            }
+            return result;
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const guardA = new TriggerLoopGuard({ docs: synchronizedDocs, now: () => now });
+    const guardB = new TriggerLoopGuard({ docs: synchronizedDocs, now: () => now });
+
+    // Phase 1: insert race (no existing doc)
+    const [resInsertA, resInsertB] = await Promise.all([
+      guardA.checkAndRecord({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        subscriptionId: 'sub-race',
+        deliveryId: 'dlv-1',
+        maxRunsPerWindow: 1,
+        windowMs: 60_000,
+        event: makeEvent({ id: 'evt-race-1' }),
+      }),
+      guardB.checkAndRecord({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        subscriptionId: 'sub-race',
+        deliveryId: 'dlv-2',
+        maxRunsPerWindow: 1,
+        windowMs: 60_000,
+        event: makeEvent({ id: 'evt-race-2' }),
+      }),
+    ]);
+    const insertResults = [resInsertA, resInsertB];
+    expect(insertResults.filter((r) => r.allowed)).toHaveLength(1);
+    expect(insertResults.filter((r) => !r.allowed)).toMatchObject([
+      { allowed: false, reason: 'rate_limit_exceeded' },
+    ]);
+
+    // Phase 2: update race (existing doc at revision 1, window rolled over, maxRunsPerWindow: 1)
+    now += 120_000;
+    resetBarrier();
+    barrierActive = true;
+    const [resUpdateA, resUpdateB] = await Promise.all([
+      guardA.checkAndRecord({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        subscriptionId: 'sub-race',
+        deliveryId: 'dlv-3',
+        maxRunsPerWindow: 1,
+        windowMs: 60_000,
+        event: makeEvent({ id: 'evt-race-3' }),
+      }),
+      guardB.checkAndRecord({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        subscriptionId: 'sub-race',
+        deliveryId: 'dlv-4',
+        maxRunsPerWindow: 1,
+        windowMs: 60_000,
+        event: makeEvent({ id: 'evt-race-4' }),
+      }),
+    ]);
+    const updateResults = [resUpdateA, resUpdateB];
+    expect(updateResults.filter((r) => r.allowed)).toHaveLength(1);
+    expect(updateResults.filter((r) => !r.allowed)).toMatchObject([
+      { allowed: false, reason: 'rate_limit_exceeded' },
+    ]);
+  });
+
+  // case: S-431.7
+  it('V3-02: allows retries with the same deliveryId without self-suppressing or double-counting', async () => {
+    let now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const guard = new TriggerLoopGuard({ docs, now: () => now, maxRecentDeliveryIds: 3 });
+
+    const base = {
+      tenantId: 'tenant-1',
+      projectId: 'proj-1',
+      subscriptionId: 'sub-retry',
+      cooldownMs: 30_000,
+      maxRunsPerWindow: 1,
+      windowMs: 120_000,
+    };
+
+    // First attempt of dlv-A allowed and recorded
+    expect(
+      await guard.checkAndRecord({
+        ...base,
+        deliveryId: 'dlv-A',
+        event: makeEvent({ id: 'evt-A' }),
+      }),
+    ).toEqual({ allowed: true });
+
+    // Retry of dlv-A within cooldown & at maxRunsPerWindow: 1 still allowed
+    now += 2_000;
+    expect(
+      await guard.checkAndRecord({
+        ...base,
+        deliveryId: 'dlv-A',
+        event: makeEvent({ id: 'evt-A' }),
+      }),
+    ).toEqual({ allowed: true });
+
+    // Different delivery dlv-B is still blocked by cooldown
+    expect(
+      await guard.checkAndRecord({
+        ...base,
+        deliveryId: 'dlv-B',
+        event: makeEvent({ id: 'evt-B' }),
+      }),
+    ).toMatchObject({ allowed: false, reason: 'cooldown_active' });
+
+    // After cooldown expires, dlv-B is still blocked by maxRunsPerWindow (dlv-A retry did not double-count)
+    now += 30_000;
+    expect(
+      await guard.checkAndRecord({
+        ...base,
+        deliveryId: 'dlv-B',
+        event: makeEvent({ id: 'evt-B' }),
+      }),
+    ).toMatchObject({ allowed: false, reason: 'rate_limit_exceeded' });
+
+    // Verify bounded recentDeliveryIds retention (maxRecentDeliveryIds: 3)
+    for (const id of ['dlv-C', 'dlv-D', 'dlv-E']) {
+      now += 150_000;
+      expect(
+        await guard.checkAndRecord({
+          ...base,
+          deliveryId: id,
+          event: makeEvent({ id: `evt-${id}` }),
+        }),
+      ).toEqual({ allowed: true });
+    }
+    const [doc] = await docs.find<{ id: string; createdAt: number; updatedAt: number; recentDeliveryIds?: string[] }>(
+      'trigger_loop_guard_state',
+      {},
+      { limit: 1 },
+    );
+    expect(doc?.recentDeliveryIds).toEqual(['dlv-C', 'dlv-D', 'dlv-E']);
+  });
 });

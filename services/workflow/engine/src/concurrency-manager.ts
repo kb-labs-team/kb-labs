@@ -204,6 +204,32 @@ export class ConcurrencyManager {
     )
   }
 
+  async removeFromQueue(group: ConcurrencyGroup, runId: string): Promise<boolean> {
+    const key = this.queueKey(group)
+    const guardKey = `kb:concurrency:queue-lock:${group}`
+    return withCacheKeyLock(this.cache, key, () =>
+      withLock(this.cache, guardKey, async () => {
+        const existing = await this.cache.get<string[]>(key)
+        const queue = Array.isArray(existing) ? existing : []
+        const next = queue.filter((id) => id !== runId)
+        if (next.length === queue.length) {
+          return false
+        }
+        if (next.length === 0) {
+          await this.cache.delete(key)
+        } else {
+          await this.cache.set(key, next)
+        }
+        this.logger.debug('Concurrency queue entry removed', {
+          group,
+          runId,
+          remaining: next.length,
+        })
+        return true
+      }),
+    )
+  }
+
   async peekQueue(group: ConcurrencyGroup): Promise<string[]> {
     const key = this.queueKey(group)
     const existing = await this.cache.get<string[]>(key)

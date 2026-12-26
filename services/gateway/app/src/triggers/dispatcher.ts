@@ -187,6 +187,7 @@ export interface TriggerDispatcherOptions {
   readonly submitAutomation: IAutomationSubmitter | AutomationSubmitFn;
   readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
   readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
+  readonly onDrainWaitObligations?: (now: number) => Promise<void> | void;
   readonly eventBus?: IEventBus;
   readonly workerId: string;
   readonly leaseMs?: number;
@@ -472,6 +473,7 @@ export class TriggerDispatcher {
   private readonly submitFn: AutomationSubmitFn;
   private readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
   private readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
+  private readonly onDrainWaitObligations?: (now: number) => Promise<void> | void;
   private readonly eventBus?: IEventBus;
   private readonly workerId: string;
   private readonly leaseMs: number;
@@ -494,6 +496,7 @@ export class TriggerDispatcher {
         : (input) => (options.submitAutomation as IAutomationSubmitter).submitAutomation(input);
     this.onRunAdmitted = options.onRunAdmitted;
     this.onEventReconciled = options.onEventReconciled;
+    this.onDrainWaitObligations = options.onDrainWaitObligations;
     this.eventBus = options.eventBus;
     this.workerId = options.workerId;
     this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
@@ -602,6 +605,16 @@ export class TriggerDispatcher {
             error: reconcileErr instanceof Error ? reconcileErr.message : String(reconcileErr),
           });
         }
+      }
+    }
+
+    if (this.onDrainWaitObligations) {
+      try {
+        await this.onDrainWaitObligations(ts);
+      } catch (drainErr) {
+        this.logger?.warn('TriggerDispatcher onDrainWaitObligations callback failed', {
+          error: drainErr instanceof Error ? drainErr.message : String(drainErr),
+        });
       }
     }
 

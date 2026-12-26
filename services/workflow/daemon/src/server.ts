@@ -208,6 +208,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
             engine,
             runId: item.runId,
             stepId: item.stepId,
+            waitId: item.waitId,
             output: item.output,
           });
           if (settled && waitEventStore) {
@@ -231,6 +232,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
               engine,
               runId: item.runId,
               stepId: item.stepId,
+              waitId: item.waitId,
               output: item.output,
               ...(item.kind === 'timed_out' ? { onTimeout: item.onTimeout } : {}),
             });
@@ -261,6 +263,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
                   engine,
                   runId: item.runId,
                   stepId: item.stepId,
+                  waitId: item.waitId,
                   output: item.output,
                   onTimeout: item.onTimeout,
                 });

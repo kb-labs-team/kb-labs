@@ -12,3 +12,4 @@ export * from './subscription-store.js';
 export * from './trigger-loop-guard.js';
 export * from './meta-events.js';
 export * from './correlation-rollup.js';
+export * from './wait-forward-store.js';
