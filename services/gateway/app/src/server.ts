@@ -41,6 +41,7 @@ import {
   HostListResponseSchema,
   HostRegistrationSchema,
   INTERNAL_SECRET_HEADER,
+  type PlatformEvent,
 } from "@kb-labs/gateway-contracts";
 import {
   AuthService,
@@ -3119,6 +3120,42 @@ export async function createServer(
                       revision: record.revision,
                     };
                   },
+                  createGrantOnly: async (grant) => {
+                    const record = await userAuth.automationGrants!.createGrantOnly(grant);
+                    return {
+                      grantId: record.grantId,
+                      projectId: record.projectId,
+                      automationId: record.automationId,
+                      trigger: record.trigger,
+                      allowedPluginIds: record.allowedPluginIds,
+                      allowedPermissions: record.allowedPermissions,
+                      ...(record.shell !== undefined ? { shell: record.shell } : {}),
+                      configuredByUserId: record.configuredByUserId,
+                      revision: record.revision,
+                    };
+                  },
+                  updateGrantIfRevision: async (tenantId, grantId, expectedRevision, grant) => {
+                    const record = await userAuth.automationGrants!.updateGrantIfRevision(
+                      tenantId,
+                      grantId,
+                      expectedRevision,
+                      grant,
+                    );
+                    if (!record) {
+                      return null;
+                    }
+                    return {
+                      grantId: record.grantId,
+                      projectId: record.projectId,
+                      automationId: record.automationId,
+                      trigger: record.trigger,
+                      allowedPluginIds: record.allowedPluginIds,
+                      allowedPermissions: record.allowedPermissions,
+                      ...(record.shell !== undefined ? { shell: record.shell } : {}),
+                      configuredByUserId: record.configuredByUserId,
+                      revision: record.revision,
+                    };
+                  },
                   getGrant: async (tenantId, grantId) => {
                     const record = await userAuth.automationGrants!.getGrant(tenantId, grantId);
                     if (!record) {
@@ -3539,6 +3576,30 @@ export async function createServer(
       }
     };
 
+    const resolveWaitForwardProjectIds = async (event: PlatformEvent): Promise<Set<string>> => {
+      const targetProjectIds = new Set<string>();
+      if (event.projectId) {
+        targetProjectIds.add(event.projectId);
+      } else {
+        // Projectless webhooks (e.g. GitHub `workflow_run.completed`) route strictly to
+        // projects holding an active subscription for the exact (tenantId, source).
+        const tenantSubs = await dispatchSubscriptions.list({ tenantId: event.tenantId });
+        for (const sub of tenantSubs) {
+          if (
+            sub.projectId &&
+            sub.deletedAt === undefined &&
+            sub.enabled &&
+            sub.tenantId === event.tenantId &&
+            sub.source === event.source &&
+            sub.source !== "*"
+          ) {
+            targetProjectIds.add(sub.projectId);
+          }
+        }
+      }
+      return targetProjectIds;
+    };
+
     const triggerDispatcher = new TriggerDispatcher({
       eventInbox: eventInboxStore,
       subscriptions: dispatchSubscriptions,
@@ -3547,47 +3608,38 @@ export async function createServer(
       workerId: `gateway-dispatcher-${bootId}`,
       logger,
       now: asyncNow,
-      onEventReconciled: async (event, eventId) => {
-        const correlationKey = extractEventCorrelationKey(event);
-        if (!event.tenantId || !event.type || !correlationKey || !waitForwardStore) {
-          return;
-        }
-        const targetProjectIds = new Set<string>();
-        if (event.projectId) {
-          targetProjectIds.add(event.projectId);
-        } else {
-          // Projectless webhooks (e.g. GitHub `workflow_run.completed`) route strictly to
-          // projects holding an active subscription for the exact (tenantId, source).
-          const tenantSubs = await dispatchSubscriptions.list({ tenantId: event.tenantId });
-          for (const sub of tenantSubs) {
-            if (
-              sub.projectId &&
-              sub.deletedAt === undefined &&
-              sub.enabled &&
-              sub.tenantId === event.tenantId &&
-              sub.source === event.source &&
-              sub.source !== "*"
-            ) {
-              targetProjectIds.add(sub.projectId);
+      onPersistWaitObligations: waitForwardStore
+        ? async (event, eventId) => {
+            const correlationKey = extractEventCorrelationKey(event);
+            if (!event.tenantId || !event.type || !correlationKey) {
+              return;
+            }
+            const targetProjectIds = await resolveWaitForwardProjectIds(event);
+            const ts = asyncNow();
+            for (const projectId of targetProjectIds) {
+              await waitForwardStore.enqueue({
+                tenantId: event.tenantId,
+                projectId,
+                eventId,
+                eventType: event.type,
+                correlationKey,
+                ...(event.data !== undefined ? { payload: event.data } : {}),
+                now: ts,
+              });
             }
           }
-        }
-        const ts = asyncNow();
-        for (const projectId of targetProjectIds) {
-          const { obligation, created } = await waitForwardStore.enqueue({
-            tenantId: event.tenantId,
-            projectId,
-            eventId,
-            eventType: event.type,
-            correlationKey,
-            ...(event.data !== undefined ? { payload: event.data } : {}),
-            now: ts,
-          });
-          if (obligation.status === "pending" && (created || obligation.nextAttemptAt <= ts)) {
-            await deliverWaitObligation(obligation, ts);
+        : undefined,
+      onEventReconciled: waitForwardStore
+        ? async (_event, eventId) => {
+            const ts = asyncNow();
+            const obligations = await waitForwardStore.list({ eventId, status: "pending" });
+            for (const obligation of obligations) {
+              if (obligation.nextAttemptAt <= ts) {
+                await deliverWaitObligation(obligation, ts);
+              }
+            }
           }
-        }
-      },
+        : undefined,
       onDrainWaitObligations: waitForwardStore
         ? async (ts) => {
             await waitForwardStore.expireOverdue(ts);

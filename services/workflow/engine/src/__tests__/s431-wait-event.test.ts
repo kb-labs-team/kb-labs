@@ -522,4 +522,87 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     // Subsequent reclaim finds nothing
     expect(await store.reclaimStuckSettling(BASE_NOW_MS + 60_000, 10_000)).toEqual([])
   })
+
+  // case: P0-5
+  it('enforces per-wait lookbackMs on historical events so stale events only match eligible waits', async () => {
+    const T = BASE_NOW_MS
+
+    const waitShort = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_short_lookback',
+      stepId: 'step_wait_1',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: 'sha-lookback-probe',
+      timeoutMs: 60_000,
+      lookbackMs: 100,
+      nowMs: T,
+    })
+    const waitLong = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_long_lookback',
+      stepId: 'step_wait_2',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: 'sha-lookback-probe',
+      timeoutMs: 60_000,
+      lookbackMs: 10_000,
+      nowMs: T,
+    })
+    const waitNoLookback = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_no_lookback',
+      stepId: 'step_wait_3',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: 'sha-lookback-probe',
+      timeoutMs: 60_000,
+      nowMs: T,
+    })
+
+    expect(waitShort.record.createdAtMs).toBe(T)
+    expect(waitShort.record.lookbackMs).toBe(100)
+    expect(waitLong.record.lookbackMs).toBe(10_000)
+    expect(waitNoLookback.record.lookbackMs).toBeUndefined()
+
+    // Deliver a 5-second-old historical event: only waitLong (lookbackMs=10_000) is eligible
+    const historicalResumed = await store.deliverEvent(
+      {
+        eventId: 'evt_historical_5s',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'ci.check_suite.completed',
+        correlationKey: 'sha-lookback-probe',
+        payload: { conclusion: 'success' },
+        receivedAtMs: T - 5_000,
+      },
+      T + 100,
+    )
+
+    expect(historicalResumed).toHaveLength(1)
+    expect(historicalResumed[0]?.waitId).toBe(waitLong.record.id)
+    expect(historicalResumed[0]?.runId).toBe('run_long_lookback')
+
+    // waitShort (lookbackMs=100) and waitNoLookback must remain untouched in 'waiting'
+    expect((await store.getWait(waitShort.record.id))?.status).toBe('waiting')
+    expect((await store.getWait(waitNoLookback.record.id))?.status).toBe('waiting')
+    expect((await store.getWait(waitLong.record.id))?.status).toBe('settling')
+
+    // Live event arriving after T matches both remaining waits
+    const liveResumed = await store.deliverEvent(
+      {
+        eventId: 'evt_live_after_T',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'ci.check_suite.completed',
+        correlationKey: 'sha-lookback-probe',
+        payload: { conclusion: 'success' },
+        receivedAtMs: T + 50,
+      },
+      T + 200,
+    )
+    expect(liveResumed.map((item) => item.waitId).sort()).toEqual(
+      [waitShort.record.id, waitNoLookback.record.id].sort(),
+    )
+  })
 })

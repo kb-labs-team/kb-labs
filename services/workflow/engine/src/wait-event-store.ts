@@ -27,8 +27,10 @@ export interface WaitEventRecord {
   matchFilter?: Record<string, unknown>
   status: WaitEventStatus
   timeoutAtMs: number
+  lookbackMs?: number
   onTimeout: WaitEventOnTimeout
   createdAt: string
+  createdAtMs: number
   settledAt?: string
   pendingOutcome?: WaitEventPendingOutcome
   settlingAtMs?: number
@@ -107,8 +109,10 @@ interface WaitEventDocument extends BaseDocument {
   matchFilter?: Record<string, unknown>
   status: WaitEventStatus
   timeoutAtMs: number
+  lookbackMs?: number
   onTimeout: WaitEventOnTimeout
   createdAtIso: string
+  createdAtMs: number
   settledAt?: string
   pendingOutcome?: WaitEventPendingOutcome
   settlingAtMs?: number
@@ -229,8 +233,10 @@ export class WaitEventStore {
       ...(doc.matchFilter !== undefined ? { matchFilter: doc.matchFilter } : {}),
       status: doc.status,
       timeoutAtMs: doc.timeoutAtMs,
+      ...(doc.lookbackMs !== undefined ? { lookbackMs: doc.lookbackMs } : {}),
       onTimeout: doc.onTimeout,
       createdAt: doc.createdAtIso,
+      createdAtMs: typeof doc.createdAtMs === 'number' ? doc.createdAtMs : Date.parse(doc.createdAtIso),
       ...(doc.settledAt !== undefined ? { settledAt: doc.settledAt } : {}),
       ...(doc.pendingOutcome !== undefined ? { pendingOutcome: doc.pendingOutcome } : {}),
       ...(doc.settlingAtMs !== undefined ? { settlingAtMs: doc.settlingAtMs } : {}),
@@ -270,8 +276,10 @@ export class WaitEventStore {
       ...(input.matchFilter !== undefined ? { matchFilter: input.matchFilter } : {}),
       status: 'waiting',
       timeoutAtMs,
+      ...(input.lookbackMs !== undefined ? { lookbackMs: input.lookbackMs } : {}),
       onTimeout,
       createdAtIso,
+      createdAtMs: nowMs,
       revision: 1,
     })
 
@@ -297,6 +305,19 @@ export class WaitEventStore {
 
     const resumed: ResumedWaitEvent[] = []
     for (const doc of waiting) {
+      if (candidate.receivedAtMs !== undefined) {
+        const docCreatedAtMs = typeof doc.createdAtMs === 'number'
+          ? doc.createdAtMs
+          : Date.parse(doc.createdAtIso)
+        if (Number.isFinite(docCreatedAtMs)) {
+          const minAllowedMs = doc.lookbackMs !== undefined
+            ? docCreatedAtMs - doc.lookbackMs
+            : docCreatedAtMs
+          if (candidate.receivedAtMs < minAllowedMs) {
+            continue
+          }
+        }
+      }
       if (!matchesWaitFilter(candidate.payload, doc.matchFilter)) {
         continue
       }

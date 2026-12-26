@@ -45,6 +45,8 @@ const MAX_COMMITTED_PROMOTIONS_TOTAL = 100;
 const WRITE_LOCK_TTL_MS = 30_000;
 const WRITE_LOCK_TIMEOUT_MS = 10_000;
 const WRITE_LOCK_POLL_INTERVAL_MS = 20;
+const WRITE_LOCK_SAFETY_MARGIN_MS = 2_000;
+const WRITE_LOCK_RENEW_THRESHOLD_MS = 10_000;
 const CANONICAL_AUTHOR_HANDLE = /^[a-z0-9-]{2,32}$/;
 
 interface CommittedChannelPromotion {
@@ -56,11 +58,34 @@ interface CommittedChannelPromotion {
 
 type StoredRegistryEntry = RegistryEntry & {
   committedPromotions?: CommittedChannelPromotion[];
+  _writeFenceToken?: number;
 };
 
 interface WriteLockEntry {
   owner: string;
   expiresAtMs: number;
+}
+
+interface WriteLockContext {
+  lockKey: string;
+  owner: string;
+}
+
+interface SaveEntryFence {
+  writeLock: WriteLockContext;
+  expectedWriteFenceToken?: number;
+  expectedChannelRevision?: {
+    channel: RegistryChannel;
+    revision: number;
+  };
+  promotionMarker?: {
+    channel: RegistryChannel;
+    nextRevision: number;
+    version: string;
+    integrity: string;
+    updatedAt: string;
+    updatedBy: string;
+  };
 }
 
 // Serializes concurrent write critical sections per (IStorage instance, lockKey)
@@ -417,7 +442,7 @@ export class RegistryService {
   private async withDistributedWriteLock<T>(
     authorHandle: string,
     name: string,
-    fn: () => Promise<T>,
+    fn: (lock: WriteLockContext) => Promise<T>,
   ): Promise<T> {
     const lockKey = `registry:write-lock:${authorHandle}/${name}`;
     return withStorageWriteLock(this.storage, lockKey, async () => {
@@ -448,13 +473,17 @@ export class RegistryService {
       }
 
       try {
-        return await fn();
+        return await fn({ lockKey, owner });
       } finally {
-        // ICache lacks atomic compare-and-delete; checking owner and expiry
-        // before delete minimizes the race window if the lock expired mid-flight.
+        // ICache lacks atomic compare-and-delete; only delete when we still own
+        // the lock with comfortable safety margin remaining, otherwise let TTL expire.
         try {
           const current = await this.cache.get<WriteLockEntry>(lockKey);
-          if (current && current.owner === owner && current.expiresAtMs > Date.now()) {
+          if (
+            current &&
+            current.owner === owner &&
+            current.expiresAtMs - Date.now() > WRITE_LOCK_SAFETY_MARGIN_MS
+          ) {
             await this.cache.delete(lockKey);
           }
         } catch (err) {
@@ -465,6 +494,32 @@ export class RegistryService {
         }
       }
     });
+  }
+
+  private async assertWriteLockHeld(
+    lockKey: string,
+    owner: string,
+    nowMs: number = Date.now(),
+  ): Promise<void> {
+    const current = await this.cache.get<WriteLockEntry>(lockKey);
+    const remainingMs = current ? current.expiresAtMs - nowMs : 0;
+    if (!current || current.owner !== owner || remainingMs <= WRITE_LOCK_SAFETY_MARGIN_MS) {
+      throw Object.assign(
+        new Error(`Write lock lost or near expiry for ${lockKey}`),
+        {
+          code: 'REGISTRY_WRITE_LOCK_LOST',
+          statusCode: 409,
+          hint: 'Retry the operation because the distributed write lock expired or was acquired by another replica.',
+        },
+      );
+    }
+    if (remainingMs < WRITE_LOCK_RENEW_THRESHOLD_MS) {
+      await this.cache.set(
+        lockKey,
+        { owner, expiresAtMs: nowMs + WRITE_LOCK_TTL_MS } satisfies WriteLockEntry,
+        WRITE_LOCK_TTL_MS,
+      );
+    }
   }
 
   // ── Publish ────────────────────────────────────────────────────────────────
@@ -506,8 +561,15 @@ export class RegistryService {
       rejectPublishAddress('package name');
     }
     return this.withHandleLock(authorHandle, () =>
-      this.withDistributedWriteLock(authorHandle, name, () =>
-        this.publishVersion(tarball, req, authorHandle, authorNamespaceId, isOfficialTarget && isOfficialPublisher),
+      this.withDistributedWriteLock(authorHandle, name, (writeLock) =>
+        this.publishVersion(
+          tarball,
+          req,
+          authorHandle,
+          authorNamespaceId,
+          isOfficialTarget && isOfficialPublisher,
+          writeLock,
+        ),
       ),
     );
   }
@@ -518,6 +580,7 @@ export class RegistryService {
     authorHandle: string,
     authorNamespaceId: string,
     canSignOfficial: boolean,
+    writeLock: WriteLockContext,
   ): Promise<PublishResponse> {
     const { meta, visibility, primaryKind } = req;
     const channel: RegistryChannel = req.channel ?? 'stable';
@@ -589,18 +652,20 @@ export class RegistryService {
       primaryKind: version.primaryKind ?? existing.primaryKind,
     })) ?? [];
     const previousPointer = existing?.channels?.[channel];
+    const expectedChannelRevision = previousPointer?.revision ?? 0;
+    const expectedWriteFenceToken = existing?._writeFenceToken ?? 0;
     const channels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
       ...(existing?.channels ?? {}),
       [channel]: {
         channel,
         version,
-        revision: (previousPointer?.revision ?? 0) + 1,
+        revision: expectedChannelRevision + 1,
         updatedAt: now,
         updatedBy: authorNamespaceId,
       },
     };
     const updateTopLevel = !existing || channel === 'stable' || !hasStableVersion(existing);
-    const entry: RegistryEntry = existing
+    const entry: StoredRegistryEntry = existing
       ? {
           ...existing,
           visibility: updateTopLevel ? visibility : existing.visibility,
@@ -609,6 +674,7 @@ export class RegistryService {
           trust: visibility === 'public' && signature ? 'trusted' : existing.trust,
           versions: [...previousVersions, versionEntry],
           channels,
+          _writeFenceToken: expectedWriteFenceToken + 1,
           meta: updateTopLevel ? meta : existing.meta,
           updatedAt: now,
         }
@@ -623,6 +689,7 @@ export class RegistryService {
           allowlist: [],
           versions: [versionEntry],
           channels,
+          _writeFenceToken: expectedWriteFenceToken + 1,
           deprecated: false,
           featured: false,
           badges: [],
@@ -652,7 +719,11 @@ export class RegistryService {
       },
     };
     await this.outbox.enqueueStaged(outboxEvent);
-    await this.saveEntry(authorHandle, name, entry);
+    await this.saveEntry(authorHandle, name, entry, {
+      writeLock,
+      expectedWriteFenceToken,
+      expectedChannelRevision: { channel, revision: expectedChannelRevision },
+    });
     await this.outbox.activateStaged(outboxEvent.idempotencyKey);
     await this.invalidateCaches(existing?.authorHandle ?? authorHandle, existing?.name ?? name);
 
@@ -723,7 +794,7 @@ export class RegistryService {
     }
 
     return this.withHandleLock(authorHandle, () =>
-      this.withDistributedWriteLock(authorHandle, name, async () => {
+      this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
         const entry = await this.requireEntry(authorHandle, name);
         const targetVersion = entry.versions.find(v => v.version === req.version);
         if (!targetVersion) {
@@ -741,6 +812,7 @@ export class RegistryService {
 
         const currentPointer = entry.channels?.[channel];
         const currentRevision = currentPointer?.revision ?? 0;
+        const expectedWriteFenceToken = entry._writeFenceToken ?? 0;
         if (req.expectedRevision !== undefined && req.expectedRevision !== currentRevision) {
           throw Object.assign(
             new Error(`Channel ${channel} revision mismatch: expected ${req.expectedRevision}, actual ${currentRevision}`),
@@ -766,12 +838,13 @@ export class RegistryService {
 
         const now = new Date().toISOString();
         const nextRevision = currentRevision + 1;
+        const resolvedUpdatedBy = updatedBy ?? entry.authorNamespaceId;
         const nextPointer: RegistryChannelPointer = {
           channel,
           version: req.version,
           revision: nextRevision,
           updatedAt: now,
-          updatedBy: updatedBy ?? entry.authorNamespaceId,
+          updatedBy: resolvedUpdatedBy,
         };
         const channels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
           ...(entry.channels ?? {}),
@@ -788,6 +861,7 @@ export class RegistryService {
               ...entry,
               channels,
               committedPromotions,
+              _writeFenceToken: expectedWriteFenceToken + 1,
               meta: targetVersion.meta ?? entry.meta,
               visibility: targetVersion.visibility ?? entry.visibility,
               primaryKind: targetVersion.primaryKind ?? entry.primaryKind,
@@ -797,6 +871,7 @@ export class RegistryService {
               ...entry,
               channels,
               committedPromotions,
+              _writeFenceToken: expectedWriteFenceToken + 1,
               updatedAt: now,
             };
 
@@ -814,11 +889,23 @@ export class RegistryService {
             channel,
             ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
             revision: nextRevision,
-            updatedBy: nextPointer.updatedBy,
+            updatedBy: resolvedUpdatedBy,
           },
         };
         await this.outbox.enqueueStaged(outboxEvent);
-        await this.saveEntry(authorHandle, name, updatedEntry);
+        await this.saveEntry(authorHandle, name, updatedEntry, {
+          writeLock,
+          expectedWriteFenceToken,
+          expectedChannelRevision: { channel, revision: currentRevision },
+          promotionMarker: {
+            channel,
+            nextRevision,
+            version: req.version,
+            integrity: targetVersion.integrity,
+            updatedAt: now,
+            updatedBy: resolvedUpdatedBy,
+          },
+        });
         await this.outbox.activateStaged(outboxEvent.idempotencyKey);
         await this.invalidateCaches(entry.authorHandle, entry.name);
         if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
@@ -966,69 +1053,104 @@ export class RegistryService {
       (filtered as Record<string, unknown>)[key] = value;
     }
     validateMetaFieldValues(filtered as Record<string, unknown>);
-    const entry = await this.requireEntry(authorHandle, name);
-    const updatedMeta = { ...entry.meta, ...filtered };
-    const versions = entry.versions.map(version => ({
-      ...version,
-      visibility: version.visibility ?? 'private',
-      meta: version.meta ?? entry.meta,
-      primaryKind: version.primaryKind ?? entry.primaryKind,
-    }));
-    const latestIndex = versions.length - 1;
-    if (latestIndex >= 0) { versions[latestIndex] = { ...versions[latestIndex]!, meta: updatedMeta }; }
-    const updated: RegistryEntry = {
-      ...entry,
-      meta: updatedMeta,
-      versions,
-      updatedAt: new Date().toISOString(),
-    };
-    await this.saveEntry(authorHandle, name, updated);
-    await this.invalidateCaches(entry.authorHandle, entry.name);
-    if (entry.visibility === 'public') { await this.rebuildIndex(); }
+    await this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
+      const entry = await this.requireEntry(authorHandle, name);
+      const expectedWriteFenceToken = entry._writeFenceToken ?? 0;
+      const updatedMeta = { ...entry.meta, ...filtered };
+      const versions = entry.versions.map(version => ({
+        ...version,
+        visibility: version.visibility ?? 'private',
+        meta: version.meta ?? entry.meta,
+        primaryKind: version.primaryKind ?? entry.primaryKind,
+      }));
+      const latestIndex = versions.length - 1;
+      if (latestIndex >= 0) { versions[latestIndex] = { ...versions[latestIndex]!, meta: updatedMeta }; }
+      const updated: StoredRegistryEntry = {
+        ...entry,
+        meta: updatedMeta,
+        versions,
+        _writeFenceToken: expectedWriteFenceToken + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.saveEntry(authorHandle, name, updated, { writeLock, expectedWriteFenceToken });
+      await this.invalidateCaches(entry.authorHandle, entry.name);
+      if (entry.visibility === 'public') { await this.rebuildIndex(); }
+    });
   }
 
   // ── Yank version ──────────────────────────────────────────────────────────
 
   async yank(authorHandle: string, name: string, version: string, reason?: string): Promise<void> {
     validateReadAddress(authorHandle, name, version);
-    const entry = await this.requireEntry(authorHandle, name);
-    const versions = entry.versions.map(v =>
-      v.version === version ? { ...v, yanked: true, yankReason: reason } : v,
-    );
-    if (versions.every((v, i) => v === entry.versions[i])) {
-      throw Object.assign(new Error(`Version ${version} not found`), { code: 'VERSION_NOT_FOUND' });
-    }
-    await this.saveEntry(authorHandle, name, { ...entry, versions, updatedAt: new Date().toISOString() });
-    await this.invalidateCaches(entry.authorHandle, entry.name);
+    await this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
+      const entry = await this.requireEntry(authorHandle, name);
+      const expectedWriteFenceToken = entry._writeFenceToken ?? 0;
+      const versions = entry.versions.map(v =>
+        v.version === version ? { ...v, yanked: true, yankReason: reason } : v,
+      );
+      if (versions.every((v, i) => v === entry.versions[i])) {
+        throw Object.assign(new Error(`Version ${version} not found`), { code: 'VERSION_NOT_FOUND' });
+      }
+      await this.saveEntry(
+        authorHandle,
+        name,
+        {
+          ...entry,
+          versions,
+          _writeFenceToken: expectedWriteFenceToken + 1,
+          updatedAt: new Date().toISOString(),
+        },
+        { writeLock, expectedWriteFenceToken },
+      );
+      await this.invalidateCaches(entry.authorHandle, entry.name);
+    });
   }
 
   // ── Deprecate package ─────────────────────────────────────────────────────
 
   async deprecate(authorHandle: string, name: string, message?: string): Promise<void> {
     validateReadAddress(authorHandle, name);
-    const entry = await this.requireEntry(authorHandle, name);
-    await this.saveEntry(authorHandle, name, {
-      ...entry,
-      deprecated: true,
-      deprecateMessage: message,
-      updatedAt: new Date().toISOString(),
+    await this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
+      const entry = await this.requireEntry(authorHandle, name);
+      const expectedWriteFenceToken = entry._writeFenceToken ?? 0;
+      await this.saveEntry(
+        authorHandle,
+        name,
+        {
+          ...entry,
+          deprecated: true,
+          deprecateMessage: message,
+          _writeFenceToken: expectedWriteFenceToken + 1,
+          updatedAt: new Date().toISOString(),
+        },
+        { writeLock, expectedWriteFenceToken },
+      );
+      await this.invalidateCaches(entry.authorHandle, entry.name);
+      if (entry.visibility === 'public') { await this.rebuildIndex(); }
     });
-    await this.invalidateCaches(entry.authorHandle, entry.name);
-    if (entry.visibility === 'public') { await this.rebuildIndex(); }
   }
 
   // ── Share ──────────────────────────────────────────────────────────────────
 
   async addToAllowlist(authorHandle: string, name: string, namespaceId: string): Promise<void> {
     validateReadAddress(authorHandle, name);
-    const entry = await this.requireEntry(authorHandle, name);
-    if (entry.allowlist.includes(namespaceId)) { return; }
-    await this.saveEntry(authorHandle, name, {
-      ...entry,
-      allowlist: [...entry.allowlist, namespaceId],
-      updatedAt: new Date().toISOString(),
+    await this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
+      const entry = await this.requireEntry(authorHandle, name);
+      if (entry.allowlist.includes(namespaceId)) { return; }
+      const expectedWriteFenceToken = entry._writeFenceToken ?? 0;
+      await this.saveEntry(
+        authorHandle,
+        name,
+        {
+          ...entry,
+          allowlist: [...entry.allowlist, namespaceId],
+          _writeFenceToken: expectedWriteFenceToken + 1,
+          updatedAt: new Date().toISOString(),
+        },
+        { writeLock, expectedWriteFenceToken },
+      );
+      await this.invalidateCaches(entry.authorHandle, entry.name);
     });
-    await this.invalidateCaches(entry.authorHandle, entry.name);
   }
 
   async createShareToken(
@@ -1140,7 +1262,11 @@ export class RegistryService {
         Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
       ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
       : undefined;
-    const { committedPromotions: _committedPromotions, ...visibleBase } = entry as StoredRegistryEntry;
+    const {
+      committedPromotions: _committedPromotions,
+      _writeFenceToken: _discardWriteFenceToken,
+      ...visibleBase
+    } = entry as StoredRegistryEntry;
     return {
       ...visibleBase,
       authorNamespaceId: isOwner ? entry.authorNamespaceId : '',
@@ -1376,16 +1502,38 @@ export class RegistryService {
 
   async setFeatured(authorHandle: string, name: string, featured: boolean): Promise<void> {
     validateReadAddress(authorHandle, name);
-    const entry = await this.requireEntry(authorHandle, name);
-    await this.saveEntry(authorHandle, name, { ...entry, featured, updatedAt: new Date().toISOString() });
-    await this.invalidateCaches(entry.authorHandle, entry.name);
-    if (entry.visibility === 'public') { await this.rebuildIndex(); }
+    await this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
+      const entry = await this.requireEntry(authorHandle, name);
+      const expectedWriteFenceToken = entry._writeFenceToken ?? 0;
+      await this.saveEntry(
+        authorHandle,
+        name,
+        {
+          ...entry,
+          featured,
+          _writeFenceToken: expectedWriteFenceToken + 1,
+          updatedAt: new Date().toISOString(),
+        },
+        { writeLock, expectedWriteFenceToken },
+      );
+      await this.invalidateCaches(entry.authorHandle, entry.name);
+      if (entry.visibility === 'public') { await this.rebuildIndex(); }
+    });
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────
 
   private metaPath(handle: string, name: string): string {
     return `${STORAGE_PREFIX}/packages/${handle}/${name}/meta.json`;
+  }
+
+  private promotionMarkerPath(
+    handle: string,
+    name: string,
+    channel: RegistryChannel,
+    revision: number,
+  ): string {
+    return `${STORAGE_PREFIX}/packages/${handle}/${name}/promotions/${channel}/rev-${revision}.json`;
   }
 
   private versionStorageSegment(version: string): string {
@@ -1426,8 +1574,108 @@ export class RegistryService {
     return JSON.parse(raw.toString()) as StoredRegistryEntry;
   }
 
-  private async saveEntry(handle: string, name: string, entry: StoredRegistryEntry): Promise<void> {
+  private async saveEntry(
+    handle: string,
+    name: string,
+    entry: StoredRegistryEntry,
+    fence?: SaveEntryFence,
+  ): Promise<void> {
+    if (fence) {
+      await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
+
+      const latest = await this.loadEntry(handle, name);
+      if (fence.expectedChannelRevision) {
+        const { channel, revision: expectedRevision } = fence.expectedChannelRevision;
+        const actualRevision = latest?.channels?.[channel]?.revision ?? 0;
+        if (actualRevision !== expectedRevision) {
+          throw Object.assign(
+            new Error(
+              `Channel ${channel} revision mismatch before commit: expected ${expectedRevision}, actual ${actualRevision}`,
+            ),
+            {
+              code: 'CHANNEL_REVISION_CONFLICT',
+              statusCode: 409,
+              hint: `Re-read the current ${channel} channel pointer and retry with expectedRevision ${actualRevision}.`,
+            },
+          );
+        }
+      }
+
+      if (fence.expectedWriteFenceToken !== undefined) {
+        const actualFenceToken = latest?._writeFenceToken ?? 0;
+        if (actualFenceToken !== fence.expectedWriteFenceToken) {
+          throw Object.assign(
+            new Error(
+              `Write fence token conflict for ${handle}/${name}: expected ${fence.expectedWriteFenceToken}, actual ${actualFenceToken}`,
+            ),
+            {
+              code: 'REGISTRY_WRITE_LOCK_LOST',
+              statusCode: 409,
+              hint: 'Retry the operation because another writer modified the package concurrently.',
+            },
+          );
+        }
+      }
+
+      if (fence.promotionMarker) {
+        const markerPath = this.promotionMarkerPath(
+          handle,
+          name,
+          fence.promotionMarker.channel,
+          fence.promotionMarker.nextRevision,
+        );
+        if (await this.storage.exists(markerPath)) {
+          throw Object.assign(
+            new Error(
+              `Channel ${fence.promotionMarker.channel} revision ${fence.promotionMarker.nextRevision} already committed`,
+            ),
+            {
+              code: 'CHANNEL_REVISION_CONFLICT',
+              statusCode: 409,
+              hint: `Re-read the current ${fence.promotionMarker.channel} channel pointer and retry with the latest expectedRevision.`,
+            },
+          );
+        }
+      }
+
+      // Re-verify write lock right before writing meta.json in case storage reads stalled.
+      await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
+    }
+
     await this.storage.write(this.metaPath(handle, name), Buffer.from(JSON.stringify(entry, null, 2)));
+
+    if (fence) {
+      // Fail closed before recording promotion commit marker or activating outbox if lock was lost mid-write.
+      await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
+
+      if (fence.promotionMarker) {
+        const markerPath = this.promotionMarkerPath(
+          handle,
+          name,
+          fence.promotionMarker.channel,
+          fence.promotionMarker.nextRevision,
+        );
+        await this.storage.write(
+          markerPath,
+          Buffer.from(
+            JSON.stringify(
+              {
+                channel: fence.promotionMarker.channel,
+                revision: fence.promotionMarker.nextRevision,
+                version: fence.promotionMarker.version,
+                integrity: fence.promotionMarker.integrity,
+                updatedAt: fence.promotionMarker.updatedAt,
+                updatedBy: fence.promotionMarker.updatedBy,
+                writeFenceToken: entry._writeFenceToken,
+              },
+              null,
+              2,
+            ),
+            'utf8',
+          ),
+        );
+      }
+    }
   }
 
   private async requireEntry(handle: string, name: string): Promise<StoredRegistryEntry> {

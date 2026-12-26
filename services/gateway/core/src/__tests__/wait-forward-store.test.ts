@@ -4,6 +4,7 @@ import {
   EventInboxStore,
   WAIT_FORWARD_OBLIGATIONS_COLLECTION,
   WaitForwardStore,
+  extractEventCorrelationKey,
 } from '../index.js';
 
 describe('WaitForwardStore (P0-5-C)', () => {
@@ -183,5 +184,162 @@ describe('EventInboxStore.findRecentEvents authorized projectless routing (P0-5-
     expect(projBMatches).toHaveLength(1);
     expect(projBMatches[0]?.eventId).toBe(projectBound.eventId);
     expect(projBMatches[0]?.projectId).toBe('proj_b');
+  });
+
+  it('unifies pre-arrival query correlation matching with extractEventCorrelationKey precedence (P0-5-B)', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const inbox = new EventInboxStore({ docs });
+
+    const event = {
+      id: 'evt_corr_precedence',
+      type: 'deploy.approved',
+      source: 'conn:gh-a',
+      occurredAt: '2026-12-26T00:00:00.000Z',
+      tenantId: 'tenant-1',
+      projectId: 'proj_a',
+      correlationId: 'req-1',
+      data: { correlationKey: 'business-1', approvedBy: 'alice' },
+    };
+
+    expect(extractEventCorrelationKey(event)).toBe('business-1');
+
+    const ingested = await inbox.ingestEvent({
+      event,
+      dedupKey: 'corr:precedence:1',
+    });
+    if (ingested.status !== 'accepted') {
+      throw new Error('Expected accepted event');
+    }
+
+    // Matches semantic data.correlationKey ('business-1')
+    const semanticMatches = await inbox.findRecentEvents({
+      tenantId: 'tenant-1',
+      projectId: 'proj_a',
+      eventType: 'deploy.approved',
+      correlationKey: 'business-1',
+    });
+    expect(semanticMatches).toHaveLength(1);
+    expect(semanticMatches[0]?.eventId).toBe(ingested.eventId);
+    expect(semanticMatches[0]?.correlationKey).toBe('business-1');
+
+    // Does NOT match shadowed transport-level correlationId ('req-1')
+    const transportMatches = await inbox.findRecentEvents({
+      tenantId: 'tenant-1',
+      projectId: 'proj_a',
+      eventType: 'deploy.approved',
+      correlationKey: 'req-1',
+    });
+    expect(transportMatches).toHaveLength(0);
+  });
+});
+
+describe('EventInboxStore.beforeMarkReconciled crash-safe ordering (P0-5-C)', () => {
+  it('keeps event pending if beforeMarkReconciled fails and guarantees durable obligation before fanoutState becomes complete', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const inbox1 = new EventInboxStore({ docs, now: () => now });
+    const waitStore1 = new WaitForwardStore({ docs, now: () => now });
+
+    const ingested = await inbox1.ingestEvent({
+      event: {
+        id: 'evt_crash_window',
+        type: 'deploy.approved',
+        source: 'conn:gh-a',
+        occurredAt: new Date(now).toISOString(),
+        tenantId: 'tenant-1',
+        projectId: 'proj_a',
+        data: { correlationKey: 'biz-42' },
+      },
+      dedupKey: 'crash:window:1',
+    });
+    if (ingested.status !== 'accepted') {
+      throw new Error('Expected accepted event');
+    }
+
+    // 1. Failure inside beforeMarkReconciled BEFORE persisting obligation leaves fanoutState === 'pending'
+    await expect(
+      inbox1.sweep({
+        workerId: 'worker-1',
+        leaseMs: 30_000,
+        now,
+        resolveSubscriptions: () => [],
+        beforeMarkReconciled: async () => {
+          throw new Error('transient DB error before enqueue');
+        },
+      }),
+    ).rejects.toThrow('transient DB error before enqueue');
+
+    expect((await inbox1.getEvent(ingested.eventId))?.fanoutState).toBe('pending');
+    expect(await waitStore1.list({ eventId: ingested.eventId })).toHaveLength(0);
+
+    // 2. Crash AFTER persisting obligation inside beforeMarkReconciled (before fanoutState flips)
+    const inbox2 = new EventInboxStore({ docs, now: () => now });
+    const waitStore2 = new WaitForwardStore({ docs, now: () => now });
+    await expect(
+      inbox2.sweep({
+        workerId: 'worker-2',
+        leaseMs: 30_000,
+        now,
+        resolveSubscriptions: () => [],
+        beforeMarkReconciled: async (event, eventId) => {
+          const correlationKey = extractEventCorrelationKey(event)!;
+          await waitStore2.enqueue({
+            tenantId: event.tenantId,
+            projectId: event.projectId!,
+            eventId,
+            eventType: event.type,
+            correlationKey,
+            payload: event.data,
+            now,
+          });
+          throw new Error('simulated process crash after enqueue before mark reconciled');
+        },
+      }),
+    ).rejects.toThrow('simulated process crash after enqueue before mark reconciled');
+
+    // Inbox is STILL pending AND obligation is ALREADY durable in waitForwardStore
+    expect((await inbox2.getEvent(ingested.eventId))?.fanoutState).toBe('pending');
+    const persistedAfterCrash = await waitStore2.list({ eventId: ingested.eventId });
+    expect(persistedAfterCrash).toHaveLength(1);
+    expect(persistedAfterCrash[0]).toMatchObject({
+      status: 'pending',
+      projectId: 'proj_a',
+      correlationKey: 'biz-42',
+    });
+
+    // 3. Fresh stores over the same DB after restart retry idempotently -> 0 duplicate obligations, event completes
+    const inbox3 = new EventInboxStore({ docs, now: () => now });
+    const waitStore3 = new WaitForwardStore({ docs, now: () => now });
+    const swept = await inbox3.sweep({
+      workerId: 'worker-3',
+      leaseMs: 30_000,
+      now,
+      resolveSubscriptions: () => [],
+      beforeMarkReconciled: async (event, eventId) => {
+        const correlationKey = extractEventCorrelationKey(event)!;
+        await waitStore3.enqueue({
+          tenantId: event.tenantId,
+          projectId: event.projectId!,
+          eventId,
+          eventType: event.type,
+          correlationKey,
+          payload: event.data,
+          now,
+        });
+      },
+    });
+    expect(swept.reconciledEventIds).toEqual([ingested.eventId]);
+    expect((await inbox3.getEvent(ingested.eventId))?.fanoutState).toBe('complete');
+
+    // Even if the process crashes right after sweep() before HTTP delivery, a fresh WaitForwardStore sees the due obligation
+    const waitStoreRestart = new WaitForwardStore({ docs, now: () => now });
+    const due = await waitStoreRestart.listDue(now);
+    expect(due).toHaveLength(1);
+    expect(due[0]).toMatchObject({
+      eventId: ingested.eventId,
+      projectId: 'proj_a',
+      correlationKey: 'biz-42',
+      status: 'pending',
+    });
   });
 });

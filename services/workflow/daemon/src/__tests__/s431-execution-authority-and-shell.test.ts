@@ -1697,4 +1697,244 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     expect(stepB?.resolvedInputs?.fromJobOutput).toBe("from-call-1");
     expect(stepB?.resolvedInputs?.fromUnlistedJob).toBe("");
   });
+
+  // case: V2-06
+  it("keeps wait reclaimable in settling and re-enqueues successor when scheduleRun fails during concurrency handoff", async () => {
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+      worker = undefined;
+    }
+
+    const firstAdmission = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-handoff-fail",
+      idempotencyKey: "handoff-fail-1",
+      concurrencyGroup: "handoff-fail-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-handoff-fail-1" },
+      spec: {
+        name: "Handoff Failure Wait Flow",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          waitJob: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ci",
+                name: "Wait CI",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.check_suite.completed",
+                  correlationKey: "sha-handoff-fail",
+                  timeoutMs: 1_000,
+                  onTimeout: "fail",
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const secondAdmission = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-handoff-fail",
+      idempotencyKey: "handoff-fail-2",
+      concurrencyGroup: "handoff-fail-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-handoff-fail-2" },
+      spec: {
+        name: "Handoff Queued Successor",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          next: {
+            runsOn: "local" as const,
+            steps: [{ name: "Next", uses: "builtin:noop" as const }],
+          },
+        },
+      },
+    });
+
+    expect(firstAdmission.status).toBe("admitted");
+    expect(secondAdmission.status).toBe("queued");
+    const run1 = firstAdmission.run!;
+    const run2 = secondAdmission.run!;
+    const waitJob = run1.jobs[0]!;
+    const waitStep = waitJob.steps[0]!;
+
+    const registered = await waitEventStore.registerWait({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      runId: run1.id,
+      stepId: waitStep.id,
+      eventType: "ci.check_suite.completed",
+      correlationKey: "sha-handoff-fail",
+      timeoutMs: 1_000,
+      onTimeout: "fail",
+      nowMs: 1_000,
+    });
+
+    await engine.getStateStore().updateRunIfRetrying(run1.id, (draft) => {
+      draft.status = "running";
+      const j = draft.jobs[0]!;
+      const s = j.steps[0]!;
+      j.status = "waiting_child";
+      s.status = "waiting_child";
+      s.metadata = { waitId: registered.record.id, waitReason: "wait-event" };
+      return true;
+    });
+    await engine.nextJob(AbortSignal.timeout(100));
+
+    // Inject transient scheduler failure on the first attempt to schedule run2
+    const scheduler = engine.getScheduler();
+    const originalScheduleRun = scheduler.scheduleRun.bind(scheduler);
+    let failOnce = true;
+    vi.spyOn(scheduler, "scheduleRun").mockImplementation(async (run) => {
+      if (run.id === run2.id && failOnce) {
+        failOnce = false;
+        throw new Error("transient scheduler outage");
+      }
+      return originalScheduleRun(run);
+    });
+
+    const timedOut = await waitEventStore.sweepTimeouts(2_500, 1_000);
+    expect(timedOut).toHaveLength(1);
+
+    // Attempt 1: scheduleRun fails -> settleWaitEventStep MUST return false, wait stays 'settling', run2 stays queued
+    const settledFirst = await settleWaitEventStep({
+      engine,
+      runId: timedOut[0]!.runId,
+      stepId: timedOut[0]!.stepId,
+      waitId: timedOut[0]!.waitId,
+      output: timedOut[0]!.output,
+      onTimeout: timedOut[0]!.onTimeout,
+    });
+    expect(settledFirst).toBe(false);
+    expect((await waitEventStore.getWait(registered.record.id))?.status).toBe("settling");
+    expect(await engine.nextJob(AbortSignal.timeout(50))).toBeNull();
+
+    // Attempt 2: reclaim after lease expiry -> handoff succeeds, wait confirmed, run2 dispatched
+    const reclaimed = await waitEventStore.reclaimStuckSettling(4_000, 1_000);
+    expect(reclaimed).toHaveLength(1);
+    expect(reclaimed[0]?.kind).toBe("timed_out");
+
+    const settledRetry = await settleWaitEventStep({
+      engine,
+      runId: reclaimed[0]!.runId,
+      stepId: reclaimed[0]!.stepId,
+      waitId: reclaimed[0]!.waitId,
+      output: reclaimed[0]!.output,
+      onTimeout: reclaimed[0]!.kind === "timed_out" ? reclaimed[0]!.onTimeout : "fail",
+    });
+    expect(settledRetry).toBe(true);
+    const confirmed = await waitEventStore.confirmSettled(reclaimed[0]!.waitId, reclaimed[0]!.revision);
+    expect(confirmed?.status).toBe("timed_out");
+
+    const dispatchedRun2 = await engine.nextJob(AbortSignal.timeout(500));
+    expect(dispatchedRun2?.runId).toBe(run2.id);
+
+    await engine.cancelRun(run2.id);
+  });
+
+  // case: V2-01-C
+  it("settleWaitEventStep re-acquires/refreshes concurrencyGroup lease when a parked waiting_child run resumes", async () => {
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+      worker = undefined;
+    }
+
+    const admission = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-resume-lease",
+      idempotencyKey: "resume-lease-1",
+      concurrencyGroup: "resume-lease-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-resume-lease" },
+      spec: {
+        name: "Resume Lease Refresh Flow",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          waitJob: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ci",
+                name: "Wait CI",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.done",
+                  correlationKey: "sha-resume-lease",
+                  timeoutMs: 60_000,
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(admission.status).toBe("admitted");
+    const run = admission.run!;
+    const waitJob = run.jobs[0]!;
+    const waitStep = waitJob.steps[0]!;
+    await engine.nextJob(AbortSignal.timeout(100));
+
+    const registered = await waitEventStore.registerWait({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      runId: run.id,
+      stepId: waitStep.id,
+      eventType: "ci.done",
+      correlationKey: "sha-resume-lease",
+      timeoutMs: 60_000,
+    });
+    await engine.getStateStore().updateRunIfRetrying(run.id, (draft) => {
+      draft.status = "running";
+      const j = draft.jobs[0]!;
+      const s = j.steps[0]!;
+      j.status = "waiting_child";
+      s.status = "waiting_child";
+      s.metadata = { waitId: registered.record.id, waitReason: "wait-event" };
+      return true;
+    });
+
+    // Simulate concurrency lock expiration while parked in waiting_child
+    const engineConcurrency = (
+      engine as unknown as {
+        concurrency: { release: (g: string, id: string) => Promise<void>; getActiveRun: (g: string) => Promise<string | null> };
+      }
+    ).concurrency;
+    await engineConcurrency.release("resume-lease-grp", run.id);
+    expect(await engineConcurrency.getActiveRun("resume-lease-grp")).toBeNull();
+
+    const matched = await waitEventStore.deliverEvent({
+      eventId: "evt-resume-lease",
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      eventType: "ci.done",
+      correlationKey: "sha-resume-lease",
+    });
+    expect(matched).toHaveLength(1);
+
+    const settled = await settleWaitEventStep({
+      engine,
+      runId: matched[0]!.runId,
+      stepId: matched[0]!.stepId,
+      waitId: matched[0]!.waitId,
+      output: matched[0]!.output,
+    });
+    expect(settled).toBe(true);
+    expect(await engineConcurrency.getActiveRun("resume-lease-grp")).toBe(run.id);
+
+    const resumedJob = await engine.nextJob(AbortSignal.timeout(500));
+    expect(resumedJob?.runId).toBe(run.id);
+
+    await engine.cancelRun(run.id);
+  });
 });

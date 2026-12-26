@@ -85,6 +85,10 @@ export interface IEventInboxForTriggers {
     resolveSubscriptions: (
       event: PlatformEvent,
     ) => Promise<readonly SubscriptionRecord[]> | readonly SubscriptionRecord[];
+    beforeMarkReconciled?: (
+      event: PlatformEvent,
+      eventId: string,
+    ) => Promise<void> | void;
     limit?: number;
     now?: number;
   }): Promise<{
@@ -186,6 +190,7 @@ export interface TriggerDispatcherOptions {
   readonly loopGuard?: ITriggerLoopGuard;
   readonly submitAutomation: IAutomationSubmitter | AutomationSubmitFn;
   readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
+  readonly onPersistWaitObligations?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   readonly onDrainWaitObligations?: (now: number) => Promise<void> | void;
   readonly eventBus?: IEventBus;
@@ -472,6 +477,7 @@ export class TriggerDispatcher {
   private readonly loopGuard?: ITriggerLoopGuard;
   private readonly submitFn: AutomationSubmitFn;
   private readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
+  private readonly onPersistWaitObligations?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   private readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   private readonly onDrainWaitObligations?: (now: number) => Promise<void> | void;
   private readonly eventBus?: IEventBus;
@@ -495,6 +501,7 @@ export class TriggerDispatcher {
         ? options.submitAutomation
         : (input) => (options.submitAutomation as IAutomationSubmitter).submitAutomation(input);
     this.onRunAdmitted = options.onRunAdmitted;
+    this.onPersistWaitObligations = options.onPersistWaitObligations;
     this.onEventReconciled = options.onEventReconciled;
     this.onDrainWaitObligations = options.onDrainWaitObligations;
     this.eventBus = options.eventBus;
@@ -580,6 +587,9 @@ export class TriggerDispatcher {
       leaseMs: this.leaseMs,
       limit: this.sweepLimit,
       now: ts,
+      ...(this.onPersistWaitObligations
+        ? { beforeMarkReconciled: this.onPersistWaitObligations }
+        : {}),
       resolveSubscriptions: async (event: PlatformEvent) => {
         const candidates = await this.subscriptions.list({
           tenantId: event.tenantId,

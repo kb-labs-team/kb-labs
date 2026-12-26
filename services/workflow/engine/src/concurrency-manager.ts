@@ -100,6 +100,30 @@ export class ConcurrencyManager {
     return acquired
   }
 
+  async refresh(
+    group: ConcurrencyGroup,
+    runId: string,
+    options: AcquireOptions = {},
+  ): Promise<boolean> {
+    const ttl = resolveTtlMs(options.ttlMs ?? this.ttlMs)
+    const key = this.lockKey(group)
+    const refreshed = await withCacheKeyLock(this.cache, key, async () => {
+      const current = await this.cache.get<string>(key)
+      if (current === null || current === runId) {
+        await this.cache.set(key, runId, ttl)
+        return true
+      }
+      return false
+    })
+
+    this.logger.debug('Concurrency lease refresh attempt', {
+      group,
+      runId,
+      refreshed,
+    })
+    return refreshed
+  }
+
   async replace(
     group: ConcurrencyGroup,
     expectedRunId: string | null,

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import type { IStorage, ILogger } from '@kb-labs/core-platform';
 import { InMemoryCache, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
@@ -1051,5 +1051,407 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     await expect(
       flakyStore.markDispatched(rec2.id, 'worker-a', new Date(t0 + 500).toISOString()),
     ).resolves.toMatchObject({ status: 'dispatched' });
+  });
+
+  // case: S-432.4 (P1-2: lease-expiry & storage CAS write fencing)
+  it('fences a stalled writer whose write lock expired while another replica committed rev 1 without clobbering meta.json or activating a conflicting outbox event', async () => {
+    const backingStorage = new InMemoryStorage();
+    const sharedCache = new InMemoryCache();
+
+    // Separate IStorage facades over the same backing storage simulate two independent
+    // processes/replicas so Replica B is not serialized by process-local WeakMap locks.
+    const makeReplicaStorage = (hooks?: {
+      onWrite?: (path: string, data: Buffer) => Promise<void>;
+    }): IStorage => ({
+      read: (path) => backingStorage.read(path),
+      write: async (path, data) => {
+        if (hooks?.onWrite) {
+          await hooks.onWrite(path, data);
+        }
+        await backingStorage.write(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    });
+
+    let notifyStalled: () => void = () => undefined;
+    const replicaAStalled = new Promise<void>((resolve) => {
+      notifyStalled = resolve;
+    });
+    let resumeReplicaA: () => void = () => undefined;
+    const allowReplicaAResume = new Promise<void>((resolve) => {
+      resumeReplicaA = resolve;
+    });
+
+    let replicaAWroteMetaDuringPromote = false;
+    let stallingActive = false;
+
+    const storageA = makeReplicaStorage({
+      onWrite: async (path, data) => {
+        if (stallingActive && path.endsWith('/meta.json')) {
+          replicaAWroteMetaDuringPromote = true;
+        }
+        if (stallingActive && path.includes('/outbox/') && path.endsWith('.json')) {
+          const parsed = JSON.parse(data.toString('utf8')) as { status?: string; idempotencyKey?: string };
+          if (parsed.status === 'staged' && parsed.idempotencyKey === 'promote:acme/stalled-cas@1.0.0:stable:rev1') {
+            notifyStalled();
+            await allowReplicaAResume;
+          }
+        }
+      },
+    });
+    const storageB = makeReplicaStorage();
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: sharedCache,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: sharedCache,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('stalled-cas-v1');
+    const v2Bytes = Buffer.from('stalled-cas-v2');
+    const v1Integrity = sha256Integrity(v1Bytes);
+    const v2Integrity = sha256Integrity(v2Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'stalled-cas', version: '1.0.0', identity: '@acme/stalled-cas' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.publish(
+      v2Bytes,
+      {
+        meta: { name: 'stalled-cas', version: '2.0.0', identity: '@acme/stalled-cas' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.drainOutbox(async () => undefined);
+
+    // 1. Replica A starts promoting 1.0.0 (rev 0 -> 1) and stalls after staging outbox.
+    stallingActive = true;
+    const replicaAPromote = replicaA.promoteChannel(
+      'acme',
+      'stalled-cas',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'ns-replica-a',
+    );
+    await replicaAStalled;
+
+    // 2. Replica A's 30s cache write lock expires while stalled.
+    const lockKey = 'registry:write-lock:acme/stalled-cas';
+    await sharedCache.delete(lockKey);
+
+    // 3. Replica B acquires the lock and commits 2.0.0 at rev 1.
+    const replicaBResult = await replicaB.promoteChannel(
+      'acme',
+      'stalled-cas',
+      'stable',
+      { version: '2.0.0', expectedRevision: 0, expectedIntegrity: v2Integrity },
+      'ns-replica-b',
+    );
+    expect(replicaBResult).toMatchObject({
+      version: '2.0.0',
+      channel: 'stable',
+      revision: 1,
+    });
+    expect(
+      await backingStorage.exists('marketplace-registry/packages/acme/stalled-cas/promotions/stable/rev-1.json'),
+    ).toBe(true);
+
+    // 4. Resume stalled Replica A -> must fail closed with 409 and NOT clobber meta.json or outbox.
+    resumeReplicaA();
+    const replicaAErr = await replicaAPromote.catch((err: unknown) => err);
+    expect(replicaAErr).toMatchObject({
+      code: 'REGISTRY_WRITE_LOCK_LOST',
+      statusCode: 409,
+    });
+    expect(replicaAWroteMetaDuringPromote).toBe(false);
+
+    // Replica B's committed meta.json must remain intact at 2.0.0 rev 1.
+    expect(await replicaB.getChannel('acme', 'stalled-cas', 'stable')).toMatchObject({
+      version: '2.0.0',
+      revision: 1,
+    });
+
+    // Only Replica B's promotion outbox event is activated; Replica A's staged event never fires.
+    const pending = await replicaB.listPendingOutbox();
+    expect(pending.map(r => r.idempotencyKey)).toEqual([
+      'promote:acme/stalled-cas@2.0.0:stable:rev1',
+    ]);
+  });
+
+  // case: S-432.4 (P1-2: storage-level CAS & near-expiry lock safety margin)
+  it('fences writes via storage-level CAS when caches diverge and rejects writes when lock is within safety margin', async () => {
+    const backingStorage = new InMemoryStorage();
+    const cacheA = new InMemoryCache();
+    const cacheB = new InMemoryCache();
+
+    let notifyStalled: () => void = () => undefined;
+    const replicaAStalled = new Promise<void>((resolve) => {
+      notifyStalled = resolve;
+    });
+    let resumeReplicaA: () => void = () => undefined;
+    const allowReplicaAResume = new Promise<void>((resolve) => {
+      resumeReplicaA = resolve;
+    });
+
+    let stallingActive = false;
+    let replicaAWroteMetaDuringPromote = false;
+
+    const storageA: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: async (path, data) => {
+        if (stallingActive && path.endsWith('/meta.json')) {
+          replicaAWroteMetaDuringPromote = true;
+        }
+        if (stallingActive && path.includes('/outbox/') && path.endsWith('.json')) {
+          const parsed = JSON.parse(data.toString('utf8')) as { status?: string; idempotencyKey?: string };
+          if (parsed.status === 'staged' && parsed.idempotencyKey === 'promote:acme/split-cache@1.0.0:stable:rev1') {
+            notifyStalled();
+            await allowReplicaAResume;
+          }
+        }
+        await backingStorage.write(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const storageB: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: cacheA,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: cacheB,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('split-cache-v1');
+    const v2Bytes = Buffer.from('split-cache-v2');
+    const v1Integrity = sha256Integrity(v1Bytes);
+    const v2Integrity = sha256Integrity(v2Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'split-cache', version: '1.0.0', identity: '@acme/split-cache' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.publish(
+      v2Bytes,
+      {
+        meta: { name: 'split-cache', version: '2.0.0', identity: '@acme/split-cache' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+
+    // Even when Replica A's own cache still believes it holds the lock (split-cache),
+    // storage-level re-read + commit marker rejects the stale write with 409.
+    stallingActive = true;
+    const stalePromote = replicaA.promoteChannel(
+      'acme',
+      'split-cache',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'ns-replica-a',
+    );
+    await replicaAStalled;
+
+    await replicaB.promoteChannel(
+      'acme',
+      'split-cache',
+      'stable',
+      { version: '2.0.0', expectedRevision: 0, expectedIntegrity: v2Integrity },
+      'ns-replica-b',
+    );
+
+    resumeReplicaA();
+    await expect(stalePromote).rejects.toMatchObject({
+      code: 'CHANNEL_REVISION_CONFLICT',
+      statusCode: 409,
+    });
+    expect(replicaAWroteMetaDuringPromote).toBe(false);
+    expect(await replicaB.getChannel('acme', 'split-cache', 'stable')).toMatchObject({
+      version: '2.0.0',
+      revision: 1,
+    });
+
+    // Near-expiry lock (remaining <= 2_000ms) must also fail closed with REGISTRY_WRITE_LOCK_LOST
+    // and must NOT call cache.delete on lock release.
+    const nearExpiryCache = new InMemoryCache();
+    const deleteSpy = vi.spyOn(nearExpiryCache, 'delete');
+    const lockKey = 'registry:write-lock:acme/near-expiry';
+    const nearExpiryStorage = new InMemoryStorage();
+    let shrinkLockOnStaged = false;
+    const wrappedNearExpiryStorage: IStorage = {
+      read: (path) => nearExpiryStorage.read(path),
+      write: async (path, data) => {
+        if (shrinkLockOnStaged && path.includes('/outbox/') && path.endsWith('.json')) {
+          const current = await nearExpiryCache.get<{ owner: string; expiresAtMs: number }>(lockKey);
+          if (current) {
+            await nearExpiryCache.set(lockKey, { owner: current.owner, expiresAtMs: Date.now() + 1_000 }, 30_000);
+          }
+          shrinkLockOnStaged = false;
+        }
+        await nearExpiryStorage.write(path, data);
+      },
+      delete: (path) => nearExpiryStorage.delete(path),
+      list: (prefix) => nearExpiryStorage.list(prefix),
+      exists: (path) => nearExpiryStorage.exists(path),
+    };
+    const nearExpirySvc = new RegistryService({
+      storage: wrappedNearExpiryStorage,
+      cache: nearExpiryCache,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    await nearExpirySvc.publish(
+      v1Bytes,
+      {
+        meta: { name: 'near-expiry', version: '1.0.0', identity: '@acme/near-expiry' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    deleteSpy.mockClear();
+    shrinkLockOnStaged = true;
+
+    await expect(
+      nearExpirySvc.promoteChannel(
+        'acme',
+        'near-expiry',
+        'stable',
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        'ns-reviewer',
+      ),
+    ).rejects.toMatchObject({
+      code: 'REGISTRY_WRITE_LOCK_LOST',
+      statusCode: 409,
+    });
+    expect(deleteSpy).not.toHaveBeenCalledWith(lockKey);
+    expect(await nearExpirySvc.getChannel('acme', 'near-expiry', 'stable')).toBeNull();
+  });
+
+  // case: S-432.1 (P1-1: safe outbox lease release within 1s expiry margin)
+  it('does not call cache.delete when an outbox lease is expired or within 1s of expiry and never deletes a replacement lease', async () => {
+    const storage = new InMemoryStorage();
+    const cache = new InMemoryCache();
+    const deleteSpy = vi.spyOn(cache, 'delete');
+    const store = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    const t0 = 1_700_000_000_000;
+
+    // 1. Lease within 1s safety margin (500ms remaining) -> must NOT call cache.delete.
+    const nearExpiry = await store.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/near-expiry-lease@1.0.0:candidate',
+      createdAt: new Date(t0).toISOString(),
+      payload: { packageId: 'acme/near-expiry-lease', version: '1.0.0' },
+    });
+    await store.claimPending(1, 'worker-a', 10_000, t0);
+    const nearExpiryKey = `marketplace-registry/outbox:lease:${nearExpiry.id}`;
+    const originalNearExpiryLease = await cache.get(nearExpiryKey);
+    deleteSpy.mockClear();
+
+    await store.markDispatched(nearExpiry.id, 'worker-a', new Date(t0 + 9_500).toISOString());
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(await cache.get(nearExpiryKey)).toEqual(originalNearExpiryLease);
+
+    // 2. Lease exactly at 1_000ms boundary on markRetryableFailure -> must NOT call cache.delete.
+    const boundary = await store.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/boundary-lease@1.0.0:candidate',
+      createdAt: new Date(t0 + 1).toISOString(),
+      payload: { packageId: 'acme/boundary-lease', version: '1.0.0' },
+    });
+    await store.claimPending(1, 'worker-a', 10_000, t0);
+    const boundaryKey = `marketplace-registry/outbox:lease:${boundary.id}`;
+    const originalBoundaryLease = await cache.get(boundaryKey);
+    deleteSpy.mockClear();
+
+    await store.markRetryableFailure(boundary.id, new Error('transient'), 'worker-a', t0 + 9_000);
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(await cache.get(boundaryKey)).toEqual(originalBoundaryLease);
+
+    // 3. Expired owner (after expiry, or replacement lease acquired by worker-b) -> must NOT call cache.delete.
+    const expired = await store.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/expired-lease@1.0.0:candidate',
+      createdAt: new Date(t0 + 2).toISOString(),
+      payload: { packageId: 'acme/expired-lease', version: '1.0.0' },
+    });
+    await store.claimPending(1, 'worker-a', 10_000, t0);
+    const expiredKey = `marketplace-registry/outbox:lease:${expired.id}`;
+    const replacementLease = { owner: 'worker-b', token: 'replacement-token', expiresAtMs: t0 + 25_000 };
+    await cache.set(expiredKey, replacementLease, 25_000);
+    deleteSpy.mockClear();
+
+    await store.markDispatched(expired.id, 'worker-a', new Date(t0 + 10_500).toISOString());
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(await cache.get(expiredKey)).toEqual(replacementLease);
+
+    // 4. Healthy lease with > 1s remaining -> DOES call cache.delete cleanly.
+    const healthy = await store.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/healthy-lease@1.0.0:candidate',
+      createdAt: new Date(t0 + 3).toISOString(),
+      payload: { packageId: 'acme/healthy-lease', version: '1.0.0' },
+    });
+    await store.claimPending(1, 'worker-a', 10_000, t0);
+    const healthyKey = `marketplace-registry/outbox:lease:${healthy.id}`;
+    deleteSpy.mockClear();
+
+    await store.markDispatched(healthy.id, 'worker-a', new Date(t0 + 1_000).toISOString());
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith(healthyKey);
+    expect(await cache.get(healthyKey)).toBeNull();
   });
 });
