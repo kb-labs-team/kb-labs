@@ -337,7 +337,7 @@ export const JobRunSchema = z.object({
 })
 
 export const RunTriggerSchema = z.object({
-  type: z.enum(['manual', 'webhook', 'push', 'schedule', 'workflow']),
+  type: z.enum(['manual', 'webhook', 'push', 'schedule', 'workflow', 'event']),
   actor: z.string().optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
   parentRunId: z.string().optional(),
@@ -371,6 +371,16 @@ export const InitiatingPrincipalRefSchema = z.object({
   submittedExecutionCeiling: z.array(z.string()).readonly().optional(),
 })
 
+export const ExecutionAuthoritySchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('interactive'), principal: InitiatingPrincipalRefSchema }),
+  z.object({
+    kind: z.literal('automation'),
+    grantId: z.string().min(1),
+    automationId: z.string().min(1),
+    trigger: z.enum(['cron', 'webhook', 'event']),
+  }),
+])
+
 export const RunMetadataSchema = z.object({
   workflowRegistrationId: z.string().uuid().optional(),
   idempotencyKey: IdempotencyKeySchema.optional(),
@@ -403,6 +413,12 @@ export const RunMetadataSchema = z.object({
   workspaceOwnerRunId: z.string().optional(),
   /** Sanitized initiating credential reference for async step authority continuity (ADR-0063 §4.5). */
   initiatingPrincipal: InitiatingPrincipalRefSchema.optional(),
+  /** Discriminated execution authority persisted across async dispatch and child runs (ADR-0069). */
+  executionAuthority: ExecutionAuthoritySchema.optional(),
+  /** Cross-plane correlation, event, and delivery identifiers (ADR-0069). */
+  correlationId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+  deliveryId: z.string().min(1).optional(),
   /** Narrowed authority ceiling inherited from parent workflow run (ADR-0063 §4.5). */
   parentExecutionAuthority: z.array(z.string()).optional(),
 })

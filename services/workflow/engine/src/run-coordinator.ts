@@ -8,10 +8,31 @@ import type {
 } from '@kb-labs/workflow-contracts'
 import type { ICache } from '@kb-labs/core-platform'
 import type { StateStore } from './state-store'
-import type { ConcurrencyManager } from './concurrency-manager'
-import type { EngineLogger, CreateRunInput } from './types'
+import { withCacheKeyLock, type ConcurrencyManager } from './concurrency-manager'
+import type {
+  EngineLogger,
+  CreateRunInput,
+  ConcurrencyPolicy,
+  SubmitAutomationInput,
+  SubmitAutomationResult,
+} from './types'
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 1000 * 60 * 60 * 24 // 24h
+const ADMISSION_POLL_MAX_ATTEMPTS = 25
+const ADMISSION_POLL_BASE_MS = 10
+const ADMISSION_POLL_MAX_MS = 100
+const ADMISSION_CLAIM_MAX_RETRIES = 3
+const CANCEL_REPLACE_MAX_ATTEMPTS = 5
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+export interface SubmitAutomationHooks {
+  onCancelRun?: (runId: string) => Promise<void>
+}
 
 function resolveIdempotencyTtlMs(explicit?: number): number {
   if (typeof explicit === 'number' && explicit > 0) {
@@ -32,6 +53,7 @@ export interface RunCoordinatorOptions {
 export class RunCoordinator {
   private readonly cache: ICache
   private readonly idempotencyTtlMs: number
+  private readonly inFlightAdmissions = new Map<string, Promise<SubmitAutomationResult>>()
 
   constructor(
     cache: ICache,
@@ -94,6 +116,262 @@ export class RunCoordinator {
     })
 
     return run
+  }
+
+  async submitAutomation(
+    input: SubmitAutomationInput,
+    hooks?: SubmitAutomationHooks,
+  ): Promise<SubmitAutomationResult> {
+    const admissionKey = input.idempotencyKey
+      ? `admission:${input.projectId}:${input.subscriptionId}:${input.idempotencyKey}`
+      : undefined
+
+    if (!admissionKey) {
+      return this.admitAutomation(input, undefined, hooks)
+    }
+
+    const existingFlight = this.inFlightAdmissions.get(admissionKey)
+    if (existingFlight) {
+      const result = await existingFlight
+      if (result.status === 'suppressed') {
+        return { ...result }
+      }
+      return {
+        status: 'reused',
+        run: result.run,
+      }
+    }
+
+    const flight = this.admitAutomation(input, admissionKey, hooks)
+    this.inFlightAdmissions.set(admissionKey, flight)
+    try {
+      return await flight
+    } finally {
+      if (this.inFlightAdmissions.get(admissionKey) === flight) {
+        this.inFlightAdmissions.delete(admissionKey)
+      }
+    }
+  }
+
+  private async admitAutomation(
+    input: SubmitAutomationInput,
+    admissionKey: string | undefined,
+    hooks?: SubmitAutomationHooks,
+  ): Promise<SubmitAutomationResult> {
+    const policy: ConcurrencyPolicy = input.concurrencyPolicy ?? 'error'
+
+    for (let attempt = 0; attempt < ADMISSION_CLAIM_MAX_RETRIES; attempt += 1) {
+      const runId = randomUUID()
+      const now = new Date().toISOString()
+
+      if (admissionKey) {
+        const claimed = await withCacheKeyLock(this.cache, admissionKey, () =>
+          this.cache.setIfNotExists(
+            admissionKey,
+            runId,
+            this.idempotencyTtlMs,
+          ),
+        )
+        if (!claimed) {
+          const resolved = await this.waitForAdmittedRun(admissionKey)
+          if (resolved === 'retry') {
+            continue
+          }
+          this.logger.info('Atomic automation admission reused', {
+            runId: resolved.id,
+            admissionKey,
+            projectId: input.projectId,
+            subscriptionId: input.subscriptionId,
+          })
+          return { status: 'reused', run: resolved }
+        }
+      }
+
+      let lockAcquired = false
+      let runPersisted = false
+      let cancelledRunId: string | undefined
+
+      try {
+        if (input.concurrencyGroup) {
+          const acquired = await this.concurrencyManager.acquire(
+            input.concurrencyGroup,
+            runId,
+          )
+
+          if (!acquired) {
+            const activeRunId = await this.concurrencyManager.getActiveRun(
+              input.concurrencyGroup,
+            )
+
+            if (policy === 'skip') {
+              await this.releaseAdmissionKey(admissionKey, runId)
+              this.logger.info('Automation run suppressed by concurrency policy', {
+                concurrencyGroup: input.concurrencyGroup,
+                activeRunId,
+                projectId: input.projectId,
+                subscriptionId: input.subscriptionId,
+              })
+              return {
+                status: 'suppressed',
+                ...(activeRunId ? { activeRunId } : {}),
+                reason: 'concurrency_skip',
+              }
+            }
+
+            if (policy === 'queue') {
+              const run = this.buildInitialRun(input, runId, now)
+              await this.stateStore.saveRun(run)
+              runPersisted = true
+              await this.concurrencyManager.enqueue(input.concurrencyGroup, run.id)
+              this.logger.info('Automation run queued by concurrency policy', {
+                runId: run.id,
+                concurrencyGroup: input.concurrencyGroup,
+                activeRunId,
+                projectId: input.projectId,
+                subscriptionId: input.subscriptionId,
+              })
+              return {
+                status: 'queued',
+                run,
+                ...(activeRunId ? { activeRunId } : {}),
+              }
+            }
+
+            if (policy === 'cancel-in-progress') {
+              const replaced = await this.replaceActiveRun(
+                input.concurrencyGroup,
+                activeRunId,
+                runId,
+                hooks,
+              )
+              lockAcquired = true
+              cancelledRunId = replaced.cancelledRunId
+            } else {
+              const message = activeRunId
+                ? `Concurrency group ${input.concurrencyGroup} already locked by run ${activeRunId}`
+                : `Failed to acquire concurrency lock for ${input.concurrencyGroup}`
+              this.logger.warn(message, {
+                concurrencyGroup: input.concurrencyGroup,
+                activeRunId,
+              })
+              throw new Error(message)
+            }
+          } else {
+            lockAcquired = true
+          }
+        }
+
+        const run = this.buildInitialRun(input, runId, now)
+        await this.stateStore.saveRun(run)
+        runPersisted = true
+
+        this.logger.info('Automation workflow run admitted', {
+          runId: run.id,
+          name: run.name,
+          version: run.version,
+          projectId: input.projectId,
+          subscriptionId: input.subscriptionId,
+          ...(cancelledRunId ? { cancelledRunId } : {}),
+        })
+
+        return {
+          status: 'admitted',
+          run,
+          ...(cancelledRunId ? { cancelledRunId } : {}),
+        }
+      } catch (error) {
+        if (!runPersisted) {
+          if (lockAcquired && input.concurrencyGroup) {
+            await this.concurrencyManager.release(input.concurrencyGroup, runId)
+          }
+          await this.releaseAdmissionKey(admissionKey, runId)
+        }
+        throw error
+      }
+    }
+
+    throw new Error(
+      `Failed to claim admission reservation for ${admissionKey ?? input.subscriptionId} after ${ADMISSION_CLAIM_MAX_RETRIES} attempts`,
+    )
+  }
+
+  private async replaceActiveRun(
+    group: string,
+    initialActiveRunId: string | null,
+    nextRunId: string,
+    hooks?: SubmitAutomationHooks,
+  ): Promise<{ cancelledRunId?: string }> {
+    let targetRunId = initialActiveRunId
+    const cancelledIds = new Set<string>()
+
+    for (let attempt = 0; attempt < CANCEL_REPLACE_MAX_ATTEMPTS; attempt += 1) {
+      if (targetRunId) {
+        if (!cancelledIds.has(targetRunId)) {
+          await hooks?.onCancelRun?.(targetRunId)
+          cancelledIds.add(targetRunId)
+        }
+        const replaced = await this.concurrencyManager.replace(
+          group,
+          targetRunId,
+          nextRunId,
+        )
+        if (replaced.replaced) {
+          return { cancelledRunId: replaced.previousRunId ?? targetRunId }
+        }
+        targetRunId = replaced.previousRunId
+        continue
+      }
+
+      const acquired = await this.concurrencyManager.acquire(group, nextRunId)
+      if (acquired) {
+        return {}
+      }
+      targetRunId = await this.concurrencyManager.getActiveRun(group)
+    }
+
+    throw new Error(
+      `Failed to replace active run lock for concurrency group ${group}`,
+    )
+  }
+
+  private async waitForAdmittedRun(
+    admissionKey: string,
+  ): Promise<WorkflowRun | 'retry'> {
+    let delayMs = ADMISSION_POLL_BASE_MS
+    let lastClaimedRunId: string | null = null
+
+    for (let attempt = 0; attempt < ADMISSION_POLL_MAX_ATTEMPTS; attempt += 1) {
+      const claimedRunId = await this.cache.get<string>(admissionKey)
+      if (!claimedRunId) {
+        return 'retry'
+      }
+      lastClaimedRunId = claimedRunId
+      const existing = await this.stateStore.getRun(claimedRunId)
+      if (existing) {
+        return existing
+      }
+      await sleep(delayMs)
+      delayMs = Math.min(delayMs * 2, ADMISSION_POLL_MAX_MS)
+    }
+
+    throw new Error(
+      `Timed out waiting for admitted run ${lastClaimedRunId ?? 'unknown'} for admission key ${admissionKey}`,
+    )
+  }
+
+  private async releaseAdmissionKey(
+    admissionKey: string | undefined,
+    runId: string,
+  ): Promise<void> {
+    if (!admissionKey) {
+      return
+    }
+    await withCacheKeyLock(this.cache, admissionKey, async () => {
+      const current = await this.cache.get<string>(admissionKey)
+      if (current === runId) {
+        await this.cache.delete(admissionKey)
+      }
+    })
   }
 
   private buildInitialRun(

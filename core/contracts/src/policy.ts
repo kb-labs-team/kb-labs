@@ -151,7 +151,7 @@ export interface AutomationPrincipal {
   readonly grantId?: string;
   readonly tenantId: string;
   readonly projectId: string;
-  readonly trigger: 'cron' | 'webhook';
+  readonly trigger: 'cron' | 'webhook' | 'event';
   readonly allowedPluginIds?: readonly string[];
   readonly allowedPermissions?: readonly string[];
   readonly assurance?: 'none';

@@ -26,6 +26,8 @@ export interface RunContext {
   steps: StepRun[]
 }
 
+export type ConcurrencyPolicy = 'error' | 'skip' | 'queue' | 'cancel-in-progress'
+
 export interface CreateRunInput {
   /** Trusted tenant scope supplied by the workflow entry point. */
   activityTenantId?: string
@@ -38,6 +40,22 @@ export interface CreateRunInput {
   env?: Record<string, string>
   /** Resolved workflow input values (user-supplied merged with spec defaults). */
   inputs?: Record<string, unknown>
+}
+
+export interface SubmitAutomationInput extends CreateRunInput {
+  projectId: string
+  subscriptionId: string
+  concurrencyPolicy?: ConcurrencyPolicy
+  idempotencyKey?: IdempotencyKey
+  concurrencyGroup?: ConcurrencyGroup
+}
+
+export interface SubmitAutomationResult {
+  status: 'admitted' | 'reused' | 'suppressed' | 'queued'
+  run?: WorkflowRun
+  activeRunId?: string
+  cancelledRunId?: string
+  reason?: string
 }
 
 // Legacy Deps interfaces - kept for backward compatibility

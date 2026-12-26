@@ -162,6 +162,10 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
     trigger?: AutomationTriggerKind;
     allowedPluginIds?: string[];
     allowedPermissions?: string[];
+    shell?: {
+      allow: string[];
+      runtime?: 'sandbox';
+    };
     expectedPolicyRevision?: number;
   }
 
@@ -176,12 +180,12 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
     const body = request.body ?? {};
     const automationId = typeof body.automationId === 'string' ? body.automationId.trim() : '';
     const trigger = body.trigger;
-    if (!automationId || (trigger !== 'cron' && trigger !== 'webhook')) {
+    if (!automationId || (trigger !== 'cron' && trigger !== 'webhook' && trigger !== 'event')) {
       return reply.code(400).send({
         ok: false,
         error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
           details: { field: 'automationId' },
-          message: 'automationId and trigger ("cron" | "webhook") are required.',
+          message: 'automationId and trigger ("cron" | "webhook" | "event") are required.',
         }),
       });
     }
@@ -191,6 +195,31 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
     const allowedPermissions = Array.isArray(body.allowedPermissions)
       ? body.allowedPermissions.map((p) => String(p))
       : [];
+    const shell =
+      body.shell !== undefined
+        ? body.shell &&
+          typeof body.shell === 'object' &&
+          Array.isArray(body.shell.allow) &&
+          body.shell.allow.every((entry) => typeof entry === 'string') &&
+          (body.shell.runtime === undefined || body.shell.runtime === 'sandbox')
+          ? {
+              allow: body.shell.allow.map((entry) => entry.trim()),
+              ...(body.shell.runtime !== undefined ? { runtime: body.shell.runtime } : {}),
+            }
+          : null
+        : undefined;
+    if (
+      shell === null ||
+      (shell !== undefined && shell.allow.some((entry) => !entry || entry === '*'))
+    ) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'shell' },
+          message: 'shell must be { allow: string[], runtime?: "sandbox" } without empty entries or "*".',
+        }),
+      });
+    }
 
     const tenantId =
       identity.kind === 'identity' ? identity.auth.namespaceId : rbac.defaultTenantId;
@@ -302,6 +331,7 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
               trigger,
               allowedPluginIds,
               allowedPermissions,
+              ...(shell !== undefined ? { shell } : {}),
               configuredByUserId,
             },
             { tx },
