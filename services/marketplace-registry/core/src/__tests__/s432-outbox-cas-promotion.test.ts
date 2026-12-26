@@ -2936,4 +2936,154 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       payload: { actor: 'payloadA' },
     });
   });
+
+  // case: S-432.1 (Astra v10 P1 conditional: isolate malformed historical promotion markers)
+  it('logs a warning and skips malformed historical promotion markers without blocking unrelated outbox dispatch', async () => {
+    const storage = new InMemoryStorage();
+    const logger: ILogger = new NoOpLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    const svc = new RegistryService({
+      storage,
+      cache: new InMemoryCache(),
+      logger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    // Publish a valid package creating a valid pending outbox event.
+    await svc.publish(
+      Buffer.from('valid-pkg-bytes'),
+      {
+        meta: { name: 'healthy-pkg', version: '1.0.0', identity: '@acme/healthy-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+
+    // Insert a malformed JSON historical marker under an unrelated package.
+    const badMarkerPath = 'marketplace-registry/packages/other/corrupt-pkg/promotions/stable/rev-1.json';
+    await storage.write(badMarkerPath, Buffer.from('{not valid json', 'utf8'));
+
+    // Also verify a damaged predecessor marker (rev-1) does not block reconstructing rev-2.
+    const damagedPrevPath = 'marketplace-registry/packages/other/partial-pkg/promotions/stable/rev-1.json';
+    const validRev2Path = 'marketplace-registry/packages/other/partial-pkg/promotions/stable/rev-2.json';
+    await storage.write(damagedPrevPath, Buffer.from('corrupt-prev-marker', 'utf8'));
+    await storage.write(
+      validRev2Path,
+      Buffer.from(
+        JSON.stringify({
+          channel: 'stable',
+          revision: 2,
+          version: '2.0.0',
+          integrity: sha256Integrity(Buffer.from('v2')),
+          updatedAt: '2026-12-26T00:00:00.000Z',
+          updatedBy: 'ns-reviewer',
+        }),
+        'utf8',
+      ),
+    );
+
+    const delivered: MarketplaceOutboxRecord[] = [];
+    const drainResult = await svc.drainOutbox(async (ev) => {
+      delivered.push(ev);
+    });
+
+    expect(drainResult).toEqual({ dispatched: 2, failed: 0, errors: [] });
+    expect(delivered.map((r) => r.idempotencyKey).sort()).toEqual([
+      'promote:other/partial-pkg@2.0.0:stable:rev2',
+      'publish:acme/healthy-pkg@1.0.0:candidate',
+    ]);
+    const rev2Event = delivered.find((r) => r.idempotencyKey === 'promote:other/partial-pkg@2.0.0:stable:rev2');
+    expect(rev2Event?.payload.previousVersion).toBeUndefined();
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('promotion marker'),
+      expect.objectContaining({ markerPath: badMarkerPath }),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('previous promotion marker'),
+      expect.objectContaining({ markerPath: validRev2Path, prevMarkerPath: damagedPrevPath }),
+    );
+  });
+
+  // case: S-432.1 (Astra v10 P2: concurrent staged/direct enqueue isolation across separate storage clients)
+  it('preserves staged isolation when concurrent direct enqueue races with enqueueStaged across separate storage clients', async () => {
+    const backingStorage = new InMemoryStorage();
+    const idempotencyKey = 'promote:acme/concurrent-staged-isolation@1.0.0:stable:rev1';
+
+    let notifyDirectAfterStagedRead: () => void = () => undefined;
+    const directAfterStagedRead = new Promise<void>((resolve) => {
+      notifyDirectAfterStagedRead = resolve;
+    });
+    let resumeDirect: () => void = () => undefined;
+    const allowDirect = new Promise<void>((resolve) => {
+      resumeDirect = resolve;
+    });
+    let pausedOnce = false;
+
+    const directStorage: IStorage = {
+      read: async (path) => {
+        const result = await backingStorage.read(path);
+        if (!pausedOnce && path.includes('/outbox/staged/') && path.endsWith('.json')) {
+          pausedOnce = true;
+          notifyDirectAfterStagedRead();
+          await allowDirect;
+        }
+        return result;
+      },
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const stagedStorage: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const directClient = new MarketplaceOutboxStore({ storage: directStorage, logger: noopLogger });
+    const stagedClient = new MarketplaceOutboxStore({ storage: stagedStorage, logger: noopLogger });
+
+    // Start direct enqueue(K, B) and pause right after its initial staged/ read.
+    const directPromise = directClient.enqueue({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey,
+      payload: { actor: 'payloadB' },
+    });
+    await directAfterStagedRead;
+
+    // Complete enqueueStaged(K, A) on the second independent storage client.
+    const staged = await stagedClient.enqueueStaged({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey,
+      payload: { actor: 'payloadA' },
+    });
+    expect(staged.status).toBe('staged');
+
+    // Resume direct enqueue(K, B) -> staged A must win, pending/ stays empty, staged/ preserved.
+    resumeDirect();
+    const directResult = await directPromise;
+    expect(directResult.id).toBe(staged.id);
+    expect(directResult.eventId).toBe(staged.eventId);
+    expect(directResult.status).toBe('staged');
+    expect(directResult.payload).toEqual({ actor: 'payloadA' });
+
+    const observer = new MarketplaceOutboxStore({ storage: backingStorage, logger: noopLogger });
+    expect(await observer.listPending()).toEqual([]);
+    const remainingStaged = await observer.listStaged();
+    expect(remainingStaged).toHaveLength(1);
+    expect(remainingStaged[0]).toMatchObject({
+      id: staged.id,
+      status: 'staged',
+      payload: { actor: 'payloadA' },
+    });
+  });
 });

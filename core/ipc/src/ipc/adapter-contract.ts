@@ -102,6 +102,7 @@ export const cacheIPCOperations = defineIPCOperations<ICache>()({
   setIfNotExists: 'unary',
   refreshIfEquals: 'unary',
   deleteIfEquals: 'unary',
+  replaceIfEquals: 'unary',
 });
 
 export type CacheIPCOperation = keyof typeof cacheIPCOperations;

@@ -244,6 +244,7 @@ export class MarketplaceOutboxStore {
   private readonly storage: IStorage;
   private readonly cache?: ICache;
   private readonly outboxPrefix: string;
+  private readonly claimsPrefix: string;
   private readonly stagedPrefix: string;
   private readonly pendingPrefix: string;
   private readonly dispatchedPrefix: string;
@@ -259,6 +260,7 @@ export class MarketplaceOutboxStore {
     this.cache = opts.cache;
     const storagePrefix = (opts.storagePrefix ?? DEFAULT_STORAGE_PREFIX).replace(/\/+$/, '');
     this.outboxPrefix = `${storagePrefix}/outbox`;
+    this.claimsPrefix = `${this.outboxPrefix}/claims`;
     this.stagedPrefix = `${this.outboxPrefix}/staged`;
     this.pendingPrefix = `${this.outboxPrefix}/pending`;
     this.dispatchedPrefix = `${this.outboxPrefix}/dispatched`;
@@ -391,6 +393,7 @@ export class MarketplaceOutboxStore {
           const current = await this.readStagedRecord(record.id);
           if (!current) { return false; }
           await this.storage.delete(this.stagedPath(current.id));
+          await this.deleteClaimBestEffort(current.id);
           return true;
         });
         if (removed) {
@@ -748,30 +751,59 @@ export class MarketplaceOutboxStore {
         attempts: 0,
         createdAt: input.createdAt ?? new Date().toISOString(),
       };
-      const targetPath = status === 'staged' ? this.stagedPath(id) : this.pendingPath(id);
-      const created = await writeIfNotExists(
-        targetPath,
-        Buffer.from(JSON.stringify(record, null, 2), 'utf8'),
-      );
-      if (created) {
-        if (status === 'pending') {
-          await this.deleteStagedBestEffort(id);
+      const serialized = Buffer.from(JSON.stringify(record, null, 2), 'utf8');
+      // Atomically elect the initial mode ('staged' vs 'pending') via a shared
+      // insert-only claim record so concurrent enqueue() and enqueueStaged()
+      // across independent storage clients cannot race past each other's checks.
+      const claimed = await writeIfNotExists(this.claimPath(id), serialized);
+      if (!claimed) {
+        const winningDispatched = await this.readDispatchedRecord(id);
+        if (winningDispatched) {
+          return winningDispatched;
         }
+        const winningPending = await this.readPendingRecord(id);
+        if (winningPending) {
+          return winningPending;
+        }
+        const winningStaged = await this.readStagedRecord(id);
+        if (winningStaged) {
+          return winningStaged;
+        }
+        const existingClaim = await this.readClaimRecord(id);
+        if (existingClaim) {
+          if (existingClaim.status === 'pending' && status === 'pending') {
+            const materialized = await writeIfNotExists(
+              this.pendingPath(id),
+              Buffer.from(JSON.stringify(existingClaim, null, 2), 'utf8'),
+            );
+            if (materialized) {
+              return existingClaim;
+            }
+            const lateDispatched = await this.readDispatchedRecord(id);
+            if (lateDispatched) {
+              return lateDispatched;
+            }
+            const latePending = await this.readPendingRecord(id);
+            if (latePending) {
+              return latePending;
+            }
+          }
+          return existingClaim;
+        }
+      }
+
+      const targetPath = status === 'staged' ? this.stagedPath(id) : this.pendingPath(id);
+      const created = await writeIfNotExists(targetPath, serialized);
+      if (created) {
         return record;
       }
 
       const winningDispatched = await this.readDispatchedRecord(id);
       if (winningDispatched) {
-        if (status === 'pending') {
-          await this.deleteStagedBestEffort(id);
-        }
         return winningDispatched;
       }
       const winningPending = await this.readPendingRecord(id);
       if (winningPending) {
-        if (status === 'pending') {
-          await this.deleteStagedBestEffort(id);
-        }
         return winningPending;
       }
       if (status === 'staged') {
@@ -937,6 +969,10 @@ export class MarketplaceOutboxStore {
     return `obx-${createHash('sha256').update(idempotencyKey, 'utf8').digest('hex')}`;
   }
 
+  private claimPath(id: string): string {
+    return `${this.claimsPrefix}/${id}.json`;
+  }
+
   private stagedPath(id: string): string {
     return `${this.stagedPrefix}/${id}.json`;
   }
@@ -953,6 +989,10 @@ export class MarketplaceOutboxStore {
     const raw = await this.storage.read(path);
     if (!raw) { return null; }
     return JSON.parse(raw.toString('utf8')) as OutboxRecordWithRetry;
+  }
+
+  private async readClaimRecord(id: string): Promise<OutboxRecordWithRetry | null> {
+    return this.readJsonRecord(this.claimPath(id));
   }
 
   private async readStagedRecord(id: string): Promise<OutboxRecordWithRetry | null> {
@@ -972,6 +1012,17 @@ export class MarketplaceOutboxStore {
       this.pendingPath(record.id),
       Buffer.from(JSON.stringify(record, null, 2), 'utf8'),
     );
+  }
+
+  private async deleteClaimBestEffort(id: string): Promise<void> {
+    try {
+      await this.storage.delete(this.claimPath(id));
+    } catch (err) {
+      this.log?.warn('Failed to clean up outbox claim record', {
+        outboxId: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private async deleteStagedBestEffort(id: string): Promise<void> {

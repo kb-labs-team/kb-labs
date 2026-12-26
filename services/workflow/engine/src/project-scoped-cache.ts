@@ -16,6 +16,12 @@ export function workflowProjectCacheKey(projectId: string, key: string): string 
 export class ProjectScopedCache implements ICache {
   readonly refreshIfEquals?: (key: string, expectedValue: unknown, ttl?: number) => Promise<boolean>
   readonly deleteIfEquals?: (key: string, expectedValue: unknown) => Promise<boolean>
+  readonly replaceIfEquals?: (
+    key: string,
+    expectedValue: unknown,
+    nextValue: unknown,
+    ttl?: number,
+  ) => Promise<boolean>
 
   constructor(private readonly cache: ICache, private readonly projectId: string) {
     requireWorkflowProjectId(projectId)
@@ -26,6 +32,10 @@ export class ProjectScopedCache implements ICache {
     if (typeof cache.deleteIfEquals === 'function') {
       this.deleteIfEquals = (key, expectedValue) =>
         this.cache.deleteIfEquals!(this.key(key), expectedValue)
+    }
+    if (typeof cache.replaceIfEquals === 'function') {
+      this.replaceIfEquals = (key, expectedValue, nextValue, ttl) =>
+        this.cache.replaceIfEquals!(this.key(key), expectedValue, nextValue, ttl)
     }
   }
 

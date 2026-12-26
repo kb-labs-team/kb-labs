@@ -1517,6 +1517,7 @@ export class WorkflowEngine {
       previousJobFinishedAt: string | undefined
       previousRetryIntent: JobRun['retryIntent'] | undefined
       previousFailedStep: StepRun | undefined
+      previousStepStatuses: Array<[string, StepRun['status']]>
       claimedEventSequence: number
       runTransitionedFromQueued: boolean
     }
@@ -1541,6 +1542,7 @@ export class WorkflowEngine {
         previousJobFinishedAt: job.finishedAt,
         previousRetryIntent: job.retryIntent ? structuredClone(job.retryIntent) : undefined,
         previousFailedStep: undefined,
+        previousStepStatuses: job.steps.map((step) => [step.id, step.status]),
         claimedEventSequence: run.eventSequence,
         runTransitionedFromQueued: false,
       }
@@ -1624,18 +1626,18 @@ export class WorkflowEngine {
             ) {
               return false
             }
-            const stepsUnmodified = snapshot.previousFailedStep
-              ? (() => {
-                  const currentStep = candidateJob.steps.find((step) => step.id === snapshot.previousFailedStep!.id)
-                  return Boolean(
-                    currentStep
-                    && currentStep.status === 'queued'
-                    && currentStep.eventSequence === snapshot.claimedEventSequence,
+            const expectedStepStatuses = new Map(snapshot.previousStepStatuses)
+            const stepsUnmodified =
+              candidateJob.steps.length === expectedStepStatuses.size
+              && candidateJob.steps.every((step) => {
+                if (snapshot.previousFailedStep && step.id === snapshot.previousFailedStep.id) {
+                  return (
+                    step.status === 'queued'
+                    && step.eventSequence === snapshot.claimedEventSequence
                   )
-                })()
-              : snapshot.previousJobStatus === 'queued'
-                ? candidateJob.steps.every((step) => step.status === 'queued')
-                : true
+                }
+                return expectedStepStatuses.get(step.id) === step.status
+              })
             if (!stepsUnmodified) {
               return false
             }
@@ -2817,7 +2819,37 @@ export class WorkflowEngine {
     ) {
       return false
     }
-    const acquired = await this.concurrency.acquire(group, runId)
+    let acquired: boolean
+    try {
+      acquired = await this.concurrency.acquire(group, runId)
+    } catch (error) {
+      // Acquisition may have committed before throwing a lost acknowledgement.
+      // Only release when a fresh authoritative read positively proves the run
+      // is no longer eligible to hold the lease; retain ownership on any
+      // inconclusive read.
+      try {
+        const afterError = await this.stateStore.getRun(runId)
+        if (
+          !afterError
+          || isTerminal(afterError.status, 'run')
+          || !this.ownsRun(afterError)
+          || (requireActiveOrParked && !this.isRunActiveOrParked(afterError))
+        ) {
+          await this.releaseSafely(group, runId)
+          this.activeConcurrencyRuns.delete(runId)
+        }
+      } catch (checkError) {
+        this.logger.warn(
+          'Unable to verify run eligibility after ambiguous concurrency acquire failure; retaining potential lease',
+          {
+            concurrencyGroup: group,
+            runId,
+            error: checkError instanceof Error ? checkError.message : String(checkError),
+          },
+        )
+      }
+      throw error
+    }
     if (!acquired) {
       return false
     }
@@ -2825,8 +2857,16 @@ export class WorkflowEngine {
     try {
       after = await this.stateStore.getRun(runId)
     } catch (error) {
-      await this.releaseSafely(group, runId)
-      this.activeConcurrencyRuns.delete(runId)
+      // A failed post-acquire read does not prove the run stopped. Retain
+      // ownership so competing runs cannot execute concurrently.
+      this.logger.warn(
+        'Failed to revalidate run eligibility after acquiring recovery lease; retaining lease',
+        {
+          concurrencyGroup: group,
+          runId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      )
       throw error
     }
     if (
