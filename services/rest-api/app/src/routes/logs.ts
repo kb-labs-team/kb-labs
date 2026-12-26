@@ -152,7 +152,7 @@ function getSummaryCacheKey(scope: LogAccessScope, query: Record<string, string 
     scope.tenantId ?? "",
     scope.projectId ?? "",
     scope.wildcard,
-    scope.allowedPlugins ? [...scope.allowedPlugins].sort() : null,
+    [...scope.permissions].sort(),
     query.level ?? "",
     query.plugin ?? "",
     query.service ?? "",
