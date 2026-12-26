@@ -26,6 +26,7 @@ import {
   gatewayCatalogItems,
   getAdapterDisplayName,
   getInventoryKind,
+  mcpDetailPath,
   packageDetailPath,
   packageDisplayName,
   type KindFilter,
@@ -498,8 +499,10 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
   );
 }
 
-function InstalledMcpServers({ query }: { query: string }) {
+function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: string }) {
   const { t } = useLocale();
+  const auth = useAuth();
+  const canViewPlatform = getStudioAccess(auth).canViewPlatform;
   const { projectId } = useProjectContext();
   const sources = useDataSources();
   const mcpScope = projectId ? 'project' : 'platform';
@@ -512,16 +515,26 @@ function InstalledMcpServers({ query }: { query: string }) {
   }
   return (
     <section className={styles.section}>
-      <h2>{t('plugins.installed.mcpTitle', undefined, 'MCP servers')}</h2>
+      <div className={styles.sectionHeader}>
+        <div className={styles.sectionTitleGroup}>
+          <h2>{t('plugins.installed.mcpTitle', undefined, 'MCP servers')}</h2>
+          <span className={styles.sectionCount}>{servers.length}</span>
+        </div>
+        {canViewPlatform && (
+          <Link className={styles.sectionLink} to={PLATFORM_ADMIN_PATHS.MCP}>
+            {t('plugins.installed.manageMcp', undefined, 'Manage MCP')} <UIIcon name="arrow-right" size="xs" />
+          </Link>
+        )}
+      </div>
       {servers.length === 0 ? (
-        <p>{t('plugins.installed.mcpEmpty', undefined, 'No MCP servers connected yet.')}</p>
+        <p className={styles.empty}>{t('plugins.installed.mcpEmpty', undefined, 'No MCP servers connected yet.')}</p>
       ) : (
         <div className={styles.rows}>
           {servers.map((server) => (
             <article key={server.id} className={styles.row}>
-              <PackageMark kind="mcp-server" name={server.name} icon="plug" />
+              <PackageMark kind="mcp-server" name={server.name} identity={server.id} icon="plug" />
               <div className={styles.rowIdentity}>
-                <span className={styles.name}>{server.name}</span>
+                <Link className={styles.name} to={mcpDetailPath(server.id, returnTo)}>{server.name}</Link>
                 <code>{server.id}</code>
               </div>
               <div className={styles.rowMeta}>
@@ -529,7 +542,7 @@ function InstalledMcpServers({ query }: { query: string }) {
                 {server.auth?.type === 'oauth' && <span className={styles.rowSource}>OAuth 2.1</span>}
               </div>
               <div className={styles.rowActions}>
-                <Link className={styles.directInstall} to="/admin/platform/mcp">
+                <Link className={styles.directInstall} to={mcpDetailPath(server.id, returnTo)}>
                   {t('plugins.common.manage', undefined, 'Manage')}
                 </Link>
               </div>
@@ -546,7 +559,7 @@ export function MarketplaceInstalled({ query, kind, returnTo }: { query: string;
     <>
       {(kind === 'all' || kind === 'plugin') && <InstalledPlugins query={query} returnTo={returnTo} />}
       {(kind === 'all' || kind === 'adapter') && <InstalledAdapters query={query} returnTo={returnTo} />}
-      {(kind === 'all' || kind === 'mcp-server') && <InstalledMcpServers query={query} />}
+      {(kind === 'all' || kind === 'mcp-server') && <InstalledMcpServers query={query} returnTo={returnTo} />}
     </>
   );
 }

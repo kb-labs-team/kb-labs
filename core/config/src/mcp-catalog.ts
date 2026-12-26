@@ -100,7 +100,7 @@ export const CURATED_MCP_CATALOG: readonly McpCatalogEntry[] = [
     description: 'Access repositories, pull requests, issues, workflows, and code search via GitHub MCP.',
     category: 'developer-tools',
     transport: 'http',
-    url: 'https://api.githubcopilot.com/mcp/',
+    url: 'https://api.githubcopilot.com/mcp',
     auth: { type: 'oauth', credentialMode: 'per-user' },
     tags: ['git', 'code', 'prs', 'oauth'],
     docsUrl: 'https://github.com/github/github-mcp-server',

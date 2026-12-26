@@ -8,6 +8,14 @@ cases:
   - S-432.4
   - S-432.5
   - S-432.6
+  - S-432.7
+  - S-436.1
+  - S-436.3
+  - S-436.4
+  - S-436.5
+  - S-437.1
+  - S-438.1
+  - S-438.2
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
@@ -23,6 +31,7 @@ scenarios:
       - S-432.4
       - S-432.5
       - S-432.6
+      - S-432.7
     auth:
       role: local-admin
       mode: local
@@ -41,6 +50,7 @@ scenarios:
           - S-432.4
           - S-432.5
           - S-432.6
+          - S-432.7
         playwright:
           command: "${{ vars.playwrightBin }}"
           cwd: "${{ vars.studioE2ECwd }}"
@@ -49,4 +59,42 @@ scenarios:
           args:
             - scenarios/default/cases/marketplace-v2.spec.ts
             - --grep
-            - '@S-432\.(1|2|3|4|5|6)\b'
+            - '@S-432\.(1|2|3|4|5|6|7)\b'
+  - id: marketplace-mcp-catalog-and-oauth
+    name: Verify Marketplace MCP catalog, detail page parity, Connect toast feedback, DCR OAuth 2.1 loopback flow, and mcp.json import
+    cases:
+      - S-436.1
+      - S-436.3
+      - S-436.4
+      - S-436.5
+      - S-437.1
+      - S-438.1
+      - S-438.2
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health-mcp
+        name: Confirm platform gateway health before running Marketplace MCP specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: marketplace-mcp-playwright
+        name: Run Playwright live Marketplace MCP catalog, detail page, toast, OAuth 2.1 DCR, and import specs
+        cases:
+          - S-436.1
+          - S-436.3
+          - S-436.4
+          - S-436.5
+          - S-437.1
+          - S-438.1
+          - S-438.2
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/mcp-marketplace-oauth.spec.ts
+            - --grep
+            - '@(S-436\.(1|3|4|5)|S-437\.1|S-438\.(1|2))\b'

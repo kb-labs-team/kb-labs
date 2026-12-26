@@ -33,6 +33,30 @@ export interface CatalogItem {
   tags?: string[];
   permissions?: string[];
   detailPath: string;
+  registryHandle?: string;
+  registryName?: string;
+}
+
+/** Derive a stable canonical package identity even when a Registry summary omits `identity`. */
+export function resolveRegistrySummaryIdentity(
+  entry: Pick<MarketplacePackageSummary, 'identity' | 'name' | 'fullName' | 'handle'>,
+): string {
+  if (typeof entry.identity === 'string' && entry.identity.trim()) {
+    return entry.identity.trim();
+  }
+  if (entry.name.startsWith('@')) {
+    return entry.name;
+  }
+  if (entry.fullName.startsWith('@')) {
+    return entry.fullName;
+  }
+  return entry.fullName || `${entry.handle}/${entry.name}`;
+}
+
+/** Build the canonical clean URL for an MCP server detail page. */
+export function mcpDetailPath(serverId: string, returnTo?: string): string {
+  const base = `/marketplace/mcp/${encodeURIComponent(serverId.trim())}`;
+  return returnTo ? `${base}?returnTo=${encodeURIComponent(returnTo)}` : base;
 }
 
 export function getPackageKind(value: unknown): PackageKind | null {
@@ -207,16 +231,23 @@ export function registryCatalogItems(entries: MarketplacePackageSummary[]): Cata
   return entries.flatMap(entry => {
     const kind = getPackageKind(entry.primaryKind);
     if (!kind) return [];
+    const identity = resolveRegistrySummaryIdentity(entry);
+    const isScopedRawName = entry.name.startsWith('@') && entry.name.includes('/');
+    const displayName = entry.name && !isScopedRawName
+      ? entry.name
+      : packageDisplayName(identity, kind);
     return [{
       kind,
       source: 'registry' as const,
-      identity: entry.identity,
-      name: entry.name || packageDisplayName(entry.identity, kind),
+      identity,
+      name: displayName,
       publisher: entry.handle,
       tags: entry.badges,
       version: entry.version,
       description: entry.description,
       detailPath: `/marketplace/registry/${encodeURIComponent(entry.handle)}/${encodeURIComponent(entry.name)}`,
+      registryHandle: entry.handle,
+      registryName: entry.name,
     }];
   });
 }
@@ -280,6 +311,7 @@ export function filterCatalogItems(
   return items.filter(item =>
     (kind === 'all' || item.kind === kind)
     && (source === 'all' || item.source === source)
-    && [item.name, item.identity, item.description ?? '', item.kind, item.publisher ?? '', ...(item.tags ?? [])].some(value => value.toLowerCase().includes(search)),
+    && [item.name, item.identity, item.description ?? '', item.kind, item.publisher ?? '', ...(item.tags ?? [])]
+      .some(value => (value ?? '').toLowerCase().includes(search)),
   );
 }

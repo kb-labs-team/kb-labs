@@ -33,7 +33,10 @@ function safeReturnTo(search: string) {
 }
 
 function detailPath(pathname: string) {
-  if (matchPath('/marketplace/installed/:kind/:packageId', pathname)
+  if (matchPath('/marketplace/mcp/:serverId', pathname)
+    || matchPath('/marketplace/package/:scope/:name', pathname)
+    || matchPath('/marketplace/package/:name', pathname)
+    || matchPath('/marketplace/installed/:kind/:packageId', pathname)
     || matchPath('/marketplace/registry/:handle/:name', pathname)) return pathname;
   const plugin = matchPath('/marketplace/:pluginId/:tab', pathname)
     ?? matchPath('/marketplace/:pluginId', pathname);

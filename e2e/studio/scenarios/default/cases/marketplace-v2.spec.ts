@@ -215,3 +215,57 @@ test('displays verified languages, CSP-safe media, and Updates view @S-434.4', a
   await page.goto(`${gateway}/marketplace/package/@kb-labs/agents`)
   await expect(page.getByText(/Languages/i)).toBeVisible()
 })
+
+test('keeps zero zombie adapter or duplicate cards on rapid Discover kind switching @S-432.7', async ({ page }) => {
+  await openMarketplace(page)
+  await page.getByRole('link', { name: 'Discover', exact: true }).click()
+
+  const discoverRegion = page.getByLabel('Discover packages')
+  await expect(discoverRegion).toBeVisible()
+
+  // Verify the live Registry catalog payload supplies a non-empty identity for every entry when configured.
+  const catalogRes = await page.request.get(`${gateway}/api/v1/marketplace/registry/catalog/packages`)
+  if (catalogRes.status() === 200) {
+    const body = await catalogRes.json() as unknown
+    const entries = Array.isArray(body)
+      ? body
+      : (body && typeof body === 'object' && Array.isArray((body as { packages?: unknown[] }).packages)
+        ? (body as { packages: unknown[] }).packages
+        : [])
+    for (const raw of entries) {
+      const entry = raw as { identity?: unknown }
+      expect(typeof entry.identity === 'string' && entry.identity.trim().length > 0).toBe(true)
+    }
+  }
+
+  const clickKind = async (label: RegExp) => {
+    await page.getByRole('radio', { name: label }).click({ force: true })
+  }
+
+  // Rapidly switch across kind filters ending on Plugins.
+  await clickKind(/^Plugins$|^Плагины$/i)
+  await clickKind(/^Adapters$|^Адаптеры$/i)
+  await clickKind(/^MCP servers$|^MCP-серверы$/i)
+  await clickKind(/^Plugins$|^Плагины$/i)
+  await clickKind(/^Adapters$|^Адаптеры$/i)
+  await clickKind(/^Plugins$|^Плагины$/i)
+
+  await expect(page).toHaveURL(/kind=plugin/)
+  await page.waitForTimeout(300)
+
+  const pluginHrefs = await discoverRegion.locator('article a[href]').evaluateAll((els) =>
+    els.map((el) => el.getAttribute('href') ?? ''),
+  )
+  expect(pluginHrefs.filter((href) => href.includes('kind%3Dadapter'))).toEqual([])
+  expect(new Set(pluginHrefs).size).toBe(pluginHrefs.length)
+
+  await clickKind(/^Adapters$|^Адаптеры$/i)
+  await expect(page).toHaveURL(/kind=adapter/)
+  await page.waitForTimeout(300)
+
+  const adapterHrefs = await discoverRegion.locator('article a[href]').evaluateAll((els) =>
+    els.map((el) => el.getAttribute('href') ?? ''),
+  )
+  expect(adapterHrefs.filter((href) => href.includes('kind%3Dplugin'))).toEqual([])
+  expect(new Set(adapterHrefs).size).toBe(adapterHrefs.length)
+})
