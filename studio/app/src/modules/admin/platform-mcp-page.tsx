@@ -1896,20 +1896,29 @@ export function PlatformMcpPage() {
                     <UIField label={t('admin.mcp.oauthModeLabel', undefined, 'OAuth credential ownership')} htmlFor="mcp-oauth-mode">
                       <UISelect
                         id="mcp-oauth-mode"
-                        value={draft.auth.credentialMode ?? 'per-user'}
+                        value={
+                          snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                            ? (draft.auth.credentialMode ?? 'per-user')
+                            : 'per-user'
+                        }
                         onChange={(value) =>
                           setDraft((prev) => ({
                             ...prev,
                             auth: {
                               type: 'oauth',
-                              credentialMode: value === 'shared-optional' ? 'shared-optional' : 'per-user',
+                              credentialMode:
+                                value === 'shared-optional' && snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                                  ? 'shared-optional'
+                                  : 'per-user',
                               ...(prev.auth?.scopes ? { scopes: prev.auth.scopes } : {}),
                             },
                           }))
                         }
                         options={[
                           { value: 'per-user', label: t('plugins.mcpCatalog.oauthPerUser', undefined, 'Per-user (default)') },
-                          { value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') },
+                          ...(snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                            ? [{ value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') }]
+                            : []),
                         ]}
                       />
                     </UIField>

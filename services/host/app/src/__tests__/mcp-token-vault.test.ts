@@ -37,7 +37,7 @@ const bobIdentity: McpOAuthGrantIdentity = {
   userId: "bob",
 };
 
-const FP = "fingerprint-figma-v1";
+const FP = "a".repeat(64);
 
 describe("McpTokenVault (ADR-0069 / S-437)", () => {
   it("encrypts grants at rest, supports versioned key rotation, and fails on tampered AAD or slot swap", async () => {
@@ -248,18 +248,44 @@ describe("McpTokenVault (ADR-0069 / S-437)", () => {
     expect(deleted.grant).toBeNull();
     expect(await vault.getGrant(aliceIdentity)).toBeNull();
 
-    // Corrupted individual grant entry fails closed with KB_MCP_VAULT_CORRUPTED.
-    await writeFile(
-      mcpVaultPath(root),
-      JSON.stringify({
-        schema: "kb.mcp.oauth-vault/1",
-        grants: {
-          "bad-key": { grantKey: "bad-key", tenantId: "t1" },
-        },
-      }),
-    );
-    await expect(vault.getGrant(aliceIdentity)).rejects.toMatchObject({
-      code: "KB_MCP_VAULT_CORRUPTED",
-    });
+    // Corrupted individual grant entries (bad iv length, bad fingerprint, empty userId) fail closed.
+    const validKey = JSON.stringify(["tenant-1", "project", "prj_0123456789abcdef", "alice", "figma", "per-user"]);
+    const baseEntry = {
+      grantKey: validKey,
+      tenantId: "tenant-1",
+      scope: "project",
+      projectId: "prj_0123456789abcdef",
+      userId: "alice",
+      serverId: "figma",
+      grantKind: "per-user",
+      issuer: "https://auth.example.com",
+      resource: "https://mcp.example.com/mcp",
+      configFingerprint: FP,
+      generation: "gen-1",
+      revision: 1,
+      connectedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      hasRefreshToken: false,
+      secret: {
+        keyId: "k1",
+        iv: randomBytes(12).toString("base64"),
+        tag: randomBytes(16).toString("base64"),
+        ciphertext: Buffer.from("abc").toString("base64"),
+      },
+    };
+    const badEntries = [
+      { ...baseEntry, secret: { ...baseEntry.secret, iv: randomBytes(8).toString("base64") } },
+      { ...baseEntry, configFingerprint: "not-hex-64" },
+      { ...baseEntry, userId: "" },
+    ];
+    for (const bad of badEntries) {
+      await writeFile(
+        mcpVaultPath(root),
+        JSON.stringify({ schema: "kb.mcp.oauth-vault/1", grants: { [validKey]: bad } }),
+      );
+      await expect(vault.getGrant(aliceIdentity)).rejects.toMatchObject({
+        code: "KB_MCP_VAULT_CORRUPTED",
+      });
+    }
   });
 });

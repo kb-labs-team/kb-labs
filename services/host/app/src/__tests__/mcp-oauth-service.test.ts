@@ -307,6 +307,20 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
         );
         return;
       }
+      // Valid origin-level AS metadata to prove invalid PRM does NOT fall through (P1-7).
+      if (u.pathname === "/.well-known/oauth-authorization-server") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            issuer: serverBaseUrl,
+            authorization_endpoint: `${serverBaseUrl}/authorize`,
+            token_endpoint: `${serverBaseUrl}/token`,
+            client_id_metadata_document_supported: true,
+            code_challenge_methods_supported: ["S256"],
+          }),
+        );
+        return;
+      }
       res.writeHead(404).end();
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -328,28 +342,30 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
         grantKind: "per-user" as const,
       };
 
-      // 1) Divergent auth.resource rejected
+      // 1) Divergent auth.resource (sibling path, parent root path, and query string) rejected
       const oauthBasic = new McpOAuthService({
         vault,
         securedMode: false,
         getGatewayOrigin: () => "http://127.0.0.1:4000",
       });
-      await expect(
-        oauthBasic.startAuthorization({
-          server: {
-            id: "conf-srv",
-            name: "Conf",
-            transport: "http",
-            url: `${serverBaseUrl}/mcp`,
-            auth: { type: "oauth", resource: `${serverBaseUrl}/other` },
-            enabled: true,
-            allowedTools: [],
-          },
-          identity,
-          actorId: "alice",
-          sessionBinding: "s1",
-        }),
-      ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
+      for (const badResource of [`${serverBaseUrl}/other`, `${serverBaseUrl}/`, `${serverBaseUrl}/mcp?scope=all`]) {
+        await expect(
+          oauthBasic.startAuthorization({
+            server: {
+              id: "conf-srv",
+              name: "Conf",
+              transport: "http",
+              url: `${serverBaseUrl}/mcp`,
+              auth: { type: "oauth", resource: badResource },
+              enabled: true,
+              allowedTools: [],
+            },
+            identity,
+            actorId: "alice",
+            sessionBinding: "s1",
+          }),
+        ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
+      }
 
       // 2) Missing resource in PRM is ignored -> discovery fails
       prmMode = "missing-resource";

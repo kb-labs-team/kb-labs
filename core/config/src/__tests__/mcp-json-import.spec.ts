@@ -170,4 +170,51 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
     expect(JSON.stringify(res)).not.toContain(tokVal);
     expect(JSON.stringify(res)).not.toContain('pw99');
   });
+
+  // case: S-438.2, S-437.1
+  it('rejects underscore/hyphen flag variants and attached -H headers on both import and schema validation, and rejects query in auth.resource', async () => {
+    const { mcpServerConfigSchema } = await import('../mcp-servers-store.js');
+    const v1 = ['sample', 'acc'].join('_');
+    const v2 = ['sample', 'cs'].join('_');
+    const v3 = ['Custom', 'hdrval'].join(' ');
+    const raw = JSON.stringify({
+      mcpServers: {
+        accessTok: { command: 'mcp-proxy', args: ['--access-token', v1] },
+        clientSec: { command: 'mcp-proxy', args: [`--client_secret=${v2}`] },
+        attachedH: { command: 'mcp-proxy', args: [`-HAuthorization: ${v3}`] },
+      },
+    });
+    const res = parseMcpJsonImport(raw, { securedMode: false, scope: 'project' });
+    expect(res.entries).toEqual([]);
+    expect(res.issues).toHaveLength(3);
+    expect(JSON.stringify(res)).not.toContain(v1);
+    expect(JSON.stringify(res)).not.toContain(v2);
+    expect(JSON.stringify(res)).not.toContain(v3);
+
+    for (const args of [['--access-token', v1], [`--client_secret=${v2}`], [`-HAuthorization: ${v3}`]]) {
+      expect(
+        mcpServerConfigSchema.safeParse({
+          id: 'bad-args',
+          name: 'Bad',
+          transport: 'stdio',
+          command: 'mcp-proxy',
+          args,
+          enabled: true,
+          allowedTools: [],
+        }).success,
+      ).toBe(false);
+    }
+
+    expect(
+      mcpServerConfigSchema.safeParse({
+        id: 'bad-res',
+        name: 'Bad Resource',
+        transport: 'http',
+        url: 'https://mcp.example.com/mcp',
+        auth: { type: 'oauth', resource: 'https://mcp.example.com/mcp?tenant=1' },
+        enabled: true,
+        allowedTools: [],
+      }).success,
+    ).toBe(false);
+  });
 });

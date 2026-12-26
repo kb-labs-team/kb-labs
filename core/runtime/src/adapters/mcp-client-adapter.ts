@@ -213,7 +213,7 @@ function combineSignals(timeoutMs: number, external?: AbortSignal): { signal: Ab
 async function runHttpRpcSession<T>(
   config: McpServerConfig,
   headers: Record<string, string>,
-  policyOpts: { securedMode: boolean; trustedBuiltinUrl?: string },
+  policyOpts: { securedMode: boolean; trustedBuiltinUrl?: string; allowedDomains?: readonly string[] },
   fn: (rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>) => Promise<T>,
   externalSignal?: AbortSignal,
 ): Promise<T> {
@@ -274,7 +274,7 @@ async function runHttpRpcSession<T>(
 async function runSseRpcSession<T>(
   config: McpServerConfig,
   headers: Record<string, string>,
-  policyOpts: { securedMode: boolean; trustedBuiltinUrl?: string },
+  policyOpts: { securedMode: boolean; trustedBuiltinUrl?: string; allowedDomains?: readonly string[] },
   fn: (rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>) => Promise<T>,
   externalSignal?: AbortSignal,
 ): Promise<T> {
@@ -595,9 +595,15 @@ export class PlatformMcpClient implements IMcpClient {
         });
       });
     }
+    const mcpPolicy = await readMcpPolicy(this.options.platformRoot, {
+      securedMode: this.options.securedMode,
+    });
     const policyOpts = {
       securedMode: this.options.securedMode,
       trustedBuiltinUrl: this.options.trustedBuiltinUrl,
+      ...(mcpPolicy.allowedRemoteDomains.length > 0
+        ? { allowedDomains: mcpPolicy.allowedRemoteDomains }
+        : {}),
     };
     await assertSafeMcpTarget(server, policyOpts);
     if (server.transport === "stdio") {

@@ -114,13 +114,23 @@ const PLAINTEXT_ARG_SECRET_FLAGS = new Set([
   '--authorization',
   '--auth',
   '--token',
+  '--access-token',
+  '--auth-token',
+  '--refresh-token',
+  '--id-token',
+  '--session-token',
   '--api-key',
   '--apikey',
+  '--api-secret',
+  '--x-api-key',
   '--password',
   '--passwd',
   '--secret',
   '--client-secret',
   '--bearer',
+  '--basic',
+  '--credentials',
+  '--cred',
 ]);
 
 const PLAINTEXT_ARG_VALUE_RE =
@@ -157,20 +167,24 @@ export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): b
       continue;
     }
     const lower = trimmed.toLowerCase();
+    // Reject attached short flags like `-HAuthorization: ...` or `-ualice:pass`.
+    if (/^-[hu].+/i.test(trimmed) && !isSafeMcpPlaceholder(trimmed.slice(2))) {
+      return true;
+    }
     if (PLAINTEXT_ARG_VALUE_RE.test(trimmed) || KNOWN_ARG_TOKEN_RE.test(trimmed)) {
       return true;
     }
-    // Check inline --flag=value form.
+    // Check inline --flag=value form (normalizing underscores to hyphens).
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx > 0) {
-      const flag = lower.slice(0, eqIdx);
+      const flag = lower.slice(0, eqIdx).replace(/_/g, '-');
       const val = trimmed.slice(eqIdx + 1).trim();
       if (PLAINTEXT_ARG_SECRET_FLAGS.has(flag) && val && !isSafeMcpPlaceholder(val)) {
         return true;
       }
     }
-    // Check separate flag + next arg value pair.
-    if (PLAINTEXT_ARG_SECRET_FLAGS.has(lower)) {
+    // Check separate flag + next arg value pair (normalizing underscores to hyphens).
+    if (PLAINTEXT_ARG_SECRET_FLAGS.has(lower.replace(/_/g, '-'))) {
       const next = (args[i + 1] ?? '').trim();
       if (next && !isSafeMcpPlaceholder(next)) {
         return true;
@@ -255,7 +269,7 @@ export const mcpServerAuthConfigSchema = z
       .optional(),
     resource: z
       .string()
-      .refine(isCleanHttpUrl, 'OAuth resource must be a valid HTTP(S) URL without credentials')
+      .refine(isCleanFeedUrl, 'OAuth resource must be a valid HTTP(S) URL without credentials, query strings, or fragments')
       .optional(),
   })
   .strict();

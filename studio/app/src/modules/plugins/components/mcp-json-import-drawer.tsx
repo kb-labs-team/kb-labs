@@ -240,7 +240,7 @@ export function McpJsonImportDrawer({
                     {preview.issues.map((issue, idx) => (
                       <li key={`${issue.serverId ?? 'root'}-${issue.field ?? idx}`}>
                         {issue.serverId ? <strong>{issue.serverId}: </strong> : null}
-                        {issue.message}
+                        {t(`plugins.mcpImport.issues.${issue.code}`, undefined, issue.message)}
                       </li>
                     ))}
                   </ul>

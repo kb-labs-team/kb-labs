@@ -140,22 +140,6 @@ export function canonicalizeResourceUrl(raw: string): string {
   return `${parsed.origin}${parsed.pathname}${parsed.search}`;
 }
 
-function isResourceCoveringServerUrl(resourceUrl: URL, serverUrl: URL): boolean {
-  if (resourceUrl.origin !== serverUrl.origin) {
-    return false;
-  }
-  if (resourceUrl.pathname === "/") {
-    return true;
-  }
-  if (serverUrl.pathname === resourceUrl.pathname) {
-    return true;
-  }
-  const prefix = resourceUrl.pathname.endsWith("/")
-    ? resourceUrl.pathname
-    : `${resourceUrl.pathname}/`;
-  return serverUrl.pathname.startsWith(prefix);
-}
-
 function validateConfidentialBinding(
   entry: PreRegisteredClientEntry,
   meta: {
@@ -518,17 +502,15 @@ export class McpOAuthService {
     const allowedDomains = await this.options.getAllowedDomains?.();
     const domainOpt = allowedDomains && allowedDomains.length > 0 ? allowedDomains : undefined;
     const serverUrl = new URL(server.url);
+    const serverCanonical = canonicalizeResourceUrl(serverUrl.href);
     const canonicalResource = canonicalizeResourceUrl(
-      server.auth?.resource ?? `${serverUrl.origin}${serverUrl.pathname}${serverUrl.search}`,
+      server.auth?.resource ?? serverCanonical,
     );
-    if (server.auth?.resource) {
-      const resourceUrl = new URL(canonicalResource);
-      if (!isResourceCoveringServerUrl(resourceUrl, serverUrl)) {
-        throw new McpOAuthError(
-          "KB_MCP_OAUTH_ISSUER_MISMATCH",
-          "Configured OAuth resource does not match MCP server destination.",
-        );
-      }
+    if (server.auth?.resource && canonicalResource !== serverCanonical) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_ISSUER_MISMATCH",
+        "Configured OAuth resource must match the canonical MCP server URL.",
+      );
     }
     let authServerBase = server.auth?.authorizationServer
       ? server.auth.authorizationServer.trim()
@@ -606,7 +588,14 @@ export class McpOAuthService {
       }
     }
 
-    const expectedIssuer = authServerBase ?? serverUrl.origin;
+    // Fail closed when protected-resource metadata discovery was required and did not validate.
+    if (!authServerBase) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_DISCOVERY_FAILED",
+        `Could not validate OAuth protected-resource metadata for MCP server "${server.id}".`,
+      );
+    }
+    const expectedIssuer = authServerBase;
     const parsedIssuer = new URL(expectedIssuer);
     const asCandidates =
       parsedIssuer.pathname === "/"

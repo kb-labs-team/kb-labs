@@ -1523,12 +1523,27 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
         getGatewayOrigin: () => 'http://127.0.0.1:4000',
         getRbac: () => ({
           bootstrapTenantId: 'tenant-a',
+          users: {
+            getById: async () => ({
+              userId: 'member-1',
+              tenantId: 'tenant-a',
+              email: 'member-1@example.com',
+              passwordHash: '',
+              status: 'active',
+              isOwner: false,
+              createdAt: '',
+              updatedAt: '',
+            }),
+          },
+          sessions: {
+            hasActiveFamily: async () => true,
+          },
           pdp: {
             authorize: vi.fn(async ({ action }: { action: string }) => ({
               allow: allowMemberRead && (action === PERMISSIONS.PROJECTS_READ || action === PERMISSIONS.PLATFORM_SETTINGS_READ),
               reason: 'revocation test',
             })),
-          } as never,
+          } as unknown as import('@kb-labs/gateway-auth').UnifiedPolicyDecisionPoint,
         }),
       }));
 
@@ -1847,7 +1862,16 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
         getRbac: () => ({
           bootstrapTenantId: 'tenant-a',
           users: {
-            getById: async () => ({ userId: 'proj-admin', tenantId: 'tenant-a', status: 'active', isOwner: false } as never),
+            getById: async () => ({
+              userId: 'proj-admin',
+              tenantId: 'tenant-a',
+              email: 'proj-admin@example.com',
+              passwordHash: '',
+              status: 'active',
+              isOwner: false,
+              createdAt: '',
+              updatedAt: '',
+            }),
           },
           sessions: {
             hasActiveFamily: async () => sessionActive,
@@ -1857,7 +1881,7 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
               allow: allowWrite && (action === PERMISSIONS.PROJECTS_READ || action === PERMISSIONS.PLUGINS_WRITE || action === PERMISSIONS.PLATFORM_SETTINGS_READ),
               reason: 'r2 test',
             })),
-          } as never,
+          } as unknown as import('@kb-labs/gateway-auth').UnifiedPolicyDecisionPoint,
         }),
       }));
 
@@ -1969,6 +1993,24 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
           assurance: 'browser-operator',
         };
       });
+      const getPluginManifests = () => [
+        {
+          pluginId: '@kb-labs/allowed-plugin',
+          manifest: {
+            permissions: {
+              platform: {
+                mcp: {
+                  call: [{ serverId: 'plat-r2', tools: ['ping'] }],
+                },
+              },
+            },
+          },
+        },
+        {
+          pluginId: '@kb-labs/no-mcp-plugin',
+          manifest: { permissions: {} },
+        },
+      ];
       await execApp.register(createPlatformMcpRoutes({
         platformRoot,
         registry,
@@ -1977,6 +2019,7 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
         oauthService,
         getGatewayOrigin: () => 'http://127.0.0.1:4000',
         verifyProjectRuntimeToken: (pid, tok) => pid === projectId && tok === runtimeToken,
+        getPluginManifests,
       }));
 
       const missingTokExec = await execApp.inject({
@@ -1987,13 +2030,28 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       });
       expect(missingTokExec.statusCode).toBe(403);
 
+      // Unregistered plugin or plugin lacking capability -> 403
+      for (const deniedPlugin of ['@kb-labs/unknown-plugin', '@kb-labs/no-mcp-plugin']) {
+        const deniedRes = await execApp.inject({
+          method: 'POST',
+          url: '/api/v1/platform/mcp/execute',
+          headers: {
+            cookie: 'kb_access=opaque_cookie',
+            'x-kb-project-runtime-token': runtimeToken,
+            'x-kb-mcp-plugin-id': deniedPlugin,
+          },
+          payload: { projectId, serverId: 'plat-r2', method: 'tools/call', params: { name: 'ping', arguments: {} } },
+        });
+        expect(deniedRes.statusCode).toBe(403);
+      }
+
       const runtimeList = await execApp.inject({
         method: 'POST',
         url: '/api/v1/platform/mcp/execute',
         headers: {
           cookie: 'kb_access=opaque_cookie',
           'x-kb-project-runtime-token': runtimeToken,
-          'x-kb-mcp-plugin-id': '@kb-labs/test-plugin',
+          'x-kb-mcp-plugin-id': '@kb-labs/allowed-plugin',
         },
         payload: { projectId, serverId: 'plat-r2', method: 'tools/list', params: {} },
       });
@@ -2007,7 +2065,7 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
         headers: {
           cookie: 'kb_access=opaque_cookie',
           'x-kb-project-runtime-token': runtimeToken,
-          'x-kb-mcp-plugin-id': '@kb-labs/test-plugin',
+          'x-kb-mcp-plugin-id': '@kb-labs/allowed-plugin',
         },
         payload: { projectId, serverId: 'plat-r2', method: 'tools/call', params: { name: 'ping', arguments: {} } },
       });
@@ -2016,7 +2074,7 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(runtimeCall.json().data.result.structuredContent).toEqual({ 'k_[REDACTED]': 'v_[REDACTED]' });
       await execApp.close();
 
-      // 6) Secured callback with missing PDP fails closed
+      // 6) Secured callback with missing PDP/users/sessions fails closed
       const noPdpApp = Fastify();
       await noPdpApp.register(createPlatformMcpRoutes({
         platformRoot,
@@ -2040,8 +2098,89 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       });
       expect(nopdpCb.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
       await noPdpApp.close();
+
+      // 7) Secured callback with PDP present but missing users/sessions stores fails closed
+      const missingStoresApp = Fastify();
+      await missingStoresApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: true,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+        getRbac: () => ({
+          bootstrapTenantId: 'tenant-a',
+          pdp: {
+            authorize: vi.fn(async () => ({ allow: true, reason: 'ok' })),
+          } as unknown as import('@kb-labs/gateway-auth').UnifiedPolicyDecisionPoint,
+        }),
+      }));
+      const fakeStarted2 = await oauthService.startAuthorization({
+        server: platServerConfig,
+        identity: { tenantId: 'tenant-a', scope: 'platform', userId: 'proj-admin', serverId: 'plat-r2', grantKind: 'per-user' },
+        actorId: 'proj-admin',
+        sessionBinding: crypto.createHash('sha256').update('tx_nostores', 'utf8').digest('hex'),
+      });
+      const nsState = new URL(fakeStarted2.authorizationUrl).searchParams.get('state')!;
+      const nsCb = await missingStoresApp.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/oauth/callback?state=${encodeURIComponent(nsState)}&code=c4&iss=${encodeURIComponent(mockBaseUrl)}`,
+        headers: { cookie: 'kb_mcp_oauth_tx=tx_nostores' },
+      });
+      expect(nsCb.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
+      await missingStoresApp.close();
     } finally {
       await new Promise<void>((r) => mockServer.close(() => r()));
     }
+  });
+
+  // case: S-436.3
+  it('detects multi-tenant host mode and enforces allowedRemoteDomains on proposal approval', async () => {
+    const { resolveMultiTenantHostFlag } = await import('../platform-mcp-routes.js');
+    const { McpServerProposalService } = await import('../mcp-server-proposals.js');
+    const { saveMcpPolicy } = await import('@kb-labs/core-config');
+
+    expect(resolveMultiTenantHostFlag(undefined, {})).toBe(false);
+    expect(resolveMultiTenantHostFlag(undefined, { KB_MULTI_TENANT: 'true' })).toBe(true);
+    expect(resolveMultiTenantHostFlag({ gateway: { tenants: { mode: 'multi' } } }, {})).toBe(true);
+    expect(resolveMultiTenantHostFlag({ gateway: { tenants: { subdomainPattern: '*.example.com' } } }, {})).toBe(true);
+
+    const platformRoot = await makeTempDir();
+    await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+    const fakeActivity = {
+      execute: vi.fn(async (_ctx: unknown, op: string) => {
+        if (op === 'activity.create') {
+          return { activityId: 'act_dom', id: 'act_dom' };
+        }
+        return { interactionId: 'int_dom', id: 'int_dom', operatorOnly: true };
+      }),
+    };
+    const service = new McpServerProposalService({
+      platformRoot,
+      activity: fakeActivity as unknown as import('@kb-labs/core-platform').ActivityService,
+      securedMode: true,
+    });
+    const proposal = await service.create({
+      scope: 'platform',
+      tenantId: 'tenant-a',
+      requestedByActorId: 'member-1',
+      operation: 'add',
+      serverId: 'later-blocked',
+      config: {
+        id: 'later-blocked',
+        name: 'Later Blocked',
+        transport: 'http',
+        url: 'https://blocked.example.com/mcp',
+        enabled: true,
+        allowedTools: [],
+      },
+    });
+    // Tighten domain policy after proposal creation: approval MUST reject it.
+    await saveMcpPolicy(
+      platformRoot,
+      { allowedRemoteDomains: ['allowed.example.com'] },
+      { securedMode: true },
+    );
+    await expect(service.approve(proposal.proposalId, 'owner-1')).rejects.toThrow(/allowedRemoteDomains/i);
   });
 });

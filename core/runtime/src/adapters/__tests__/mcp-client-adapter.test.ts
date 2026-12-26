@@ -254,4 +254,34 @@ describe('PlatformMcpClient (ADR-0068 / S-428)', () => {
       { serverId: 'figma', method: 'tools/call', params: { name: 'get_file', arguments: { id: '123' } } },
     ]);
   });
+
+  // case: S-436.3
+  it('enforces allowedRemoteDomains policy during non-OAuth runtime execution', async () => {
+    const { saveMcpPolicy } = await import('@kb-labs/core-config');
+    const platformRoot = await makeTempDir();
+    const projectStateDir = await makeTempDir();
+    await savePlatformMcpServer(platformRoot, {
+      id: 'blocked-non-oauth',
+      name: 'Blocked',
+      transport: 'http',
+      url: 'https://blocked.example.com/mcp',
+      enabled: true,
+      allowedTools: ['ping'],
+    });
+    await saveMcpPolicy(
+      platformRoot,
+      { allowedRemoteDomains: ['allowed.example.com'] },
+      { securedMode: true },
+    );
+
+    const client = new PlatformMcpClient({
+      platformRoot,
+      projectStateDir,
+      cwd: projectStateDir,
+      securedMode: false,
+    });
+    await expect(
+      client.callTool({ serverId: 'blocked-non-oauth', toolName: 'ping', arguments: {} }),
+    ).rejects.toThrow(/allowedRemoteDomains/i);
+  });
 });

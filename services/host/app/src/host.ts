@@ -83,7 +83,11 @@ import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes
 import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
-import { authorizeMcpProposalActor, createPlatformMcpRoutes } from "./platform-mcp-routes.js";
+import {
+  authorizeMcpProposalActor,
+  createPlatformMcpRoutes,
+  resolveMultiTenantHostFlag,
+} from "./platform-mcp-routes.js";
 import { McpCatalogService } from "./mcp-catalog-service.js";
 import { McpOAuthService } from "./mcp-oauth-service.js";
 import { McpServerProposalService } from "./mcp-server-proposals.js";
@@ -861,10 +865,14 @@ export async function createHostConfig(
       const launcherClient =
         options.launcherClient ??
         createLauncherControlClient({ platformRoot: ctx.platformRoot });
+      const multiTenantHost = resolveMultiTenantHostFlag(
+        ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
+      );
       const platformAdaptersRoutes = createPlatformAdaptersRoutes({
         platformRoot: ctx.platformRoot,
         bootId,
         authEnabled,
+        multiTenantHost,
         launcherClient,
         activity: pluginActivity,
         platformConfig: ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
@@ -939,6 +947,7 @@ export async function createHostConfig(
             proposal,
             pdp: hostRbacDeps.pdp,
             bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+            multiTenantHost,
             authEnabled,
           });
         },
@@ -972,6 +981,7 @@ export async function createHostConfig(
         platformRoot: ctx.platformRoot,
         registry,
         authEnabled,
+        multiTenantHost,
         docs: sharedDocs,
         activity: mcpActivity,
         proposalService: mcpServerProposals,
@@ -979,6 +989,7 @@ export async function createHostConfig(
         oauthService: mcpOAuthService,
         catalogService: mcpCatalogService,
         getGatewayOrigin: resolveGatewayOrigin,
+        getPluginManifests: () => ctx.runtime.catalog.snapshot().manifests,
         getRbac: () =>
           hostRbacDeps
             ? {

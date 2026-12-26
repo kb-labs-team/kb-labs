@@ -512,5 +512,19 @@
     "oauthShared": "Shared service account",
     "oauthSharedWarning": "A shared service-account token lets authorized members and delegated automations access this server using the account you authorize.",
     "verified": "Verified"
+  },
+  "mcpImport": {
+    "issues": {
+      "INVALID_JSON": "Input is not valid JSON.",
+      "UNSUPPORTED_SCHEMA": "Unsupported mcp.json schema. Expected { mcpServers: ... } or { servers: ... }.",
+      "INVALID_SERVER_ID": "Server ID is invalid or collides with an existing shared server.",
+      "INVALID_ENTRY": "Server entry configuration is invalid.",
+      "PLAINTEXT_SECRET": "Plaintext credentials or reserved Host variables are not allowed. Use ${KB_MCP_*} references.",
+      "STDIO_FORBIDDEN": "Local stdio MCP servers are forbidden in secured mode.",
+      "HTTP_FORBIDDEN": "Remote MCP servers must use HTTPS in secured mode.",
+      "DOMAIN_BLOCKED": "Target domain is blocked by security policy or allowedRemoteDomains.",
+      "USER_HOST_REF_FORBIDDEN": "Personal MCP connections cannot reference Host environment variables or header secret refs.",
+      "URL_CREDENTIALS_FORBIDDEN": "Remote URLs must not contain embedded credentials, query strings, or fragments."
+    }
   }
 }

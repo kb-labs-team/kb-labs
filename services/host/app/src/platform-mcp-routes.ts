@@ -176,6 +176,47 @@ const COOKIE_CSRF = "kb_csrf";
 const COOKIE_OAUTH_TX = "kb_mcp_oauth_tx";
 const OAUTH_CALLBACK_PATH = "/api/v1/platform/mcp/oauth/callback";
 
+export function resolveMultiTenantHostFlag(
+  effectiveConfig: Record<string, unknown> | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.KB_MULTI_TENANT === "true" || env.KB_TENANCY_MODE === "multi") {
+    return true;
+  }
+  const gateway = isRecord(effectiveConfig?.gateway) ? effectiveConfig.gateway : undefined;
+  const tenants = isRecord(gateway?.tenants) ? gateway.tenants : undefined;
+  if (!tenants) {
+    return false;
+  }
+  if (tenants.mode === "multi" || tenants.enabled === true) {
+    return true;
+  }
+  if (typeof tenants.subdomainPattern === "string" && tenants.subdomainPattern.trim().length > 0) {
+    return true;
+  }
+  if (Array.isArray(tenants.list) && tenants.list.length > 1) {
+    return true;
+  }
+  if (isRecord(tenants.byId) && Object.keys(tenants.byId).length > 1) {
+    return true;
+  }
+  return false;
+}
+
+export interface PluginMcpCapabilityManifestEntry {
+  readonly pluginId: string;
+  readonly manifest: {
+    readonly permissions?: {
+      readonly platform?: {
+        readonly mcp?: {
+          readonly discover?: boolean;
+          readonly call?: boolean | ReadonlyArray<{ readonly serverId: string; readonly tools?: readonly string[] }>;
+        };
+      };
+    };
+  };
+}
+
 export interface PlatformMcpRoutesOptions {
   readonly platformRoot: string;
   readonly registry: IProjectRegistry;
@@ -189,6 +230,7 @@ export interface PlatformMcpRoutesOptions {
   readonly oauthService?: McpOAuthService;
   readonly catalogService?: McpCatalogService;
   readonly getGatewayOrigin?: () => string | undefined;
+  readonly getPluginManifests?: () => ReadonlyArray<PluginMcpCapabilityManifestEntry>;
   readonly getRbac?: () => {
     readonly pdp?: UnifiedPolicyDecisionPoint;
     readonly users?: Pick<UsersStore, "getById">;
@@ -1603,28 +1645,26 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               // before vault persistence.
               const rbac = options.getRbac?.();
               if (options.authEnabled) {
-                if (!rbac?.pdp) {
-                  throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Authorization provider unavailable.");
+                if (!rbac?.pdp || !rbac.users || !rbac.sessions) {
+                  throw new McpOAuthError(
+                    "KB_MCP_OAUTH_UNAUTHORIZED",
+                    "Authoritative authorization, user, and session stores are required.",
+                  );
                 }
-                let isOwner = false;
-                if (rbac.users) {
-                  const liveUser = await rbac.users.getById(pending.actorId);
-                  if (
-                    !liveUser
-                    || liveUser.tenantId !== pending.identity.tenantId
-                    || (liveUser.status && liveUser.status !== "active")
-                  ) {
-                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating user is no longer active.");
-                  }
-                  isOwner = Boolean(liveUser.isOwner);
+                const liveUser = await rbac.users.getById(pending.actorId);
+                if (
+                  !liveUser
+                  || liveUser.tenantId !== pending.identity.tenantId
+                  || (liveUser.status && liveUser.status !== "active")
+                ) {
+                  throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating user is no longer active.");
                 }
-                if (rbac.sessions) {
-                  if (
-                    !pending.initiatingSessionFamilyId
-                    || !(await rbac.sessions.hasActiveFamily(pending.initiatingSessionFamilyId, pending.actorId))
-                  ) {
-                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating session has been revoked.");
-                  }
+                const isOwner = Boolean(liveUser.isOwner);
+                if (
+                  !pending.initiatingSessionFamilyId
+                  || !(await rbac.sessions.hasActiveFamily(pending.initiatingSessionFamilyId, pending.actorId))
+                ) {
+                  throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating session has been revoked.");
                 }
                 const pendingPrincipal: AuthenticatedPrincipal = {
                   kind: "human",
@@ -1953,9 +1993,60 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
         if (!verifiedRuntimeDelegation && parseCookieValue(cookieHeader, COOKIE_ACCESS) && !verifyBrowserOriginAndCsrf(request, reply)) {
           return reply;
         }
+        // Independently verify originating plugin MCP capability at Host (P1-3).
+        let effectiveAllowedTools: readonly string[] = server.allowedTools;
+        const requirePluginCapability = Boolean(options.getPluginManifests || options.authEnabled);
+        if (requirePluginCapability) {
+          const pluginEntry = pluginId
+            ? options.getPluginManifests?.().find((entry) => entry.pluginId === pluginId)
+            : undefined;
+          if (!options.getPluginManifests || !pluginEntry) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "platform.mcp" },
+                message: "Plugin capability could not be verified for Host-side MCP execution.",
+              }),
+            );
+          }
+          const grant = pluginEntry.manifest.permissions?.platform?.mcp;
+          const serverGrant = Array.isArray(grant?.call)
+            ? grant.call.find((entry) => entry.serverId === serverId)
+            : undefined;
+          if (method === "tools/list") {
+            const canList = grant?.discover === true || grant?.call === true || Boolean(serverGrant);
+            if (!canList) {
+              return sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: `platform.mcp.discover:${serverId}` },
+                  message: `Plugin "${pluginId}" lacks MCP capability to list tools on "${serverId}".`,
+                }),
+              );
+            }
+            if (!grant?.discover && serverGrant?.tools) {
+              const pluginToolSet = new Set(serverGrant.tools);
+              effectiveAllowedTools = server.allowedTools.filter((name) => pluginToolSet.has(name));
+            }
+          } else {
+            const toolName = typeof params.name === "string" ? params.name : "";
+            const canCall =
+              grant?.call === true
+              || Boolean(serverGrant && (!serverGrant.tools || serverGrant.tools.includes(toolName)));
+            if (!toolName || !canCall) {
+              return sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: `platform.mcp.call:${serverId}:${toolName}` },
+                  message: `Plugin "${pluginId}" lacks MCP capability for "${serverId}.${toolName}".`,
+                }),
+              );
+            }
+          }
+        }
         if (method === "tools/call") {
           const toolName = typeof params.name === "string" ? params.name : "";
-          if (!toolName || !server.allowedTools.includes(toolName)) {
+          if (!toolName || !effectiveAllowedTools.includes(toolName)) {
             return sendEnvelope(
               reply,
               createErrorEnvelope("KB_AUTH_FORBIDDEN", {
@@ -2024,7 +2115,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           });
           const secrets = collectMcpSecrets(server, env, token);
           return sendData(reply, {
-            result: sanitizeMcpRpcResult(method, rawResult, server.allowedTools, secrets),
+            result: sanitizeMcpRpcResult(method, rawResult, effectiveAllowedTools, secrets),
           });
         } catch (err) {
           if (err instanceof McpTargetError) {

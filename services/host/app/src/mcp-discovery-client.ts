@@ -494,21 +494,30 @@ async function discoverSseMcp(
             }
             pending.set(id, { resolve, reject });
           });
+      responsePromise.catch(() => undefined);
       const bodyStr = JSON.stringify(
         id === null
           ? { jsonrpc: "2.0", method, ...(params ? { params } : {}) }
           : { jsonrpc: "2.0", id, method, ...(params ? { params } : {}) },
       );
-      const postRes = await requestPinned(messageTarget, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": String(Buffer.byteLength(bodyStr)),
-          ...headers,
-        },
-        body: bodyStr,
-        signal: controller.signal,
-      });
+      let postRes: { status: number; headers: http.IncomingHttpHeaders; body: http.IncomingMessage };
+      try {
+        postRes = await requestPinned(messageTarget, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(Buffer.byteLength(bodyStr)),
+            ...headers,
+          },
+          body: bodyStr,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (id !== null) {
+          pending.delete(id);
+        }
+        throw err;
+      }
       postRes.body.destroy();
       if (postRes.status < 200 || postRes.status >= 300) {
         if (id !== null) {
@@ -823,20 +832,29 @@ export async function executeHostMcpRpc(
               }
               pending.set(id, { resolve, reject });
             });
+        promise.catch(() => undefined);
         const bodyStr = JSON.stringify(
           id === null ? { jsonrpc: "2.0", method: m, ...(p ? { params: p } : {}) } : { jsonrpc: "2.0", id, method: m, ...(p ? { params: p } : {}) },
         );
-        const postRes = await requestPinned(messageTarget, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Content-Length": String(Buffer.byteLength(bodyStr)),
-            ...headers,
-          },
-          body: bodyStr,
-          signal: controller.signal,
-        });
-        postRes.body.resume();
+        let postRes: { status: number; headers: http.IncomingHttpHeaders; body: http.IncomingMessage };
+        try {
+          postRes = await requestPinned(messageTarget, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Content-Length": String(Buffer.byteLength(bodyStr)),
+              ...headers,
+            },
+            body: bodyStr,
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (id !== null) {
+            pending.delete(id);
+          }
+          throw err;
+        }
+        postRes.body.destroy();
         if (postRes.status < 200 || postRes.status >= 300) {
           if (id !== null) {
             pending.delete(id);

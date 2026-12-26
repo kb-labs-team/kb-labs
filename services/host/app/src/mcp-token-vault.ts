@@ -284,6 +284,9 @@ function decryptSecret(
   }
 }
 
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+
 function isValidEncryptedBlob(raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return false;
@@ -291,9 +294,9 @@ function isValidEncryptedBlob(raw: unknown): boolean {
   const b = raw as Record<string, unknown>;
   return (
     typeof b.keyId === "string" && b.keyId.length > 0
-    && typeof b.iv === "string" && b.iv.length > 0
-    && typeof b.tag === "string" && b.tag.length > 0
-    && typeof b.ciphertext === "string" && b.ciphertext.length > 0
+    && typeof b.iv === "string" && BASE64_RE.test(b.iv) && Buffer.from(b.iv, "base64").length === 12
+    && typeof b.tag === "string" && BASE64_RE.test(b.tag) && Buffer.from(b.tag, "base64").length === 16
+    && typeof b.ciphertext === "string" && b.ciphertext.length > 0 && BASE64_RE.test(b.ciphertext)
   );
 }
 
@@ -306,10 +309,13 @@ function isValidVaultEntry(key: string, raw: unknown): boolean {
     e.grantKey === key
     && typeof e.tenantId === "string" && e.tenantId.length > 0
     && (e.scope === "platform" || e.scope === "project" || e.scope === "user")
+    && typeof e.projectId === "string" && (e.scope === "platform" ? e.projectId === "" : e.projectId.length > 0)
+    && typeof e.userId === "string" && e.userId.length > 0
     && typeof e.serverId === "string" && e.serverId.length > 0
     && (e.grantKind === "per-user" || e.grantKind === "service-account")
     && typeof e.issuer === "string" && e.issuer.length > 0
     && typeof e.resource === "string" && e.resource.length > 0
+    && typeof e.configFingerprint === "string" && HEX_64_RE.test(e.configFingerprint)
     && typeof e.generation === "string" && e.generation.length > 0
     && typeof e.revision === "number" && Number.isInteger(e.revision) && e.revision >= 1
     && typeof e.connectedAt === "string" && e.connectedAt.length > 0
