@@ -158,6 +158,33 @@ describe('InMemoryCache', () => {
         vi.useRealTimers();
       }
     });
+
+    it('grants strictly one winner for concurrent calls on an absent or expired key', async () => {
+      const absentResults = await Promise.all([
+        cache.setIfNotExists('race', 'owner-a'),
+        cache.setIfNotExists('race', 'owner-b'),
+      ]);
+      expect(absentResults.filter(Boolean)).toHaveLength(1);
+      expect(absentResults.filter((r) => !r)).toHaveLength(1);
+      const absentWinner = absentResults[0] ? 'owner-a' : 'owner-b';
+      expect(await cache.get('race')).toBe(absentWinner);
+
+      vi.useFakeTimers();
+      try {
+        await cache.set('expired-race', 'old', 1000);
+        vi.advanceTimersByTime(1001);
+        const expiredResults = await Promise.all([
+          cache.setIfNotExists('expired-race', 'owner-a', 5000),
+          cache.setIfNotExists('expired-race', 'owner-b', 5000),
+        ]);
+        expect(expiredResults.filter(Boolean)).toHaveLength(1);
+        expect(expiredResults.filter((r) => !r)).toHaveLength(1);
+        const expiredWinner = expiredResults[0] ? 'owner-a' : 'owner-b';
+        expect(await cache.get('expired-race')).toBe(expiredWinner);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('refreshIfEquals', () => {

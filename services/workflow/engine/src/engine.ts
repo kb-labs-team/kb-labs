@@ -128,6 +128,7 @@ export class WorkflowEngine {
   private readonly activityProgressUpdates = new Map<string, Promise<void>>()
   private readonly pendingActivityProjections = new Set<string>()
   private readonly activeConcurrencyRuns = new Map<string, string>()
+  private readonly uncertainRecoveryLeases = new Map<string, string>()
   private disposing = false
   private activityDeliveryRunning = false
 
@@ -2537,8 +2538,64 @@ export class WorkflowEngine {
     await this.reconcileDurableRuns(false)
   }
 
+  private isQueuedJobEligibleForDispatch(job: JobRun): boolean {
+    return (
+      job.status === 'queued'
+      && !job.blocked
+      && !job.recoveryPending
+      && !this.jobHasUnknownOutcome(job)
+      && (job.pendingDependencies?.length ?? 0) === 0
+    )
+  }
+
+  private async scheduleMissingQueuedJobsForRun(run: WorkflowRun): Promise<void> {
+    const queuedJobs = run.jobs.filter((job) => this.isQueuedJobEligibleForDispatch(job))
+    if (queuedJobs.length === 0) {
+      return
+    }
+    const missingJobs = await this.filterUnscheduledJobs(queuedJobs)
+    if (missingJobs.length === 0) {
+      return
+    }
+    const runToSchedule = missingJobs.length === run.jobs.length
+      ? run
+      : { ...run, jobs: missingJobs }
+    await this.scheduler.scheduleRun(runToSchedule)
+  }
+
+  private async revalidateUncertainRecoveryLeases(): Promise<void> {
+    for (const [group, runId] of this.uncertainRecoveryLeases) {
+      let fresh: WorkflowRun | null
+      try {
+        fresh = await this.stateStore.getRun(runId)
+      } catch (error) {
+        this.logger.warn(
+          'Unable to revalidate uncertain recovery lease; retaining lease',
+          {
+            concurrencyGroup: group,
+            runId,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        )
+        continue
+      }
+      if (!fresh || isTerminal(fresh.status, 'run') || !this.ownsRun(fresh)) {
+        await this.releaseSafely(group, runId)
+        this.activeConcurrencyRuns.delete(runId)
+        if (this.uncertainRecoveryLeases.get(group) === runId) {
+          this.uncertainRecoveryLeases.delete(group)
+        }
+        continue
+      }
+      if (this.uncertainRecoveryLeases.get(group) === runId) {
+        this.uncertainRecoveryLeases.delete(group)
+      }
+    }
+  }
+
   private async reconcileDurableRuns(recoverDispatch: boolean): Promise<void> {
     if (!this.options.documentDatabase) { return }
+    await this.revalidateUncertainRecoveryLeases()
     if (!recoverDispatch) {
       for (const id of this.pendingActivityProjections) {
         const run = await this.stateStore.getRun(id)
@@ -2677,7 +2734,7 @@ export class WorkflowEngine {
 
     for (const [group, groupRuns] of groups) {
       const activeOrParkedRuns = groupRuns.filter((candidate) => this.shouldRenewConcurrencyForRun(candidate))
-      const activeRunId = await this.concurrency.getActiveRun(group)
+      let activeRunId = await this.concurrency.getActiveRun(group)
       if (activeRunId !== null) {
         const ownedActive = activeOrParkedRuns.find((candidate) => candidate.id === activeRunId)
         if (ownedActive) {
@@ -2687,11 +2744,29 @@ export class WorkflowEngine {
           } else {
             this.activeConcurrencyRuns.delete(ownedActive.id)
           }
+        } else if (!groupRuns.some((candidate) => candidate.id === activeRunId)) {
+          try {
+            const activeRun = await this.stateStore.getRun(activeRunId)
+            if (activeRun && this.ownsRun(activeRun) && isTerminal(activeRun.status, 'run')) {
+              await this.releaseSafely(group, activeRunId)
+              this.activeConcurrencyRuns.delete(activeRunId)
+              activeRunId = await this.concurrency.getActiveRun(group)
+            }
+          } catch (error) {
+            this.logger.warn(
+              'Unable to verify active concurrency group owner; retaining lease',
+              {
+                concurrencyGroup: group,
+                runId: activeRunId,
+                error: error instanceof Error ? error.message : String(error),
+              },
+            )
+          }
         }
       }
 
       const queuedCandidates = groupRuns.filter((candidate) =>
-        candidate.jobs.some((job) => job.status === 'queued' && !job.blocked),
+        candidate.jobs.some((job) => this.isQueuedJobEligibleForDispatch(job)),
       )
       if (queuedCandidates.length === 0) {
         continue
@@ -2699,23 +2774,14 @@ export class WorkflowEngine {
 
       if (activeRunId !== null) {
         // Recover a run that acquired the lease before throwing a lost acknowledgement
-        // and was therefore never removed from the queue or dispatched.
-        const ownedQueuedRun = queuedCandidates.find(
-          (candidate) =>
-            candidate.id === activeRunId
-            && candidate.status === 'queued'
-            && !this.isRunActiveOrParked(candidate),
-        )
-        if (ownedQueuedRun && !alreadyScheduled.has(ownedQueuedRun.id)) {
-          await this.concurrency.removeFromQueue(group, ownedQueuedRun.id)
-          const queuedJobs = ownedQueuedRun.jobs.filter((job) => job.status === 'queued' && !job.blocked)
-          const missingJobs = await this.filterUnscheduledJobs(queuedJobs)
-          if (missingJobs.length > 0) {
-            const runToSchedule = missingJobs.length === ownedQueuedRun.jobs.length
-              ? ownedQueuedRun
-              : { ...ownedQueuedRun, jobs: missingJobs }
-            await this.scheduler.scheduleRun(runToSchedule)
+        // and was therefore never removed from the queue or dispatched, as well as an
+        // active/running parent with eligible queued jobs missing from the scheduler.
+        const ownedRun = queuedCandidates.find((candidate) => candidate.id === activeRunId)
+        if (ownedRun && !alreadyScheduled.has(ownedRun.id)) {
+          if (ownedRun.status === 'queued' && !this.isRunActiveOrParked(ownedRun)) {
+            await this.concurrency.removeFromQueue(group, ownedRun.id)
           }
+          await this.scheduleMissingQueuedJobsForRun(ownedRun)
         }
         continue
       }
@@ -2726,6 +2792,9 @@ export class WorkflowEngine {
         const acquired = await this.acquireRecoveryLease(group, activeOrParked.id, true)
         if (acquired) {
           this.activeConcurrencyRuns.set(activeOrParked.id, group)
+          if (!alreadyScheduled.has(activeOrParked.id)) {
+            await this.scheduleMissingQueuedJobsForRun(activeOrParked)
+          }
           for (const candidate of queuedCandidates) {
             if (candidate.id !== activeOrParked.id) {
               await this.concurrency.enqueue(group, candidate.id)
@@ -2829,6 +2898,9 @@ export class WorkflowEngine {
       // inconclusive read.
       try {
         const afterError = await this.stateStore.getRun(runId)
+        if (this.uncertainRecoveryLeases.get(group) === runId) {
+          this.uncertainRecoveryLeases.delete(group)
+        }
         if (
           !afterError
           || isTerminal(afterError.status, 'run')
@@ -2839,6 +2911,7 @@ export class WorkflowEngine {
           this.activeConcurrencyRuns.delete(runId)
         }
       } catch (checkError) {
+        this.uncertainRecoveryLeases.set(group, runId)
         this.logger.warn(
           'Unable to verify run eligibility after ambiguous concurrency acquire failure; retaining potential lease',
           {
@@ -2858,7 +2931,9 @@ export class WorkflowEngine {
       after = await this.stateStore.getRun(runId)
     } catch (error) {
       // A failed post-acquire read does not prove the run stopped. Retain
-      // ownership so competing runs cannot execute concurrently.
+      // ownership so competing runs cannot execute concurrently, and track it
+      // for revalidation on subsequent healthy reconciliation ticks.
+      this.uncertainRecoveryLeases.set(group, runId)
       this.logger.warn(
         'Failed to revalidate run eligibility after acquiring recovery lease; retaining lease',
         {
@@ -2868,6 +2943,9 @@ export class WorkflowEngine {
         },
       )
       throw error
+    }
+    if (this.uncertainRecoveryLeases.get(group) === runId) {
+      this.uncertainRecoveryLeases.delete(group)
     }
     if (
       !after
@@ -2926,6 +3004,8 @@ export class WorkflowEngine {
     if (this.options.documentDatabase) {
       await this.stateStore.writeDaemonOwnerLease(this.instanceId)
       await this.reconcileDurableRuns(true)
+    } else {
+      await this.revalidateUncertainRecoveryLeases()
     }
     const priorLease = this.options.documentDatabase ? null : await this.stateStore.getDaemonLease()
     if (priorLease && priorLease.instanceId !== this.instanceId) {
