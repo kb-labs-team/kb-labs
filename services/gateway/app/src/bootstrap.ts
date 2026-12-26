@@ -220,6 +220,19 @@ export async function startGateway(
       : [],
   });
 
+  // 2b. Fail fast on missing required serviceTransport before initializing
+  // auth/RBAC/host/pressure stores and background handles.
+  const serviceTransport =
+    platform.getAdapter<IServiceTransport>("serviceTransport");
+  if (!serviceTransport) {
+    throw new Error(
+      "Gateway requires the serviceTransport adapter. " +
+        "Configure it in kb.config.json:\n" +
+        '  "adapters": { "serviceTransport": "@kb-labs/adapters-service-transport-http" },\n' +
+        '  "adapterOptions": { "serviceTransport": { "services": { "rest": { "url": "http://127.0.0.1:5050" }, ... } } }',
+    );
+  }
+
   // 3. Create persistent host store backed by the platform document database.
   const configuredDocs =
     options.documentDatabase ?? platform.getAdapter<IDocumentDatabase>("documentDatabase");
@@ -766,19 +779,7 @@ export async function startGateway(
     logger.warn("Resource broker unavailable — pressure control disabled");
   }
 
-  // 9. Get service transport from platform adapter.
-  const serviceTransport =
-    platform.getAdapter<IServiceTransport>("serviceTransport");
-  if (!serviceTransport) {
-    throw new Error(
-      "Gateway requires the serviceTransport adapter. " +
-        "Configure it in kb.config.json:\n" +
-        '  "adapters": { "serviceTransport": "@kb-labs/adapters-service-transport-http" },\n' +
-        '  "adapterOptions": { "serviceTransport": { "services": { "rest": { "url": "http://127.0.0.1:5050" }, ... } } }',
-    );
-  }
-
-  // 10. Create server
+  // 9. Create server
   const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
   const installationId = process.env.KB_INSTALLATION_ID;
   if (installedIdentity && !installationId) {
