@@ -1159,7 +1159,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-442.4, P0-5-A
+  // probe: S-442.4, P0-5-A
   it("worker registers builtin:wait-event in waiting state, parks job/step, then fetches pre-arrival events through deliverEvent", async () => {
     const callOrder: string[] = [];
     const origRegister = waitEventStore.registerWait.bind(waitEventStore);
@@ -1284,7 +1284,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     });
   });
 
-  // case: V3-07
+  // probe: V3-07
   it("wait-event timeout with onTimeout=fail cascades downstream cancellation, fails run, and releases concurrency", async () => {
     if (worker) {
       await worker.stop();
@@ -1414,7 +1414,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     await engine.cancelRun(run2.id);
   });
 
-  // case: P0-5-D
+  // probe: P0-5-D
   it("settleWaitEventStep idempotently recovers already-settled steps with matching waitId and rejects mismatched waitId", async () => {
     if (worker) {
       await worker.stop();
@@ -1698,7 +1698,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     expect(stepB?.resolvedInputs?.fromUnlistedJob).toBe("");
   });
 
-  // case: V2-06
+  // probe: V2-06
   it("keeps wait reclaimable in settling and re-enqueues successor when scheduleRun fails during concurrency handoff", async () => {
     if (worker) {
       await worker.stop();
@@ -1840,7 +1840,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     await engine.cancelRun(run2.id);
   });
 
-  // case: V2-01-C
+  // probe: V2-01-C
   it("settleWaitEventStep re-acquires/refreshes concurrencyGroup lease when a parked waiting_child run resumes", async () => {
     if (worker) {
       await worker.stop();
@@ -1938,7 +1938,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     await engine.cancelRun(run.id);
   });
 
-  // case: V2-01-C
+  // probe: V2-01-C
   it("settleWaitEventStep honors boolean false from ensureConcurrencyLease on both initial and replay settlement without enqueueing", async () => {
     if (worker) {
       await worker.stop();
@@ -2064,7 +2064,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     await engine.cancelRun(run.id);
   });
 
-  // case: P0-5-B
+  // probe: P0-5-B
   it("POST /api/v1/events/wait-deliver propagates receivedAtMs so lookback windows are honored", async () => {
     const server = Fastify({ logger: false });
     registerAutomationsAPI({

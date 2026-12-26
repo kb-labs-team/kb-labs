@@ -95,7 +95,7 @@ describe('ConcurrencyManager', () => {
 });
 
 describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
-  // case: V2-01-C (Astra v6 P0 #3 cross-replica existing-owner refresh probe)
+  // probe: V2-01-C (Astra v6 P0 #3 cross-replica existing-owner refresh probe)
   it('refresh returns false and never overwrites when replica B replaces expired owner A before A refreshes', async () => {
     const docs = createInMemoryDocumentDatabase();
     const logger = new NoOpLogger();
@@ -211,7 +211,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgr.getActiveRun('grp')).toBe('run-B');
   });
 
-  // case: V2-01-C (Astra v8 P1-1 renew-only must never resurrect missing lease)
+  // probe: V2-01-C (Astra v8 P1-1 renew-only must never resurrect missing lease)
   it('refreshExisting returns false when lease is missing or owned by another run', async () => {
     const docs = createInMemoryDocumentDatabase();
     const logger = new NoOpLogger();
@@ -233,7 +233,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgr.getActiveRun('grp')).toBeNull();
   });
 
-  // case: V2-01-C (Astra v8 §4 cache-only managers over shared store via distinct facades)
+  // probe: V2-01-C (Astra v8 §4 cache-only managers over shared store via distinct facades)
   it('prevents stale refresh from overwriting new owner across separate ICache facade objects', async () => {
     const shared = new InMemoryCache();
     const logger = new NoOpLogger();
@@ -269,7 +269,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgrB.getActiveRun('grp')).toBeNull();
   });
 
-  // case: V2-01-C (Astra v9 §4 stale release must preserve B's replacement lease via deleteIfEquals)
+  // probe: V2-01-C (Astra v9 §4 stale release must preserve B's replacement lease via deleteIfEquals)
   it('preserves replacement lease when stale release runs after B acquires via deleteIfEquals', async () => {
     const shared = new InMemoryCache();
     const logger = new NoOpLogger();
@@ -318,7 +318,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgrA.getActiveRun('grp')).toBe('run-B');
   });
 
-  // case: V2-01-C (Astra v9 §4 ProjectScopedCache leaves optional atomic methods undefined when absent)
+  // probe: V2-01-C (Astra v9 §4 ProjectScopedCache leaves optional atomic methods undefined when absent)
   it('ProjectScopedCache leaves refreshIfEquals, deleteIfEquals, and replaceIfEquals undefined when underlying cache lacks them', () => {
     const basicCache = new MockCache();
     const scoped = new ProjectScopedCache(basicCache, 'proj-basic');
@@ -327,7 +327,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(scoped.replaceIfEquals).toBeUndefined();
   });
 
-  // case: V2-01-C (Astra v10 §4 stale cache replace must preserve B's replacement lease via replaceIfEquals)
+  // probe: V2-01-C (Astra v10 §4 stale cache replace must preserve B's replacement lease via replaceIfEquals)
   it('preserves replacement lease when stale replace(A -> C) runs after B acquires via replaceIfEquals', async () => {
     const shared = new InMemoryCache();
     const logger = new NoOpLogger();
@@ -375,7 +375,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgrA.getActiveRun('grp')).toBe('run-B');
   });
 
-  // case: V2-01-C (Astra v10 §4 cache-mode replace(null -> run) acquires cleanly via setIfNotExists)
+  // probe: V2-01-C (Astra v10 §4 cache-mode replace(null -> run) acquires cleanly via setIfNotExists)
   it('supports replace(null -> run) and matching replace(A -> C) when replaceIfEquals is present', async () => {
     const shared = new InMemoryCache();
     const scoped = new ProjectScopedCache(shared, 'proj-replace');
@@ -396,7 +396,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgr.getActiveRun('grp')).toBe('run-C');
   });
 
-  // case: V2-01-C (Astra v11 P1-4 empty-group acquisition must be atomic across distinct wrappers)
+  // probe: V2-01-C (Astra v11 P1-4 empty-group acquisition must be atomic across distinct wrappers)
   it('grants strictly one winner for concurrent replace(null -> run) and acquire() across distinct ProjectScopedCache wrappers', async () => {
     const shared = new InMemoryCache();
     const mgrA = new ConcurrencyManager(new ProjectScopedCache(shared, 'proj-empty-race'), new NoOpLogger());

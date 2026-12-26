@@ -523,7 +523,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
     expect(await store.reclaimStuckSettling(BASE_NOW_MS + 60_000, 10_000)).toEqual([])
   })
 
-  // case: P0-5
+  // probe: P0-5
   it('enforces per-wait lookbackMs on historical events so stale events only match eligible waits', async () => {
     const T = BASE_NOW_MS
 

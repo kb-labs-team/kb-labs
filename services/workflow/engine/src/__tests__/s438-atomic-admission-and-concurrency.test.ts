@@ -367,7 +367,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-A
+  // probe: V2-01-A
   it('recovers durable admission identity across cache loss before promoteAdmissionKey (storage & document store)', async () => {
     for (const mode of ['storage', 'document'] as const) {
       const localCache = new InMemoryCache()
@@ -411,7 +411,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     }
   })
 
-  // case: V2-01-B
+  // probe: V2-01-B
   it('re-acquires a free concurrency lock after enqueue when release raced ahead of enqueue', async () => {
     const first = await coordinator.submitAutomation(
       makeInput({
@@ -444,7 +444,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(await concurrencyManager.peekQueue('race-group')).toEqual([])
   })
 
-  // case: V2-01-C
+  // probe: V2-01-C
   it('restart dispatch recovery respects concurrency group ownership and acquires before scheduling', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -517,7 +517,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-A
+  // probe: V2-01-A
   it('enforces durable admission uniqueness when writer A stalls past 30s reservation TTL and writer B persists first', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engineA = new WorkflowEngine({
@@ -625,7 +625,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engineB.dispose()
   })
 
-  // case: V2-01-B
+  // probe: V2-01-B
   it('hands off concurrency group to a queued successor when admitted run persistence fails', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -693,7 +693,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C
+  // probe: V2-01-C
   it('restart recovery restores expired concurrency group ownership to parked waiting_child run and keeps queued successor queued', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine1 = new WorkflowEngine({
@@ -759,7 +759,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine2.dispose()
   })
 
-  // case: V2-01-A
+  // probe: V2-01-A
   it('cancel-in-progress duplicate admission never cancels its own winning run after reservation TTL expiry', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engineA = new WorkflowEngine({
@@ -842,7 +842,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engineB.dispose()
   })
 
-  // case: V2-01-A
+  // probe: V2-01-A
   it('cancel-in-progress retry loop avoids cancelling same-admission winner when contention swaps active owner', async () => {
     const coordinator = new RunCoordinator(cache, stateStore, concurrencyManager, logger)
     const input = makeInput({
@@ -912,7 +912,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     vi.restoreAllMocks()
   })
 
-  // case: V2-01-B
+  // probe: V2-01-B
   it('recovers stranded queued successor via reconcileAbandonedRuns after combined persistence and scheduling failure', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -997,7 +997,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B
+  // probe: V2-01-B
   it('restores queued successor on transient getRun failure right after dequeue and recovers on next reconcileAbandonedRuns tick', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1080,7 +1080,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-A (Astra v6 P0 #1 commit-gap probe)
+  // probe: V2-01-A (Astra v6 P0 #1 commit-gap probe)
   it('cancel-in-progress waits through the saveRun commit gap instead of cancelling an unreadable owner', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engineA = new WorkflowEngine({
@@ -1212,7 +1212,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engineB.dispose()
   })
 
-  // case: V2-01-A (Astra v6 P0 #1 unresolved owner refuses destructive cancel)
+  // probe: V2-01-A (Astra v6 P0 #1 unresolved owner refuses destructive cancel)
   it('cancel-in-progress throws retryable error without cancelling when owner stays unreadable past bounded retries', async () => {
     const unresolvedId = 'unreadable-owner-run'
     await concurrencyManager.acquire('unresolved-grp', unresolvedId)
@@ -1237,7 +1237,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(await concurrencyManager.getActiveRun('unresolved-grp')).toBe(unresolvedId)
   })
 
-  // case: V2-01-B (Astra v6 P0 #2 ambiguous acquire failure probe)
+  // probe: V2-01-B (Astra v6 P0 #2 ambiguous acquire failure probe)
   it('reconcileAbandonedRuns schedules a queued successor whose acquire() wrote the lease before throwing', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1333,7 +1333,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v7 P0-1 expired lease must never permit two executing owners)
+  // probe: V2-01-C (Astra v7 P0-1 expired lease must never permit two executing owners)
   it('fences execution leases against lost concurrency ownership and prevents expired takeover of active runs', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1413,7 +1413,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v7 P1-1 ambiguous initial acquire must not leave a phantom owner)
+  // probe: V2-01-B (Astra v7 P1-1 ambiguous initial acquire must not leave a phantom owner)
   it('conditionally releases phantom lease when initial acquire commits before throwing', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1459,7 +1459,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v7 P2 foreign expired lease during ensureConcurrencyLease)
+  // probe: V2-01-C (Astra v7 P2 foreign expired lease during ensureConcurrencyLease)
   it('reclaims an expired foreign lease for a terminal owner during ensureConcurrencyLease', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1498,7 +1498,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v7 P2 reconciliation must not amplify duplicate scheduler entries)
+  // probe: V2-01-B (Astra v7 P2 reconciliation must not amplify duplicate scheduler entries)
   it('does not re-enqueue an already pending job across repeated reconcileAbandonedRuns ticks', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1535,7 +1535,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v8 P1-1 delayed heartbeat must not resurrect cancelled owner)
+  // probe: V2-01-B (Astra v8 P1-1 delayed heartbeat must not resurrect cancelled owner)
   it('does not resurrect a cancelled concurrency owner when a delayed renewDaemonLease resumes', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1612,7 +1612,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v8 P1-2 check-to-persistence race in markJobStarted)
+  // probe: V2-01-C (Astra v8 P1-2 check-to-persistence race in markJobStarted)
   it('rolls back markJobStarted to queued when concurrency ownership transfers before persistence', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1700,7 +1700,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v8 P2 scheduler dedup on expired-group reacquisition)
+  // probe: V2-01-B (Astra v8 P2 scheduler dedup on expired-group reacquisition)
   it('keeps exactly 1 scheduler entry across repeated lease expiries and reconciliations of an unconsumed queued run', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1742,7 +1742,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v9 P1-1 queued run cancelled right before reconcile reads owner)
+  // probe: V2-01-B (Astra v9 P1-1 queued run cancelled right before reconcile reads owner)
   it('does not resurrect cancelled queued ownership across reconcileAbandonedRuns passes', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1803,7 +1803,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v9 P1-1 running run cancelled right before cleanupStaleRuns acquires)
+  // probe: V2-01-B (Astra v9 P1-1 running run cancelled right before cleanupStaleRuns acquires)
   it('does not resurrect cancelled running ownership during cleanupStaleRuns', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1863,7 +1863,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v9 P1-1 post-acquire re-read releases lease cancelled inside acquire gap)
+  // probe: V2-01-B (Astra v9 P1-1 post-acquire re-read releases lease cancelled inside acquire gap)
   it('releases recovery lease immediately when run is cancelled right before acquire finishes', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -1921,7 +1921,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v9 P1-2 transient throw at post-persistence lease refresh barrier)
+  // probe: V2-01-C (Astra v9 P1-2 transient throw at post-persistence lease refresh barrier)
   it('rolls back markJobStarted on transient refreshExisting error so redelivery starts and completes run A', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2004,7 +2004,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v9 §4 cache-only engines share atomic refreshIfEquals and deleteIfEquals through ProjectScopedCache)
+  // probe: V2-01-C (Astra v9 §4 cache-only engines share atomic refreshIfEquals and deleteIfEquals through ProjectScopedCache)
   it('preserves atomic refreshIfEquals and deleteIfEquals across two WorkflowEngines sharing one InMemoryCache', async () => {
     const sharedCache = new InMemoryCache()
     const engineA = new WorkflowEngine({
@@ -2052,7 +2052,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engineB.dispose()
   })
 
-  // case: V2-01-C (Astra v10 P0 periodic recovery read failure must retain active ownership)
+  // probe: V2-01-C (Astra v10 P0 periodic recovery read failure must retain active ownership)
   it('retains active ownership and suppresses competing skip run when periodic recovery post-acquire getRun throws', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2145,7 +2145,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v10 P0 startup recovery read failure must retain active ownership)
+  // probe: V2-01-C (Astra v10 P0 startup recovery read failure must retain active ownership)
   it('retains active ownership and suppresses competing skip run when startup cleanupStaleRuns post-acquire getRun throws', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2222,7 +2222,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v10 P1-1 lost acquire ACK on cancelled run must release lease)
+  // probe: V2-01-B (Astra v10 P1-1 lost acquire ACK on cancelled run must release lease)
   it('releases recovery lease when acquire commits then throws lost-ACK after run cancellation', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2287,7 +2287,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v10 P1-1 inconclusive post-throw check must retain potential lease)
+  // probe: V2-01-B (Astra v10 P1-1 inconclusive post-throw check must retain potential lease)
   it('retains potential recovery lease when acquire throws lost-ACK and post-throw getRun also fails', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2344,7 +2344,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v10 P1-2 resumed child continuation must roll back cleanly preserving step 1 success)
+  // probe: V2-01-C (Astra v10 P1-2 resumed child continuation must roll back cleanly preserving step 1 success)
   it('rolls back resumed child-continuation job start after barrier refresh commits then throws', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2472,7 +2472,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-C (Astra v10 §4 stale cache replace across two WorkflowEngines sharing one InMemoryCache)
+  // probe: V2-01-C (Astra v10 §4 stale cache replace across two WorkflowEngines sharing one InMemoryCache)
   it('prevents stale replace(A -> C) from overwriting B across two WorkflowEngines sharing one InMemoryCache', async () => {
     const sharedCache = new InMemoryCache()
     const engineA = new WorkflowEngine({
@@ -2535,7 +2535,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engineB.dispose()
   })
 
-  // case: V2-01-B (Astra v11 P1-2 inconclusive post-acquire read on cancelled run must release on healthy tick)
+  // probe: V2-01-B (Astra v11 P1-2 inconclusive post-acquire read on cancelled run must release on healthy tick)
   it('retains cancelled recovery lease during getRun failure then releases on healthy reconciliation so skip run B is admitted', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2619,7 +2619,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v11 P1-2 lost-ACK + inconclusive post-throw read must release on healthy tick)
+  // probe: V2-01-B (Astra v11 P1-2 lost-ACK + inconclusive post-throw read must release on healthy tick)
   it('retains cancelled recovery lease during lost-ACK + getRun failure then releases on healthy reconciliation', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
@@ -2696,7 +2696,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.dispose()
   })
 
-  // case: V2-01-B (Astra v11 P1-3 resumed running parent must recover missing eligible queued job with 1-entry dedup)
+  // probe: V2-01-B (Astra v11 P1-3 resumed running parent must recover missing eligible queued job with 1-entry dedup)
   it('reacquires lease and reschedules missing queued job for a resumed running parent with exactly 1 scheduler entry', async () => {
     const docs = createInMemoryDocumentDatabase()
     const engine = new WorkflowEngine({
