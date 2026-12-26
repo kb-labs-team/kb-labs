@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useProjectScope } from '@kb-labs/sdk/studio';
+import { useProjectScope, useShellBack } from '@kb-labs/sdk/studio';
 import type {
   AiProposalWire,
   BuiltinStepSchema,
@@ -788,6 +788,15 @@ export default function WorkflowStudioPage({
       navigate('/p/workflows/studio');
     }
   }, [navigate, workflowIdProp]);
+
+  useShellBack(
+    !showGallery && !workflowIdProp
+      ? {
+          onBack: handleBackToGallery,
+          label: t('header.backToGallery'),
+        }
+      : null,
+  );
 
   const runServerValidation = useCallback(
     async (
@@ -1591,7 +1600,7 @@ export default function WorkflowStudioPage({
         onOpenSaveDrawer={() => dispatch({ type: 'SET_SAVE_DRAWER', open: true })}
         onOpenAiReview={() => setAiDrawerOpen(true)}
         onOpenPublishReview={() => void handleOpenPublishReview()}
-        onBackToGallery={!workflowIdProp ? handleBackToGallery : undefined}
+        onBackToGallery={isFullscreen && !workflowIdProp ? handleBackToGallery : undefined}
         onRunDryRun={() => void handleRunDryRun()}
         onRunLive={() => void handleStartLiveRun()}
         onCompareWithRun={() => setCompareWithRunOpen((prev) => !prev)}

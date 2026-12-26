@@ -1595,6 +1595,7 @@ jobs:
     const fsBtn = screen.getByTestId('toggle-fullscreen-btn');
     expect(page.getAttribute('data-fullscreen')).toBe('false');
     expect(fsBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByTestId('back-to-gallery-btn')).toBeNull();
 
     fireEvent.click(fsBtn);
     expect(page.getAttribute('data-fullscreen')).toBe('true');
