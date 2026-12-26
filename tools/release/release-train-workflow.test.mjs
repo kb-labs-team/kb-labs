@@ -243,4 +243,11 @@ test('publish-platform-images.yml preserves .pnpm via tar artifact and smoke-tes
   assert.match(smokeScriptRaw, /docker run -d --network none/);
   assert.match(smokeScriptRaw, /docker rm -f "\$cid"/);
   assert.doesNotMatch(smokeScriptRaw, /timeout\s+\S+\s+docker run/);
+  assert.match(smokeScriptRaw, /kb-rest-api\|kb-mcp\|kb-workflow\)/);
+  assert.match(
+    smokeScriptRaw,
+    /Platform startup failed' && ! printf '%s\\n' "\$output" \| grep -Eq 'KB_PROJECT_UNKNOWN'/,
+  );
+  assert.match(smokeScriptRaw, /KB_PROJECT_UNKNOWN\|Platform startup failed/);
+  assert.match(smokeScriptRaw, /if \[ "\$status" != "running" \]; then/);
 });

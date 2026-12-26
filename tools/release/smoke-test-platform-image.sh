@@ -53,11 +53,35 @@ output="$(docker logs "$cid" 2>&1 || true)"
 docker rm -f "$cid" >/dev/null 2>&1 || true
 cid=""
 
-if printf '%s\n' "$output" | grep -Eq 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find package|Cannot find module|SyntaxError|KB_PROJECT_UNKNOWN|Platform startup failed'; then
-  echo "Startup/module/syntax error detected in ${image_name} (status=${status}, rc=${rc}):" >&2
+if printf '%s\n' "$output" | grep -Eq 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find package|Cannot find module|SyntaxError'; then
+  echo "Module/syntax error detected in ${image_name} (status=${status}, rc=${rc}):" >&2
   printf "%s\n" "$output" >&2
   exit 1
 fi
+
+case "$image_name" in
+  kb-rest-api|kb-mcp|kb-workflow)
+    # Project-scoped base images intentionally fail closed with KB_PROJECT_UNKNOWN
+    # when booted without a mounted project registry.
+    if printf '%s\n' "$output" | grep -Eq 'Platform startup failed' && ! printf '%s\n' "$output" | grep -Eq 'KB_PROJECT_UNKNOWN'; then
+      echo "Unexpected startup error detected in project-scoped image ${image_name} (status=${status}, rc=${rc}):" >&2
+      printf "%s\n" "$output" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    if printf '%s\n' "$output" | grep -Eq 'KB_PROJECT_UNKNOWN|Platform startup failed'; then
+      echo "Startup error detected in platform-scoped image ${image_name} (status=${status}, rc=${rc}):" >&2
+      printf "%s\n" "$output" >&2
+      exit 1
+    fi
+    if [ "$status" != "running" ]; then
+      echo "Platform-scoped image ${image_name} exited unexpectedly (status=${status}, rc=${rc}):" >&2
+      printf "%s\n" "$output" >&2
+      exit 1
+    fi
+    ;;
+esac
 
 if [ "$status" != "running" ] && [ "$rc" -ne 0 ] && [ -z "$output" ]; then
   echo "Container ${image_name} exited unexpectedly with status=${status}, rc=${rc} and empty output" >&2
