@@ -66,7 +66,7 @@ export function getCommands(config: CommandsConfig): Command[] {
       icon: icon(Store), shortcut: formatShortcut('goMarketplace'), tags: ['plugins', 'install', 'discover'], priority: 85 },
     { id: 'nav-administration', title: 'Administration', category: 'navigation', path: '/admin',
       icon: icon(Shield), description: 'Manage the platform installation', priority: 80 },
-    { id: 'nav-platform-overview', title: 'Platform overview', category: 'navigation',
+    { id: 'nav-platform-overview', title: 'Overview', category: 'navigation',
       path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: icon(CircleGauge), priority: 70 },
     { id: 'nav-platform-adapters', title: 'Adapters', category: 'navigation',
       path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: icon(Boxes), priority: 70 },
@@ -74,12 +74,12 @@ export function getCommands(config: CommandsConfig): Command[] {
       path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: icon(FileJson), priority: 70 },
     { id: 'nav-api-routes', title: 'API routes', category: 'navigation',
       path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon(ListTree), priority: 70 },
-    { id: 'nav-users', title: 'Users', category: 'navigation', path: '/admin/users',
-      icon: icon(Users), priority: 70 },
+    { id: 'nav-users', title: 'People', category: 'navigation', path: '/admin/users',
+      icon: icon(Users), tags: ['users', 'members', 'invites'], priority: 70 },
+    { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
+      icon: icon(Mail), tags: ['invites', 'members', 'onboarding'], priority: 69 },
     { id: 'nav-roles', title: 'Roles & permissions', category: 'navigation', path: '/admin/roles',
       icon: icon(ShieldCheck), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
-    { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
-      icon: icon(Mail), priority: 70 },
     { id: 'nav-state-broker', title: tr('observability.stateBroker.title', 'State Broker'), category: 'navigation',
       path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon(Radio), priority: 70 },
     { id: 'nav-system-events', title: tr('observability.systemEvents.title', 'System Events'), category: 'navigation',
@@ -88,14 +88,13 @@ export function getCommands(config: CommandsConfig): Command[] {
       icon: icon(FileText), shortcut: formatShortcut('goLogs'), tags: ['observability'], priority: 75 },
     { id: 'nav-metrics', title: tr('observability.metrics.title', 'Metrics'), category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
       icon: icon(ChartNoAxesCombined), tags: ['observability', 'monitoring'], priority: 75 },
-    { id: 'nav-settings', title: 'Settings', category: 'navigation', path: '/settings',
-      icon: icon(Palette), shortcut: formatShortcut('settings'), tags: ['preferences', 'appearance', 'theme'], priority: 88 },
+    { id: 'nav-settings', title: 'General settings', category: 'navigation', path: '/settings',
+      icon: icon(Palette), shortcut: formatShortcut('settings'), tags: ['preferences', 'appearance', 'theme', 'backup', 'reset', 'devtools'], priority: 88 },
     { id: 'nav-settings-navigation', title: 'Navigation settings', category: 'setting',
       path: '/settings/navigation', icon: icon(ListTree), priority: 60 },
-    { id: 'setting-privacy', title: 'Data & Privacy', category: 'setting',
-      path: '/settings/privacy', icon: icon(Shield), tags: ['security'], priority: 60 },
-    { id: 'nav-settings-experimental', title: 'Experimental features', category: 'setting',
-      path: '/settings/experimental', icon: icon(FlaskConical), tags: ['features', 'flags', 'beta'], priority: 60 },
+    { id: 'nav-personal-mcp', title: 'Personal MCP servers', description: 'Manage your personal MCP server connections',
+      category: 'setting', path: '/account/connections', icon: icon(KeyRound),
+      tags: ['mcp', 'connections', 'personal'], priority: 70 },
     { id: 'nav-api-tokens', title: 'API tokens', description: 'Create and revoke personal API tokens',
       category: 'setting', path: '/account/tokens', icon: icon(KeyRound),
       tags: ['tokens', 'pat', 'mcp', 'agent', 'ci', 'account'], priority: 72 },
@@ -124,9 +123,10 @@ export function getCommands(config: CommandsConfig): Command[] {
       case 'nav-marketplace': return Boolean(access.canViewMarketplace);
       case 'nav-administration': return access.canAdminister;
       case 'nav-users': return access.canViewUsers;
+      case 'nav-invites': return access.canViewInvites;
       case 'nav-roles': return Boolean(access.canViewRoles);
       case 'nav-api-tokens': return Boolean(access.canManageApiTokens);
-      case 'nav-invites': return access.canViewInvites;
+      case 'nav-personal-mcp': return Boolean(access.canManagePersonalConnections);
       case 'nav-project-access': return Boolean(config.canManageProjectAccess);
       case 'action-invalidate-cache': return Boolean(config.canInvalidateCache);
       case 'action-copy-registry-url': return Boolean(config.copyRegistryUrl);

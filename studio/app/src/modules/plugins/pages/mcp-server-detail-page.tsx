@@ -12,6 +12,7 @@ import {
   UISkeleton,
   UITabs,
   UITag,
+  UITooltip,
   type UITabItem,
 } from '@kb-labs/studio-ui-kit';
 import {
@@ -492,7 +493,9 @@ export function McpServerDetailPage() {
 
           {endpointUrl && (
             <div className={styles.cliBox}>
-              <code className={styles.cliCode} title={endpointUrl}>{endpointUrl}</code>
+              <UITooltip title={endpointUrl}>
+                <code className={styles.cliCode}>{endpointUrl}</code>
+              </UITooltip>
               <UICopyButton
                 value={endpointUrl}
                 size="small"
@@ -503,7 +506,9 @@ export function McpServerDetailPage() {
           )}
 
           <div className={styles.cliBox}>
-            <code className={styles.cliCode} title={cliConfigCmd}>{cliConfigCmd}</code>
+            <UITooltip title={cliConfigCmd}>
+              <code className={styles.cliCode}>{cliConfigCmd}</code>
+            </UITooltip>
             <UICopyButton
               value={cliConfigCmd}
               size="small"

@@ -14,7 +14,7 @@
  */
 
 import * as React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   UIAlert,
   UIButton,
@@ -1396,7 +1396,7 @@ export function PlatformMcpPage() {
                     {t(
                       'admin.mcp.policyDesc',
                       undefined,
-                      'Allow individual developers to connect their own personal MCP servers additively in Settings → My connections. Personal servers never override platform or project servers, and default to off in secured mode.',
+                      'Allow individual developers to connect their own personal MCP servers additively in Settings → Personal MCP servers. Personal servers never override platform or project servers, and default to off in secured mode.',
                     )}
                   </p>
                 </div>
@@ -1631,7 +1631,10 @@ export function PlatformMcpPage() {
                         'admin.mcp.mintTokenDesc',
                         undefined,
                         'Create a personal access token scoped to this project. Export it as KB_MCP_TOKEN in your shell — secrets are shown once and never stored.',
-                      )}
+                      )}{' '}
+                      <Link to="/account/tokens" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
+                        {t('admin.mcp.manageTokensLink', undefined, 'Manage API tokens')}
+                      </Link>
                     </p>
                   </div>
                 </div>
@@ -1871,7 +1874,7 @@ export function PlatformMcpPage() {
                 options={[
                   { value: 'http', label: 'Streamable HTTP' },
                   { value: 'sse', label: 'SSE' },
-                  { value: 'stdio', label: 'Stdio (local)', disabled: securedMode },
+                  { value: 'stdio', label: t('admin.mcp.transportStdio', undefined, locale === 'ru' ? 'Локальный процесс (stdio)' : 'Stdio (local)'), disabled: securedMode },
                 ]}
               />
             </UIField>

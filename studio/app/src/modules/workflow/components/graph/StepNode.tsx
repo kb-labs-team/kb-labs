@@ -5,6 +5,7 @@
  */
 
 import { useLocale } from '@kb-labs/studio-hooks';
+import { UITooltip } from '@kb-labs/studio-ui-kit';
 import { Handle, Position, type NodeProps } from 'reactflow'
 import type { WorkflowGraphNodeData } from '../../hooks/use-workflow-graph'
 import { formatWorkflowDuration } from '../shared/format-duration'
@@ -58,19 +59,19 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
   const hasBranches = isGate && (branchCount ?? 0) > 0
   const statusLabel = S_LABEL_KEY[status] ? t(S_LABEL_KEY[status], undefined, S_LABEL[status] ?? status) : status
 
+  const tooltipTitle = hasBranches
+    ? t(
+        'workflow.graph.alternateRoutes',
+        { count: branchCount ?? 0 },
+        `${branchCount} alternate route${branchCount === 1 ? '' : 's'} — hover to see them`,
+      )
+    : (isSkipped && stepRun.skipReason ? stepRun.skipReason : undefined)
+
   return (
-    <div
-      title={
-        hasBranches
-          ? t(
-              'workflow.graph.alternateRoutes',
-              { count: branchCount ?? 0 },
-              `${branchCount} alternate route${branchCount === 1 ? '' : 's'} — hover to see them`,
-            )
-          : (isSkipped && stepRun.skipReason ? stepRun.skipReason : undefined)
-      }
-      style={{
-        cursor: hasBranches ? 'help' : undefined,
+    <UITooltip title={tooltipTitle}>
+      <div
+        style={{
+          cursor: hasBranches ? 'default' : undefined,
         width: NODE_WIDTH,
         padding: '8px 10px',
         borderRadius: 6,
@@ -150,6 +151,7 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
           {stepRun.skipReason}
         </div>
       )}
-    </div>
+      </div>
+    </UITooltip>
   )
 }

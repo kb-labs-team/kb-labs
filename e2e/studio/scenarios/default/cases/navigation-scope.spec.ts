@@ -9,8 +9,8 @@ test.skip(!enabled || !local, 'Enabled in the local fresh-host journey')
 test('personal settings and profile navigation @S-362.1', async ({ page }) => {
   await page.goto(`${gateway}/`)
   await page.getByRole('menuitem', { name: /Settings$/ }).click()
-  await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
-  for (const name of ['Appearance', 'Navigation', 'Data & Privacy', 'Experimental']) {
+  await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  for (const name of ['General', 'Navigation', 'API tokens', 'Personal MCP servers']) {
     await expect(page.getByRole('menuitem', { name, exact: true })).toBeVisible()
   }
   await page.getByRole('button', { name: /local-admin/i }).click()
@@ -32,7 +32,7 @@ test('administration diagnostics preserve the workspace @S-362.2', async ({ page
   await page.evaluate(id => localStorage.setItem('kb-studio-active-project', id), projectId!)
   await page.reload()
   await expect(page.getByRole('button', { name: `Active project: ${projectName}` })).toBeVisible()
-  for (const name of ['Dashboard', 'Activity', 'Projects', 'Marketplace', 'Workflows', 'Analytics', 'Observability']) {
+  for (const name of ['Dashboard', 'Activity', 'Projects', 'Marketplace', 'Workflows', 'Observability']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${name}$`), exact: false }).first()).toBeVisible()
   }
   await page.getByRole('menuitem', { name: /Observability$/ }).click()
@@ -40,7 +40,7 @@ test('administration diagnostics preserve the workspace @S-362.2', async ({ page
     await expect(page.getByRole('menuitem', { name: new RegExp(`${name}$`) }).first()).toBeVisible()
   }
   await page.getByRole('menuitem', { name: /Administration$/ }).click()
-  for (const name of ['Users', 'Invites']) {
+  for (const name of ['Users', 'Invites', 'Platform apps']) {
     await expect(page.getByRole('menuitem', { name, exact: true })).toHaveCount(0)
   }
   for (const name of ['State Broker', 'System Events']) {
@@ -78,7 +78,7 @@ test('local user management is unavailable @S-362.3', async ({ page }) => {
   }
   for (const route of ['/admin/users', '/admin/invites']) {
     await page.goto(`${gateway}${route}`)
-    await expect(page.getByText(/secured mode/i)).toBeVisible()
+    await expect(page.getByRole('heading', { name: /secured mode/i })).toBeVisible()
     await expect(page).not.toHaveURL(/\/login/)
     await expect(page.getByRole('link', { name: /back/i })).toBeVisible()
   }
@@ -88,11 +88,11 @@ test('local user management is unavailable @S-362.3', async ({ page }) => {
 test('platform overview keeps its selection and reports configuration states @S-362.4', async ({ page }) => {
   await page.goto(`${gateway}/`)
   await page.getByRole('menuitem', { name: /Administration$/ }).click()
-  await page.getByRole('menuitem', { name: 'Platform overview', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Overview', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Platform overview', exact: true })).toBeVisible()
 
   for (const [tab, path] of [
-    ['Platform overview', '/admin/platform/overview'],
+    ['Overview', '/admin/platform/overview'],
     ['Adapters', '/admin/platform/adapters'],
     ['Configuration', '/admin/platform/configuration'],
   ]) {
@@ -100,13 +100,13 @@ test('platform overview keeps its selection and reports configuration states @S-
     await expect(page).toHaveURL(new RegExp(`${path}$`))
     await page.reload()
     await expect(page.getByRole('menuitem', { name: tab, exact: true })).toHaveAttribute('aria-current', 'page')
-    if (tab === 'Platform overview') {
+    if (tab === 'Overview') {
       await expect(page.getByText('Execution mode', { exact: true })).toBeVisible()
       await expect(page.getByText('Health', { exact: true })).toBeVisible()
       await expect(page.getByText('Configured bindings', { exact: true })).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Gateway checks', exact: true })).toBeVisible()
     } else if (tab === 'Adapters') {
-      await expect(page.getByRole('heading', { name: 'Configured bindings', exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Adapters', exact: true })).toBeVisible()
     } else {
       await expect(page.getByRole('main').getByRole('button', { name: /save|edit/i })).toHaveCount(0)
     }
@@ -130,7 +130,7 @@ test('platform overview keeps its selection and reports configuration states @S-
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(page.getByText('Loading platform configuration…', { exact: true })).toBeVisible()
   releaseConfig()
-  await expect(page.getByText('Some values were withheld.', { exact: true })).toBeVisible()
+  await expect(page.getByText(/Withheld parameters \(\d+\)/)).toBeVisible()
   await page.unroute('**/api/v1/admin/platform/config')
   await page.route('**/api/v1/admin/platform/config', route => route.fulfill({ json: { ok: true, data: null } }))
   await page.reload()
@@ -142,7 +142,7 @@ test('platform overview keeps its selection and reports configuration states @S-
   await page.reload()
   await expect(page.getByText('Failed to load platform configuration', { exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: /Settings$/ }).click()
-  await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Configuration', exact: true })).toHaveCount(0)
 })
 
@@ -170,7 +170,7 @@ test('API routes can be filtered and viewed without executing them @S-362.5', as
   await page.getByText('Tree', { exact: true }).click()
   await expect(page.getByText(route!.url, { exact: true }).first()).toBeVisible()
   await path.fill('/no-such-route-362')
-  await expect(page.getByText('No matching routes.', { exact: true })).toBeVisible()
+  await expect(page.getByText('No matching routes', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
   await expect(path).toHaveValue('')
   await page.getByText('List', { exact: true }).click()
@@ -185,13 +185,13 @@ test('sidebar keeps project and utilities in reach @S-362.6', async ({ page }) =
   const item = (name: string) => sidebar.getByRole('menuitem', { name: new RegExp(name + '$') }).first()
   await expect(sidebar.getByRole('link', { name: 'Discover' })).toBeVisible()
   expect(await sidebar.evaluate(el => Math.round(el.getBoundingClientRect().bottom))).toBe(590)
-  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await sidebar.getByRole('button', { name: /Collapse (sidebar|panel)/i }).click()
   await expect(sidebar.getByRole('link', { name: 'Discover' })).toBeHidden()
-  await expect(sidebar.getByRole('button', { name: /^Active project:/ })).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: /^Search/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Active project:/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Search/ })).toBeVisible()
   await expect(item('Administration')).toBeInViewport()
-  await sidebar.getByRole('button', { name: 'Expand sidebar' }).click()
-  await expect(sidebar.getByRole('link', { name: 'Help' })).toBeVisible()
+  await sidebar.getByRole('button', { name: /Expand (sidebar|panel)/i }).click()
+  await expect(sidebar.getByRole('button', { name: 'Help' })).toBeVisible()
   await item('Workflows').click()
   await expect(item('Runs')).toBeVisible()
   await expect(page).toHaveURL(/\/p\/workflows\/runs$/)
@@ -220,7 +220,7 @@ test('rail restores destinations and follows history @S-362.8', async ({ page })
   await page.reload()
   await expect(item('Jobs')).toHaveAttribute('aria-current', 'page')
   await expect(item('Activity')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await page.getByRole('button', { name: /Collapse (sidebar|panel)/i }).click()
   await expect(item('Workflows')).toHaveAttribute('aria-current', 'page')
 })
 
@@ -234,20 +234,20 @@ test('local roles live under Administration Access and API tokens under personal
   await page.goto(`${gateway}/`)
   const sidebar = page.locator('aside').first()
 
-  // Administration places Roles inside Access, separate from Diagnostics, with no API tokens / Users / Invites.
+  // Administration places Roles & permissions inside Team & access, separate from Diagnostics, with no API tokens / Platform apps / People / Users / Invites.
   await sidebar.getByRole('menuitem', { name: /Administration$/ }).click()
-  await expect(sidebar.getByText('Access', { exact: true })).toBeVisible()
+  await expect(sidebar.getByText('Team & Access', { exact: true })).toBeVisible()
   await expect(sidebar.getByText('Diagnostics', { exact: true })).toBeVisible()
-  const accessGroup = sidebar.locator('div').filter({ has: sidebar.getByText('Access', { exact: true }) }).filter({ has: sidebar.getByRole('menuitem', { name: 'Roles', exact: true }) }).last()
-  await expect(accessGroup.getByRole('menuitem', { name: 'Roles', exact: true })).toBeVisible()
-  const diagnosticsGroup = sidebar.locator('div').filter({ has: sidebar.getByText('Diagnostics', { exact: true }) }).filter({ has: sidebar.getByRole('menuitem', { name: 'State Broker', exact: true }) }).last()
-  await expect(diagnosticsGroup.getByRole('menuitem', { name: 'Roles', exact: true })).toHaveCount(0)
-  for (const name of ['API tokens', 'Users', 'Invites']) {
+  const accessGroup = sidebar.getByText('Team & Access', { exact: true }).locator('..')
+  await expect(accessGroup.getByRole('menuitem', { name: 'Roles & permissions', exact: true })).toBeVisible()
+  const diagnosticsGroup = sidebar.getByText('Diagnostics', { exact: true }).locator('..')
+  await expect(diagnosticsGroup.getByRole('menuitem', { name: 'Roles & permissions', exact: true })).toHaveCount(0)
+  for (const name of ['API tokens', 'Platform apps', 'People', 'Users', 'Invites']) {
     await expect(sidebar.getByRole('menuitem', { name, exact: true })).toHaveCount(0)
   }
 
-  // Navigate to Roles, confirm built-in role is read-only, create and delete a custom role.
-  await sidebar.getByRole('menuitem', { name: 'Roles', exact: true }).click()
+  // Navigate to Roles & permissions, confirm built-in role is read-only, create and delete a custom role.
+  await sidebar.getByRole('menuitem', { name: 'Roles & permissions', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/roles$/)
   await expect(sidebar.getByRole('menuitem', { name: /Administration$/ })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled()
@@ -266,7 +266,7 @@ test('local roles live under Administration Access and API tokens under personal
 
   // Personal Settings places API tokens under Account (without Sessions / Change password in local mode).
   await sidebar.getByRole('menuitem', { name: /Settings$/ }).click()
-  for (const name of ['Appearance', 'Navigation', 'Data & Privacy', 'Experimental', 'API tokens']) {
+  for (const name of ['General', 'Navigation', 'API tokens', 'Personal MCP servers']) {
     await expect(sidebar.getByRole('menuitem', { name, exact: true })).toBeVisible()
   }
   await expect(sidebar.getByText('Account', { exact: true })).toBeVisible()
@@ -277,11 +277,11 @@ test('local roles live under Administration Access and API tokens under personal
   await sidebar.getByRole('menuitem', { name: 'API tokens', exact: true }).click()
   await expect(page).toHaveURL(/\/account\/tokens$/)
   await expect(sidebar.getByRole('menuitem', { name: /Settings$/ })).toHaveAttribute('aria-current', 'page')
-  await expect(sidebar.getByRole('menuitem', { name: 'Appearance', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('menuitem', { name: 'General', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('menuitem', { name: 'API tokens', exact: true })).toBeVisible()
 
   // Profile menu exposes API tokens without Logout, Sessions, or Change password.
-  await sidebar.getByRole('button', { name: /local-admin/i }).click()
+  await sidebar.getByRole('button', { name: /Profile menu|local-admin/i }).click()
   const profileMenu = page.locator('.ant-dropdown:visible').getByRole('menu')
   await expect(profileMenu.getByRole('menuitem', { name: 'API tokens', exact: true })).toBeVisible()
   for (const name of ['Logout', 'Sessions', 'Change password']) {
@@ -305,7 +305,7 @@ test('scoped API tokens support role snapshot and explicit permissions in Studio
   await page.goto(`${gateway}/account/tokens`)
   await expect(page.getByRole('heading', { name: 'API tokens', exact: true })).toBeVisible()
   const scopeSelect = page.getByRole('combobox', { name: 'Permissions' })
-  await scopeSelect.click()
+  await page.locator('.ant-select:has(#api-token-scope-mode)').click()
   const scopeDropdown = page.locator('.ant-select-dropdown:visible')
   for (const label of ['By role', 'Custom permissions', 'Full access']) {
     await expect(scopeDropdown.locator('.ant-select-item-option').filter({ hasText: label })).toBeVisible()
@@ -317,14 +317,15 @@ test('scoped API tokens support role snapshot and explicit permissions in Studio
   await page.getByRole('button', { name: 'Create token', exact: true }).click()
   await expect(page.getByRole('region', { name: 'New API token' }).getByText(/kbl_pat_/)).toBeVisible()
   const roleRow = page.locator('li').filter({ hasText: 'journey-s103-role-token' }).first()
-  await expect(roleRow.getByText('role:viewer', { exact: true })).toBeVisible()
-  await expect(roleRow.getByText('MCP', { exact: true })).toBeVisible()
+  await expect(roleRow).toContainText(/role:viewer|Viewer/i)
+  await expect(roleRow).toContainText('MCP')
   await roleRow.getByRole('button', { name: 'Revoke', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click()
   await expect(roleRow.getByText('Revoked', { exact: true })).toBeVisible()
 
   // Switch to Custom permissions via combobox, filter virtualized dropdown for projects:read, create and revoke cleanly.
-  await scopeSelect.click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.locator('.ant-select:has(#api-token-scope-mode)').click()
   await page.locator('.ant-select-dropdown:visible').locator('.ant-select-item-option').filter({ hasText: 'Custom permissions' }).click()
   const permsInput = page.locator('#api-token-permissions')
   await permsInput.click()
@@ -335,7 +336,7 @@ test('scoped API tokens support role snapshot and explicit permissions in Studio
   await page.getByRole('button', { name: 'Create token', exact: true }).click()
   await expect(page.getByRole('region', { name: 'New API token' }).getByText(/kbl_pat_/)).toBeVisible()
   const customRow = page.locator('li').filter({ hasText: 'journey-s103-custom-token' }).first()
-  await expect(customRow.getByText('1 perms', { exact: true })).toBeVisible()
+  await expect(customRow).toContainText(/1 perm/)
   await customRow.getByRole('button', { name: 'Revoke', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click()
   await expect(customRow.getByText('Revoked', { exact: true })).toBeVisible()

@@ -36,6 +36,7 @@ import {
 import { useAuth } from '../auth/auth-provider.js';
 import { ForbiddenPage, RequireAuth } from '../auth/guards.js';
 import { authClient } from '../auth/shared-client.js';
+import { DataSourcesContext } from '../providers/data-sources-provider.js';
 import { useProjectContext } from '../providers/project-context-provider.js';
 import type { RoleRecord } from './admin-roles-page.js';
 import styles from './project-access-page.module.css';
@@ -106,6 +107,30 @@ function ProjectAccessContent() {
   const { t } = useLocale();
 
   const targetProjectId = params.projectId ?? projectCtx.projectId;
+  const sources = React.useContext(DataSourcesContext);
+  const [allProjects, setAllProjects] = React.useState<Array<{ id: string; name?: string }>>([]);
+  React.useEffect(() => {
+    const projectsSource = sources?.projects;
+    if (!projectsSource) {
+      return;
+    }
+    let active = true;
+    void projectsSource
+      .listProjects()
+      .then((list) => {
+        if (active && Array.isArray(list)) {
+          setAllProjects(list);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [sources?.projects]);
+  const targetProjectName = React.useMemo(
+    () => allProjects.find((p) => p.id === targetProjectId)?.name ?? targetProjectId ?? '',
+    [allProjects, targetProjectId],
+  );
 
   const canViewProjectAccess =
     auth.permissions.has(WILDCARD_PERMISSION) ||
@@ -347,7 +372,7 @@ function ProjectAccessContent() {
         title={t('projects.access.title', undefined, 'Project access')}
         description={t(
           'projects.access.description',
-          { projectId: targetProjectId },
+          { projectId: targetProjectName },
           'Visibility, explicit role overrides, and membership exclusions for {projectId}.',
         )}
       />
@@ -420,7 +445,7 @@ function ProjectAccessContent() {
                   <UIInput
                     id="project-member-user"
                     aria-label={t('projects.access.memberUserAria', undefined, 'Member user ID or email')}
-                    placeholder={t('projects.access.memberUserPlaceholder', undefined, 'e.g. contractor-bob or bob@corp.test')}
+                    placeholder={t('projects.access.memberUserPlaceholder', undefined, 'teammate@company.com')}
                     value={newUserId}
                     disabled={savingKey !== null}
                     onChange={setNewUserId}
@@ -577,9 +602,6 @@ function ProjectAccessContent() {
                     return (
                       <div className={styles.memberIdentity}>
                         <span className={styles.memberPrimary}>{label}</span>
-                        {label !== member.userId && (
-                          <span className={styles.memberSecondary}>{member.userId}</span>
-                        )}
                       </div>
                     );
                   },

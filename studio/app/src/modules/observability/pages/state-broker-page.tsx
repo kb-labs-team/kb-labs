@@ -55,12 +55,12 @@ export function StateBrokerPage() {
           layout="panel"
           title={t('observability.stateBroker.loadErrorTitle', undefined, 'Failed to load State Broker stats')}
           description={
-            error instanceof Error
+            error instanceof Error && !/failed to (load|fetch) state broker stats/i.test(error.message)
               ? error.message
               : t(
                   'observability.stateBroker.loadErrorFallback',
                   undefined,
-                  'Unknown error. Make sure the host State Broker service is running.',
+                  'Make sure the host State Broker service is running and try again.',
                 )
           }
           showRetry

@@ -25,6 +25,7 @@ import {
   UISkeleton,
   UITag,
   useUIMessage,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { Building2, Package, ShieldCheck } from 'lucide-react';
@@ -481,9 +482,11 @@ export function MarketplaceSourcesTrust({
                         <span className={styles.sourceRowRailPrimary}>
                           {t('plugins.sources.signedEd25519', undefined, 'Ed25519 signed')}
                         </span>
-                        <code className={styles.sourceRowRailSecondary} title={src.keyFingerprint}>
-                          {src.keyFingerprint.slice(0, 10)}…
-                        </code>
+                        <UITooltip title={src.keyFingerprint}>
+                          <code className={styles.sourceRowRailSecondary}>
+                            {src.keyFingerprint.slice(0, 10)}…
+                          </code>
+                        </UITooltip>
                       </>
                     ) : (
                       <span className={styles.sourceRowRailSecondary}>
@@ -587,9 +590,11 @@ export function MarketplaceSourcesTrust({
                   <PackageMark kind={kind} name={displayName} identity={grant.id} />
                   <div className={styles.sourceRowMain}>
                     <div className={styles.sourceRowTitle}>
-                      <Link className={styles.name} to={detailHref} title={grant.id}>
-                        {displayName}
-                      </Link>
+                      <UITooltip title={grant.id}>
+                        <Link className={styles.name} to={detailHref}>
+                          {displayName}
+                        </Link>
+                      </UITooltip>
                       <code className={styles.sourceRowId}>{grant.id}</code>
                       <UITag color="green">
                         {grant.mode === 'live-dev-path'
@@ -598,7 +603,9 @@ export function MarketplaceSourcesTrust({
                       </UITag>
                     </div>
                     <div className={styles.sourceRowMeta}>
-                      <code title={provenanceTitle}>{provenanceText}</code>
+                      <UITooltip title={provenanceTitle}>
+                        <code>{provenanceText}</code>
+                      </UITooltip>
                     </div>
                   </div>
                   <div className={styles.sourceRowRail}>

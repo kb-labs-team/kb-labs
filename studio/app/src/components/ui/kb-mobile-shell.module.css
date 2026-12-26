@@ -174,7 +174,7 @@
   align-items: center;
   min-height: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px));
   padding: 5px max(8px, var(--safe-right, 0px)) max(6px, var(--safe-bottom, 0px)) max(8px, var(--safe-left, 0px));
-  background: var(--surface-glass-strong, var(--bg-secondary));
+  background: color-mix(in srgb, var(--bg-secondary) 98%, transparent);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border-top: 1px solid var(--border-hairline, var(--border-primary));

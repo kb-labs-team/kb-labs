@@ -8,7 +8,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { UIAlert, UIButton, UICopyButton, UITag, useUIMessage } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UICopyButton, UITag, UITooltip, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { ChevronDown, ChevronUp, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
@@ -263,7 +263,9 @@ export function MarketplaceTrustGate({
           {artifactSha256 && (
             <span className={styles.trustMetaItem}>
               <span className={styles.trustMetaLabel}>SHA-256</span>
-              <code title={artifactSha256}>{formatShortSha(artifactSha256)}</code>
+              <UITooltip title={artifactSha256}>
+                <code>{formatShortSha(artifactSha256)}</code>
+              </UITooltip>
               <UICopyButton value={artifactSha256} size="small" aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy SHA-256')} />
             </span>
           )}
@@ -352,7 +354,9 @@ export function MarketplaceTrustGate({
               </UIButton>
             )}
             <div className={styles.trustCliBox}>
-              <code className={styles.cliCode} title={primaryCli}>{primaryCli}</code>
+              <UITooltip title={primaryCli}>
+                <code className={styles.cliCode}>{primaryCli}</code>
+              </UITooltip>
               <UICopyButton value={primaryCli} size="small" aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')} />
             </div>
           </div>
@@ -362,7 +366,9 @@ export function MarketplaceTrustGate({
               {t('plugins.trust.adminGuidance', undefined, 'Ask a Platform Admin with marketplace:trust permission to approve this package, or inspect it with the CLI:')}
             </span>
             <div className={styles.trustCliBox}>
-              <code className={styles.cliCode} title={cliInfo}>{cliInfo}</code>
+              <UITooltip title={cliInfo}>
+                <code className={styles.cliCode}>{cliInfo}</code>
+              </UITooltip>
               <UICopyButton value={cliInfo} size="small" aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')} />
             </div>
           </div>

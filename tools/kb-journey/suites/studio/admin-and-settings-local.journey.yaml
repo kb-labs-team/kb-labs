@@ -1,0 +1,43 @@
+schema: kb.journey-spec/v1
+name: studio-admin-and-settings-local
+description: Live unmocked Playwright-bridged Studio journey verifying local Admin & Settings IA, profile menu readability, Help dropdown, project switcher scoping, Overview-Adapters honesty, and Russian pluralization/labels.
+cases:
+  - S-183.6
+  - S-362.14
+  - S-397.14
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-admin-settings-local-ia-and-i18n
+    name: Verify local Admin & Settings IA, switcher scoping, profile menu, and Russian i18n craft
+    cases:
+      - S-183.6
+      - S-362.14
+      - S-397.14
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running Studio Admin & Settings specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: admin-settings-local-spec
+        name: Run live Playwright Admin & Settings local specs
+        cases:
+          - S-183.6
+          - S-362.14
+          - S-397.14
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/admin-and-settings-local.spec.ts
+            - --grep
+            - '@S-(183\.6|362\.14|397\.14)\b'

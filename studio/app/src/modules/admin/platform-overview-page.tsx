@@ -75,21 +75,36 @@ function PlatformOverview({ mode, adapters, pendingRestart }: {
         : snapshot.checks.length === 0 ? <p>{t('admin.platform.noChecks', undefined, 'No health checks reported.')}</p> : (
           <div className={styles.panel}>
             <ul className={styles.checks}>
-              {snapshot.checks.map(check => (
-                <li key={check.id}>
-                  <span className={styles.checkName}>{humanizeHealthCheckId(check.id, locale)}</span>
-                  <span className={styles.checkStatus} data-status={check.status}>
-                    {check.status === 'ok' ? <UIIcon name="check-circle" size="sm" color="success" />
-                      : check.status === 'warn' ? <UIIcon name="alert-triangle" size="sm" color="warning" /> : <UIIcon name="x-circle" size="sm" color="error" />}
-                    {humanizeHealthStatus(check.status, locale)}
-                  </span>
-                  {check.latencyMs !== undefined && (
-                    <span className={styles.latency}>
-                      {t('admin.platform.latencyMs', { value: check.latencyMs }, '{value} ms')}
+              {snapshot.checks.map(check => {
+                const isAdapterCheck = check.id.startsWith('adapter:') || check.id.includes('adapter');
+                const content = (
+                  <>
+                    <span className={styles.checkName}>{humanizeHealthCheckId(check.id, locale)}</span>
+                    <span className={styles.checkStatus} data-status={check.status}>
+                      {check.status === 'ok' ? <UIIcon name="check-circle" size="sm" color="success" />
+                        : check.status === 'warn' ? <UIIcon name="alert-triangle" size="sm" color="warning" /> : <UIIcon name="x-circle" size="sm" color="error" />}
+                      {humanizeHealthStatus(check.status, locale)}
                     </span>
-                  )}
-                </li>
-              ))}
+                    <span className={styles.latency}>
+                      {check.latencyMs !== undefined && check.latencyMs > 0
+                        ? t('admin.platform.latencyMs', { value: check.latencyMs }, '{value} ms')
+                        : '—'}
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={check.id}>
+                    {isAdapterCheck ? (
+                      <Link
+                        to={PLATFORM_ADMIN_PATHS.ADAPTERS}
+                        style={{ display: 'contents', color: 'inherit', textDecoration: 'none' }}
+                      >
+                        {content}
+                      </Link>
+                    ) : content}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
