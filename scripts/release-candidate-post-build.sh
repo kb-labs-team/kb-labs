@@ -49,6 +49,17 @@ if [[ "$FLOW" == platform ]]; then
   )
 fi
 
+registry_args=()
+if [[ "$FLOW" == platform && "$CHANNEL" == canary ]]; then
+  canary_registry="$(node --input-type=module -e '
+    import { platformFlowPolicies } from "./plugins/release/src/core/platform-flow-policy.mjs";
+    process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
+  ')"
+  if [[ -n "$canary_registry" ]]; then
+    registry_args=(--registry "$canary_registry" --marketplace-source-url "$canary_registry")
+  fi
+fi
+
 node tools/kb-create/scripts/prepare-release-index.mjs \
   --flow "$FLOW" \
   --channel "$CHANNEL" \
@@ -59,6 +70,7 @@ node tools/kb-create/scripts/prepare-release-index.mjs \
   --platform-requires "$platform_requires" \
   --platform-adapter-config "$platform_adapters" \
   --platform-adapter-options "$platform_adapter_options" \
+  ${registry_args[@]+"${registry_args[@]}"} \
   "${release_config_args[@]}" \
   "${marketplace_index_args[@]}" \
   --output "$RELEASE_INDEX_PATH"

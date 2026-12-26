@@ -11,7 +11,7 @@ Combine `@kb-labs/commit`, `@kb-labs/release`, and **Workflows** to turn repetit
 
 <StudioScreen
   id="workflows-runs"
-  route="/workflows"
+  route="/p/workflows/runs"
   title="Workflows, Runs & Approvals"
   layout="table"
   highlights="Release templates (dry-run, hotfix, full-release) and custom YAML workflows|Live run timeline, step logs, and status filters|Inline approval gates synced with Activity Center and CLI"
@@ -23,7 +23,7 @@ Combine `@kb-labs/commit`, `@kb-labs/release`, and **Workflows** to turn repetit
 <Tabs syncKey="interface">
   <Tab label="Studio">
     - **Commit plan:** open `/p/commit` to inspect grouped commit proposals and dry-run changes before applying.
-    - **Release templates:** open `/p/release` (or `/workflows`) to launch `dry-run`, `hotfix`, or `full-release`. `dry-run` works on any standard JS/TS repository with no platform-specific setup.
+    - **Release templates:** open `/p/release` (or `/p/workflows/runs`) to launch `dry-run`, `hotfix`, or `full-release`. `dry-run` works on any standard JS/TS repository with no platform-specific setup.
     - **Approvals:** steps marked `builtin:approval` pause automatically and surface in **Activity Center** — one click resumes the run.
   </Tab>
   <Tab label="CLI">

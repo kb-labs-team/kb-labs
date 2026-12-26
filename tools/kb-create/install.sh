@@ -11,7 +11,7 @@ ACTIVE_DOWNLOAD_BASE_URL="$DOWNLOAD_BASE_URL"
 DEST="${HOME}/.local/bin/${BINARY}"
 INDEX_DEST="${XDG_DATA_HOME:-${HOME}/.local/share}/${BINARY}/release-index.json"
 VERSION="latest"
-CHANNEL="stable"
+CHANNEL="${KB_CREATE_CHANNEL:-stable}"
 RESOLVED_VERSION=""
 START_TS="$(date +%s)"
 
@@ -86,7 +86,7 @@ Usage: install.sh [--version <tag>] [--channel <stable|canary>]
 
 Options:
   --version <tag>       Install specific release tag (example: v1.2.3-binaries)
-  --channel <name>      Channel to resolve "latest" from: stable or canary (default: stable)
+  --channel <name>      Channel to resolve "latest" from: stable or canary (default: KB_CREATE_CHANNEL or stable)
   -h, --help            Show this help
 EOF
 }
