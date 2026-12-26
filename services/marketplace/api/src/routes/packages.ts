@@ -31,7 +31,7 @@ import {
   type AdapterManifest,
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
-import type { InstallResultEntry } from '@kb-labs/marketplace-contracts';
+import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
 import {
   isOwnerReauthenticatedHeaders,
@@ -50,51 +50,316 @@ import {
 interface PermissionApprovalPayload {
   targetDigest?: string;
   permissionsFingerprint?: string;
+  canonicalId?: string;
+  scope?: string;
+  projectId?: string;
   approved?: boolean;
 }
 
-function enforcePermissionDiffApproval(
+const permissionApprovalSchema = {
+  type: 'object',
+  properties: {
+    targetDigest: { type: 'string' },
+    permissionsFingerprint: { type: 'string' },
+    canonicalId: { type: 'string' },
+    scope: { type: 'string' },
+    projectId: { type: 'string' },
+    approved: { type: 'boolean' },
+  },
+  additionalProperties: false,
+} as const;
+
+function isLocalPackageSpec(spec: string): boolean {
+  const trimmed = spec.trim();
+  return (
+    trimmed.startsWith('file:')
+    || trimmed.startsWith('./')
+    || trimmed.startsWith('../')
+    || trimmed.startsWith('/')
+    || trimmed.startsWith('~/')
+    || /^[A-Za-z]:[\\/]/.test(trimmed)
+    || /\.(tgz|tar\.gz)$/i.test(trimmed)
+  );
+}
+
+function parseCatalogSpec(specOrId: string): {
+  canonicalId: string;
+  handle?: string;
+  name: string;
+  version?: string;
+} | null {
+  const trimmed = specOrId.trim();
+  if (!trimmed || isLocalPackageSpec(trimmed)) { return null; }
+  const scoped = trimmed.match(/^@?([^/\s@]+)\/([^@\s/]+)(?:@([^\s]+))?$/);
+  if (scoped) {
+    const handle = scoped[1]!;
+    const name = scoped[2]!;
+    return {
+      canonicalId: trimmed.startsWith('@') ? `@${handle}/${name}` : `${handle}/${name}`,
+      handle,
+      name,
+      ...(scoped[3] ? { version: scoped[3] } : {}),
+    };
+  }
+  const shortMatch = trimmed.match(/^([^@\s/]+)(?:@([^\s]+))?$/);
+  if (shortMatch) {
+    const name = shortMatch[1]!;
+    return {
+      canonicalId: name,
+      name,
+      ...(shortMatch[2] ? { version: shortMatch[2] } : {}),
+    };
+  }
+  return null;
+}
+
+function isRegistryUnconfiguredError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') { return false; }
+  const rec = error as { code?: unknown; message?: unknown; envelope?: { code?: unknown; details?: { path?: unknown } } };
+  if (rec.code === 'KB_MARKETPLACE_REGISTRY_NOT_CONFIGURED') { return true; }
+  if (rec.envelope?.code === 'KB_CONFIG_INVALID' && rec.envelope.details?.path === 'marketplace.sources') { return true; }
+  if (rec.code === 'KB_CONFIG_INVALID' && typeof rec.message === 'string' && /marketplace\.sources|not configured/i.test(rec.message)) {
+    return true;
+  }
+  return typeof rec.message === 'string' && /registry.*not configured/i.test(rec.message);
+}
+
+export type CatalogLookupResult =
+  | { status: 'local' }
+  | { status: 'unconfigured' }
+  | { status: 'not-found' }
+  | { status: 'ambiguous'; matches: string[] }
+  | { status: 'transport-error'; error: unknown }
+  | { status: 'found'; pkg: RegistryCatalogPackage; requestedVersion?: string };
+
+export async function lookupCatalogPackageForSpec(
+  marketplace: FastifyInstance['marketplace'],
+  specOrId: string,
+): Promise<CatalogLookupResult> {
+  const trimmed = specOrId.trim();
+  if (!trimmed || isLocalPackageSpec(trimmed)) {
+    return { status: 'local' };
+  }
+  const parsed = parseCatalogSpec(trimmed);
+  if (!parsed) {
+    return { status: 'not-found' };
+  }
+  if (typeof marketplace.getRegistryCatalogPackage !== 'function') {
+    return { status: 'unconfigured' };
+  }
+  try {
+    if (parsed.handle) {
+      const pkg = await marketplace.getRegistryCatalogPackage(parsed.handle, parsed.name);
+      return pkg
+        ? { status: 'found', pkg, ...(parsed.version ? { requestedVersion: parsed.version } : {}) }
+        : { status: 'not-found' };
+    }
+    // Short identity (e.g. "demo-hello" or "demo-hello@1.0.0"): resolve via catalog list.
+    if (typeof marketplace.listRegistryCatalogPackages !== 'function') {
+      return { status: 'unconfigured' };
+    }
+    const listed = await marketplace.listRegistryCatalogPackages(parsed.name);
+    if (!Array.isArray(listed)) {
+      return { status: 'unconfigured' };
+    }
+    const exactMatches = (listed as RegistryCatalogSummary[]).filter((item) => (
+      item.name === parsed.name
+      || item.identity === parsed.name
+      || (typeof item.identity === 'string' && item.identity.endsWith(`/${parsed.name}`))
+      || item.fullName === parsed.name
+      || item.fullName.endsWith(`/${parsed.name}`)
+    ));
+    if (exactMatches.length === 0) {
+      return { status: 'not-found' };
+    }
+    if (exactMatches.length > 1) {
+      return { status: 'ambiguous', matches: exactMatches.map((m) => m.identity ?? m.fullName) };
+    }
+    const match = exactMatches[0]!;
+    const pkg = await marketplace.getRegistryCatalogPackage(match.handle, match.name);
+    return pkg
+      ? { status: 'found', pkg, ...(parsed.version ? { requestedVersion: parsed.version } : {}) }
+      : { status: 'not-found' };
+  } catch (error) {
+    if (isRegistryUnconfiguredError(error)) {
+      return { status: 'unconfigured' };
+    }
+    return { status: 'transport-error', error };
+  }
+}
+
+export async function resolveAuthoritativeInstalledPermissions(
+  marketplace: FastifyInstance['marketplace'],
+  ctx: ScopeContext,
+  canonicalId: string,
+  catalogPkg?: RegistryCatalogPackage | null,
+): Promise<unknown> {
+  const svc = marketplace as unknown as {
+    getEntry?: (scopeCtx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
+    list?: (scopeCtx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
+  };
+  let entry: Record<string, unknown> | null = null;
+  if (typeof svc.getEntry === 'function') {
+    entry = await svc.getEntry(ctx, canonicalId).catch(() => null);
+  } else if (typeof svc.list === 'function') {
+    const entries = await svc.list(ctx).catch(() => []);
+    entry = entries.find((item) => item.id === canonicalId) ?? null;
+  }
+  if (!entry) {
+    // Package is not installed in this scope — never trust caller-supplied currentPermissions.
+    return [];
+  }
+  if (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0) {
+    const resolvedRoot = await fs.realpath(entry.resolvedPath).catch(() => path.resolve(entry.resolvedPath!));
+    const manifestJson = await readJsonSafe(path.join(resolvedRoot, 'manifest.json'));
+    if (manifestJson && 'permissions' in manifestJson && manifestJson.permissions !== undefined) {
+      return manifestJson.permissions;
+    }
+    const pkgJson = await readJsonSafe(path.join(resolvedRoot, 'package.json'));
+    if (pkgJson) {
+      const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
+      if (kbLabs && kbLabs.permissions !== undefined) {
+        return kbLabs.permissions;
+      }
+      const kb = pkgJson.kb && typeof pkgJson.kb === 'object' ? (pkgJson.kb as Record<string, unknown>) : undefined;
+      if (kb && kb.permissions !== undefined) {
+        return kb.permissions;
+      }
+      if (pkgJson.permissions !== undefined) {
+        return pkgJson.permissions;
+      }
+    }
+  }
+  if (typeof entry.version === 'string' && catalogPkg) {
+    const installedVer = catalogPkg.versions.find((v) => v.version === entry.version);
+    if (installedVer?.meta?.permissions !== undefined) {
+      return installedVer.meta.permissions;
+    }
+  }
+  // Fail closed when authoritative installed permissions cannot be resolved.
+  return [];
+}
+
+async function enforcePermissionDiffApproval(
+  app: FastifyInstance,
+  ctx: ScopeContext,
+  specsOrIds: readonly string[],
   body: {
-    currentPermissions?: unknown;
+    scope?: string;
+    projectId?: string;
     nextPermissions?: unknown;
     permissionApproval?: PermissionApprovalPayload;
+    requireRegistryMetadata?: boolean;
   },
   reply: { code: (status: number) => { send: (payload: unknown) => unknown } },
-): boolean {
-  if (body.nextPermissions === undefined) {
-    return true;
-  }
-  const current = extractPermissionLabels(body.currentPermissions);
-  const next = extractPermissionLabels(body.nextPermissions);
-  const currentSet = new Set(current);
-  const nextSet = new Set(next);
-  const addedPermissions = next.filter((perm) => !currentSet.has(perm));
-  const removedPermissions = current.filter((perm) => !nextSet.has(perm));
-  if (addedPermissions.length === 0) {
-    return true;
-  }
-  const permissionsFingerprint = computePermissionsFingerprint(next);
+): Promise<boolean> {
   const approval = body.permissionApproval;
-  if (
-    approval?.approved === true
-    && approval.permissionsFingerprint === permissionsFingerprint
-  ) {
-    return true;
+  let approvedPackageCount = 0;
+
+  for (const rawSpecOrId of specsOrIds) {
+    const specOrId = rawSpecOrId.trim();
+    if (!specOrId) { continue; }
+    const canonicalId = extractPackageIdFromSpec(specOrId);
+    let catalogPkg: RegistryCatalogPackage | null = null;
+    let nextPermissions: unknown = specsOrIds.length === 1 ? body.nextPermissions : undefined;
+    let expectedTargetDigest: string | undefined;
+
+    const lookup = await lookupCatalogPackageForSpec(app.marketplace, specOrId);
+    if (lookup.status === 'transport-error') {
+      reply.code(502).send({
+        ok: false,
+        error: createErrorEnvelope('KB_MARKETPLACE_TRANSPORT_FAILED', {
+          details: { package: canonicalId, scope: ctx.scope },
+        }),
+      });
+      return false;
+    }
+    if (lookup.status === 'ambiguous') {
+      reply.code(409).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'spec', matches: lookup.matches },
+          message: `Package identity "${canonicalId}" is ambiguous in the Registry. Specify a scoped identity.`,
+        }),
+      });
+      return false;
+    }
+    if (lookup.status === 'not-found' && body.requireRegistryMetadata) {
+      reply.code(404).send({
+        ok: false,
+        error: createErrorEnvelope('KB_PLUGIN_NOT_FOUND', {
+          details: { plugin: canonicalId },
+        }),
+      });
+      return false;
+    }
+    if (lookup.status === 'found') {
+      catalogPkg = lookup.pkg;
+      const requestedVersion = lookup.requestedVersion;
+      const targetVersion = requestedVersion && requestedVersion !== 'latest'
+        ? catalogPkg.versions.find((v) => v.version === requestedVersion)
+        : catalogPkg.versions.find((v) => v.version === catalogPkg!.meta.version) ?? catalogPkg.versions[0];
+      const catalogPermissions = targetVersion?.meta?.permissions ?? catalogPkg.meta.permissions;
+      // Always prefer authoritative server-side Registry metadata over caller-supplied values.
+      if (catalogPermissions !== undefined) {
+        nextPermissions = catalogPermissions;
+      } else if (body.requireRegistryMetadata) {
+        nextPermissions = [];
+      }
+      expectedTargetDigest = targetVersion?.integrity;
+    }
+
+    if (nextPermissions === undefined) {
+      continue;
+    }
+
+    const currentPermissions = await resolveAuthoritativeInstalledPermissions(app.marketplace, ctx, canonicalId, catalogPkg);
+    const current = extractPermissionLabels(currentPermissions);
+    const next = extractPermissionLabels(nextPermissions);
+    const currentSet = new Set(current);
+    const nextSet = new Set(next);
+    const addedPermissions = next.filter((perm) => !currentSet.has(perm));
+    const removedPermissions = current.filter((perm) => !nextSet.has(perm));
+    if (addedPermissions.length === 0) {
+      continue;
+    }
+
+    const permissionsFingerprint = computePermissionsFingerprint(next);
+    const matchesTargetDigest = !expectedTargetDigest || approval?.targetDigest === expectedTargetDigest;
+    const matchesIdentity = specsOrIds.length > 1
+      ? approval?.canonicalId === canonicalId
+      : (!approval?.canonicalId || approval.canonicalId === canonicalId);
+    const matchesScope = !approval?.scope || !body.scope || approval.scope === body.scope;
+    const matchesProject = approval?.projectId === undefined || approval.projectId === body.projectId;
+    if (
+      approvedPackageCount === 0
+      && approval?.approved === true
+      && approval.permissionsFingerprint === permissionsFingerprint
+      && matchesTargetDigest
+      && matchesIdentity
+      && matchesScope
+      && matchesProject
+    ) {
+      approvedPackageCount += 1;
+      continue;
+    }
+
+    reply.code(409).send({
+      ok: false,
+      error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+        details: {
+          packageId: canonicalId,
+          permissionsFingerprint,
+          ...(expectedTargetDigest ? { targetDigest: expectedTargetDigest } : {}),
+          addedCount: String(addedPermissions.length),
+          removedCount: String(removedPermissions.length),
+        },
+      }),
+    });
+    return false;
   }
-  reply.code(409).send({
-    ok: false,
-    error: {
-      code: 'KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED',
-      message: 'This install or update expands plugin permissions and requires explicit approval.',
-      details: {
-        addedPermissions,
-        removedPermissions,
-        permissionsFingerprint,
-        ...(approval?.targetDigest ? { targetDigest: approval.targetDigest } : {}),
-      },
-    },
-  });
-  return false;
+
+  return true;
 }
 
 function isCatalogTransportError(error: unknown): error is RegistryCatalogClientError {
@@ -354,15 +619,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
           token: { type: 'string', description: 'Share token for private kb: packages (kbrt_...)' },
           currentPermissions: {},
           nextPermissions: {},
-          permissionApproval: {
-            type: 'object',
-            properties: {
-              targetDigest: { type: 'string' },
-              permissionsFingerprint: { type: 'string' },
-              approved: { type: 'boolean' },
-            },
-            additionalProperties: false,
-          },
+          permissionApproval: permissionApprovalSchema,
           ...scopeBodySchemaFragment,
         },
       },
@@ -381,7 +638,12 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const ctx = parseMutatingScope(body);
     const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
-    if (!enforcePermissionDiffApproval(body, reply)) { return; }
+    if (!await enforcePermissionDiffApproval(app, ctx, body.specs ?? [], {
+      scope: ctx.scope,
+      projectId: targetProjectId,
+      nextPermissions: body.nextPermissions,
+      permissionApproval: body.permissionApproval,
+    }, reply)) { return; }
     if (body.kind === 'authProvider' && !requireOwnerReauthenticatedForAuthProvider(request.headers, reply)) {
       return;
     }
@@ -470,15 +732,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
           spec: { type: 'string', minLength: 1, description: 'Canonical Registry plugin identity and exact version' },
           currentPermissions: {},
           nextPermissions: {},
-          permissionApproval: {
-            type: 'object',
-            properties: {
-              targetDigest: { type: 'string' },
-              permissionsFingerprint: { type: 'string' },
-              approved: { type: 'boolean' },
-            },
-            additionalProperties: false,
-          },
+          permissionApproval: permissionApprovalSchema,
           ...scopeBodySchemaFragment,
         },
       },
@@ -493,7 +747,13 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const ctx = parseMutatingScope(body);
     const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
-    if (!enforcePermissionDiffApproval(body, reply)) { return; }
+    if (!await enforcePermissionDiffApproval(app, ctx, [body.spec], {
+      scope: ctx.scope,
+      projectId: targetProjectId,
+      nextPermissions: body.nextPermissions,
+      permissionApproval: body.permissionApproval,
+      requireRegistryMetadata: true,
+    }, reply)) { return; }
     if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
       const pkgId = extractPackageIdFromSpec(body.spec);
       if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
@@ -636,15 +896,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
           packageIds: { type: 'array', items: { type: 'string' }, description: 'Specific ids to update; omit for "all installed"' },
           currentPermissions: {},
           nextPermissions: {},
-          permissionApproval: {
-            type: 'object',
-            properties: {
-              targetDigest: { type: 'string' },
-              permissionsFingerprint: { type: 'string' },
-              approved: { type: 'boolean' },
-            },
-            additionalProperties: false,
-          },
+          permissionApproval: permissionApprovalSchema,
           ...scopeBodySchemaFragment,
         },
       },
@@ -659,7 +911,15 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const ctx = parseMutatingScope(body);
     const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
-    if (!enforcePermissionDiffApproval(body, reply)) { return; }
+    const updateTargets = body.packageIds && body.packageIds.length > 0
+      ? body.packageIds
+      : (await app.marketplace.list(ctx)).map((entry) => entry.id);
+    if (!await enforcePermissionDiffApproval(app, ctx, updateTargets, {
+      scope: ctx.scope,
+      projectId: targetProjectId,
+      nextPermissions: body.nextPermissions,
+      permissionApproval: body.permissionApproval,
+    }, reply)) { return; }
     if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
       for (const pkgId of body.packageIds ?? []) {
         if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {

@@ -987,6 +987,14 @@ export async function createHostConfig(
               return false;
             }
           },
+          resolveProjectRoot: async (projectId) => {
+            try {
+              const found = await registry.getById(projectId);
+              return found?.project.path;
+            } catch {
+              return undefined;
+            }
+          },
           resolveProjectResidency: async (projectId) => {
             try {
               const found = await registry.getById(projectId);

@@ -209,6 +209,7 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
                         version: item.availableVersion,
                         source: 'registry',
                         trusted: true,
+                        isUpdate: true,
                       });
                     }}
                   >

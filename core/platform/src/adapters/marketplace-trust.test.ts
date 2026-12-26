@@ -261,4 +261,91 @@ describe('marketplace-trust', () => {
       permissions: {},
     }).executionApproved).toBe(false);
   });
+
+  it('produces identical fingerprints for raw manifest permissions and formatted permissionLabels', () => {
+    const raw = {
+      fs: { read: ['.kb/**', '**/*'], write: ['.kb/**'] },
+      env: { read: ['HOME', 'NODE_ENV'] },
+      platform: { llm: true, analytics: true, cache: { namespaces: ['agent:'] } },
+      quotas: { timeoutMs: 1800000, memoryMb: 1024 },
+    };
+    const formatted = [
+      'fs.read: .kb/**',
+      'fs.read: **/*',
+      'fs.write: .kb/**',
+      'env.read: HOME',
+      'env.read: NODE_ENV',
+      'platform.llm',
+      'platform.analytics',
+      'platform.cache.namespaces: agent:',
+      'quotas.timeoutMs: 1800000',
+      'quotas.memoryMb: 1024',
+    ];
+    expect(computePermissionsFingerprint(formatted)).toBe(computePermissionsFingerprint(raw));
+  });
+
+  it('preserves object-array bindings so swapping MCP server tools changes the fingerprint', () => {
+    const a = {
+      mcp: {
+        servers: [
+          { server: 'alpha', tools: ['read'] },
+          { server: 'beta', tools: ['write'] },
+        ],
+      },
+    };
+    const b = {
+      mcp: {
+        servers: [
+          { server: 'alpha', tools: ['write'] },
+          { server: 'beta', tools: ['read'] },
+        ],
+      },
+    };
+    expect(computePermissionsFingerprint(a)).not.toBe(computePermissionsFingerprint(b));
+
+    const emptyTools = { platform: { mcp: { call: [{ serverId: 'a', tools: [] }] } } };
+    const omittedTools = { platform: { mcp: { call: [{ serverId: 'a' }] } } };
+    expect(computePermissionsFingerprint(emptyTools)).not.toBe(computePermissionsFingerprint(omittedTools));
+  });
+
+  it('inspects marketplace.project.lock for dual-role project checkouts', () => {
+    const platformRoot = makeTempRoot();
+    const projectRoot = makeTempRoot();
+    writeFileSync(path.join(projectRoot, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['kb'] }));
+    mkdirSync(path.join(projectRoot, '.kb'), { recursive: true });
+    writeFileSync(
+      path.join(projectRoot, '.kb', 'marketplace.project.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@proj/untrusted': { link: './plugins/untrusted', enabled: true, source: 'local' },
+        },
+      }),
+    );
+    expect(
+      isPluginExecutionApprovedForRoots('@proj/untrusted', {
+        platformRoot,
+        projectRoot,
+        projectId: 'proj-dual',
+      }).approved,
+    ).toBe(false);
+  });
+
+  it('fails closed when projectId is supplied without projectRoot in secured mode or when required', () => {
+    const platformRoot = makeTempRoot();
+    expect(
+      isPluginExecutionApprovedForRoots('some-plugin', {
+        platformRoot,
+        projectId: 'proj-1',
+        topology: 'secured',
+      }).approved,
+    ).toBe(false);
+    expect(
+      isPluginExecutionApprovedForRoots('some-plugin', {
+        platformRoot,
+        projectId: 'proj-1',
+        failClosedWithoutProjectRoot: true,
+      }).approved,
+    ).toBe(false);
+  });
 });

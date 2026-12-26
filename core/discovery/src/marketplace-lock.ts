@@ -171,7 +171,16 @@ export async function writeMarketplaceLockAtPath(
     schema: SCHEMA_VERSION,
     plugins: Object.fromEntries(Object.entries(lock.plugins).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, entry]) => [id,
       entry.source === 'local'
-        ? { link: entry.link, enabled: entry.enabled ?? true, source: entry.source }
+        ? {
+            link: entry.link,
+            ...(entry.artifactSha256 ? {
+              artifactSha256: entry.artifactSha256,
+              ...(entry.version ? { version: entry.version } : {}),
+              ...(entry.integrity ? { integrity: entry.integrity } : {}),
+            } : {}),
+            enabled: entry.enabled ?? true,
+            source: entry.source,
+          }
         : entry.source === 'platform'
           ? { version: entry.version, integrity: entry.integrity, package: entry.package, resolvedPath: entry.resolvedPath, enabled: entry.enabled ?? true, source: entry.source }
           : {
@@ -197,6 +206,11 @@ export async function writeMarketplaceLockAtPath(
     ...(lock.adapters && Object.keys(lock.adapters).length > 0 ? {
       adapters: Object.fromEntries(Object.entries(lock.adapters).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, entry]) => [id, entry.source === 'local' ? {
         link: entry.link,
+        ...(entry.artifactSha256 ? {
+          artifactSha256: entry.artifactSha256,
+          ...(entry.version ? { version: entry.version } : {}),
+          ...(entry.integrity ? { integrity: entry.integrity } : {}),
+        } : {}),
         enabled: entry.enabled ?? true,
         source: entry.source,
       } : {
@@ -287,7 +301,13 @@ export async function addToMarketplaceLockAtPath(
     if (entry.source === 'local') {
       const existingEntry = existing.adapters?.[packageId];
       (existing.adapters ??= {})[packageId] = {
-        source: 'local', link: entry.link,
+        source: 'local',
+        link: entry.link,
+        ...(entry.artifactSha256 ? {
+          artifactSha256: entry.artifactSha256,
+          ...(entry.version ? { version: entry.version } : {}),
+          ...(entry.integrity ? { integrity: entry.integrity } : {}),
+        } : {}),
         enabled: existingEntry?.enabled ?? entry.enabled ?? true,
       };
     } else if (!entry.resolvedPath) {
@@ -384,7 +404,7 @@ export function createMarketplaceEntry(opts: {
 } & (
   | { source: 'marketplace'; package: string; artifactSha256: string; managedBy?: 'release-default'; resolvedPath?: string; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; marketplaceSignatureSubject?: string; signatureStatus: 'verified' | 'unsigned' }
   | { source: 'platform'; package: string; resolvedPath: string }
-  | { source: 'local'; package?: never; resolvedPath: string }
+  | { source: 'local'; package?: never; resolvedPath: string; artifactSha256?: string }
 )): MarketplaceEntry {
   if (opts.managedBy && opts.primaryKind !== 'adapter') {
     throw new MarketplaceLockValidationError('managedBy is only valid for release-default adapters.');
@@ -397,7 +417,14 @@ export function createMarketplaceEntry(opts: {
     trust: opts.trust ?? 'untrusted',
   };
   if (opts.source === 'local') {
-    return { ...metadata, source: 'local', version: opts.version, integrity: opts.integrity, link: toUserOwnedLinkPath(opts.resolvedPath) };
+    return {
+      ...metadata,
+      source: 'local',
+      version: opts.version,
+      integrity: opts.integrity,
+      ...(opts.artifactSha256 ? { artifactSha256: opts.artifactSha256 } : {}),
+      link: toUserOwnedLinkPath(opts.resolvedPath),
+    };
   }
   if (opts.source === 'marketplace') {
     return { ...metadata, source: 'marketplace', version: opts.version, integrity: opts.integrity, package: opts.package, artifactSha256: opts.artifactSha256, managedBy: opts.managedBy, resolvedPath: opts.resolvedPath === undefined ? undefined : toInstallOwnedRelativePath(opts.resolvedPath), marketplaceSource: opts.marketplaceSource, marketplaceSourceUrl: opts.marketplaceSourceUrl, marketplaceSourceChannel: opts.marketplaceSourceChannel, marketplaceSourceKeyFingerprint: opts.marketplaceSourceKeyFingerprint, marketplaceSignatureSubject: opts.marketplaceSignatureSubject, signatureStatus: opts.signatureStatus };
@@ -516,12 +543,16 @@ function pluginEntryError(id: string, raw: unknown, scope: MarketplaceLockScope)
   if (entry.source === 'marketplace' && entry.marketplaceSignatureSubject !== undefined && (typeof entry.marketplaceSignatureSubject !== 'string' || entry.marketplaceSignatureSubject.trim() === '' || entry.marketplaceSignatureSubject.length > 2048)) {return invalidLock('marketplaceSignatureSubject must be a non-empty string of at most 2048 characters');}
   if (scope === 'project' && !['marketplace', 'local'].includes(String(entry.source))) {return invalidLock('source must be marketplace or local in project locks');}
   const allowed = entry.source === 'marketplace' ? ['version', 'integrity', 'package', 'artifactSha256', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'marketplaceSignatureSubject', 'signatureStatus', 'signature', 'trust', 'primaryKind', 'provides']
-    : entry.source === 'local' ? ['link', 'enabled', 'source']
+    : entry.source === 'local' ? ['link', 'version', 'integrity', 'artifactSha256', 'enabled', 'source']
       : ['version', 'integrity', 'package', 'resolvedPath', 'enabled', 'source'];
   const unknownKey = Object.keys(entry).find((key) => !allowed.includes(key));
   if (unknownKey) {return invalidLock(`field "${unknownKey}" is not allowed for ${entry.source} entries`);}
   if (entry.source === 'local') {
-    return isUserOwnedLinkPath(entry.link) ? undefined : invalidLock('link must be a non-empty path');
+    if (!isUserOwnedLinkPath(entry.link)) {return invalidLock('link must be a non-empty path');}
+    if (entry.version !== undefined && typeof entry.version !== 'string') {return invalidLock('version must be a string');}
+    if (entry.integrity !== undefined && !validIntegrity(entry.integrity)) {return invalidLock('integrity must be a valid sha256 or sha512 SRI value');}
+    if (entry.artifactSha256 !== undefined && (typeof entry.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.artifactSha256))) {return invalidLock('artifactSha256 must be a lowercase SHA-256 hex digest');}
+    return undefined;
   }
   if (typeof entry.version !== 'string') {return invalidLock('version must be a string');}
   if (!validIntegrity(entry.integrity)) {return invalidLock('integrity must be a valid sha256 or sha512 SRI value');}
@@ -538,10 +569,14 @@ function adapterEntryError(id: string, raw: unknown): LockValidationFailure | un
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {return invalidLock('entry must be an object');}
   const entry = raw as Record<string, unknown>;
   if (entry.source === 'local') {
-    const unknownKey = Object.keys(entry).find((key) => !['link', 'enabled', 'source'].includes(key));
+    const unknownKey = Object.keys(entry).find((key) => !['link', 'version', 'integrity', 'artifactSha256', 'enabled', 'source'].includes(key));
     if (unknownKey) {return invalidLock(`field "${unknownKey}" is not allowed for adapter entries`);}
     if (typeof entry.enabled !== 'boolean') {return invalidLock('enabled must be a boolean');}
-    return isUserOwnedLinkPath(entry.link) ? undefined : invalidLock('link must be a non-empty path');
+    if (!isUserOwnedLinkPath(entry.link)) {return invalidLock('link must be a non-empty path');}
+    if (entry.version !== undefined && typeof entry.version !== 'string') {return invalidLock('version must be a string');}
+    if (entry.integrity !== undefined && !validIntegrity(entry.integrity)) {return invalidLock('integrity must be a valid sha256 or sha512 SRI value');}
+    if (entry.artifactSha256 !== undefined && (typeof entry.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.artifactSha256))) {return invalidLock('artifactSha256 must be a lowercase SHA-256 hex digest');}
+    return undefined;
   }
   const allowed = entry.source === 'marketplace'
       ? ['version', 'integrity', 'package', 'artifactSha256', 'managedBy', 'signature', 'trust', 'primaryKind', 'provides', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'marketplaceSignatureSubject', 'signatureStatus']

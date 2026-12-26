@@ -21,7 +21,7 @@
  * round-trip badly as URL-encoded path segments.
  */
 
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   PERMISSIONS,
@@ -146,8 +146,12 @@ function sendPluginError(
   error: unknown,
 ): FastifyReply {
   const correlationId = String(request.id || "");
-  const result = normalizeHttpFailure(envelope, { correlationId, statusCode: 500 });
-  const statusCode = statusForHttpFailure(result, 500);
+  const fallbackStatus =
+    error instanceof MarketplaceClientError && error.status >= 400 && error.status < 500
+      ? error.status
+      : 500;
+  const result = normalizeHttpFailure(envelope, { correlationId, statusCode: fallbackStatus });
+  const statusCode = statusForHttpFailure(result, fallbackStatus);
   if (statusCode >= 500) {
     const isUpstream = error instanceof MarketplaceClientError;
     request.log.error(
@@ -408,7 +412,7 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     try {
       const projectRoot = await resolveProjectRoot(registry, projectId);
       const auth = authz.auth;
-      const params = { packageId, scope: "project" as const, projectRoot };
+      const params = { packageId, scope: "project" as const, projectId, projectRoot };
       await (auth ? marketplace.setEnabled(params, enabled, auth) : marketplace.setEnabled(params, enabled));
       await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
       return sendData(reply, { id: packageId, enabled, scope: "project" });
@@ -578,7 +582,18 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
         const auth = authz.auth;
-        const params = { specs: [spec], scope: "project" as const, projectRoot };
+        const bodyObj = (request.body ?? {}) as Record<string, unknown>;
+        const params = {
+          specs: [spec],
+          scope: "project" as const,
+          projectId,
+          projectRoot,
+          ...(bodyObj.currentPermissions !== undefined ? { currentPermissions: bodyObj.currentPermissions } : {}),
+          ...(bodyObj.nextPermissions !== undefined ? { nextPermissions: bodyObj.nextPermissions } : {}),
+          ...(bodyObj.permissionApproval && typeof bodyObj.permissionApproval === "object"
+            ? { permissionApproval: bodyObj.permissionApproval as { approved: boolean; permissionsFingerprint: string; targetDigest?: string; canonicalId?: string; scope?: string; projectId?: string } }
+            : {}),
+        };
         const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
           () => (auth ? marketplace.installPackages(params, auth) : marketplace.installPackages(params)));
         if (installResultContainsAuthProvider(result) && !isCallerOwnerReauthenticated(auth, authz.principal)) {
@@ -595,6 +610,119 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
           return sendPluginError(request, reply, marketplaceErrorEnvelope(error, spec), error);
+        }
+        return sendPluginError(request, reply, projectErrorEnvelope(error), error);
+      }
+    });
+
+    app.post<{ Body: { projectId?: unknown; path?: unknown } }>("/api/v1/plugins/link", async (request, reply) => {
+      if (process.env.KB_SECURED_MODE === "true" || process.env.KB_TOPOLOGY === "secured") {
+        return sendPluginError(
+          request,
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "local topology" },
+            message: "Linking local folders is only available in local topology.",
+            hint: "Publish the package to a signed Registry and install it from there.",
+          }),
+          undefined,
+        );
+      }
+      const { projectId, path: pkgPath } = request.body ?? {};
+      if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, pkgPath, "path")) {
+        return reply;
+      }
+      const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+      if (!authz.allowed) {
+        return reply;
+      }
+      let resolvedPkgPath: string;
+      try {
+        resolvedPkgPath = await realpath(pkgPath.trim());
+        const stats = await stat(resolvedPkgPath);
+        if (!stats.isDirectory()) {
+          return sendPluginError(
+            request,
+            reply,
+            createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+              details: { field: "path" },
+              message: `Local package path "${pkgPath}" is not a directory.`,
+            }),
+            undefined,
+          );
+        }
+      } catch (fsErr) {
+        return sendPluginError(
+          request,
+          reply,
+          createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+            details: { route: "/api/v1/plugins/link" },
+            message: `Local package path "${pkgPath}" was not found or is inaccessible.`,
+          }),
+          fsErr,
+        );
+      }
+      try {
+        const projectRoot = await resolveProjectRoot(registry, projectId);
+        const auth = authz.auth;
+        const params = { path: resolvedPkgPath, scope: "project" as const, projectId, projectRoot, external: true };
+        const result = auth
+          ? await marketplace.linkPackage(params, auth)
+          : await marketplace.linkPackage(params);
+        await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
+        return sendData(reply, result, 201);
+      } catch (error) {
+        if (error instanceof MarketplaceClientError) {
+          if (error.status === 404) {
+            return sendPluginError(
+              request,
+              reply,
+              createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+                details: { route: "/api/v1/plugins/link" },
+                message: `Local package path "${pkgPath}" was not found or is missing package.json.`,
+              }),
+              error,
+            );
+          }
+          return sendPluginError(request, reply, marketplaceErrorEnvelope(error, pkgPath), error);
+        }
+        return sendPluginError(request, reply, projectErrorEnvelope(error), error);
+      }
+    });
+
+    app.post<{ Body: Record<string, unknown> }>("/api/v1/plugins/plan", async (request, reply) => {
+      const bodyObj = (request.body ?? {}) as Record<string, unknown>;
+      const { projectId, canonicalId } = bodyObj;
+      if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, canonicalId, "canonicalId")) {
+        return reply;
+      }
+      const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_READ);
+      if (!authz.allowed) {
+        return reply;
+      }
+      try {
+        const projectRoot = await resolveProjectRoot(registry, projectId);
+        const auth = authz.auth;
+        const params = {
+          canonicalId,
+          ...(typeof bodyObj.kind === "string" ? { kind: bodyObj.kind } : {}),
+          scope: "project" as const,
+          projectId,
+          projectRoot,
+          ...(typeof bodyObj.source === "string" ? { source: bodyObj.source } : {}),
+          ...(typeof bodyObj.targetVersion === "string" ? { targetVersion: bodyObj.targetVersion } : {}),
+          ...(typeof bodyObj.targetDigest === "string" ? { targetDigest: bodyObj.targetDigest } : {}),
+          ...(bodyObj.currentPermissions !== undefined ? { currentPermissions: bodyObj.currentPermissions } : {}),
+          ...(bodyObj.nextPermissions !== undefined ? { nextPermissions: bodyObj.nextPermissions } : {}),
+        };
+        const result = await (auth ? marketplace.planPackage(params, auth) : marketplace.planPackage(params));
+        const payload = (result && typeof result === "object" && "data" in result)
+          ? (result as { data: unknown }).data
+          : result;
+        return sendData(reply, payload);
+      } catch (error) {
+        if (error instanceof MarketplaceClientError) {
+          return sendPluginError(request, reply, marketplaceErrorEnvelope(error, canonicalId), error);
         }
         return sendPluginError(request, reply, projectErrorEnvelope(error), error);
       }
@@ -621,7 +749,18 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
         const auth = authz.auth;
-        const params = { spec, scope: "project" as const, projectRoot };
+        const bodyObj = (request.body ?? {}) as Record<string, unknown>;
+        const params = {
+          spec,
+          scope: "project" as const,
+          projectId,
+          projectRoot,
+          ...(bodyObj.currentPermissions !== undefined ? { currentPermissions: bodyObj.currentPermissions } : {}),
+          ...(bodyObj.nextPermissions !== undefined ? { nextPermissions: bodyObj.nextPermissions } : {}),
+          ...(bodyObj.permissionApproval && typeof bodyObj.permissionApproval === "object"
+            ? { permissionApproval: bodyObj.permissionApproval as { approved: boolean; permissionsFingerprint: string; targetDigest?: string; canonicalId?: string; scope?: string; projectId?: string } }
+            : {}),
+        };
         const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
           () => (auth ? marketplace.installRegistryPackage(params, auth) : marketplace.installRegistryPackage(params)));
         if (installResultContainsAuthProvider(result) && !isCallerOwnerReauthenticated(auth, authz.principal)) {
@@ -672,6 +811,7 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           const params = {
             ...(targetIds !== undefined ? { packageIds: targetIds } : {}),
             scope: "project" as const,
+            projectId,
             projectRoot,
           };
           const result = await (auth
@@ -700,7 +840,7 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
         const auth = authz.auth;
-        const params = { packageIds: [packageId], scope: "project" as const, projectRoot };
+        const params = { packageIds: [packageId], scope: "project" as const, projectId, projectRoot };
         await (auth ? marketplace.uninstallPackages(params, auth) : marketplace.uninstallPackages(params));
         await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
         return sendData(reply, { id: packageId, removed: true });

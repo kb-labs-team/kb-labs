@@ -137,8 +137,21 @@ export function requireMutatingScopeIdentity(
   }
   // Prevent cross-project RBAC bypass when caller identity is bound to a specific project (S-431.3).
   const isPlatformAdmin = permissionSetAllows(identity.auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
-  if (!isPlatformAdmin && targetProjectId) {
-    if (identity.auth.projectId && identity.auth.projectId !== targetProjectId) {
+  if (!isPlatformAdmin) {
+    const allowedProjects = identity.auth.patAllowedProjectIds;
+    const isProjectBound = Boolean(identity.auth.projectId)
+      || Boolean(allowedProjects && !allowedProjects.includes('*'));
+    if (isProjectBound && !targetProjectId) {
+      reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: PERMISSIONS.PLUGINS_WRITE },
+          message: 'Project-scoped credentials require an explicit authorized projectId.',
+        }),
+      });
+      return false;
+    }
+    if (targetProjectId && identity.auth.projectId && identity.auth.projectId !== targetProjectId) {
       reply.code(403).send({
         ok: false,
         error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
@@ -148,8 +161,7 @@ export function requireMutatingScopeIdentity(
       });
       return false;
     }
-    const allowedProjects = identity.auth.patAllowedProjectIds;
-    if (allowedProjects && !allowedProjects.includes('*') && !allowedProjects.includes(targetProjectId)) {
+    if (targetProjectId && allowedProjects && !allowedProjects.includes('*') && !allowedProjects.includes(targetProjectId)) {
       reply.code(403).send({
         ok: false,
         error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -261,14 +261,70 @@ export function PackageDetailPage() {
     ?? registry.plugins.find((item) => item.pluginId === targetIdentity)?.menus?.find((menu) => !menu.parentId)?.icon;
   useMarketplaceVisit(displayName || undefined, targetIdentity ? `${packageKind}:${targetIdentity}` : undefined, visitedIcon);
 
+  const [computedPermFp, setComputedPermFp] = useState<string | null>(null);
+  const rawPermsKey = manifest ? (manifest.permissions === undefined ? '__undefined__' : JSON.stringify(manifest.permissions)) : '';
+
+  useEffect(() => {
+    let active = true;
+    if (!manifest || typeof globalThis.crypto?.subtle?.digest !== 'function') {
+      setComputedPermFp(null);
+      return;
+    }
+    const normalize = (value: unknown, prefix = ''): string[] => {
+      if (value === undefined || value === null || value === false) return [];
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) return [];
+        if (!prefix) {
+          const m = trimmed.match(/^([a-zA-Z0-9_.-]+)\s*:\s*(.+)$/);
+          return [m ? `${m[1]}:${m[2]}` : trimmed];
+        }
+        return [`${prefix}:${trimmed}`];
+      }
+      if (typeof value === 'boolean') return value ? [prefix || 'true'] : [];
+      if (typeof value === 'number') return [prefix ? `${prefix}:${String(value)}` : String(value)];
+      if (Array.isArray(value)) {
+        if (value.length === 0) return prefix ? [`${prefix}:[]`] : [];
+        return value.flatMap((entry) => {
+          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            const parts = normalize(entry).sort();
+            return parts.length > 0 ? [`${prefix || 'item'}:{${parts.join(',')}}`] : [];
+          }
+          return normalize(entry, prefix);
+        });
+      }
+      if (typeof value === 'object') {
+        return Object.keys(value as Record<string, unknown>).sort().flatMap((key) =>
+          normalize((value as Record<string, unknown>)[key], prefix ? `${prefix}.${key}` : key),
+        );
+      }
+      return [];
+    };
+    const canonical = manifest.permissions === undefined ? [] : [...new Set(normalize(manifest.permissions))].sort();
+    const bytes = new TextEncoder().encode(JSON.stringify(canonical));
+    void globalThis.crypto.subtle.digest('SHA-256', bytes).then((hash) => {
+      if (!active) return;
+      const hex = Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      setComputedPermFp(hex);
+    }).catch(() => {
+      if (active) setComputedPermFp(null);
+    });
+    return () => { active = false; };
+  }, [rawPermsKey]);
+
   const inventoryLoading = !installedEntry && (
     (Boolean(projectId) && projectPlugins.isLoading)
     || platformPlugins.isLoading
     || adapters.isLoading
   );
+  const inventoryError = !installedEntry && (
+    (Boolean(projectId) && projectPlugins.isError)
+    || platformPlugins.isError
+    || adapters.isError
+  );
 
   const isLoading = (isRegistryRoute && registryPkg.isLoading)
-    || (!installedEntry && !manifestEntry && !registryPkg.data && (
+    || (!installedEntry && !manifestEntry && !registryPkg.data && !registryPkg.isError && (
       inventoryLoading || manifests.isLoading
     ));
 
@@ -281,7 +337,61 @@ export function PackageDetailPage() {
     );
   }
 
+  if (isRegistryRoute && registryPkg.isError && !installedEntry && !manifestEntry) {
+    const errStatus = (registryPkg.error as { status?: number } | null)?.status;
+    const isNotFound = errStatus === 404;
+    return (
+      <UIPage className={styles.page}>
+        <MarketplaceBackLink />
+        <UIEmptyState
+          title={isNotFound
+            ? t('plugins.detail.packageNotFound', undefined, 'Package not found')
+            : t('plugins.detail.packageUnavailable', undefined, 'Package unavailable')}
+          description={registryPkg.error instanceof Error
+            ? registryPkg.error.message
+            : t('plugins.detail.registryNotFound', undefined, 'Registry package not found.')}
+        />
+        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+          {!isNotFound && (
+            <UIButton variant="primary" onClick={() => { void registryPkg.refetch(); }}>
+              {t('plugins.common.retry', undefined, 'Retry')}
+            </UIButton>
+          )}
+          <UIButton onClick={() => navigate('/marketplace')}>
+            {t('plugins.marketplace.backToMarketplace', undefined, 'Back to Marketplace')}
+          </UIButton>
+        </div>
+      </UIPage>
+    );
+  }
+
   const found = Boolean(installedEntry || manifestEntry || registryPkg.data);
+  if (inventoryError && !found) {
+    return (
+      <UIPage className={styles.page}>
+        <MarketplaceBackLink />
+        <UIEmptyState
+          title={t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable')}
+          description={t('plugins.detail.retryBeforeInstalling', undefined, 'Retry before installing.')}
+        />
+        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+          <UIButton
+            variant="primary"
+            onClick={() => {
+              if (projectId && projectPlugins.isError) { void projectPlugins.refetch(); }
+              if (platformPlugins.isError) { void platformPlugins.refetch(); }
+              if (adapters.isError) { void adapters.refetch(); }
+            }}
+          >
+            {t('plugins.common.retry', undefined, 'Retry')}
+          </UIButton>
+          <UIButton onClick={() => navigate('/marketplace')}>
+            {t('plugins.marketplace.backToMarketplace', undefined, 'Back to Marketplace')}
+          </UIButton>
+        </div>
+      </UIPage>
+    );
+  }
   if (!found || !targetIdentity) {
     return (
       <UIPage className={styles.page}>
@@ -415,7 +525,7 @@ export function PackageDetailPage() {
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({})) as { error?: { message?: string } };
-          throw new Error(body?.error?.message ?? `Update failed (${res.status})`);
+          throw new Error(body?.error?.message ?? t('plugins.detail.updateHttpError', { status: res.status }, 'Update failed ({status})'));
         }
         void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
       } else {
@@ -435,6 +545,19 @@ export function PackageDetailPage() {
     + (manifest.workflows?.handlers?.length ?? 0)
     + (manifest.jobs?.handlers?.length ?? 0)
   ) > 0);
+  const registryReadme = isRegistryRoute ? (registryPkg.data?.meta.readme ?? null) : null;
+  const registryPermissions = isRegistryRoute ? registryPkg.data?.meta.permissions : undefined;
+  const registryVersions = isRegistryRoute ? registryPkg.data?.versions : undefined;
+
+  const formatVersionDate = (iso: string) => {
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) { return iso; }
+    return new Intl.DateTimeFormat(locale === 'ru' ? 'ru-RU' : 'en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(parsed);
+  };
 
   const tabItems: UITabItem[] = [
     {
@@ -446,10 +569,12 @@ export function PackageDetailPage() {
         <section className={styles.readme} aria-label={t('plugins.detail.readmeAria', undefined, 'README')}>
           <PluginMarkdownContent
             plain
-            content={readme.data ?? null}
-            loading={readme.isLoading}
-            error={readme.isError ? (readme.error instanceof Error ? readme.error.message : 'Could not load README') : null}
-            emptyText={t('plugins.detail.noReadmeFile', undefined, 'This plugin has no README.md')}
+            content={isRegistryRoute && !manifestEntry ? registryReadme : (readme.data ?? registryReadme)}
+            loading={isRegistryRoute && !manifestEntry ? false : readme.isLoading}
+            error={isRegistryRoute && !manifestEntry ? null : (readme.isError ? (readme.error instanceof Error ? readme.error.message : t('plugins.detail.readmeLoadError', undefined, 'Could not load README')) : null)}
+            emptyText={isRegistryRoute
+              ? t('plugins.detail.noReadme', undefined, 'No README supplied.')
+              : t('plugins.detail.noReadmeFile', undefined, 'This plugin has no README.md')}
             stripHeader={{ title: displayName, id: targetIdentity }}
           />
         </section>
@@ -471,6 +596,65 @@ export function PackageDetailPage() {
       key: 'permissions',
       label: t('plugins.common.permissions', undefined, 'Permissions'),
       children: <PermissionsView permissions={manifest.permissions} />,
+    }] : isRegistryRoute && registryPermissions !== undefined ? [{
+      key: 'permissions',
+      label: t('plugins.common.permissions', undefined, 'Permissions'),
+      children: (
+        <div className={styles.adapterSection}>
+          <h3 className={styles.adapterSectionTitle}>
+            {t('plugins.detail.declaredPermissions', undefined, 'Declared permissions')}
+          </h3>
+          {registryPermissions.length > 0 ? (
+            <ul className={styles.registryPermList}>
+              {registryPermissions.map((permission) => (
+                <li key={permission}>
+                  <code className={styles.trustPermChip}>{permission}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={styles.mutedText}>
+              {t('plugins.detail.noPermissionsDeclared', undefined, 'No permissions declared.')}
+            </p>
+          )}
+        </div>
+      ),
+    }] : []),
+    ...(isRegistryRoute && registryVersions !== undefined ? [{
+      key: 'versions',
+      label: t('plugins.common.versions', undefined, 'Versions'),
+      children: (
+        <div className={styles.adapterSection}>
+          <h3 className={styles.adapterSectionTitle}>
+            {t('plugins.detail.publishedVersions', undefined, 'Published versions')}
+          </h3>
+          {registryVersions.length > 0 ? (
+            <ul className={styles.registryVersionList}>
+              {registryVersions.map((entry) => {
+                const digest = formatShortIntegrity(entry.integrity);
+                return (
+                  <li key={entry.version} className={styles.registryVersionRow}>
+                    <div className={styles.registryVersionMain}>
+                      <span className={styles.registryVersionNum}>{`v${entry.version}`}</span>
+                      {entry.version === registryPkg.data?.meta.version && (
+                        <UITag variant="info">{t('plugins.common.latest', undefined, 'Latest')}</UITag>
+                      )}
+                    </div>
+                    <div className={styles.registryVersionMeta}>
+                      {digest && <code title={entry.integrity}>{digest}</code>}
+                      <span>{formatVersionDate(entry.publishedAt)}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className={styles.mutedText}>
+              {t('plugins.detail.noVersionHistory', undefined, 'No version history supplied.')}
+            </p>
+          )}
+        </div>
+      ),
     }] : []),
     ...(manifestEntry ? [{
       key: 'changelog',
@@ -505,10 +689,11 @@ export function PackageDetailPage() {
                 {t('plugins.common.update', undefined, 'Update')}
               </UIButton>
             )}
-            {!installedEntry && !inventoryLoading && canInstall && (
+            {!installedEntry && canInstall && !inventoryError && (
               <UIButton
                 variant="primary"
-                disabled={(packageKind === 'plugin' && !projectId) || (isRegistryRoute && !registryTrust.data?.trustedInstallAvailable)}
+                loading={inventoryLoading}
+                disabled={inventoryLoading || (packageKind === 'plugin' && !projectId) || (isRegistryRoute && !registryTrust.data?.trustedInstallAvailable)}
                 onClick={() => setInstallRequest({
                   kind: packageKind,
                   identity: targetIdentity,
@@ -516,7 +701,7 @@ export function PackageDetailPage() {
                   version,
                   source: isRegistryRoute ? 'registry' : 'gateway',
                   trusted: isRegistryRoute ? registryTrust.data?.trustedInstallAvailable : undefined,
-                  permissions: manifest?.permissions ? permissionLabels(manifest.permissions) : registryPkg.data?.meta.permissions,
+                  permissions: permissionLabels(manifest?.permissions ?? registryPkg.data?.meta.permissions),
                 })}
               >
                 {t('plugins.common.install', undefined, 'Install')}
@@ -560,6 +745,27 @@ export function PackageDetailPage() {
       />
 
       {actionError && <UIAlert variant="error" message={actionError} showIcon style={{ marginBottom: 16 }} />}
+      {inventoryError && (
+        <UIAlert
+          variant="warning"
+          message={t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable')}
+          description={t('plugins.detail.retryBeforeInstalling', undefined, 'Retry before installing.')}
+          showIcon
+          style={{ marginBottom: 16 }}
+          action={(
+            <UIButton
+              size="small"
+              onClick={() => {
+                if (projectId && projectPlugins.isError) { void projectPlugins.refetch(); }
+                if (platformPlugins.isError) { void platformPlugins.refetch(); }
+                if (adapters.isError) { void adapters.refetch(); }
+              }}
+            >
+              {t('plugins.common.retry', undefined, 'Retry')}
+            </UIButton>
+          )}
+        />
+      )}
 
       {installedEntry && (() => {
         const entryExt = installedEntry as {
@@ -567,6 +773,7 @@ export function PackageDetailPage() {
           artifactSha256?: string;
           link?: string;
           resolvedPath?: string;
+          marketplaceSourceKeyFingerprint?: string;
         };
         const isLocalEntry = installedEntry.source === 'local';
         const showTrustGate = entryExt.trust === 'untrusted' || isLocalEntry;
@@ -583,13 +790,41 @@ export function PackageDetailPage() {
         ));
         const isLocalTopology = trustQuery.data?.topology === 'local';
         const isLinkedEntry = Boolean(entryExt.link);
-        const driftReason: 'version' | 'digest' | 'source' | undefined = !matchingGrant
+        const pathDrifted = Boolean(
+          matchingGrant?.mode === 'live-dev-path'
+          && matchingGrant.resolvedPath
+          && resolvedPath
+          && (() => {
+            const normGrant = matchingGrant.resolvedPath.replace(/\\/g, '/').replace(/\/+$/, '');
+            const normEntry = resolvedPath.replace(/\\/g, '/').replace(/\/+$/, '');
+            const isAbsoluteEntry = normEntry.startsWith('/') || /^[a-zA-Z]:\//.test(normEntry);
+            if (isAbsoluteEntry) {
+              return normGrant !== normEntry;
+            }
+            const relEntry = normEntry.replace(/^\.\//, '');
+            return normGrant !== relEntry && !normGrant.endsWith(`/${relEntry}`);
+          })(),
+        );
+        const keyDrifted = Boolean(
+          matchingGrant?.keyId
+          && (!entryExt.marketplaceSourceKeyFingerprint || matchingGrant.keyId !== entryExt.marketplaceSourceKeyFingerprint),
+        );
+        const permissionsDrifted = Boolean(
+          matchingGrant
+          && matchingGrant.permissionsFingerprint
+          && (!manifest || !computedPermFp || matchingGrant.permissionsFingerprint !== computedPermFp),
+        );
+        const driftReason: 'version' | 'digest' | 'permissions' | 'source' | 'key' | undefined = !matchingGrant
           ? undefined
           : matchingGrant.mode === 'live-dev-path'
-            ? (!isLocalTopology || !isLinkedEntry ? 'source' : undefined)
+            ? (!isLocalTopology || !isLinkedEntry || pathDrifted ? 'source' : (permissionsDrifted ? 'permissions' : undefined))
             : (matchingGrant.version !== (version || '0.0.0')
               ? 'version'
-              : (!sha256 || matchingGrant.artifactSha256 !== sha256 ? 'digest' : undefined));
+              : (!sha256 || matchingGrant.artifactSha256 !== sha256
+                ? 'digest'
+                : (keyDrifted
+                  ? 'key'
+                  : (permissionsDrifted ? 'permissions' : undefined))));
         const effectiveTier = matchingGrant && !driftReason ? 'trusted-local' : 'untrusted';
         return (
           <div style={{ marginBottom: 16 }}>
@@ -607,6 +842,7 @@ export function PackageDetailPage() {
               isLinked={isLinkedEntry}
               isLocalTopology={isLocalTopology}
               permissions={manifest?.permissions ? permissionLabels(manifest.permissions) : []}
+              rawPermissions={manifest?.permissions}
               canManageTrust={getStudioAccess(auth).canManageMarketplaceTrust}
               onChanged={() => {
                 void queryClient.invalidateQueries({ queryKey: ['marketplace'] });
@@ -667,7 +903,9 @@ export function PackageDetailPage() {
                         : t('plugins.common.disabled', undefined, 'Disabled')
                       : inventoryLoading
                         ? t('plugins.common.loading', undefined, 'Checking…')
-                        : t('plugins.detail.statusAvailable', undefined, 'Available')}
+                        : inventoryError
+                          ? t('plugins.discover.statusUnavailable', undefined, 'Status unavailable')
+                          : t('plugins.detail.statusAvailable', undefined, 'Available')}
                   </span>
                 </span>
                 {shadowsPlatform && (

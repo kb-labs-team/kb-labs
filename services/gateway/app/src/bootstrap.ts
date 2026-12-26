@@ -149,6 +149,10 @@ export interface GatewayEmbedOptions {
   platformAdmin?: GatewayPlatformAdminOptions;
   /** Optional project residency lookup (`local-only` / `prefer-local` / `prefer-cloud`). */
   resolveProjectResidency?: DistributedExecutionServerOptions['resolveProjectResidency'];
+  /** Optional project root lookup used for fail-closed project plugin trust verification. */
+  resolveProjectRoot?: DistributedExecutionServerOptions['resolveProjectRoot'];
+  /** Optional host-attested container isolation flag for untrusted execution. */
+  containerIsolationVerified?: DistributedExecutionServerOptions['containerIsolationVerified'];
   /** Optional override for control-plane `workspace: 'none'` execution. */
   controlPlaneExecutor?: DistributedExecutionServerOptions['controlPlaneExecutor'];
   /** Optional override for preview domain upstream forwarding. */
@@ -1061,6 +1065,7 @@ export async function startGateway(
     distributedFlag ||
     Boolean(previewDomain) ||
     Boolean(options.resolveProjectResidency) ||
+    Boolean(options.resolveProjectRoot) ||
     Boolean(options.controlPlaneExecutor)
       ? {
           ...(leaseQueue ? { leaseQueue } : {}),
@@ -1072,6 +1077,12 @@ export async function startGateway(
           ...(options.projectExists ? { projectExists: options.projectExists } : {}),
           ...(options.resolveProjectResidency
             ? { resolveProjectResidency: options.resolveProjectResidency }
+            : {}),
+          ...(options.resolveProjectRoot
+            ? { resolveProjectRoot: options.resolveProjectRoot }
+            : {}),
+          ...(options.containerIsolationVerified !== undefined
+            ? { containerIsolationVerified: options.containerIsolationVerified }
             : {}),
           docs,
         }

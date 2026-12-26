@@ -154,6 +154,7 @@ export type CatalogErrorCode =
   | "KB_MARKETPLACE_MUTATION_BUSY"
   | "KB_MARKETPLACE_PACKAGE_INVALID"
   | "KB_MARKETPLACE_PACKAGE_TOO_FRESH"
+  | "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED"
   | "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING"
   | "KB_MARKETPLACE_PROVENANCE_REQUIRED"
   | "KB_MARKETPLACE_REGISTRY_INTEGRITY"
@@ -471,6 +472,7 @@ export interface CatalogTemplateParameters {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": { "packageId": string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": { "package": string; "scope": string };
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<never, never>;
@@ -788,6 +790,7 @@ export interface CatalogProducerInputFor {
   "KB_MARKETPLACE_MUTATION_BUSY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PACKAGE_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": CatalogProducerCommon & ({ details: { "packageId": string; "permissionsFingerprint"?: string; "targetDigest"?: string; "addedCount"?: string; "removedCount"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "packageId": string; "permissionsFingerprint"?: string; "targetDigest"?: string; "addedCount"?: string; "removedCount"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "packageId": string; "permissionsFingerprint"?: string; "targetDigest"?: string; "addedCount"?: string; "removedCount"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "packageId"?: string; "permissionsFingerprint"?: string; "targetDigest"?: string; "addedCount"?: string; "removedCount"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1107,6 +1110,7 @@ export interface CatalogDetailsFor {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<string, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<string, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": { "packageId": string; "permissionsFingerprint"?: string; "targetDigest"?: string; "addedCount"?: string; "removedCount"?: string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<string, never>;
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": { "package": string; "scope": string };
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<string, never>;
@@ -1494,6 +1498,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["packageId"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -1811,6 +1816,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": [],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["packageId"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": [],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -2128,6 +2134,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["packageId"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -2445,6 +2452,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["packageId"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -2762,6 +2770,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": [],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["packageId"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": [],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -3079,6 +3088,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["packageId"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -3396,6 +3406,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": [],
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": ["permissionsFingerprint","targetDigest","addedCount","removedCount"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": [],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
@@ -3713,6 +3724,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": Record<never, never>;
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": { "packageId": string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": Record<never, never>;
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<never, never>;
@@ -4030,6 +4042,7 @@ export interface CatalogHintTemplateParameters {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": { "packageId": string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": { "package": string; "scope": string };
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<never, never>;
@@ -4347,6 +4360,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": Record<never, never>;
+  "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED": Record<never, never>;
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": Record<never, never>;
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<never, never>;

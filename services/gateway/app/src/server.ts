@@ -254,6 +254,8 @@ export interface DistributedExecutionServerOptions {
     projectId: string,
     namespaceId: string,
   ) => Promise<'local-only' | 'prefer-local' | 'prefer-cloud' | undefined>;
+  readonly resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
+  readonly containerIsolationVerified?: boolean;
 }
 
 export async function createServer(
@@ -2793,6 +2795,8 @@ export async function createServer(
         leaseQueue,
         controlPlaneExecutor: distributedExecution?.controlPlaneExecutor,
         resolveProjectResidency: distributedExecution?.resolveProjectResidency,
+        resolveProjectRoot: distributedExecution?.resolveProjectRoot,
+        containerIsolationVerified: distributedExecution?.containerIsolationVerified,
         projectExists: distributedExecution?.projectExists,
       },
     );

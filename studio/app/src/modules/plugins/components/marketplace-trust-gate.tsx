@@ -31,6 +31,7 @@ export interface MarketplaceTrustGateProps {
   resolvedPath?: string;
   keyId?: string;
   permissions?: string[];
+  rawPermissions?: unknown;
   containerIsolationAvailable?: boolean;
   isLinked?: boolean;
   isLocalTopology?: boolean;
@@ -85,6 +86,7 @@ export function MarketplaceTrustGate({
   resolvedPath,
   keyId,
   permissions = [],
+  rawPermissions,
   containerIsolationAvailable = false,
   isLinked = false,
   isLocalTopology = false,
@@ -151,7 +153,7 @@ export function MarketplaceTrustGate({
         ...(resolvedPath ? { resolvedPath } : {}),
         source,
         ...(keyId ? { keyId } : {}),
-        permissions,
+        permissions: rawPermissions ?? permissions,
         isLinked,
       });
       messageApi.success(mode === 'live-dev-path'

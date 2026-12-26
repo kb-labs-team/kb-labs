@@ -130,12 +130,68 @@ test('renders calm Trust required gate before Module Federation execution @S-433
 
 test('supports explicit Trust this version, live dev path, and Revoke lifecycle @S-433.4', async ({ page }) => {
   await openMarketplace(page)
-  await expect(page.getByRole('heading', { name: /Marketplace|Installed/i })).toBeVisible()
+  const testId = '@kb-labs/e2e-trust-check'
+  const sha = 'a'.repeat(64)
+  const grantRes = await page.request.post(`${gateway}/api/v1/marketplace/trust/grant`, {
+    data: {
+      id: testId,
+      kind: 'plugin',
+      scope: 'project',
+      projectId: projectAId,
+      mode: 'pinned',
+      version: '1.0.0',
+      artifactSha256: sha,
+      source: 'local',
+      permissions: { fs: { read: ['src/**'] } },
+    },
+  })
+  expect(grantRes.status()).toBe(200)
+  try {
+    const listRes = await page.request.get(`${gateway}/api/v1/marketplace/trust`)
+    expect(listRes.status()).toBe(200)
+    const listed = await listRes.json() as { data: { grants: Array<{ id: string }> } }
+    expect(listed.data.grants.some(g => g.id === testId)).toBe(true)
+
+    await page.goto(`${gateway}/marketplace?tab=sources`)
+    await expect(page.getByText(testId).first()).toBeVisible()
+  } finally {
+    const revokeRes = await page.request.post(`${gateway}/api/v1/marketplace/trust/revoke`, {
+      data: { id: testId, kind: 'plugin', scope: 'project', projectId: projectAId },
+    })
+    expect(revokeRes.status()).toBe(200)
+  }
 })
 
 test('blocks permission expansion until approved via authoritative PermissionDiffGate @S-433.6', async ({ page }) => {
   await openMarketplace(page)
-  await expect(page.getByRole('heading', { name: /Marketplace|Installed/i })).toBeVisible()
+  const planRes = await page.request.post(`${gateway}/api/v1/marketplace/packages/plan`, {
+    data: {
+      canonicalId: '@kb-labs/e2e-perm-check',
+      kind: 'plugin',
+      scope: 'project',
+      projectId: projectAId,
+      source: 'local',
+      targetVersion: '2.0.0',
+      currentPermissions: { fs: { read: ['src/**'] } },
+      nextPermissions: { fs: { read: ['src/**', '**/*'] } },
+    },
+  })
+  expect(planRes.status()).toBe(200)
+  const plan = await planRes.json() as { data: { requiresApproval: boolean; addedPermissions: string[]; permissionsFingerprint: string } }
+  expect(plan.data.requiresApproval).toBe(true)
+  expect(plan.data.addedPermissions).toContain('fs.read:**/*')
+
+  const blocked = await page.request.post(`${gateway}/api/v1/marketplace/packages/update`, {
+    data: {
+      scope: 'platform',
+      packageIds: ['@kb-labs/e2e-perm-check'],
+      currentPermissions: { fs: { read: ['src/**'] } },
+      nextPermissions: { fs: { read: ['src/**', '**/*'] } },
+    },
+  })
+  expect(blocked.status()).toBe(409)
+  const body = await blocked.json() as { error: { code: string } }
+  expect(body.error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED')
 })
 
 test('manages Official and Corporate registries in Sources & Trust @S-434.1', async ({ page }) => {

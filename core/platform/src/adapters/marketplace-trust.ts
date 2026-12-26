@@ -91,13 +91,29 @@ function normalizePermissionValue(value: unknown, prefix = ''): string[] {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) { return []; }
-    return [prefix ? `${prefix}:${trimmed}` : trimmed];
+    if (!prefix) {
+      const m = trimmed.match(/^([a-zA-Z0-9_.-]+)\s*:\s*(.+)$/);
+      return [m ? `${m[1]}:${m[2]}` : trimmed];
+    }
+    return [`${prefix}:${trimmed}`];
   }
-  if (typeof value === 'number' || typeof value === 'boolean') {
+  if (typeof value === 'boolean') {
+    return value ? [prefix || 'true'] : [];
+  }
+  if (typeof value === 'number') {
     return [prefix ? `${prefix}:${String(value)}` : String(value)];
   }
   if (Array.isArray(value)) {
-    return value.flatMap((entry) => normalizePermissionValue(entry, prefix));
+    if (value.length === 0) {
+      return prefix ? [`${prefix}:[]`] : [];
+    }
+    return value.flatMap((entry) => {
+      if (isRecord(entry)) {
+        const parts = normalizePermissionValue(entry).sort();
+        return parts.length > 0 ? [`${prefix || 'item'}:{${parts.join(',')}}`] : [];
+      }
+      return normalizePermissionValue(entry, prefix);
+    });
   }
   if (isRecord(value)) {
     const keys = Object.keys(value).sort();
@@ -352,6 +368,7 @@ export function isPluginExecutionApprovedForRoots(
     projectId?: string;
     topology?: string;
     permissions?: unknown;
+    failClosedWithoutProjectRoot?: boolean;
   },
 ): { approved: boolean; reason?: string } {
   const platformRoot = path.resolve(roots.platformRoot);
@@ -362,8 +379,21 @@ export function isPluginExecutionApprovedForRoots(
   candidates.push({ root: platformRoot, scope: 'platform' });
 
   const trustStore = readMarketplaceTrustStore(platformRoot);
+  if (
+    roots.projectId
+    && !roots.projectRoot
+    && (roots.topology === 'secured' || roots.failClosedWithoutProjectRoot === true)
+  ) {
+    return {
+      approved: false,
+      reason: `Cannot verify project plugin trust for ${pluginId} without resolved projectRoot.`,
+    };
+  }
   for (const candidate of candidates) {
-    const lockPath = path.join(candidate.root, '.kb', 'marketplace.lock');
+    const dualRoleProject = candidate.scope === 'project'
+      && existsSync(path.join(candidate.root, '.kb-platform-launch.json'));
+    const lockFileName = dualRoleProject ? 'marketplace.project.lock' : 'marketplace.lock';
+    const lockPath = path.join(candidate.root, '.kb', lockFileName);
     if (!existsSync(lockPath)) { continue; }
     let parsed: unknown;
     try {

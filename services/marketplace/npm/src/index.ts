@@ -7,5 +7,6 @@ export { NpmPackageSource, PackageInstallError, PackageMetadataError, PlatformAr
 export type { NpmPackageSourceOptions, PackageManagerDiagnostic } from './npm-source.js';
 export { RegistryPackageSource, RegistryPackageError } from './registry-source.js';
 export type { RegistrySourceOptions } from './registry-source.js';
-export { RegistryCatalogClient, RegistryCatalogClientError } from './registry-catalog-client.js';
+export { CompositeRegistryCatalog, RegistryCatalogClient, RegistryCatalogClientError } from './registry-catalog-client.js';
+export type { RegistryCatalogClientOptions } from './registry-catalog-client.js';
 export { registryEndpointUrl } from './registry-url.js';

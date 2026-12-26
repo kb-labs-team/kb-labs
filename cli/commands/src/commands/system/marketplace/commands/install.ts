@@ -35,6 +35,33 @@ function normalizeInstallSpec(spec: string, cwd: string): string {
   return path.resolve(cwd, trimmed);
 }
 
+function splitPackageSpec(spec: string): { canonicalId: string; targetVersion?: string } {
+  const trimmed = spec.trim();
+  if (trimmed.startsWith('@')) {
+    const slashIdx = trimmed.indexOf('/');
+    if (slashIdx > 0) {
+      const atIdx = trimmed.indexOf('@', slashIdx + 1);
+      if (atIdx > 0) {
+        return { canonicalId: trimmed.slice(0, atIdx), targetVersion: trimmed.slice(atIdx + 1) };
+      }
+    }
+    return { canonicalId: trimmed };
+  }
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx > 0) {
+    return { canonicalId: trimmed.slice(0, atIdx), targetVersion: trimmed.slice(atIdx + 1) };
+  }
+  return { canonicalId: trimmed };
+}
+
+interface PlanResponse {
+  ok?: boolean;
+  data?: {
+    permissionsFingerprint?: string;
+    targetDigest?: string;
+  };
+}
+
 interface InstallInput {
   argv?: string[];
   flags?: InstallFlags;
@@ -94,12 +121,38 @@ export default defineCommand<unknown, InstallInput, InstallResultData>({
       try {
         const cwd = ctx.cwd ?? process.cwd();
         const specs = argv.map((spec) => normalizeInstallSpec(spec, cwd));
+        let permissionApproval: Record<string, unknown> | undefined;
+        if (flags['approve-permissions']) {
+          if (specs.length !== 1) {
+            return validationError(
+              '--approve-permissions can only be used when installing a single package.',
+              'Usage: kb marketplace install <package> --approve-permissions',
+            );
+          }
+          const targetSpec = specs[0]!;
+          const { canonicalId, targetVersion } = splitPackageSpec(targetSpec);
+          const plan = await post<PlanResponse>('/packages/plan', {
+            canonicalId,
+            ...scopeBody(scopeCtx),
+            ...(targetVersion ? { targetVersion } : {}),
+            source: isLocalSpec(targetSpec) ? 'local' : 'registry',
+          });
+          const permissionsFingerprint = plan?.data?.permissionsFingerprint;
+          const targetDigest = plan?.data?.targetDigest;
+          permissionApproval = {
+            approved: true,
+            canonicalId,
+            scope: scopeCtx.scope,
+            ...(permissionsFingerprint ? { permissionsFingerprint } : {}),
+            ...(targetDigest ? { targetDigest } : {}),
+          };
+        }
         const result = await post<InstallResultData>('/packages/install', {
           specs,
           dev: Boolean(flags.dev),
           ...(flags.replace ? { replace: true } : {}),
           ...(flags.token ? { token: flags.token } : {}),
-          ...(flags['approve-permissions'] ? { permissionApproval: { approved: true } } : {}),
+          ...(permissionApproval ? { permissionApproval } : {}),
           ...scopeBody(scopeCtx),
         });
 

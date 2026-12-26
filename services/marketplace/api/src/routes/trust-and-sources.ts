@@ -7,7 +7,7 @@
 
 import '../types.js';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -26,6 +26,10 @@ import {
   requireMarketplaceTrustIdentity,
   requirePlatformSettingsWrite,
 } from './auth-guard.js';
+import {
+  lookupCatalogPackageForSpec,
+  resolveAuthoritativeInstalledPermissions,
+} from './packages.js';
 
 interface StoredRegistrySource {
   kind: 'registry';
@@ -44,12 +48,64 @@ interface StoredNpmSource {
 
 type StoredSource = StoredRegistrySource | StoredNpmSource;
 
-function resolvePlatformConfigPath(platformRoot: string): string {
-  const candidates = [
-    path.join(platformRoot, '.kb', 'kb.config.json'),
-    path.join(platformRoot, '.kb', 'kb.config.jsonc'),
-  ];
-  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!;
+const SOURCE_CONFIG_LAYER_ORDER = [
+  path.join('.kb', 'kb.config.json'),
+  path.join('.kb', 'kb.config.jsonc'),
+  path.join('.kb', 'kb.config.local.json'),
+  path.join('.kb', 'kb.config.local.jsonc'),
+] as const;
+
+function resolveSourcesWriteTarget(platformRoot: string, forceLocal = false): string {
+  const localJsonPath = path.join(platformRoot, '.kb', 'kb.config.local.json');
+  const platformJsoncPath = path.join(platformRoot, '.kb', 'kb.config.jsonc');
+  if (forceLocal || existsSync(localJsonPath) || existsSync(platformJsoncPath)) {
+    return localJsonPath;
+  }
+  return path.join(platformRoot, '.kb', 'kb.config.json');
+}
+
+function assertNoShadowingLocalJsonc(platformRoot: string): void {
+  const localJsoncPath = path.join(platformRoot, '.kb', 'kb.config.local.jsonc');
+  if (!existsSync(localJsoncPath)) { return; }
+  const parsed = readJsonObjectFile(localJsoncPath);
+  const marketplace = parsed.marketplace && typeof parsed.marketplace === 'object' && !Array.isArray(parsed.marketplace)
+    ? (parsed.marketplace as Record<string, unknown>)
+    : undefined;
+  if (marketplace && Array.isArray(marketplace.sources)) {
+    throw new Error('.kb/kb.config.local.jsonc defines marketplace.sources and takes precedence over .kb/kb.config.local.json. Edit it directly or move sources to .kb/kb.config.local.json.');
+  }
+}
+
+function readJsonObjectFile(filePath: string): Record<string, unknown> {
+  const raw = readFileSync(filePath, 'utf8');
+  const parsed = JSON.parse(stripJsonComments(raw)) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Configuration file ${filePath} must contain a JSON object.`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function readEffectiveSources(platformRoot: string, forceLocal = false): {
+  targetPath: string;
+  targetConfig: Record<string, unknown>;
+  sources: StoredSource[];
+} {
+  let effectiveSources: StoredSource[] = [];
+  for (const relativePath of SOURCE_CONFIG_LAYER_ORDER) {
+    const filePath = path.join(platformRoot, relativePath);
+    if (!existsSync(filePath)) { continue; }
+    const parsed = readJsonObjectFile(filePath);
+    const marketplace = parsed.marketplace && typeof parsed.marketplace === 'object' && !Array.isArray(parsed.marketplace)
+      ? (parsed.marketplace as Record<string, unknown>)
+      : undefined;
+    if (marketplace && Array.isArray(marketplace.sources)) {
+      effectiveSources = normalizeConfiguredSources(parsed);
+    }
+  }
+  const hasAnyToken = effectiveSources.some(s => s.kind === 'registry' && Boolean(s.authToken));
+  const targetPath = resolveSourcesWriteTarget(platformRoot, forceLocal || hasAnyToken);
+  const targetConfig = existsSync(targetPath) ? readJsonObjectFile(targetPath) : {};
+  return { targetPath, targetConfig, sources: effectiveSources };
 }
 
 function stripJsonComments(input: string): string {
@@ -102,24 +158,7 @@ function stripJsonComments(input: string): string {
   return out;
 }
 
-function readRawConfig(platformRoot: string): { path: string; config: Record<string, unknown> } {
-  const configPath = resolvePlatformConfigPath(platformRoot);
-  if (!existsSync(configPath)) {
-    return { path: path.join(platformRoot, '.kb', 'kb.config.json'), config: {} };
-  }
-  const raw = readFileSync(configPath, 'utf8');
-  const parsed = JSON.parse(stripJsonComments(raw)) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`Configuration file ${configPath} must contain a JSON object.`);
-  }
-  return { path: configPath, config: parsed as Record<string, unknown> };
-}
-
-function writeRawConfig(configPath: string, config: Record<string, unknown>): void {
-  // Always write standard JSON to the resolved .json file (never overwrite a .jsonc file silently with comments stripped).
-  const targetPath = configPath.endsWith('.jsonc')
-    ? path.join(path.dirname(configPath), 'kb.config.json')
-    : configPath;
+function writeRawConfig(targetPath: string, config: Record<string, unknown>): void {
   mkdirSync(path.dirname(targetPath), { recursive: true });
   const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
@@ -200,6 +239,14 @@ function isLocalTopology(): boolean {
   return process.env.KB_SECURED_MODE !== 'true' && process.env.KB_TOPOLOGY !== 'secured';
 }
 
+let sourcesMutationTail: Promise<void> = Promise.resolve();
+
+function withSourcesMutationLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = sourcesMutationTail.then(fn, fn);
+  sourcesMutationTail = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
   // ── Trust Grant Store (S-433.1, S-433.4, S-433.5) ─────────────────────────
 
@@ -227,6 +274,7 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       kind?: string;
       scope: MarketplaceTrustScope;
       projectId?: string;
+      projectRoot?: string;
       mode?: TrustGrantMode;
       version: string;
       artifactSha256?: string;
@@ -246,6 +294,7 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
           kind: { type: 'string', minLength: 1 },
           scope: { enum: ['platform', 'project'] },
           projectId: { type: 'string', minLength: 1 },
+          projectRoot: { type: 'string', minLength: 1 },
           mode: { enum: ['pinned', 'live-dev-path'] },
           version: { type: 'string', minLength: 1 },
           artifactSha256: { type: 'string', minLength: 1 },
@@ -300,10 +349,13 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       ?? computePermissionsFingerprint(body.permissions);
 
     const platformRoot = server.marketplace.getPlatformRoot();
+    const relativeBase = body.scope === 'project' && body.projectRoot
+      ? path.resolve(body.projectRoot)
+      : platformRoot;
     const normalizedResolvedPath = body.resolvedPath
       ? (path.isAbsolute(body.resolvedPath)
         ? path.resolve(body.resolvedPath)
-        : path.resolve(platformRoot, body.resolvedPath))
+        : path.resolve(relativeBase, body.resolvedPath))
       : undefined;
 
     const grant: MarketplaceTrustGrant = {
@@ -384,9 +436,8 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
   }, async (request, reply) => {
     if (!requireMarketplaceReadIdentity(request.headers, reply)) { return; }
     try {
-      const { config } = readRawConfig(server.marketplace.getPlatformRoot());
-      const sources = normalizeConfiguredSources(config).map(redactSource);
-      return { ok: true, data: { sources } };
+      const { sources } = readEffectiveSources(server.marketplace.getPlatformRoot());
+      return { ok: true, data: { sources: sources.map(redactSource) } };
     } catch (error) {
       return reply.code(500).send({
         ok: false,
@@ -424,19 +475,53 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
   }, async (request, reply) => {
     if (!requirePlatformSettingsWrite(request.headers, reply)) { return; }
     const platformRoot = server.marketplace.getPlatformRoot();
-    let loaded: { path: string; config: Record<string, unknown> };
+    if (request.body.authToken !== undefined) {
+      if (request.body.authToken.includes('${')) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'authToken' },
+            message: 'Environment interpolation syntax is not allowed in API-submitted authToken.',
+          }),
+        });
+      }
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(request.body.url.trim());
+      } catch {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'url' },
+            message: 'Registry URL is invalid.',
+          }),
+        });
+      }
+      if (parsedUrl.protocol !== 'https:') {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'url' },
+            message: 'authToken requires an HTTPS registry URL.',
+          }),
+        });
+      }
+    }
+    return withSourcesMutationLock(async () => {
+    let loaded: { targetPath: string; targetConfig: Record<string, unknown>; sources: StoredSource[] };
     try {
-      loaded = readRawConfig(platformRoot);
+      assertNoShadowingLocalJsonc(platformRoot);
+      loaded = readEffectiveSources(platformRoot, Boolean(request.body.authToken));
     } catch (error) {
       return reply.code(409).send({
         ok: false,
         error: createErrorEnvelope('KB_CONFIG_INVALID', {
           details: { path: 'marketplace.sources', reason: error instanceof Error ? error.message : String(error) },
-          message: `Refusing to modify unreadable config: ${error instanceof Error ? error.message : String(error)}`,
+          message: `Refusing to modify config: ${error instanceof Error ? error.message : String(error)}`,
         }),
       });
     }
-    const existing = normalizeConfiguredSources(loaded.config);
+    const existing = loaded.sources;
     const nextEntry: StoredRegistrySource = {
       kind: 'registry',
       name: request.body.name.trim(),
@@ -448,35 +533,57 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     const filtered = existing.filter((entry) => entry.name !== nextEntry.name);
     const nextSources = [...filtered, nextEntry];
     const nextConfig: Record<string, unknown> = {
-      ...loaded.config,
+      ...loaded.targetConfig,
       marketplace: {
-        ...(loaded.config.marketplace && typeof loaded.config.marketplace === 'object' && !Array.isArray(loaded.config.marketplace)
-          ? (loaded.config.marketplace as Record<string, unknown>)
+        ...(loaded.targetConfig.marketplace && typeof loaded.targetConfig.marketplace === 'object' && !Array.isArray(loaded.targetConfig.marketplace)
+          ? (loaded.targetConfig.marketplace as Record<string, unknown>)
           : {}),
         sources: nextSources.map(serializeSource),
       },
     };
-    writeRawConfig(loaded.path, nextConfig);
+    const previousBytes = existsSync(loaded.targetPath) ? readFileSync(loaded.targetPath) : null;
+    writeRawConfig(loaded.targetPath, nextConfig);
+    try {
+      await server.marketplace.reloadSources?.();
+    } catch (error) {
+      if (previousBytes === null) {
+        try { unlinkSync(loaded.targetPath); } catch { /* best-effort rollback */ }
+      } else {
+        const rollbackTmp = `${loaded.targetPath}.${process.pid}.${Date.now()}.rollback`;
+        writeFileSync(rollbackTmp, previousBytes, { mode: 0o600 });
+        renameSync(rollbackTmp, loaded.targetPath);
+      }
+      return reply.code(409).send({
+        ok: false,
+        error: createErrorEnvelope('KB_CONFIG_INVALID', {
+          details: { path: 'marketplace.sources', reason: error instanceof Error ? error.message : String(error) },
+          message: `Failed to reload marketplace sources; rolled back change: ${error instanceof Error ? error.message : String(error)}`,
+        }),
+      });
+    }
     return { ok: true, data: { source: redactSource(nextEntry), sources: nextSources.map(redactSource) } };
+    });
   });
 
   server.delete<{ Params: { name: string } }>('/sources/:name', async (request, reply) => {
     if (!requirePlatformSettingsWrite(request.headers, reply)) { return; }
     const targetName = request.params.name.trim();
     const platformRoot = server.marketplace.getPlatformRoot();
-    let loaded: { path: string; config: Record<string, unknown> };
+    return withSourcesMutationLock(async () => {
+    let loaded: { targetPath: string; targetConfig: Record<string, unknown>; sources: StoredSource[] };
     try {
-      loaded = readRawConfig(platformRoot);
+      assertNoShadowingLocalJsonc(platformRoot);
+      loaded = readEffectiveSources(platformRoot);
     } catch (error) {
       return reply.code(409).send({
         ok: false,
         error: createErrorEnvelope('KB_CONFIG_INVALID', {
           details: { path: 'marketplace.sources', reason: error instanceof Error ? error.message : String(error) },
-          message: `Refusing to modify unreadable config: ${error instanceof Error ? error.message : String(error)}`,
+          message: `Refusing to modify config: ${error instanceof Error ? error.message : String(error)}`,
         }),
       });
     }
-    const existing = normalizeConfiguredSources(loaded.config);
+    const existing = loaded.sources;
     const nextSources = existing.filter((entry) => entry.name !== targetName);
     if (nextSources.length === existing.length) {
       return reply.code(404).send({
@@ -486,17 +593,47 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
         }),
       });
     }
+    if (nextSources.length === 0) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'name' },
+          message: 'Cannot remove the last remaining Marketplace source.',
+          hint: 'Add another registry or npm source before removing this one.',
+        }),
+      });
+    }
     const nextConfig: Record<string, unknown> = {
-      ...loaded.config,
+      ...loaded.targetConfig,
       marketplace: {
-        ...(loaded.config.marketplace && typeof loaded.config.marketplace === 'object' && !Array.isArray(loaded.config.marketplace)
-          ? (loaded.config.marketplace as Record<string, unknown>)
+        ...(loaded.targetConfig.marketplace && typeof loaded.targetConfig.marketplace === 'object' && !Array.isArray(loaded.targetConfig.marketplace)
+          ? (loaded.targetConfig.marketplace as Record<string, unknown>)
           : {}),
         sources: nextSources.map(serializeSource),
       },
     };
-    writeRawConfig(loaded.path, nextConfig);
+    const previousBytes = existsSync(loaded.targetPath) ? readFileSync(loaded.targetPath) : null;
+    writeRawConfig(loaded.targetPath, nextConfig);
+    try {
+      await server.marketplace.reloadSources?.();
+    } catch (error) {
+      if (previousBytes === null) {
+        try { unlinkSync(loaded.targetPath); } catch { /* best-effort rollback */ }
+      } else {
+        const rollbackTmp = `${loaded.targetPath}.${process.pid}.${Date.now()}.rollback`;
+        writeFileSync(rollbackTmp, previousBytes, { mode: 0o600 });
+        renameSync(rollbackTmp, loaded.targetPath);
+      }
+      return reply.code(409).send({
+        ok: false,
+        error: createErrorEnvelope('KB_CONFIG_INVALID', {
+          details: { path: 'marketplace.sources', reason: error instanceof Error ? error.message : String(error) },
+          message: `Failed to reload marketplace sources; rolled back change: ${error instanceof Error ? error.message : String(error)}`,
+        }),
+      });
+    }
     return { ok: true, data: { removed: targetName, sources: nextSources.map(redactSource) } };
+    });
   });
 
   // ── Authoritative PermissionDiffGate preflight (S-433.6) ──────────────────
@@ -507,6 +644,7 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       kind?: string;
       scope: MarketplaceTrustScope;
       projectId?: string;
+      projectRoot?: string;
       source?: string;
       targetVersion?: string;
       targetDigest?: string;
@@ -522,6 +660,7 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
           kind: { type: 'string', minLength: 1 },
           scope: { enum: ['platform', 'project'] },
           projectId: { type: 'string', minLength: 1 },
+          projectRoot: { type: 'string', minLength: 1 },
           source: { type: 'string', minLength: 1 },
           targetVersion: { type: 'string', minLength: 1 },
           targetDigest: { type: 'string', minLength: 1 },
@@ -534,17 +673,68 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     },
   }, async (request, reply) => {
     if (!requireMarketplaceReadIdentity(request.headers, reply)) { return; }
-    const current = extractPermissionLabels(request.body.currentPermissions);
-    const next = extractPermissionLabels(request.body.nextPermissions);
+    let currentPermissionsInput = request.body.currentPermissions;
+    let nextPermissionsInput = request.body.nextPermissions;
+    let resolvedDigest: string | undefined = request.body.targetDigest;
+    let catalogPkg = null;
+
+    if ((request.body.source ?? 'registry') === 'registry') {
+      const specForLookup = request.body.targetVersion && request.body.targetVersion !== 'latest'
+        ? `${request.body.canonicalId}@${request.body.targetVersion}`
+        : request.body.canonicalId;
+      const lookup = await lookupCatalogPackageForSpec(server.marketplace, specForLookup);
+      if (lookup.status === 'transport-error') {
+        return reply.code(502).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_TRANSPORT_FAILED', {
+            details: { package: request.body.canonicalId, scope: request.body.scope },
+          }),
+        });
+      }
+      if (lookup.status === 'ambiguous') {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'canonicalId', matches: lookup.matches },
+            message: `Package identity "${request.body.canonicalId}" is ambiguous in the Registry. Specify a scoped identity.`,
+          }),
+        });
+      }
+      if (lookup.status === 'found') {
+        catalogPkg = lookup.pkg;
+        const targetVer = request.body.targetVersion && request.body.targetVersion !== 'latest'
+          ? catalogPkg.versions.find((v) => v.version === request.body.targetVersion)
+          : catalogPkg.versions.find((v) => v.version === catalogPkg!.meta.version) ?? catalogPkg.versions[0];
+        const catalogPermissions = targetVer?.meta?.permissions ?? catalogPkg.meta.permissions;
+        // Always prefer authoritative Registry catalog metadata so /packages/plan matches enforcePermissionDiffApproval.
+        if (catalogPermissions !== undefined) {
+          nextPermissionsInput = catalogPermissions;
+        }
+        if (targetVer?.integrity) {
+          resolvedDigest = targetVer.integrity;
+        }
+      }
+    }
+
+    if (currentPermissionsInput === undefined) {
+      const scopeCtx = request.body.scope === 'project'
+        ? { scope: 'project' as const, ...(request.body.projectRoot ? { projectRoot: request.body.projectRoot } : {}) }
+        : { scope: 'platform' as const };
+      currentPermissionsInput = await resolveAuthoritativeInstalledPermissions(
+        server.marketplace,
+        scopeCtx,
+        request.body.canonicalId,
+        catalogPkg,
+      );
+    }
+
+    const current = extractPermissionLabels(currentPermissionsInput);
+    const next = extractPermissionLabels(nextPermissionsInput);
     const currentSet = new Set(current);
     const nextSet = new Set(next);
     const addedPermissions = next.filter((perm) => !currentSet.has(perm));
     const removedPermissions = current.filter((perm) => !nextSet.has(perm));
     const permissionsFingerprint = computePermissionsFingerprint(next);
-    const targetDigest = request.body.targetDigest
-      ?? createHash('sha256')
-        .update(`${request.body.canonicalId}@${request.body.targetVersion ?? 'latest'}:${permissionsFingerprint}`, 'utf8')
-        .digest('hex');
 
     return {
       ok: true,
@@ -555,7 +745,7 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
         ...(request.body.projectId ? { projectId: request.body.projectId } : {}),
         source: request.body.source ?? 'registry',
         targetVersion: request.body.targetVersion ?? 'latest',
-        targetDigest,
+        ...(resolvedDigest ? { targetDigest: resolvedDigest } : {}),
         currentPermissions: current,
         nextPermissions: next,
         addedPermissions,

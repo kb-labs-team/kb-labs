@@ -369,6 +369,7 @@ export interface MarketplaceServiceAPI {
 /** Public Registry catalog reader, configured separately from install sources. */
 export interface MarketplaceRegistryCatalog {
   registryUrl: string;
+  readonly registryUrls?: readonly string[];
   listPackages(query?: string): Promise<RegistryCatalogSummary[]>;
   getPackage(handle: string, name: string): Promise<RegistryCatalogPackage | null>;
 }

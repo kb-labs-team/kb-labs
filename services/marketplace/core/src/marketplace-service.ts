@@ -104,6 +104,8 @@ export interface MarketplaceServiceOptions {
    * links outside the scope root. Must be `true` ONLY in local topology.
    */
   allowLocalPaths?: boolean;
+  /** Optional hot-reload callback invoked after `marketplace.sources` changes. */
+  reloadSources?: () => Promise<{ sources: MarketplaceSource[]; registryCatalog?: MarketplaceRegistryCatalog }>;
 }
 
 export class MarketplaceVersionError extends Error {
@@ -273,8 +275,9 @@ function pluginRegistryRequiredError(spec: string, scope: MarketplaceScope): Err
 
 export class MarketplaceService implements MarketplaceServiceAPI {
   private readonly roots: ServiceRoots;
-  private readonly sources: MarketplaceSource[];
-  private readonly registryCatalog?: MarketplaceRegistryCatalog;
+  private sources: MarketplaceSource[];
+  private registryCatalog?: MarketplaceRegistryCatalog;
+  private readonly reloadSourcesHook?: () => Promise<{ sources: MarketplaceSource[]; registryCatalog?: MarketplaceRegistryCatalog }>;
   private readonly extensionStore?: IExtensionStore;
   private readonly logger: ILogger;
   private readonly allowLocalPaths: boolean;
@@ -289,11 +292,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
    * per-scope promise queue is the correct transaction boundary here.
    */
   private readonly mutationTails = new Map<string, Promise<void>>();
+  private sourceReloadTail: Promise<void> = Promise.resolve();
 
   constructor(opts: MarketplaceServiceOptions) {
     this.roots = { platformRoot: opts.platformRoot, projectRoot: opts.projectRoot };
     this.sources = opts.sources;
     this.registryCatalog = opts.registryCatalog;
+    this.reloadSourcesHook = opts.reloadSources;
     this.extensionStore = opts.extensionStore;
     this.logger = opts.logger;
     this.allowLocalPaths = opts.allowLocalPaths ?? false;
@@ -314,6 +319,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   registerStrategy(strategy: EntityKindStrategy): void {
     this.strategies.set(strategy.kind, strategy);
+  }
+
+  /** Hot-reload configured Marketplace sources and catalog clients without restarting Host. */
+  async reloadSources(): Promise<void> {
+    if (!this.reloadSourcesHook) { return; }
+    const run = this.sourceReloadTail.then(async () => {
+      const next = await this.reloadSourcesHook!();
+      this.sources = next.sources;
+      this.registryCatalog = next.registryCatalog;
+    });
+    this.sourceReloadTail = run.then(() => undefined, () => undefined);
+    await run;
   }
 
   /** Protected platform root used for platform-owned trust grants (`S-433.1`). */
@@ -577,9 +594,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     for (const record of localEntries) {
       const localEntry = record.entry as Extract<MarketplaceEntry | MarketplaceAdapterEntry, { source: 'local' }>;
       if (record.kind === 'adapter') {
+        const adapterEntry = localEntry as Extract<MarketplaceAdapterEntry, { source: 'local' }>;
         (lock.adapters ??= {})[record.id] = {
-          source: 'local', link: localEntry.link,
-          enabled: localEntry.enabled ?? true,
+          source: 'local',
+          link: adapterEntry.link,
+          enabled: adapterEntry.enabled ?? true,
+          ...(adapterEntry.artifactSha256 ? { artifactSha256: adapterEntry.artifactSha256 } : {}),
+          ...(adapterEntry.version ? { version: adapterEntry.version } : {}),
+          ...(adapterEntry.integrity ? { integrity: adapterEntry.integrity } : {}),
         };
       } else {
         lock.plugins[record.id] = localEntry;
@@ -703,12 +725,17 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   }
 
   private hasTrustedRegistryInstallSource(): boolean {
-    const catalogUrl = this.registryCatalog?.registryUrl;
-    if (!catalogUrl) { return false; }
-    const normalizedCatalogUrl = normalizeSourceUrl(catalogUrl);
-    if (!normalizedCatalogUrl) { return false; }
+    const catalog = this.registryCatalog;
+    if (!catalog) { return false; }
+    const urls = catalog.registryUrls && catalog.registryUrls.length > 0
+      ? catalog.registryUrls
+      : (catalog.registryUrl ? [catalog.registryUrl] : []);
+    const normalizedCatalogUrls = new Set(
+      urls.map(url => normalizeSourceUrl(url)).filter((u): u is string => Boolean(u)),
+    );
+    if (normalizedCatalogUrls.size === 0) { return false; }
     return this.sources.some(source => source.kind === 'registry' && source.verificationKey?.trim() &&
-      source.registrySourceUrl && normalizeSourceUrl(source.registrySourceUrl) === normalizedCatalogUrl);
+      source.registrySourceUrl && normalizedCatalogUrls.has(normalizeSourceUrl(source.registrySourceUrl) ?? ''));
   }
 
   private registryCatalogConfigurationError(): ErrorEnvelopeError {
@@ -843,6 +870,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         const entry = createMarketplaceEntry({
           version: prepared.version,
           integrity: prepared.integrity,
+          artifactSha256: prepared.artifactSha256,
           resolvedPath: prepared.packageRoot,
           source: 'local',
           primaryKind,
@@ -1230,10 +1258,16 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   ): Promise<InstallResultEntry> {
     const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
     const absPath = path.resolve(scopeRoot, packagePath);
-    const outsideScope = !isPathInside(scopeRoot, absPath);
+    const realScopeRoot = await fs.realpath(scopeRoot);
+    const realAbsPath = await fs.realpath(absPath);
+    const realStat = await fs.stat(realAbsPath);
+    if (!realStat.isDirectory()) {
+      throw new Error(`Path "${packagePath}" is not a directory — refusing to link`);
+    }
+    const outsideScope = !isPathInside(realScopeRoot, realAbsPath);
 
-    // Path traversal guard — linked path must be within the scope root unless
-    // the caller explicitly passes external: true in local topology.
+    // Path traversal guard (symlink-safe via realpath) — linked path must be
+    // within the scope root unless external: true is passed in local topology.
     if (outsideScope && !(opts?.external === true && this.allowLocalPaths)) {
       throw new Error(
         `Path "${packagePath}" is outside ${ctx.scope} root "${scopeRoot}" — refusing to link`,
@@ -1241,7 +1275,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }
 
     const pkgJson = JSON.parse(
-      await fs.readFile(path.join(absPath, 'package.json'), 'utf-8'),
+      await fs.readFile(path.join(realAbsPath, 'package.json'), 'utf-8'),
     );
     const id: string = pkgJson.name;
     const version: string = pkgJson.version ?? '0.0.0';
@@ -1252,10 +1286,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const manifest = sourceManifest && isManifestV3(sourceManifest)
       ? sourceManifest as ManifestV3
       : undefined;
-    const primaryKind = manifest ? 'plugin' : await this.detectKind(absPath);
+    const primaryKind = manifest ? 'plugin' : await this.detectKind(realAbsPath);
     if (primaryKind === null) {
       throw new InvalidEntityError(
-        `Cannot link "${id}" (${absPath}) — not a valid KB Labs entity ` +
+        `Cannot link "${id}" (${realAbsPath}) — not a valid KB Labs entity ` +
         `(no plugin/adapter/workflow manifest found).`,
       );
     }
@@ -1265,30 +1299,30 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const provides = manifest
       ? extractEntityKinds(manifest)
       : strategy
-        ? await strategy.extractProvides(absPath)
+        ? await strategy.extractProvides(realAbsPath)
         : [primaryKind];
 
-    const integrity = await computeIntegrity(absPath);
+    const integrity = await computeIntegrity(realAbsPath);
 
     const entry = createMarketplaceEntry({
       version,
       integrity,
-      resolvedPath: outsideScope ? absPath : relativeToRoot(scopeRoot, absPath),
+      resolvedPath: outsideScope ? realAbsPath : relativeToRoot(realScopeRoot, realAbsPath),
       source: 'local',
       primaryKind,
       provides,
     });
 
-    const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(absPath) : null);
+    const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(realAbsPath) : null);
     const canonicalId = resolvedId ?? id;
     await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
-    await this.cacheManifest(scopeRoot, canonicalId, absPath, primaryKind, integrity, manifest, ctx.scope, lockPath);
+    await this.cacheManifest(scopeRoot, canonicalId, realAbsPath, primaryKind, integrity, manifest, ctx.scope, lockPath);
 
     if (strategy?.afterInstall) {
-      await strategy.afterInstall(canonicalId, absPath, this, ctx);
+      await strategy.afterInstall(canonicalId, realAbsPath, this, ctx);
     }
 
-    return { id: canonicalId, version, primaryKind, provides, packageRoot: absPath, scope: ctx.scope, source: 'local', signatureStatus: 'not-applicable' };
+    return { id: canonicalId, version, primaryKind, provides, packageRoot: realAbsPath, scope: ctx.scope, source: 'local', signatureStatus: 'not-applicable' };
   }
 
   async unlink(ctx: ScopeContext, packageId: string): Promise<void> {
@@ -3410,7 +3444,13 @@ function preservedEntryToRecord(preserved: MarketplaceBootstrapPreservedEntry): 
   const validation = validateMarketplaceLock(snapshot, 'platform');
   if (!validation.valid) { throw bootstrapInputError(`Preserved Marketplace entry ${preserved.id} is invalid: ${validation.reason}`); }
   if (entry.source === 'local') {
-    if ('artifactSha256' in entry) { throw bootstrapInputError(`Local Marketplace entry ${preserved.id} must not have an archive digest.`); }
+    if (
+      'artifactSha256' in entry
+      && entry.artifactSha256 !== undefined
+      && (typeof entry.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.artifactSha256))
+    ) {
+      throw bootstrapInputError(`Local Marketplace entry ${preserved.id} has an invalid archive digest.`);
+    }
     return { id: preserved.id, kind: preserved.kind, entry };
   }
   if (entry.source !== 'marketplace') {

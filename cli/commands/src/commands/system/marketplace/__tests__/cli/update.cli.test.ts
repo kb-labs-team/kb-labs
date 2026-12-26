@@ -171,4 +171,60 @@ describe('marketplace:update', () => {
     expect(mockedPost).not.toHaveBeenCalled();
     expect(captured.infos[0]?.message).toContain('Dry-run');
   });
+
+  // case: S-433.6
+  it('CUP-10: --approve-permissions calls /packages/plan and forwards fingerprint and digest', async () => {
+    mockedPost
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { permissionsFingerprint: 'fp-upd123', targetDigest: 'sha512-upd' },
+      })
+      .mockResolvedValueOnce({
+        installed: [{ id: '@acme/demo', version: '2.0.0', primaryKind: 'plugin' }],
+        warnings: [],
+        scope: 'project',
+      });
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await updateCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@acme/demo'], flags: { 'approve-permissions': true } }),
+    );
+
+    expect(result).not.toHaveProperty('ok');
+    expect(mockedPost).toHaveBeenNthCalledWith(1, '/packages/plan', {
+      canonicalId: '@acme/demo',
+      scope: 'project',
+      projectRoot: '/workspace',
+      source: 'registry',
+    });
+    expect(mockedPost).toHaveBeenNthCalledWith(
+      2,
+      '/packages/update',
+      expect.objectContaining({
+        packageIds: ['@acme/demo'],
+        permissionApproval: {
+          approved: true,
+          canonicalId: '@acme/demo',
+          scope: 'project',
+          permissionsFingerprint: 'fp-upd123',
+          targetDigest: 'sha512-upd',
+        },
+      }),
+    );
+  });
+
+  // case: S-433.6
+  it('CUP-11: --approve-permissions rejects update-all or multiple packages', async () => {
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await updateCommand.execute(
+      ctx,
+      mockCLIInput({ argv: [], flags: { 'approve-permissions': true } }),
+    );
+
+    expect(result).toHaveProperty('ok', false);
+    expect(mockedPost).not.toHaveBeenCalled();
+  });
 });

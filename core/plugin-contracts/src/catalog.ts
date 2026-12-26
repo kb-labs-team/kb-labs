@@ -214,11 +214,11 @@ export type MarketplaceEntry = MarketplaceEntryMetadata & (
       signatureStatus: 'verified' | 'unsigned'; link?: never;
     }
   | { source: 'platform'; version: string; integrity: string; package: string; resolvedPath: InstallOwnedRelativePath; link?: never }
-  | { source: 'local'; link: UserOwnedLinkPath; package?: never; version?: string; integrity?: string; resolvedPath?: never }
+  | { source: 'local'; link: UserOwnedLinkPath; package?: never; version?: string; integrity?: string; artifactSha256?: string; resolvedPath?: never }
 );
 
 export type MarketplaceAdapterEntry = MarketplaceEntryMetadata & (
-  | { source: 'local'; link: UserOwnedLinkPath; enabled: boolean }
+  | { source: 'local'; link: UserOwnedLinkPath; version?: string; integrity?: string; artifactSha256?: string; enabled: boolean }
   | { source: 'platform'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean }
   | { source: 'marketplace'; version: string; integrity: string; package?: string; artifactSha256: string; managedBy?: 'release-default'; resolvedPath: InstallOwnedRelativePath; enabled: boolean; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; marketplaceSignatureSubject?: string; signatureStatus: 'verified' | 'unsigned' }
 );
