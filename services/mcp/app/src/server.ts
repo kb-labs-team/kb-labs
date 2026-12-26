@@ -76,6 +76,11 @@ import {
   isMcpProposeServerToolName,
   listMcpProposeServerTools,
 } from './mcp/mcp-propose-server.js';
+import {
+  executeTriggerProposeToolCall,
+  isTriggerProposeToolName,
+  listTriggerProposeTools,
+} from './mcp/trigger-propose.js';
 
 /** Built-in diagnostic tool: always visible to authenticated callers, never
  * derived from a plugin manifest — reports which plugin commands failed to
@@ -386,6 +391,7 @@ export class McpDaemonServer {
           ...listAuthTokenTools(authCtx),
           ...listPluginProposeEnableTools(Boolean(permits)),
           ...listMcpProposeServerTools(Boolean(permits)),
+          ...listTriggerProposeTools(Boolean(permits)),
           // Authenticated callers only — mirrors the visibility gate above.
           ...(permits ? [DIAGNOSTICS_TOOL] : []),
         ],
@@ -429,6 +435,16 @@ export class McpDaemonServer {
             });
           } else if (isMcpProposeServerToolName(params.name)) {
             result = await executeMcpProposeServerToolCall({
+              args: (params.arguments ?? {}) as Record<string, unknown>,
+              authCtx,
+              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              projectId: this.opts.projectId,
+              gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
+              callerHeaders: extractCallerAuthHeaders(request.headers),
+              logger: reqLogger,
+            });
+          } else if (isTriggerProposeToolName(params.name)) {
+            result = await executeTriggerProposeToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
               allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',

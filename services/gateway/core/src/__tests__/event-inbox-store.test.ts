@@ -150,6 +150,9 @@ describe('EventInboxStore', () => {
       requireBodyHashCheck: true,
     });
     expect(accepted.status).toBe('accepted');
+    if (accepted.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
 
     // Duplicate delivery with same dedupKey returns duplicate with same eventId
     const duplicate = await store.ingestEvent({
@@ -194,6 +197,9 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-race-1',
     });
     expect(ingest.status).toBe('accepted');
+    if (ingest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
 
     const fanout = await store.fanoutEvent(ingest.eventId, [makeSubscription()]);
     expect(fanout.created).toHaveLength(1);
@@ -245,6 +251,9 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-hint-ok',
     });
     expect(first.status).toBe('accepted');
+    if (first.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     expect(hints).toEqual([{ eventId: first.eventId }]);
 
     // Now verify failing bus never fails ingestion
@@ -254,6 +263,9 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-hint-dropped',
     });
     expect(second.status).toBe('accepted');
+    if (second.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     expect(failingBus.publish).toHaveBeenCalledWith(EVENTS_INGESTED_TOPIC, {
       eventId: second.eventId,
     });
@@ -288,6 +300,10 @@ describe('EventInboxStore', () => {
       event: makeEvent({ id: 'evt-backoff-1' }),
       dedupKey: 'src:conn:conn-gh-1:evt-backoff-1',
     });
+    expect(ingest.status).not.toBe('replay_rejected');
+    if (ingest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
 
     const failingSub = makeSubscription({
       subscriptionId: 'sub-failing',
@@ -384,6 +400,10 @@ describe('EventInboxStore', () => {
       event: makeEvent({ id: 'evt-replay-1' }),
       dedupKey: 'src:conn:conn-gh-1:evt-replay-1',
     });
+    expect(ingest.status).not.toBe('replay_rejected');
+    if (ingest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
 
     const subAdmitted = makeSubscription({ subscriptionId: 'sub-ok', projectId: 'proj-ok' });
     const subDead = makeSubscription({ subscriptionId: 'sub-dead', projectId: 'proj-dead', maxAttempts: 1 });
@@ -440,6 +460,10 @@ describe('EventInboxStore', () => {
       event: makeEvent({ id: 'evt-crash-before' }),
       dedupKey: 'src:conn:conn-gh-1:evt-crash-before',
     });
+    expect(ingestA.status).not.toBe('replay_rejected');
+    if (ingestA.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     expect((await store.getEvent(ingestA.eventId))?.fanoutState).toBe('pending');
     expect(await store.listDeliveries({ eventId: ingestA.eventId })).toHaveLength(0);
 
@@ -448,6 +472,10 @@ describe('EventInboxStore', () => {
       event: makeEvent({ id: 'evt-crash-midway' }),
       dedupKey: 'src:conn:conn-gh-1:evt-crash-midway',
     });
+    expect(ingestB.status).not.toBe('replay_rejected');
+    if (ingestB.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     await expect(
       store.fanoutEvent(ingestB.eventId, [subA, subB], {
         onAfterDeliveryCreated: (index) => {
