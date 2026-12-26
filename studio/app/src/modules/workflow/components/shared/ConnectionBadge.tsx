@@ -1,4 +1,5 @@
 import { useLocale, type SSEConnectionStatus } from '@kb-labs/studio-hooks'
+import { UITooltip } from '@kb-labs/studio-ui-kit'
 
 interface ConnectionBadgeProps {
   status: SSEConnectionStatus;
@@ -37,41 +38,47 @@ export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
 
   if (status === 'live') {
     return (
-      <span style={{ ...CONTAINER, color: 'var(--success-text)' }} title={tooltip}>
-        <span
-          style={{
-            ...DOT_STYLE,
-            background: 'var(--success-text)',
-            boxShadow: '0 0 0 0 rgba(63,185,80,0.4)',
-            animation: 'kb-sse-pulse 2s ease-in-out infinite',
-          }}
-        />
-        {t('workflow.connection.live', undefined, 'Live')}
-        <style>{`
-          @keyframes kb-sse-pulse {
-            0%   { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); }
-            70%  { box-shadow: 0 0 0 5px rgba(63,185,80,0); }
-            100% { box-shadow: 0 0 0 0 rgba(63,185,80,0); }
-          }
-        `}</style>
-      </span>
+      <UITooltip title={tooltip}>
+        <span style={{ ...CONTAINER, color: 'var(--success-text)' }}>
+          <span
+            style={{
+              ...DOT_STYLE,
+              background: 'var(--success-text)',
+              boxShadow: '0 0 0 0 rgba(63,185,80,0.4)',
+              animation: 'kb-sse-pulse 2s ease-in-out infinite',
+            }}
+          />
+          {t('workflow.connection.live', undefined, 'Live')}
+          <style>{`
+            @keyframes kb-sse-pulse {
+              0%   { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); }
+              70%  { box-shadow: 0 0 0 5px rgba(63,185,80,0); }
+              100% { box-shadow: 0 0 0 0 rgba(63,185,80,0); }
+            }
+          `}</style>
+        </span>
+      </UITooltip>
     )
   }
 
   if (status === 'reconnecting') {
     return (
-      <span style={{ ...CONTAINER, color: 'var(--warning-text)' }} title={t('workflow.connection.reconnectingTitle', undefined, 'Reconnecting to event stream…')}>
-        <span style={{ ...DOT_STYLE, background: 'var(--warning-text)', opacity: 0.9 }} />
-        {t('workflow.connection.reconnectingEllipsis', undefined, 'Reconnecting…')}
-      </span>
+      <UITooltip title={t('workflow.connection.reconnectingTitle', undefined, 'Reconnecting to event stream…')}>
+        <span style={{ ...CONTAINER, color: 'var(--warning-text)' }}>
+          <span style={{ ...DOT_STYLE, background: 'var(--warning-text)', opacity: 0.9 }} />
+          {t('workflow.connection.reconnectingEllipsis', undefined, 'Reconnecting…')}
+        </span>
+      </UITooltip>
     )
   }
 
   // connecting
   return (
-    <span style={{ ...CONTAINER, color: 'var(--text-tertiary)' }} title={t('workflow.connection.connectingTitle', undefined, 'Connecting to event stream…')}>
-      <span style={{ ...DOT_STYLE, background: 'var(--text-tertiary)' }} />
-      {t('workflow.connection.connectingEllipsis', undefined, 'Connecting…')}
-    </span>
+    <UITooltip title={t('workflow.connection.connectingTitle', undefined, 'Connecting to event stream…')}>
+      <span style={{ ...CONTAINER, color: 'var(--text-tertiary)' }}>
+        <span style={{ ...DOT_STYLE, background: 'var(--text-tertiary)' }} />
+        {t('workflow.connection.connectingEllipsis', undefined, 'Connecting…')}
+      </span>
+    </UITooltip>
   )
 }

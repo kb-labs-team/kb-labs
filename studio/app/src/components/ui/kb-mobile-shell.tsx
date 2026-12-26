@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Link } from 'react-router-dom';
 import type { MenuProps } from 'antd';
 import { useActiveShellBack, useHostBridge, useLocale } from '@kb-labs/studio-hooks';
-import { UIDrawer, UIInput, UISegmented } from '@kb-labs/studio-ui-kit';
+import { UIDrawer, UIInput, UISegmented, UITooltip } from '@kb-labs/studio-ui-kit';
 import {
   Activity,
   ArrowDown,
@@ -34,6 +34,7 @@ import {
   type NavigationItem,
 } from './kb-sidebar';
 import { resolveShellBack } from './resolve-shell-back';
+import { isGlobalScopePath } from './scope-path';
 import styles from './kb-mobile-shell.module.css';
 
 interface BottomTabSpec {
@@ -329,18 +330,19 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
       return null;
     }
     return (
-      <button
-        type="button"
-        className={styles.rowActionsBtn}
-        aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
-        title={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
-        onClick={(event) => {
-          event.stopPropagation();
-          setActionTarget(item);
-        }}
-      >
-        <MoreHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
-      </button>
+      <UITooltip title={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}>
+        <button
+          type="button"
+          className={styles.rowActionsBtn}
+          aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
+          onClick={(event) => {
+            event.stopPropagation();
+            setActionTarget(item);
+          }}
+        >
+          <MoreHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </UITooltip>
     );
   };
 
@@ -834,26 +836,28 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
         <div className={styles.topbarLeft}>
           {shellBack ? (
             shellBack.onBack ? (
-              <button
-                type="button"
-                className={styles.topbarBackButton}
-                aria-label={shellBack.label}
-                title={shellBack.label}
-                data-testid="studio-shell-back"
-                onClick={shellBack.onBack}
-              >
-                <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
-              </button>
+              <UITooltip title={shellBack.label}>
+                <button
+                  type="button"
+                  className={styles.topbarBackButton}
+                  aria-label={shellBack.label}
+                  data-testid="studio-shell-back"
+                  onClick={shellBack.onBack}
+                >
+                  <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </UITooltip>
             ) : shellBack.to ? (
-              <Link
-                to={shellBack.to}
-                className={styles.topbarBackButton}
-                aria-label={shellBack.label}
-                title={shellBack.label}
-                data-testid="studio-shell-back"
-              >
-                <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
-              </Link>
+              <UITooltip title={shellBack.label}>
+                <Link
+                  to={shellBack.to}
+                  className={styles.topbarBackButton}
+                  aria-label={shellBack.label}
+                  data-testid="studio-shell-back"
+                >
+                  <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
+                </Link>
+              </UITooltip>
             ) : null
           ) : null}
           {hasContextDrawer ? (
@@ -871,10 +875,12 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
           ) : (
             <span className={styles.topbarStaticTitle}>{topbarTitle}</span>
           )}
-          {(mobileProjectSelector || projectSelector) && (
-            <span className={styles.topbarSlash} aria-hidden="true">/</span>
+          {!isGlobalScopePath(currentPath) && (mobileProjectSelector || projectSelector) && (
+            <>
+              <span className={styles.topbarSlash} aria-hidden="true">/</span>
+              {mobileProjectSelector ? mobileProjectSelector() : projectSelector?.(false)}
+            </>
           )}
-          {mobileProjectSelector ? mobileProjectSelector() : projectSelector?.(false)}
         </div>
         <div className={styles.topbarRight}>
           {onOpenSearch && (

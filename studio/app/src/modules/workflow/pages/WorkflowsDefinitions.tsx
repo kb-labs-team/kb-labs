@@ -9,6 +9,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   UITable, UITypographyText, UIButton, UIIcon, UIInput,
   UIPage, UIPageHeader, UIStatusMark,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import type { WorkflowInfo } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
@@ -67,7 +68,9 @@ export default function WorkflowsDefinitions() {
               {name}
             </Link>
             {showDesc && <div className={styles.cellSecondary}>{desc}</div>}
-            <div className={styles.cellMonoMuted} title={workflow.id}>{workflow.id}</div>
+            <UITooltip title={workflow.id}>
+              <div className={styles.cellMonoMuted}>{workflow.id}</div>
+            </UITooltip>
           </div>
         );
       },

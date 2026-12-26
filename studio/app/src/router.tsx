@@ -104,11 +104,8 @@ const settingsSection: NavigationItem = {
   ...settingsNavigation,
   path: undefined,
   children: [
-    { key: 'appearance', path: '/settings', label: 'Appearance', icon: <Palette size={16} /> },
-    { key: 'execution', path: '/settings/execution', label: 'Execution', icon: <Cpu size={16} /> },
+    { key: 'general', path: '/settings', label: 'General', icon: <Palette size={16} /> },
     { key: 'navigation', path: '/settings/navigation', label: 'Navigation', icon: <ListTree size={16} /> },
-    { key: 'privacy', path: '/settings/privacy', label: 'Data & Privacy', icon: <Shield size={16} /> },
-    { key: 'experimental', path: '/settings/experimental', label: 'Experimental', icon: <FlaskConical size={16} /> },
   ],
 };
 
@@ -192,9 +189,13 @@ function LayoutContent() {
   );
 
   // Suppress idle global /logs/stream SSE while inspecting History logs (S-378.4)
+  // and skip it for non-operator users in secured mode (route requires USERS_READ).
   const logsSearchParams = React.useMemo(() => new URLSearchParams(location.search), [location.search]);
   const isLogsHistoryView =
     location.pathname === OBSERVABILITY_PATHS.LOGS && logsSearchParams.get('mode') !== 'live';
+  const canStreamLogs = auth.status === 'authenticated' && (
+    Boolean(access.isLocalOperator) || access.canViewUsers
+  );
 
   // Notifications hook
   const {
@@ -204,7 +205,7 @@ function LayoutContent() {
     markAllAsRead,
     clearAll,
     clearNotification,
-  } = useNotifications(sources.observability, undefined, !isLogsHistoryView);
+  } = useNotifications(sources.observability, undefined, !isLogsHistoryView && canStreamLogs);
 
   const handleLogout = React.useCallback(async () => {
     logger.info('User logout initiated');

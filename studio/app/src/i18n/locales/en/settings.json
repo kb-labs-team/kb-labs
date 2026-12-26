@@ -1,24 +1,28 @@
 {
   "pages": {
+    "general": {
+      "title": "General",
+      "description": "Personalize appearance, language, local backups, and developer options."
+    },
     "appearance": {
-      "title": "Appearance",
-      "description": "Personalize how Studio looks and which language it uses on this device."
+      "title": "General",
+      "description": "Personalize appearance, language, local backups, and developer options."
     },
     "navigation": {
       "title": "Navigation",
-      "description": "Organize contributed Apps in your sidebar."
+      "description": "Organize installed apps in your sidebar."
     },
     "privacy": {
-      "title": "Data & Privacy",
+      "title": "Backup & Reset",
       "description": "Manage your locally stored preferences and backups."
     },
     "experimental": {
-      "title": "Experimental",
-      "description": "Manage access to in-progress Studio features."
+      "title": "Developer",
+      "description": "Optional diagnostics stored on this device."
     },
     "execution": {
-      "title": "Execution",
-      "description": "Control whether runs stay local or prefer remote execution hosts."
+      "title": "Execution & Nodes",
+      "description": "Control where runs execute and manage connected worker nodes."
     }
   },
   "theme": {
@@ -48,7 +52,10 @@
     "addSection": "Add section",
     "appsHeading": "Apps",
     "appsDescription": "Choose each App's section, pin it to the rail, or hide it from Apps. Changes are stored locally.",
-    "emptyApps": "No contributed Apps available.",
+    "emptyApps": "No installed apps yet.",
+    "loadError": "Could not load installed apps.",
+    "openMarketplace": "Browse Marketplace →",
+    "manageSections": "Customize categories",
     "headerApp": "App",
     "headerSection": "Section",
     "headerPin": "Pin",
@@ -126,7 +133,7 @@
     "persistErrorFallback": "Unexpected error"
   },
   "connections": {
-    "title": "My connections",
+    "title": "Personal MCP servers",
     "description": "Manage your personal MCP servers for the active project. Personal connections are private to your account and never override shared platform or project servers.",
     "addServer": "Add personal server",
     "policyDisabledTitle": "Personal MCP connections are disabled",

@@ -12,16 +12,19 @@ import {
   UIField,
   UIIcon,
   UIInput,
+  UIModal,
   UIPage,
   UIPageHeader,
   UISelect,
   UIStatusMark,
-  UITag,
   UITimestamp,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
+import { useQueryClient } from '@tanstack/react-query';
 import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import { useAuth } from '../auth/auth-provider';
 import { getStudioAccess } from '../auth/studio-access';
+import { authQueryKeys, usePlatformAppsQuery } from '../auth/use-auth-queries.js';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
@@ -123,7 +126,8 @@ function buildGatewaySnippet(revealed: RevealedApp): string {
 }
 
 function PlatformAppsContent() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const queryClient = useQueryClient();
   const auth = useAuth();
   const canWrite = auth.status === 'authenticated' && (
     auth.permissions.has(WILDCARD_PERMISSION) ||
@@ -131,17 +135,33 @@ function PlatformAppsContent() {
   );
   const sources = useDataSources();
   const { data: projects } = useProjects(sources.projects);
+  const appsQuery = usePlatformAppsQuery<PlatformAppRecord>();
+  const apps = appsQuery.data ?? [];
+  const projectNameById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const proj of projects ?? []) {
+      map.set(proj.id, proj.name ?? proj.id);
+    }
+    return map;
+  }, [projects]);
 
-  const [apps, setApps] = React.useState<PlatformAppRecord[]>([]);
+  const [registerOpen, setRegisterOpen] = React.useState(false);
   const [name, setName] = React.useState('');
   const [projectId, setProjectId] = React.useState('');
   const [ttlDays, setTtlDays] = React.useState('');
   const [selectedCaps, setSelectedCaps] = React.useState<Set<PlatformCapability>>(() => new Set());
   const [creating, setCreating] = React.useState(false);
   const [revealed, setRevealed] = React.useState<RevealedApp | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = React.useState<PlatformAppRecord | null>(null);
   const [revoking, setRevoking] = React.useState(false);
+  const error = actionError ?? (appsQuery.isError
+    ? t('admin.apps.loadError', undefined, 'Failed to load platform apps.')
+    : null);
+
+  const load = React.useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: authQueryKeys.platformApps() });
+  }, [queryClient]);
 
   const capabilityMeta = React.useMemo<Record<PlatformCapability, { label: string; description: string }>>(
     () => ({
@@ -177,18 +197,7 @@ function PlatformAppsContent() {
     [t],
   );
 
-  const load = React.useCallback(async () => {
-    try {
-      const response = await authClient.fetch<PlatformAppsListResponse>('/auth/apps');
-      setApps(response.apps ?? []);
-    } catch (err: unknown) {
-      setError(readErrorMessage(err, t('admin.apps.loadError', undefined, 'Failed to load platform apps.')));
-    }
-  }, [t]);
-
-  React.useEffect(() => {
-    void load();
-  }, [load]);
+  const setError = setActionError;
 
   const toggleCapability = (cap: PlatformCapability, checked: boolean) => {
     setSelectedCaps((prev) => {
@@ -244,6 +253,7 @@ function PlatformAppsContent() {
       setSelectedCaps(new Set());
       setTtlDays('');
       setProjectId('');
+      setRegisterOpen(false);
       await load();
     } catch (err: unknown) {
       setError(readErrorMessage(err, t('admin.apps.createError', undefined, 'Failed to register the platform app.')));
@@ -290,6 +300,11 @@ function PlatformAppsContent() {
           undefined,
           'Register machine applications with scoped platform capabilities and manage their credentials.',
         )}
+        actions={canWrite ? (
+          <UIButton variant="primary" icon={<UIIcon name="plus" size="sm" />} onClick={() => setRegisterOpen(true)}>
+            {t('admin.apps.createButton', undefined, 'Register app')}
+          </UIButton>
+        ) : undefined}
       />
 
       {error && (
@@ -343,28 +358,26 @@ function PlatformAppsContent() {
       )}
 
       {canWrite ? (
-        <UICard
-          className={styles.tokenCreateCard}
-          footer={(
-            <div className={styles.tokenFormFooterRow}>
-              <p className={styles.tokenFormHint}>
-                {t(
-                  'admin.apps.formHint',
-                  undefined,
-                  'Apps authenticate via Bearer kbl_app_* tokens against Gateway /platform/v1 endpoints.',
-                )}
-              </p>
-              <UIButton
-                variant="primary"
-                loading={creating}
-                onClick={() => { void handleCreate(); }}
-              >
-                {creating
-                  ? t('admin.apps.creatingButton', undefined, 'Registering…')
-                  : t('admin.apps.createButton', undefined, 'Register app')}
-              </UIButton>
-            </div>
-          )}
+        <UIModal
+          open={registerOpen}
+          title={t('admin.apps.createButton', undefined, 'Register app')}
+          onCancel={() => { setRegisterOpen(false); setError(null); }}
+          footer={[
+            <UIButton key="cancel" onClick={() => { setRegisterOpen(false); setError(null); }}>
+              {t('common.cancel', undefined, 'Cancel')}
+            </UIButton>,
+            <UIButton
+              key="submit"
+              variant="primary"
+              loading={creating}
+              disabled={!name.trim() || selectedCaps.size === 0}
+              onClick={() => { void handleCreate(); }}
+            >
+              {creating
+                ? t('admin.apps.creatingButton', undefined, 'Registering…')
+                : t('admin.apps.createButton', undefined, 'Register app')}
+            </UIButton>,
+          ]}
         >
           <div className={styles.tokenFormGrid}>
             <div className={styles.tokenFormSpanFull}>
@@ -386,7 +399,7 @@ function PlatformAppsContent() {
                 value={projectId}
                 onChange={(value) => setProjectId(String(value ?? ''))}
                 options={[
-                  { value: '', label: t('admin.apps.allProjectsOption', undefined, 'Platform-wide (_platform)') },
+                  { value: '', label: t('admin.apps.platformScopeTag', undefined, 'Platform-wide') },
                   ...(projects ?? []).map((proj) => ({ value: proj.id, label: proj.name ?? proj.id })),
                 ]}
               />
@@ -411,11 +424,6 @@ function PlatformAppsContent() {
             <div className={styles.tokenFormSpanFull}>
               <UIField
                 label={t('admin.apps.capabilitiesLabel', undefined, 'Platform capabilities')}
-                hint={t(
-                  'admin.apps.capabilitiesHint',
-                  undefined,
-                  'Selected capabilities are granted as platform.<capability>: true on the app credential.',
-                )}
                 required
               >
                 <div className={styles.tokenFormGrid}>
@@ -436,7 +444,7 @@ function PlatformAppsContent() {
               </UIField>
             </div>
           </div>
-        </UICard>
+        </UIModal>
       ) : (
         <UIAlert
           variant="info"
@@ -473,17 +481,43 @@ function PlatformAppsContent() {
               const isExpired = !isRevoked && app.expiresAt !== undefined && app.expiresAt <= Date.now();
               const scopeLabel = app.projectId === '_platform'
                 ? t('admin.apps.platformScopeTag', undefined, 'Platform-wide')
-                : app.projectId;
+                : (projectNameById.get(app.projectId) ?? app.projectId);
+              const capLabels = caps.map((cap) =>
+                (cap in capabilityMeta ? capabilityMeta[cap as PlatformCapability].label : cap),
+              );
+              const visibleCaps = capLabels.slice(0, 3);
+              const hiddenCapCount = Math.max(0, capLabels.length - visibleCaps.length);
               return (
                 <li key={app.appId} className={styles.tokenRow}>
                   <div className={styles.tokenRowMeta}>
                     <div className={styles.tokenRowTop}>
-                      <span className={styles.tokenName}>{app.name}</span>
-                      <UITag>{app.appId}</UITag>
-                      <UITag>{scopeLabel}</UITag>
-                      {caps.map((cap) => (
-                        <UITag key={cap} variant="info">{cap}</UITag>
-                      ))}
+                      <span className={isRevoked ? styles.tokenNameMuted : styles.tokenName}>{app.name}</span>
+                      {isRevoked ? (
+                        <UIStatusMark tone="error" label={t('admin.apps.statusRevoked', undefined, 'Revoked')} muted />
+                      ) : isExpired ? (
+                        <UIStatusMark tone="warning" label={t('admin.apps.statusExpired', undefined, 'Expired')} />
+                      ) : (
+                        <UIStatusMark tone="success" label={t('admin.apps.statusActive', undefined, 'Active')} />
+                      )}
+                    </div>
+                    <div className={styles.tokenSummary}>
+                      <span className={styles.tokenScope}>{scopeLabel}</span>
+                      {capLabels.length > 0 && (
+                        <>
+                          <span className={styles.tokenDot} aria-hidden="true">·</span>
+                          <span>{visibleCaps.join(', ')}</span>
+                          {hiddenCapCount > 0 && (
+                            <UITooltip title={capLabels.join(', ')}>
+                              <span
+                                className={styles.tokenCapsOverflow}
+                                tabIndex={0}
+                              >
+                                +{hiddenCapCount}
+                              </span>
+                            </UITooltip>
+                          )}
+                        </>
+                      )}
                     </div>
                     <span className={styles.tokenExpiry}>
                       {t('admin.apps.issuedLabel', undefined, 'issued')}{' '}
@@ -497,24 +531,19 @@ function PlatformAppsContent() {
                       ) : (
                         t('admin.apps.noExpiry', undefined, 'no expiry')
                       )}
+                      {' · '}
+                      <UITooltip title={app.appId}>
+                        <code style={{ fontSize: 11.5 }}>{app.appId.slice(0, 12)}…</code>
+                      </UITooltip>
                     </span>
                   </div>
-                  <div className={styles.tokenRowTop}>
-                    {isRevoked ? (
-                      <UIStatusMark tone="error" label={t('admin.apps.statusRevoked', undefined, 'Revoked')} />
-                    ) : isExpired ? (
-                      <UIStatusMark tone="warning" label={t('admin.apps.statusExpired', undefined, 'Expired')} />
-                    ) : (
-                      <>
-                        <UIStatusMark tone="success" label={t('admin.apps.statusActive', undefined, 'Active')} />
-                        {canWrite && (
-                          <UIButton size="small" danger onClick={() => setRevokeTarget(app)}>
-                            {t('admin.apps.revoke', undefined, 'Revoke')}
-                          </UIButton>
-                        )}
-                      </>
-                    )}
-                  </div>
+                  {!isRevoked && !isExpired && canWrite && (
+                    <div className={styles.tokenRowActions}>
+                      <UIButton size="small" variant="text" danger onClick={() => setRevokeTarget(app)}>
+                        {t('admin.apps.revoke', undefined, 'Revoke')}
+                      </UIButton>
+                    </div>
+                  )}
                 </li>
               );
             })}

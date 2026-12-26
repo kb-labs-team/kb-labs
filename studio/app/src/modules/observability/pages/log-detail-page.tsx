@@ -13,6 +13,7 @@ import {
   UIPage,
   UISkeleton,
   UITabs,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import type { LogRecord } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -607,15 +608,16 @@ export function LogDetailPage() {
                         <div className={styles.railItemTop}>
                           <span className={styles.railLabel}>{item.label}</span>
                           <span className={styles.railActions}>
-                            <Link
-                              to={filterUrl}
-                              className={styles.railActionLink}
-                              title={`${filterTooltip} · ${item.label}`}
-                              aria-label={`${filterTooltip}: ${item.label}`}
-                            >
-                              <Filter size={11} aria-hidden="true" />
-                              <span>{filterLabel}</span>
-                            </Link>
+                            <UITooltip title={`${filterTooltip} · ${item.label}`}>
+                              <Link
+                                to={filterUrl}
+                                className={styles.railActionLink}
+                                aria-label={`${filterTooltip}: ${item.label}`}
+                              >
+                                <Filter size={11} aria-hidden="true" />
+                                <span>{filterLabel}</span>
+                              </Link>
+                            </UITooltip>
                             {item.param === 'nodeId' && canViewNodes && (
                               <Link
                                 to={nodeUrl}

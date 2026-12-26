@@ -12,7 +12,7 @@ import {
   type MarketplaceInstalledPackage,
   type PlatformMcpCatalogEntry,
 } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton, UIMessage, UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIMessage, UISkeleton, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -389,7 +389,9 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                 </div>
                 <p className={styles.description}>{localizedDesc}</p>
                 <div className={styles.cardFooter}>
-                  <span className={styles.cardOrigin} title={entry.url}>{footerOrigin}</span>
+                  <UITooltip title={entry.url}>
+                    <span className={styles.cardOrigin}>{footerOrigin}</span>
+                  </UITooltip>
                   <div className={styles.actions}>
                     {connected ? (
                       <UIButton size="small" onClick={() => navigate(detailHref)}>
@@ -445,9 +447,11 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                 <div className={styles.cardHeader}>
                   <PackageMark kind={item.kind} name={item.name} identity={item.identity} {...(state.icon ? { icon: state.icon } : {})} />
                   <div className={styles.cardTitleBlock}>
-                    <Link className={styles.name} to={state.detailHref} title={item.identity}>
-                      {item.name}
-                    </Link>
+                    <UITooltip title={item.identity}>
+                      <Link className={styles.name} to={state.detailHref}>
+                        {item.name}
+                      </Link>
+                    </UITooltip>
                     {kind === "all" && <span className={styles.kindTag}>{kindLabel}</span>}
                   </div>
                 </div>
@@ -457,7 +461,8 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                 </p>
 
                 <div className={styles.cardFooter}>
-                  <span className={styles.cardOrigin} title={item.source === "gateway" ? item.identity : `${item.identity} · v${item.version}`}>
+                  <UITooltip title={item.source === "gateway" ? item.identity : `${item.identity} · v${item.version}`}>
+                    <span className={styles.cardOrigin}>
                     {canUpdate ? (
                       <span className={styles.updateBadge}>
                         {t("plugins.discover.updateAvailable", undefined, "Update available")}
@@ -465,7 +470,8 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                     ) : (
                       statusText
                     )}
-                  </span>
+                    </span>
+                  </UITooltip>
 
                   <div className={styles.actions}>
                     {state.entry ? (

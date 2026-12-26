@@ -252,15 +252,18 @@
       "project": "Проект"
     },
     "settingsTabs": {
-      "appearance": "Оформление",
-      "execution": "Выполнение",
+      "general": "Общие",
+      "appearance": "Общие",
+      "execution": "Выполнение и ноды",
       "navigation": "Навигация",
-      "privacy": "Данные и приватность",
-      "experimental": "Экспериментальное",
+      "privacy": "Резервная копия и сброс",
+      "experimental": "Для разработчиков",
       "apiTokens": "API-токены",
-      "connections": "Мои подключения",
+      "connections": "Личные MCP-серверы",
+      "personalMcp": "Личные MCP-серверы",
       "sessions": "Сессии",
-      "changePassword": "Сменить пароль",
+      "changePassword": "Пароль",
+      "password": "Пароль",
       "projectAccess": "Доступ к проекту"
     },
     "workflowTabs": {

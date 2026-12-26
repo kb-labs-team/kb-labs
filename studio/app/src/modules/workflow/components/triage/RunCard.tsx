@@ -3,7 +3,7 @@
  */
 
 import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
-import { UITag } from '@kb-labs/studio-ui-kit';
+import { UITag, UITooltip } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { StatusDot } from '../pipeline/shared';
 import { formatWorkflowDate } from '../shared/format-date';
@@ -89,7 +89,11 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
           <StatusDot status={run.status} />
           <span className={styles.runName}>{run.name}</span>
         </span>
-        {variant === 'triage' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
+        {variant === 'triage' && (
+          <UITooltip title={run.id}>
+            <span className={styles.runId}>#{run.id.slice(-8)}</span>
+          </UITooltip>
+        )}
         {task && <span className={styles.runTask}>{task}</span>}
       </span>
       <span className={styles.runProgress}>
@@ -98,8 +102,16 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
         {phases.length > 1 && <span className={styles.progressBar}><PhaseProgressBar phases={phases} compact /></span>}
       </span>
       <span className={styles.runTiming}>
-        {variant === 'board' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
-        {startedAt && <time dateTime={startedAt} title={formatWorkflowDate(formatDate, startedAt)}>{timeAgo(startedAt, t)}</time>}
+        {variant === 'board' && (
+          <UITooltip title={run.id}>
+            <span className={styles.runId}>#{run.id.slice(-8)}</span>
+          </UITooltip>
+        )}
+        {startedAt && (
+          <UITooltip title={formatWorkflowDate(formatDate, startedAt)}>
+            <time dateTime={startedAt}>{timeAgo(startedAt, t)}</time>
+          </UITooltip>
+        )}
         {duration && <span>{duration}</span>}
       </span>
       {error && <span className={styles.runError}>{error}</span>}

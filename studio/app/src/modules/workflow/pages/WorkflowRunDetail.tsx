@@ -5,7 +5,7 @@
 
 import React from 'react'
 import { useMutateData, useShellBack, useSSE, useData, useFormatters, useLocale } from '@kb-labs/studio-hooks';
-import { UIPage, UIPageSection, UIDrawer } from '@kb-labs/studio-ui-kit';
+import { UIPage, UIPageSection, UIDrawer, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useLocation, Link } from 'react-router-dom'
 import {
@@ -796,7 +796,7 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
       {run && <UIDrawer title={drawerTitle} aria-label={drawerTitle} open={detailsOpen} onClose={() => setDetailsOpen(false)} placement="right" width={440}>
         <div className={styles.detailsBody}>
           <dl className={styles.detailsList}>
-            <dt>{t('workflow.runDetail.details.runId', undefined, 'Run ID')}</dt><dd><code title={runId ?? undefined}>{runId}</code>{runId && <UIButton size="small" onClick={() => void navigator.clipboard?.writeText(runId)}>{t('workflow.actions.copyId', undefined, 'Copy ID')}</UIButton>}</dd>
+            <dt>{t('workflow.runDetail.details.runId', undefined, 'Run ID')}</dt><dd><UITooltip title={runId ?? undefined}><code>{runId}</code></UITooltip>{runId && <UIButton size="small" onClick={() => void navigator.clipboard?.writeText(runId)}>{t('workflow.actions.copyId', undefined, 'Copy ID')}</UIButton>}</dd>
             <dt>{t('workflow.runDetail.details.workflow', undefined, 'Workflow')}</dt><dd><Link to={`/p/workflows/definitions/${encodeURIComponent(run.name)}`}>{run.name} · v{run.version}</Link></dd>
             {run.startedAt && <><dt>{t('workflow.runDetail.details.started', undefined, 'Started')}</dt><dd>{formatWorkflowDate(formatDate, run.startedAt)}</dd></>}
             {run.finishedAt && <><dt>{t('workflow.runDetail.details.finished', undefined, 'Finished')}</dt><dd>{formatWorkflowDate(formatDate, run.finishedAt)}</dd></>}

@@ -11,7 +11,7 @@ import {
   useAsyncAction,
   type UIStatusMarkTone, useUIMessage,
 } from '@kb-labs/studio-ui-kit';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { UIPage, UIPageHeader, UITooltip } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRunInfo, WorkflowInfo, WorkflowRun } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { RunWorkflowModal } from '../components/RunWorkflowModal';
@@ -171,9 +171,11 @@ export default function WorkflowDefinitionDetail() {
       key: 'startedAt',
       width: 160,
       render: (date?: string) => (
-        <span className={styles.cellTabular} title={date ? new Date(date).toISOString() : undefined}>
-          {formatWorkflowDate(formatDate, date)}
-        </span>
+        <UITooltip title={date ? new Date(date).toISOString() : undefined}>
+          <span className={styles.cellTabular}>
+            {formatWorkflowDate(formatDate, date)}
+          </span>
+        </UITooltip>
       ),
     },
     {

@@ -15,9 +15,15 @@ import {
   UIPageHeader,
   UISelect,
   UIStatusMark,
-  UITag,
   UITimestamp,
 } from '@kb-labs/studio-ui-kit';
+import { useAuth } from '../auth/auth-provider';
+import { getStudioAccess } from '../auth/studio-access';
+import {
+  useApiTokensQuery,
+  useCreateApiTokenMutation,
+  useRevokeApiTokenMutation,
+} from '../auth/use-auth-queries.js';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
@@ -97,10 +103,30 @@ function flattenCatalogPermissions(catalog: RawCatalogResponse): Array<{ value: 
 }
 
 export function ApiTokensPage() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const auth = useAuth();
+  const access = React.useMemo(() => getStudioAccess(auth), [auth]);
   const sources = useDataSources();
   const { data: projects } = useProjects(sources.projects);
-  const [tokens, setTokens] = React.useState<ApiToken[]>([]);
+  const tokensQuery = useApiTokensQuery();
+  const createTokenMutation = useCreateApiTokenMutation();
+  const revokeTokenMutation = useRevokeApiTokenMutation();
+  const tokens = tokensQuery.data ?? [];
+  const projectNameById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects ?? []) {
+      map.set(p.id, p.name ?? p.id);
+    }
+    return map;
+  }, [projects]);
+  const formatPermsCount = (count: number) => {
+    if (locale === 'ru') {
+      const rule = new Intl.PluralRules('ru').select(count);
+      const word = rule === 'one' ? 'право' : rule === 'few' ? 'права' : 'прав';
+      return `${count} ${word}`;
+    }
+    return t('auth.tokens.permsCount', { count }, count === 1 ? '1 perm' : '{count} perms');
+  };
   const [roleOptions, setRoleOptions] = React.useState<RoleOption[]>([]);
   const [catalogOptions, setCatalogOptions] = React.useState<Array<{ value: string; label: string }>>([]);
   const [catalogUnavailable, setCatalogUnavailable] = React.useState(false);
@@ -112,20 +138,14 @@ export function ApiTokensPage() {
   const [projectId, setProjectId] = React.useState('');
   const [purpose, setPurpose] = React.useState('mcp');
   const [newToken, setNewToken] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = React.useState<ApiToken | null>(null);
-  const [revoking, setRevoking] = React.useState(false);
-
-  const load = React.useCallback(async () => {
-    try {
-      setTokens((await authClient.fetch<TokenList>('/auth/tokens')).tokens);
-    } catch {
-      setError(t('auth.tokens.loadError', undefined, 'Could not load API tokens. Refresh the page and try again.'));
-    }
-  }, [t]);
+  const revoking = revokeTokenMutation.isPending;
+  const error = actionError ?? (tokensQuery.isError
+    ? t('auth.tokens.loadError', undefined, 'Could not load API tokens. Refresh the page and try again.')
+    : null);
 
   React.useEffect(() => {
-    void load();
     void authClient.fetch<TokenProfilesResponse>('/auth/token-profiles')
       .then((res) => {
         const list = res.roles ?? [];
@@ -148,11 +168,11 @@ export function ApiTokensPage() {
         setCatalogUnavailable(true);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load]);
+  }, []);
 
   const create = async () => {
     if (!name.trim()) {
-      setError(t('auth.tokens.nameRequired', undefined, 'Enter a name for the API token.'));
+      setActionError(t('auth.tokens.nameRequired', undefined, 'Enter a name for the API token.'));
       return;
     }
     const payload: Record<string, unknown> = {
@@ -169,16 +189,12 @@ export function ApiTokensPage() {
       payload.allowedPermissions = selectedPermissions;
     }
     try {
-      const result = await authClient.fetch<{ token: string }>('/auth/tokens', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      const result = await createTokenMutation.mutateAsync(payload);
       setNewToken(result.token);
       setName('');
-      setError(null);
-      await load();
+      setActionError(null);
     } catch {
-      setError(t('auth.tokens.createError', undefined, 'Could not create the API token. Check your connection and try again.'));
+      setActionError(t('auth.tokens.createError', undefined, 'Could not create the API token. Check your connection and try again.'));
     }
   };
 
@@ -186,17 +202,14 @@ export function ApiTokensPage() {
     if (!revokeTarget) {
       return;
     }
-    setRevoking(true);
     try {
-      await authClient.fetch(`/auth/tokens/${revokeTarget.tokenId}/revoke`, { method: 'POST' });
+      await revokeTokenMutation.mutateAsync(revokeTarget.tokenId);
       setRevokeTarget(null);
-      await load();
+      setActionError(null);
     } catch {
-      setError(
+      setActionError(
         t('auth.tokens.revokeError', { name: revokeTarget.name }, 'Could not revoke {name}. Refresh the list and try again.'),
       );
-    } finally {
-      setRevoking(false);
     }
   };
 
@@ -238,11 +251,20 @@ export function ApiTokensPage() {
         className={styles.tokenCreateCard}
         footer={
           <div className={styles.tokenFormFooterRow}>
-            <p className={styles.tokenFormHint}>
-              {t('auth.tokens.manageRolesHint', undefined, 'Need a custom permission bundle?')}{' '}
-              <Link to="/admin/roles">{t('auth.tokens.manageRolesLink', undefined, 'Manage roles')}</Link>
-            </p>
-            <UIButton variant="primary" onClick={() => void create()}>
+            {access.canViewRoles ? (
+              <p className={styles.tokenFormHint}>
+                {t('auth.tokens.manageRolesHint', undefined, 'Need a custom permission bundle?')}{' '}
+                <Link to="/admin/roles" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
+                  {t('auth.tokens.manageRolesLink', undefined, 'Manage roles')}
+                </Link>
+              </p>
+            ) : <span />}
+            <UIButton
+              variant="primary"
+              disabled={!name.trim() || createTokenMutation.isPending}
+              loading={createTokenMutation.isPending}
+              onClick={() => void create()}
+            >
               {t('auth.tokens.create', undefined, 'Create token')}
             </UIButton>
           </div>
@@ -299,7 +321,7 @@ export function ApiTokensPage() {
                     : t('auth.tokens.scopeProject', undefined, 'project');
                   return {
                     value: r.id,
-                    label: `${r.title} (${scopeLabel}) · ${t('auth.tokens.permsCount', { count: r.permissions.length }, '{count} perms')}`,
+                    label: `${r.title} (${scopeLabel}) · ${formatPermsCount(r.permissions.length)}`,
                   };
                 })}
               />
@@ -376,37 +398,55 @@ export function ApiTokensPage() {
           </div>
         ) : (
           <ul className={styles.tokenList}>
-            {tokens.map((token) => (
-              <li key={token.tokenId} className={styles.tokenRow}>
-                <div className={styles.tokenRowMeta}>
-                  <div className={styles.tokenRowTop}>
-                    <span className={styles.tokenName}>{token.name}</span>
-                    {token.profileId && <UITag>{token.profileId}</UITag>}
-                    {token.purpose && <UITag>{token.purpose.toUpperCase()}</UITag>}
-                    {token.allowedProjectIds && token.allowedProjectIds.length > 0 && (
-                      <UITag>{token.allowedProjectIds.join(', ')}</UITag>
+            {tokens.map((token) => {
+              const roleLabel = token.profileId
+                ? (roleOptions.find((r) => r.id === token.profileId)?.title ?? token.profileId)
+                : null;
+              const scopeNames = token.allowedProjectIds && token.allowedProjectIds.length > 0
+                ? token.allowedProjectIds.map((id) => projectNameById.get(id) ?? id).join(', ')
+                : null;
+              const detailParts: string[] = [];
+              if (roleLabel) detailParts.push(roleLabel);
+              if (token.purpose) detailParts.push(token.purpose.toUpperCase());
+              if (token.allowedPermissions !== undefined && token.allowedPermissions !== null) {
+                detailParts.push(formatPermsCount(token.allowedPermissions.length));
+              }
+              return (
+                <li key={token.tokenId} className={styles.tokenRow}>
+                  <div className={styles.tokenRowMeta}>
+                    <div className={styles.tokenRowTop}>
+                      <span className={token.revokedAt ? styles.tokenNameMuted : styles.tokenName}>{token.name}</span>
+                      {token.revokedAt && (
+                        <UIStatusMark tone="error" label={t('auth.tokens.revoked', undefined, 'Revoked')} muted />
+                      )}
+                    </div>
+                    {(scopeNames || detailParts.length > 0) && (
+                      <div className={styles.tokenSummary}>
+                        {scopeNames && <span className={styles.tokenScope}>{scopeNames}</span>}
+                        {scopeNames && detailParts.length > 0 && (
+                          <span className={styles.tokenDot} aria-hidden="true">·</span>
+                        )}
+                        {detailParts.length > 0 && <span>{detailParts.join(' · ')}</span>}
+                      </div>
                     )}
-                    {token.allowedPermissions !== undefined && token.allowedPermissions !== null && (
-                      <UITag>{t('auth.tokens.permsCount', { count: token.allowedPermissions.length }, '{count} perms')}</UITag>
-                    )}
+                    <span className={styles.tokenExpiry}>
+                      {token.expiresAt ? (
+                        <>{t('auth.tokens.expires', undefined, 'expires')} <UITimestamp value={token.expiresAt} mode="compact" /></>
+                      ) : (
+                        t('auth.tokens.noExpiry', undefined, 'no expiry')
+                      )}
+                    </span>
                   </div>
-                  <span className={styles.tokenExpiry}>
-                    {token.expiresAt ? (
-                      <>{t('auth.tokens.expires', undefined, 'expires')} <UITimestamp value={token.expiresAt} mode="compact" /></>
-                    ) : (
-                      t('auth.tokens.noExpiry', undefined, 'no expiry')
-                    )}
-                  </span>
-                </div>
-                {token.revokedAt ? (
-                  <UIStatusMark tone="error" label={t('auth.tokens.revoked', undefined, 'Revoked')} />
-                ) : (
-                  <UIButton size="small" danger onClick={() => setRevokeTarget(token)}>
-                    {t('auth.tokens.revoke', undefined, 'Revoke')}
-                  </UIButton>
-                )}
-              </li>
-            ))}
+                  {!token.revokedAt && (
+                    <div className={styles.tokenRowActions}>
+                      <UIButton size="small" variant="text" danger onClick={() => setRevokeTarget(token)}>
+                        {t('auth.tokens.revoke', undefined, 'Revoke')}
+                      </UIButton>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

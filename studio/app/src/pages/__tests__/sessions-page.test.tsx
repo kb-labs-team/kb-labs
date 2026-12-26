@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from '../../auth/guards.js';
 import type { AuthState } from '../../auth/auth-provider.js';
 import { SessionsPage } from '../sessions-page.js';
@@ -72,12 +73,17 @@ function mockFetch(responses: Record<string, { status: number; body: unknown }>)
 }
 
 function renderPage(auth = makeAuth()) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
-    <MemoryRouter>
-      <AuthContext.Provider value={auth}>
-        <SessionsPage />
-      </AuthContext.Provider>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <AuthContext.Provider value={auth}>
+          <SessionsPage />
+        </AuthContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -91,11 +97,45 @@ describe('SessionsPage', () => {
 
     renderPage();
 
-    await waitFor(() => expect(screen.getByText(/Chrome\/120/i)).toBeDefined());
+    await waitFor(() => expect(screen.getByText('Chrome 120 · macOS')).toBeDefined());
 
-    expect(screen.getByText(/Chrome\/120/i)).toBeDefined();
-    expect(screen.getByText(/Firefox\/121/i)).toBeDefined();
+    fireEvent.mouseEnter(screen.getByText('Chrome 120 · macOS'));
+    expect(await screen.findByText('Chrome/120 on macOS')).toBeDefined();
+    expect(screen.getByText('Firefox 121 · Windows')).toBeDefined();
     expect(screen.getByText(/current/i)).toBeDefined(); // badge on fam-1
+  });
+
+  it('renders session list when Gateway returns the { sessions } envelope', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      '/api/auth/sessions': { status: 200, body: { sessions: SESSIONS } },
+    }));
+
+    renderPage();
+
+    await waitFor(() => expect(screen.getByText('Chrome 120 · macOS')).toBeDefined());
+    expect(screen.getByText('Firefox 121 · Windows')).toBeDefined();
+    expect(screen.getByText(/current/i)).toBeDefined();
+  });
+
+  it('renders sessions without a userAgent field without crashing', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      '/api/auth/sessions': {
+        status: 200,
+        body: {
+          sessions: [{
+            familyId: 'fam-no-ua',
+            ipFirst: '127.0.0.1',
+            lastUsedAt: new Date('2025-01-15T12:00:00Z').toISOString(),
+            isCurrent: true,
+          }],
+        },
+      },
+    }));
+
+    renderPage();
+
+    await waitFor(() => expect(screen.getByText('CLI / Node')).toBeDefined());
+    expect(screen.getByText(/current/i)).toBeDefined();
   });
 
   it('calls POST /api/auth/sessions/:familyId/revoke on revoke click', async () => {
@@ -107,7 +147,7 @@ describe('SessionsPage', () => {
 
     renderPage();
 
-    await waitFor(() => expect(screen.getByText(/Firefox\/121/i)).toBeDefined());
+    await waitFor(() => expect(screen.getByText('Firefox 121 · Windows')).toBeDefined());
 
     const revokeButtons = screen.getAllByRole('button', { name: /revoke/i });
     // Find the one for fam-2 (not current, should have revoke button)

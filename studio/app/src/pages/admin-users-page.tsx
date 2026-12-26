@@ -21,11 +21,20 @@ import {
   UISpace,
   UIStatusMark,
   UITable,
+  UITabs,
   UITag,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/auth/auth-provider';
 import { RequirePermission } from '@/auth/guards';
 import { getStudioAccess } from '@/auth/studio-access';
+import {
+  authQueryKeys,
+  useAdminRolesQuery,
+  useAdminUsersQuery,
+} from '@/auth/use-auth-queries.js';
 import { authClient } from '../auth/shared-client.js';
 import { AdminInvitesPage } from './admin-invites-page.js';
 import type { RoleRecord } from './admin-roles-page.js';
@@ -127,43 +136,31 @@ function deriveBaseRole(user: UserRecord): 'admin' | 'member' {
 
 function UsersList() {
   const auth = useAuth();
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
   const callerIsOwner = auth.permissions.has(WILDCARD_PERMISSION);
-  const [users, setUsers] = React.useState<UserRecord[]>([]);
-  const [orgRoles, setOrgRoles] = React.useState<RoleRecord[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const access = getStudioAccess(auth);
+  const activeTab = searchParams.get('tab') === 'invites' ? 'invites' : 'members';
+
+  const usersQuery = useAdminUsersQuery<UserRecord>();
+  const rolesQuery = useAdminRolesQuery<RoleRecord>();
+  const users = usersQuery.data ?? [];
+  const orgRoles = React.useMemo(
+    () => (rolesQuery.data ?? []).filter((r) => r.scope === 'organization'),
+    [rolesQuery.data],
+  );
+  const loading = usersQuery.isLoading;
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [resetMessage, setResetMessage] = React.useState<string | null>(null);
   const [disableTarget, setDisableTarget] = React.useState<UserRecord | null>(null);
   const [disabling, setDisabling] = React.useState(false);
+  const error = actionError ?? (usersQuery.isError ? t('admin.users.loadError', undefined, 'Failed to load users') : null);
+  const setError = setActionError;
 
   const loadUsers = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [usersData, rolesData] = await Promise.all([
-        authClient.fetch<UsersResponse>('/auth/users'),
-        authClient
-          .fetch<{ roles?: RoleRecord[] } | RoleRecord[]>('/auth/roles')
-          .catch(() => null),
-      ]);
-      setUsers(usersData.users);
-      const parsedRoles = Array.isArray(rolesData)
-        ? rolesData
-        : Array.isArray(rolesData?.roles)
-          ? rolesData.roles
-          : [];
-      setOrgRoles(parsedRoles.filter((r) => r.scope === 'organization'));
-    } catch {
-      setError(t('admin.users.loadError', undefined, 'Failed to load users'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
-
-  React.useEffect(() => {
-    void loadUsers();
-  }, [loadUsers]);
+    await queryClient.invalidateQueries({ queryKey: authQueryKeys.users() });
+  }, [queryClient]);
 
   const handleToggle = async (user: UserRecord) => {
     if (user.isOwner) {
@@ -308,7 +305,7 @@ function UsersList() {
     return (
       <UISpace size="small" wrap>
         {isOwner && (
-          <UITag variant="info" data-testid={`owner-badge-${user.userId}`}>
+          <UITag variant="neutral" data-testid={`owner-badge-${user.userId}`}>
             <UIIcon name="lock" /> {t('admin.users.ownerBadge', undefined, 'Owner')}
           </UITag>
         )}
@@ -318,7 +315,7 @@ function UsersList() {
               ? entry
               : ('title' in entry && entry.title) || ('slug' in entry && entry.slug) || entry.roleId;
           const isSynced = typeof entry !== 'string' && entry.originType === 'idp-sync';
-          if (isOwner && (label === 'system:owner' || label === 'Owner')) {
+          if (isOwner && (label === 'system:owner' || label === 'Owner' || label === 'org-admin')) {
             return null;
           }
           const originKey = typeof entry !== 'string' && entry.originType ? entry.originType : 'role';
@@ -329,7 +326,9 @@ function UsersList() {
             </UITag>
           );
         })}
-        {(user.identities ?? []).map((identity) => (
+        {(user.identities ?? [])
+          .filter((identity) => identity.providerId !== 'email-password' || identity.conflictStatus === 'email_collision')
+          .map((identity) => (
           <UITag
             key={`${identity.providerNamespaceId ?? identity.providerId}:${identity.externalId ?? ''}`}
             variant="default"
@@ -348,7 +347,36 @@ function UsersList() {
 
   return (
     <UIPage>
-      <UIPageHeader title={t('admin.users.title', undefined, 'Users')} />
+      <UIPageHeader
+        title={locale === 'ru' ? 'Участники' : 'People'}
+        description={
+          locale === 'ru'
+            ? 'Управляйте аккаунтами команды, ролями и приглашениями.'
+            : 'Manage team members, roles, and pending invitations.'
+        }
+      />
+      {access.canViewInvites && (
+        <UITabs
+          activeKey={activeTab}
+          onChange={(key) => {
+            if (key === 'invites') {
+              void queryClient.invalidateQueries({ queryKey: authQueryKeys.invites() });
+              setSearchParams({ tab: 'invites' });
+            } else {
+              void queryClient.invalidateQueries({ queryKey: authQueryKeys.users() });
+              setSearchParams({});
+            }
+          }}
+          items={[
+            { key: 'members', label: locale === 'ru' ? 'Участники' : 'Members', children: null },
+            { key: 'invites', label: locale === 'ru' ? 'Приглашения' : 'Invites', children: null },
+          ]}
+        />
+      )}
+      {activeTab === 'invites' && access.canViewInvites ? (
+        <AdminInvitesPage embedded />
+      ) : (
+        <>
 
       {loading && <UISkeleton active lines={4} />}
       {error && (
@@ -391,7 +419,13 @@ function UsersList() {
                     muted={user.status === 'disabled'}
                   />
                 </div>
-                {showExtendedIdentityColumn && <div>{renderIdentityBadges(user)}</div>}
+                {showExtendedIdentityColumn && (
+                  Boolean(user.isOwner) ||
+                  hasEmailCollision(user) ||
+                  (user.identities ?? []).some((i) => i.providerId !== 'email-password' || i.conflictStatus === 'email_collision') ||
+                  (user.roleBindings ?? []).some((b) => b.originType === 'idp-sync') ||
+                  (user.roles ?? []).some((r) => typeof r !== 'string' && r.originType === 'idp-sync')
+                ) && <div>{renderIdentityBadges(user)}</div>}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <UISelect
                     aria-label={t('admin.users.roleFor', { email: userLabel }, 'Role for {email}')}
@@ -405,40 +439,81 @@ function UsersList() {
                       }
                     }}
                   />
-                  <UIButton
-                    size="small"
-                    danger={user.status === 'active'}
-                    disabled={isOwner}
-                    onClick={() =>
-                      user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)
+                  <UITooltip
+                    title={
+                      isOwner
+                        ? (locale === 'ru' ? 'Аккаунт владельца нельзя отключить' : 'Owner account cannot be disabled')
+                        : undefined
                     }
                   >
-                    {user.status === 'active'
-                      ? t('admin.users.disable', undefined, 'Disable')
-                      : t('admin.users.enable', undefined, 'Enable')}
-                  </UIButton>
-                  <UIButton
-                    size="small"
-                    disabled={isOwner && !callerIsOwner}
-                    onClick={() => void handleResetLink(user)}
-                  >
-                    {t('admin.users.copyResetLink', undefined, 'Copy reset link')}
-                  </UIButton>
+                    <span>
+                      <UIButton
+                        size="small"
+                        danger={user.status === 'active'}
+                        disabled={isOwner}
+                        onClick={() =>
+                          user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)
+                        }
+                      >
+                        {user.status === 'active'
+                          ? t('admin.users.disable', undefined, 'Disable')
+                          : t('admin.users.enable', undefined, 'Enable')}
+                      </UIButton>
+                    </span>
+                  </UITooltip>
+                  {(() => {
+                    const isSelf = auth.status === 'authenticated' && auth.user.userId === user.userId;
+                    const resetDisabled = isOwner || isSelf;
+                    const resetTip = isOwner
+                      ? (locale === 'ru'
+                        ? 'Владелец меняет пароль в разделе «Настройки → Пароль»'
+                        : 'Owner changes password in Settings → Password')
+                      : isSelf
+                        ? (locale === 'ru'
+                          ? 'Смените свой пароль в разделе «Настройки → Пароль»'
+                          : 'Use Settings → Password to change your own password')
+                        : undefined;
+                    return (
+                      <UITooltip title={resetTip}>
+                        <span>
+                          <UIButton
+                            size="small"
+                            disabled={resetDisabled}
+                            onClick={() => void handleResetLink(user)}
+                          >
+                            {t('admin.users.copyResetLink', undefined, 'Copy reset link')}
+                          </UIButton>
+                        </span>
+                      </UITooltip>
+                    );
+                  })()}
                 </div>
               </div>
             );
           }}
           columns={[
-            { key: 'email', title: t('admin.users.colEmail', undefined, 'Email'), dataIndex: 'email' },
-            ...(showExtendedIdentityColumn
-              ? [
-                  {
-                    key: 'identity',
-                    title: t('admin.users.colIdentityRoles', undefined, 'Identity & roles'),
-                    render: (_value: unknown, user: UserRecord) => renderIdentityBadges(user),
-                  },
-                ]
-              : []),
+            {
+              key: 'email',
+              title: t('admin.users.colEmail', undefined, 'Email'),
+              dataIndex: 'email',
+              render: (_value, user) => {
+                const hasSyncedRole =
+                  (user.roleBindings ?? []).some((b) => b.originType === 'idp-sync') ||
+                  (user.roles ?? []).some((r) => typeof r !== 'string' && r.originType === 'idp-sync');
+                const showBadges = showExtendedIdentityColumn && (
+                  Boolean(user.isOwner) ||
+                  hasEmailCollision(user) ||
+                  (Array.isArray(user.identities) && user.identities.length > 0) ||
+                  hasSyncedRole
+                );
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{user.email}</span>
+                    {showBadges && <div>{renderIdentityBadges(user)}</div>}
+                  </div>
+                );
+              },
+            },
             {
               key: 'role',
               title: t('admin.users.colRole', undefined, 'Role'),
@@ -455,13 +530,14 @@ function UsersList() {
                       value={baseRole}
                       disabled={isOwner}
                       options={roleOptions}
+                      style={{ minWidth: 144 }}
                       onChange={(value) => {
                         if (value === 'admin' || value === 'member') {
                           void handleRoleChange(user, value);
                         }
                       }}
                     />
-                    {assignableOrgRoleOptions.length > 0 && !isOwner && (
+                    {assignableOrgRoleOptions.length > 0 && !isOwner && currentRoleIds.length > 1 && (
                       <UISelect
                         mode="multiple"
                         aria-label={t(
@@ -491,6 +567,7 @@ function UsersList() {
               key: 'status',
               title: t('admin.users.colStatus', undefined, 'Status'),
               dataIndex: 'status',
+              width: 130,
               render: (_value, user) => (
                 <UIStatusMark
                   tone={
@@ -508,39 +585,72 @@ function UsersList() {
             {
               key: 'actions',
               title: t('admin.users.colActions', undefined, 'Actions'),
+              width: 310,
+              align: 'right',
               render: (_value, user) => {
                 const isOwner = Boolean(user.isOwner);
+                const isSelf = auth.status === 'authenticated' && auth.user.userId === user.userId;
+                const resetDisabled = isOwner || isSelf;
+                const resetTip = isOwner
+                  ? (locale === 'ru'
+                    ? 'Владелец меняет пароль в разделе «Настройки → Пароль»'
+                    : 'Owner changes password in Settings → Password')
+                  : isSelf
+                    ? (locale === 'ru'
+                      ? 'Смените свой пароль в разделе «Настройки → Пароль»'
+                      : 'Use Settings → Password to change your own password')
+                    : undefined;
+                const disableTip = isOwner
+                  ? (locale === 'ru' ? 'Аккаунт владельца нельзя отключить' : 'Owner account cannot be disabled')
+                  : undefined;
                 return (
-                  <UISpace size="small" wrap>
-                    <UIButton
-                      size="small"
-                      danger={user.status === 'active'}
-                      disabled={isOwner}
-                      onClick={() =>
-                        user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)
-                      }
-                    >
-                      {user.status === 'active'
-                        ? t('admin.users.disable', undefined, 'Disable')
-                        : t('admin.users.enable', undefined, 'Enable')}
-                    </UIButton>
-                    <UIButton
-                      size="small"
-                      disabled={isOwner && !callerIsOwner}
-                      onClick={() => void handleResetLink(user)}
-                    >
-                      {t('admin.users.copyResetLink', undefined, 'Copy reset link')}
-                    </UIButton>
-                  </UISpace>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-end',
+                      gap: 4,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <UITooltip title={resetTip}>
+                      <span style={{ display: 'inline-flex' }}>
+                        <UIButton
+                          size="small"
+                          variant="text"
+                          disabled={resetDisabled}
+                          onClick={() => void handleResetLink(user)}
+                        >
+                          {t('admin.users.copyResetLink', undefined, 'Copy reset link')}
+                        </UIButton>
+                      </span>
+                    </UITooltip>
+                    <UITooltip title={disableTip}>
+                      <span style={{ display: 'inline-flex' }}>
+                        <UIButton
+                          size="small"
+                          variant="text"
+                          danger={user.status === 'active'}
+                          disabled={isOwner}
+                          onClick={() =>
+                            user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)
+                          }
+                        >
+                          {user.status === 'active'
+                            ? t('admin.users.disable', undefined, 'Disable')
+                            : t('admin.users.enable', undefined, 'Enable')}
+                        </UIButton>
+                      </span>
+                    </UITooltip>
+                  </div>
                 );
               },
             },
           ]}
         />
       )}
-      <div className={styles.embeddedSection}>
-        <AdminInvitesPage embedded />
-      </div>
+        </>
+      )}
       <UIConfirmModal
         open={disableTarget !== null}
         title={disableTarget
@@ -598,6 +708,9 @@ export function AdminUsersPage() {
                   'Sign in with a human administrator account to manage users and their roles.',
                 )}
           </p>
+          <Link to="/admin/platform/overview" className={styles.noticeBackLink}>
+            {t('admin.common.backToOverview', undefined, 'Back to overview')}
+          </Link>
         </section>
       </UIPage>
     );

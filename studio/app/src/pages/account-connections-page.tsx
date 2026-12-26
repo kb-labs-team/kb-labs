@@ -412,18 +412,6 @@ export function AccountConnectionsPage() {
         }
       />
 
-      {projectId && (
-        <div className={styles.scopeBar}>
-          <UITag>
-            {t(
-              'admin.mcp.scopeProject',
-              { project: currentProject?.name ?? projectId },
-              `Project: ${currentProject?.name ?? projectId}`,
-            )}
-          </UITag>
-        </div>
-      )}
-
       {!projectId ? (
         <section className={styles.panel}>
           <div className={styles.emptyState}>
@@ -444,19 +432,15 @@ export function AccountConnectionsPage() {
           </div>
         </section>
       ) : policyDisabledByError || !policyAllowed ? (
-        <section className={styles.panel}>
-          <div className={styles.panelBody}>
-            <UIAlert
-              variant="info"
-              message={t('settings.connections.policyDisabledTitle', undefined, 'Personal MCP connections are disabled')}
-              description={t(
-                'settings.connections.policyDisabledDescription',
-                undefined,
-                'Your platform administrator has disabled user-scoped MCP servers in platform policy. Shared platform and project servers remain available.',
-              )}
-            />
-          </div>
-        </section>
+        <UIAlert
+          variant="info"
+          message={t('settings.connections.policyDisabledTitle', undefined, 'Personal MCP connections are disabled')}
+          description={t(
+            'settings.connections.policyDisabledDescription',
+            undefined,
+            'Your platform administrator has disabled user-scoped MCP servers in platform policy. Shared platform and project servers remain available.',
+          )}
+        />
       ) : mcpQuery.isError ? (
         <section className={styles.panel}>
           <div className={styles.panelBody}>

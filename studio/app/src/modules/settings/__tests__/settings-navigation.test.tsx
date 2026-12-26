@@ -27,8 +27,8 @@ describe('Settings & Account navigation', () => {
       canManageProjectAccess: false,
       t,
     });
-    expect(nav.children?.slice(0, 4).map(c => c.path)).toEqual([
-      '/settings', '/settings/navigation', '/settings/privacy', '/settings/experimental',
+    expect(nav.children?.slice(0, 2).map(c => c.path)).toEqual([
+      '/settings', '/settings/navigation',
     ]);
     const account = nav.children?.find(c => c.key === 'settings-account');
     expect(account?.type).toBe('group');
@@ -39,9 +39,9 @@ describe('Settings & Account navigation', () => {
     expect(nav.children?.find(c => c.key === 'settings-project')).toBeUndefined();
   });
 
-  it('shows API tokens, Sessions, and Change password for secured human members', () => {
+  it('shows API tokens, Sessions, and Password for secured human members', () => {
     const nav = buildSettingsNavigation({
-      access: makeAccess({ canManageApiTokens: true, isMachine: false }),
+      access: makeAccess({ canManageApiTokens: true, canManagePersonalConnections: true, isMachine: false }),
       canManageProjectAccess: false,
       t,
     });
@@ -49,8 +49,9 @@ describe('Settings & Account navigation', () => {
     expect(account?.type).toBe('group');
     expect(account?.children?.map(c => [c.label, c.path])).toEqual([
       ['API tokens', '/account/tokens'],
+      ['Personal MCP servers', '/account/connections'],
       ['Sessions', '/account/sessions'],
-      ['Change password', '/account/password'],
+      ['Password', '/account/password'],
     ]);
     expect(nav.children?.find(c => c.key === 'settings-project')).toBeUndefined();
   });
@@ -76,7 +77,7 @@ describe('Settings & Account navigation', () => {
       t,
     });
     expect(nav.children?.map(c => c.path)).toEqual([
-      '/settings', '/settings/navigation', '/settings/privacy', '/settings/experimental',
+      '/settings', '/settings/navigation',
     ]);
     expect(nav.children?.find(c => c.key === 'settings-account')).toBeUndefined();
     expect(nav.children?.find(c => c.key === 'settings-project')).toBeUndefined();

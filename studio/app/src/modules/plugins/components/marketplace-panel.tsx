@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { UIButton } from '@kb-labs/studio-ui-kit';
+import { UIButton, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { Bot, Cable, CheckCircle2, ChevronDown, ChevronRight, Compass, GitCommitHorizontal, Package, PackageCheck, RefreshCw, ShieldCheck } from 'lucide-react';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
@@ -81,11 +81,15 @@ export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => 
         const path = item.path.split('?')[0];
         const Icon = item.icon && Object.prototype.hasOwnProperty.call(packageIcons, item.icon)
           ? packageIcons[item.icon as keyof typeof packageIcons] : Package;
-        return <Link key={item.identity} className={styles.link} to={item.path} title={item.name}
-          onClick={onAfterNavigate}
-          aria-current={pathname === path || pathname.startsWith(path + '/') ? 'page' : undefined}>
-          <Icon aria-hidden size={15} strokeWidth={1.6} /><span>{item.name}</span>
-        </Link>;
+        return (
+          <UITooltip key={item.identity} title={item.name}>
+            <Link className={styles.link} to={item.path}
+              onClick={onAfterNavigate}
+              aria-current={pathname === path || pathname.startsWith(path + '/') ? 'page' : undefined}>
+              <Icon aria-hidden size={15} strokeWidth={1.6} /><span>{item.name}</span>
+            </Link>
+          </UITooltip>
+        );
       })}</div>}
     </section>}
   </nav>;
