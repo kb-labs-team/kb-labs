@@ -87,4 +87,14 @@ export interface ICache {
    * @returns true if the matching live entry was refreshed, false otherwise
    */
   refreshIfEquals?(key: string, expectedValue: unknown, ttl?: number): Promise<boolean>;
+
+  /**
+   * Delete a key only if its current non-expired value strictly equals
+   * `expectedValue` (atomic compare-and-delete operation).
+   * Must never delete a key held by a different value.
+   * @param key - Cache key
+   * @param expectedValue - Value that must currently be stored at `key`
+   * @returns true if the matching live entry was deleted, false otherwise
+   */
+  deleteIfEquals?(key: string, expectedValue: unknown): Promise<boolean>;
 }

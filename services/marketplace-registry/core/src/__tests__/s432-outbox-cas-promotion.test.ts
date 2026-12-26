@@ -2716,4 +2716,224 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     })).eventId).toBe(expectedEventId);
     expect(await rawOutbox.listStaged()).toEqual([]);
   });
+
+  // case: S-432.4 (Astra v9 P1-3: committed marker recovery after orphan cleanup + activation failure)
+  it('recovers committed promotion event from marker after orphan cleanup and pending write failure', async () => {
+    const backingStorage = new InMemoryStorage();
+    const cacheA = new InMemoryCache();
+    const cacheB = new InMemoryCache();
+
+    const markerPath = 'marketplace-registry/packages/acme/marker-recovery-pkg/promotions/stable/rev-1.json';
+    let failANextMarker = false;
+    let pauseBNextMarker = false;
+    let failBNextPending = false;
+    let notifyBBeforeMarker: () => void = () => undefined;
+    const bBeforeMarker = new Promise<void>((resolve) => {
+      notifyBBeforeMarker = resolve;
+    });
+    let resumeB: () => void = () => undefined;
+    const allowB = new Promise<void>((resolve) => {
+      resumeB = resolve;
+    });
+
+    const storageA: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: async (path, data) => {
+        if (failANextMarker && path === markerPath) {
+          failANextMarker = false;
+          throw new Error('simulated A failure before marker insert');
+        }
+        return backingStorage.writeIfNotExists(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const storageB: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: async (path, data) => {
+        if (pauseBNextMarker && path === markerPath) {
+          pauseBNextMarker = false;
+          notifyBBeforeMarker();
+          await allowB;
+        }
+        if (failBNextPending && path.includes('/outbox/pending/') && path.endsWith('.json')) {
+          failBNextPending = false;
+          throw new Error('B pending write unavailable');
+        }
+        return backingStorage.writeIfNotExists(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: cacheA,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: cacheB,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const rawOutbox = new MarketplaceOutboxStore({ storage: backingStorage, logger: noopLogger });
+
+    const v1Bytes = Buffer.from('marker-recovery-v1');
+    const v1Integrity = sha256Integrity(v1Bytes);
+
+    // 1. Publish candidate and drain its publish event.
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'marker-recovery-pkg', version: '1.0.0', identity: '@acme/marker-recovery-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    expect(await replicaA.drainOutbox(async () => undefined)).toEqual({
+      dispatched: 1,
+      failed: 0,
+      errors: [],
+    });
+
+    // 2. Fail promotion A before marker insertion.
+    failANextMarker = true;
+    await expect(
+      replicaA.promoteChannel(
+        'acme',
+        'marker-recovery-pkg',
+        'stable',
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        'actor-A',
+      ),
+    ).rejects.toThrow('simulated A failure before marker insert');
+
+    const stagedBefore = await rawOutbox.listStaged();
+    expect(stagedBefore).toHaveLength(1);
+    const stagedCreatedAtMs = Date.parse(stagedBefore[0]!.createdAt);
+    const idempotencyKey = 'promote:acme/marker-recovery-pkg@1.0.0:stable:rev1';
+    const expectedEventId = `evt_${createHash('sha256')
+      .update(idempotencyKey, 'utf8')
+      .digest('hex')
+      .slice(0, 32)}`;
+
+    // 3. Retry promotion as B; expire A's staged intent right before B commits marker.
+    pauseBNextMarker = true;
+    failBNextPending = true;
+    const retryB = replicaB.promoteChannel(
+      'acme',
+      'marker-recovery-pkg',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'actor-B',
+    );
+    await bBeforeMarker;
+
+    const orphanCleanup = await replicaA.reconcileStagedOutbox(stagedCreatedAtMs + 5 * 60_000 + 1);
+    expect(orphanCleanup).toEqual({ activated: 0, expired: 1, pending: 0 });
+    expect(await rawOutbox.listStaged()).toEqual([]);
+
+    // 4. B commits marker & metadata; fail pending/ insertion.
+    resumeB();
+    await expect(retryB).rejects.toThrow('B pending write unavailable');
+
+    expect(await rawOutbox.listStaged()).toEqual([]);
+    expect(await rawOutbox.listPending()).toEqual([]);
+    expect(await backingStorage.exists(markerPath)).toBe(true);
+
+    // 5. Restore healthy storage and create a fresh RegistryService instance.
+    const fresh = makeService(backingStorage);
+    expect(await fresh.getChannel('acme', 'marker-recovery-pkg', 'stable')).toMatchObject({
+      version: '1.0.0',
+      revision: 1,
+      updatedBy: 'actor-B',
+    });
+
+    // 6. Reconcile, list pending, drain -> 1 reconstructed event with actor-B and deterministic eventId.
+    const freshReconcile = await fresh.reconcileStagedOutbox();
+    expect(freshReconcile).toEqual({ activated: 1, expired: 0, pending: 0 });
+
+    const pending = await fresh.listPendingOutbox();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      eventType: 'marketplace.channel.promoted',
+      eventId: expectedEventId,
+      idempotencyKey,
+      payload: {
+        packageId: 'acme/marker-recovery-pkg',
+        handle: 'acme',
+        name: 'marker-recovery-pkg',
+        version: '1.0.0',
+        integrity: v1Integrity,
+        channel: 'stable',
+        revision: 1,
+        updatedBy: 'actor-B',
+      },
+    });
+
+    const delivered: MarketplaceOutboxRecord[] = [];
+    const firstDrain = await fresh.drainOutbox(async (ev) => {
+      delivered.push(ev);
+    });
+    expect(firstDrain).toEqual({ dispatched: 1, failed: 0, errors: [] });
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({
+      eventId: expectedEventId,
+      idempotencyKey,
+      payload: { updatedBy: 'actor-B' },
+    });
+
+    // Reconcile & drain a second time -> 0 additional events.
+    expect(await fresh.reconcileStagedOutbox()).toEqual({ activated: 0, expired: 0, pending: 0 });
+    expect(await fresh.listPendingOutbox()).toEqual([]);
+    const secondDrain = await fresh.drainOutbox(async (ev) => {
+      delivered.push(ev);
+    });
+    expect(secondDrain).toEqual({ dispatched: 0, failed: 0, errors: [] });
+    expect(delivered).toHaveLength(1);
+  });
+
+  // case: S-432.1 (Astra v9 P2: direct enqueue preserves staged isolation)
+  it('preserves staged isolation when direct enqueue reuses an existing staged idempotency key', async () => {
+    const storage = new InMemoryStorage();
+    const store = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+    const idempotencyKey = 'promote:acme/staged-isolation@1.0.0:stable:rev1';
+
+    const staged = await store.enqueueStaged({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey,
+      payload: { actor: 'payloadA' },
+    });
+    expect(staged.status).toBe('staged');
+
+    const direct = await store.enqueue({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey,
+      payload: { actor: 'payloadB' },
+    });
+    expect(direct.id).toBe(staged.id);
+    expect(direct.eventId).toBe(staged.eventId);
+    expect(direct.status).toBe('staged');
+    expect(direct.payload).toEqual({ actor: 'payloadA' });
+
+    expect(await store.listPending()).toEqual([]);
+    const remainingStaged = await store.listStaged();
+    expect(remainingStaged).toHaveLength(1);
+    expect(remainingStaged[0]).toMatchObject({
+      id: staged.id,
+      status: 'staged',
+      payload: { actor: 'payloadA' },
+    });
+  });
 });

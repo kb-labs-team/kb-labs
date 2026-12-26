@@ -85,6 +85,33 @@ interface PromotionMarker {
 
 const PROMOTION_MARKER_PATH_RE = /\/promotions\/(stable|canary|candidate)\/rev-(\d+)\.json$/;
 
+function promotionIdempotencyKey(
+  packageId: string,
+  version: string,
+  channel: RegistryChannel,
+  revision: number,
+): string {
+  return `promote:${packageId}@${version}:${channel}:rev${revision}`;
+}
+
+function parsePromotionMarkerPath(
+  markerPath: string,
+): { handle: string; name: string; packageId: string; channel: RegistryChannel; revision: number } | null {
+  const packagesPrefix = `${STORAGE_PREFIX}/packages/`;
+  if (!markerPath.startsWith(packagesPrefix)) { return null; }
+  const match = PROMOTION_MARKER_PATH_RE.exec(markerPath);
+  if (!match) { return null; }
+  const channel = match[1] as RegistryChannel;
+  const revision = Number(match[2]);
+  if (!VALID_CHANNELS.has(channel) || !Number.isInteger(revision) || revision < 1) { return null; }
+  const packageId = markerPath.slice(packagesPrefix.length, match.index);
+  const slash = packageId.indexOf('/');
+  if (slash <= 0 || slash === packageId.length - 1) { return null; }
+  const handle = packageId.slice(0, slash);
+  const name = packageId.slice(slash + 1);
+  return { handle, name, packageId, channel, revision };
+}
+
 type StoredRegistryEntry = RegistryEntry & {
   committedPromotions?: CommittedChannelPromotion[];
   _writeFenceToken?: number;
@@ -916,7 +943,7 @@ export class RegistryService {
         const packageId = `${entry.authorHandle}/${entry.name}`;
         const outboxEvent = {
           eventType: 'marketplace.channel.promoted' as const,
-          idempotencyKey: `promote:${packageId}@${req.version}:${channel}:rev${nextRevision}`,
+          idempotencyKey: promotionIdempotencyKey(packageId, req.version, channel, nextRevision),
           createdAt: now,
           payload: {
             packageId,
@@ -970,7 +997,93 @@ export class RegistryService {
   // ── Outbox ─────────────────────────────────────────────────────────────────
 
   async reconcileStagedOutbox(nowMs: number = Date.now()): Promise<StagedOutboxReconcileResult> {
-    return this.outbox.reconcileStaged(record => this.confirmStagedOutboxRecord(record), nowMs);
+    const result = await this.outbox.reconcileStaged(
+      record => this.confirmStagedOutboxRecord(record),
+      nowMs,
+    );
+    const recoveredFromMarkers = await this.reconcileCommittedPromotionMarkers();
+    if (recoveredFromMarkers === 0) {
+      return result;
+    }
+    return {
+      ...result,
+      activated: result.activated + recoveredFromMarkers,
+    };
+  }
+
+  private async reconcileCommittedPromotionMarkers(): Promise<number> {
+    if (typeof this.storage.writeIfNotExists !== 'function') {
+      return 0;
+    }
+    const allPaths = await this.storage.list(`${STORAGE_PREFIX}/packages/`);
+    const markerPaths = allPaths.filter(path => PROMOTION_MARKER_PATH_RE.test(path));
+    if (markerPaths.length === 0) {
+      return 0;
+    }
+    const knownIds = await this.outbox.listKnownActiveOrDispatchedIds();
+    let activated = 0;
+
+    for (const markerPath of markerPaths) {
+      const parsedPath = parsePromotionMarkerPath(markerPath);
+      if (!parsedPath) { continue; }
+      const raw = await this.storage.read(markerPath);
+      if (!raw) { continue; }
+      const marker = JSON.parse(raw.toString('utf8')) as PromotionMarker;
+      if (
+        marker.channel !== parsedPath.channel ||
+        marker.revision !== parsedPath.revision ||
+        typeof marker.version !== 'string' ||
+        typeof marker.integrity !== 'string'
+      ) {
+        continue;
+      }
+
+      const idempotencyKey = promotionIdempotencyKey(
+        parsedPath.packageId,
+        marker.version,
+        marker.channel,
+        marker.revision,
+      );
+      const recordId = this.outbox.recordIdForKey(idempotencyKey);
+      if (knownIds.has(recordId)) {
+        continue;
+      }
+
+      let previousVersion: string | undefined;
+      if (marker.revision > 1) {
+        const prevRaw = await this.storage.read(
+          this.promotionMarkerPath(parsedPath.handle, parsedPath.name, marker.channel, marker.revision - 1),
+        );
+        if (prevRaw) {
+          const prevMarker = JSON.parse(prevRaw.toString('utf8')) as Partial<PromotionMarker>;
+          if (typeof prevMarker.version === 'string') {
+            previousVersion = prevMarker.version;
+          }
+        }
+      }
+
+      const { created } = await this.outbox.activateStagedWithStatus(idempotencyKey, {
+        eventType: 'marketplace.channel.promoted',
+        createdAt: marker.updatedAt,
+        payload: {
+          packageId: parsedPath.packageId,
+          handle: parsedPath.handle,
+          name: parsedPath.name,
+          version: marker.version,
+          integrity: marker.integrity,
+          channel: marker.channel,
+          ...(previousVersion !== undefined ? { previousVersion } : {}),
+          revision: marker.revision,
+          ...(marker.updatedBy !== undefined ? { updatedBy: marker.updatedBy } : {}),
+        },
+      });
+      knownIds.add(recordId);
+      if (created) {
+        activated += 1;
+      }
+    }
+
+    return activated;
   }
 
   async listPendingOutbox(nowMs: number = Date.now()): Promise<MarketplaceOutboxRecord[]> {
