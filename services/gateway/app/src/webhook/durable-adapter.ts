@@ -117,7 +117,7 @@ export function createDurableWebhookBridge(deps: {
         event,
         dedupKey: `conn:${input.connection.connectionId}:${input.deliveryId}`,
         bodyHash: input.bodyHash,
-        requireBodyHashCheck: input.connection.requireBodyHashCheck,
+        requireBodyHashCheck: input.connection.requireBodyHashCheck ?? true,
         headers: normalizeHeaders(input.headers),
       });
 

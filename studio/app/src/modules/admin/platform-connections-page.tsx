@@ -42,6 +42,8 @@ export interface RedactedConnection {
   hasSecret: boolean;
   hasPreviousSecret: boolean;
   previousExpiresAt?: number;
+  webhookUrl?: string;
+  lastDeliveryAt?: number;
   sourceBindings?: ConnectionBindings;
   createdAt: number;
   updatedAt: number;
@@ -154,7 +156,8 @@ function connectionStatus(
   }
   const hasBinding =
     Boolean(connection.sourceBindings?.installationId) ||
-    Boolean(connection.sourceBindings?.repositoryIds?.length);
+    Boolean(connection.sourceBindings?.repositoryIds?.length) ||
+    Boolean(connection.lastDeliveryAt);
   if (hasBinding) {
     return { tone: 'success', label: ru ? 'Подключено' : 'Connected' };
   }
@@ -379,6 +382,7 @@ export function PlatformConnectionsPage() {
     try {
       const result = await authClient.fetch<{
         connection: RedactedConnection;
+        webhookUrl?: string;
         secret: string;
         previousExpiresAt?: number;
       }>(`/v1/connections/${encodeURIComponent(connection.connectionId)}/rotate`, {
@@ -386,13 +390,15 @@ export function PlatformConnectionsPage() {
         body: JSON.stringify({}),
       });
       const updated = result.connection;
+      const resolvedWebhookUrl =
+        result.webhookUrl ?? updated.webhookUrl ?? defaultWebhookUrl(updated.connectionId);
       setConnections((prev) =>
         prev.map((item) => (item.connectionId === updated.connectionId ? updated : item)),
       );
       setRevealedSecret({
         connectionId: updated.connectionId,
         provider: updated.provider,
-        webhookUrl: defaultWebhookUrl(updated.connectionId),
+        webhookUrl: resolvedWebhookUrl,
         secret: result.secret,
         isRotation: true,
         previousExpiresAt: result.previousExpiresAt ?? updated.previousExpiresAt,
@@ -590,9 +596,11 @@ export function PlatformConnectionsPage() {
                         ))}
                       </div>
                       <div className={styles.rowMeta}>
-                        <span className={styles.mono}>/webhooks/v1/{connection.connectionId}</span>
+                        <span className={styles.mono}>
+                          {connection.webhookUrl || `/webhooks/v1/${connection.connectionId}`}
+                        </span>
                         <UICopyButton
-                          value={defaultWebhookUrl(connection.connectionId)}
+                          value={connection.webhookUrl || defaultWebhookUrl(connection.connectionId)}
                           label={ru ? 'Копировать URL' : 'Copy URL'}
                           copiedLabel={ru ? 'Скопировано' : 'Copied'}
                         />

@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
-import type { ILogger } from '@kb-labs/core-platform';
+import { createErrorEnvelope, type ILogger } from '@kb-labs/core-platform';
 import {
   YamlTriggerSpecSchema,
   type AuthContext,
@@ -707,30 +707,30 @@ function parseImportItems(raw: unknown): ImportTriggerItem[] | null {
 function sendConflict(reply: FastifyReply, message: string): FastifyReply {
   return reply.code(409).send({
     ok: false,
-    error: {
-      code: 'KB_CONFLICT',
+    error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_CONFLICT', {
       message,
-    },
+      hint: 'Refresh the current trigger or delivery state and retry.',
+    }),
   });
 }
 
 function sendNotFound(reply: FastifyReply, message: string): FastifyReply {
   return reply.code(404).send({
     ok: false,
-    error: {
-      code: 'KB_NOT_FOUND',
+    error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
       message,
-    },
+      hint: 'Verify the trigger or delivery identifier and project scope, then retry.',
+    }),
   });
 }
 
 function sendBadRequest(reply: FastifyReply, message: string): FastifyReply {
   return reply.code(400).send({
     ok: false,
-    error: {
-      code: 'KB_BAD_REQUEST',
+    error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
       message,
-    },
+      hint: 'Check the request fields and retry.',
+    }),
   });
 }
 

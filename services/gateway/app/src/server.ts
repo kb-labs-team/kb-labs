@@ -2944,6 +2944,7 @@ export async function createServer(
           {
             connectionStore,
             eventInboxStore,
+            historyStore: webhookHistoryStore,
             docs: asyncDocs,
             baseUrl: webhookBaseUrl,
             securedMode: access.authEnabled,

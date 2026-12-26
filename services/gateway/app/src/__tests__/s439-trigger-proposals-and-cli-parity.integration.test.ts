@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { AutomationGrantsStore } from '@kb-labs/gateway-auth';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import {
   CorrelationRollupStore,
@@ -23,9 +24,7 @@ import {
 } from '../triggers/proposals.js';
 import {
   registerTriggerRoutes,
-  type IAutomationGrantUpserter,
   type ISubscriptionStore,
-  type UpsertAutomationGrantParams,
 } from '../triggers/routes.js';
 
 function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
@@ -64,35 +63,6 @@ function makeSubscriptionAdapter(store: SubscriptionStore): ISubscriptionStore {
   };
 }
 
-function makeGrantStore(): IAutomationGrantUpserter & {
-  grants: Map<string, UpsertAutomationGrantParams & { grantId: string }>;
-} {
-  const grants = new Map<string, UpsertAutomationGrantParams & { grantId: string }>();
-  return {
-    grants,
-    async upsertGrant(input) {
-      const grantId = input.grantId ?? `grant_${grants.size + 1}`;
-      grants.set(grantId, { ...input, grantId });
-      return {
-        grantId,
-        allowedPluginIds: [...input.allowedPluginIds],
-        allowedPermissions: [...input.allowedPermissions],
-      };
-    },
-    async getGrant(tenantId, grantId) {
-      const found = grants.get(grantId);
-      if (!found || found.tenantId !== tenantId) {
-        return null;
-      }
-      return {
-        grantId: found.grantId,
-        allowedPluginIds: [...found.allowedPluginIds],
-        allowedPermissions: [...found.allowedPermissions],
-      };
-    },
-  };
-}
-
 describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups', () => {
   let app: FastifyInstance | null = null;
 
@@ -116,7 +86,7 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
       meteringJournal,
       now: () => now,
     });
-    const automationGrants = makeGrantStore();
+    const automationGrants = new AutomationGrantsStore(docs, { now: () => now });
 
     let currentAuth: AuthContext | undefined = makeAuth();
 
@@ -204,7 +174,7 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
         workflowRef: 'workflows/ci-repair.yml@master',
         filter: { conclusion: 'failure' },
         inputMapping: { sha: '$event.data.headSha' },
-        derivedPermissions: ['repo:read', 'pr:open'],
+        derivedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.PROJECTS_READ],
         reason: 'Repair broken master CI automatically',
       },
     });
@@ -226,10 +196,9 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     expect(created.proposal.revision).toBe(1);
     expect(created.proposal.source).toBe('conn:conn_gh');
     expect(created.proposal.requiredPermissions).toEqual([
-      'workflows:run',
-      'connections:use',
-      'repo:read',
-      'pr:open',
+      'workflows:write',
+      'workflows:read',
+      'projects:read',
     ]);
     const proposalId = created.proposal.proposalId;
 
@@ -319,7 +288,13 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     expect(body2.alreadyApproved).toBe(true);
     expect(body2.proposal.createdSubscriptionId).toBe(body1.proposal.createdSubscriptionId);
     expect(await ctx.subscriptionStore.listByProject('tenant-1', 'proj-1')).toHaveLength(1);
-    expect(ctx.automationGrants.grants.size).toBe(1);
+    const persistedGrants = await ctx.automationGrants.listByProject('tenant-1', 'proj-1');
+    expect(persistedGrants).toHaveLength(1);
+    expect(persistedGrants[0]?.allowedPermissions).toEqual([
+      'workflows:write',
+      'workflows:read',
+      'projects:read',
+    ]);
 
     // 6. Stale target trigger revision: create update proposal at rev 1, bump trigger to rev 2, approve -> 409
     const targetSubId = body1.proposal.createdSubscriptionId;

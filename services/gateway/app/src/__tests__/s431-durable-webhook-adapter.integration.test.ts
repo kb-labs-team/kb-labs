@@ -16,6 +16,7 @@ import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import { WebhookHistoryStore } from '../webhook/history-store.js';
 import { registerWebhookRoutes } from '../webhook/router.js';
 import { createDurableWebhookBridge } from '../webhook/durable-adapter.js';
+import { registerConnectionRoutes } from '../connections/routes.js';
 
 describe('Durable webhook bridge integration (ADR-0069 Phase 0)', () => {
   const closers: Array<() => Promise<void>> = [];
@@ -140,5 +141,193 @@ describe('Durable webhook bridge integration (ADR-0069 Phase 0)', () => {
     expect(swept.claimedDeliveries).toHaveLength(1);
     expect(swept.claimedDeliveries[0]?.subscriptionId).toBe('sub_repair_ci');
     expect(swept.claimedDeliveries[0]?.status).toBe('pending');
+  });
+
+  // case: S-431.1
+  // case: S-431.2
+  it('rejects tampered same-deliveryId payload with 409 by default, records webhook history into Connection Deliveries, exposes webhookUrl & lastDeliveryAt, and returns clean webhook 401/404 hints', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const cache = new InMemoryCache();
+    const logger = new NoOpLogger();
+    const eventBus = new InMemoryEventBus();
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend());
+    const historyStore = new WebhookHistoryStore(docs);
+    const connectionStore = new ConnectionStore({ docs });
+    const eventInboxStore = new EventInboxStore({ docs, eventBus });
+
+    const secret = 'whsec_qa_regression_secret';
+    // Omit requireBodyHashCheck intentionally to verify it defaults to true!
+    const connection = await connectionStore.create({
+      connectionId: 'conn_qa_gh',
+      tenantId: 'tenant-cloud',
+      provider: 'github',
+      enabled: true,
+      auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+      currentSecret: secret,
+      idempotencySource: { kind: 'header', path: 'x-github-delivery' },
+      rateLimit: { maxRequests: 60, windowMs: 60_000 },
+    });
+
+    const bridge = createDurableWebhookBridge({ connectionStore, eventInboxStore });
+    const app = Fastify({ logger: false });
+    closers.push(async () => {
+      await app.close();
+    });
+
+    app.addHook('preHandler', async (request) => {
+      if (request.url.startsWith('/api/v1/connections')) {
+        request.authContext = {
+          type: 'user',
+          userId: 'operator-1',
+          source: 'browser-session',
+          assurance: 'browser-operator',
+          namespaceId: 'tenant-cloud',
+          tier: 'enterprise',
+          permissions: ['*'],
+        };
+      }
+    });
+
+    await registerWebhookRoutes(app, {
+      cache,
+      broker,
+      logger,
+      manifests: [],
+      baseUrl: 'http://localhost:4000',
+      historyStore,
+      connections: bridge.connections,
+      eventIngestor: bridge.eventIngestor,
+    });
+    registerConnectionRoutes(app, {
+      connectionStore,
+      eventInboxStore,
+      historyStore,
+      docs,
+      baseUrl: 'http://localhost:4000',
+      securedMode: true,
+      logger,
+    });
+    await app.ready();
+
+    const payload1 = JSON.stringify({ action: 'ping', seq: 1 });
+    const sig1 = `sha256=${createHmac('sha256', secret).update(payload1).digest('hex')}`;
+
+    // 1. Unknown connection -> 404 with clean webhook-specific hint (no kb logs query)
+    const unknownRes = await app.inject({
+      method: 'POST',
+      url: '/webhooks/v1/conn_does_not_exist',
+      headers: { 'content-type': 'application/json' },
+      payload: payload1,
+    });
+    expect(unknownRes.statusCode).toBe(404);
+    expect(unknownRes.body).not.toContain('kb logs query');
+    expect(unknownRes.json<{ error: { code: string; hint: string } }>().error.code).toBe(
+      'KB_RUNTIME_RESOURCE_NOT_FOUND',
+    );
+
+    // 2. Invalid HMAC -> 401 with clean webhook-specific hint (no kb auth login)
+    const badSigRes = await app.inject({
+      method: 'POST',
+      url: `/webhooks/v1/${connection.connectionId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'ping',
+        'x-github-delivery': 'deliv-bad-sig',
+        'x-hub-signature-256': 'sha256=deadbeef',
+      },
+      payload: payload1,
+    });
+    expect(badSigRes.statusCode).toBe(401);
+    expect(badSigRes.body).not.toContain('kb auth login');
+    expect(badSigRes.json<{ error: { code: string; message: string } }>().error).toMatchObject({
+      code: 'KB_AUTH_REQUIRED',
+      message: expect.stringContaining(connection.connectionId),
+    });
+
+    // 3. Valid webhook -> 202 accepted
+    const acceptedRes = await app.inject({
+      method: 'POST',
+      url: `/webhooks/v1/${connection.connectionId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'ping',
+        'x-github-delivery': 'deliv-qa-1',
+        'x-hub-signature-256': sig1,
+      },
+      payload: payload1,
+    });
+    expect(acceptedRes.statusCode).toBe(202);
+
+    // 4. Exact duplicate -> 200 duplicate
+    const dupRes = await app.inject({
+      method: 'POST',
+      url: `/webhooks/v1/${connection.connectionId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'ping',
+        'x-github-delivery': 'deliv-qa-1',
+        'x-hub-signature-256': sig1,
+      },
+      payload: payload1,
+    });
+    expect(dupRes.statusCode).toBe(200);
+    expect(dupRes.json<{ status: string }>().status).toBe('duplicate');
+
+    // 5. Same deliveryId + valid HMAC + DIFFERENT bodyHash -> 409 Conflict!
+    const payloadTampered = JSON.stringify({ action: 'ping', seq: 2, tampered: true });
+    const sigTampered = `sha256=${createHmac('sha256', secret).update(payloadTampered).digest('hex')}`;
+    const tamperRes = await app.inject({
+      method: 'POST',
+      url: `/webhooks/v1/${connection.connectionId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'ping',
+        'x-github-delivery': 'deliv-qa-1',
+        'x-hub-signature-256': sigTampered,
+      },
+      payload: payloadTampered,
+    });
+    expect(tamperRes.statusCode).toBe(409);
+    expect(tamperRes.json<{ status: string; error: { code: string } }>()).toMatchObject({
+      status: 'replay_rejected',
+      error: { code: 'KB_ACTIVITY_CONFLICT' },
+    });
+
+    // 6. GET /api/v1/connections returns webhookUrl & lastDeliveryAt
+    const listRes = await app.inject({ method: 'GET', url: '/api/v1/connections' });
+    expect(listRes.statusCode).toBe(200);
+    const listed = listRes.json<{
+      connections: Array<{ connectionId: string; webhookUrl: string; lastDeliveryAt?: number }>;
+    }>().connections;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.webhookUrl).toBe('http://localhost:4000/webhooks/v1/conn_qa_gh');
+    expect(typeof listed[0]?.lastDeliveryAt).toBe('number');
+
+    // 7. POST /api/v1/connections/:id/rotate returns webhookUrl
+    const rotateRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/connections/${connection.connectionId}/rotate`,
+      payload: {},
+    });
+    expect(rotateRes.statusCode).toBe(200);
+    expect(rotateRes.json<{ webhookUrl: string; connection: { webhookUrl: string } }>()).toMatchObject({
+      webhookUrl: 'http://localhost:4000/webhooks/v1/conn_qa_gh',
+      connection: { webhookUrl: 'http://localhost:4000/webhooks/v1/conn_qa_gh' },
+    });
+
+    // 8. GET /api/v1/connections/:id/deliveries includes accepted, duplicate, replay-rejected, and invalid-signature
+    const deliveriesRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/connections/${connection.connectionId}/deliveries`,
+    });
+    expect(deliveriesRes.statusCode).toBe(200);
+    const deliveries = deliveriesRes.json<{
+      deliveries: Array<{ status: string; reason?: string }>;
+    }>().deliveries;
+    expect(deliveries).toHaveLength(4);
+    expect(deliveries.some((d) => d.status === 'delivered' && d.reason === undefined)).toBe(true);
+    expect(deliveries.some((d) => d.status === 'delivered' && d.reason === 'duplicate')).toBe(true);
+    expect(deliveries.some((d) => d.status === 'rejected' && d.reason === 'replay_rejected')).toBe(true);
+    expect(deliveries.some((d) => d.status === 'rejected' && d.reason === 'invalid_signature')).toBe(true);
   });
 });

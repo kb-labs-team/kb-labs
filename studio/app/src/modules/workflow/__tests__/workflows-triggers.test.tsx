@@ -335,4 +335,86 @@ describe('WorkflowsTriggers', () => {
     expect(await screen.findByText(/Invalid trigger permission configuration/i)).toBeTruthy();
     expect(document.body.textContent ?? '').not.toMatch(/AutomationGrant/i);
   });
+
+  it('renders requiredPermissions and derivedPermissions chips on proposal cards without duplicates', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) {
+        return {
+          proposals: [
+            {
+              proposalId: 'prop_perms',
+              title: 'Auto-repair CI',
+              source: 'conn:gh-main',
+              event: 'workflow_run.completed',
+              workflowRef: 'ci-repair',
+              reason: 'Master CI failed twice.',
+              requiredPermissions: ['workflows:run', 'connections:use'],
+              derivedPermissions: ['connections:use', 'repo:read'],
+            },
+          ],
+        };
+      }
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByText('Proposals (1)'));
+
+    expect(await screen.findByText('Permissions:')).toBeTruthy();
+    expect(screen.getByText('workflows:run')).toBeTruthy();
+    expect(screen.getAllByText('connections:use')).toHaveLength(1);
+    expect(screen.getByText('repo:read')).toBeTruthy();
+  });
+
+  it('hides Resolved inputs when dry-run verdict is Ignored and links drawer labels via htmlFor/id', async () => {
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {
+        return {
+          triggers: [
+            {
+              subscriptionId: 'sub_ci',
+              name: 'CI Auto-Fix',
+              enabled: true,
+              source: 'conn:github',
+              event: 'workflow_run.completed',
+              workflowRef: 'ci-auto-fix',
+            },
+          ],
+        };
+      }
+      if (path === '/v1/projects/prj_demo/triggers/sub_ci/test' && init?.method === 'POST') {
+        return {
+          matched: false,
+          inputs: { branch: 'main', repository: 'acme/web-app' },
+          runsCreated: 0,
+        };
+      }
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('CI Auto-Fix')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Test event/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send test event' }));
+
+    const result = await screen.findByTestId('dry-run-result');
+    expect(result.textContent).toContain('Ignored');
+    expect(result.textContent).not.toContain('Resolved inputs');
+    expect(result.textContent).not.toContain('acme/web-app');
+
+    // Close dry-run drawer and inspect Create trigger drawer label associations
+    fireEvent.click(screen.getByRole('button', { name: /New trigger/i }));
+    expect(await screen.findByLabelText('Name')).toBeTruthy();
+    expect(screen.getByLabelText('Source')).toBeTruthy();
+    expect(screen.getByLabelText('Event name')).toBeTruthy();
+    expect(screen.getByLabelText('Target workflow')).toBeTruthy();
+    expect(screen.getByLabelText('Filter (JSON, optional)')).toBeTruthy();
+  });
 });

@@ -64,8 +64,36 @@ export interface TriggerProposalItem {
   workflowRef: string;
   reason: string;
   requestedPermissions?: string[];
+  requiredPermissions?: string[];
+  derivedPermissions?: string[];
   status?: string;
   createdAt?: string | number;
+}
+
+function collectProposalPermissions(proposal: {
+  requiredPermissions?: string[];
+  derivedPermissions?: string[];
+  requestedPermissions?: string[];
+}): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of [
+    proposal.requiredPermissions,
+    proposal.derivedPermissions,
+    proposal.requestedPermissions,
+  ]) {
+    if (!list) {
+      continue;
+    }
+    for (const perm of list) {
+      const trimmed = perm.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
 }
 
 interface ConnectionOption {
@@ -1044,6 +1072,7 @@ export default function WorkflowsTriggers() {
         <div className={styles.panel}>
           {proposals.map((proposal) => {
             const isBusy = busyId === proposal.proposalId;
+            const permissions = collectProposalPermissions(proposal);
             return (
               <article key={proposal.proposalId} className={styles.proposalCard}>
                 <div className={styles.rowTitleLine}>
@@ -1055,19 +1084,18 @@ export default function WorkflowsTriggers() {
                   <span>{proposal.source}</span>
                   <span>→ {proposal.workflowRef}</span>
                 </div>
-                {proposal.requestedPermissions && proposal.requestedPermissions.length > 0 && (
-                  <div className={styles.previewBox}>
-                    <div className={styles.previewTitle}>
-                      {ru ? 'Запрошенные права' : 'Permissions required'}
-                    </div>
-                    <ul className={styles.bulletList}>
-                      {proposal.requestedPermissions.map((perm) => (
-                        <li key={perm}>
-                          <Check size={13} className={styles.bulletIcon} aria-hidden="true" />
-                          <span>{perm}</span>
-                        </li>
+                {permissions.length > 0 && (
+                  <div className={styles.permissionRow}>
+                    <span className={styles.permissionLabel}>
+                      {ru ? 'Права:' : 'Permissions:'}
+                    </span>
+                    <div className={styles.permissionChips}>
+                      {permissions.map((perm) => (
+                        <UITag key={perm} variant="neutral">
+                          <span className={styles.mono}>{perm}</span>
+                        </UITag>
                       ))}
-                    </ul>
+                    </div>
                   </div>
                 )}
                 <div className={styles.proposalActions}>
@@ -1253,18 +1281,19 @@ export default function WorkflowsTriggers() {
             />
           )}
 
-          <UIField label={ru ? 'Название' : 'Name'}>
+          <UIField label={ru ? 'Название' : 'Name'} htmlFor="trigger-name-input">
             <UIInput
+              id="trigger-name-input"
               value={nameInput}
               placeholder={ru ? 'например, Автоисправление CI' : 'e.g. CI auto-fix'}
               onChange={setNameInput}
             />
           </UIField>
 
-          <UIField label={ru ? 'Источник' : 'Source'} required>
+          <UIField label={ru ? 'Источник' : 'Source'} htmlFor="trigger-source-select" required>
             <UISelect
+              id="trigger-source-select"
               fullWidth
-              aria-label={ru ? 'Источник' : 'Source'}
               value={sourceInput}
               options={sourceOptions}
               onChange={(value) => {
@@ -1276,16 +1305,18 @@ export default function WorkflowsTriggers() {
             />
           </UIField>
 
-          <UIField label={ru ? 'Событие' : 'Event name'} required>
+          <UIField label={ru ? 'Событие' : 'Event name'} htmlFor="trigger-event-input" required>
             <UIInput
+              id="trigger-event-input"
               value={eventInput}
               placeholder="workflow_run.completed"
               onChange={setEventInput}
             />
           </UIField>
 
-          <UIField label={ru ? 'Целевой сценарий' : 'Target workflow'} required>
+          <UIField label={ru ? 'Целевой сценарий' : 'Target workflow'} htmlFor="trigger-workflow-input" required>
             <UIInput
+              id="trigger-workflow-input"
               value={workflowRefInput}
               placeholder="ci-failure-auto-fix"
               onChange={setWorkflowRefInput}
@@ -1294,6 +1325,7 @@ export default function WorkflowsTriggers() {
 
           <UIField
             label={ru ? 'Фильтр (JSON, необязательно)' : 'Filter (JSON, optional)'}
+            htmlFor="trigger-filter-input"
             hint={
               ru
                 ? 'Например: {"conclusion": "failure"}'
@@ -1301,6 +1333,7 @@ export default function WorkflowsTriggers() {
             }
           >
             <UIInputTextArea
+              id="trigger-filter-input"
               className={styles.monoTextArea}
               rows={3}
               value={filterInput}
@@ -1394,7 +1427,7 @@ export default function WorkflowsTriggers() {
                       : 'Ignored'}
                 </UITag>
               </div>
-              {Object.keys(dryRunResult.inputs ?? {}).length > 0 && (
+              {dryRunResult.matched && Object.keys(dryRunResult.inputs ?? {}).length > 0 && (
                 <div className={styles.previewBox}>
                   <div className={styles.previewTitle}>
                     {ru ? 'Подставленные параметры' : 'Resolved inputs'}

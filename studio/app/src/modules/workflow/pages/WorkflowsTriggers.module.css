@@ -282,6 +282,27 @@
   color: var(--text-secondary);
 }
 
+.permissionRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.permissionLabel {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.permissionChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .proposalActions {
   display: flex;
   align-items: center;
@@ -348,14 +369,23 @@
   .row {
     flex-direction: column;
     align-items: flex-start;
+    padding: 12px;
+    gap: 10px;
   }
 
   .rowActions,
   .proposalActions {
     width: 100%;
+    gap: 6px;
   }
 
-  .rowActions > button,
+  .rowActions > button {
+    min-height: 44px;
+    padding-inline: 8px;
+    font-size: 12.5px;
+    flex: 0 1 auto;
+  }
+
   .proposalActions > button,
   .drawerFooter > button,
   .sampleButtons > button {

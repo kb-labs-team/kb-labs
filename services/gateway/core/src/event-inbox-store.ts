@@ -316,12 +316,21 @@ export class EventInboxStore {
     const headers = input.headers ? { ...input.headers } : undefined;
 
     const result = await this.withLock<IngestEventResult>(async () => {
+      const requireBodyHashCheck = input.requireBodyHashCheck ?? true;
       const existing = await this.findEventDocByDedupKey(this.docs, dedupKey);
       if (existing) {
+        if (
+          requireBodyHashCheck &&
+          bodyHash !== undefined &&
+          existing.bodyHash !== undefined &&
+          existing.bodyHash !== bodyHash
+        ) {
+          return { status: 'replay_rejected', existingEventId: existing.eventId };
+        }
         return { status: 'duplicate', eventId: existing.eventId };
       }
 
-      if (input.requireBodyHashCheck && bodyHash !== undefined) {
+      if (requireBodyHashCheck && bodyHash !== undefined) {
         const [replayMatch] = await this.docs.find<EventInboxDoc>(
           EVENT_INBOX_COLLECTION,
           {

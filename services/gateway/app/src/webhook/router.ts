@@ -28,7 +28,6 @@ import { globalDispatcher } from '../hosts/dispatcher.js';
 import { WebhookSecretStore } from './secret-store.js';
 import { WebhookIdempotencyStore } from './idempotency-store.js';
 import { verifyWebhookAuth, type WebhookAuthRequest } from './auth.js';
-import { sendAuthError } from '../auth/error-response.js';
 import type { WebhookHistoryStore } from './history-store.js';
 import type { WebhookHistoryOutcome } from '@kb-labs/gateway-contracts';
 
@@ -432,11 +431,32 @@ export async function registerWebhookRoutes(
         const { connectionId } = request.params;
         const headers = request.headers as Record<string, string | string[] | undefined>;
         const correlationId = getHeaderCaseInsensitive(headers, 'x-correlation-id') || String(request.id);
+        const context = ingress.get(request) ?? { webhookId: randomUUID(), startedAt: Date.now() };
 
         const connection = await connectionLookup.getById(connectionId);
         if (!connection || !connection.enabled) {
-          return reply.code(404).send({ error: 'Webhook connection not found' });
+          const notFoundError = createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+            message: !connection
+              ? `Webhook connection "${connectionId}" was not found.`
+              : `Webhook connection "${connectionId}" is paused and cannot accept deliveries.`,
+            hint: !connection
+              ? 'Verify the webhook URL and connection ID in Studio -> Settings -> Connections.'
+              : 'Resume this connection in Studio -> Settings -> Connections before retrying delivery.',
+            correlationId,
+          });
+          return reply.code(404).send({
+            ok: false,
+            error: notFoundError,
+            correlationId,
+          });
         }
+
+        const eventType = (connection.eventTypeHeader
+          ? getHeaderCaseInsensitive(headers, connection.eventTypeHeader)
+          : undefined)
+          ?? getHeaderCaseInsensitive(headers, 'x-github-event')
+          ?? connection.defaultEventType
+          ?? 'webhook.event';
 
         const rawBody: Buffer = request.rawBody
           ?? (request.body == null
@@ -445,12 +465,40 @@ export async function registerWebhookRoutes(
 
         if (connection.maxBodyBytes !== undefined && rawBody.length > connection.maxBodyBytes) {
           reply.header('connection', 'close');
+          await writeConnectionHistory(
+            historyStore,
+            logger,
+            context,
+            connection,
+            eventType,
+            correlationId,
+            { type: 'rejected', code: 'payload_too_large' },
+          );
           return reply.code(413).send({ error: 'Request body is too large' });
         }
 
         if (!verifyConnectionAuth(connection, headers, rawBody)) {
           logger.warn('Durable webhook auth rejected', { correlationId, connectionId });
-          return sendAuthError(reply, 401);
+          await writeConnectionHistory(
+            historyStore,
+            logger,
+            context,
+            connection,
+            eventType,
+            correlationId,
+            { type: 'rejected', code: 'invalid_signature' },
+          );
+          const authError = createErrorEnvelope('KB_AUTH_REQUIRED', {
+            details: { gatewayUrl: options.baseUrl ?? 'the configured Gateway URL' },
+            message: `Invalid or missing webhook signature for connection "${connectionId}".`,
+            hint: `Verify the signing secret and "${connection.auth.header}" header match the active or grace-period secret configured for this connection.`,
+            correlationId,
+          });
+          return reply.code(401).send({
+            ok: false,
+            error: authError,
+            correlationId,
+          });
         }
 
         const rateResource = `webhook:conn:${connectionId}`;
@@ -463,6 +511,15 @@ export async function registerWebhookRoutes(
         const acquired = await broker.tryAcquire(rateResource);
         if (!acquired.allowed) {
           const retryAfterSec = acquired.waitTimeMs ? Math.max(1, Math.ceil(acquired.waitTimeMs / 1000)) : 1;
+          await writeConnectionHistory(
+            historyStore,
+            logger,
+            context,
+            connection,
+            eventType,
+            correlationId,
+            { type: 'rejected', code: 'rate_limited' },
+          );
           return reply.code(429).header('Retry-After', String(retryAfterSec)).send({
             error: 'Too Many Requests',
             retryAfterMs: acquired.waitTimeMs ?? null,
@@ -472,6 +529,15 @@ export async function registerWebhookRoutes(
         try {
           if (!verifySourceBindings(connection, request.body)) {
             logger.warn('Durable webhook source binding mismatch', { correlationId, connectionId });
+            await writeConnectionHistory(
+              historyStore,
+              logger,
+              context,
+              connection,
+              eventType,
+              correlationId,
+              { type: 'rejected', code: 'source_binding_mismatch' },
+            );
             return reply.code(403).send({
               error: 'Webhook source binding mismatch',
               code: 'SOURCE_BINDING_MISMATCH',
@@ -487,13 +553,6 @@ export async function registerWebhookRoutes(
             ?? getHeaderCaseInsensitive(headers, 'x-github-delivery')
             ?? getHeaderCaseInsensitive(headers, 'x-webhook-id')
             ?? bodyHash;
-
-          const eventType = (connection.eventTypeHeader
-            ? getHeaderCaseInsensitive(headers, connection.eventTypeHeader)
-            : undefined)
-            ?? getHeaderCaseInsensitive(headers, 'x-github-event')
-            ?? connection.defaultEventType
-            ?? 'webhook.event';
 
           let ingestResult: DurableWebhookIngestResult;
           try {
@@ -512,6 +571,15 @@ export async function registerWebhookRoutes(
               err instanceof Error ? err : new Error(String(err)),
               { correlationId, connectionId, deliveryId },
             );
+            await writeConnectionHistory(
+              historyStore,
+              logger,
+              context,
+              connection,
+              eventType,
+              correlationId,
+              { type: 'handler_error', code: 'inbox_unavailable' },
+            );
             return reply.code(503).send({
               status: 'error',
               error: 'Durable inbox unavailable',
@@ -526,10 +594,25 @@ export async function registerWebhookRoutes(
               deliveryId,
               reason: ingestResult.reason,
             });
-            return reply.code(403).send({
+            await writeConnectionHistory(
+              historyStore,
+              logger,
+              context,
+              connection,
+              eventType,
+              correlationId,
+              { type: 'rejected', code: 'replay_rejected' },
+            );
+            const conflictError = createErrorEnvelope('KB_ACTIVITY_CONFLICT', {
+              message: 'Webhook delivery rejected: delivery ID or payload conflicts with a previously accepted event.',
+              hint: 'Use a new unique delivery ID for a different payload, or resend the exact original payload for an idempotent retry.',
+              correlationId,
+            });
+            return reply.code(409).send({
+              ok: false,
               status: 'replay_rejected',
-              error: 'replay_detected',
               code: 'replay_detected',
+              error: conflictError,
               correlationId,
             });
           }
@@ -541,6 +624,15 @@ export async function registerWebhookRoutes(
               connectionId,
               deliveryId,
             });
+            await writeConnectionHistory(
+              historyStore,
+              logger,
+              context,
+              connection,
+              `${eventType}:duplicate`,
+              correlationId,
+              { type: 'delivered' },
+            );
             return reply.code(200).send({
               status: 'duplicate',
               eventId: ingestResult.eventId,
@@ -554,6 +646,15 @@ export async function registerWebhookRoutes(
             connectionId,
             deliveryId,
           });
+          await writeConnectionHistory(
+            historyStore,
+            logger,
+            context,
+            connection,
+            eventType,
+            correlationId,
+            { type: 'delivered' },
+          );
           return reply.code(202).send({
             status: 'accepted',
             eventId: ingestResult.eventId,
@@ -642,7 +743,15 @@ async function handleWebhook({
       await writeHistory(historyStore, request, entry, instanceId, context, {
         type: 'rejected', code: createErrorEnvelope('KB_AUTH_REQUIRED', { details: { gatewayUrl: gatewayUrl ?? 'the configured Gateway URL' } }).code,
       });
-      return sendAuthError(reply, 401);
+      return reply.code(401).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+          details: { gatewayUrl: gatewayUrl ?? 'the configured Gateway URL' },
+          message: `Invalid or missing webhook authentication for "${pluginId}/${decl.event}".`,
+          hint: 'Verify the webhook signing secret or authorization header configured for this endpoint.',
+          correlationId: String(request.id),
+        }),
+      });
     }
 
     if (!namespaceId) {
@@ -768,6 +877,37 @@ async function handleWebhook({
     }
   } finally {
     await acquired?.release();
+  }
+}
+
+async function writeConnectionHistory(
+  historyStore: WebhookHistoryStore,
+  logger: ILogger,
+  context: { webhookId: string; startedAt: number },
+  connection: WebhookConnectionRecord,
+  eventType: string,
+  correlationId: string,
+  outcome: WebhookHistoryOutcome,
+): Promise<void> {
+  try {
+    await historyStore.record({
+      webhookId: context.webhookId,
+      project: connection.tenantId,
+      receivedAt: new Date(context.startedAt).toISOString(),
+      pluginId: `conn:${connection.connectionId}`,
+      event: 'webhook',
+      handler: eventType,
+      instanceId: null,
+      outcome,
+      durationMs: Math.max(0, Date.now() - context.startedAt),
+      correlationId,
+    });
+  } catch (err) {
+    logger.warn('Failed to record durable webhook history', {
+      connectionId: connection.connectionId,
+      correlationId,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
