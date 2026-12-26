@@ -2061,6 +2061,84 @@ describe('MarketplaceService', () => {
       }));
     });
 
+    // case: S-433.1
+    it('projects trustApprovalRequired=false for release-default adapters while preserving lock trust status', async () => {
+      const writeAdapterFixture = async (pkgName: string, adapterId: string) => {
+        const adapterRoot = path.join(tmpDir, 'node_modules', ...pkgName.split('/'));
+        const manifestDir = path.join(adapterRoot, 'dist');
+        await fs.mkdir(manifestDir, { recursive: true });
+        await fs.writeFile(path.join(adapterRoot, 'package.json'), JSON.stringify({
+          name: pkgName,
+          version: '1.0.0',
+          kb: { adapter: { manifest: './dist/adapter-manifest.js' } },
+        }));
+        await fs.writeFile(path.join(manifestDir, 'adapter-manifest.js'), `export const manifest = ${JSON.stringify({
+          schema: 'kb.adapter/1',
+          manifestVersion: '1.0.0',
+          id: adapterId,
+          name: adapterId,
+          version: '1.0.0',
+          type: 'core',
+          implements: 'ITestAdapter',
+          networkRequired: false,
+        })};`);
+      };
+      await writeAdapterFixture('@kb-labs/release-default-adapter', 'release-default-adapter');
+      await writeAdapterFixture('@kb-labs/unsigned-user-adapter', 'unsigned-user-adapter');
+
+      const service = makeMarketplaceService({ platformRoot: tmpDir, source: createMockSource(new Map()) });
+      await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'release-default-adapter': {
+            source: 'marketplace',
+            package: '@kb-labs/release-default-adapter',
+            version: '1.0.0',
+            integrity: 'sha512-YWJj',
+            artifactSha256: 'a'.repeat(64),
+            marketplaceSource: 'npm',
+            marketplaceSourceUrl: 'https://registry.npmjs.org',
+            signatureStatus: 'unsigned',
+            trust: 'untrusted',
+            managedBy: 'release-default',
+            primaryKind: 'adapter',
+            provides: ['adapter'],
+            resolvedPath: 'node_modules/@kb-labs/release-default-adapter',
+            enabled: true,
+          },
+          'unsigned-user-adapter': {
+            source: 'marketplace',
+            package: '@kb-labs/unsigned-user-adapter',
+            version: '1.0.0',
+            integrity: 'sha512-ZGVm',
+            artifactSha256: 'b'.repeat(64),
+            marketplaceSource: 'npm',
+            marketplaceSourceUrl: 'https://registry.npmjs.org',
+            signatureStatus: 'unsigned',
+            trust: 'untrusted',
+            primaryKind: 'adapter',
+            provides: ['adapter'],
+            resolvedPath: 'node_modules/@kb-labs/unsigned-user-adapter',
+            enabled: true,
+          },
+        },
+      }));
+
+      const entries = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+      expect(entries.find(e => e.id === 'release-default-adapter')).toMatchObject({
+        trust: 'untrusted',
+        managedBy: 'release-default',
+        trustApprovalRequired: false,
+        trustReason: 'release-default',
+      });
+      expect(entries.find(e => e.id === 'unsigned-user-adapter')).toMatchObject({
+        trust: 'untrusted',
+        trustApprovalRequired: true,
+      });
+    });
+
     // case: S-225.1
     it('reports a store pin mismatch with the reinstall remediation', async () => {
       const { dir } = await createPluginDir(tmpDir, 'marketplace-tampered', '@kb-labs/marketplace-tampered');
