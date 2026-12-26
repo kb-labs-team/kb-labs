@@ -20,6 +20,16 @@ import type { DocumentWriteTarget } from './tx-runner.js';
 
 const COLLECTION = 'automation_grants';
 
+export class AutomationGrantConflictError extends Error {
+  readonly code = 'AUTOMATION_GRANT_CONFLICT' as const;
+  readonly statusCode = 409 as const;
+
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'AutomationGrantConflictError';
+  }
+}
+
 export type AutomationTriggerKind = 'cron' | 'webhook' | 'event';
 
 export interface AutomationShellGrant {
@@ -303,6 +313,165 @@ export class AutomationGrantsStore {
       });
     }
     return docToGrant(saved);
+  }
+
+  async createGrantOnly(
+    input: UpsertAutomationGrantInput,
+    options: AutomationGrantMutationOptions = {},
+  ): Promise<AutomationGrantRecord> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const projectId = input.projectId.trim();
+    const automationId = input.automationId.trim();
+    if (!projectId || !automationId) {
+      throw new GatewayAuthError(
+        'KB_RUNTIME_INPUT_INVALID',
+        'projectId and automationId are required for AutomationGrant.',
+      );
+    }
+
+    const allowedPluginIds = validatePluginIds(input.allowedPluginIds);
+    const allowedPermissions = validateGrantPermissions(input.allowedPermissions);
+    const shell = validateShellGrant(input.shell);
+    const ts = this.now();
+    const store = this.target(options.tx);
+    const grantId = input.grantId ?? randomUUID();
+
+    const existingByAutomation = await this.findByAutomation(
+      input.tenantId,
+      projectId,
+      automationId,
+      input.trigger,
+      options.tx,
+    );
+    if (existingByAutomation) {
+      throw new AutomationGrantConflictError(
+        `AutomationGrant already exists for automation "${automationId}" (${input.trigger}) in project "${projectId}".`,
+      );
+    }
+
+    const existingByGrantId = await this.getGrant(input.tenantId, grantId, options.tx);
+    if (existingByGrantId) {
+      throw new AutomationGrantConflictError(
+        `AutomationGrant "${grantId}" already exists in tenant "${input.tenantId}".`,
+      );
+    }
+
+    let saved: AutomationGrantDoc;
+    try {
+      saved = await store.insertOne<AutomationGrantDoc>(COLLECTION, {
+        grantId,
+        tenantId: input.tenantId,
+        projectId,
+        automationId,
+        trigger: input.trigger,
+        allowedPluginIds,
+        allowedPermissions,
+        ...(shell !== undefined ? { shell } : {}),
+        configuredByUserId: input.configuredByUserId,
+        revision: 1,
+        recordedUpdatedAt: ts,
+      });
+    } catch (err) {
+      const isUniqueViolation =
+        err instanceof Error &&
+        /unique index violation|UNIQUE constraint failed|duplicate key|E11000/i.test(err.message);
+      if (isUniqueViolation) {
+        throw new AutomationGrantConflictError(
+          `AutomationGrant conflict for automation "${automationId}" (${input.trigger}) or grantId "${grantId}".`,
+          { cause: err },
+        );
+      }
+      const racedByAutomation = await this.findByAutomation(
+        input.tenantId,
+        projectId,
+        automationId,
+        input.trigger,
+        options.tx,
+      );
+      const racedByGrantId = racedByAutomation
+        ? null
+        : await this.getGrant(input.tenantId, grantId, options.tx);
+      if (racedByAutomation || racedByGrantId) {
+        throw new AutomationGrantConflictError(
+          racedByAutomation
+            ? `AutomationGrant already exists for automation "${automationId}" (${input.trigger}) in project "${projectId}".`
+            : `AutomationGrant "${grantId}" already exists in tenant "${input.tenantId}".`,
+          { cause: err },
+        );
+      }
+      throw err;
+    }
+
+    if (options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(input.tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return docToGrant(saved);
+  }
+
+  async updateGrantIfRevision(
+    tenantId: string,
+    grantId: string,
+    expectedRevision: number,
+    input: UpsertAutomationGrantInput,
+    options: AutomationGrantMutationOptions = {},
+  ): Promise<AutomationGrantRecord | null> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const projectId = input.projectId.trim();
+    const automationId = input.automationId.trim();
+    if (!projectId || !automationId) {
+      throw new GatewayAuthError(
+        'KB_RUNTIME_INPUT_INVALID',
+        'projectId and automationId are required for AutomationGrant.',
+      );
+    }
+
+    const allowedPluginIds = validatePluginIds(input.allowedPluginIds);
+    const allowedPermissions = validateGrantPermissions(input.allowedPermissions);
+    const shell = validateShellGrant(input.shell);
+    const ts = this.now();
+    const store = this.target(options.tx);
+
+    const updated = await store.updateOne<AutomationGrantDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { tenantId: { $eq: tenantId } },
+          { grantId: { $eq: grantId } },
+          { revision: { $eq: expectedRevision } },
+        ],
+      },
+      {
+        $set: {
+          projectId,
+          automationId,
+          trigger: input.trigger,
+          allowedPluginIds,
+          allowedPermissions,
+          configuredByUserId: input.configuredByUserId,
+          recordedUpdatedAt: ts,
+          ...(shell !== undefined ? { shell } : {}),
+        },
+        ...(shell === undefined ? { $unset: { shell: 1 } } : {}),
+        $inc: { revision: 1 },
+      },
+    );
+    if (!updated) {
+      return null;
+    }
+    if (options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return docToGrant(updated);
   }
 
   async getGrant(

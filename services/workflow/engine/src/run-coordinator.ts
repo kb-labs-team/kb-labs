@@ -31,8 +31,30 @@ function sleep(ms: number): Promise<void> {
   })
 }
 
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false
+  }
+  const code = 'code' in error ? (error as { code?: unknown }).code : undefined
+  if (
+    code === 11000
+    || code === '23505'
+    || code === 'SQLITE_CONSTRAINT_UNIQUE'
+    || code === 'SQLITE_CONSTRAINT'
+  ) {
+    return true
+  }
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+  return (
+    message.includes('unique')
+    || message.includes('duplicate')
+    || message.includes('e11000')
+  )
+}
+
 export interface SubmitAutomationHooks {
   onCancelRun?: (runId: string) => Promise<void>
+  onLockReleased?: (group: string) => Promise<void>
 }
 
 function resolveIdempotencyTtlMs(explicit?: number): number {
@@ -320,10 +342,31 @@ export class RunCoordinator {
         }
       } catch (error) {
         if (!runPersisted) {
+          if (admissionKey && isUniqueConstraintError(error)) {
+            const existing = await this.stateStore.findRunByAdmissionKey(admissionKey)
+            if (existing) {
+              if (lockAcquired && input.concurrencyGroup) {
+                await this.concurrencyManager.release(input.concurrencyGroup, runId)
+                await this.invokeLockReleasedHook(hooks, input.concurrencyGroup, runId)
+              }
+              await this.promoteDurableAdmissionKey(admissionKey, existing.id)
+              this.logger.info('Durable automation admission conflict resolved by reusing existing run', {
+                runId: existing.id,
+                discardedRunId: runId,
+                admissionKey,
+                projectId: input.projectId,
+                subscriptionId: input.subscriptionId,
+              })
+              return { status: 'reused', run: existing }
+            }
+          }
           if (lockAcquired && input.concurrencyGroup) {
             await this.concurrencyManager.release(input.concurrencyGroup, runId)
           }
           await this.releaseAdmissionKey(admissionKey, runId)
+          if (lockAcquired && input.concurrencyGroup) {
+            await this.invokeLockReleasedHook(hooks, input.concurrencyGroup, runId)
+          }
         }
         throw error
       }
@@ -413,6 +456,34 @@ export class RunCoordinator {
         await this.cache.set(admissionKey, targetRunId, this.idempotencyTtlMs)
       }
     })
+  }
+
+  private async promoteDurableAdmissionKey(
+    admissionKey: string,
+    targetRunId: string,
+  ): Promise<void> {
+    await withCacheKeyLock(this.cache, admissionKey, async () => {
+      await this.cache.set(admissionKey, targetRunId, this.idempotencyTtlMs)
+    })
+  }
+
+  private async invokeLockReleasedHook(
+    hooks: SubmitAutomationHooks | undefined,
+    group: string,
+    runId: string,
+  ): Promise<void> {
+    if (!hooks?.onLockReleased) {
+      return
+    }
+    try {
+      await hooks.onLockReleased(group)
+    } catch (error) {
+      this.logger.warn('Failed to hand off concurrency group after lock release', {
+        concurrencyGroup: group,
+        runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   private async releaseAdmissionKey(

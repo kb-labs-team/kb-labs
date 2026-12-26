@@ -156,6 +156,13 @@ export interface RestoreAutomationGrantSnapshot {
 
 export interface IAutomationGrantUpserter {
   upsertGrant(input: UpsertAutomationGrantParams): Promise<AutomationGrantSummary>;
+  createGrantOnly?(input: UpsertAutomationGrantParams): Promise<AutomationGrantSummary>;
+  updateGrantIfRevision?(
+    tenantId: string,
+    grantId: string,
+    expectedRevision: number,
+    input: UpsertAutomationGrantParams,
+  ): Promise<AutomationGrantSummary | null>;
   getGrant?(tenantId: string, grantId: string): Promise<AutomationGrantSummary | null>;
   deleteGrant?(tenantId: string, grantId: string): Promise<unknown>;
   deleteGrantIfRevision?(
@@ -333,6 +340,7 @@ function isRevisionConflictError(err: unknown): boolean {
     err.statusCode === 409
     || err.code === 'REVISION_CONFLICT'
     || err.code === 'SUBSCRIPTION_CONFLICT'
+    || err.code === 'AUTOMATION_GRANT_CONFLICT'
   );
 }
 
@@ -942,25 +950,29 @@ export function registerTriggerRoutes(
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
         const shellAllow = shellRaw ? asStringArray(shellRaw.allow) : undefined;
+        const grantInput: UpsertAutomationGrantParams = {
+          grantId: targetGrantId,
+          tenantId: auth.namespaceId,
+          projectId,
+          automationId: subscriptionId,
+          trigger: 'event',
+          allowedPluginIds,
+          allowedPermissions,
+          ...(shellAllow
+            ? {
+                shell: {
+                  allow: shellAllow,
+                  runtime: 'sandbox' as const,
+                },
+              }
+            : {}),
+          configuredByUserId: auth.userId,
+        };
         try {
-          grant = await automationGrants.upsertGrant({
-            grantId: targetGrantId,
-            tenantId: auth.namespaceId,
-            projectId,
-            automationId: subscriptionId,
-            trigger: 'event',
-            allowedPluginIds,
-            allowedPermissions,
-            ...(shellAllow
-              ? {
-                  shell: {
-                    allow: shellAllow,
-                    runtime: 'sandbox' as const,
-                  },
-                }
-              : {}),
-            configuredByUserId: auth.userId,
-          });
+          grant =
+            !requestedGrantId && automationGrants.createGrantOnly
+              ? await automationGrants.createGrantOnly(grantInput)
+              : await automationGrants.upsertGrant(grantInput);
         } catch (err) {
           if (isDuplicateSubscriptionError(err)) {
             return sendConflict(reply, err instanceof Error ? err.message : 'Trigger grant conflict');
@@ -1110,7 +1122,7 @@ export function registerTriggerRoutes(
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
         const shellAllow = shellRaw ? asStringArray(shellRaw.allow) : undefined;
-        updatedGrant = await automationGrants.upsertGrant({
+        const grantInput: UpsertAutomationGrantParams = {
           grantId: targetGrantId,
           tenantId: auth.namespaceId,
           projectId,
@@ -1127,7 +1139,28 @@ export function registerTriggerRoutes(
               }
             : {}),
           configuredByUserId: auth.userId,
-        });
+        };
+        if (
+          previousGrant &&
+          previousGrant.revision !== undefined &&
+          automationGrants.updateGrantIfRevision
+        ) {
+          const fenced = await automationGrants.updateGrantIfRevision(
+            auth.namespaceId,
+            targetGrantId,
+            previousGrant.revision,
+            grantInput,
+          );
+          if (!fenced) {
+            return sendConflict(
+              reply,
+              `Revision conflict for trigger grant "${targetGrantId}": expected revision ${previousGrant.revision}.`,
+            );
+          }
+          updatedGrant = fenced;
+        } else {
+          updatedGrant = await automationGrants.upsertGrant(grantInput);
+        }
         createdNewGrant =
           previousGrant === null && (updatedGrant.revision === undefined || updatedGrant.revision <= 1);
       }

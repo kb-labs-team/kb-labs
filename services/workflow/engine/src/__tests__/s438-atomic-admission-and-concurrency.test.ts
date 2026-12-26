@@ -9,6 +9,7 @@ import {
 import { NoOpLogger } from '@kb-labs/core-platform/noop'
 import { ConcurrencyManager } from '../concurrency-manager.js'
 import { WorkflowEngine } from '../engine.js'
+import { workflowProjectCacheKey } from '../project-scoped-cache.js'
 import { RunCoordinator } from '../run-coordinator.js'
 import { createDefaultSecretProvider } from '../secrets.js'
 import { StateStore } from '../state-store.js'
@@ -514,5 +515,247 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engine.cancelRun(waiter.run!.id)
     await engine.cancelRun(freeRun.run!.id)
     await engine.dispose()
+  })
+
+  // case: V2-01-A
+  it('enforces durable admission uniqueness when writer A stalls past 30s reservation TTL and writer B persists first', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engineA = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineB = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+
+    // Non-admission runs must not collide on the unique admissionDedupKey index
+    const plain1 = await engineA.createRun({
+      spec: makeSpec('plain-1'),
+      trigger: { type: 'manual' },
+    })
+    const plain2 = await engineA.createRun({
+      spec: makeSpec('plain-2'),
+      trigger: { type: 'manual' },
+    })
+    expect(plain1.id).not.toBe(plain2.id)
+    while (await engineA.nextJob(AbortSignal.timeout(20))) {
+      // drain plain jobs
+    }
+
+    const admissionKey = `admission:${PROJECT_ID}:${SUBSCRIPTION_ID}:expired-ttl-race`
+    const input = makeInput({
+      idempotencyKey: 'expired-ttl-race',
+      concurrencyGroup: 'v201a-grp',
+      concurrencyPolicy: 'queue',
+    })
+
+    const stateStoreA = engineA.getStateStore()
+    const originalSaveRunA = stateStoreA.saveRun.bind(stateStoreA)
+    let releaseWriterA!: () => void
+    const writerAStalled = new Promise<void>((resolve) => {
+      releaseWriterA = resolve
+    })
+    let markWriterAAtSave!: () => void
+    const writerAAtSave = new Promise<void>((resolve) => {
+      markWriterAAtSave = resolve
+    })
+    let intercepted = false
+    stateStoreA.saveRun = async (run) => {
+      if (!intercepted && run.metadata?.admissionKey === admissionKey) {
+        intercepted = true
+        markWriterAAtSave()
+        await writerAStalled
+      }
+      return originalSaveRunA(run)
+    }
+
+    // 1. Writer A claims cache reservation & concurrency lock, then stalls before saveRun
+    const writerAPromise = engineA.submitAutomation(input)
+    await writerAAtSave
+
+    // 2. Simulate 30s pending reservation TTL expiration in cache
+    const scopedAdmissionKey = workflowProjectCacheKey(
+      PROJECT_ID,
+      workflowProjectCacheKey('run-documents-v1', admissionKey),
+    )
+    expect(await cache.get<string>(scopedAdmissionKey)).toBeTruthy()
+    await cache.delete(scopedAdmissionKey)
+    expect(await cache.get<string>(scopedAdmissionKey)).toBeNull()
+
+    // 3. Writer B acquires expired reservation and persists Run B
+    const resultB = await engineB.submitAutomation(input)
+    expect(resultB.run).toBeDefined()
+    const runB = resultB.run!
+
+    // 4. Writer A resumes, hits durable unique index violation, releases its lock (handing off to Run B), and reuses Run B
+    releaseWriterA()
+    const resultA = await writerAPromise
+    expect(resultA.status).toBe('reused')
+    expect(resultA.run?.id).toBe(runB.id)
+
+    // Only 1 run persisted for this admission key (+ the 2 plain runs above)
+    const allRunIds = await stateStoreA.getAllRunIds()
+    const admittedForKey = (await Promise.all(allRunIds.map((id) => stateStoreA.getRun(id))))
+      .filter((r) => r?.metadata?.admissionKey === admissionKey)
+    expect(admittedForKey).toHaveLength(1)
+    expect(admittedForKey[0]?.id).toBe(runB.id)
+    expect(await cache.get<string>(scopedAdmissionKey)).toBe(runB.id)
+
+    // Concurrency lock must have transferred from discarded Writer A to Run B and scheduled Run B
+    const engineAConcurrency = (engineA as unknown as { concurrency: ConcurrencyManager }).concurrency
+    expect(await engineAConcurrency.getActiveRun('v201a-grp')).toBe(runB.id)
+    const scheduled = await engineA.nextJob(AbortSignal.timeout(500))
+    expect(scheduled?.runId).toBe(runB.id)
+
+    await engineA.cancelRun(runB.id)
+    await engineA.cancelRun(plain1.id)
+    await engineA.cancelRun(plain2.id)
+    await engineA.dispose()
+    await engineB.dispose()
+  })
+
+  // case: V2-01-B
+  it('hands off concurrency group to a queued successor when admitted run persistence fails', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const store = engine.getStateStore()
+    const originalSaveRun = store.saveRun.bind(store)
+
+    let releaseRunA!: () => void
+    const runAStalled = new Promise<void>((resolve) => {
+      releaseRunA = resolve
+    })
+    let markRunAAtSave!: () => void
+    const runAAtSave = new Promise<void>((resolve) => {
+      markRunAAtSave = resolve
+    })
+    store.saveRun = async (run) => {
+      if (run.metadata?.idempotencyKey === 'persist-fail-a') {
+        markRunAAtSave()
+        await runAStalled
+        throw new Error('simulated storage write failure')
+      }
+      return originalSaveRun(run)
+    }
+
+    // 1. Run A acquires concurrency lock and stalls at saveRun
+    const runAPromise = engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'persist-fail-a',
+        concurrencyGroup: 'persist-fail-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    await runAAtSave
+
+    // 2. Run B sees lock held by Run A and queues durably
+    const runBResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'persist-fail-b',
+        concurrencyGroup: 'persist-fail-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runBResult.status).toBe('queued')
+    const runBId = runBResult.run!.id
+    expect(await engineConcurrency.peekQueue('persist-fail-grp')).toEqual([runBId])
+
+    // 3. Run A fails persistence -> releases lock AND invokes onLockReleased to schedule Run B
+    releaseRunA()
+    await expect(runAPromise).rejects.toThrow('simulated storage write failure')
+
+    expect(await engineConcurrency.getActiveRun('persist-fail-grp')).toBe(runBId)
+    expect(await engineConcurrency.peekQueue('persist-fail-grp')).toEqual([])
+    const scheduled = await engine.nextJob(AbortSignal.timeout(500))
+    expect(scheduled?.runId).toBe(runBId)
+
+    await engine.cancelRun(runBId)
+    await engine.dispose()
+  })
+
+  // case: V2-01-C
+  it('restart recovery restores expired concurrency group ownership to parked waiting_child run and keeps queued successor queued', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine1 = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+
+    const owner = await engine1.submitAutomation(
+      makeInput({
+        idempotencyKey: 'parked-owner',
+        concurrencyGroup: 'parked-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    const waiter = await engine1.submitAutomation(
+      makeInput({
+        idempotencyKey: 'parked-waiter',
+        concurrencyGroup: 'parked-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(owner.status).toBe('admitted')
+    expect(waiter.status).toBe('queued')
+
+    // Park owner in waiting_child (e.g., builtin:wait-event)
+    await engine1.getStateStore().updateRunIfRetrying(owner.run!.id, (draft) => {
+      draft.status = 'running'
+      const job = draft.jobs[0]!
+      const step = job.steps[0]!
+      job.status = 'waiting_child'
+      step.status = 'waiting_child'
+      return true
+    })
+    await engine1.dispose()
+
+    // Simulate daemon restart with wiped/expired cache (lock + queue keys gone)
+    const freshCache = new InMemoryCache()
+    const engine2 = new WorkflowEngine({
+      cache: freshCache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engine2Concurrency = (engine2 as unknown as { concurrency: ConcurrencyManager }).concurrency
+
+    await engine2.cleanupStaleRuns()
+
+    // Lock must be restored to parked owner, NOT stolen by queued waiter
+    expect(await engine2Concurrency.getActiveRun('parked-grp')).toBe(owner.run!.id)
+    expect(await engine2Concurrency.peekQueue('parked-grp')).toContain(waiter.run!.id)
+    expect(await engine2.nextJob(AbortSignal.timeout(100))).toBeNull()
+
+    await engine2.cancelRun(owner.run!.id)
+    await engine2.cancelRun(waiter.run!.id)
+    await engine2.dispose()
   })
 })

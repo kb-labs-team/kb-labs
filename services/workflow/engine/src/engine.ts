@@ -322,6 +322,9 @@ export class WorkflowEngine {
       onCancelRun: async (runId: string) => {
         await this.cancelRun(runId)
       },
+      onLockReleased: async (group: string) => {
+        await this.scheduleNextQueuedRun(group)
+      },
     }
     let result = admission
       ? await admission.admit(() =>
@@ -386,10 +389,15 @@ export class WorkflowEngine {
       return
     }
     const activeBefore = await this.concurrency.getActiveRun(group)
-    await this.runCoordinator.releaseConcurrency(run)
-    if (activeBefore !== run.id) {
+    if (activeBefore === run.id) {
+      await this.runCoordinator.releaseConcurrency(run)
+    } else if (activeBefore !== null) {
       return
     }
+    await this.scheduleNextQueuedRun(group)
+  }
+
+  private async scheduleNextQueuedRun(group: string): Promise<void> {
     const activeAfter = await this.concurrency.getActiveRun(group)
     if (activeAfter !== null) {
       return
@@ -413,6 +421,7 @@ export class WorkflowEngine {
       try {
         await this.scheduler.scheduleRun(nextRun)
       } catch (error) {
+        await this.concurrency.enqueue(group, nextRun.id)
         await this.concurrency.release(group, nextRun.id)
         throw error
       }
@@ -1527,7 +1536,12 @@ export class WorkflowEngine {
     reason: string,
   ): Promise<void> {
     await this.cancelDownstreamJobs(runId, jobName, reason)
-    await this.checkRunCompletion(runId, jobId)
+    const ancillaryFailures: WorkflowAncillaryFailure[] = []
+    await this.checkRunCompletion(runId, jobId, ancillaryFailures)
+    const concurrencyFailure = ancillaryFailures.find((failure) => failure.operation === 'concurrency.release')
+    if (concurrencyFailure) {
+      throw new Error(concurrencyFailure.message)
+    }
   }
 
   /**
@@ -1535,7 +1549,12 @@ export class WorkflowEngine {
    * settlement (`P0-5-D`).
    */
   async reconcileCompletedJobOutcome(runId: string, jobId: string): Promise<void> {
-    await this.checkRunCompletion(runId, jobId)
+    const ancillaryFailures: WorkflowAncillaryFailure[] = []
+    await this.checkRunCompletion(runId, jobId, ancillaryFailures)
+    const concurrencyFailure = ancillaryFailures.find((failure) => failure.operation === 'concurrency.release')
+    if (concurrencyFailure) {
+      throw new Error(concurrencyFailure.message)
+    }
   }
 
   /**
@@ -1548,6 +1567,22 @@ export class WorkflowEngine {
       return
     }
     await this.releaseConcurrencyAndScheduleNext(run)
+  }
+
+  /**
+   * Re-acquire or refresh the concurrency group lease for a non-terminal run
+   * resuming from a parked wait (`V2-01-C`).
+   */
+  async ensureConcurrencyLease(runId: string): Promise<boolean> {
+    const run = await this.getRun(runId)
+    if (!run || isTerminal(run.status, 'run')) {
+      return false
+    }
+    const group = run.metadata?.concurrencyGroup
+    if (!group) {
+      return true
+    }
+    return this.concurrency.refresh(group, run.id)
   }
 
   /**
@@ -2241,12 +2276,20 @@ export class WorkflowEngine {
       }
       const ready = await this.stateStore.getRun(runId)
       if (!ready) { continue }
+      // Restore expired concurrency group ownership for active or parked runs
+      // even when they currently have no queued jobs to dispatch (`V2-01-C`).
+      const concurrencyGroup = ready.metadata?.concurrencyGroup
+      if (concurrencyGroup && this.isRunActiveOrParked(ready)) {
+        const activeRunId = await this.concurrency.getActiveRun(concurrencyGroup)
+        if (!activeRunId) {
+          await this.concurrency.acquire(concurrencyGroup, ready.id)
+        }
+      }
       // Re-delivery is safe: document-backed starts require a queued job and
       // atomically claim its revision before executing any effects.
       // Respect concurrency group ownership before re-enqueueing queued jobs (`V2-01-C`).
       const queuedJobs = ready.jobs.filter((job) => job.status === 'queued' && !job.blocked)
       if (queuedJobs.length > 0) {
-        const concurrencyGroup = ready.metadata?.concurrencyGroup
         let canDispatch = true
         if (concurrencyGroup) {
           const activeRunId = await this.concurrency.getActiveRun(concurrencyGroup)
@@ -2254,10 +2297,17 @@ export class WorkflowEngine {
             await this.concurrency.enqueue(concurrencyGroup, ready.id)
             canDispatch = false
           } else if (!activeRunId) {
-            const acquired = await this.concurrency.acquire(concurrencyGroup, ready.id)
-            if (!acquired) {
+            const activeOrParked = await this.findActiveOrParkedRunInGroup(concurrencyGroup, ready.id, runIds)
+            if (activeOrParked) {
+              await this.concurrency.acquire(concurrencyGroup, activeOrParked.id)
               await this.concurrency.enqueue(concurrencyGroup, ready.id)
               canDispatch = false
+            } else {
+              const acquired = await this.concurrency.acquire(concurrencyGroup, ready.id)
+              if (!acquired) {
+                await this.concurrency.enqueue(concurrencyGroup, ready.id)
+                canDispatch = false
+              }
             }
           }
         }
@@ -2269,6 +2319,47 @@ export class WorkflowEngine {
       }
       await this.checkRunCompletion(runId, run.jobs[0]?.id ?? '')
     }
+  }
+
+  private isRunActiveOrParked(run: WorkflowRun): boolean {
+    if (isTerminal(run.status, 'run')) {
+      return false
+    }
+    if (run.status === 'running') {
+      return true
+    }
+    return run.jobs.some(
+      (job) =>
+        job.status === 'running'
+        || job.status === 'waiting_child'
+        || job.status === 'waiting_approval'
+        || job.status === 'success'
+        || job.status === 'interrupted'
+        || hasPendingWorkflowRetry(job),
+    )
+  }
+
+  private async findActiveOrParkedRunInGroup(
+    group: string,
+    excludeRunId: string,
+    candidateRunIds: readonly string[],
+  ): Promise<WorkflowRun | null> {
+    for (const candidateId of candidateRunIds) {
+      if (candidateId === excludeRunId) {
+        continue
+      }
+      const candidate = await this.stateStore.getRun(candidateId)
+      if (!candidate || !this.ownsRun(candidate)) {
+        continue
+      }
+      if (candidate.metadata?.concurrencyGroup !== group) {
+        continue
+      }
+      if (this.isRunActiveOrParked(candidate)) {
+        return candidate
+      }
+    }
+    return null
   }
 
   /**

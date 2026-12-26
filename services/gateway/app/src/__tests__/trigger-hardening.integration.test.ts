@@ -116,13 +116,55 @@ function makeGrantAdapter(store: AutomationGrantsStore) {
       revision: rec.revision,
     };
   });
+  const createOnlySpy = vi.fn(
+    async (input: UpsertAutomationGrantParams): Promise<AutomationGrantSummary> => {
+      const rec = await store.createGrantOnly(input);
+      return {
+        grantId: rec.grantId,
+        projectId: rec.projectId,
+        automationId: rec.automationId,
+        trigger: rec.trigger,
+        allowedPluginIds: rec.allowedPluginIds,
+        allowedPermissions: rec.allowedPermissions,
+        ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+        configuredByUserId: rec.configuredByUserId,
+        revision: rec.revision,
+      };
+    },
+  );
+  const updateIfRevSpy = vi.fn(
+    async (
+      tenantId: string,
+      grantId: string,
+      expectedRevision: number,
+      input: UpsertAutomationGrantParams,
+    ): Promise<AutomationGrantSummary | null> => {
+      const rec = await store.updateGrantIfRevision(tenantId, grantId, expectedRevision, input);
+      if (!rec) {
+        return null;
+      }
+      return {
+        grantId: rec.grantId,
+        projectId: rec.projectId,
+        automationId: rec.automationId,
+        trigger: rec.trigger,
+        allowedPluginIds: rec.allowedPluginIds,
+        allowedPermissions: rec.allowedPermissions,
+        ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+        configuredByUserId: rec.configuredByUserId,
+        revision: rec.revision,
+      };
+    },
+  );
   const deleteSpy = vi.fn(async (tenantId: string, grantId: string) => store.deleteGrant(tenantId, grantId));
   const adapter: IAutomationGrantUpserter = {
     upsertGrant: upsertSpy,
+    createGrantOnly: createOnlySpy,
+    updateGrantIfRevision: updateIfRevSpy,
     getGrant: getSpy,
     deleteGrant: deleteSpy,
   };
-  return { adapter, upsertSpy, getSpy, deleteSpy };
+  return { adapter, upsertSpy, createOnlySpy, updateIfRevSpy, getSpy, deleteSpy };
 }
 
 function makeEvent(overrides: Partial<PlatformEvent> = {}): PlatformEvent {
@@ -1253,6 +1295,345 @@ describe('Gateway async-automation hardening', () => {
       shell: { allow: ['ls'], runtime: 'sandbox' },
       configuredByUserId: 'winning_admin',
       revision: 3,
+    });
+  });
+
+  // case: S-438.5
+  it('P0-5-C (Astra v4): persists wait_forward_obligations before inbox reconciliation completes and survives crash before HTTP push', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend());
+    const hasBrokerSpy = vi.spyOn(platform, 'hasResourceBroker', 'get').mockReturnValue(true);
+    const brokerSpy = vi.spyOn(platform, 'resourceBroker', 'get').mockReturnValue(broker);
+    const docDbSpy = vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(docs);
+
+    let capturedDispatcher: TriggerDispatcher | undefined;
+    const startSpy = vi
+      .spyOn(TriggerDispatcher.prototype, 'start')
+      .mockImplementation(function (this: TriggerDispatcher) {
+        capturedDispatcher = this;
+      });
+
+    const delivered: Array<{ projectId: string; eventId: string; correlationKey: string }> = [];
+    const mockDaemon: Server = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/api/v1/events/wait-deliver' && req.method === 'POST') {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            projectId: string;
+            eventId: string;
+            correlationKey: string;
+          };
+          delivered.push({
+            projectId: parsed.projectId,
+            eventId: parsed.eventId,
+            correlationKey: parsed.correlationKey,
+          });
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const origEnqueue = WaitForwardStore.prototype.enqueue;
+    let failEnqueueOnce = true;
+    const enqueueSpy = vi
+      .spyOn(WaitForwardStore.prototype, 'enqueue')
+      .mockImplementation(async function (this: WaitForwardStore, input) {
+        if (failEnqueueOnce) {
+          failEnqueueOnce = false;
+          throw new Error('simulated crash during beforeMarkReconciled');
+        }
+        return origEnqueue.call(this, input);
+      });
+
+    try {
+      await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
+      const { port } = mockDaemon.address() as AddressInfo;
+
+      const inbox = new EventInboxStore({ docs, now: () => now });
+      const ingested = await inbox.ingestEvent({
+        event: makeEvent({
+          id: 'evt_before_reconcile_crash',
+          type: 'deploy.approved',
+          tenantId: 'tenant-1',
+          projectId: 'proj_crash',
+          correlationId: 'req-ignored',
+          data: { correlationKey: 'biz-crash-1' },
+        }),
+        dedupKey: 'before-reconcile:1',
+      });
+      if (ingested.status !== 'accepted') {
+        throw new Error('Expected accepted event');
+      }
+
+      const secret = ['test', 'internal', 'p05c-v4'].join('-');
+      app = await createServer(
+        GatewayConfigSchema.parse({
+          port: 4095,
+          upstreams: {},
+          staticTokens: {},
+          pressure: { enabled: false },
+        }),
+        new InMemoryCache(),
+        new NoOpLogger(),
+        { secret: 'test-jwt-secret-at-least-32-chars-long!' },
+        undefined,
+        mockServiceTransport({
+          call: async () => ({ ok: true, statusCode: 200, payload: null }),
+          stream: async () => {
+            throw new Error('not used');
+          },
+          resolveProjectService: async () => ({
+            baseUrl: `http://127.0.0.1:${port}`,
+            headers: {},
+          }),
+        }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        secret,
+        { docs, now: () => now },
+      );
+      await app.ready();
+      expect(capturedDispatcher).toBeDefined();
+
+      // 1. First tick fails inside beforeMarkReconciled -> inbox MUST stay 'pending' (never silently lost!)
+      await expect(capturedDispatcher!.tick()).rejects.toThrow(
+        'simulated crash during beforeMarkReconciled',
+      );
+      const freshInbox = new EventInboxStore({ docs, now: () => now });
+      const freshWaitStore = new WaitForwardStore({ docs, now: () => now });
+      expect((await freshInbox.getEvent(ingested.eventId))?.fanoutState).toBe('pending');
+      expect(await freshWaitStore.list({ eventId: ingested.eventId })).toHaveLength(0);
+      expect(delivered).toHaveLength(0);
+
+      // 2. Next tick retries cleanly, persists obligation before marking complete, and delivers!
+      await capturedDispatcher!.tick();
+      expect((await freshInbox.getEvent(ingested.eventId))?.fanoutState).toBe('complete');
+      expect(delivered).toEqual([
+        {
+          projectId: 'proj_crash',
+          eventId: ingested.eventId,
+          correlationKey: 'biz-crash-1',
+        },
+      ]);
+      const obligations = await freshWaitStore.list({ eventId: ingested.eventId });
+      expect(obligations).toHaveLength(1);
+      expect(obligations[0]?.status).toBe('delivered');
+    } finally {
+      enqueueSpy.mockRestore();
+      await new Promise<void>((resolve) => mockDaemon.close(() => resolve()));
+      startSpy.mockRestore();
+      hasBrokerSpy.mockRestore();
+      brokerSpy.mockRestore();
+      docDbSpy.mockRestore();
+    }
+  });
+
+  // case: S-437.2
+  it('V3-03 (Astra v4): concurrent POST /triggers without grantId uses createGrantOnly so loser gets 409 without mutating winning grant rev 1', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const subStore = new SubscriptionStore({ docs, now: () => now });
+    const subscriptions = makeSubscriptionAdapter(subStore);
+    const eventInbox = new EventInboxStore({ docs, now: () => now });
+    const grantStore = new AutomationGrantsStore(docs, { now: () => now });
+    const grants = makeGrantAdapter(grantStore);
+
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    registerTriggerRoutes(app, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: grants.adapter,
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await app.ready();
+
+    // Synchronize two concurrent POSTs past subscriptions.getById so both race on grant creation
+    let barrierCount = 0;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const origGetById = subscriptions.getById;
+    subscriptions.getById = async (id) => {
+      const result = await origGetById(id);
+      if (id === 'sub_v303_insert_only') {
+        barrierCount += 1;
+        if (barrierCount >= 2) {
+          releaseBarrier();
+        } else {
+          await barrier;
+        }
+      }
+      return result;
+    };
+
+    const [resA, resB] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/proj_1/triggers',
+        payload: {
+          subscriptionId: 'sub_v303_insert_only',
+          source: 'conn:gh',
+          event: 'github.push',
+          workflowRef: 'workspace:ci',
+          derivedGrant: {
+            allowedPluginIds: ['plugin-a'],
+            allowedPermissions: ['workflows:read'],
+          },
+        },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/proj_1/triggers',
+        payload: {
+          subscriptionId: 'sub_v303_insert_only',
+          source: 'conn:gh',
+          event: 'github.push',
+          workflowRef: 'workspace:ci',
+          derivedGrant: {
+            allowedPluginIds: ['plugin-b'],
+            allowedPermissions: ['workflows:write'],
+          },
+        },
+      }),
+    ]);
+    subscriptions.getById = origGetById;
+
+    const statuses = [resA.statusCode, resB.statusCode].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+    expect(grants.createOnlySpy).toHaveBeenCalledTimes(2);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
+
+    const winnerRes = resA.statusCode === 201 ? resA : resB;
+    const winnerBody = winnerRes.json<{ ok: boolean; trigger: { grantId: string }; grant: { allowedPluginIds: string[]; revision: number } }>();
+    const storedGrant = await grantStore.getGrant('tenant-1', winnerBody.trigger.grantId);
+    // Winning grant stayed strictly at rev 1 with its own permissions (never mutated by loser!)
+    expect(storedGrant).toMatchObject({
+      grantId: winnerBody.trigger.grantId,
+      revision: 1,
+      allowedPluginIds: winnerBody.grant.allowedPluginIds,
+    });
+  });
+
+  // case: S-437.2
+  it('V3-04 (Astra v4): stale PATCH /triggers/:id is rejected with 409 via updateGrantIfRevision BEFORE touching subscription or winning rev 2 grant', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const subStore = new SubscriptionStore({ docs, now: () => now });
+    const subscriptions = makeSubscriptionAdapter(subStore);
+    const eventInbox = new EventInboxStore({ docs, now: () => now });
+    const grantStore = new AutomationGrantsStore(docs, { now: () => now });
+    const grants = makeGrantAdapter(grantStore);
+
+    await grantStore.createGrantOnly({
+      grantId: 'grant_v304_fenced',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      automationId: 'sub_v304_fenced',
+      trigger: 'event',
+      allowedPluginIds: ['ops'],
+      allowedPermissions: ['workflows:read'],
+      configuredByUserId: 'orig_admin',
+    });
+    const sub = await subStore.create({
+      subscriptionId: 'sub_v304_fenced',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workspace:ci',
+      grantId: 'grant_v304_fenced',
+    });
+
+    // Simulate Winning PATCH committing rev 2 right AFTER Losing PATCH reads previousGrant (rev 1)
+    const origGetGrant = grants.adapter.getGrant!;
+    let injectedConcurrentWin = false;
+    grants.adapter.getGrant = async (tenantId, grantId) => {
+      const snapshot = await origGetGrant(tenantId, grantId);
+      if (!injectedConcurrentWin && grantId === 'grant_v304_fenced') {
+        injectedConcurrentWin = true;
+        await grantStore.updateGrantIfRevision(tenantId, grantId, 1, {
+          grantId,
+          tenantId,
+          projectId: 'proj_1',
+          automationId: 'sub_v304_fenced',
+          trigger: 'event',
+          allowedPluginIds: ['ops', 'security'],
+          allowedPermissions: ['workflows:read', 'workflows:write'],
+          shell: { allow: ['git status'], runtime: 'sandbox' },
+          configuredByUserId: 'winning_admin',
+        });
+        await subStore.update('sub_v304_fenced', { description: 'winning patch' }, { expectedRevision: 1 });
+      }
+      return snapshot;
+    };
+
+    const subUpdateSpy = vi.spyOn(subscriptions, 'update');
+
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    registerTriggerRoutes(app, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: grants.adapter,
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await app.ready();
+
+    const stalePatchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/projects/proj_1/triggers/sub_v304_fenced',
+      payload: {
+        expectedRevision: sub.revision,
+        derivedGrant: {
+          allowedPluginIds: ['stale'],
+          allowedPermissions: ['workflows:read'],
+        },
+      },
+    });
+    expect(stalePatchRes.statusCode).toBe(409);
+    // updateGrantIfRevision rejected stale rev 1 BEFORE touching subscription or calling upsertGrant
+    expect(grants.updateIfRevSpy).toHaveBeenCalledTimes(1);
+    expect(grants.updateIfRevSpy.mock.calls[0]?.[2]).toBe(1);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
+    expect(subUpdateSpy).not.toHaveBeenCalled();
+
+    // Winning rev 2 grant remains completely intact (still rev 2, never overwritten!)
+    const finalGrant = await grantStore.getGrant('tenant-1', 'grant_v304_fenced');
+    expect(finalGrant).toMatchObject({
+      grantId: 'grant_v304_fenced',
+      revision: 2,
+      allowedPluginIds: ['ops', 'security'],
+      allowedPermissions: ['workflows:read', 'workflows:write'],
+      shell: { allow: ['git status'], runtime: 'sandbox' },
+      configuredByUserId: 'winning_admin',
     });
   });
 });

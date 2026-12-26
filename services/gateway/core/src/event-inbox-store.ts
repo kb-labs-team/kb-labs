@@ -77,6 +77,10 @@ export interface FanoutOptions {
     index: number,
     delivery: DeliveryRecord,
   ) => void | Promise<void>;
+  readonly beforeMarkReconciled?: (
+    event: PlatformEvent,
+    eventId: string,
+  ) => void | Promise<void>;
 }
 
 export interface FanoutResult {
@@ -107,6 +111,10 @@ export interface SweepInput {
   readonly resolveSubscriptions: (
     event: PlatformEvent,
   ) => Promise<readonly SubscriptionRecord[]> | readonly SubscriptionRecord[];
+  readonly beforeMarkReconciled?: (
+    event: PlatformEvent,
+    eventId: string,
+  ) => void | Promise<void>;
   readonly limit?: number;
   readonly now?: number;
 }
@@ -237,17 +245,7 @@ export function extractEventCorrelationKey(event: PlatformEvent): string | undef
 }
 
 function eventMatchesCorrelationKey(event: PlatformEvent, correlationKey: string): boolean {
-  if (event.correlationId === correlationKey) {
-    return true;
-  }
-  const data = event.data as Record<string, unknown> | undefined;
-  if (data?.correlationKey === correlationKey) {
-    return true;
-  }
-  if (event.subject === correlationKey) {
-    return true;
-  }
-  return false;
+  return extractEventCorrelationKey(event) === correlationKey;
 }
 
 function docToEventRecord(doc: EventInboxDoc): EventInboxRecord {
@@ -600,6 +598,10 @@ export class EventInboxStore {
       if (options?.onAfterDeliveryCreated) {
         await options.onAfterDeliveryCreated(i, inserted);
       }
+    }
+
+    if (options?.beforeMarkReconciled) {
+      await options.beforeMarkReconciled(eventRecord.event, id);
     }
 
     await this.docs.updateOne<EventInboxDoc>(
@@ -965,7 +967,12 @@ export class EventInboxStore {
 
     for (const eventDoc of pendingEvents) {
       const subscriptions = await input.resolveSubscriptions(eventDoc.event);
-      await this.fanoutEvent(eventDoc.eventId, subscriptions, { now: ts });
+      await this.fanoutEvent(eventDoc.eventId, subscriptions, {
+        now: ts,
+        ...(input.beforeMarkReconciled
+          ? { beforeMarkReconciled: input.beforeMarkReconciled }
+          : {}),
+      });
       reconciledEventIds.push(eventDoc.eventId);
     }
 

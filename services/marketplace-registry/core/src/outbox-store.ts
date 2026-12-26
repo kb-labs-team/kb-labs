@@ -19,6 +19,7 @@ const DEFAULT_LEASE_MS = 30_000;
 const DEFAULT_CLAIM_LIMIT = 100;
 const DEFAULT_STAGED_ORPHAN_TTL_MS = 5 * 60_000;
 const RECLAIM_LOCK_TTL_MS = 5_000;
+const LEASE_RELEASE_SAFETY_MARGIN_MS = 1_000;
 
 export const OUTBOX_LEASE_LOST_CODE = 'OUTBOX_LEASE_LOST';
 
@@ -440,16 +441,17 @@ export class MarketplaceOutboxStore {
 
   async drain(
     dispatcher: (record: OutboxRecordWithRetry) => Promise<void>,
-    optsOrNowMs: number | OutboxDrainOptions = Date.now(),
+    optsOrNowMs?: number | OutboxDrainOptions,
   ): Promise<OutboxDrainResult> {
     const opts: OutboxDrainOptions =
-      typeof optsOrNowMs === 'number' ? { nowMs: optsOrNowMs } : optsOrNowMs;
-    const nowMs = opts.nowMs ?? Date.now();
+      typeof optsOrNowMs === 'number' ? { nowMs: optsOrNowMs } : (optsOrNowMs ?? {});
+    const fixedNowMs = opts.nowMs;
+    const claimNowMs = fixedNowMs ?? Date.now();
     const limit = opts.limit ?? DEFAULT_CLAIM_LIMIT;
     const leaseMs = opts.leaseMs ?? this.defaultLeaseMs;
     const workerId = opts.workerId ?? `marketplace-outbox-${process.pid}-${randomUUID().slice(0, 8)}`;
 
-    const claimed = await this.claimPending(limit, workerId, leaseMs, nowMs);
+    const claimed = await this.claimPending(limit, workerId, leaseMs, claimNowMs);
     let dispatched = 0;
     let failed = 0;
     const errors: Array<{ id: string; error: string }> = [];
@@ -459,8 +461,9 @@ export class MarketplaceOutboxStore {
         await dispatcher(record);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        const failureNowMs = fixedNowMs ?? Date.now();
         try {
-          await this.markRetryableFailure(record.id, err, workerId, nowMs);
+          await this.markRetryableFailure(record.id, err, workerId, failureNowMs);
         } catch (fenceErr) {
           if (isOutboxLeaseLostError(fenceErr)) {
             this.log?.warn('Marketplace outbox lease lost before recording failure', {
@@ -483,8 +486,9 @@ export class MarketplaceOutboxStore {
         continue;
       }
 
+      const dispatchNowMs = fixedNowMs ?? Date.now();
       try {
-        await this.markDispatched(record.id, workerId, new Date(nowMs).toISOString());
+        await this.markDispatched(record.id, workerId, new Date(dispatchNowMs).toISOString());
         dispatched += 1;
       } catch (fenceErr) {
         if (isOutboxLeaseLostError(fenceErr)) {
@@ -603,7 +607,11 @@ export class MarketplaceOutboxStore {
       } finally {
         try {
           const heldReclaim = await this.cache.get<{ token: string; expiresAtMs: number }>(reclaimKey);
-          if (heldReclaim && heldReclaim.token === reclaimToken && heldReclaim.expiresAtMs > nowMs) {
+          if (
+            heldReclaim &&
+            heldReclaim.token === reclaimToken &&
+            heldReclaim.expiresAtMs - nowMs > LEASE_RELEASE_SAFETY_MARGIN_MS
+          ) {
             await this.cache.delete(reclaimKey);
           }
         } catch (err) {
@@ -626,7 +634,7 @@ export class MarketplaceOutboxStore {
     try {
       const current = await this.readRecord(id);
       if (!current || !isClaimable(current, nowMs)) {
-        await this.releaseCacheLeaseByToken(id, claimToken, nowMs);
+        await this.releaseCacheLeaseByToken(id, workerId, claimToken, nowMs);
         return null;
       }
       const claimed: OutboxRecordWithRetry = {
@@ -639,7 +647,7 @@ export class MarketplaceOutboxStore {
       await this.writeRecord(claimed);
       return claimed;
     } catch (err) {
-      await this.releaseCacheLeaseByToken(id, claimToken, nowMs);
+      await this.releaseCacheLeaseByToken(id, workerId, claimToken, nowMs);
       throw err;
     }
   }
@@ -650,15 +658,21 @@ export class MarketplaceOutboxStore {
     expectedToken: string | undefined,
     nowMs: number = Date.now(),
   ): Promise<void> {
-    if (!this.cache || expectedOwner === undefined) { return; }
-    // ICache lacks atomic compare-and-delete; checking owner, optional token,
-    // and expiry before delete minimizes the race window if a lease expired.
+    if (!this.cache || expectedOwner === undefined || expectedToken === undefined) { return; }
+    // ICache lacks atomic compare-and-delete; only delete when token, owner, and
+    // remaining TTL (> 1s safety margin) all match. Near-expiry or expired leases
+    // are left to TTL expiration so a replacement lease can never be deleted.
     try {
       const leaseKey = this.leaseCacheKey(id);
       const currentLease = await this.cache.get<OutboxLeaseEntry>(leaseKey);
-      if (!currentLease || currentLease.expiresAtMs <= nowMs) { return; }
-      if (currentLease.owner !== expectedOwner) { return; }
-      if (expectedToken !== undefined && currentLease.token !== expectedToken) { return; }
+      if (
+        !currentLease ||
+        currentLease.token !== expectedToken ||
+        currentLease.owner !== expectedOwner ||
+        currentLease.expiresAtMs - nowMs <= LEASE_RELEASE_SAFETY_MARGIN_MS
+      ) {
+        return;
+      }
       await this.cache.delete(leaseKey);
     } catch (err) {
       this.log?.warn('Failed to release outbox cache lease', {
@@ -670,23 +684,11 @@ export class MarketplaceOutboxStore {
 
   private async releaseCacheLeaseByToken(
     id: string,
+    expectedOwner: string,
     token: string,
     nowMs: number = Date.now(),
   ): Promise<void> {
-    if (!this.cache) { return; }
-    try {
-      const leaseKey = this.leaseCacheKey(id);
-      const currentLease = await this.cache.get<OutboxLeaseEntry>(leaseKey);
-      if (!currentLease || currentLease.expiresAtMs <= nowMs) { return; }
-      if (currentLease.token === token) {
-        await this.cache.delete(leaseKey);
-      }
-    } catch (err) {
-      this.log?.warn('Failed to release outbox cache lease by token', {
-        outboxId: id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    await this.releaseCacheLease(id, expectedOwner, token, nowMs);
   }
 
   private leaseCacheKey(id: string): string {

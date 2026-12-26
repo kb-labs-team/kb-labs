@@ -269,41 +269,68 @@ export async function settleWaitEventStep(input: WaitEventSettlementInput): Prom
       return false;
     }
     if (alreadySettled.stepStatus === 'failed') {
-      if (alreadySettled.job.status === 'failed') {
-        await engine.reconcileFailedJobOutcome(
-          runId,
-          alreadySettled.job.id,
-          alreadySettled.job.jobName,
-          alreadySettled.errorMessage ?? timeoutMessage,
-        );
+      try {
+        if (alreadySettled.job.status === 'failed') {
+          await engine.reconcileFailedJobOutcome(
+            runId,
+            alreadySettled.job.id,
+            alreadySettled.job.jobName,
+            alreadySettled.errorMessage ?? timeoutMessage,
+          );
+        }
+        await engine.ensureConcurrencyReleased(runId);
+        return true;
+      } catch {
+        return false;
       }
-      await engine.ensureConcurrencyReleased(runId);
-      return true;
     }
     if (alreadySettled.job.status === 'queued') {
-      await engine.getScheduler().enqueueJob(
-        runId,
-        alreadySettled.job,
-        alreadySettled.job.priority ?? 'normal',
-      );
+      try {
+        await engine.ensureConcurrencyLease(runId);
+        await engine.getScheduler().enqueueJob(
+          runId,
+          alreadySettled.job,
+          alreadySettled.job.priority ?? 'normal',
+        );
+      } catch {
+        return false;
+      }
     } else if (alreadySettled.job.status === 'success' && !isTerminal(alreadySettled.runStatus, 'run')) {
-      await engine.reconcileCompletedJobOutcome(runId, alreadySettled.job.id);
+      try {
+        await engine.reconcileCompletedJobOutcome(runId, alreadySettled.job.id);
+        await engine.ensureConcurrencyReleased(runId);
+      } catch {
+        return false;
+      }
     } else if (isTerminal(alreadySettled.runStatus, 'run')) {
-      await engine.ensureConcurrencyReleased(runId);
+      try {
+        await engine.ensureConcurrencyReleased(runId);
+      } catch {
+        return false;
+      }
     }
     return true;
   }
 
   if (jobToEnqueue) {
-    await engine.getScheduler().enqueueJob(runId, jobToEnqueue, jobToEnqueue.priority ?? 'normal');
+    try {
+      await engine.ensureConcurrencyLease(runId);
+      await engine.getScheduler().enqueueJob(runId, jobToEnqueue, jobToEnqueue.priority ?? 'normal');
+    } catch {
+      return false;
+    }
   }
   if (failedJobInfo) {
-    await engine.reconcileFailedJobOutcome(
-      runId,
-      failedJobInfo.id,
-      failedJobInfo.jobName,
-      failedJobInfo.message,
-    );
+    try {
+      await engine.reconcileFailedJobOutcome(
+        runId,
+        failedJobInfo.id,
+        failedJobInfo.jobName,
+        failedJobInfo.message,
+      );
+    } catch {
+      return false;
+    }
   }
   return true;
 }
