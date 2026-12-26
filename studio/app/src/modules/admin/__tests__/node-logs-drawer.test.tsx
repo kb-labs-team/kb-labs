@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { NodeLogsDrawer } from '../node-logs-drawer';
 import type { HostNodeRecord } from '../nodes-admin-page';
 
@@ -61,6 +61,11 @@ describe('NodeLogsDrawer', () => {
       projectIds: ['prj_demo'],
     };
 
+    function LocationProbe() {
+      const loc = useLocation();
+      return <div data-testid="nav-target">{`${loc.pathname}${loc.search}`}</div>;
+    }
+
     render(
       <MemoryRouter initialEntries={['/admin/platform/nodes?nodeId=host_mac01&panel=logs']}>
         <Routes>
@@ -75,6 +80,7 @@ describe('NodeLogsDrawer', () => {
               />
             }
           />
+          <Route path="/observability/logs" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -84,12 +90,17 @@ describe('NodeLogsDrawer', () => {
       expect(screen.getByText('Container exited with code 1')).toBeTruthy();
     });
 
-    const jumpBtn = screen.getByRole('button', { name: /Open demo-cloud-app logs/i });
-    const link = jumpBtn.closest('a');
-    expect(link?.getAttribute('href')).toBe('/observability/logs?projectId=prj_demo&nodeId=host_mac01');
-
     fireEvent.click(screen.getAllByRole('button', { name: 'Details' })[0]!);
     expect(screen.getByText('Log record JSON')).toBeTruthy();
+
+    const jumpBtn = screen.getByRole('button', { name: /Open demo-cloud-app logs/i });
+    expect(jumpBtn.closest('a')).toBeNull();
+    fireEvent.click(jumpBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId('nav-target').textContent).toBe(
+        '/observability/logs?projectId=prj_demo&nodeId=host_mac01',
+      );
+    });
   });
 
   // case: S-421.6

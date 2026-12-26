@@ -2,6 +2,16 @@
   border-bottom: 1px solid var(--border-primary);
 }
 
+.rowWrap[data-expanded='true'] .rowLine {
+  background: var(--bg-tertiary);
+}
+
+.rowWrap[data-active='true'] .rowLine,
+.rowLine:has(.rowButton:focus-visible) {
+  background: var(--bg-hover);
+  box-shadow: inset 2px 0 0 var(--border-secondary, var(--text-secondary));
+}
+
 .rowLine {
   display: flex;
   align-items: center;
@@ -15,15 +25,24 @@
 }
 
 .rowButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  height: auto !important;
-  justify-content: flex-start !important;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
   text-align: left;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
-  padding: 8px 12px !important;
-  gap: 8px;
+  line-height: 1.45;
+  padding: 8px 12px;
+  margin: 0;
+  outline: none;
+  transition: none;
 }
 
 .bar {
@@ -56,12 +75,14 @@
   font-size: 11px;
   line-height: 18px;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .pluginBadge {
   color: var(--info-text, var(--info));
   flex-shrink: 0;
   font-size: 11px;
+  white-space: nowrap;
 }
 
 .reasonBadge {
@@ -72,6 +93,7 @@
   font-size: 11px;
   line-height: 18px;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .message {
@@ -95,13 +117,15 @@
 .inspectBtn {
   flex-shrink: 0;
   color: var(--text-secondary);
-  opacity: 0.3;
-  transition: opacity var(--motion-fast) var(--ease-out);
+  opacity: 0.58;
+  transition: opacity var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
 .rowLine:hover .inspectBtn,
+.rowWrap[data-active='true'] .inspectBtn,
 .inspectBtn:focus-visible {
   opacity: 1;
+  color: var(--text-primary);
 }
 
 .expanded {
@@ -122,9 +146,18 @@
   font-size: 12px;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 360px;
   overflow: auto;
   color: var(--text-primary);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .inspectBtn {
+    opacity: 0.85;
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 
 @media (max-width: 767px) {
@@ -141,11 +174,5 @@
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
-  }
-
-  .inspectBtn {
-    opacity: 0.78;
-    min-width: 36px;
-    min-height: 36px;
   }
 }

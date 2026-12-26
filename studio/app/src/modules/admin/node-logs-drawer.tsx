@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIButton,
@@ -18,6 +18,7 @@ import {
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { authClient } from '@/auth/shared-client';
+import { safeJsonStringify } from '../observability/utils/log-error';
 import type { HostNodeRecord, HostNodeStatus } from './nodes-admin-page';
 import styles from './platform-views.module.css';
 
@@ -89,6 +90,7 @@ export function NodeLogsDrawer({
   onClose,
 }: NodeLogsDrawerProps) {
   const { t } = useLocale();
+  const navigate = useNavigate();
   const [mode, setMode] = React.useState<'history' | 'live'>('history');
   const [originFilter, setOriginFilter] = React.useState<LogOriginFilter>('all');
   const [levelFilter, setLevelFilter] = React.useState<LogLevelFilter>('all');
@@ -112,6 +114,8 @@ export function NodeLogsDrawer({
   const [selectedProjectJump, setSelectedProjectJump] = React.useState<string | undefined>(undefined);
 
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const autoScrollPausedRef = React.useRef(false);
+  autoScrollPausedRef.current = autoScrollPaused;
   const latestCommitSeqRef = React.useRef<number>(0);
   const requestGenerationRef = React.useRef<number>(0);
   const loadMoreControllerRef = React.useRef<AbortController | null>(null);
@@ -161,8 +165,8 @@ export function NodeLogsDrawer({
       const params = new URLSearchParams({ limit: '100', offset: String(requestOffset) });
       if (opts?.scanCursor !== undefined) params.set('scanCursor', String(opts.scanCursor));
       if (originFilter !== 'all') params.set('origin', originFilter);
-      if (levelFilter === 'warn') params.set('level', 'warn');
-      if (levelFilter === 'error') params.set('level', 'error');
+      if (levelFilter === 'warn') params.set('level', 'warn,error,fatal');
+      if (levelFilter === 'error') params.set('level', 'error,fatal');
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
 
       const payload = await authClient.fetch<{
@@ -346,7 +350,7 @@ export function NodeLogsDrawer({
                 }
                 return [incoming, ...prev].slice(0, 300);
               });
-              if (autoScrollPaused) {
+              if (autoScrollPausedRef.current) {
                 setPendingNewCount((count) => count + 1);
               }
             } catch {
@@ -372,7 +376,7 @@ export function NodeLogsDrawer({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       activeController?.abort();
     };
-  }, [open, node, mode, originFilter, levelFilter, searchQuery, autoScrollPaused]);
+  }, [open, node, mode, originFilter, levelFilter, searchQuery]);
 
   const statusLabel = (status: HostNodeStatus): string => {
     switch (status) {
@@ -412,11 +416,15 @@ export function NodeLogsDrawer({
       const pid = accessibleProjectIds[0]!;
       const label = projectNameById.get(pid) ?? formatCompactId(pid);
       return (
-        <Link to={`/observability/logs?projectId=${encodeURIComponent(pid)}&nodeId=${encodeURIComponent(node.hostId)}`}>
-          <UIButton size="small" variant="primary">
-            {t('admin.nodes.logs.openProjectLogs', { project: label }, `Open ${label} logs →`)}
-          </UIButton>
-        </Link>
+        <UIButton
+          size="small"
+          variant="primary"
+          onClick={() =>
+            navigate(`/observability/logs?projectId=${encodeURIComponent(pid)}&nodeId=${encodeURIComponent(node.hostId)}`)
+          }
+        >
+          {t('admin.nodes.logs.openProjectLogs', { project: label }, `Open ${label} logs →`)}
+        </UIButton>
       );
     }
     if (accessibleProjectIds.length > 1) {
@@ -435,11 +443,16 @@ export function NodeLogsDrawer({
             style={{ minWidth: 160 }}
           />
           {selectedProjectJump && (
-            <Link to={`/observability/logs?projectId=${encodeURIComponent(selectedProjectJump)}&nodeId=${encodeURIComponent(node.hostId)}`}>
-              <UIButton size="small" variant="primary">
-                <UIIcon name="arrow-right" size="sm" />
-              </UIButton>
-            </Link>
+            <UIButton
+              size="small"
+              variant="primary"
+              aria-label={t('admin.nodes.logs.openProjectLogsMenu', undefined, 'Open project logs')}
+              onClick={() =>
+                navigate(`/observability/logs?projectId=${encodeURIComponent(selectedProjectJump)}&nodeId=${encodeURIComponent(node.hostId)}`)
+              }
+            >
+              <UIIcon name="arrow-right" size="sm" />
+            </UIButton>
           )}
         </div>
       );
@@ -653,7 +666,7 @@ export function NodeLogsDrawer({
                         <UICodeBlock
                           title={t('admin.nodes.logs.rawJsonTitle', undefined, 'Log record JSON')}
                           language="json"
-                          code={JSON.stringify(item, null, 2)}
+                          code={safeJsonStringify(item, 2)}
                           copyable
                           defaultWrap
                         />

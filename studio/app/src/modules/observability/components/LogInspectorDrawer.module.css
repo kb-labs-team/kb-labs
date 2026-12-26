@@ -9,6 +9,7 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .messageBox {
@@ -20,13 +21,13 @@
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.5;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .errorBox {
   margin-top: 12px;
   padding: 12px 14px;
-  border: 1px solid var(--error);
+  border: 1px solid var(--status-error-border, var(--border-primary));
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -36,6 +37,12 @@
   font-weight: 600;
   color: var(--error-text, var(--error));
   margin-bottom: 4px;
+}
+
+.errorMessage {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .stackPre {
@@ -49,7 +56,7 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
   line-height: 1.5;
-  white-space: pre-wrap;
+  white-space: pre;
 }
 
 .actionsRow {
@@ -58,6 +65,7 @@
   gap: 8px;
   margin-top: 12px;
   margin-bottom: 12px;
+  flex-wrap: wrap;
 }
 
 .fieldList {
@@ -73,6 +81,7 @@
   padding: 8px 0;
   border-bottom: 1px solid var(--border-primary);
   font-size: 12px;
+  min-width: 0;
 }
 
 .fieldRow:last-child {
@@ -82,15 +91,19 @@
 .fieldKey {
   color: var(--text-tertiary);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  min-width: 130px;
+  min-width: 116px;
+  max-width: 140px;
   flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .fieldVal {
   color: var(--text-primary);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  word-break: break-all;
+  white-space: normal;
+  overflow-wrap: anywhere;
   flex: 1;
+  min-width: 0;
 }
 
 .fieldActions {
@@ -100,11 +113,44 @@
   flex-shrink: 0;
 }
 
+.emptyFieldMsg {
+  padding: 12px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.relatedList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.relatedMetaBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.relatedSubtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.relatedHiddenCue {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 4px;
+}
+
 .relatedItem {
   width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 4px;
   padding: 10px 12px;
   border: 1px solid var(--border-primary);
@@ -113,25 +159,84 @@
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .relatedItem:hover {
   background: var(--bg-tertiary);
 }
 
-.relatedList {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.relatedItem:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--text-primary));
+  outline-offset: 2px;
+}
+
+.relatedItemAnchor {
+  background: var(--bg-tertiary);
+  box-shadow: inset 3px 0 0 var(--text-primary);
+  cursor: default;
 }
 
 .relatedHead {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   font-size: 11px;
   color: var(--text-tertiary);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  flex-wrap: wrap;
+}
+
+.relatedMetaLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.relatedLevel {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.relatedService {
+  white-space: nowrap;
+}
+
+.relatedPlugin {
+  color: var(--info-text, var(--info));
+  white-space: nowrap;
+}
+
+.relatedDelta {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.relatedCurrentBadge {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-secondary);
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+}
+
+.relatedMessage {
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.jsonWrap {
+  min-width: 0;
 }
 
 .jsonPre {
@@ -142,7 +247,7 @@
   color: var(--text-primary);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
-  white-space: pre-wrap;
+  white-space: pre;
   max-height: 520px;
   overflow: auto;
 }
@@ -154,4 +259,22 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin: 16px 0 8px;
+}
+
+@media (max-width: 640px) {
+  .fieldRow {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .fieldKey {
+    min-width: auto;
+    max-width: none;
+  }
+
+  .fieldVal {
+    flex: 1 0 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

@@ -239,6 +239,36 @@ export interface HealthEvent {
   redisStates?: Array<{ role: string; state: string }>;
 }
 
+export type StreamConnectionStatus =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'error'
+  | 'closed';
+
+/**
+ * Aggregated counts computed across the full matched log query
+ */
+export interface LogQuerySummary {
+  errors: number;
+  warnings: number;
+  traces: number;
+  executions: number;
+  exact: boolean;
+}
+
+/**
+ * Log error payload (string or structured error object)
+ */
+export type LogErrorPayload =
+  | string
+  | {
+      name?: string;
+      message?: string;
+      stack?: string;
+      code?: string;
+    };
+
 /**
  * Log record (matches backend LogRecord interface)
  */
@@ -270,12 +300,8 @@ export interface LogRecord {
   requestId?: string;
   trace?: string; // OpenTelemetry trace ID (legacy alias)
   span?: string; // OpenTelemetry span ID
-  err?: {
-    name: string;
-    message: string;
-    stack?: string;
-    code?: string;
-  };
+  err?: LogErrorPayload;
+  error?: LogErrorPayload;
   meta?: Record<string, unknown>;
   [key: string]: unknown; // Additional fields from Pino
 }
@@ -314,6 +340,7 @@ export interface LogQueryResponse {
     hasMore?: boolean;
     incomplete?: boolean;
     nextScanCursor?: number;
+    summary?: LogQuerySummary;
     filters: LogQuery;
     bufferStats: {
       size: number;
@@ -364,6 +391,7 @@ export interface LogSummarizeRequest {
   filters?: {
     level?: string;
     plugin?: string;
+    service?: string;
     nodeId?: string;
     runId?: string;
     traceId?: string;

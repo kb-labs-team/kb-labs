@@ -61,10 +61,19 @@
   flex-shrink: 0;
 }
 
+.desktopReset {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
 .drawerBody {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.drawerBody > * {
+  width: 100%;
 }
 
 .drawerFooter {

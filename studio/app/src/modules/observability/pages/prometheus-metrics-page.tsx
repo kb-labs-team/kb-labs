@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   UIAreaChart,
   UIButton,
@@ -28,20 +28,23 @@ import {
   type OperationMetricSummary,
 } from '@kb-labs/studio-data-client';
 import type { ServiceObservabilityHealth } from '@kb-labs/core-contracts';
-import { useLocale, useTheme } from '@kb-labs/studio-hooks';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useProjectContext } from '../../../providers/project-context-provider';
+import {
+  cacheToneColor,
+  formatCacheHitRate,
+  formatCacheSize,
+  formatInteger,
+  getCacheEvictionsTone,
+  getCacheHitRateTone,
+} from '../utils/cache-metrics';
 import styles from './prometheus-metrics-page.module.css';
 
 type TimeRange = '1m' | '5m' | '10m' | '30m' | '1h';
+const VALID_RANGES = new Set<TimeRange>(['1m', '5m', '10m', '30m', '1h']);
 
-const RANGE_OPTIONS: Array<{ label: string; value: TimeRange }> = [
-  { label: '1m', value: '1m' },
-  { label: '5m', value: '5m' },
-  { label: '10m', value: '10m' },
-  { label: '30m', value: '30m' },
-  { label: '1h', value: '1h' },
-];
+const RANGE_KEYS: TimeRange[] = ['1m', '5m', '10m', '30m', '1h'];
 
 function formatBytes(bytes?: number): string {
   if (bytes === undefined || !Number.isFinite(bytes)) return '—';
@@ -107,9 +110,56 @@ export function PrometheusMetricsPage() {
   const sources = useDataSources();
   const { projectId } = useProjectContext();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const palette = useChartColors();
-  const [range, setRange] = React.useState<TimeRange>('10m');
+  const urlRange = searchParams.get('range') as TimeRange | null;
+  const range: TimeRange = urlRange && VALID_RANGES.has(urlRange) ? urlRange : '10m';
+  const setRange = React.useCallback(
+    (nextRange: TimeRange) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextRange === '10m') {
+        next.delete('range');
+      } else {
+        next.set('range', nextRange);
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
   const [endpointsOpen, setEndpointsOpen] = React.useState(false);
+
+  const rangeOptions = React.useMemo(
+    () =>
+      RANGE_KEYS.map((val) => ({
+        value: val,
+        label: t(`observability.metrics.range.${val}`, undefined, val),
+      })),
+    [t],
+  );
+
+  const localizeStatus = React.useCallback(
+    (status?: string): string => {
+      switch (status) {
+        case 'healthy':
+          return t('observability.metrics.statusHealthy', undefined, 'healthy');
+        case 'degraded':
+          return t('observability.metrics.statusDegraded', undefined, 'degraded');
+        case 'unhealthy':
+          return t('observability.metrics.statusUnhealthy', undefined, 'unhealthy');
+        case 'ready':
+          return t('observability.metrics.statusReady', undefined, 'ready');
+        case 'starting':
+          return t('observability.metrics.statusStarting', undefined, 'starting');
+        case 'up':
+          return t('observability.metrics.statusUp', undefined, 'up');
+        case 'down':
+          return t('observability.metrics.statusDown', undefined, 'down');
+        default:
+          return status ?? '—';
+      }
+    },
+    [t],
+  );
 
   const formatUptimeLocalized = (seconds?: number): string => {
     if (seconds === undefined || !Number.isFinite(seconds)) return '—';
@@ -267,13 +317,16 @@ export function PrometheusMetricsPage() {
     return out;
   }, [latencySeries]);
 
+  const showSecondsOnAxis = range === '1m' || range === '5m';
+
   const buildTimeAxis = (tickSet: Set<string>) => ({
     x: {
       tick: false,
       labelAutoRotate: false,
-      labelAutoHide: false,
+      labelAutoHide: true,
       labelFormatter: (v: string) => {
         if (!tickSet.has(v)) { return ''; }
+        if (showSecondsOnAxis) { return v; }
         return typeof v === 'string' && v.length >= 8 ? v.slice(0, 5) : v;
       },
     },
@@ -404,7 +457,7 @@ export function PrometheusMetricsPage() {
             <h2 className={styles.surfaceTitle}>{t('observability.metrics.serviceProjectRest', undefined, 'Project REST')}</h2>
             <UIStatusMark
               tone={statusToTone(restSnapshot?.status ?? 'healthy')}
-              label={restSnapshot?.status ?? 'healthy'}
+              label={localizeStatus(restSnapshot?.status ?? 'healthy')}
               muted
             />
           </div>
@@ -421,18 +474,18 @@ export function PrometheusMetricsPage() {
               {t(
                 'observability.metrics.okAndErrors',
                 { ok: (data.requests?.success ?? 0).toLocaleString(), errors: totalErrors },
-                '{ok} ok · {errors} errors',
+                '{ok} ok · {errors, plural, one {# error} other {# errors}}',
               )}
             </span>
           </div>
           <div className={styles.kpiItem}>
             <dt className={styles.kpiLabel}>{t('observability.metrics.errorRate', undefined, 'Error rate')}</dt>
-            <dd className={`${styles.kpiValue} ${errorRate > 5 ? styles.toneError : errorRate > 0 ? styles.toneWarning : ''}`}>
-              {errorRate.toFixed(1)}
+            <dd className={`${styles.kpiValue} ${errorRate > 5 ? styles.toneError : totalErrors > 0 ? styles.toneWarning : ''}`}>
+              {totalErrors > 0 && errorRate < 0.1 ? '<0.1' : errorRate.toFixed(1)}
               <span className={styles.kpiUnit}>%</span>
             </dd>
             <span className={styles.kpiSub}>
-              {clientErrors} 4xx · {serverErrors} 5xx
+              {clientErrors.toLocaleString()} 4xx · {serverErrors.toLocaleString()} 5xx
             </span>
           </div>
           <div className={styles.kpiItem}>
@@ -444,8 +497,13 @@ export function PrometheusMetricsPage() {
             <span className={styles.kpiSub}>
               {t(
                 'observability.metrics.latencyPercentiles',
-                { p95: data.latency.p95.toFixed(1), p99: data.latency.p99.toFixed(1) },
-                'p95 {p95} · p99 {p99} ms',
+                {
+                  p95: data.latency.p95.toFixed(1),
+                  p99: data.latency.p99.toFixed(1),
+                  min: data.latency.min.toFixed(1),
+                  max: data.latency.max.toFixed(1),
+                },
+                'p95 {p95} · p99 {p99} · {min}–{max} ms',
               )}
             </span>
           </div>
@@ -453,11 +511,19 @@ export function PrometheusMetricsPage() {
             <dt className={styles.kpiLabel}>{t('observability.metrics.uptime', undefined, 'Uptime')}</dt>
             <dd className={styles.kpiValue}>{formatUptimeLocalized(data.uptime?.seconds)}</dd>
             <span className={styles.kpiSub}>
-              {t(
-                'observability.metrics.latencySummary',
-                { min: data.latency.min.toFixed(1), max: data.latency.max.toFixed(1), avg: data.latency.average.toFixed(1) },
-                '{min}–{max} ms · avg {avg}',
-              )}
+              {data.uptime?.lastRequest
+                ? t(
+                    'observability.metrics.lastRequestAgo',
+                    { relative: formatRelativeTimeLocalized(data.uptime.lastRequest) },
+                    'Last request {relative}',
+                  )
+                : data.uptime?.startTime
+                  ? t(
+                      'observability.metrics.startedAt',
+                      { time: formatRelativeTimeLocalized(data.uptime.startTime) },
+                      'Started {time}',
+                    )
+                  : t('observability.metrics.noRequestsYet', undefined, 'No requests yet')}
             </span>
           </div>
         </dl>
@@ -622,8 +688,7 @@ export function PrometheusMetricsPage() {
                     </div>
                     <div className={styles.serviceSubLine}>
                       <span className={styles.serviceInstance}>{row.snapshot.instanceId}</span>
-                      <span>·</span>
-                      <span className={badChecks.length > 0 ? styles.toneWarning : undefined}>
+                      <span className={`${styles.serviceChecks} ${badChecks.length > 0 ? styles.toneWarning : ''}`}>
                         {checkSummary}
                       </span>
                     </div>
@@ -720,20 +785,22 @@ export function PrometheusMetricsPage() {
                 <dl className={styles.cacheMiniGrid}>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.hitRate', undefined, 'Hit rate')}</dt>
-                    <dd className={styles.cacheMiniValue}>{(cacheStats.hitRate * 100).toFixed(1)}%</dd>
+                    <dd className={styles.cacheMiniValue} style={{ color: cacheToneColor(getCacheHitRateTone(cacheStats.hitRate)) }}>
+                      {formatCacheHitRate(cacheStats.hitRate)}
+                    </dd>
                   </div>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.entries', undefined, 'Entries')}</dt>
-                    <dd className={styles.cacheMiniValue}>{cacheStats.totalEntries}</dd>
+                    <dd className={styles.cacheMiniValue}>{formatInteger(cacheStats.totalEntries)}</dd>
                   </div>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.size', undefined, 'Size')}</dt>
-                    <dd className={styles.cacheMiniValue}>{formatBytes(cacheStats.totalSize)}</dd>
+                    <dd className={styles.cacheMiniValue}>{formatCacheSize(cacheStats.totalSize)}</dd>
                   </div>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.evictions', undefined, 'Evictions')}</dt>
-                    <dd className={`${styles.cacheMiniValue} ${cacheStats.evictions > 100 ? styles.toneWarning : ''}`}>
-                      {cacheStats.evictions}
+                    <dd className={styles.cacheMiniValue} style={{ color: cacheToneColor(getCacheEvictionsTone(cacheStats.evictions)) }}>
+                      {formatInteger(cacheStats.evictions)}
                     </dd>
                   </div>
                 </dl>
@@ -741,7 +808,7 @@ export function PrometheusMetricsPage() {
                   <div className={styles.namespaceLine}>
                     {namespaceEntries.map(([name, info]) => (
                       <span key={name}>
-                        {name} · {info.entries} · {formatBytes(info.size)}
+                        {name} · {formatInteger(info.entries)} · {formatCacheSize(info.size)}
                       </span>
                     ))}
                   </div>
@@ -800,13 +867,13 @@ export function PrometheusMetricsPage() {
                   const rate = record.requests > 0 ? (record.errors / record.requests) * 100 : 0;
                   return (
                     <tr key={record.pluginId}>
-                      <td className={styles.mono}>{record.pluginId}</td>
-                      <td className={styles.num}>{record.requests}</td>
+                      <td className={`${styles.mono} ${styles.noBreakId}`}>{record.pluginId}</td>
+                      <td className={styles.num}>{record.requests.toLocaleString()}</td>
                       <td className={`${styles.num} ${record.errors > 0 ? styles.toneError : ''}`}>
-                        {record.errors}
+                        {record.errors.toLocaleString()}
                       </td>
-                      <td className={`${styles.num} ${rate > 5 ? styles.toneError : rate > 0 ? styles.toneWarning : ''}`}>
-                        {rate.toFixed(1)}%
+                      <td className={`${styles.num} ${rate > 5 ? styles.toneError : record.errors > 0 ? styles.toneWarning : ''}`}>
+                        {record.errors > 0 && rate < 0.1 ? '<0.1%' : `${rate.toFixed(1)}%`}
                       </td>
                       <td className={styles.num}>{formatMsLocalized(record.latency?.average)}</td>
                       <td className={styles.num}>
@@ -867,10 +934,10 @@ export function PrometheusMetricsPage() {
                 {operations.slice(0, 20).map((row) => (
                   <tr key={row.key}>
                     <td className={styles.mono}>{row.operation}</td>
-                    <td className={styles.muted}>{row.source}</td>
-                    <td className={styles.num}>{row.count}</td>
+                    <td><span className={styles.sourcePill}>{row.source}</span></td>
+                    <td className={styles.num}>{row.count.toLocaleString()}</td>
                     <td className={`${styles.num} ${row.errors > 0 ? styles.toneError : ''}`}>
-                      {row.errors}
+                      {row.errors.toLocaleString()}
                     </td>
                     <td className={styles.num}>{formatMsLocalized(row.avgDurationMs)}</td>
                     <td className={styles.num}>
@@ -906,7 +973,7 @@ export function PrometheusMetricsPage() {
                         <UIStatusMark tone={Number(code) >= 500 ? 'error' : 'warning'} />
                         <span className={styles.mono}>HTTP {code}</span>
                       </span>
-                      <span className={styles.compactMeta}>{count}</span>
+                      <span className={styles.compactMeta}>{count.toLocaleString()}</span>
                     </div>
                   ))}
               </div>
@@ -921,16 +988,16 @@ export function PrometheusMetricsPage() {
                 <dl className={styles.cacheMiniGrid}>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.total', undefined, 'Total')}</dt>
-                    <dd className={styles.cacheMiniValue}>{data.pluginMounts.total}</dd>
+                    <dd className={styles.cacheMiniValue}>{data.pluginMounts.total.toLocaleString()}</dd>
                   </div>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.succeeded', undefined, 'Succeeded')}</dt>
-                    <dd className={styles.cacheMiniValue}>{data.pluginMounts.succeeded}</dd>
+                    <dd className={styles.cacheMiniValue}>{data.pluginMounts.succeeded.toLocaleString()}</dd>
                   </div>
                   <div>
                     <dt className={styles.cacheMiniLabel}>{t('observability.metrics.failed', undefined, 'Failed')}</dt>
                     <dd className={`${styles.cacheMiniValue} ${data.pluginMounts.failed > 0 ? styles.toneError : ''}`}>
-                      {data.pluginMounts.failed}
+                      {data.pluginMounts.failed.toLocaleString()}
                     </dd>
                   </div>
                   <div>
@@ -965,8 +1032,8 @@ export function PrometheusMetricsPage() {
                 {data.perTenant.map((item) => (
                   <tr key={item.tenantId}>
                     <td className={styles.mono}>{item.tenantId}</td>
-                    <td className={styles.num}>{item.requests}</td>
-                    <td className={styles.num}>{item.errors}</td>
+                    <td className={styles.num}>{item.requests.toLocaleString()}</td>
+                    <td className={styles.num}>{item.errors.toLocaleString()}</td>
                     <td className={styles.num}>{formatMsLocalized(item.latency?.average)}</td>
                   </tr>
                 ))}
@@ -988,7 +1055,7 @@ export function PrometheusMetricsPage() {
             <UISegmented
               value={range}
               onChange={(value) => setRange(value as TimeRange)}
-              options={RANGE_OPTIONS}
+              options={rangeOptions}
             />
             <UIButton variant="text" onClick={() => setEndpointsOpen(true)}>
               {t('observability.metrics.endpoints', undefined, 'Endpoints')}

@@ -286,6 +286,134 @@ describe('Log Routes Integration Tests', () => {
       expect(payload.ok).toBe(false);
       expect(payload.error).toMatchObject({ code: 'KB_RUNTIME_UNEXPECTED', hint: expect.any(String), correlationId: expect.any(String) });
     });
+
+    // case: S-378.2
+    // case: S-378.4
+    it('matches short plugin ID against scoped @kb-labs plugin records and returns query summary', async () => {
+      mockLogService.query = vi.fn().mockResolvedValue({
+        logs: [
+          {
+            id: 'l-1',
+            timestamp: 1000,
+            level: 'error',
+            message: 'Scoped agent error',
+            fields: { plugin: '@kb-labs/agents', traceId: 't-1', executionId: 'e-1' },
+            source: 'rest',
+          },
+          {
+            id: 'l-2',
+            timestamp: 2000,
+            level: 'warn',
+            message: 'Scoped agent warning',
+            fields: { plugin: '@kb-labs/agents', traceId: 't-1', executionId: 'e-2' },
+            source: 'rest',
+          },
+          {
+            id: 'l-3',
+            timestamp: 3000,
+            level: 'info',
+            message: 'Unrelated plugin log',
+            fields: { plugin: '@kb-labs/mind', traceId: 't-2' },
+            source: 'rest',
+          },
+        ],
+        total: 3,
+        hasMore: false,
+        source: 'persistence',
+      });
+      mockLogService.getStats = vi.fn().mockResolvedValue({});
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/logs?plugin=agents',
+      });
+
+      expect(response.statusCode).toBe(200);
+      const payload = response.json();
+      expect(payload.data.total).toBe(2);
+      expect(payload.data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1', 'l-2']);
+      expect(payload.data.summary).toEqual({
+        errors: 1,
+        warnings: 1,
+        traces: 1,
+        executions: 2,
+        exact: true,
+      });
+    });
+
+    // case: S-378.2
+    it('falls back to alias scan when scoped plugin filter has no canonical pluginId matches', async () => {
+      const queryMock = vi.fn()
+        .mockResolvedValueOnce({ logs: [], total: 0, hasMore: false, source: 'persistence' })
+        .mockResolvedValueOnce({
+          logs: [
+            {
+              id: 'short-agent-log',
+              timestamp: 1500,
+              level: 'error',
+              message: 'Short plugin id error',
+              fields: { plugin: 'agents', traceId: 't-alias' },
+              source: 'rest',
+            },
+          ],
+          total: 1,
+          hasMore: false,
+          source: 'persistence',
+        });
+      mockLogService.query = queryMock;
+      mockLogService.getStats = vi.fn().mockResolvedValue({});
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/logs?plugin=%40kb-labs%2Fagents',
+      });
+
+      expect(response.statusCode).toBe(200);
+      const payload = response.json();
+      expect(payload.data.total).toBe(1);
+      expect(payload.data.logs[0].id).toBe('short-agent-log');
+      expect(queryMock).toHaveBeenCalledTimes(2);
+    });
+
+    // case: S-378.4
+    it('aggregates paginated search summaries over platform.logs.search results', async () => {
+      const searchMock = vi.fn()
+        .mockResolvedValueOnce({
+          logs: [createMockLog('s-1', 'error', 'Unique needle error', 1000)],
+          total: 2,
+          hasMore: true,
+          source: 'persistence',
+        })
+        .mockResolvedValueOnce({
+          logs: [
+            createMockLog('s-1', 'error', 'Unique needle error', 1000),
+            createMockLog('s-2', 'warn', 'Unique needle warn', 2000),
+          ],
+          total: 2,
+          hasMore: false,
+          source: 'persistence',
+        });
+      const queryMock = vi.fn();
+      mockLogService.search = searchMock;
+      mockLogService.query = queryMock;
+      mockLogService.getStats = vi.fn().mockResolvedValue({});
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/logs?search=unique-needle-token&limit=1&offset=0',
+      });
+
+      expect(response.statusCode).toBe(200);
+      const payload = response.json();
+      expect(payload.data.summary).toEqual({
+        errors: 1,
+        warnings: 1,
+        traces: 0,
+        executions: 1,
+        exact: true,
+      });
+      expect(queryMock).not.toHaveBeenCalled();
+    });
   });
 
   describe('GET /api/v1/logs/:id', () => {
