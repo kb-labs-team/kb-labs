@@ -22,10 +22,12 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
 import { manifest } from '../../../src/manifest.js';
 import { RELEASE_TRAIN_MCP_TOOLS, invokeReleaseTrainMcpTool } from '../../../src/mcp/tools.js';
 import {
+  ReleaseTrainError,
   createApprovalBinding,
   loadTrainManifest,
   sha256Hex,
 } from '../../../src/core/train/index.js';
+import { formatTrainError } from '../../../src/cli/commands/train/helpers.js';
 import trainPlanCli from '../../../src/cli/commands/train/plan.js';
 import trainDryRunCli from '../../../src/cli/commands/train/dry-run.js';
 import trainStatusCli from '../../../src/cli/commands/train/status.js';
@@ -241,5 +243,20 @@ describe('release train surfaces — manifest, CLI, REST, MCP, credential hygien
       { trainId: plan.trainId, approval },
     )) as { state: string };
     expect(executed.state).toBe('promoted');
+  });
+
+  it('formatTrainError always includes a non-empty hint for train and generic errors', () => {
+    const trainErr = formatTrainError(new ReleaseTrainError('TRAIN_PLAN_TAMPERED', 'tampered'));
+    expect(trainErr.code).toBe('TRAIN_PLAN_TAMPERED');
+    expect(trainErr.hint.trim().length).toBeGreaterThan(0);
+
+    const unknownTrainErr = formatTrainError(new ReleaseTrainError('TRAIN_CUSTOM_CODE', 'custom'));
+    expect(unknownTrainErr.code).toBe('TRAIN_CUSTOM_CODE');
+    expect(unknownTrainErr.hint.trim().length).toBeGreaterThan(0);
+
+    const genericErr = formatTrainError(new Error('boom'));
+    expect(genericErr.code).toBe('KB_RUNTIME_COMMAND_FAILED');
+    expect(genericErr.message).toBe('boom');
+    expect(genericErr.hint.trim().length).toBeGreaterThan(0);
   });
 });
