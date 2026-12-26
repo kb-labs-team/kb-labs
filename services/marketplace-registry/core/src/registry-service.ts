@@ -753,7 +753,11 @@ export class RegistryService {
       expectedWriteFenceToken,
       expectedChannelRevision: { channel, revision: expectedChannelRevision },
     });
-    await this.outbox.activateStaged(outboxEvent.idempotencyKey);
+    await this.outbox.activateStaged(outboxEvent.idempotencyKey, {
+      eventType: outboxEvent.eventType,
+      payload: outboxEvent.payload,
+      createdAt: outboxEvent.createdAt,
+    });
     await this.invalidateCaches(existing?.authorHandle ?? authorHandle, existing?.name ?? name);
 
     if (visibility === 'public' && channel === 'stable') {
@@ -941,6 +945,7 @@ export class RegistryService {
           },
         });
         await this.outbox.activateStaged(outboxEvent.idempotencyKey, {
+          eventType: outboxEvent.eventType,
           payload: outboxEvent.payload,
           createdAt: outboxEvent.createdAt,
         });

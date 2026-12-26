@@ -86,8 +86,9 @@ export interface AcquireOptions {
 export interface ConcurrencyManagerOptions extends AcquireOptions {
   /**
    * Optional authoritative document database for atomic cross-replica leases.
-   * When omitted, lease operations fall back to ICache + in-process key locks
-   * (suitable only for single-process callers or tests without a document database).
+   * When omitted, lease operations fall back to ICache. Cache-only mode is
+   * single-process unless the ICache adapter implements atomic `refreshIfEquals`
+   * alongside `setIfNotExists`; multi-replica automation requires `docs`.
    */
   docs?: IDocumentDatabase
   /** Optional namespace prefix for lease group keys when multiple engines share `docs`. */
@@ -241,6 +242,58 @@ export class ConcurrencyManager {
     return acquired
   }
 
+  private async refreshCacheKey(key: string, runId: string, ttl: number): Promise<boolean> {
+    if (typeof this.cache.refreshIfEquals === 'function') {
+      return this.cache.refreshIfEquals(key, runId, ttl)
+    }
+    return withCacheKeyLock(this.cache, key, async () => {
+      const current = await this.cache.get<string>(key)
+      if (current !== runId) {
+        return false
+      }
+      await this.cache.set(key, runId, ttl)
+      return true
+    })
+  }
+
+  /**
+   * Renew an existing concurrency lease owned by `runId` without creating a
+   * missing lease or taking over an expired lease owned by another run.
+   */
+  async refreshExisting(
+    group: ConcurrencyGroup,
+    runId: string,
+    options: AcquireOptions = {},
+  ): Promise<boolean> {
+    const ttl = resolveTtlMs(options.ttlMs ?? this.ttlMs)
+    if (this.docs) {
+      await this.ensureLeaseCollection()
+      const key = this.leaseKey(group)
+      const expiresAtMs = Date.now() + ttl
+      const renewed = await this.docs.updateOne<ConcurrencyLeaseDocument>(
+        LEASE_COLLECTION,
+        { group: key, owner: runId },
+        { $set: { expiresAtMs } },
+      )
+      const refreshed = renewed !== null
+      this.logger.debug('Concurrency lease refreshExisting attempt', {
+        group,
+        runId,
+        refreshed,
+      })
+      return refreshed
+    }
+
+    const key = this.lockKey(group)
+    const refreshed = await this.refreshCacheKey(key, runId, ttl)
+    this.logger.debug('Concurrency lease refreshExisting attempt', {
+      group,
+      runId,
+      refreshed,
+    })
+    return refreshed
+  }
+
   async refresh(
     group: ConcurrencyGroup,
     runId: string,
@@ -289,17 +342,23 @@ export class ConcurrencyManager {
 
     // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
-    const refreshed = await withCacheKeyLock(this.cache, key, async () => {
-      const current = await this.cache.get<string>(key)
-      if (current === null) {
-        return this.cache.setIfNotExists(key, runId, ttl)
-      }
-      if (current === runId) {
-        await this.cache.set(key, runId, ttl)
-        return true
-      }
-      return false
-    })
+    let refreshed: boolean
+    if (typeof this.cache.refreshIfEquals === 'function') {
+      refreshed = (await this.cache.refreshIfEquals(key, runId, ttl))
+        || (await this.cache.setIfNotExists(key, runId, ttl))
+    } else {
+      refreshed = await withCacheKeyLock(this.cache, key, async () => {
+        const current = await this.cache.get<string>(key)
+        if (current === null) {
+          return this.cache.setIfNotExists(key, runId, ttl)
+        }
+        if (current === runId) {
+          await this.cache.set(key, runId, ttl)
+          return true
+        }
+        return false
+      })
+    }
 
     this.logger.debug('Concurrency lease refresh attempt', {
       group,

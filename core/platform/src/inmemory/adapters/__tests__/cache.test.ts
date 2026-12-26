@@ -160,6 +160,47 @@ describe('InMemoryCache', () => {
     });
   });
 
+  describe('refreshIfEquals', () => {
+    it('returns false and does not create a missing key', async () => {
+      expect(await cache.refreshIfEquals('missing', 'owner-a', 1000)).toBe(false);
+      expect(await cache.get('missing')).toBeNull();
+    });
+
+    it('returns false and leaves value untouched when current value differs', async () => {
+      await cache.set('k', 'owner-b', 1000);
+      expect(await cache.refreshIfEquals('k', 'owner-a', 5000)).toBe(false);
+      expect(await cache.get('k')).toBe('owner-b');
+    });
+
+    it('extends TTL when current live value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(600);
+        expect(await cache.refreshIfEquals('k', 'owner-a', 2000)).toBe(true);
+        vi.advanceTimersByTime(1000);
+        expect(await cache.get('k')).toBe('owner-a');
+        vi.advanceTimersByTime(1100);
+        expect(await cache.get('k')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('returns false and evicts expired entry even when value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(1001);
+        expect(await cache.refreshIfEquals('k', 'owner-a', 5000)).toBe(false);
+        expect(await cache.get('k')).toBeNull();
+        expect(cache.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('size', () => {
     it('reflects current entry count', async () => {
       expect(cache.size).toBe(0);

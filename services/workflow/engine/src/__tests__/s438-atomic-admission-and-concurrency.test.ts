@@ -1534,4 +1534,211 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engine.cancelRun(runId)
     await engine.dispose()
   })
+
+  // case: V2-01-B (Astra v8 P1-1 delayed heartbeat must not resurrect cancelled owner)
+  it('does not resurrect a cancelled concurrency owner when a delayed renewDaemonLease resumes', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const originalRefreshExisting = engineConcurrency.refreshExisting.bind(engineConcurrency)
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p11-hb-a',
+        concurrencyGroup: 'p11-hb-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
+
+    let releaseRenewal!: () => void
+    const renewalGate = new Promise<void>((resolve) => {
+      releaseRenewal = resolve
+    })
+    let markPaused!: () => void
+    const renewalPaused = new Promise<void>((resolve) => {
+      markPaused = resolve
+    })
+    let paused = false
+    const refreshSpy = vi.spyOn(engineConcurrency, 'refreshExisting').mockImplementation(async (group, runId, opts) => {
+      if (!paused && group === 'p11-hb-grp' && runId === runA.id) {
+        paused = true
+        markPaused()
+        await renewalGate
+      }
+      return originalRefreshExisting(group, runId, opts)
+    })
+
+    // Start heartbeat renewal; it validates A is active and pauses right before refreshExisting().
+    const renewPromise = engine.renewDaemonLease()
+    await renewalPaused
+
+    // Cancel A while renewal is paused; ownership is released.
+    await engine.cancelRun(runA.id)
+    expect(await engineConcurrency.getActiveRun('p11-hb-grp')).toBeNull()
+
+    // Resume delayed renewal; cancelled owner MUST stay absent.
+    releaseRenewal()
+    await renewPromise
+    expect(await engineConcurrency.getActiveRun('p11-hb-grp')).toBeNull()
+    expect((await engine.getRun(runA.id))?.status).toBe('cancelled')
+
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun('p11-hb-grp')).toBeNull()
+
+    // Subsequent skip delivery B must be admitted, NOT suppressed.
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p11-hb-b',
+        concurrencyGroup: 'p11-hb-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun('p11-hb-grp')).toBe(admittedB.run!.id)
+
+    refreshSpy.mockRestore()
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-C (Astra v8 P1-2 check-to-persistence race in markJobStarted)
+  it('rolls back markJobStarted to queued when concurrency ownership transfers before persistence', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const leaseGroup = `${PROJECT_ID}:p12-start-grp`
+    const store = engine.getStateStore()
+    const originalUpdate = store.updateRunIfRetrying.bind(store)
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p12-a',
+        concurrencyGroup: 'p12-start-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    const jobA = runA.jobs[0]!
+
+    let releaseStartA!: () => void
+    const startAGate = new Promise<void>((resolve) => {
+      releaseStartA = resolve
+    })
+    let markAPaused!: () => void
+    const aPaused = new Promise<void>((resolve) => {
+      markAPaused = resolve
+    })
+    let paused = false
+    store.updateRunIfRetrying = async (runId, mutator) => {
+      if (!paused && runId === runA.id) {
+        paused = true
+        markAPaused()
+        await startAGate
+      }
+      return originalUpdate(runId, mutator)
+    }
+
+    // Start A: passes preliminary getActiveRun check and pauses right before updateRunIfRetrying.
+    const startAPromise = engine.markJobStarted(runA.id, jobA.id)
+    await aPaused
+
+    // Expire A's lease while A's job is still queued, then admit and start B.
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: leaseGroup, owner: runA.id },
+      { $set: { expiresAtMs: Date.now() - 10 } },
+    )
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p12-b',
+        concurrencyGroup: 'p12-start-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    const runB = admittedB.run!
+    const jobB = runB.jobs[0]!
+    expect(await engine.markJobStarted(runB.id, jobB.id)).toBe(true)
+
+    // Resume A's delayed start claim; it must detect lost ownership, roll back to queued, and return false.
+    releaseStartA()
+    expect(await startAPromise).toBe(false)
+
+    const persistedA = await engine.getRun(runA.id)
+    const persistedB = await engine.getRun(runB.id)
+    expect(persistedA?.status).toBe('queued')
+    expect(persistedA?.startedAt).toBeUndefined()
+    expect(persistedA?.jobs[0]?.status).toBe('queued')
+    expect(persistedA?.jobs[0]?.executionOwnerId).toBeUndefined()
+    expect(persistedA?.jobs[0]?.startedAt).toBeUndefined()
+    expect(persistedB?.jobs[0]?.status).toBe('running')
+    expect(await engine.assertJobExecutionLease(runA.id, jobA.id)).toBe(false)
+    expect(await engine.assertJobExecutionLease(runB.id, jobB.id)).toBe(true)
+
+    store.updateRunIfRetrying = originalUpdate
+    await engine.cancelRun(runA.id)
+    await engine.cancelRun(runB.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v8 P2 scheduler dedup on expired-group reacquisition)
+  it('keeps exactly 1 scheduler entry across repeated lease expiries and reconciliations of an unconsumed queued run', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const leaseGroup = `${PROJECT_ID}:p2-expiry-dedup-grp`
+
+    const admitted = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p2-expiry-dedup-1',
+        concurrencyGroup: 'p2-expiry-dedup-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(admitted.status).toBe('admitted')
+    const runId = admitted.run!.id
+
+    for (let i = 0; i < 3; i += 1) {
+      await docs.updateOne(
+        'workflow_concurrency_leases',
+        { group: leaseGroup },
+        { $set: { expiresAtMs: Date.now() - 10 } },
+      )
+      await engine.reconcileAbandonedRuns()
+    }
+
+    const first = await engine.nextJob(AbortSignal.timeout(200))
+    expect(first?.runId).toBe(runId)
+    const second = await engine.nextJob(AbortSignal.timeout(50))
+    expect(second).toBeNull()
+
+    await engine.cancelRun(runId)
+    await engine.dispose()
+  })
 })
