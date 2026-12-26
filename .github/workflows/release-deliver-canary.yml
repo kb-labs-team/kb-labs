@@ -232,6 +232,7 @@ jobs:
       - name: Deliver canary
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          KB_PLATFORM_ADAPTERS: builtin
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Publishes an already-built immutable canary candidate to protected canary endpoints using hosted secrets.
           MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
           NPM_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}

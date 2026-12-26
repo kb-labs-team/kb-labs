@@ -82,6 +82,7 @@ test('deliver-canary-ci.sh passes --allow-canary-registry and release-deliver-ca
   assert.match(job.steps[verifyProvIdx].run, /prov\.channel !== 'canary'/);
   const delivery = job.steps.find(step => step.name === 'Deliver canary');
   assert.ok(delivery, 'Deliver canary step must exist');
+  assert.equal(delivery.env.KB_PLATFORM_ADAPTERS, 'builtin');
   assert.equal(delivery.env.NPM_TOKEN, '${{ secrets.CANARY_NPM_TOKEN }}');
   assert.equal(delivery.env.CANARY_RELEASES_SSH_KEY, '${{ secrets.CANARY_RELEASES_SSH_KEY }}');
   assert.equal(delivery.env.CANARY_RELEASES_KNOWN_HOSTS, '${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}');
