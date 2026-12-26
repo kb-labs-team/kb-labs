@@ -172,10 +172,17 @@ test('candidate job expands the shared build once and leaves only hosted-only st
 test('candidate preflight stages Marketplace bytes after the exact platform candidate has been packed', () => {
   const source = readFileSync(scriptPath, 'utf8');
   const versionRewrite = source.indexOf('release version update');
+  const marketplaceStamp = source.indexOf('stampCanaryMarketplacePackageVersions');
   const marketplaceBuild = source.indexOf('release-flow-roots.mjs marketplace');
   const platformStage = source.indexOf('release artifact create');
   const marketplaceStage = source.indexOf('stage-marketplace-candidate.mjs');
-  assert.ok(versionRewrite >= 0 && marketplaceBuild > versionRewrite && platformStage > marketplaceBuild && marketplaceStage > platformStage);
+  assert.ok(
+    versionRewrite >= 0 &&
+    marketplaceStamp > versionRewrite &&
+    marketplaceBuild > marketplaceStamp &&
+    platformStage > marketplaceBuild &&
+    marketplaceStage > platformStage,
+  );
   assert.match(source.slice(marketplaceStage), /--platform-artifacts-dir \.kb\/release\/artifacts/);
   assert.match(source.slice(marketplaceStage), /--platform-version/);
 });
