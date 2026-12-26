@@ -12,7 +12,7 @@ function runWithFakeDocker(imageName, fakeBehavior, extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'kb-smoke-test-'));
   try {
     const dockerPath = join(dir, 'docker');
-    const callsPath = join(dir, 'calls.log');
+    const callsPath = join(dir, 'calls.jsonl');
     const statePath = join(dir, 'exec-count.txt');
     writeFileSync(callsPath, '', 'utf8');
     writeFileSync(statePath, '0', 'utf8');
@@ -21,7 +21,7 @@ function runWithFakeDocker(imageName, fakeBehavior, extraEnv = {}) {
       dockerPath,
       `#!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >> "${callsPath}"
+node -e 'require("node:fs").appendFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)) + "\\n")' "${callsPath}" "$@"
 cmd="$1"
 shift
 case "$cmd" in
@@ -72,11 +72,20 @@ esac
         ...extraEnv,
       },
     });
-    const calls = readFileSync(callsPath, 'utf8');
-    return { ...res, calls };
+    const rawLines = readFileSync(callsPath, 'utf8').trim().split('\n').filter(Boolean);
+    const argvCalls = rawLines.map((line) => JSON.parse(line));
+    return { ...res, argvCalls };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function flagValues(argv, flag) {
+  const out = [];
+  for (let i = 0; i < argv.length - 1; i += 1) {
+    if (argv[i] === flag) out.push(argv[i + 1]);
+  }
+  return out;
 }
 
 test('health-checked platform images pass required ports, probe exact endpoints, and handle delayed startup', () => {
@@ -86,26 +95,33 @@ test('health-checked platform images pass required ports, probe exact endpoints,
     logs: 'listening',
     failFirstExec: true,
     healthExit: 0,
-    timeoutSeconds: 3,
+    timeoutSeconds: 4,
   });
   assert.equal(statePass.status, 0, statePass.stderr);
-  assert.match(statePass.calls, /KB_STATE_DAEMON_PORT=7777/);
-  assert.match(statePass.calls, /KB_REGISTRY_PORT=5071/);
-  assert.match(statePass.calls, /KB_MARKETPLACE_PORT=5070/);
-  assert.match(statePass.calls, /GATEWAY_PROJECT_SCOPE=platform/);
-  assert.match(statePass.calls, /http:\/\/127\.0\.0\.1:7777\/health/);
-  assert.match(statePass.calls, /AbortSignal\.timeout\(3000\)/);
+  const stateRun = statePass.argvCalls.find((a) => a[0] === 'run' && a[1] === '-d');
+  assert.ok(stateRun, 'expected docker run -d invocation');
+  const stateEnvs = flagValues(stateRun, '-e');
+  assert.ok(stateEnvs.includes('KB_STATE_DAEMON_PORT=7777'));
+  assert.ok(stateEnvs.includes('KB_REGISTRY_PORT=5071'));
+  assert.ok(stateEnvs.includes('KB_MARKETPLACE_PORT=5070'));
+  assert.ok(stateEnvs.includes('GATEWAY_PROJECT_SCOPE=platform'));
+  const stateExecs = statePass.argvCalls.filter((a) => a[0] === 'exec');
+  assert.equal(stateExecs.length, 2, 'expected retry after first failed probe');
+  assert.equal(stateExecs[0][5], 'http://127.0.0.1:7777/health');
+  assert.match(stateExecs[0][4], /AbortSignal\.timeout\(3000\)/);
 
   const regPass = runWithFakeDocker('kb-marketplace-registry', { status: 'running', rc: 0, logs: 'listening', healthExit: 0 });
   assert.equal(regPass.status, 0, regPass.stderr);
-  assert.match(regPass.calls, /x-internal-secret/);
-  assert.match(regPass.calls, /http:\/\/127\.0\.0\.1:5071\/health/);
-  assert.match(regPass.calls, /smoke-test-internal-secret/);
+  const regExecs = regPass.argvCalls.filter((a) => a[0] === 'exec');
+  assert.equal(regExecs.length, 1);
+  assert.match(regExecs[0][4], /x-internal-secret/);
+  assert.equal(regExecs[0][5], 'http://127.0.0.1:5071/health');
+  assert.equal(regExecs[0][6], 'smoke-test-internal-secret');
 
   const studioPass = runWithFakeDocker('kb-studio', { status: 'running', rc: 0, logs: 'listening', healthExit: 0 });
   assert.equal(studioPass.status, 0, studioPass.stderr);
-  assert.match(studioPass.calls, /http:\/\/127\.0\.0\.1:3000\//);
-  assert.match(studioPass.calls, /http:\/\/127\.0\.0\.1:3000\/health/);
+  const studioExecUrls = studioPass.argvCalls.filter((a) => a[0] === 'exec').map((a) => a[5]);
+  assert.deepEqual(studioExecUrls, ['http://127.0.0.1:3000/', 'http://127.0.0.1:3000/health']);
 
   const timeout = runWithFakeDocker('kb-state-daemon', { status: 'running', rc: 0, logs: 'starting', healthExit: 1, timeoutSeconds: 1 });
   assert.notEqual(timeout.status, 0);
@@ -135,10 +151,13 @@ test('kb-gateway enforces transport guard in bare mode and mounts :ro adapters i
       { KB_SMOKE_ADAPTERS_DIR: adaptersDir },
     );
     assert.equal(fixturePass.status, 0, fixturePass.stderr);
-    assert.match(fixturePass.calls, /\/app\/\.kb\/adapters\/node_modules:ro/);
-    assert.match(fixturePass.calls, /\/app\/\.kb\/marketplace\.lock:ro/);
-    assert.match(fixturePass.calls, /\/app\/\.kb\/kb\.config\.override\.json:ro/);
-    assert.match(fixturePass.calls, /http:\/\/127\.0\.0\.1:4000\/health/);
+    const gwRun = fixturePass.argvCalls.find((a) => a[0] === 'run' && a[1] === '-d');
+    const gwMounts = flagValues(gwRun, '-v');
+    assert.ok(gwMounts.includes(`${adaptersDir}/node_modules:/app/.kb/adapters/node_modules:ro`));
+    assert.ok(gwMounts.includes(`${adaptersDir}/marketplace.lock:/app/.kb/marketplace.lock:ro`));
+    assert.ok(gwMounts.includes(`${adaptersDir}/gateway.override.json:/app/.kb/kb.config.override.json:ro`));
+    const gwExecUrls = fixturePass.argvCalls.filter((a) => a[0] === 'exec').map((a) => a[5]);
+    assert.deepEqual(gwExecUrls, ['http://127.0.0.1:4000/health']);
   } finally {
     rmSync(adaptersDir, { recursive: true, force: true });
   }

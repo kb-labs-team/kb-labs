@@ -197,12 +197,16 @@ while true; do
       if [ "$status" = "running" ]; then
         all_ok=1
         for url in "${health_urls[@]}"; do
+          if [ "$(date +%s)" -ge "$deadline" ]; then
+            all_ok=0
+            break
+          fi
           if ! probe_http_in_container "$cid" "$url" "$health_secret"; then
             all_ok=0
             break
           fi
         done
-        if [ "$all_ok" -eq 1 ]; then
+        if [ "$all_ok" -eq 1 ] && [ "$(date +%s)" -lt "$deadline" ]; then
           echo "Smoke check passed for ${image_name} (status=${status}, health=200)"
           exit 0
         fi
