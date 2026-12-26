@@ -70,6 +70,32 @@ describe('use-auth-queries runtime normalizers', () => {
     expect(seenHeaders).toEqual(['stale-csrf', 'rotated-csrf']);
   });
 
+  it('does not attach X-CSRF-Token on cross-origin mutating 401 retries', async () => {
+    document.cookie = 'kb_csrf=host-only-csrf; path=/';
+    const seenHeaders: Array<string | null> = [];
+    const mockFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/auth/refresh')) {
+        document.cookie = 'kb_csrf=rotated-host-csrf; path=/';
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      seenHeaders.push(new Headers(init?.headers).get('X-CSRF-Token'));
+      if (seenHeaders.length === 1) {
+        return new Response(JSON.stringify({ ok: false }), { status: 401 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const res = await authAwareFetchAdapter('https://cross-origin.example/api/v1/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'test' }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(seenHeaders).toEqual([null, null]);
+  });
+
   // case: S-103.8
   it('normalizes API tokens envelopes', () => {
     const token = { tokenId: 'tok-1', name: 'CI', issuedAt: 1 };

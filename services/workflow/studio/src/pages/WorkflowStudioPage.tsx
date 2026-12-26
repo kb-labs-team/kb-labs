@@ -427,6 +427,12 @@ export default function WorkflowStudioPage({
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('new') === '1';
   const isNewRoute = isNewFromUrl || windowHasNew;
+  const newNameFromUrl =
+    searchParams.get('name')?.trim() ||
+    (typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('name')?.trim()
+      : undefined) ||
+    undefined;
 
   const [gallerySelectedId, setGallerySelectedId] = useState<string | null>(null);
   const [galleryItems, setGalleryItems] = useState<AuthoringWorkflowSummaryWire[]>([]);
@@ -521,6 +527,7 @@ export default function WorkflowStudioPage({
   const identityEpochRef = useRef(0);
   const lastSeenIdentityRef = useRef(activeIdentityKey);
   const prevIdentityRef = useRef(activeIdentityKey);
+  const prevIsNewRouteRef = useRef(isNewRoute);
   const loadedSourceIdentityRef = useRef<string | null>(
     initialYaml !== undefined ? activeIdentityKey : null,
   );
@@ -557,6 +564,7 @@ export default function WorkflowStudioPage({
   const saveSeqRef = useRef(0);
   const testStepSeqRef = useRef(0);
   const aiProposalSeqRef = useRef(0);
+  const aiApproveSeqRef = useRef(0);
   const runsAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
   const detailInFlightKeyRef = useRef<string | null>(null);
@@ -691,13 +699,20 @@ export default function WorkflowStudioPage({
     };
   }, [showGallery, client]);
 
-  // Clear run-list/detail/overlay/associations/dry-run/pins/AI state whenever `(projectId, workflowId)` changes.
+  // Clear run-list/detail/overlay/associations/dry-run/pins/AI state whenever `(projectId, workflowId)`
+  // or the route mode (`?new=1` <-> existing) changes.
   // Runs BEFORE the source-loading effect so switching existing <-> new always resets before loading.
   useEffect(() => {
-    if (prevIdentityRef.current === activeIdentityKey) {
+    const identityChanged = prevIdentityRef.current !== activeIdentityKey;
+    const routeModeChanged = prevIsNewRouteRef.current !== isNewRoute;
+    if (!identityChanged && !routeModeChanged) {
       return;
     }
     prevIdentityRef.current = activeIdentityKey;
+    prevIsNewRouteRef.current = isNewRoute;
+    if (routeModeChanged && !identityChanged) {
+      identityEpochRef.current += 1;
+    }
     runsAbortRef.current?.abort();
     detailAbortRef.current?.abort();
     detailInFlightKeyRef.current = null;
@@ -711,6 +726,7 @@ export default function WorkflowStudioPage({
     testStepSeqRef.current += 1;
     dryRunSeqRef.current += 1;
     aiProposalSeqRef.current += 1;
+    aiApproveSeqRef.current += 1;
     fetchedDetailKeysRef.current.clear();
     invalidateValidation();
     if (initialYaml === undefined) {
@@ -771,7 +787,7 @@ export default function WorkflowStudioPage({
           : null;
       const switchedIntoNew = loadedSourceRouteModeRef.current !== 'new';
       if (pending || loadedSourceIdentityRef.current !== reqIdentityKey || switchedIntoNew || !state.lastValidSpec) {
-        const draft = pending ?? buildNewDraftSourceResponse(reqWorkflowId, activeTemplateIdFromUrl);
+        const draft = pending ?? buildNewDraftSourceResponse(reqWorkflowId, activeTemplateIdFromUrl, newNameFromUrl);
         if (pending) {
           pendingNewDraftRef.current = null;
         }
@@ -1450,8 +1466,10 @@ export default function WorkflowStudioPage({
         payload: draft,
       });
       if (!workflowIdProp) {
+        const trimmedName = payload.name.trim();
+        const nameParam = trimmedName ? `&name=${encodeURIComponent(trimmedName)}` : '';
         navigate(
-          `/p/workflows/studio/${encodeURIComponent(payload.workflowId)}?new=1&tpl=${encodeURIComponent(payload.templateId)}`,
+          `/p/workflows/studio/${encodeURIComponent(payload.workflowId)}?new=1&tpl=${encodeURIComponent(payload.templateId)}${nameParam}`,
         );
       }
     },
@@ -2324,6 +2342,7 @@ export default function WorkflowStudioPage({
       expectedDigest: string;
       expectedRevision: number;
     }) => {
+      const approveSeq = ++aiApproveSeqRef.current;
       const req = {
         workflowId: activeWorkflowIdRef.current,
         identityKey: activeIdentityRef.current,
@@ -2344,7 +2363,7 @@ export default function WorkflowStudioPage({
           req.workflowId !== activeWorkflowIdRef.current ||
           req.identityKey !== activeIdentityRef.current ||
           req.epoch !== identityEpochRef.current ||
-          req.aiSeq !== aiProposalSeqRef.current
+          approveSeq !== aiApproveSeqRef.current
         ) {
           return;
         }
@@ -2361,7 +2380,7 @@ export default function WorkflowStudioPage({
               req.workflowId !== activeWorkflowIdRef.current ||
               req.identityKey !== activeIdentityRef.current ||
               req.epoch !== identityEpochRef.current ||
-              req.aiSeq !== aiProposalSeqRef.current
+              approveSeq !== aiApproveSeqRef.current
             ) {
               return;
             }
@@ -2392,7 +2411,7 @@ export default function WorkflowStudioPage({
           req.workflowId !== activeWorkflowIdRef.current ||
           req.identityKey !== activeIdentityRef.current ||
           req.epoch !== identityEpochRef.current ||
-          req.aiSeq !== aiProposalSeqRef.current
+          approveSeq !== aiApproveSeqRef.current
         ) {
           return;
         }
@@ -2410,7 +2429,7 @@ export default function WorkflowStudioPage({
           req.workflowId === activeWorkflowIdRef.current &&
           req.identityKey === activeIdentityRef.current &&
           req.epoch === identityEpochRef.current &&
-          req.aiSeq === aiProposalSeqRef.current
+          approveSeq === aiApproveSeqRef.current
         ) {
           setAiSubmitting(false);
         }

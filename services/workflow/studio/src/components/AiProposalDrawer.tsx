@@ -494,6 +494,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                           <UIButton
                             size="sm"
                             variant={isAccepted ? 'primary' : 'default'}
+                            disabled={submitting}
                             icon={<Check size={12} aria-hidden="true" />}
                             aria-pressed={isAccepted}
                             aria-disabled={isBlocked ? 'true' : undefined}
@@ -505,6 +506,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                           <UIButton
                             size="sm"
                             danger={isRejected}
+                            disabled={submitting}
                             icon={<X size={12} aria-hidden="true" />}
                             aria-pressed={isRejected}
                             onClick={() => handleReject(op)}
@@ -514,6 +516,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                           </UIButton>
                           <UIButton
                             size="sm"
+                            disabled={submitting}
                             icon={<Edit3 size={12} aria-hidden="true" />}
                             onClick={() => handleStartTweak(op)}
                             data-testid={`ai-tweak-${op.opId}`}
