@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 /**
  * docs-staleness.mjs — find doc pages affected by changed code or QA scenario files
+ *
+ * Modes:
+ *   stdin / CHANGED_FILES (default) — outputs JSON `{ affected: [...] }`
+ *   --git-diff [--committed-only] [--base <ref>] — collects changed files from git diff
+ *   --summary — prints concise non-blocking reminder to stderr for pages not yet updated
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import path, { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { extractC4DiagramPaths, extractC4DiagramUsagesFromMdx } from '../lib/c4-diagram-paths.mjs';
 import {
   cliReferenceSources,
   commandSources,
@@ -12,9 +20,95 @@ import {
   sdkExportSources,
   sourceFragmentSources,
 } from '../lib/doc-source-map.mjs';
+import { isPageUpdatedInFiles } from './docs-bot-reconcile.mjs';
 
-const cwd = process.cwd();
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const cwd = path.resolve(scriptDir, '..');
+const repoRoot = path.resolve(cwd, '../../../..');
 const sitemapPath = join(cwd, 'sitemap.config.json');
+const c4FilePath = join(cwd, 'lib', 'c4-diagrams.ts');
+
+function parseArgs(argv) {
+  const args = {
+    gitDiff: false,
+    committedOnly: false,
+    summary: false,
+    base: null,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--git-diff') args.gitDiff = true;
+    else if (token === '--committed-only') args.committedOnly = true;
+    else if (token === '--summary') args.summary = true;
+    else if (token === '--base' && argv[i + 1]) {
+      args.base = argv[i + 1];
+      i += 1;
+    }
+  }
+  return args;
+}
+
+function runGitLines(gitArgs) {
+  const output = execFileSync('git', gitArgs, {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  return output.split('\n').map((f) => f.trim()).filter(Boolean);
+}
+
+function collectGitDiffFiles({ base, committedOnly }) {
+  const files = new Set();
+  const candidates = base ? [base] : ['origin/master', 'master', 'HEAD~1'];
+
+  for (const ref of candidates) {
+    try {
+      for (const file of runGitLines(['diff', '--name-only', `${ref}...HEAD`])) {
+        files.add(file);
+      }
+      break;
+    } catch {
+      // Try next base candidate gracefully
+    }
+  }
+
+  if (!committedOnly) {
+    for (const gitArgs of [['diff', '--name-only'], ['diff', '--cached', '--name-only']]) {
+      try {
+        for (const file of runGitLines(gitArgs)) {
+          files.add(file);
+        }
+      } catch {
+        // Ignore git diff errors in non-standard worktrees
+      }
+    }
+  }
+
+  return [...files];
+}
+
+async function readStdinText() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function collectInputFiles(args) {
+  if (args.gitDiff) {
+    return collectGitDiffFiles(args);
+  }
+  if (!process.stdin.isTTY) {
+    const stdinText = await readStdinText();
+    const lines = stdinText.split('\n').map((f) => f.trim()).filter(Boolean);
+    if (lines.length > 0) return lines;
+  }
+  if (process.env.CHANGED_FILES) {
+    return process.env.CHANGED_FILES.split(/[\n\r\s]+/).map((f) => f.trim()).filter(Boolean);
+  }
+  return [];
+}
 
 function globToRegExp(glob) {
   let regex = '^';
@@ -88,6 +182,7 @@ function collectSourceReferences(pages) {
   const pageBySlug = new Map(pages.map((page) => [page.slug, page]));
   const refs = [];
   const contentRoot = join(cwd, 'content', 'en');
+  const { diagrams: c4Diagrams } = extractC4DiagramPaths(c4FilePath);
 
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -123,6 +218,12 @@ function collectSourceReferences(pages) {
         for (const pkg of sdkExportSources) {
           refs.push({ page, sourceFile: pkg.packageJson, refName: `SdkExports:${pkg.name}` });
           for (const ep of pkg.entrypoints) refs.push({ page, sourceFile: ep.source, refName: `SdkExports:${pkg.name}` });
+        }
+      }
+      for (const diagramId of extractC4DiagramUsagesFromMdx(content)) {
+        const diagramPaths = c4Diagrams.get(diagramId) ?? [];
+        for (const sourceFile of diagramPaths) {
+          refs.push({ page, sourceFile, refName: `C4Diagram:${diagramId}` });
         }
       }
     }
@@ -161,13 +262,50 @@ function addOrUpgradeMatch(affectedMap, page, file, matchKind, matchedOwner, spe
   }
 }
 
-function main() {
-  const changedFiles = readFileSync(0, 'utf8').split('\n').map((f) => f.trim()).filter(Boolean);
+function needsSourceCheckReminder(pending) {
+  return pending.some((entry) =>
+    (entry.sourceReferences ?? []).some((ref) =>
+      ref === 'CliReference'
+      || ref === 'ErrorCatalog'
+      || ref === 'NodePolicy'
+      || ref.startsWith('SdkExports:')
+      || Boolean(commandSources[ref]),
+    ),
+  );
+}
+
+function printSummary(affected, changedFiles) {
+  const fileSet = new Set(changedFiles);
+  const pending = affected.filter((page) => !isPageUpdatedInFiles(page, fileSet));
+  if (pending.length === 0) return;
+
+  const lines = [
+    `[docs-staleness] ${pending.length} doc page(s) may need review for your changes:`,
+    ...pending.map((page) => {
+      const refs = page.sourceReferences?.length ? ` (${page.sourceReferences.join(', ')})` : '';
+      return `  - [${page.matchKind}/${page.stalenessRisk}] ${page.slug}${refs} <- ${page.matchedFiles.slice(0, 3).join(', ')}`;
+    }),
+  ];
+
+  if (needsSourceCheckReminder(pending)) {
+    lines.push('[docs-staleness] Generated snapshot sources touched — run: pnpm --filter @kb-labs/docs-site docs:source-check');
+  }
+  lines.push('[docs-staleness] Update the doc page(s) or explain no-change & resolve Docs Bot threads before merge.');
+  process.stderr.write(`${lines.join('\n')}\n`);
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const changedFiles = await collectInputFiles(args);
+
   if (changedFiles.length === 0) {
-    process.stdout.write(JSON.stringify({ affected: [] }));
+    if (!args.summary) process.stdout.write(JSON.stringify({ affected: [] }));
     process.exit(0);
   }
   if (!existsSync(sitemapPath)) {
+    if (args.summary) {
+      process.exit(0);
+    }
     process.stderr.write('sitemap.config.json not found\n');
     process.exit(1);
   }
@@ -219,6 +357,11 @@ function main() {
       || (riskRank[a.stalenessRisk] ?? 1) - (riskRank[b.stalenessRisk] ?? 1)
       || a.slug.localeCompare(b.slug);
   });
+
+  if (args.summary) {
+    printSummary(affected, changedFiles);
+    return;
+  }
 
   process.stdout.write(JSON.stringify({ affected }, null, 2));
 }

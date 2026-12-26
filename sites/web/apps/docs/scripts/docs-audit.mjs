@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path, { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import matter from 'gray-matter';
+import { extractC4DiagramPaths, extractC4DiagramUsagesFromMdx } from '../lib/c4-diagram-paths.mjs';
 import { computeSourceHash, extractSourceDirectives, syncDocSources } from '../lib/expand-doc-sources.mjs';
 import { createHeadingSlugger } from '../lib/slugify.mjs';
 
@@ -386,6 +387,49 @@ function main() {
         const decodedHash = decodeURIComponent(hash);
         if (!targetAnchors.has(decodedHash)) {
           items.push({ target: info.sourcePath, severity: 'error', message: `Broken anchor "${href}" (heading "#${decodedHash}" not found on "${targetRoute}")` });
+        }
+      }
+    }
+  }
+
+  // 10. C4 diagram paths and MDX usage validation
+  const c4FilePath = join(cwd, 'lib/c4-diagrams.ts');
+  const { diagrams: c4Diagrams, allEntries: c4PathEntries } = extractC4DiagramPaths(c4FilePath);
+  if (c4PathEntries.length === 0) {
+    items.push({
+      target: 'lib/c4-diagrams.ts',
+      severity: 'error',
+      message: 'No repo paths extracted from lib/c4-diagrams.ts (parser drift or empty diagram definitions)',
+    });
+  } else {
+    for (const { diagramId, path: relPath } of c4PathEntries) {
+      if (!existsSync(join(repoRoot, relPath))) {
+        items.push({
+          target: 'lib/c4-diagrams.ts',
+          severity: 'error',
+          message: `C4 diagram "${diagramId}" references non-existent repo path "${relPath}"`,
+        });
+      }
+    }
+    for (const [slug, entry] of parsedEnBySlug) {
+      for (const diagramId of extractC4DiagramUsagesFromMdx(entry.content)) {
+        if (!c4Diagrams.has(diagramId)) {
+          items.push({
+            target: `content/en/${slug}.mdx`,
+            severity: 'error',
+            message: `Unknown C4Diagram id "${diagramId}" (not defined in lib/c4-diagrams.ts)`,
+          });
+        }
+      }
+    }
+    for (const [slug, entry] of parsedRuBySlug) {
+      for (const diagramId of extractC4DiagramUsagesFromMdx(entry.content)) {
+        if (!c4Diagrams.has(diagramId)) {
+          items.push({
+            target: `content/ru/${slug}.mdx`,
+            severity: 'error',
+            message: `Unknown C4Diagram id "${diagramId}" (not defined in lib/c4-diagrams.ts)`,
+          });
         }
       }
     }
