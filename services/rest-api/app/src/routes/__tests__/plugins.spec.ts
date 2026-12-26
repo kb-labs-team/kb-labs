@@ -81,13 +81,23 @@ vi.mock('../../middleware/metrics', () => ({
 
 vi.mock('node:fs/promises');
 
-vi.mock('node:fs', async (importOriginal) => ({
-  // Real module underneath: the state-dir resolver reached through core-registry needs realpath.
-  ...(await importOriginal<typeof import('node:fs')>()),
-  existsSync: vi.fn().mockReturnValue(true),
-  statSync: vi.fn().mockReturnValue({ isFile: () => true, size: 42, mtimeMs: 42 }),
-  createReadStream: vi.fn().mockReturnValue(Buffer.from('fake-chunk')),
-}));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    // Real module underneath: the state-dir resolver reached through core-registry needs realpath,
+    // and trust checks need real existsSync for marketplace lock/trust files.
+    ...actual,
+    existsSync: vi.fn((filePath: fsSync.PathLike) => {
+      const value = String(filePath);
+      if (value.includes('marketplace.lock') || value.includes('marketplace-trust.json')) {
+        return actual.existsSync(filePath);
+      }
+      return true;
+    }),
+    statSync: vi.fn().mockReturnValue({ isFile: () => true, size: 42, mtimeMs: 42 }),
+    createReadStream: vi.fn().mockReturnValue(Buffer.from('fake-chunk')),
+  };
+});
 
 const BASE_CONFIG: RestApiConfig = {
   port: 3000,
@@ -168,7 +178,7 @@ function createMockSnapshot(manifests: Array<{
     ttlMs: 60_000,
     partial: false,
     stale: false,
-    source: { platformVersion: 'test', cwd: process.cwd() },
+    source: { platformVersion: 'test', cwd: path.join(os.tmpdir(), 'kb-rest-api-plugins-spec-mock-root') },
     corrupted: false,
     plugins: [],
     observations: [],
@@ -204,9 +214,12 @@ describe('registerPluginRoutes', () => {
   let app: ReturnType<typeof Fastify>;
   let readiness: ReadinessState;
   let fsAccessMock: any;
+  let previousPlatformRoot: string | undefined;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    previousPlatformRoot = process.env.KB_PLATFORM_ROOT;
+    delete process.env.KB_PLATFORM_ROOT;
     app = Fastify({ logger: false });
     registerEnvelopeMiddleware(app, BASE_CONFIG);
     readiness = createMockReadinessState();
@@ -217,6 +230,11 @@ describe('registerPluginRoutes', () => {
   });
 
   afterEach(async () => {
+    if (previousPlatformRoot === undefined) {
+      delete process.env.KB_PLATFORM_ROOT;
+    } else {
+      process.env.KB_PLATFORM_ROOT = previousPlatformRoot;
+    }
     await app.close();
   });
 
@@ -797,14 +815,22 @@ describe('registerPluginRoutes', () => {
 
 describe('registerPluginSnapshotRoutes', () => {
   let app: ReturnType<typeof Fastify>;
+  let previousPlatformRoot: string | undefined;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    previousPlatformRoot = process.env.KB_PLATFORM_ROOT;
+    delete process.env.KB_PLATFORM_ROOT;
     app = Fastify({ logger: false });
     registerEnvelopeMiddleware(app, BASE_CONFIG);
   });
 
   afterEach(async () => {
+    if (previousPlatformRoot === undefined) {
+      delete process.env.KB_PLATFORM_ROOT;
+    } else {
+      process.env.KB_PLATFORM_ROOT = previousPlatformRoot;
+    }
     await app.close();
   });
 

@@ -110,7 +110,7 @@ describe('DiscoveryManager', () => {
       expect.objectContaining({ severity: 'error', context: expect.objectContaining({ pluginId: '@kb-labs/missing-handler', entityId: 'missing camel' }) }),
     ]));
     expect(result.diagnostics.filter(event => event.code === 'COMMAND_HANDLER_MISSING')[0]?.remediation)
-      .toContain('kb marketplace plugins doctor');
+      .toContain('kb marketplace doctor');
   });
 
   it('associates missing shared-store diagnostics with the pinned plugin', async () => {

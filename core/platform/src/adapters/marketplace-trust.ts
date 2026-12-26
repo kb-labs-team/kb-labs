@@ -338,6 +338,9 @@ function entryRequiresTrustApproval(entry: Record<string, unknown>): boolean {
   if (source === 'platform' || source === 'workspace') {
     return entry.trust === 'untrusted';
   }
+  if (source === 'marketplace' && entry.managedBy === 'release-default') {
+    return entry.trust === 'untrusted';
+  }
   if (source === 'local') {
     return true;
   }

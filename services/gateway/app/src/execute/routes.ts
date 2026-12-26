@@ -500,7 +500,19 @@ export function registerExecuteRoutes(
       if (!containerIsolationActive) {
         const platformRoot = process.env.KB_PLATFORM_ROOT ?? process.cwd();
         const projectRoot = projectId ? await options.resolveProjectRoot?.(projectId) : undefined;
-        const pluginManifest = options.getManifests?.().find((entry) => entry.pluginId === pluginId)?.manifest;
+        let pluginManifest;
+        try {
+          pluginManifest = options.getManifests?.().find((entry) => entry.pluginId === pluginId)?.manifest;
+        } catch {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: pluginAccessPermissionId(pluginId) },
+              message: `Plugin catalog is unavailable while verifying execution access for "${pluginId}".`,
+              correlationId: String(request.id),
+            }),
+          });
+        }
         const approval = isPluginExecutionApprovedForRoots(pluginId, {
           platformRoot,
           ...(projectRoot ? { projectRoot } : {}),

@@ -1258,6 +1258,12 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   ): Promise<InstallResultEntry> {
     const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
     const absPath = path.resolve(scopeRoot, packagePath);
+    const lexicalOutsideScope = !isPathInside(path.resolve(scopeRoot), absPath);
+    if (lexicalOutsideScope && !(opts?.external === true && this.allowLocalPaths)) {
+      throw new Error(
+        `Path "${packagePath}" is outside ${ctx.scope} root "${scopeRoot}" — refusing to link`,
+      );
+    }
     const realScopeRoot = await fs.realpath(scopeRoot);
     const realAbsPath = await fs.realpath(absPath);
     const realStat = await fs.stat(realAbsPath);

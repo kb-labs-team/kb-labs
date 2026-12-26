@@ -348,4 +348,63 @@ describe('marketplace-trust', () => {
       }).approved,
     ).toBe(false);
   });
+
+  it('allows sealed release-default marketplace entries unless explicitly marked untrusted', () => {
+    const platformRoot = makeTempRoot();
+    mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
+    writeFileSync(
+      path.join(platformRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/default-plugin': {
+            source: 'marketplace',
+            managedBy: 'release-default',
+            signatureStatus: 'unsigned',
+            enabled: true,
+          },
+          '@kb-labs/default-plugin-untrusted': {
+            source: 'marketplace',
+            managedBy: 'release-default',
+            signatureStatus: 'unsigned',
+            trust: 'untrusted',
+            enabled: true,
+          },
+          '@vendor/unsigned-plugin': {
+            source: 'marketplace',
+            signatureStatus: 'unsigned',
+            enabled: true,
+          },
+        },
+        adapters: {
+          '@kb-labs/adapters-sqlite': {
+            source: 'marketplace',
+            managedBy: 'release-default',
+            signatureStatus: 'unsigned',
+            enabled: true,
+          },
+          '@kb-labs/adapters-sqlite-untrusted': {
+            source: 'marketplace',
+            managedBy: 'release-default',
+            signatureStatus: 'unsigned',
+            trust: 'untrusted',
+            enabled: true,
+          },
+          '@vendor/unsigned-adapter': {
+            source: 'marketplace',
+            signatureStatus: 'unsigned',
+            enabled: true,
+          },
+        },
+      }),
+    );
+
+    expect(getInstalledAdapterTrustBlockReason('@kb-labs/adapters-sqlite', platformRoot)).toBeUndefined();
+    expect(getInstalledAdapterTrustBlockReason('@kb-labs/adapters-sqlite-untrusted', platformRoot)).toContain('untrusted');
+    expect(getInstalledAdapterTrustBlockReason('@vendor/unsigned-adapter', platformRoot)).toContain('untrusted');
+
+    expect(isPluginExecutionApprovedForRoots('@kb-labs/default-plugin', { platformRoot }).approved).toBe(true);
+    expect(isPluginExecutionApprovedForRoots('@kb-labs/default-plugin-untrusted', { platformRoot }).approved).toBe(false);
+    expect(isPluginExecutionApprovedForRoots('@vendor/unsigned-plugin', { platformRoot }).approved).toBe(false);
+  });
 });
