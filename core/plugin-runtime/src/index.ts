@@ -112,7 +112,9 @@ export {
 export {
   wrapMcpClient,
   getMcpClientFactory,
+  isAutomationMcpCaller,
   setMcpClientFactory,
+  type McpAutomationContext,
   type McpClientFactory,
   type McpClientFactoryInput,
 } from './platform/mcp-governance.js';

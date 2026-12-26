@@ -96,6 +96,18 @@ export const ApprovalReviewItemSchema = z.object({
   decisions: z.boolean().optional(),
 })
 
+/** Input schema for `builtin:wait-event` step (`spec.with`, ADR-0071). */
+export const WaitEventStepInputSchema = z.object({
+  event: z.string().min(1),
+  match: z.record(z.string(), z.unknown()).optional(),
+  correlationKey: z.string().min(1),
+  timeoutMs: z.number().int().positive(),
+  lookbackMs: z.number().int().nonnegative().optional(),
+  onTimeout: z.enum(['fail', 'continue']).default('fail'),
+})
+
+export type WaitEventStepInput = z.infer<typeof WaitEventStepInputSchema>
+
 // ─── Step spec ───────────────────────────────────────────────────────────────
 
 export const StepSpecSchema = z
@@ -107,6 +119,7 @@ export const StepSpecSchema = z
         z.literal('builtin:approval'),
         z.literal('builtin:gate'),
         z.literal('builtin:workspace-patch'),
+        z.literal('builtin:wait-event'),
         // CLI command form — the resolver matches the part after `command:`
         // verbatim against a manifest command path (e.g. `review run`,
         // `agent trace stats show`), which contains spaces. Allow them here.
@@ -177,12 +190,15 @@ export const JobHooksSchema = z
   })
   .optional()
 
+export const JobOutputDeclarationSchema = z.object({ source: z.string() }).or(z.string())
+
 export const JobSpecSchema = z.object({
   runsOn: z.enum(['local', 'sandbox']),
   target: ExecutionTargetSchema.optional(),
   isolation: IsolationProfileSchema.optional(),
   concurrency: JobConcurrencySchema.optional(),
   steps: z.array(StepSpecSchema).min(1),
+  outputs: z.record(z.string(), JobOutputDeclarationSchema).optional(),
   artifacts: JobArtifactsSchema,
   hooks: JobHooksSchema,
   if: z.string().optional(),
@@ -333,13 +349,16 @@ export const JobRunSchema = z.object({
   blocked: z.boolean().optional(),
   priority: z.enum(['high', 'normal', 'low']).optional(),
   if: z.string().optional(),
+  outputs: z.record(z.string(), z.unknown()).optional(),
+  outputDeclarations: z.record(z.string(), JobOutputDeclarationSchema).optional(),
   steps: z.array(StepRunSchema),
 })
 
 export const RunTriggerSchema = z.object({
-  type: z.enum(['manual', 'webhook', 'push', 'schedule', 'workflow']),
+  type: z.enum(['manual', 'webhook', 'push', 'schedule', 'workflow', 'event']),
   actor: z.string().optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   parentRunId: z.string().optional(),
   parentJobId: z.string().optional(),
   parentStepId: z.string().optional(),
@@ -371,9 +390,20 @@ export const InitiatingPrincipalRefSchema = z.object({
   submittedExecutionCeiling: z.array(z.string()).readonly().optional(),
 })
 
+export const ExecutionAuthoritySchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('interactive'), principal: InitiatingPrincipalRefSchema }),
+  z.object({
+    kind: z.literal('automation'),
+    grantId: z.string().min(1),
+    automationId: z.string().min(1),
+    trigger: z.enum(['cron', 'webhook', 'event']),
+  }),
+])
+
 export const RunMetadataSchema = z.object({
   workflowRegistrationId: z.string().uuid().optional(),
   idempotencyKey: IdempotencyKeySchema.optional(),
+  admissionKey: z.string().min(1).optional(),
   concurrencyGroup: ConcurrencyGroupSchema.optional(),
   target: ExecutionTargetSchema.optional(),
   isolation: IsolationProfileSchema.optional(),
@@ -403,6 +433,12 @@ export const RunMetadataSchema = z.object({
   workspaceOwnerRunId: z.string().optional(),
   /** Sanitized initiating credential reference for async step authority continuity (ADR-0063 §4.5). */
   initiatingPrincipal: InitiatingPrincipalRefSchema.optional(),
+  /** Discriminated execution authority persisted across async dispatch and child runs (ADR-0071). */
+  executionAuthority: ExecutionAuthoritySchema.optional(),
+  /** Cross-plane correlation, event, and delivery identifiers (ADR-0071). */
+  correlationId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+  deliveryId: z.string().min(1).optional(),
   /** Narrowed authority ceiling inherited from parent workflow run (ADR-0063 §4.5). */
   parentExecutionAuthority: z.array(z.string()).optional(),
 })

@@ -45,10 +45,35 @@ import type {
   McpToolPage,
   McpToolSearchInput,
 } from "@kb-labs/core-platform";
+import type { NodeRoutedMcpGuard } from "./node-routed-mcp-guard.js";
 
 const RPC_TIMEOUT_MS = 10_000;
 const MAX_PAGES = 20;
 const MAX_TOOLS = 2_000;
+const DISCOVERY_TOOL_SENTINEL = "__discover__";
+
+function qualifyToolName(serverId: string, toolName: string): string {
+  return toolName.includes(":") ? toolName : `${serverId}:${toolName}`;
+}
+
+function isToolAuthorizedByGrant(
+  serverId: string,
+  grantAllowedTools: readonly string[],
+  qualifiedToolName: string,
+): boolean {
+  const serverWildcard = `${serverId}:*`;
+  return grantAllowedTools.some(
+    (entry) => entry === serverWildcard || entry === qualifiedToolName,
+  );
+}
+
+export interface PlatformMcpClientAutomationContext {
+  readonly projectId: string;
+  readonly assignedNodeId: string;
+  readonly leaseEpoch: number;
+  readonly grantId: string;
+  readonly grantAllowedTools: readonly string[];
+}
 
 export interface PlatformMcpClientOptions {
   readonly platformRoot: string;
@@ -59,6 +84,15 @@ export interface PlatformMcpClientOptions {
   readonly userId?: string;
   /** True only for verified non-delegated human executions (never PAT/cron/webhook). */
   readonly allowPersonalServers?: boolean;
+  /** Optional node-routed MCP governance guard enforced before every tool call. */
+  readonly nodeRoutedGuard?: NodeRoutedMcpGuard;
+  /** Authoritative resolver for a server's bound `(projectId, assignedNodeId)` route. */
+  readonly resolveServerBinding?: (serverId: string) => {
+    readonly projectId?: string;
+    readonly assignedNodeId?: string;
+  } | undefined;
+  /** Automation execution context; disables personal user-scoped servers unconditionally. */
+  readonly automationContext?: PlatformMcpClientAutomationContext;
   readonly trustedBuiltinUrl?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly proposeHandler?: (input: McpChangeProposalInput) => Promise<McpProposalReceipt>;
@@ -546,9 +580,13 @@ export class PlatformMcpClient implements IMcpClient {
       readMcpServersFile(`${this.options.projectStateDir}/agents/mcp-servers.json`),
     ]);
 
+    // Automation runs must never reach personal user-scoped MCP servers.
+    const allowPersonalServers = this.options.automationContext || this.options.nodeRoutedGuard
+      ? false
+      : Boolean(this.options.allowPersonalServers);
     let userServers: McpServerConfig[] = [];
     if (
-      this.options.allowPersonalServers
+      allowPersonalServers
       && this.options.tenantId
       && this.options.userId
     ) {
@@ -571,11 +609,124 @@ export class PlatformMcpClient implements IMcpClient {
     return mergeEffectiveMcpServers(platformServers, projectServers, userServers);
   }
 
+  private pickDiscoveryToolName(server: EffectiveMcpServerConfig): string {
+    const ctx = this.options.automationContext;
+    if (!ctx) {
+      return DISCOVERY_TOOL_SENTINEL;
+    }
+    const serverPrefix = `${server.id}:`;
+    const serverWildcard = `${server.id}:*`;
+    const manifestAllowedTools = server.allowedTools.map((entry) =>
+      entry === "*" ? entry : qualifyToolName(server.id, entry),
+    );
+
+    // Prefer a tool allowed by both manifest and grant so `authorizeToolCall()`
+    // enforces binding, lease, revocation, and SSRF checks without rejecting
+    // legitimate automation discovery calls.
+    for (const entry of manifestAllowedTools) {
+      if (entry === "*" || entry === serverWildcard) {
+        continue;
+      }
+      if (isToolAuthorizedByGrant(server.id, ctx.grantAllowedTools, entry)) {
+        return entry;
+      }
+    }
+
+    const manifestHasWildcard =
+      manifestAllowedTools.includes("*") || manifestAllowedTools.includes(serverWildcard);
+    if (manifestHasWildcard) {
+      for (const entry of ctx.grantAllowedTools) {
+        if (entry === serverWildcard || entry.startsWith(serverPrefix)) {
+          return entry;
+        }
+      }
+    }
+
+    return DISCOVERY_TOOL_SENTINEL;
+  }
+
+  private async assertNodeRoutedAuthorized(
+    server: EffectiveMcpServerConfig,
+    toolName: string,
+  ): Promise<void> {
+    if (!this.options.nodeRoutedGuard) {
+      return;
+    }
+
+    const ctx = this.options.automationContext;
+    if (!ctx) {
+      const reason = "nodeRoutedGuard requires automationContext to authorize MCP tool call.";
+      this.options.onAudit?.({
+        serverId: server.id,
+        toolName,
+        allowed: false,
+        reason,
+      });
+      throw Object.assign(new Error(reason), { code: "NODE_ROUTE_BINDING_MISMATCH" });
+    }
+
+    if (!ctx.projectId || !ctx.assignedNodeId) {
+      const reason = "nodeRoutedGuard requires non-empty automationContext projectId and assignedNodeId.";
+      this.options.onAudit?.({
+        serverId: server.id,
+        toolName,
+        allowed: false,
+        reason,
+      });
+      throw Object.assign(new Error(reason), { code: "NODE_ROUTE_BINDING_MISMATCH" });
+    }
+
+    const qualifiedToolName = qualifyToolName(server.id, toolName);
+    const manifestAllowedTools = server.allowedTools.map((entry) =>
+      entry === "*" ? entry : qualifyToolName(server.id, entry),
+    );
+    const binding = this.options.resolveServerBinding?.(server.id);
+
+    const decision = await this.options.nodeRoutedGuard.authorizeToolCall({
+      server: {
+        serverId: server.id,
+        projectId: binding?.projectId ?? "",
+        assignedNodeId: binding?.assignedNodeId ?? "",
+        scope: server.source,
+        enabled: server.enabled,
+        ...(server.url !== undefined ? { targetUrl: server.url } : {}),
+        manifestAllowedTools,
+      },
+      projectId: ctx.projectId,
+      assignedNodeId: ctx.assignedNodeId,
+      leaseEpoch: ctx.leaseEpoch,
+      grantId: ctx.grantId,
+      grantAllowedTools: ctx.grantAllowedTools,
+      toolName: qualifiedToolName,
+      isAutomation: true,
+    });
+
+    if (!decision.allowed) {
+      this.options.onAudit?.({
+        serverId: server.id,
+        toolName,
+        allowed: false,
+        reason: `${decision.code}: ${decision.reason}`,
+      });
+      throw Object.assign(
+        new Error(`MCP tool "${server.id}.${toolName}" blocked by node-routed guard: ${decision.reason}`),
+        { code: decision.code },
+      );
+    }
+  }
+
   private async withSession<T>(
     server: EffectiveMcpServerConfig,
     fn: (rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>) => Promise<T>,
     externalSignal?: AbortSignal,
+    options?: { toolName?: string; guardChecked?: boolean },
   ): Promise<T> {
+    if (!options?.guardChecked) {
+      await this.assertNodeRoutedAuthorized(
+        server,
+        options?.toolName ?? this.pickDiscoveryToolName(server),
+      );
+    }
     if (server.auth?.type === "oauth") {
       if (!this.options.oauthRpcHandler) {
         throw new Error(
@@ -628,6 +779,17 @@ export class PlatformMcpClient implements IMcpClient {
   }
 
   async searchTools(input: McpToolSearchInput = {}): Promise<McpToolPage> {
+    if (this.options.nodeRoutedGuard && !this.options.automationContext) {
+      const reason = "nodeRoutedGuard requires automationContext to discover MCP tools.";
+      this.options.onAudit?.({
+        serverId: input.serverId ?? "",
+        toolName: DISCOVERY_TOOL_SENTINEL,
+        allowed: false,
+        reason,
+      });
+      throw Object.assign(new Error(reason), { code: "NODE_ROUTE_BINDING_MISMATCH" });
+    }
+
     const servers = (await this.loadEffectiveServers()).filter(
       (server) => server.enabled && (!input.serverId || server.id === input.serverId),
     );
@@ -638,41 +800,60 @@ export class PlatformMcpClient implements IMcpClient {
       if (server.allowedTools.length === 0) {
         continue;
       }
+      await this.assertNodeRoutedAuthorized(server, this.pickDiscoveryToolName(server));
       const allowedSet = new Set(server.allowedTools);
-      const discovered = await this.withSession(server, async (rpc) => {
-        const list: McpToolInfo[] = [];
-        const seenCursors = new Set<string>();
-        let cursor: string | undefined;
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const result = await rpc("tools/list", cursor ? { cursor } : {});
-          if (isRecord(result) && Array.isArray(result.tools)) {
-            for (const entry of result.tools) {
-              if (!isRecord(entry) || typeof entry.name !== "string" || !allowedSet.has(entry.name)) {
-                continue;
+      const grantAllowedTools = this.options.nodeRoutedGuard
+        ? this.options.automationContext?.grantAllowedTools
+        : undefined;
+      const discovered = await this.withSession(
+        server,
+        async (rpc) => {
+          const list: McpToolInfo[] = [];
+          const seenCursors = new Set<string>();
+          let cursor: string | undefined;
+          for (let page = 0; page < MAX_PAGES; page++) {
+            const result = await rpc("tools/list", cursor ? { cursor } : {});
+            if (isRecord(result) && Array.isArray(result.tools)) {
+              for (const entry of result.tools) {
+                if (!isRecord(entry) || typeof entry.name !== "string" || !allowedSet.has(entry.name)) {
+                  continue;
+                }
+                if (
+                  grantAllowedTools
+                  && !isToolAuthorizedByGrant(
+                    server.id,
+                    grantAllowedTools,
+                    qualifyToolName(server.id, entry.name),
+                  )
+                ) {
+                  continue;
+                }
+                if (list.length >= MAX_TOOLS) {
+                  break;
+                }
+                list.push({
+                  serverId: server.id,
+                  name: entry.name,
+                  ...(typeof entry.description === "string" ? { description: entry.description } : {}),
+                  inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : {},
+                });
               }
-              if (list.length >= MAX_TOOLS) {
-                break;
-              }
-              list.push({
-                serverId: server.id,
-                name: entry.name,
-                ...(typeof entry.description === "string" ? { description: entry.description } : {}),
-                inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : {},
-              });
             }
+            const nextCursor =
+              isRecord(result) && typeof result.nextCursor === "string" && result.nextCursor.length > 0
+                ? result.nextCursor
+                : undefined;
+            if (!nextCursor || seenCursors.has(nextCursor) || list.length >= MAX_TOOLS) {
+              break;
+            }
+            seenCursors.add(nextCursor);
+            cursor = nextCursor;
           }
-          const nextCursor =
-            isRecord(result) && typeof result.nextCursor === "string" && result.nextCursor.length > 0
-              ? result.nextCursor
-              : undefined;
-          if (!nextCursor || seenCursors.has(nextCursor) || list.length >= MAX_TOOLS) {
-            break;
-          }
-          seenCursors.add(nextCursor);
-          cursor = nextCursor;
-        }
-        return list;
-      });
+          return list;
+        },
+        undefined,
+        { guardChecked: true },
+      );
       for (const tool of discovered) {
         if (queryTerms.length > 0) {
           const haystack = `${tool.serverId} ${tool.name} ${tool.description ?? ""}`.toLowerCase();
@@ -709,6 +890,8 @@ export class PlatformMcpClient implements IMcpClient {
       throw new Error(`MCP tool "${input.serverId}.${input.toolName}" is not enabled or allowed.`);
     }
 
+    await this.assertNodeRoutedAuthorized(server, input.toolName);
+
     this.options.onAudit?.({
       serverId: server.id,
       toolName: input.toolName,
@@ -723,6 +906,7 @@ export class PlatformMcpClient implements IMcpClient {
           arguments: input.arguments,
         }),
       input.signal,
+      { guardChecked: true },
     );
     const content = isRecord(result) && Array.isArray(result.content) ? result.content : [];
     const isError = isRecord(result) && result.isError === true ? true : undefined;

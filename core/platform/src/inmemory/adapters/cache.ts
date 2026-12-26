@@ -150,16 +150,85 @@ export class InMemoryCache implements ICache {
   // ═══════════════════════════════════════════════════════════════════════
 
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
-    // Use get() instead of store.has() so that expired entries are not treated
-    // as live. store.has() returns true for a key even after its TTL has elapsed,
-    // while get() evicts the entry and returns null — maintaining atomicity
-    // semantics: "set only if the key does not currently resolve to a value".
-    const existing = await this.get<T>(key);
-    if (existing !== null) {
-      return false;
+    // Synchronous check-and-insert with no await so concurrent callers sharing
+    // this cache instance (even through distinct facade objects such as
+    // ProjectScopedCache) cannot both observe an absent/expired key and win.
+    const entry = this.store.get(key);
+    if (entry) {
+      if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+        this.store.delete(key);
+      } else if (entry.value !== null) {
+        return false;
+      }
     }
 
-    await this.set(key, value, ttl);
+    const expiresAt = ttl ? Date.now() + ttl : null;
+    this.store.set(key, { value, expiresAt });
+    return true;
+  }
+
+  async refreshIfEquals(key: string, expectedValue: unknown, ttl?: number): Promise<boolean> {
+    // Synchronous check-and-update with no await so concurrent callers sharing
+    // this cache instance (even through distinct facade objects) cannot
+    // resurrect a missing/expired key or overwrite another owner's value.
+    const entry = this.store.get(key);
+    if (!entry) {
+      return false;
+    }
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return false;
+    }
+    if (entry.value !== expectedValue) {
+      return false;
+    }
+    if (ttl !== undefined) {
+      entry.expiresAt = ttl > 0 ? Date.now() + ttl : null;
+    }
+    return true;
+  }
+
+  async deleteIfEquals(key: string, expectedValue: unknown): Promise<boolean> {
+    // Synchronous check-and-delete with no await so concurrent callers sharing
+    // this cache instance (even through distinct facade objects) cannot delete
+    // a replacement owner's value.
+    const entry = this.store.get(key);
+    if (!entry) {
+      return false;
+    }
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return false;
+    }
+    if (entry.value !== expectedValue) {
+      return false;
+    }
+    this.store.delete(key);
+    return true;
+  }
+
+  async replaceIfEquals(
+    key: string,
+    expectedValue: unknown,
+    nextValue: unknown,
+    ttl?: number,
+  ): Promise<boolean> {
+    // Synchronous check-and-replace with no await so concurrent callers sharing
+    // this cache instance (even through distinct facade objects) cannot
+    // resurrect a missing/expired key or overwrite another owner's value.
+    const entry = this.store.get(key);
+    if (!entry) {
+      return false;
+    }
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return false;
+    }
+    if (entry.value !== expectedValue) {
+      return false;
+    }
+    const expiresAt = ttl !== undefined ? (ttl > 0 ? Date.now() + ttl : null) : entry.expiresAt;
+    this.store.set(key, { value: nextValue, expiresAt });
     return true;
   }
 

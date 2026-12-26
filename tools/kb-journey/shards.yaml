@@ -43,6 +43,7 @@ shards:
     tier: core
     description: Workflow controls and lifecycle
     specs:
+      - suites/workflows/async-automation.journey.yaml
       - suites/workflows/workflow-controls.journey.yaml
       - suites/workflows/workflow-lifecycle.journey.yaml
   - name: studio-live

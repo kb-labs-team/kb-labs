@@ -338,11 +338,15 @@ export type {
   IdpGroupMappingsStoreOptions,
 } from './idp-group-mappings-store.js';
 
-export { AutomationGrantsStore } from './automation-grants-store.js';
+export {
+  AutomationGrantsStore,
+  AutomationGrantConflictError,
+} from './automation-grants-store.js';
 export type {
   AutomationTriggerKind,
   AutomationGrantRecord,
   UpsertAutomationGrantInput,
+  RestoreAutomationGrantSnapshot,
   AutomationGrantMutationOptions,
   AutomationGrantsStoreOptions,
 } from './automation-grants-store.js';

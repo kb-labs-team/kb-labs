@@ -19,6 +19,7 @@ import {
 } from "@kb-labs/plugin-contracts";
 import { resolveProjectStateDir } from "@kb-labs/core-project-registry";
 import {
+  NodeRoutedMcpGuard,
   PlatformMcpClient,
   createProjectExecutionConfigResolver,
   requireProjectContext,
@@ -122,6 +123,13 @@ export interface ProjectRuntimeOptions
   previousExitCause?: string;
   /** Host snapshot of platform-wide optional components; omitted in an unrestricted development workspace. */
   components?: readonly PlatformComponent[];
+  /** Optional authoritative node-routed MCP guard for unattended automation calls. */
+  readonly mcpNodeRoutedGuard?: NodeRoutedMcpGuard;
+  /** Optional authoritative resolver returning a server's bound `(projectId, assignedNodeId)`. */
+  readonly resolveMcpServerBinding?: (serverId: string) => {
+    readonly projectId?: string;
+    readonly assignedNodeId?: string;
+  } | undefined;
 }
 
 /**
@@ -227,10 +235,20 @@ export async function createProjectRuntimeConfig(
         getManifests: () => ctx.runtime.catalog.snapshot().manifests,
       }),
     );
+    const failClosedMcpGuard = new NodeRoutedMcpGuard({
+      leaseVerifier: {
+        getCurrentLease: async () => null,
+      },
+      isGrantRevoked: async () => true,
+    });
     setMcpClientFactory((input) => {
       const projectStateDir = resolveProjectStateDir(options.projectRoot);
+      const isAutomationCall =
+        input.isAutomation === true || input.automationContext !== undefined;
       const allowPersonalServers =
-        input.allowPersonalServers === true && Boolean(input.tenantId && input.userId);
+        !isAutomationCall
+        && input.allowPersonalServers === true
+        && Boolean(input.tenantId && input.userId);
       return new PlatformMcpClient({
         platformRoot: ctx.platformRoot,
         projectStateDir,
@@ -274,6 +292,13 @@ export async function createProjectRuntimeConfig(
           }
           return payload.data.result;
         },
+        ...(isAutomationCall
+          ? {
+              nodeRoutedGuard: options.mcpNodeRoutedGuard ?? failClosedMcpGuard,
+              automationContext: input.automationContext,
+              resolveServerBinding: options.resolveMcpServerBinding,
+            }
+          : {}),
         proposeHandler: async (proposal) => {
           const rawOrigin = process.env.KB_GATEWAY_URL?.trim()
             || (Number(process.env.GATEWAY_PORT) > 0 ? `http://127.0.0.1:${process.env.GATEWAY_PORT}` : undefined);

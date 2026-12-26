@@ -12,11 +12,15 @@ export {
   logShowFlags, metricsFlags, runFlags, workflowRunFlags, runsListFlags, runsViewFlags, runsWatchFlags, runsRerunFlags,
   runsRestartFlags, runsCancelFlags, runsApproveFlags, runsLogsFlags, runsStatusFlags,
   lintFlags, defsListFlags, defsViewFlags,
+  triggersListFlags, triggersToggleFlags, triggersTestFlags, triggersImportFlags,
+  deliveriesListFlags, deliveriesReplayFlags,
 } from './command-flags'
 export type {
   WorkflowRunFlags, RunsListFlags, RunsViewFlags, RunsWatchFlags, RunsRerunFlags,
   RunsRestartFlags, RunsCancelFlags, RunsApproveFlags, RunsLogsFlags, RunsStatusFlags,
   LintFlags, DefsListFlags, DefsViewFlags, CreateFlags, JobStatusFlags, JobListFlags, LogShowFlags, CronsListFlags, CronsToggleFlags,
+  TriggersListFlags, TriggersToggleFlags, TriggersTestFlags, TriggersImportFlags,
+  DeliveriesListFlags, DeliveriesReplayFlags,
 } from './command-flags'
 export * from './service-commands'
 

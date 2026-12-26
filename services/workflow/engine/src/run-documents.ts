@@ -23,6 +23,8 @@ interface RunDocument extends BaseDocument {
   runId: string
   revision: number
   registrationId: string | null
+  admissionKey?: string | null
+  admissionDedupKey?: string
   nextRetryAt: number | null
   hasStartedRetry: boolean
   payload: string
@@ -45,6 +47,8 @@ export class WorkflowRunDocuments {
   private ready(): Promise<void> {
     this.collectionReady ??= this.database.ensureCollection(COLLECTION, { indexes: [
       { path: ['projectId', 'runId'], unique: true },
+      { path: ['projectId', 'admissionKey'] },
+      { path: 'admissionDedupKey', unique: true },
       { path: ['projectId', 'registrationId', 'nextRetryAt'] },
       { path: ['projectId', 'hasStartedRetry'] },
     ] }).catch((error: unknown) => {
@@ -57,6 +61,15 @@ export class WorkflowRunDocuments {
   async find(runId: string): Promise<RunDocument | null> {
     await this.ready()
     return (await this.database.find<RunDocument>(COLLECTION, { projectId: this.projectId, runId }, { limit: 1 }))[0] ?? null
+  }
+
+  async findByAdmissionKey(admissionKey: string): Promise<RunDocument | null> {
+    await this.ready()
+    return (await this.database.find<RunDocument>(
+      COLLECTION,
+      { projectId: this.projectId, admissionKey },
+      { limit: 1 },
+    ))[0] ?? null
   }
 
   async list(): Promise<RunDocument[]> {
@@ -132,12 +145,17 @@ export class WorkflowRunDocuments {
     await this.database.deleteById(COLLECTION, document.id)
   }
 
-  private fields(run: WorkflowRun): Pick<RunDocument, 'registrationId' | 'nextRetryAt' | 'hasStartedRetry' | 'payload'> {
+  private fields(run: WorkflowRun): Pick<RunDocument, 'registrationId' | 'admissionKey' | 'admissionDedupKey' | 'nextRetryAt' | 'hasStartedRetry' | 'payload'> {
     const due = !isTerminal(run.status, 'run') && !run.activityControlState
       ? run.jobs.flatMap((job) => hasPendingWorkflowRetry(job) ? [job.retryIntent.dueAt] : [])
       : []
+    const admissionKey = run.metadata?.admissionKey ?? null
     return {
       registrationId: run.metadata?.workflowRegistrationId ?? null,
+      admissionKey,
+      admissionDedupKey: admissionKey
+        ? `${this.projectId}:${admissionKey}`
+        : `unscoped:${this.projectId}:${run.id}`,
       nextRetryAt: due.length ? Math.min(...due) : null,
       hasStartedRetry: run.jobs.some((job) => job.recoveryPending || job.terminationPending || (!isTerminal(run.status, 'run') &&
         (job.retryIntent?.state === 'started' || (job.status === 'running' && !!job.executionOwnerId)))),

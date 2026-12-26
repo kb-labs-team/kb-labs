@@ -100,6 +100,9 @@ export const cacheIPCOperations = defineIPCOperations<ICache>()({
   zrangebyscore: 'unary',
   zrem: 'unary',
   setIfNotExists: 'unary',
+  refreshIfEquals: 'unary',
+  deleteIfEquals: 'unary',
+  replaceIfEquals: 'unary',
 });
 
 export type CacheIPCOperation = keyof typeof cacheIPCOperations;

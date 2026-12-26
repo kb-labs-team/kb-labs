@@ -783,6 +783,45 @@ describe('shellHandler environment isolation', () => {
       cleanup()
     }
   })
+
+  it('fails closed with WORKFLOW_SHELL_SANDBOX_REQUIRED when sandboxRequired is set without isolated sandbox runner', async () => {
+    vi.stubEnv('KB_ISOLATED_SANDBOX_RUNNER', '')
+    const { ctx, cleanup } = makeShellTestContext()
+    try {
+      const byInput = await shellModule.execute(ctx, {
+        command: 'echo should-not-run',
+        sandboxRequired: true,
+      })
+      expect(byInput).toMatchObject({
+        ok: false,
+        stdout: '',
+        error: { code: 'WORKFLOW_SHELL_SANDBOX_REQUIRED' },
+      })
+
+      const byEnv = await shellModule.execute(ctx, {
+        command: 'echo should-not-run',
+        env: { KB_SANDBOX_REQUIRED: 'true' },
+      })
+      expect(byEnv).toMatchObject({
+        ok: false,
+        stdout: '',
+        error: { code: 'WORKFLOW_SHELL_SANDBOX_REQUIRED' },
+      })
+
+      vi.stubEnv('KB_ISOLATED_SANDBOX_RUNNER', 'true')
+      const allowed = await shellModule.execute(ctx, {
+        command: 'printf isolated-ok',
+        sandboxRequired: true,
+      })
+      expect(allowed).toMatchObject({
+        ok: true,
+        exitCode: 0,
+        stdout: 'isolated-ok',
+      })
+    } finally {
+      cleanup()
+    }
+  })
 })
 
 describe('tail', () => {

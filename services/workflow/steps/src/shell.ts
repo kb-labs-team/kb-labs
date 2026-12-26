@@ -175,6 +175,9 @@ export interface ShellInput {
   /** Additional environment variables */
   env?: Record<string, string>;
 
+  /** Require execution inside an isolated sandbox runner/environment. */
+  sandboxRequired?: boolean;
+
   /** Retained for compatibility; a non-zero shell exit fails its workflow step. */
   throwOnError?: boolean;
 }
@@ -461,6 +464,33 @@ async function shellHandler(
       continue;
     }
     mergedEnv[key] = value;
+  }
+
+  // Defense-in-depth fail-closed check: autonomous shell steps require an isolated sandbox runner
+  if (
+    (input.sandboxRequired === true || mergedEnv.KB_SANDBOX_REQUIRED === 'true') &&
+    process.env.KB_ISOLATED_SANDBOX_RUNNER !== 'true'
+  ) {
+    ctx.platform.logger.error('Refusing builtin:shell execution without isolated sandbox runner', undefined, {
+      sandboxRequired: input.sandboxRequired === true,
+      envSandboxRequired: mergedEnv.KB_SANDBOX_REQUIRED === 'true',
+    });
+    return {
+      stdout: '',
+      stderr: '',
+      exitCode: 1,
+      ok: false,
+      error: {
+        code: 'WORKFLOW_SHELL_SANDBOX_REQUIRED',
+        area: 'product',
+        stage: 'run',
+        severity: 'error',
+        retryable: false,
+        message:
+          'Autonomous builtin:shell requires an isolated sandbox runner/environment and cannot execute on the workflow daemon host.',
+        hint: 'Configure an isolated sandbox runner (KB_ISOLATED_SANDBOX_RUNNER=true) or isolated execution target environment.',
+      },
+    };
   }
 
   ctx.platform.logger.info('Executing shell command', {

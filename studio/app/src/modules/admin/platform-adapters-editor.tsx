@@ -27,6 +27,7 @@ import {
   UISelect,
   UISkeleton,
   UISwitch,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import {
   KBError,
@@ -587,6 +588,24 @@ export function PlatformAdaptersEditor() {
                 const secretList = Object.values(slot.secretFields);
                 const hasMissingSecret = Boolean(label && secretList.some((s) => !s.isSet));
                 const hasConfiguredSecret = Boolean(label && secretList.length > 0 && secretList.every((s) => s.isSet));
+                const stagedTooltip =
+                  restartMode === 'launcher'
+                    ? t(
+                        'admin.platform.statusStagedTooltipLauncher',
+                        undefined,
+                        'Changes are saved but not active yet. Click "Restart host" at the top of the page to apply them.',
+                      )
+                    : restartMode === 'manual'
+                      ? t(
+                          'admin.platform.statusStagedTooltipManual',
+                          undefined,
+                          'Changes are saved but not active yet. Restart the host manually (for example, kb-create restart) to apply them.',
+                        )
+                      : t(
+                          'admin.platform.statusStagedTooltipExternal',
+                          undefined,
+                          'Changes are saved but not active yet. Apply configuration changes through your external deployment pipeline.',
+                        );
 
                 return (
                   <div
@@ -618,15 +637,27 @@ export function PlatformAdaptersEditor() {
                           </span>
                         )}
                         {staged ? (
-                          <span className={styles.statusHint}>
-                            <span className={`${styles.statusDot} ${styles.statusDotWarning}`} />
-                            {t('admin.platform.statusStaged', undefined, 'Staged')}
-                          </span>
+                          <UITooltip title={stagedTooltip} placement="top" trigger={['hover', 'focus']}>
+                            <span className={styles.statusHint}>
+                              <span className={`${styles.statusDot} ${styles.statusDotWarning}`} />
+                              {t('admin.platform.statusStaged', undefined, 'Pending restart')}
+                            </span>
+                          </UITooltip>
                         ) : hasMissingSecret ? (
-                          <span className={styles.statusHint}>
-                            <span className={`${styles.statusDot} ${styles.statusDotWarning}`} />
-                            {t('admin.platform.statusKeyMissing', undefined, 'Key not set')}
-                          </span>
+                          <UITooltip
+                            title={t(
+                              'admin.platform.statusKeyMissingTooltip',
+                              undefined,
+                              'Required secret key is not set. Click this adapter to configure it.',
+                            )}
+                            placement="top"
+                            trigger={['hover', 'focus']}
+                          >
+                            <span className={styles.statusHint}>
+                              <span className={`${styles.statusDot} ${styles.statusDotWarning}`} />
+                              {t('admin.platform.statusKeyMissing', undefined, 'Key not set')}
+                            </span>
+                          </UITooltip>
                         ) : hasConfiguredSecret ? (
                           <span className={styles.statusHint}>
                             <span className={`${styles.statusDot} ${styles.statusDotSuccess}`} />

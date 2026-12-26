@@ -15,6 +15,7 @@ import {
 import { ForbiddenPage } from './auth/guards';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
 import { PlatformMcpPage } from './modules/admin/platform-mcp-page';
+import { PlatformConnectionsPage } from './modules/admin/platform-connections-page';
 import { NodesAdminPage } from './modules/admin/nodes-admin-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
@@ -795,6 +796,15 @@ export const router = createBrowserRouter([
             <AdminPlatformAppsPage />
           </RequirePermission>
         ),
+      },
+      {
+        path: PLATFORM_ADMIN_PATHS.CONNECTIONS,
+        element: (
+          <RequirePermission permission="platform-settings:read">
+            <PlatformConnectionsPage />
+          </RequirePermission>
+        ),
+        errorElement: <ErrorBoundary />,
       },
       {
         path: PLATFORM_ADMIN_PATHS.NODES,

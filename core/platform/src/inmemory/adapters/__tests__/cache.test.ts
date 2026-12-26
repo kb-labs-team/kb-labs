@@ -158,6 +158,163 @@ describe('InMemoryCache', () => {
         vi.useRealTimers();
       }
     });
+
+    it('grants strictly one winner for concurrent calls on an absent or expired key', async () => {
+      const absentResults = await Promise.all([
+        cache.setIfNotExists('race', 'owner-a'),
+        cache.setIfNotExists('race', 'owner-b'),
+      ]);
+      expect(absentResults.filter(Boolean)).toHaveLength(1);
+      expect(absentResults.filter((r) => !r)).toHaveLength(1);
+      const absentWinner = absentResults[0] ? 'owner-a' : 'owner-b';
+      expect(await cache.get('race')).toBe(absentWinner);
+
+      vi.useFakeTimers();
+      try {
+        await cache.set('expired-race', 'old', 1000);
+        vi.advanceTimersByTime(1001);
+        const expiredResults = await Promise.all([
+          cache.setIfNotExists('expired-race', 'owner-a', 5000),
+          cache.setIfNotExists('expired-race', 'owner-b', 5000),
+        ]);
+        expect(expiredResults.filter(Boolean)).toHaveLength(1);
+        expect(expiredResults.filter((r) => !r)).toHaveLength(1);
+        const expiredWinner = expiredResults[0] ? 'owner-a' : 'owner-b';
+        expect(await cache.get('expired-race')).toBe(expiredWinner);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('refreshIfEquals', () => {
+    it('returns false and does not create a missing key', async () => {
+      expect(await cache.refreshIfEquals('missing', 'owner-a', 1000)).toBe(false);
+      expect(await cache.get('missing')).toBeNull();
+    });
+
+    it('returns false and leaves value untouched when current value differs', async () => {
+      await cache.set('k', 'owner-b', 1000);
+      expect(await cache.refreshIfEquals('k', 'owner-a', 5000)).toBe(false);
+      expect(await cache.get('k')).toBe('owner-b');
+    });
+
+    it('extends TTL when current live value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(600);
+        expect(await cache.refreshIfEquals('k', 'owner-a', 2000)).toBe(true);
+        vi.advanceTimersByTime(1000);
+        expect(await cache.get('k')).toBe('owner-a');
+        vi.advanceTimersByTime(1100);
+        expect(await cache.get('k')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('returns false and evicts expired entry even when value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(1001);
+        expect(await cache.refreshIfEquals('k', 'owner-a', 5000)).toBe(false);
+        expect(await cache.get('k')).toBeNull();
+        expect(cache.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('deleteIfEquals', () => {
+    it('returns false for missing keys', async () => {
+      expect(await cache.deleteIfEquals('missing', 'owner-a')).toBe(false);
+      expect(cache.size).toBe(0);
+    });
+
+    it('returns false and leaves value untouched when current value differs', async () => {
+      await cache.set('k', 'owner-b', 1000);
+      expect(await cache.deleteIfEquals('k', 'owner-a')).toBe(false);
+      expect(await cache.get('k')).toBe('owner-b');
+    });
+
+    it('deletes key and returns true when current live value matches', async () => {
+      await cache.set('k', 'owner-a', 1000);
+      expect(await cache.deleteIfEquals('k', 'owner-a')).toBe(true);
+      expect(await cache.get('k')).toBeNull();
+      expect(cache.size).toBe(0);
+    });
+
+    it('returns false and evicts expired entry even when value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(1001);
+        expect(await cache.deleteIfEquals('k', 'owner-a')).toBe(false);
+        expect(await cache.get('k')).toBeNull();
+        expect(cache.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('replaceIfEquals', () => {
+    it('returns false and does not create a missing key', async () => {
+      expect(await cache.replaceIfEquals('missing', 'owner-a', 'owner-c', 1000)).toBe(false);
+      expect(await cache.get('missing')).toBeNull();
+    });
+
+    it('returns false and leaves value untouched when current value differs', async () => {
+      await cache.set('k', 'owner-b', 1000);
+      expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c', 5000)).toBe(false);
+      expect(await cache.get('k')).toBe('owner-b');
+    });
+
+    it('atomically replaces value and updates TTL when current live value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(600);
+        expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c', 2000)).toBe(true);
+        expect(await cache.get('k')).toBe('owner-c');
+        vi.advanceTimersByTime(1000);
+        expect(await cache.get('k')).toBe('owner-c');
+        vi.advanceTimersByTime(1100);
+        expect(await cache.get('k')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('preserves existing expiry when ttl is omitted', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(400);
+        expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c')).toBe(true);
+        expect(await cache.get('k')).toBe('owner-c');
+        vi.advanceTimersByTime(601);
+        expect(await cache.get('k')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('returns false and evicts expired entry even when value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(1001);
+        expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c', 5000)).toBe(false);
+        expect(await cache.get('k')).toBeNull();
+        expect(cache.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('size', () => {

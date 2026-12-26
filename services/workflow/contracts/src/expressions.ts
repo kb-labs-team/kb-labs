@@ -148,6 +148,25 @@ function getSafeOwnProperty(record: unknown, key: string): unknown {
   return (record as Record<string, unknown>)[key]
 }
 
+function resolveDotPath(source: unknown, path: string): unknown {
+  const direct = getSafeOwnProperty(source, path)
+  if (direct !== undefined) {
+    return direct
+  }
+  const parts = path.split('.')
+  let value: unknown = source
+  for (const part of parts) {
+    if (value === undefined || value === null || typeof value !== 'object') {
+      return ''
+    }
+    value = getSafeOwnProperty(value, part)
+    if (value === undefined) {
+      return ''
+    }
+  }
+  return value !== undefined ? value : ''
+}
+
 /**
  * Resolve a value from context (e.g., "env.VAR", "steps.build.outputs.version")
  */
@@ -161,7 +180,7 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
     return getSafeOwnProperty(context.env, key) ?? ''
   }
 
-  // trigger.type, trigger.actor, trigger.payload.*
+  // trigger.type, trigger.actor, trigger.payload.*, trigger.data.*
   if (cleanPath.startsWith('trigger.')) {
     const key = cleanPath.slice('trigger.'.length)
     if (key === 'type') {
@@ -172,19 +191,37 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
     }
     if (key.startsWith('payload.')) {
       const payloadKey = key.slice('payload.'.length)
-      const direct = getSafeOwnProperty(context.trigger.payload, payloadKey)
-      if (direct !== undefined) {
-        return direct
-      }
-      const parts = payloadKey.split('.')
-      let value: unknown = context.trigger.payload
-      for (const part of parts) {
-        value = getSafeOwnProperty(value, part)
-        if (value === undefined) {return ''}
-      }
-      return value !== undefined ? value : ''
+      return resolveDotPath(context.trigger.payload, payloadKey)
+    }
+    if (key.startsWith('data.')) {
+      const dataKey = key.slice('data.'.length)
+      return resolveDotPath(context.trigger.data, dataKey)
     }
     return ''
+  }
+
+  // jobs.<jobId>.outputs.<key>[.<nested>...]
+  if (cleanPath.startsWith('jobs.')) {
+    const rest = cleanPath.slice('jobs.'.length)
+    const match = rest.match(/^([^.]+)\.outputs\.(.+)$/)
+    if (match) {
+      const jobId = match[1]!
+      const outputKey = match[2]!
+      const jobEntry = getSafeOwnProperty(context.jobs, jobId)
+      const outputs = getSafeOwnProperty(jobEntry, 'outputs')
+      if (outputs === undefined) {return ''}
+      return resolveDotPath(outputs, outputKey)
+    }
+    return ''
+  }
+
+  // context.*
+  if (cleanPath.startsWith('context.')) {
+    if (!context.context) {
+      return ''
+    }
+    const key = cleanPath.slice('context.'.length)
+    return resolveDotPath(context.context, key)
   }
 
   // steps.<id>.outputs.<key>[.<nested>...]

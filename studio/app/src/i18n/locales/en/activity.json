@@ -6,6 +6,7 @@
     "backToActivity": "Back to Activity",
     "loading": "Loading activity…",
     "unavailable": "Activity is unavailable.",
+    "unexpectedError": "An unexpected error occurred.",
     "operationUnavailable": "The operation is unavailable.",
     "treeAria": "Activity tree"
   },
@@ -77,6 +78,14 @@
     "answerAccepted": "Answer accepted. Waiting for the owner.",
     "answerUnavailable": "Answering is unavailable until permission is verified.",
     "recordId": "Record ID",
+    "copyId": "Copy",
+    "copied": "Copied",
+    "actionLabels": {
+      "retry": "Retry",
+      "cancel": "Cancel",
+      "pause": "Pause",
+      "resume": "Resume"
+    },
     "source": "Source",
     "updated": "Updated",
     "parent": "Parent",

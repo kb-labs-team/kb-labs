@@ -157,6 +157,8 @@ export function assemblePlatform(
  */
 export interface ApplyPluginGovernanceMcpOptions {
   readonly allowPersonalMcp?: boolean;
+  readonly isAutomation?: boolean;
+  readonly automationContext?: import('./mcp-governance.js').McpAutomationContext;
   readonly mcpAuthHeaders?: Readonly<Record<string, string>>;
 }
 
@@ -177,6 +179,8 @@ export function applyPluginGovernance(
     lifecycle,
     ...(scope ? { scope } : {}),
     ...(mcpOptions?.allowPersonalMcp !== undefined ? { allowPersonalMcp: mcpOptions.allowPersonalMcp } : {}),
+    ...(mcpOptions?.isAutomation !== undefined ? { isAutomation: mcpOptions.isAutomation } : {}),
+    ...(mcpOptions?.automationContext ? { mcpAutomationContext: mcpOptions.automationContext } : {}),
     ...(mcpOptions?.mcpAuthHeaders ? { mcpAuthHeaders: mcpOptions.mcpAuthHeaders } : {}),
   };
   // Only keys in ADAPTER_REGISTRY are included — platform-only fields (not in the registry)

@@ -366,6 +366,12 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   // ──────────────────────────────────────────────────────────────────────────
 
   async ensureCollection(name: string, opts?: EnsureCollectionOpts): Promise<void> {
+    // Serialize DDL + metadata updates so they cannot run inside (and be
+    // rolled back with) an unrelated open transaction.
+    return this.txMutex.runExclusive(() => this.applyEnsureCollection(name, opts));
+  }
+
+  private async applyEnsureCollection(name: string, opts?: EnsureCollectionOpts): Promise<void> {
     this.checkOpen();
     const table = tableFor(name);
     this.db.exec(
@@ -436,7 +442,12 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
 
     const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
     const sortClause = compileSort(options?.sort);
-    const limitClause = options?.limit !== undefined ? `LIMIT ${Number(options.limit)}` : '';
+    const limitClause =
+      options?.limit !== undefined
+        ? `LIMIT ${Number(options.limit)}`
+        : options?.skip !== undefined
+          ? 'LIMIT -1'
+          : '';
     const offsetClause = options?.skip !== undefined ? `OFFSET ${Number(options.skip)}` : '';
 
     const sql = `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)}
@@ -536,6 +547,14 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>,
     options?: SignalOpts,
   ): Promise<T> {
+    return this.txMutex.runExclusive(() => this.applyInsertOne(collection, doc, options));
+  }
+
+  private async applyInsertOne<T extends BaseDocument>(
+    collection: string,
+    doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>,
+    options?: SignalOpts,
+  ): Promise<T> {
     this.checkOpen();
     throwIfAborted(options?.signal);
     const ts = now();
@@ -552,6 +571,14 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   async insertMany<T extends BaseDocument>(
+    collection: string,
+    docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>,
+    options?: SignalOpts,
+  ): Promise<T[]> {
+    return this.txMutex.runExclusive(() => this.applyInsertMany(collection, docs, options));
+  }
+
+  private async applyInsertMany<T extends BaseDocument>(
     collection: string,
     docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>,
     options?: SignalOpts,
@@ -578,6 +605,15 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   async updateById<T extends BaseDocument>(
+    collection: string,
+    id: string,
+    update: DocumentUpdate<T>,
+    options?: SignalOpts,
+  ): Promise<T | null> {
+    return this.txMutex.runExclusive(() => this.executeUpdateById(collection, id, update, options));
+  }
+
+  private async executeUpdateById<T extends BaseDocument>(
     collection: string,
     id: string,
     update: DocumentUpdate<T>,
@@ -652,6 +688,15 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     update: DocumentUpdate<T>,
     options?: SignalOpts,
   ): Promise<number> {
+    return this.txMutex.runExclusive(() => this.applyUpdateMany(collection, filter, update, options));
+  }
+
+  private async applyUpdateMany<T extends BaseDocument>(
+    collection: string,
+    filter: DocumentFilter<T>,
+    update: DocumentUpdate<T>,
+    options?: SignalOpts,
+  ): Promise<number> {
     this.checkOpen();
     throwIfAborted(options?.signal);
     return this.runAtomic(() => {
@@ -664,6 +709,10 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   async deleteById(collection: string, id: string, options?: SignalOpts): Promise<boolean> {
+    return this.txMutex.runExclusive(() => this.applyDeleteById(collection, id, options));
+  }
+
+  private async applyDeleteById(collection: string, id: string, options?: SignalOpts): Promise<boolean> {
     this.checkOpen();
     throwIfAborted(options?.signal);
     const info = this.db.prepare(`DELETE FROM ${tableFor(collection)} WHERE id = ?`).run(id);
@@ -671,6 +720,14 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   async deleteMany<T extends BaseDocument>(
+    collection: string,
+    filter: DocumentFilter<T>,
+    options?: SignalOpts,
+  ): Promise<number> {
+    return this.txMutex.runExclusive(() => this.applyDeleteMany(collection, filter, options));
+  }
+
+  private async applyDeleteMany<T extends BaseDocument>(
     collection: string,
     filter: DocumentFilter<T>,
     options?: SignalOpts,
@@ -686,6 +743,14 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   async bulkWrite<T extends BaseDocument>(
+    collection: string,
+    ops: Array<BulkOp<T>>,
+    options?: SignalOpts,
+  ): Promise<BulkResult> {
+    return this.txMutex.runExclusive(() => this.applyBulkWrite(collection, ops, options));
+  }
+
+  private async applyBulkWrite<T extends BaseDocument>(
     collection: string,
     ops: Array<BulkOp<T>>,
     options?: SignalOpts,
@@ -777,13 +842,13 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       find: wrap(this.find as never),
       findById: wrap(this.findById as never),
       count: wrap(this.count as never),
-      insertOne: wrap(this.insertOne as never),
-      insertMany: wrap(this.insertMany as never),
+      insertOne: wrap(this.applyInsertOne as never),
+      insertMany: wrap(this.applyInsertMany as never),
       updateOne: wrap(this.applyUpdateOne as never),
-      updateMany: wrap(this.updateMany as never),
-      updateById: wrap(this.updateById as never),
-      deleteMany: wrap(this.deleteMany as never),
-      deleteById: wrap(this.deleteById as never),
+      updateMany: wrap(this.applyUpdateMany as never),
+      updateById: wrap(this.executeUpdateById as never),
+      deleteMany: wrap(this.applyDeleteMany as never),
+      deleteById: wrap(this.applyDeleteById as never),
     } as unknown as IDocumentTransaction;
   }
 
@@ -900,7 +965,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   private sweepTTL(): void {
-    if (this.closed) {return;}
+    if (this.closed || this.db.inTransaction) {return;}
     const t = now();
     for (const [name] of this.meta) {
       try {

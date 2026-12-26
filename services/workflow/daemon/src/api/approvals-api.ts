@@ -283,6 +283,93 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         const initiatingRef = runMeta?.initiatingPrincipal as
           | InitiatingPrincipalRefWithDeadline
           | undefined;
+        const rawExecutionAuthority = runMeta?.executionAuthority as
+          | {
+              kind?: unknown;
+              grantId?: unknown;
+              automationId?: unknown;
+              trigger?: unknown;
+            }
+          | undefined;
+        const metadataRequiredPermissions = Array.isArray(runMeta?.requiredPermissions)
+          ? runMeta.requiredPermissions.filter(
+              (entry): entry is string => typeof entry === 'string',
+            )
+          : [];
+        const requiredPermissions = [
+          PERMISSIONS.WORKFLOWS_WRITE,
+          ...metadataRequiredPermissions.filter((perm) => perm !== PERMISSIONS.WORKFLOWS_WRITE),
+        ];
+
+        if (!initiatingRef && rawExecutionAuthority?.kind === 'automation') {
+          const grantId =
+            typeof rawExecutionAuthority.grantId === 'string'
+              ? rawExecutionAuthority.grantId.trim()
+              : '';
+          const automationId =
+            typeof rawExecutionAuthority.automationId === 'string'
+              ? rawExecutionAuthority.automationId.trim()
+              : '';
+          const trigger = rawExecutionAuthority.trigger;
+          const validTrigger = trigger === 'cron' || trigger === 'webhook' || trigger === 'event';
+          const grantTenantId =
+            (run as { activityTenantId?: string; tenantId?: string }).activityTenantId ??
+            (run as { tenantId?: string }).tenantId ??
+            tenantId ??
+            options.rbac.defaultTenantId;
+
+          if (!grantId || !automationId || !validTrigger || !options.projectId) {
+            return fail(reply, {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: 'Automation run is missing valid AutomationGrant metadata required for continuation.',
+            });
+          }
+
+          const liveGrant = await options.rbac.automationGrants.getGrant(grantTenantId, grantId);
+          if (
+            !liveGrant ||
+            liveGrant.projectId !== options.projectId ||
+            liveGrant.automationId !== automationId ||
+            liveGrant.trigger !== trigger
+          ) {
+            return fail(reply, {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: `AutomationGrant "${grantId}" is missing, revoked, or does not match this run.`,
+            });
+          }
+
+          const scoped = await options.rbac.pdp.enumerateScopedPermissions(
+            {
+              kind: 'automation',
+              grantId: liveGrant.grantId,
+              automationId: liveGrant.automationId,
+              tenantId: grantTenantId,
+              projectId: options.projectId,
+              trigger: liveGrant.trigger,
+              assurance: 'none',
+            },
+            { projectId: options.projectId },
+          );
+          let effectivePermissions = scoped.permissions;
+          if (Array.isArray(runMeta?.parentExecutionAuthority)) {
+            const parentSet = new Set(
+              runMeta.parentExecutionAuthority.filter(
+                (entry): entry is string => typeof entry === 'string',
+              ),
+            );
+            effectivePermissions = effectivePermissions.filter((perm) => parentSet.has(perm));
+          }
+          const missingPerm = requiredPermissions.find(
+            (perm) => !permissionSetAllows(effectivePermissions, perm),
+          );
+          if (missingPerm) {
+            return fail(reply, {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: `AutomationGrant "${grantId}" lacks required permission "${missingPerm}" for continuation.`,
+              details: { permission: missingPerm },
+            });
+          }
+        } else {
         if (!initiatingRef) {
           return fail(reply, {
             code: 'KB_AUTH_FORBIDDEN',
@@ -322,15 +409,6 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         }
         const initiatorPermissionsCeiling = intersectPermissionSets(ceilingSets);
 
-        const metadataRequiredPermissions = Array.isArray(runMeta?.requiredPermissions)
-          ? runMeta.requiredPermissions.filter(
-              (entry): entry is string => typeof entry === 'string',
-            )
-          : [];
-        const requiredPermissions = [
-          PERMISSIONS.WORKFLOWS_WRITE,
-          ...metadataRequiredPermissions.filter((perm) => perm !== PERMISSIONS.WORKFLOWS_WRITE),
-        ];
         const approver: HumanPrincipal | undefined =
           identity.kind === 'identity' && identity.auth.source === 'browser-session'
             ? {
@@ -390,6 +468,7 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
             });
           }
           throw error;
+        }
         }
       }
 

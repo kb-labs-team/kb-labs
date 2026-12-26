@@ -247,12 +247,42 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
           message: 'Promote request must include a version string',
         });
       }
+      if (
+        req.body.expectedIntegrity !== undefined &&
+        (typeof req.body.expectedIntegrity !== 'string' || req.body.expectedIntegrity.trim().length === 0)
+      ) {
+        return reply.code(422).send({
+          error: 'UnprocessableEntity',
+          code: 'INVALID_CHANNEL',
+          message: 'expectedIntegrity must be a non-empty string',
+        });
+      }
       const promoteReq: PromoteChannelRequest = {
         version: req.body.version,
         ...(req.body.expectedRevision !== undefined ? { expectedRevision: req.body.expectedRevision as number } : {}),
+        ...(req.body.expectedIntegrity !== undefined ? { expectedIntegrity: req.body.expectedIntegrity } : {}),
       };
-      const result = await registry.promoteChannel(handle, name, channel, promoteReq, namespaceId);
-      return reply.code(200).send(result);
+      try {
+        const result = await registry.promoteChannel(handle, name, channel, promoteReq, namespaceId);
+        return reply.code(200).send(result);
+      } catch (err: unknown) {
+        const code = typeof err === 'object' && err !== null && 'code' in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+        if (code === 'INTEGRITY_MISMATCH' || code === 'CHANNEL_REVISION_CONFLICT') {
+          const message = err instanceof Error ? err.message : String(err);
+          const hint = typeof err === 'object' && err !== null && 'hint' in err && typeof (err as { hint?: unknown }).hint === 'string'
+            ? (err as { hint: string }).hint
+            : undefined;
+          return reply.code(409).send({
+            error: 'Conflict',
+            code,
+            message,
+            ...(hint ? { hint } : {}),
+          });
+        }
+        throw err;
+      }
     },
   );
 

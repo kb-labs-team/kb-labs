@@ -120,6 +120,26 @@ export class StateStore {
     return run
   }
 
+  /**
+   * Look up a durably persisted workflow run by its automation `admissionKey`.
+   * Used by `RunCoordinator` to recover deduplication identity if a process
+   * crashed between `saveRun()` and promoting the cache claim (`V2-01-A`).
+   */
+  async findRunByAdmissionKey(admissionKey: string): Promise<WorkflowRun | null> {
+    if (this.documents) {
+      const document = await this.documents.findByAdmissionKey(admissionKey)
+      return document ? this.decodeRun(document.runId, document.payload) : null
+    }
+    const runIds = await this.getAllRunIds()
+    for (const runId of runIds) {
+      const run = await this.getRun(runId)
+      if (run?.metadata?.admissionKey === admissionKey) {
+        return run
+      }
+    }
+    return null
+  }
+
   isHistoricalRun(run: WorkflowRun): boolean {
     return this.historicalRuns.has(run)
   }

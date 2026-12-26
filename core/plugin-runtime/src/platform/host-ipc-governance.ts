@@ -14,6 +14,7 @@ import { wrapCache } from './adapter-registry.js';
 import {
   extractSafeCallerAuthHeaders,
   getMcpClientFactory,
+  isAutomationMcpCaller,
   isEligibleForPersonalMcp,
   wrapMcpClient,
 } from './mcp-governance.js';
@@ -129,6 +130,7 @@ export function createHostGovernedIpcPlatform(
   }
 
   const allowPersonalMcp = isEligibleForPersonalMcp(descriptor, descriptor.caller, mode);
+  const isAutomation = isAutomationMcpCaller(descriptor, descriptor.caller);
   const mcpAuthHeaders = extractSafeCallerAuthHeaders(descriptor.hostContext);
 
   const governedServices = applyPluginGovernance(
@@ -140,7 +142,7 @@ export function createHostGovernedIpcPlatform(
     undefined,
     scope,
     false,
-    { allowPersonalMcp, mcpAuthHeaders },
+    { allowPersonalMcp, isAutomation, mcpAuthHeaders },
   );
 
   // If only `state.namespaces` is granted (not general `platform.cache`), allow
@@ -278,6 +280,7 @@ export function createHostGovernedIpcPlatform(
     pluginId: descriptor.pluginId,
     securedMode: mode === 'secured',
     allowPersonalServers: allowPersonalMcp,
+    isAutomation,
     authHeaders: mcpAuthHeaders,
   });
   const mcp = rawMcp

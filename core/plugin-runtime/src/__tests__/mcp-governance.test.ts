@@ -3,12 +3,13 @@ import type { IMcpClient } from '@kb-labs/core-platform';
 import { PermissionError } from '@kb-labs/plugin-contracts';
 import {
   getMcpClientFactory,
+  isAutomationMcpCaller,
   isEligibleForPersonalMcp,
   setMcpClientFactory,
   wrapMcpClient,
 } from '../platform/mcp-governance.js';
 import { applyPluginGovernance } from '../platform/pipeline.js';
-import { computeAllowedIpcAdapters } from '../platform/host-ipc-governance.js';
+import { computeAllowedIpcAdapters, createHostGovernedIpcPlatform } from '../platform/host-ipc-governance.js';
 import { platformContext, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 
 afterEach(() => {
@@ -231,5 +232,77 @@ describe('wrapMcpClient & IPC governance (ADR-0068 / S-428)', () => {
         'local',
       ),
     ).toBe(true);
+  });
+
+  // case: S-442.3
+  it('forwards isAutomation and automationContext through applyPluginGovernance and host IPC governance', () => {
+    const fake = makeFakeMcp();
+    const factory = vi.fn(() => fake);
+    setMcpClientFactory(factory);
+
+    const automationContext = {
+      projectId: 'p1',
+      assignedNodeId: 'node_1',
+      leaseEpoch: 3,
+      grantId: 'grant_1',
+      grantAllowedTools: ['linear:tool_a'],
+    };
+
+    applyPluginGovernance(
+      {} as never,
+      { platform: { mcp: { call: [{ serverId: 'linear', tools: ['tool_a'] }] } } },
+      '@kb-labs/demo',
+      [],
+      undefined,
+      undefined,
+      {
+        tenantId: 't1',
+        projectId: 'p1',
+        actorType: 'plugin',
+        principalId: '@kb-labs/demo',
+        mode: 'secured',
+      },
+      false,
+      { allowPersonalMcp: false, isAutomation: true, automationContext },
+    );
+
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isAutomation: true,
+        automationContext,
+        allowPersonalServers: false,
+      }),
+    );
+
+    factory.mockClear();
+
+    const workflowDescriptor = {
+      hostType: 'workflow',
+      hostContext: { host: 'workflow', workflowId: 'wf-1', runId: 'run-1', stepId: 'step-1' },
+      permissions: { platform: { mcp: { call: [{ serverId: 'linear', tools: ['tool_a'] }] } } },
+      pluginId: '@kb-labs/demo',
+      pluginVersion: '1.0.0',
+      requestId: 'req-wf',
+      tenantId: 't1',
+      projectId: 'p1',
+      caller: {
+        authenticated: true,
+        principalId: 'auto-1',
+        principalType: 'automation',
+        source: 'automation',
+        tenantId: 't1',
+        projectId: 'p1',
+        permissions: [],
+      },
+    } as unknown as PluginContextDescriptor;
+
+    expect(isAutomationMcpCaller(workflowDescriptor, workflowDescriptor.caller)).toBe(true);
+    createHostGovernedIpcPlatform({} as never, workflowDescriptor);
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isAutomation: true,
+        allowPersonalServers: false,
+      }),
+    );
   });
 });
