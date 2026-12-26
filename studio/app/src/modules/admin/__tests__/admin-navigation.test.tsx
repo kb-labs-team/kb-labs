@@ -39,7 +39,7 @@ function access(
 }
 
 describe('Administration navigation', () => {
-  it('places platform views, Access group (Roles), and Diagnostics group separately in Administration for local operators', () => {
+  it('places platform views, Team & Access (without Platform apps in local mode), and Diagnostics in Administration for local operators', () => {
     const item = adminNavigation(
       access(new Set(['platform-settings:read', 'users:read', 'invites:read']), {
         namespaceId: 'local',
@@ -51,40 +51,48 @@ describe('Administration navigation', () => {
     expect(item.key).toBe('admin');
     expect(item.path).toBeUndefined();
     expect(item.children?.map(child => child.label)).toEqual([
-      'Platform overview', 'Nodes', 'Adapters', 'Configuration', 'API routes', 'Platform apps', 'Access', 'Diagnostics',
+      'Overview', 'Adapters', 'MCP & Agents', 'Execution & Nodes', 'Team & Access', 'Diagnostics',
     ]);
-    expect(item.children?.slice(0, 6).map(child => child.path)).toEqual([
-      PLATFORM_ADMIN_PATHS.OVERVIEW, PLATFORM_ADMIN_PATHS.NODES, PLATFORM_ADMIN_PATHS.ADAPTERS,
-      PLATFORM_ADMIN_PATHS.CONFIGURATION, PLATFORM_ADMIN_PATHS.API_ROUTES,
-      PLATFORM_ADMIN_PATHS.APPS,
+    expect(item.children?.slice(0, 4).map(child => child.path)).toEqual([
+      PLATFORM_ADMIN_PATHS.OVERVIEW,
+      PLATFORM_ADMIN_PATHS.ADAPTERS,
+      PLATFORM_ADMIN_PATHS.MCP,
+      PLATFORM_ADMIN_PATHS.NODES,
     ]);
 
     const accessGroup = item.children?.find(child => child.key === 'admin-access');
     expect(accessGroup?.type).toBe('group');
     expect(accessGroup?.children?.map(child => [child.label, child.path])).toEqual([
-      ['Roles', '/admin/roles'],
+      ['Roles & permissions', '/admin/roles'],
     ]);
+    // Platform apps is hidden in local mode
+    expect(accessGroup?.children?.some(child => child.path === PLATFORM_ADMIN_PATHS.APPS)).toBe(false);
 
     const diagnosticsGroup = item.children?.find(child => child.key === 'admin-diagnostics');
     expect(diagnosticsGroup?.type).toBe('group');
     expect(diagnosticsGroup?.children?.map(child => child.path)).toEqual([
-      OBSERVABILITY_PATHS.STATE_BROKER, OBSERVABILITY_PATHS.EVENTS,
+      OBSERVABILITY_PATHS.EVENTS,
+      OBSERVABILITY_PATHS.STATE_BROKER,
+      PLATFORM_ADMIN_PATHS.CONFIGURATION,
+      PLATFORM_ADMIN_PATHS.API_ROUTES,
     ]);
   });
 
-  it('shows each authorized human account destination inside Access and omits API tokens', () => {
-    const item = adminNavigation(access(new Set(['users:read', 'invites:read', 'iam:roles:manage'])));
+  it('shows People, Roles & permissions, and Platform apps inside Team & Access for secured human admins and omits API tokens', () => {
+    const item = adminNavigation(access(new Set(['users:read', 'invites:read', 'iam:roles:manage', 'platform-settings:read'])));
     const accessGroup = item.children?.find(child => child.key === 'admin-access');
     expect(accessGroup?.type).toBe('group');
     expect(accessGroup?.children?.map(child => [child.label, child.path])).toEqual([
-      ['Users', '/admin/users'],
-      ['Roles', '/admin/roles'],
-      ['Invites', '/admin/invites'],
+      ['People', '/admin/users'],
+      ['Roles & permissions', '/admin/roles'],
+      ['Platform apps', PLATFORM_ADMIN_PATHS.APPS],
     ]);
     expect(item.children?.flatMap(c => [c, ...(c.children ?? [])]).some(c => c.path === '/account/tokens')).toBe(false);
 
     const invitesOnly = adminNavigation(access(new Set(['invites:read'])));
-    expect(invitesOnly.children?.find(child => child.key === 'admin-access')?.children?.map(child => child.label)).toEqual(['Invites']);
+    expect(
+      invitesOnly.children?.find(child => child.key === 'admin-access')?.children?.map(child => [child.label, child.path]),
+    ).toEqual([['People', '/admin/invites']]);
     expect(adminNavigation(access(new Set(['users:read', 'invites:read']), { namespaceId: 'local' })).children).toEqual([]);
   });
 
@@ -93,15 +101,14 @@ describe('Administration navigation', () => {
       access(new Set(['platform-settings:read']), { namespaceId: 'local', localOperator: true, manageRoles: true }),
       'ru',
     );
-    expect(item.children?.find(child => child.key === 'admin-access')?.label).toBe('Доступ');
-    expect(item.children?.find(child => child.key === 'admin-access')?.children?.map(c => c.label)).toEqual(['Роли']);
+    expect(item.children?.find(child => child.key === 'admin-access')?.label).toBe('Команда и доступ');
+    expect(item.children?.find(child => child.key === 'admin-access')?.children?.map(c => c.label)).toEqual(['Роли и права']);
     expect(item.children?.find(child => child.key === 'admin-diagnostics')?.label).toBe('Диагностика');
   });
 
-  it('provides concise Russian shortLabel for Nodes to prevent sidebar truncation', () => {
+  it('localizes Execution & Nodes label in Russian', () => {
     const item = adminNavigation(access(new Set(['platform-settings:read']), { namespaceId: 'local' }), 'ru');
     const nodes = item.children?.find(child => child.key === 'admin-platform-nodes');
-    expect(nodes?.label).toBe('Вычислительные ноды');
-    expect(nodes?.shortLabel).toBe('Ноды');
+    expect(nodes?.label).toBe('Выполнение и ноды');
   });
 });

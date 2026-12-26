@@ -1,4 +1,7 @@
 {
+  "common": {
+    "backToOverview": "Back to overview"
+  },
   "guard": {
     "backToWorkspace": "Back to workspace",
     "accountTitle": "Account settings",
@@ -204,7 +207,7 @@
     "customBadge": "Custom",
     "readOnlyBadge": "Read-only",
     "allPermissions": "All permissions",
-    "permsCount": "{count} perms",
+    "permsCount": "{count, plural, one {# perm} other {# perms}}",
     "groupProjectRoles": "Project roles",
     "groupOrgRoles": "Organization roles",
     "searchPlaceholder": "Filter permissions and plugins…",
@@ -406,7 +409,7 @@
     "confirmRevokeDescription": "Services using this app token will immediately lose access to Gateway platform endpoints."
   },
   "mcp": {
-    "title": "MCP servers",
+    "title": "MCP & Agents",
     "description": "Manage outbound MCP connections and onboard external coding agents across platform and project scopes.",
     "tabServers": "MCP servers",
     "tabConnect": "Connect external agent",
@@ -529,7 +532,7 @@
     "confirmTestDesc": "Testing will connect to the configured endpoint (or launch the local command) to list available tools. Draft settings are not saved.",
     "confirmConnection": "Confirm connection",
     "policyTitle": "Personal user MCP connections",
-    "policyDesc": "Allow individual developers to connect their own personal MCP servers additively in Settings → My connections. Personal servers never override platform or project servers, and default to off in secured mode.",
+    "policyDesc": "Allow individual developers to connect their own personal MCP servers additively in Settings → Personal MCP servers. Personal servers never override platform or project servers, and default to off in secured mode.",
     "policyToggleLabel": "Allow personal user MCP servers",
     "policyUpdatedEnabled": "Personal user MCP servers enabled.",
     "policyUpdatedDisabled": "Personal user MCP servers disabled.",
@@ -600,8 +603,8 @@
     "reservedIdsToggle": "Reserved shared server IDs ({count})"
   },
   "nodes": {
-    "title": "Nodes",
-    "description": "Manage execution host pool health, hardware passports, and project assignments.",
+    "title": "Execution & Nodes",
+    "description": "Choose where runs execute and manage connected remote worker machines.",
     "refresh": "Refresh",
     "connectNode": "Connect node",
     "connectFirstNode": "Connect first node",

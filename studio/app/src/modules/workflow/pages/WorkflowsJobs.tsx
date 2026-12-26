@@ -5,7 +5,7 @@
 
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { formatDuration, UITable, UISpace, UITypographyText, UISelect, UIPage, UIPageHeader, UIStatusMark, type UIStatusMarkTone } from '@kb-labs/studio-ui-kit';
+import { formatDuration, UITable, UISpace, UITypographyText, UISelect, UIPage, UIPageHeader, UIStatusMark, UITooltip, type UIStatusMarkTone } from '@kb-labs/studio-ui-kit';
 import { useData, useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import type { JobStatusInfo, JobListFilter } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
@@ -64,7 +64,9 @@ export default function WorkflowsJobs() {
       render: (type: string, job: JobStatusInfo) => (
         <div>
           <span className={styles.cellPrimary}>{type}</span>
-          <div className={styles.cellMonoMuted} title={job.id}>{job.id}</div>
+          <UITooltip title={job.id}>
+            <div className={styles.cellMonoMuted}>{job.id}</div>
+          </UITooltip>
         </div>
       ),
     },
@@ -90,9 +92,11 @@ export default function WorkflowsJobs() {
     {
       title: t('workflow.jobs.columns.created', undefined, 'Created'), dataIndex: 'createdAt', key: 'createdAt', width: 150,
       render: (date?: Date | string) => (
-        <span className={styles.cellTabular} title={date ? new Date(date).toISOString() : undefined}>
-          {formatWorkflowDate(formatDate, date)}
-        </span>
+        <UITooltip title={date ? new Date(date).toISOString() : undefined}>
+          <span className={styles.cellTabular}>
+            {formatWorkflowDate(formatDate, date)}
+          </span>
+        </UITooltip>
       ),
     },
     {

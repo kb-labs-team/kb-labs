@@ -2,6 +2,18 @@
 
 ## 2026-12-26
 
+### Unified Studio Administration & Settings IA, mode-aware visibility, and auth-aware Query layer
+
+Following a live UX audit across `local` and `secured` modes (unauthenticated onboarding, Owner, and non-admin Developer personas on desktop and mobile):
+
+- **Streamlined Administration IA:** Groups platform operations (`Overview`, `Adapters`, `MCP & Agents`, `Execution & Nodes`), `Team & Access` (`People` with `Members | Invites` tabs in secured mode, `Roles & permissions`, and secured-only `Platform apps` hidden in `local` mode), and `Diagnostics` (`System Events`, `State Broker`, `Configuration`, `API routes`). `Execution residency` merges into `Execution & Nodes` alongside worker nodes.
+- **Streamlined Settings IA:** Consolidates `Appearance`, `Backup & Reset`, and the developer `DevTools` toggle into `General` (`/settings`), redirecting legacy `/settings/privacy`, `/settings/experimental`, and `/settings/execution` routes cleanly. `Account` lists `API tokens`, `Personal MCP servers` (renamed from `My connections`), and secured-only `Sessions` and `Password`. `Project access` remains under `Project` when permitted.
+- **Mode-aware & scope-honest shell:** The header project switcher renders only on project-scoped admin/settings routes (`MCP & Agents`, `Personal MCP servers`, `Project access`) and stays hidden on global/device routes. Disabled secured-only sections (`Platform apps`) are omitted from `local`-mode navigation. Global `/logs/stream` SSE subscriptions are gated on `USERS_READ` in secured mode to prevent non-admin `403` reconnect loops.
+- **Auth-aware data fetching:** Studio IAM/account screens move onto typed TanStack Query hooks with explicit runtime envelope normalizers (`use-auth-queries.ts`), eliminating ad-hoc `authClient.fetch<T>` casts that caused blank `/account/sessions` rendering against Gateway's `{ sessions }` envelope. `@kb-labs/studio-hooks` `useData`/`useMutateData` support an injectable auth-aware fetch adapter registered by `studio/app`.
+- **Automated coverage:** Live unmocked Playwright specs and `kb-journey` suites (`studio-admin-and-settings-local` and `studio-admin-and-settings-secured`) verify IA, profile menu readability, Help dropdown, Russian pluralization, human project names, active sessions rendering, and non-admin RBAC behavior.
+
+Cases: S-102.4, S-106, S-107, S-108.4, S-183.6, S-362, S-397.14.
+
 ### Marketplace RBAC visibility, fail-closed Trust Gate, PR #1097 integration, and flat CLI
 
 - **Marketplace is an RBAC-gated operator console:** Marketplace is hidden by default from `guest`, `viewer`, and `developer` via additive permissions `marketplace:read` (granted by default to `project-admin`, `platform-admin`, and `*`) and `marketplace:trust` (granted by default to `platform-admin` and `*`). Hiding Marketplace closes primary rail, Mobile `Menu`, `⌘K`, Dashboard shortcuts, Apps `Manage apps`, NotFound links, and direct `/marketplace/*` route guards. Personal `userOverridable` plugin settings (`/marketplace/settings?pluginId=...` and custom settings routes such as `/p/agent?view=settings`) remain outside the Marketplace admin guard (`ADR-0065`). Host `/api/v1/plugins/*`, Gateway `/api/v1/marketplace/*`, and Marketplace API enforce one server-side PDP authorization policy, and `POST /api/v1/marketplace/packages/registry/install` closes the Registry install route gap.

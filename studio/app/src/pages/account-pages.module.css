@@ -35,12 +35,13 @@
 }
 
 .linkRow a {
-  color: var(--link);
-  text-decoration: none;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .linkRow a:hover {
-  text-decoration: underline;
+  opacity: 0.8;
 }
 
 .sessionList {
@@ -239,6 +240,18 @@
   text-wrap: pretty;
 }
 
+.noticeBackLink {
+  display: inline-block;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--link);
+  text-decoration: none;
+}
+
+.noticeBackLink:hover {
+  text-decoration: underline;
+}
+
 .tokenList {
   list-style: none;
   margin: 0;
@@ -250,7 +263,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 16px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border-primary);
   font-size: 13px;
   color: var(--text-primary);
@@ -263,27 +276,63 @@
 .tokenRowMeta {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .tokenRowTop {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .tokenName {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--text-primary);
+}
+
+.tokenNameMuted {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.tokenSummary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.tokenScope {
+  color: var(--text-primary);
+  opacity: 0.88;
+  font-weight: 450;
+}
+
+.tokenDot {
+  color: var(--text-tertiary);
+}
+
+.tokenCapsOverflow {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  border-bottom: 1px dotted var(--border-secondary);
 }
 
 .tokenExpiry {
   font-size: 12px;
   line-height: 18px;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -317,14 +366,32 @@
   border-top: 1px solid var(--border-primary);
 }
 
+.tokenRowActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
   .tokenForm {
     grid-template-columns: 1fr;
   }
 
-  .sessionRow,
-  .tokenRow {
+  .sessionRow {
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .tokenRow {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .tokenRowActions {
+    width: auto;
+    margin-left: -8px;
   }
 }

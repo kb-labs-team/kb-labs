@@ -248,43 +248,52 @@ export function KBNotificationBell({
   );
 
   const triggerButton = (
-    <button
-      ref={triggerRef}
-      type="button"
-      className={styles.railTrigger}
-      aria-label={unreadLabel}
-      aria-expanded={open}
+    <UITooltip
       title={t('shell.notifications', undefined, 'Notifications')}
-      onClick={isMobile ? () => setOpen(true) : undefined}
+      placement="right"
+      open={open ? false : undefined}
     >
-      <Bell size={17} strokeWidth={1.7} aria-hidden="true" />
-      {unreadCount > 0 && (
-        <span className={styles.railBadge} aria-hidden="true">
-          {unreadCount > 99 ? '99+' : unreadCount}
-        </span>
-      )}
-    </button>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={styles.railTrigger}
+        aria-label={unreadLabel}
+        aria-expanded={open}
+        onClick={isMobile ? () => setOpen(true) : undefined}
+      >
+        <Bell size={17} strokeWidth={1.7} aria-hidden="true" />
+        {unreadCount > 0 && (
+          <span className={styles.railBadge} aria-hidden="true">
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>
+        )}
+      </button>
+    </UITooltip>
   );
 
   if (isMobile) {
     return (
       <>
-        <button
-          ref={triggerRef}
-          type="button"
-          className={styles.mobileTrigger}
-          aria-label={unreadLabel}
-          aria-expanded={open}
+        <UITooltip
           title={t('shell.notifications', undefined, 'Notifications')}
-          onClick={() => setOpen(true)}
+          open={open ? false : undefined}
         >
-          <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
-          {unreadCount > 0 && (
-            <span className={styles.mobileBadge} aria-hidden="true">
-              {unreadCount > 99 ? '99+' : unreadCount}
-            </span>
-          )}
-        </button>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={styles.mobileTrigger}
+            aria-label={unreadLabel}
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+          >
+            <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
+            {unreadCount > 0 && (
+              <span className={styles.mobileBadge} aria-hidden="true">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </button>
+        </UITooltip>
         <UIDrawer
           title={
             <UISpace size={8}>

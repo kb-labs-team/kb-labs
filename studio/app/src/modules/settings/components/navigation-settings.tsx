@@ -1,9 +1,11 @@
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { STUDIO_NAVIGATION_SECTIONS } from '@kb-labs/plugin-contracts/studio-navigation';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UICheckbox, UIConfirmModal, UIIcon, UIInput, UISelect } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UICheckbox, UIConfirmModal, UIIcon, UIInput, UISelect } from '@kb-labs/studio-ui-kit';
 import { useSettings, type CustomNavigationSection } from '@/providers/settings-provider';
 import { useNavigationItems } from '@/providers/navigation-items-provider';
+import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { EMPTY_NAVIGATION_PREFERENCES } from '@/utils/navigation-settings-migration';
 import { getOrderedSections } from '@/utils/build-apps-navigation';
 import styles from '../pages/settings.module.css';
@@ -18,6 +20,7 @@ export function NavigationSettings() {
   const { t } = useLocale();
   const { settings, updateSettings } = useSettings();
   const availableItems = useNavigationItems();
+  const { error: registryError, refreshRegistry } = useRegistryV2();
   const nav = settings.navigation;
   const orderedSections = React.useMemo(() => getOrderedSections(nav), [nav]);
   const customSectionById = React.useMemo(
@@ -170,8 +173,25 @@ export function NavigationSettings() {
           <p>{t('settings.navigation.appsDescription', undefined, "Choose each App's section, pin it to the rail, or hide it from Apps. Changes are stored locally.")}</p>
         </div>
         <div className={styles.panel}>
-          {availableItems.length === 0 && (
-            <div className={styles.panelEmpty}>{t('settings.navigation.emptyApps', undefined, 'No contributed Apps available.')}</div>
+          {availableItems.length === 0 && registryError && (
+            <div className={styles.panelEmpty}>
+              <UIAlert
+                variant="error"
+                showIcon
+                message={t('settings.navigation.loadError', undefined, 'Could not load installed apps.')}
+                description={
+                  <UIButton size="small" onClick={() => void refreshRegistry()} style={{ marginTop: 8 }}>
+                    {t('common.retry', undefined, 'Retry')}
+                  </UIButton>
+                }
+              />
+            </div>
+          )}
+          {availableItems.length === 0 && !registryError && (
+            <div className={styles.panelEmpty}>
+              <span>{t('settings.navigation.emptyApps', undefined, 'No installed apps yet.')}</span>{' '}
+              <Link to="/marketplace">{t('settings.navigation.openMarketplace', undefined, 'Browse Marketplace →')}</Link>
+            </div>
           )}
           {availableItems.length > 0 && (
             <div className={`${styles.appRow} ${styles.appRowHeader}`} aria-hidden="true">

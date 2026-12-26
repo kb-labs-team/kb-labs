@@ -28,6 +28,7 @@ import {
   UISwitch,
   UITag,
   UIText,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '../auth/auth-provider.js';
 import { ForbiddenPage, RequireAuth } from '../auth/guards.js';
@@ -89,19 +90,27 @@ interface RawCatalogResponse {
   }>;
 }
 
+const HUMANIZED_PLATFORM_PERMISSION_TITLES: Readonly<Record<string, { en: string; ru: string }>> = {
+  'marketplace:read': { en: 'Browse Marketplace', ru: 'Просмотр Маркетплейса' },
+  'marketplace:trust': { en: 'Manage Marketplace trust', ru: 'Управление доверием Маркетплейса' },
+};
+
 function normalizePlatformPermissions(
   raw: RawCatalogResponse['platformPermissions'],
+  locale: 'en' | 'ru' = 'en',
 ): CatalogPlatformPermission[] {
   const source = raw && raw.length > 0 ? raw : Object.values(PERMISSIONS);
-  return source.map((entry) =>
-    typeof entry === 'string'
-      ? { id: entry, title: entry }
-      : {
-          id: entry.id,
-          title: entry.title ?? entry.id,
-          description: entry.description,
-        },
-  );
+  return source.map((entry) => {
+    const id = typeof entry === 'string' ? entry : entry.id;
+    const rawTitle = typeof entry === 'string' ? entry : (entry.title ?? entry.id);
+    const humanized = HUMANIZED_PLATFORM_PERMISSION_TITLES[id];
+    const title = rawTitle === id && humanized ? humanized[locale] : rawTitle;
+    return {
+      id,
+      title,
+      ...(typeof entry === 'string' ? {} : { description: entry.description }),
+    };
+  });
 }
 
 function normalizeCatalogPlugins(raw: RawCatalogResponse['plugins']): CatalogPluginEntry[] {
@@ -227,7 +236,7 @@ function classifyPermissionDomain(permissionId: string): PermissionDomainKey {
 
 function RolesMatrix() {
   const auth = useAuth();
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
 
   const canViewRoles =
     auth.permissions.has(WILDCARD_PERMISSION) ||
@@ -256,6 +265,7 @@ function RolesMatrix() {
 
   const [creatingNew, setCreatingNew] = React.useState(false);
   const [selectedRoleId, setSelectedRoleId] = React.useState<string | null>(null);
+  const editorSectionRef = React.useRef<HTMLElement | null>(null);
 
   // Draft fields for either editing `selectedRole` or creating a new custom role
   const [draftTitle, setDraftTitle] = React.useState('');
@@ -291,7 +301,7 @@ function RolesMatrix() {
             ? rolesRes.roles
             : [];
         setRoles(loadedRoles);
-        setPlatformPermissions(normalizePlatformPermissions(catalogRes?.platformPermissions));
+        setPlatformPermissions(normalizePlatformPermissions(catalogRes?.platformPermissions, locale === 'ru' ? 'ru' : 'en'));
         setPlugins(normalizeCatalogPlugins(catalogRes?.plugins));
 
         const targetRole =
@@ -350,6 +360,9 @@ function RolesMatrix() {
     setSlugTouched(false);
     setDraftDescription('');
     setDraftScope('project');
+    window.requestAnimationFrame(() => {
+      editorSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     setDraftPermissions(new Set());
     setSearchQuery('');
     setVisibilityFilter('all');
@@ -674,12 +687,11 @@ function RolesMatrix() {
                   <span className={styles.roleButtonTop}>
                     <span className={styles.roleTitle}>{role.title}</span>
                     {roleLocked && (
-                      <span
-                        className={styles.roleLockIcon}
-                        title={t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
-                      >
-                        <UIIcon name="lock" />
-                      </span>
+                      <UITooltip title={t('admin.roles.readOnlyBadge', undefined, 'Read-only')}>
+                        <span className={styles.roleLockIcon}>
+                          <UIIcon name="lock" />
+                        </span>
+                      </UITooltip>
                     )}
                   </span>
                   <span className={styles.roleMeta}>
@@ -765,6 +777,7 @@ function RolesMatrix() {
           {/* Right permission matrix */}
           {(creatingNew || selectedRole) && (
             <section
+              ref={editorSectionRef}
               className={styles.matrixSection}
               aria-label={
                 creatingNew
@@ -792,7 +805,7 @@ function RolesMatrix() {
                         <UITag variant="neutral">{roleScopeLabel(selectedRole.scope)}</UITag>
                       )}
                       {isImmutable && (
-                        <UITag variant="info">
+                        <UITag variant="neutral">
                           <UIIcon name="lock" /> {t('admin.roles.readOnlyBadge', undefined, 'Read-only')}
                         </UITag>
                       )}
@@ -819,13 +832,15 @@ function RolesMatrix() {
                       </UIButton>
                     )}
                     {!creatingNew && selectedRole && !selectedRole.builtIn && !isImmutable && canManageRoles && (
-                      <UIButton
-                        danger
-                        disabled={saving || deleting}
-                        onClick={() => setDeleteConfirmOpen(true)}
-                      >
-                        {t('admin.roles.deleteRole', undefined, 'Delete role')}
-                      </UIButton>
+                      <span style={{ marginRight: 12, paddingRight: 12, borderRight: '1px solid var(--border-subtle)' }}>
+                        <UIButton
+                          danger
+                          disabled={saving || deleting}
+                          onClick={() => setDeleteConfirmOpen(true)}
+                        >
+                          {t('admin.roles.deleteRole', undefined, 'Delete role')}
+                        </UIButton>
+                      </span>
                     )}
                     {canManageRoles && (
                       <UIButton
@@ -1130,7 +1145,9 @@ function RolesMatrix() {
                               >
                                 {plugin.title}
                               </span>
-                              <UIText variant="code" color="tertiary">{plugin.pluginId}</UIText>
+                              {plugin.title !== plugin.pluginId && (
+                                <UIText variant="code" color="tertiary">{plugin.pluginId}</UIText>
+                              )}
                             </div>
 
                             <div className={styles.pluginControls}>

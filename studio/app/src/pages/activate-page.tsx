@@ -98,6 +98,9 @@ export function ActivatePage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+            {t('auth.activate.passwordHint', undefined, 'Minimum 8 characters.')}
+          </p>
         </div>
 
         <div className={styles.field}>

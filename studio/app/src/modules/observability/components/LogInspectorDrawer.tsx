@@ -14,6 +14,7 @@ import {
   UISkeleton,
   UITabs,
   UITag,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import type { LogRecord, ObservabilityDataSource } from '@kb-labs/studio-data-client';
 import {
@@ -214,7 +215,9 @@ export function LogInspectorDrawer({
               return (
                 <div key={entry.key} className={styles.fieldRow}>
                   <span className={styles.fieldKey}>{entry.label}</span>
-                  <span className={styles.fieldVal} title={strVal}>{strVal}</span>
+                  <UITooltip title={strVal}>
+                    <span className={styles.fieldVal}>{strVal}</span>
+                  </UITooltip>
                   <span className={styles.fieldActions}>
                     <UIButton
                       size="small"

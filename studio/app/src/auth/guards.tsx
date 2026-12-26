@@ -12,9 +12,10 @@
  */
 
 import { type ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { WILDCARD_PERMISSION, type Permission } from '@kb-labs/core-contracts';
 import { useLocale } from '@kb-labs/studio-hooks';
+import { UIButton } from '@kb-labs/studio-ui-kit';
 import { useAuth, type GrantedPermission } from './auth-provider.js';
 
 // Re-export so tests can inject mock auth state via <AuthContext.Provider>
@@ -26,9 +27,30 @@ export { AuthContext } from './auth-provider.js';
 export function ForbiddenPage() {
   const { t } = useLocale();
   return (
-    <div data-testid="forbidden-page" style={{ padding: '2rem', textAlign: 'center' }}>
-      <h1>{t('error.forbiddenTitle', undefined, '403 — Forbidden')}</h1>
-      <p>{t('error.forbiddenMessage', undefined, 'You do not have permission to view this page.')}</p>
+    <div
+      data-testid="forbidden-page"
+      style={{
+        padding: '4rem 1.5rem',
+        textAlign: 'center',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 12,
+      }}
+    >
+      <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, color: 'var(--text-primary)' }}>
+        {t('error.forbiddenTitle', undefined, '403 — Forbidden')}
+      </h1>
+      <p style={{ margin: 0, maxWidth: 420, color: 'var(--text-secondary)' }}>
+        {t('error.forbiddenMessage', undefined, 'You do not have permission to view this page.')}
+      </p>
+      <div style={{ marginTop: 8 }}>
+        <Link to="/">
+          <UIButton variant="primary">
+            {t('error.backToHome', undefined, 'Back to home')}
+          </UIButton>
+        </Link>
+      </div>
     </div>
   );
 }

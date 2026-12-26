@@ -9,6 +9,7 @@ import {
   UIErrorState,
   UIIcon,
   UISkeleton,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { AVAILABLE_ICONS } from '@/components/ui';
 import { useAuth } from '@/auth/auth-provider';
@@ -132,7 +133,9 @@ export function InstalledAppsWidget() {
                 </span>
                 <span className={styles.identity}>
                   <span className={styles.name}>{app.name}</span>
-                  <span className={styles.meta} title={app.pluginId}>{app.pluginId}</span>
+                  <UITooltip title={app.pluginId}>
+                    <span className={styles.meta}>{app.pluginId}</span>
+                  </UITooltip>
                 </span>
                 {app.version && <span className={styles.version}>{app.version}</span>}
                 <UIIcon name="arrow-right" size="xs" />

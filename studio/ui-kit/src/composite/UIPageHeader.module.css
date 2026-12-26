@@ -86,19 +86,20 @@
 
 @container ui-page (max-width: 640px) {
   .titleRow {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
   }
 
   .headingGroup {
-    flex: 1 1 180px;
+    flex: 1 1 auto;
+    width: 100%;
   }
 
   .actions {
-    width: auto;
-    flex: 0 1 auto;
+    width: 100%;
+    flex: 0 0 auto;
+    justify-content: flex-start;
   }
 }
 
@@ -139,19 +140,20 @@
   }
 
   .titleRow {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
   }
 
   .headingGroup {
-    flex: 1 1 180px;
+    flex: 1 1 auto;
+    width: 100%;
   }
 
   .actions {
-    width: auto;
-    flex: 0 1 auto;
+    width: 100%;
+    flex: 0 0 auto;
+    justify-content: flex-start;
   }
 }
 

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Link } from 'react-router-dom';
 import { Layout as AntLayout } from 'antd';
 import { ArrowLeft, Search } from 'lucide-react';
-import { UIKbd } from '@kb-labs/studio-ui-kit';
+import { UIKbd, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useActiveShellBack, useLocale, useViewport } from '@kb-labs/studio-hooks';
 import { formatShortcut } from '@/utils/hotkeys';
 import {
@@ -15,6 +15,7 @@ import {
 } from './kb-sidebar';
 import { KBMobileChrome } from './kb-mobile-shell';
 import { resolveShellBack } from './resolve-shell-back';
+import { isGlobalScopePath } from './scope-path';
 import styles from './kb-page-layout.module.css';
 
 export interface KBPageLayoutProps {
@@ -23,34 +24,6 @@ export interface KBPageLayoutProps {
   onSidebarCollapse?: (collapsed: boolean) => void;
   breadcrumbTitle?: string;
   children?: React.ReactNode;
-}
-
-function normalizePath(path: string | undefined): string {
-  if (!path) {
-    return '';
-  }
-  const withoutQuery = path.split(/[?#]/, 1)[0] ?? '';
-  return withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
-}
-
-function isGlobalScopePath(currentPath: string | undefined): boolean {
-  const path = normalizePath(currentPath);
-  if (!path) {
-    return false;
-  }
-  if (path === '/settings/access' || path.startsWith('/settings/access/')) {
-    return false;
-  }
-  return (
-    path === '/admin/platform' ||
-    path.startsWith('/admin/platform/') ||
-    path === '/admin/api-routes' ||
-    path.startsWith('/admin/api-routes/') ||
-    path === '/account' ||
-    path.startsWith('/account/') ||
-    path === '/settings' ||
-    path.startsWith('/settings/')
-  );
 }
 
 export function KBPageLayout({
@@ -76,10 +49,16 @@ export function KBPageLayout({
   const activeSection = findItem(sidebarProps.items, sidebarProps.contextKey) ?? current[0] ?? sidebarProps.items[0];
   const sectionKey = activeSection?.key;
   const currentLeaf = current[current.length - 1];
-  const barSectionTitle = breadcrumbTitle ?? activeSection?.label ?? t('shell.studio', undefined, 'Studio');
+  const isAdminOrSettings =
+    (sidebarProps.currentPath?.startsWith('/admin/') || sidebarProps.currentPath === '/admin') ?? false;
+  const barSectionTitle = breadcrumbTitle ?? activeSection?.label ?? (isAdminOrSettings ? t('nav.administration', undefined, 'Administration') : t('shell.studio', undefined, 'Studio'));
   const barLeafTitle = !breadcrumbTitle && currentLeaf?.label && currentLeaf.label !== barSectionTitle
     ? currentLeaf.label
-    : undefined;
+    : !breadcrumbTitle && sidebarProps.currentPath === '/admin/invites'
+      ? t('admin.invites.title', undefined, 'Invites')
+      : !breadcrumbTitle && sidebarProps.currentPath === '/admin/users'
+        ? t('admin.users.title', undefined, 'People')
+        : undefined;
   const activeBack = useActiveShellBack();
   const shellBack = React.useMemo(
     () =>
@@ -184,26 +163,28 @@ export function KBPageLayout({
               {shellBack && (
                 <>
                   {shellBack.onBack ? (
-                    <button
-                      type="button"
-                      className={styles.workspaceBackButton}
-                      aria-label={shellBack.label}
-                      title={shellBack.label}
-                      data-testid="studio-shell-back"
-                      onClick={shellBack.onBack}
-                    >
-                      <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
+                    <UITooltip title={shellBack.label}>
+                      <button
+                        type="button"
+                        className={styles.workspaceBackButton}
+                        aria-label={shellBack.label}
+                        data-testid="studio-shell-back"
+                        onClick={shellBack.onBack}
+                      >
+                        <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                    </UITooltip>
                   ) : shellBack.to ? (
-                    <Link
-                      to={shellBack.to}
-                      className={styles.workspaceBackButton}
-                      aria-label={shellBack.label}
-                      title={shellBack.label}
-                      data-testid="studio-shell-back"
-                    >
-                      <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
-                    </Link>
+                    <UITooltip title={shellBack.label}>
+                      <Link
+                        to={shellBack.to}
+                        className={styles.workspaceBackButton}
+                        aria-label={shellBack.label}
+                        data-testid="studio-shell-back"
+                      >
+                        <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                      </Link>
+                    </UITooltip>
                   ) : null}
                   <span className={styles.workspaceBackDivider} aria-hidden="true" />
                 </>

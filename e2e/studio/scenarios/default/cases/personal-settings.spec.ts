@@ -28,10 +28,11 @@ test('personal preferences remain available across settings pages @S-362.9', asy
   await page.goto(`${gateway}/`)
   await page.getByRole('menuitem', { name: /Settings$/ }).click()
   const panel = page.locator('aside').first()
-  await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
-  await expect(panel.getByRole('menuitem', { name: 'Appearance' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  await expect(panel.getByRole('menuitem', { name: 'General' })).toHaveAttribute('aria-current', 'page')
+  const themeGroup = page.getByRole('radiogroup', { name: 'Theme' })
   for (const theme of ['Dark', 'Light', 'Automatic']) {
-    const option = page.getByRole('radio', { name: theme, exact: true })
+    const option = themeGroup.getByRole('radio', { name: theme, exact: true })
     await option.click()
     await expect(option).toBeChecked()
   }
@@ -39,31 +40,21 @@ test('personal preferences remain available across settings pages @S-362.9', asy
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-  for (const [name, path] of [
-    ['Navigation', '/settings/navigation'],
-    ['Data & Privacy', '/settings/privacy'],
-    ['Experimental', '/settings/experimental'],
-  ]) {
-    await panel.getByRole('menuitem', { name: new RegExp(`${name}$`) }).click()
-    await expect(page).toHaveURL(new RegExp(`${path}$`))
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
-    await expect(page.getByRole('tab')).toHaveCount(0)
-    await page.reload()
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
-    if (name === 'Navigation') {
-      await expect(page.getByRole('button', { name: 'Add section' })).toBeVisible()
-    } else if (name === 'Data & Privacy') {
-      await expect(page.getByRole('button', { name: 'Export settings' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Import settings' })).toBeVisible()
-      await page.getByRole('button', { name: 'Clear local data' }).click()
-      await expect(page.getByText('Clear all local data?', { exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Cancel' }).click()
-    } else {
-      await expect(page.getByRole('switch').first()).toBeVisible()
-    }
-  }
-  await panel.getByRole('menuitem', { name: /Appearance$/ }).click()
-  await expect(page.getByRole('radio', { name: 'Automatic', exact: true })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Export settings' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Import settings' })).toBeVisible()
+  await page.getByRole('button', { name: 'Clear local data' }).click()
+  await expect(page.getByText('Clear all local data?', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('switch').first()).toBeVisible()
+  await panel.getByRole('menuitem', { name: /Navigation$/ }).click()
+  await expect(page).toHaveURL(/\/settings\/navigation$/)
+  await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Navigation', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add section' })).toBeVisible()
+  await panel.getByRole('menuitem', { name: /General$/ }).click()
+  await expect(themeGroup.getByRole('radio', { name: 'Automatic', exact: true })).toBeChecked()
   await page.setViewportSize({ width: 800, height: 600 })
-  await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
 })

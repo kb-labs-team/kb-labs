@@ -2,6 +2,35 @@ import { useQuery, useMutation, type UseQueryOptions, type MutateOptions } from 
 import { useProjectScope } from './project-scope-context.js';
 import { resolvePluginApiPath } from './project-api-path.js';
 
+/**
+ * Optional auth-aware fetch adapter registered by the Studio host shell so
+ * `useData` and `useMutateData` inherit session cookies, CSRF headers, and
+ * single-flight 401 token refresh without coupling `@kb-labs/studio-hooks`
+ * to app internals.
+ */
+export type StudioFetchAdapter = (url: string, init?: RequestInit) => Promise<Response>;
+
+let registeredFetchAdapter: StudioFetchAdapter | null = null;
+
+export function setStudioFetchAdapter(adapter: StudioFetchAdapter | null): void {
+  registeredFetchAdapter = adapter;
+}
+
+function getFetchFn(): StudioFetchAdapter {
+  return registeredFetchAdapter ?? ((url, init) => fetch(url, init));
+}
+
+function buildRequestHeaders(hasBody: boolean, origin: string): Record<string, string> {
+  const headers: Record<string, string> = hasBody ? { 'Content-Type': 'application/json' } : {};
+  if (typeof document !== 'undefined' && (!origin || origin === window.location.origin)) {
+    const csrf = document.cookie.match(/(?:^|;\s*)kb_csrf=([^;]+)/)?.[1];
+    if (csrf) {
+      headers['X-CSRF-Token'] = decodeURIComponent(csrf);
+    }
+  }
+  return headers;
+}
+
 // ─── useData ────────────────────────────────────────────────────────
 
 export interface UseDataOptions<T> {
@@ -119,14 +148,11 @@ export function useMutateData<TInput = unknown, TOutput = unknown>(
       const payload = mapBody ? mapBody(input) : input;
       const hasBody = payload !== undefined && payload !== null;
       const origin = getApiOrigin();
-      const headers: Record<string, string> = hasBody ? { 'Content-Type': 'application/json' } : {};
-      if (typeof document !== 'undefined' && (!origin || origin === window.location.origin)) {
-        const csrf = document.cookie.match(/(?:^|;\s*)kb_csrf=([^;]+)/)?.[1];
-        if (csrf) { headers['X-CSRF-Token'] = decodeURIComponent(csrf); }
-      }
-      const res = await fetch(`${origin}/api${url}`, {
+      const headers = buildRequestHeaders(hasBody, origin);
+      const res = await getFetchFn()(`${origin}/api${url}`, {
         method,
         headers,
+        credentials: 'include',
         body: hasBody ? JSON.stringify(payload) : undefined,
       });
       if (!res.ok) {
@@ -204,7 +230,8 @@ export async function fetchStudioPluginData<T = unknown>(
 
 async function fetchJson(endpoint: string, signal?: AbortSignal): Promise<unknown> {
   const url = `${getApiOrigin()}/api${endpoint}`;
-  const res = signal ? await fetch(url, { signal }) : await fetch(url);
+  const init: RequestInit = { credentials: 'include', ...(signal ? { signal } : {}) };
+  const res = await getFetchFn()(url, init);
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => undefined);
     if (body && typeof body === 'object' && 'ok' in body && body.ok === false && 'error' in body) {

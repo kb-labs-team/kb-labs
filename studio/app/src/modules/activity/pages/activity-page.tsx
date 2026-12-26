@@ -5,7 +5,7 @@ import { useFormatters, useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
-import { UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
+import { UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs, UITooltip } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
 import { useDataSources } from '@/providers/data-sources-provider'
@@ -88,10 +88,12 @@ function ActivityRow({ item, selected, onSelect, depth = 0, source, revision, vi
         : <span className={styles.expand}>{item.recordType === 'event' ? <Clock3 size={15} /> : <Bell size={15} />}</span>}
       <button className={styles.rowButton} data-selected={selected === item.id} onClick={() => onSelect(item)}>
         <span className={styles.rowTitle}>{label(item)}</span>
-        <span className={styles.rowMeta} title={timestamp(item) ? formatDateValue(timestamp(item)!) : undefined}>
-          {item.recordType !== 'interaction' && item.source}{timestamp(item) && ' · ' + formatRelativeTime(timestamp(item)!)}
-          {item.recordType === 'activity' && item.progress?.message && ' · ' + item.progress.message}
-        </span>
+        <UITooltip title={timestamp(item) ? formatDateValue(timestamp(item)!) : undefined}>
+          <span className={styles.rowMeta}>
+            {item.recordType !== 'interaction' && item.source}{timestamp(item) && ' · ' + formatRelativeTime(timestamp(item)!)}
+            {item.recordType === 'activity' && item.progress?.message && ' · ' + item.progress.message}
+          </span>
+        </UITooltip>
       </button>
       <Status item={item} />
     </div>

@@ -9,6 +9,7 @@ import {
   UIStatusBadge,
   UIStatusMark,
   type UIStatusMarkTone,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useOptionalProjectContext } from '../../../providers/project-context-provider';
@@ -80,9 +81,11 @@ export function ProjectOverviewStrip() {
                   <UIStatusBadge status={activeProject.runtime.state} />
                 </div>
                 <span className={styles.projectName}>{activeProject.name}</span>
-                <span className={styles.projectPath} title={activeProject.path}>
-                  {activeProject.path}
-                </span>
+                <UITooltip title={activeProject.path}>
+                  <span className={styles.projectPath}>
+                    {activeProject.path}
+                  </span>
+                </UITooltip>
               </>
             ) : (
               <>

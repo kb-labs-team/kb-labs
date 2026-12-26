@@ -22,6 +22,7 @@ shards:
     specs:
       - suites/auth/access-and-invites.journey.yaml
       - suites/auth/adapter-and-identity.journey.yaml
+      - suites/auth/admin-and-settings-secured.journey.yaml
       - suites/auth/delegated-iam-and-project-rbac.journey.yaml
       - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
   - name: marketplace
@@ -49,6 +50,7 @@ shards:
     tier: core
     description: Studio agent chat experience, visuals, navigation, responsive routes, live i18n, release train UI, and parity
     specs:
+      - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/agent-chat-experience.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml

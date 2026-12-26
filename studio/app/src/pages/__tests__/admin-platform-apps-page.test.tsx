@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AdminPlatformAppsPage } from '../admin-platform-apps-page.js';
 import { AuthContext, type AuthState } from '../../auth/auth-provider.js';
 import { RequirePermission } from '../../auth/guards.js';
@@ -31,6 +32,17 @@ function makeAuth(overrides: Partial<Extract<AuthState, { status: 'authenticated
   };
 }
 
+function renderWithProviders(ui: React.ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      {ui}
+    </QueryClientProvider>,
+  );
+}
+
 describe('AdminPlatformAppsPage', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
@@ -55,7 +67,7 @@ describe('AdminPlatformAppsPage', () => {
     const fetch = vi.fn().mockResolvedValueOnce({ apps: [] });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
 
-    const { unmount } = render(
+    const { unmount } = renderWithProviders(
       <AuthContext.Provider value={makeAuth()}>
         <MemoryRouter>
           <AdminPlatformAppsPage />
@@ -92,7 +104,7 @@ describe('AdminPlatformAppsPage', () => {
     });
     _setAuthClientForTesting({ fetch: fetchWithApps } as unknown as AuthHttpClient);
 
-    render(
+    renderWithProviders(
       <AuthContext.Provider value={makeAuth()}>
         <MemoryRouter>
           <AdminPlatformAppsPage />
@@ -101,16 +113,48 @@ describe('AdminPlatformAppsPage', () => {
     );
 
     expect(await screen.findByText('billing-worker')).toBeTruthy();
-    expect(screen.getByText('app_active123')).toBeTruthy();
-    expect(screen.getByText('proj-alpha')).toBeTruthy();
+    expect(screen.getByText('app_active12…')).toBeTruthy();
+    expect(screen.getByText('Alpha')).toBeTruthy();
     expect(screen.getByText('Active')).toBeTruthy();
-    expect(screen.getByText('llm')).toBeTruthy();
-    expect(screen.getByText('cache')).toBeTruthy();
+    expect(screen.getByText('LLM, Cache')).toBeTruthy();
 
     expect(screen.getByText('legacy-sync')).toBeTruthy();
     expect(screen.getByText('Platform-wide')).toBeTruthy();
     expect(screen.getByText('Revoked')).toBeTruthy();
-    expect(screen.getByText('storage')).toBeTruthy();
+    expect(screen.getByText('Storage')).toBeTruthy();
+  });
+
+  it('collapses more than 3 capabilities into +N overflow with full tooltip', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce({
+      apps: [
+        {
+          appId: 'app_manycaps123',
+          name: 'full-access-app',
+          tenantId: 'tenant-a',
+          projectId: '_platform',
+          manifestPermissions: {
+            platform: { llm: true, embeddings: true, vectorStore: true, cache: true, analytics: true, storage: true, events: true },
+          },
+          createdBy: 'admin-1',
+          issuedAt: 1_700_000_000_000,
+        },
+      ],
+    });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    renderWithProviders(
+      <AuthContext.Provider value={makeAuth()}>
+        <MemoryRouter>
+          <AdminPlatformAppsPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('full-access-app')).toBeTruthy();
+    expect(screen.getByText('LLM, Embeddings, Vector store')).toBeTruthy();
+    const overflow = screen.getByText('+4');
+    fireEvent.mouseEnter(overflow);
+    expect(await screen.findByText(/Events/)).toBeTruthy();
   });
 
   // case: S-414.2
@@ -126,13 +170,19 @@ describe('AdminPlatformAppsPage', () => {
       expiresAt: 1_700_000_000_000 + 30 * 86_400_000,
     };
 
-    const fetch = vi.fn()
-      .mockResolvedValueOnce({ apps: [] })
-      .mockResolvedValueOnce({ app: createdApp, token: 'kbl_app_secret_once' })
-      .mockResolvedValueOnce({ apps: [createdApp] });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/auth/apps' && init?.method === 'POST') {
+        return { app: createdApp, token: 'kbl_app_secret_once' };
+      }
+      if (url === '/auth/apps') {
+        const created = fetch.mock.calls.some(([u, i]) => u === '/auth/apps' && i?.method === 'POST');
+        return { apps: created ? [createdApp] : [] };
+      }
+      return {};
+    });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
 
-    render(
+    renderWithProviders(
       <AuthContext.Provider value={makeAuth()}>
         <MemoryRouter>
           <AdminPlatformAppsPage />
@@ -142,23 +192,26 @@ describe('AdminPlatformAppsPage', () => {
 
     await screen.findByText('No platform apps');
 
-    fireEvent.change(screen.getByLabelText('App name'), { target: { value: 'indexer-bot' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Register app' }));
+    const dialog = await screen.findByRole('dialog');
 
-    await act(async () => { fireEvent.mouseDown(screen.getByLabelText('Project scope')); });
+    fireEvent.change(within(dialog).getByLabelText('App name'), { target: { value: 'indexer-bot' } });
+
+    await act(async () => { fireEvent.mouseDown(within(dialog).getByLabelText('Project scope')); });
     await act(async () => {
       fireEvent.click(screen.getByText('Alpha', { selector: '.ant-select-item-option-content' }));
     });
 
-    await act(async () => { fireEvent.mouseDown(screen.getByLabelText('Token lifetime')); });
+    await act(async () => { fireEvent.mouseDown(within(dialog).getByLabelText('Token lifetime')); });
     await act(async () => {
       fireEvent.click(screen.getByText('30 days', { selector: '.ant-select-item-option-content' }));
     });
 
-    fireEvent.click(screen.getByRole('checkbox', { name: /LLM/i }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Embeddings/i }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Cache/i }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /LLM/i }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Embeddings/i }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Cache/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Register app' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register app' }));
 
     await waitFor(() => {
       expect(screen.getByText(/APP_ID=app_new789/)).toBeTruthy();
@@ -196,13 +249,17 @@ describe('AdminPlatformAppsPage', () => {
       issuedAt: 1_700_000_000_000,
     };
 
-    const fetch = vi.fn()
-      .mockResolvedValueOnce({ apps: [app] })
-      .mockResolvedValueOnce({ ok: true })
-      .mockResolvedValueOnce({ apps: [{ ...app, revokedAt: 1_700_100_000_000 }] });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/auth/apps/app_rev123/revoke' && init?.method === 'POST') return { ok: true };
+      if (url === '/auth/apps') {
+        const revoked = fetch.mock.calls.some(([u]) => u === '/auth/apps/app_rev123/revoke');
+        return { apps: [revoked ? { ...app, revokedAt: 1_700_100_000_000 } : app] };
+      }
+      return {};
+    });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
 
-    render(
+    renderWithProviders(
       <AuthContext.Provider value={makeAuth()}>
         <MemoryRouter>
           <AdminPlatformAppsPage />
@@ -227,7 +284,7 @@ describe('AdminPlatformAppsPage', () => {
     const fetch = vi.fn().mockResolvedValue({ apps: [] });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
 
-    const renderGuarded = (auth: AuthState) => render(
+    const renderGuarded = (auth: AuthState) => renderWithProviders(
       <AuthContext.Provider value={auth}>
         <MemoryRouter initialEntries={['/admin/platform/apps']}>
           <Routes>
@@ -288,7 +345,7 @@ describe('AdminPlatformAppsPage', () => {
     });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
 
-    render(
+    renderWithProviders(
       <AuthContext.Provider value={makeAuth({ permissions: new Set(['platform-settings:read']) })}>
         <MemoryRouter>
           <AdminPlatformAppsPage />
@@ -306,7 +363,7 @@ describe('AdminPlatformAppsPage', () => {
     const fetch = vi.fn().mockResolvedValue({ apps: [] });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
 
-    render(
+    renderWithProviders(
       <AuthContext.Provider value={makeAuth({
         user: {
           userId: 'local-admin',

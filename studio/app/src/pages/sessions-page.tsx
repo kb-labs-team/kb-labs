@@ -17,64 +17,79 @@ import {
   UISkeleton,
   UIStatusMark,
   UITimestamp,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
-import { authClient } from '../auth/shared-client.js';
+import {
+  useRevokeAllSessionsMutation,
+  useRevokeSessionMutation,
+  useSessionsQuery,
+} from '../auth/use-auth-queries.js';
 import styles from './account-pages.module.css';
 
-interface SessionFamily {
-  familyId: string;
-  userAgent: string;
-  ipFirst: string;
-  lastUsedAt: string;
-  isCurrent: boolean;
+function formatSessionDevice(userAgent?: string | null): string {
+  const ua = (userAgent ?? '').trim();
+  if (!ua || ua.toLowerCase() === 'node' || ua.toLowerCase().startsWith('node/')) {
+    return 'CLI / Node';
+  }
+  const chrome = ua.match(/(?:HeadlessChrome|Chrome|CriOS)\/(\d+)/i);
+  const firefox = ua.match(/Firefox\/(\d+)/i);
+  const safari = !chrome && ua.match(/Version\/(\d+).*Safari/i);
+  const edge = ua.match(/Edg\/(\d+)/i);
+  const browser = edge
+    ? `Edge ${edge[1]}`
+    : chrome
+      ? `Chrome ${chrome[1]}`
+      : firefox
+        ? `Firefox ${firefox[1]}`
+        : safari
+          ? `Safari ${safari[1]}`
+          : '';
+  const os = /Mac OS X|macOS/i.test(ua)
+    ? 'macOS'
+    : /Windows/i.test(ua)
+      ? 'Windows'
+      : /Linux/i.test(ua)
+        ? 'Linux'
+        : /iPhone|iPad/i.test(ua)
+          ? 'iOS'
+          : /Android/i.test(ua)
+            ? 'Android'
+            : '';
+  if (browser && os) return `${browser} · ${os}`;
+  if (browser) return browser;
+  return ua.length > 48 ? `${ua.slice(0, 48)}…` : ua;
 }
 
 export function SessionsPage() {
   const { t } = useLocale();
-  const [sessions, setSessions] = React.useState<SessionFamily[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const sessionsQuery = useSessionsQuery();
+  const revokeOne = useRevokeSessionMutation();
+  const revokeAll = useRevokeAllSessionsMutation();
+  const sessions = sessionsQuery.data ?? [];
+  const loading = sessionsQuery.isLoading;
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [pendingAction, setPendingAction] = React.useState<{ type: 'one'; familyId: string } | { type: 'all' } | null>(null);
-  const [acting, setActing] = React.useState(false);
-
-  const loadSessions = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await authClient.fetch<SessionFamily[]>('/auth/sessions');
-      setSessions(data);
-    } catch {
-      setError(t('auth.sessions.loadError', undefined, 'Failed to load sessions'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
-
-  React.useEffect(() => {
-    void loadSessions();
-  }, [loadSessions]);
+  const acting = revokeOne.isPending || revokeAll.isPending;
+  const error = actionError ?? (sessionsQuery.isError ? t('auth.sessions.loadError', undefined, 'Failed to load sessions') : null);
 
   const confirmAction = async () => {
     if (!pendingAction) {
       return;
     }
-    setActing(true);
+    setActionError(null);
     try {
       if (pendingAction.type === 'one') {
-        await authClient.fetch<unknown>(`/auth/sessions/${pendingAction.familyId}/revoke`, { method: 'POST' });
+        await revokeOne.mutateAsync(pendingAction.familyId);
       } else {
-        await authClient.fetch<unknown>('/auth/sessions/revoke-all', { method: 'POST' });
+        await revokeAll.mutateAsync();
       }
       setPendingAction(null);
-      await loadSessions();
     } catch {
-      setError(
+      setActionError(
         pendingAction.type === 'one'
           ? t('auth.sessions.revokeError', undefined, 'Failed to revoke session')
           : t('auth.sessions.revokeAllError', undefined, 'Failed to sign out all devices'),
       );
-    } finally {
-      setActing(false);
     }
   };
 
@@ -109,9 +124,11 @@ export function SessionsPage() {
               <li key={session.familyId} className={styles.sessionRow}>
                 <div className={styles.sessionInfo}>
                   <div className={styles.sessionTitle}>
-                    <span>{session.userAgent}</span>
+                    <UITooltip title={session.userAgent || undefined}>
+                      <span tabIndex={0}>{formatSessionDevice(session.userAgent)}</span>
+                    </UITooltip>
                     {session.isCurrent && (
-                      <UIStatusMark tone="info" label={t('auth.sessions.current', undefined, 'Current')} />
+                      <UIStatusMark tone="success" label={t('auth.sessions.current', undefined, 'Current')} />
                     )}
                   </div>
                   <div className={styles.sessionMeta}>

@@ -252,15 +252,18 @@
       "project": "Project"
     },
     "settingsTabs": {
-      "appearance": "Appearance",
-      "execution": "Execution",
+      "general": "General",
+      "appearance": "General",
+      "execution": "Execution & Nodes",
       "navigation": "Navigation",
-      "privacy": "Data & Privacy",
-      "experimental": "Experimental",
+      "privacy": "Backup & Reset",
+      "experimental": "Developer",
       "apiTokens": "API tokens",
-      "connections": "My connections",
+      "connections": "Personal MCP servers",
+      "personalMcp": "Personal MCP servers",
       "sessions": "Sessions",
-      "changePassword": "Change password",
+      "changePassword": "Password",
+      "password": "Password",
       "projectAccess": "Project access"
     },
     "workflowTabs": {
