@@ -92,6 +92,12 @@ export interface ConcurrencyManagerOptions extends AcquireOptions {
   docs?: IDocumentDatabase
   /** Optional namespace prefix for lease group keys when multiple engines share `docs`. */
   scope?: string
+  /**
+   * Optional predicate consulted before taking over an expired lease owned by
+   * a different run. Returning `false` prevents stealing ownership from a run
+   * that is still active or parked.
+   */
+  canTakeoverExpired?: (expiredOwnerRunId: string) => Promise<boolean>
 }
 
 export interface ReplaceConcurrencyResult {
@@ -104,6 +110,7 @@ export class ConcurrencyManager {
   private readonly ttlMs: number
   private readonly docs?: IDocumentDatabase
   private readonly scope?: string
+  private readonly canTakeoverExpired?: (expiredOwnerRunId: string) => Promise<boolean>
   private leaseCollectionReady: Promise<void> | undefined
 
   constructor(
@@ -115,6 +122,7 @@ export class ConcurrencyManager {
     this.ttlMs = resolveTtlMs(options.ttlMs)
     this.docs = options.docs
     this.scope = options.scope
+    this.canTakeoverExpired = options.canTakeoverExpired
   }
 
   private lockKey(group: ConcurrencyGroup): string {
@@ -144,6 +152,40 @@ export class ConcurrencyManager {
     return this.leaseCollectionReady
   }
 
+  private async tryTakeoverExpired(
+    key: string,
+    nextRunId: string,
+    nowMs: number,
+    expiresAtMs: number,
+  ): Promise<'acquired' | 'missing' | 'blocked'> {
+    if (!this.docs) {
+      return 'blocked'
+    }
+    const [existing] = await this.docs.find<ConcurrencyLeaseDocument>(
+      LEASE_COLLECTION,
+      { group: key },
+      { limit: 1 },
+    )
+    if (!existing) {
+      return 'missing'
+    }
+    if (existing.expiresAtMs > nowMs) {
+      return 'blocked'
+    }
+    if (existing.owner !== nextRunId && this.canTakeoverExpired) {
+      const allowed = await this.canTakeoverExpired(existing.owner)
+      if (!allowed) {
+        return 'blocked'
+      }
+    }
+    const taken = await this.docs.updateOne<ConcurrencyLeaseDocument>(
+      LEASE_COLLECTION,
+      { group: key, owner: existing.owner, expiresAtMs: { $lte: nowMs } },
+      { $set: { owner: nextRunId, expiresAtMs } },
+    )
+    return taken !== null ? 'acquired' : 'blocked'
+  }
+
   async acquire(
     group: ConcurrencyGroup,
     runId: string,
@@ -156,23 +198,26 @@ export class ConcurrencyManager {
       const nowMs = Date.now()
       const expiresAtMs = nowMs + ttl
       let acquired = false
-      try {
-        await this.docs.insertOne<ConcurrencyLeaseDocument>(LEASE_COLLECTION, {
-          group: key,
-          owner: runId,
-          expiresAtMs,
-        })
-        acquired = true
-      } catch (error) {
-        if (!isUniqueConstraintError(error)) {
-          throw error
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          await this.docs.insertOne<ConcurrencyLeaseDocument>(LEASE_COLLECTION, {
+            group: key,
+            owner: runId,
+            expiresAtMs,
+          })
+          acquired = true
+          break
+        } catch (error) {
+          if (!isUniqueConstraintError(error)) {
+            throw error
+          }
+          const takeover = await this.tryTakeoverExpired(key, runId, nowMs, expiresAtMs)
+          if (takeover === 'missing') {
+            continue
+          }
+          acquired = takeover === 'acquired'
+          break
         }
-        const taken = await this.docs.updateOne<ConcurrencyLeaseDocument>(
-          LEASE_COLLECTION,
-          { group: key, expiresAtMs: { $lte: nowMs } },
-          { $set: { owner: runId, expiresAtMs } },
-        )
-        acquired = taken !== null
       }
       this.logger.debug('Concurrency acquire attempt', {
         group,
@@ -290,12 +335,8 @@ export class ConcurrencyManager {
             throw error
           }
         }
-        const taken = await this.docs.updateOne<ConcurrencyLeaseDocument>(
-          LEASE_COLLECTION,
-          { group: key, expiresAtMs: { $lte: nowMs } },
-          { $set: { owner: nextRunId, expiresAtMs } },
-        )
-        if (taken !== null) {
+        const takeover = await this.tryTakeoverExpired(key, nextRunId, nowMs, expiresAtMs)
+        if (takeover === 'acquired') {
           this.logger.debug('Concurrency lock acquired via replace', { group, nextRunId })
           return { replaced: true, previousRunId: null }
         }

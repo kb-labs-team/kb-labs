@@ -29,6 +29,7 @@ import {
   type OutboxDrainOptions,
   type OutboxDrainResult,
   type OutboxRecordWithRetry,
+  type StagedOutboxConfirmation,
   type StagedOutboxReconcileResult,
 } from './outbox-store.js';
 
@@ -54,6 +55,21 @@ interface CommittedChannelPromotion {
   revision: number;
   version: string;
   integrity: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+function createChannelCasUnsupportedError(): Error {
+  return Object.assign(
+    new Error(
+      'Storage adapter does not support atomic writeIfNotExists required for CAS channel promotion.',
+    ),
+    {
+      code: 'CHANNEL_CAS_UNSUPPORTED',
+      statusCode: 501,
+      hint: 'Configure a storage adapter that implements atomic writeIfNotExists (e.g. @kb-labs/adapters-fs, @kb-labs/adapters-s3, or InMemoryStorage).',
+    },
+  );
 }
 
 interface PromotionMarker {
@@ -805,6 +821,9 @@ export class RegistryService {
     ) {
       rejectInvalidChannel('expectedIntegrity must be a non-empty string.');
     }
+    if (typeof this.storage.writeIfNotExists !== 'function') {
+      throw createChannelCasUnsupportedError();
+    }
 
     return this.withHandleLock(authorHandle, () =>
       this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
@@ -868,6 +887,8 @@ export class RegistryService {
           revision: nextRevision,
           version: req.version,
           integrity: targetVersion.integrity,
+          updatedBy: resolvedUpdatedBy,
+          updatedAt: now,
         });
         const updatedEntry: StoredRegistryEntry = channel === 'stable'
           ? {
@@ -919,7 +940,10 @@ export class RegistryService {
             updatedBy: resolvedUpdatedBy,
           },
         });
-        await this.outbox.activateStaged(outboxEvent.idempotencyKey);
+        await this.outbox.activateStaged(outboxEvent.idempotencyKey, {
+          payload: outboxEvent.payload,
+          createdAt: outboxEvent.createdAt,
+        });
         await this.invalidateCaches(entry.authorHandle, entry.name);
         if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
           await this.rebuildIndex();
@@ -998,7 +1022,7 @@ export class RegistryService {
     }, optsOrNowMs);
   }
 
-  private async confirmStagedOutboxRecord(record: OutboxRecordWithRetry): Promise<boolean> {
+  private async confirmStagedOutboxRecord(record: OutboxRecordWithRetry): Promise<StagedOutboxConfirmation> {
     const { handle, name, version, channel, integrity, revision } = record.payload;
     if (typeof handle !== 'string' || typeof name !== 'string' || typeof version !== 'string') {
       return false;
@@ -1030,6 +1054,39 @@ export class RegistryService {
         return false;
       }
       const targetChannel = channel as RegistryChannel;
+      const buildAuthoritativeConfirmation = (authoritative: {
+        version: string;
+        integrity: string;
+        revision: number;
+        updatedBy?: string;
+        updatedAt?: string;
+      }): StagedOutboxConfirmation => ({
+        committed: true,
+        payload: {
+          ...record.payload,
+          version: authoritative.version,
+          integrity: authoritative.integrity,
+          revision: authoritative.revision,
+          ...(authoritative.updatedBy !== undefined ? { updatedBy: authoritative.updatedBy } : {}),
+        },
+        ...(authoritative.updatedAt !== undefined ? { createdAt: authoritative.updatedAt } : {}),
+      });
+
+      // Authoritative immutable promotion marker always governs event attribution.
+      const markerRaw = await this.storage.read(this.promotionMarkerPath(handle, name, targetChannel, revision));
+      if (markerRaw) {
+        const marker = JSON.parse(markerRaw.toString('utf8')) as PromotionMarker;
+        if (
+          marker.channel === targetChannel &&
+          marker.revision === revision &&
+          marker.version === version &&
+          marker.integrity === integrity
+        ) {
+          return buildAuthoritativeConfirmation(marker);
+        }
+        return false;
+      }
+
       const pointer = entry.channels?.[targetChannel];
       if (
         pointer &&
@@ -1037,15 +1094,25 @@ export class RegistryService {
         pointer.revision === revision &&
         pointer.version === version
       ) {
-        return true;
+        return buildAuthoritativeConfirmation({
+          version: pointer.version,
+          integrity: versionEntry.integrity,
+          revision: pointer.revision,
+          updatedBy: pointer.updatedBy,
+          updatedAt: pointer.updatedAt,
+        });
       }
-      return (entry.committedPromotions ?? []).some(
-        (committed) =>
-          committed.channel === targetChannel &&
-          committed.revision === revision &&
-          committed.version === version &&
-          committed.integrity === integrity,
+      const committed = (entry.committedPromotions ?? []).find(
+        (item) =>
+          item.channel === targetChannel &&
+          item.revision === revision &&
+          item.version === version &&
+          item.integrity === integrity,
       );
+      if (committed) {
+        return buildAuthoritativeConfirmation(committed);
+      }
+      return false;
     }
 
     return false;
@@ -1740,13 +1807,18 @@ export class RegistryService {
         const marker = markersByKey.get(`${item.channel}:${item.revision}`);
         if (
           marker &&
-          (item.version !== marker.version || item.integrity !== marker.integrity)
+          (item.version !== marker.version ||
+            item.integrity !== marker.integrity ||
+            item.updatedBy !== marker.updatedBy ||
+            item.updatedAt !== marker.updatedAt)
         ) {
           nextCommitted[i] = {
             channel: marker.channel,
             revision: marker.revision,
             version: marker.version,
             integrity: marker.integrity,
+            updatedBy: marker.updatedBy,
+            updatedAt: marker.updatedAt,
           };
           changed = true;
         }
@@ -1759,7 +1831,9 @@ export class RegistryService {
           item.channel === marker.channel &&
           item.revision === marker.revision &&
           item.version === marker.version &&
-          item.integrity === marker.integrity,
+          item.integrity === marker.integrity &&
+          item.updatedBy === marker.updatedBy &&
+          item.updatedAt === marker.updatedAt,
       );
       if (!hasMatch) {
         nextCommitted = appendCommittedPromotion(nextCommitted, {
@@ -1767,6 +1841,8 @@ export class RegistryService {
           revision: marker.revision,
           version: marker.version,
           integrity: marker.integrity,
+          updatedBy: marker.updatedBy,
+          updatedAt: marker.updatedAt,
         });
         changed = true;
       }
@@ -1855,8 +1931,10 @@ export class RegistryService {
       await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
     }
 
-    let wrotePromotionMarkerAtomically = false;
-    if (fence?.promotionMarker && typeof this.storage.writeIfNotExists === 'function') {
+    if (fence?.promotionMarker) {
+      if (typeof this.storage.writeIfNotExists !== 'function') {
+        throw createChannelCasUnsupportedError();
+      }
       const markerPath = this.promotionMarkerPath(
         handle,
         name,
@@ -1903,56 +1981,13 @@ export class RegistryService {
           );
         }
       }
-      wrotePromotionMarkerAtomically = true;
     }
 
     await this.storage.write(this.metaPath(handle, name), Buffer.from(JSON.stringify(entry, null, 2)));
 
     if (fence) {
-      // Fail closed before recording promotion commit marker or activating outbox if lock was lost mid-write.
+      // Fail closed before activating outbox if lock was lost mid-write.
       await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
-
-      if (fence.promotionMarker && !wrotePromotionMarkerAtomically) {
-        const markerPath = this.promotionMarkerPath(
-          handle,
-          name,
-          fence.promotionMarker.channel,
-          fence.promotionMarker.nextRevision,
-        );
-        // Never overwrite an immutable marker committed by a different writer
-        // (e.g. when a stalled writer finishes meta.json under split cache).
-        const existingMarkerRaw = await this.storage.read(markerPath);
-        if (existingMarkerRaw) {
-          const existingMarker = JSON.parse(existingMarkerRaw.toString('utf8')) as Partial<PromotionMarker>;
-          if (existingMarker.writerOwner !== fence.writeLock.owner) {
-            throw Object.assign(
-              new Error(
-                `Channel ${fence.promotionMarker.channel} revision ${fence.promotionMarker.nextRevision} already committed by another writer`,
-              ),
-              {
-                code: 'CHANNEL_REVISION_CONFLICT',
-                statusCode: 409,
-                hint: `Re-read the current ${fence.promotionMarker.channel} channel pointer and retry with the latest expectedRevision.`,
-              },
-            );
-          }
-        }
-        await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
-        const marker: PromotionMarker = {
-          channel: fence.promotionMarker.channel,
-          revision: fence.promotionMarker.nextRevision,
-          version: fence.promotionMarker.version,
-          integrity: fence.promotionMarker.integrity,
-          updatedAt: fence.promotionMarker.updatedAt,
-          updatedBy: fence.promotionMarker.updatedBy,
-          writeFenceToken: entry._writeFenceToken,
-          writerOwner: fence.writeLock.owner,
-        };
-        await this.storage.write(
-          markerPath,
-          Buffer.from(JSON.stringify(marker, null, 2), 'utf8'),
-        );
-      }
     }
   }
 

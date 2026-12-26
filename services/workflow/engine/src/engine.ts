@@ -113,6 +113,7 @@ export class WorkflowEngine {
   private readonly logger: EngineLogger
   private readonly analytics?: IAnalytics
   private readonly stateStore: StateStore
+  private readonly schedulingCache: ICache
   private readonly concurrency: ConcurrencyManager
   private readonly runCoordinator: RunCoordinator
   private readonly scheduler: Scheduler
@@ -126,6 +127,7 @@ export class WorkflowEngine {
   private readonly deferredRetrySelections = new Map<string, number>()
   private readonly activityProgressUpdates = new Map<string, Promise<void>>()
   private readonly pendingActivityProjections = new Set<string>()
+  private readonly activeConcurrencyRuns = new Map<string, string>()
   private disposing = false
   private activityDeliveryRunning = false
 
@@ -142,6 +144,7 @@ export class WorkflowEngine {
     const schedulingCache = options.projectAdmission
       ? new ProjectScopedCache(stateCache, options.projectAdmission.registrationId)
       : stateCache
+    this.schedulingCache = schedulingCache
     const concurrencyScope = options.projectAdmission
       ? `${options.projectId}:${options.projectAdmission.registrationId}`
       : options.projectId
@@ -151,6 +154,7 @@ export class WorkflowEngine {
       {
         ...options.concurrency,
         ...(options.documentDatabase ? { docs: options.documentDatabase, scope: concurrencyScope } : {}),
+        canTakeoverExpired: (expiredOwnerRunId) => this.canTakeoverExpiredConcurrencyOwner(expiredOwnerRunId),
       },
     )
     this.runCoordinator = new RunCoordinator(
@@ -317,6 +321,9 @@ export class WorkflowEngine {
         version: run.version,
       },
     })
+    if (run.metadata?.concurrencyGroup) {
+      this.activeConcurrencyRuns.set(run.id, run.metadata.concurrencyGroup)
+    }
     await this.scheduler.scheduleRun(run)
 
     return run
@@ -383,6 +390,9 @@ export class WorkflowEngine {
     })
 
     if (result.status === 'admitted') {
+      if (run.metadata?.concurrencyGroup) {
+        this.activeConcurrencyRuns.set(run.id, run.metadata.concurrencyGroup)
+      }
       await this.scheduler.scheduleRun(run)
     }
 
@@ -390,6 +400,7 @@ export class WorkflowEngine {
   }
 
   private async releaseConcurrencyAndScheduleNext(run: WorkflowRun): Promise<void> {
+    this.activeConcurrencyRuns.delete(run.id)
     const group = run.metadata?.concurrencyGroup
     if (!group) {
       return
@@ -1481,7 +1492,21 @@ export class WorkflowEngine {
     queuedSequence?: number,
     onStarted?: (job: JobRun) => void,
   ): Promise<boolean | void> {
-    if (this.options.documentDatabase) { await this.stateStore.writeDaemonOwnerLease(this.instanceId) }
+    let concurrencyGroup: string | undefined
+    if (this.options.documentDatabase) {
+      await this.stateStore.writeDaemonOwnerLease(this.instanceId)
+      const preRun = await this.stateStore.getRun(runId)
+      if (!preRun || !this.ownsRun(preRun) || preRun.activityControlState || isTerminal(preRun.status, 'run')) {
+        return false
+      }
+      concurrencyGroup = preRun.metadata?.concurrencyGroup
+      if (concurrencyGroup) {
+        const activeOwner = await this.concurrency.getActiveRun(concurrencyGroup)
+        if (activeOwner !== runId) {
+          return false
+        }
+      }
+    }
     let startedJob: JobRun | null = null
     const persistStart = () => this.stateStore.updateRunIfRetrying(runId, (run) => {
       if (!this.ownsRun(run) || run.activityControlState || isTerminal(run.status, 'run')) { return false }
@@ -1555,6 +1580,9 @@ export class WorkflowEngine {
       throw error
     }
     if (!startedJob) { return false }
+    if (concurrencyGroup) {
+      this.activeConcurrencyRuns.set(runId, concurrencyGroup)
+    }
     const job = startedJob as JobRun
     onStarted?.(job)
 
@@ -1635,7 +1663,19 @@ export class WorkflowEngine {
     if (!group) {
       return true
     }
-    return this.concurrency.refresh(group, run.id)
+    if (await this.concurrency.refresh(group, run.id)) {
+      this.activeConcurrencyRuns.set(run.id, group)
+      return true
+    }
+    const activeOwner = await this.concurrency.getActiveRun(group)
+    if (activeOwner !== null && activeOwner !== run.id) {
+      return false
+    }
+    const acquired = await this.concurrency.acquire(group, run.id)
+    if (acquired) {
+      this.activeConcurrencyRuns.set(run.id, group)
+    }
+    return acquired
   }
 
   /**
@@ -1880,8 +1920,20 @@ export class WorkflowEngine {
     if (!this.options.documentDatabase) { return true }
     await this.stateStore.writeDaemonOwnerLease(this.instanceId)
     const run = await this.stateStore.getRun(runId)
-    return !!run && this.ownsRun(run) && !isTerminal(run.status, 'run') && (allowPaused || !run.activityControlState)
-      && this.canWriteJobExecution(run.jobs.find((job) => job.id === jobId))
+    if (!run || !this.ownsRun(run) || isTerminal(run.status, 'run') || (!allowPaused && run.activityControlState)) {
+      return false
+    }
+    if (!this.canWriteJobExecution(run.jobs.find((job) => job.id === jobId))) {
+      return false
+    }
+    const group = run.metadata?.concurrencyGroup
+    if (group) {
+      const activeOwner = await this.concurrency.getActiveRun(group)
+      if (activeOwner !== run.id) {
+        return false
+      }
+    }
+    return true
   }
 
   async recordStepProcessIdentity(
@@ -2262,6 +2314,102 @@ export class WorkflowEngine {
    */
   async renewDaemonLease(): Promise<void> {
     await this.stateStore.writeDaemonLease(this.instanceId)
+    if (this.options.documentDatabase) {
+      await this.renewActiveConcurrencyLeases()
+    }
+  }
+
+  private async canTakeoverExpiredConcurrencyOwner(expiredOwnerRunId: string): Promise<boolean> {
+    const existing = await this.stateStore.getRun(expiredOwnerRunId)
+    if (!existing || isTerminal(existing.status, 'run')) {
+      return true
+    }
+    if (!this.isRunActiveOrParked(existing)) {
+      return true
+    }
+    return false
+  }
+
+  private shouldRenewConcurrencyForRun(run: WorkflowRun): boolean {
+    if (!this.isRunActiveOrParked(run)) {
+      return false
+    }
+    if (!this.options.documentDatabase) {
+      return true
+    }
+    const runningJobs = run.jobs.filter((job) => job.status === 'running')
+    if (runningJobs.length === 0) {
+      return true
+    }
+    return runningJobs.some((job) => {
+      const owner = job.executionOwnerId ?? job.retryIntent?.ownerInstanceId
+      return !owner || owner === this.instanceId
+    })
+  }
+
+  private async renewActiveConcurrencyLeases(): Promise<void> {
+    for (const [runId, group] of this.activeConcurrencyRuns) {
+      try {
+        const run = await this.stateStore.getRun(runId)
+        if (!run || isTerminal(run.status, 'run') || !this.ownsRun(run)) {
+          this.activeConcurrencyRuns.delete(runId)
+          continue
+        }
+        if (!this.shouldRenewConcurrencyForRun(run)) {
+          continue
+        }
+        const refreshed = await this.concurrency.refresh(group, run.id)
+        if (!refreshed) {
+          this.activeConcurrencyRuns.delete(runId)
+          this.logger.warn('Active run lost concurrency group lease during renewal', {
+            runId: run.id,
+            concurrencyGroup: group,
+          })
+        }
+      } catch (error) {
+        this.logger.warn('Failed to renew concurrency group lease for active run', {
+          runId,
+          concurrencyGroup: group,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+  }
+
+  private async isJobPendingInScheduler(job: JobRun): Promise<boolean> {
+    const priority = job.priority ?? this.scheduler.getDefaultPriority()
+    const entries = await this.schedulingCache.zrangebyscore(
+      `kb:jobqueue:${priority}`,
+      0,
+      Number.MAX_SAFE_INTEGER,
+    )
+    for (const raw of entries) {
+      if (typeof raw !== 'string') {
+        continue
+      }
+      try {
+        const parsed = JSON.parse(raw) as Partial<JobQueueEntry>
+        if (
+          parsed.jobId === job.id
+          && (parsed.queuedSequence === undefined || parsed.queuedSequence === job.eventSequence)
+        ) {
+          return true
+        }
+      } catch {
+        // Ignore malformed queue entries while scanning for pending jobs.
+      }
+    }
+    return false
+  }
+
+  private async filterUnscheduledJobs(jobs: readonly JobRun[]): Promise<JobRun[]> {
+    const missing: JobRun[] = []
+    for (const job of jobs) {
+      if (!(await this.isJobPendingInScheduler(job))) {
+        missing.push(job)
+      }
+    }
+    return missing
   }
 
   async reconcileAbandonedRuns(): Promise<void> {
@@ -2350,7 +2498,8 @@ export class WorkflowEngine {
       const queuedJobs = ready.jobs.filter((job) => job.status === 'queued' && !job.blocked)
       if (queuedJobs.length > 0) {
         if (!concurrencyGroup) {
-          for (const job of queuedJobs) {
+          const toEnqueue = await this.filterUnscheduledJobs(queuedJobs)
+          for (const job of toEnqueue) {
             await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
           }
           scheduledInPass.add(ready.id)
@@ -2358,7 +2507,8 @@ export class WorkflowEngine {
           if (ready.status === 'queued') {
             await this.concurrency.removeFromQueue(concurrencyGroup, ready.id)
           }
-          for (const job of queuedJobs) {
+          const toEnqueue = await this.filterUnscheduledJobs(queuedJobs)
+          for (const job of toEnqueue) {
             await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
           }
           scheduledInPass.add(ready.id)
@@ -2400,6 +2550,16 @@ export class WorkflowEngine {
     }
 
     for (const [group, groupRuns] of groups) {
+      const activeOrParkedRuns = groupRuns.filter((candidate) => this.shouldRenewConcurrencyForRun(candidate))
+      const activeRunId = await this.concurrency.getActiveRun(group)
+      if (activeRunId !== null) {
+        const ownedActive = activeOrParkedRuns.find((candidate) => candidate.id === activeRunId)
+        if (ownedActive) {
+          this.activeConcurrencyRuns.set(ownedActive.id, group)
+          await this.concurrency.refresh(group, ownedActive.id)
+        }
+      }
+
       const queuedCandidates = groupRuns.filter((candidate) =>
         candidate.jobs.some((job) => job.status === 'queued' && !job.blocked),
       )
@@ -2407,7 +2567,6 @@ export class WorkflowEngine {
         continue
       }
 
-      const activeRunId = await this.concurrency.getActiveRun(group)
       if (activeRunId !== null) {
         // Recover a run that acquired the lease before throwing a lost acknowledgement
         // and was therefore never removed from the queue or dispatched.
@@ -2420,17 +2579,23 @@ export class WorkflowEngine {
         if (ownedQueuedRun && !alreadyScheduled.has(ownedQueuedRun.id)) {
           await this.concurrency.removeFromQueue(group, ownedQueuedRun.id)
           const queuedJobs = ownedQueuedRun.jobs.filter((job) => job.status === 'queued' && !job.blocked)
-          const runToSchedule = queuedJobs.length === ownedQueuedRun.jobs.length
-            ? ownedQueuedRun
-            : { ...ownedQueuedRun, jobs: queuedJobs }
-          await this.scheduler.scheduleRun(runToSchedule)
+          const missingJobs = await this.filterUnscheduledJobs(queuedJobs)
+          if (missingJobs.length > 0) {
+            const runToSchedule = missingJobs.length === ownedQueuedRun.jobs.length
+              ? ownedQueuedRun
+              : { ...ownedQueuedRun, jobs: missingJobs }
+            await this.scheduler.scheduleRun(runToSchedule)
+          }
         }
         continue
       }
 
       const activeOrParked = groupRuns.find((candidate) => this.isRunActiveOrParked(candidate))
       if (activeOrParked) {
-        await this.concurrency.acquire(group, activeOrParked.id)
+        const acquired = await this.concurrency.acquire(group, activeOrParked.id)
+        if (acquired) {
+          this.activeConcurrencyRuns.set(activeOrParked.id, group)
+        }
         for (const candidate of queuedCandidates) {
           if (candidate.id !== activeOrParked.id) {
             await this.concurrency.enqueue(group, candidate.id)

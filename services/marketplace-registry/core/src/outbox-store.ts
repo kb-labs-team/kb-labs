@@ -87,6 +87,19 @@ export interface StagedOutboxReconcileResult {
   pending: number;
 }
 
+export interface ActivateStagedOptions {
+  payload?: Record<string, unknown>;
+  createdAt?: string;
+}
+
+export type StagedOutboxConfirmation =
+  | boolean
+  | {
+      committed: true;
+      payload?: Record<string, unknown>;
+      createdAt?: string;
+    };
+
 export function isOutboxLeaseLostError(err: unknown): boolean {
   return (
     typeof err === 'object' &&
@@ -225,8 +238,13 @@ export class MarketplaceOutboxStore {
   /**
    * Atomically promote a `'staged'` outbox record to `'pending'`.
    * Idempotent if the record has already progressed beyond `'staged'`.
+   * When `authoritative` is provided, binds the activated record's payload and
+   * timestamp strictly to the winning committed state.
    */
-  async activateStaged(idempotencyKey: string): Promise<OutboxRecordWithRetry> {
+  async activateStaged(
+    idempotencyKey: string,
+    authoritative?: ActivateStagedOptions,
+  ): Promise<OutboxRecordWithRetry> {
     const id = this.idFromKey(idempotencyKey);
     return withStorageRecordLock(this.storage, id, async () => {
       const record = await this.requireRecord(id);
@@ -238,11 +256,11 @@ export class MarketplaceOutboxStore {
         eventType: record.eventType,
         eventId: record.eventId,
         idempotencyKey: record.idempotencyKey,
-        payload: record.payload,
+        payload: authoritative?.payload ?? record.payload,
         status: 'pending',
         attempts: record.attempts,
         ...(record.lastError !== undefined ? { lastError: record.lastError } : {}),
-        createdAt: record.createdAt,
+        createdAt: authoritative?.createdAt ?? record.createdAt,
       };
       await this.writeRecord(activated);
       return activated;
@@ -251,11 +269,12 @@ export class MarketplaceOutboxStore {
 
   /**
    * Reconcile `'staged'` intents against durable state.
-   * Confirmed intents are promoted to `'pending'`. Unconfirmed intents older
-   * than `stagedOrphanTtlMs` are pruned as orphaned pre-commit records.
+   * Confirmed intents are promoted to `'pending'` (overwriting payload/createdAt
+   * when `confirmCommitted` returns authoritative committed metadata). Unconfirmed
+   * intents older than `stagedOrphanTtlMs` are pruned as orphaned pre-commit records.
    */
   async reconcileStaged(
-    confirmCommitted: (record: OutboxRecordWithRetry) => Promise<boolean>,
+    confirmCommitted: (record: OutboxRecordWithRetry) => Promise<StagedOutboxConfirmation>,
     nowMs: number = Date.now(),
   ): Promise<StagedOutboxReconcileResult> {
     const staged = await this.listStaged();
@@ -264,8 +283,10 @@ export class MarketplaceOutboxStore {
     let pending = 0;
 
     for (const record of staged) {
-      const committed = await confirmCommitted(record);
-      if (committed) {
+      const confirmation = await confirmCommitted(record);
+      const isCommitted = typeof confirmation === 'boolean' ? confirmation : confirmation.committed;
+      if (isCommitted) {
+        const authoritative = typeof confirmation === 'boolean' ? undefined : confirmation;
         const promoted = await withStorageRecordLock(this.storage, record.id, async () => {
           const current = await this.readRecord(record.id);
           if (!current || current.status !== 'staged') { return false; }
@@ -274,11 +295,11 @@ export class MarketplaceOutboxStore {
             eventType: current.eventType,
             eventId: current.eventId,
             idempotencyKey: current.idempotencyKey,
-            payload: current.payload,
+            payload: authoritative?.payload ?? current.payload,
             status: 'pending',
             attempts: current.attempts,
             ...(current.lastError !== undefined ? { lastError: current.lastError } : {}),
-            createdAt: current.createdAt,
+            createdAt: authoritative?.createdAt ?? current.createdAt,
           });
           return true;
         });

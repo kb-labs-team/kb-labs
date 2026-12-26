@@ -176,4 +176,37 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgrA.getActiveRun('grp')).toBeNull();
     expect(await mgrOtherScope.getActiveRun('grp')).toBe('run-other');
   });
+
+  it('consults canTakeoverExpired before overwriting an expired foreign lease and allows same-owner reacquire', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const logger = new NoOpLogger();
+    const activeRuns = new Set<string>(['run-A']);
+    const mgr = new ConcurrencyManager(new InMemoryCache(), logger, {
+      docs,
+      canTakeoverExpired: async (ownerRunId) => !activeRuns.has(ownerRunId),
+    });
+
+    expect(await mgr.acquire('grp', 'run-A', { ttlMs: 500 })).toBe(true);
+    // Force expiry while run-A is still active
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: 'grp', owner: 'run-A' },
+      { $set: { expiresAtMs: Date.now() - 10 } },
+    );
+
+    // Foreign takeover blocked while run-A is active
+    expect(await mgr.acquire('grp', 'run-B', { ttlMs: 5_000 })).toBe(false);
+    // Same owner can re-acquire its own expired lease
+    expect(await mgr.acquire('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
+
+    // Expire again and mark run-A inactive: takeover now succeeds
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: 'grp', owner: 'run-A' },
+      { $set: { expiresAtMs: Date.now() - 10 } },
+    );
+    activeRuns.delete('run-A');
+    expect(await mgr.acquire('grp', 'run-B', { ttlMs: 5_000 })).toBe(true);
+    expect(await mgr.getActiveRun('grp')).toBe('run-B');
+  });
 });

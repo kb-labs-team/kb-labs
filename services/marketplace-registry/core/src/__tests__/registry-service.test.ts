@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createHash, generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
 import type { IStorage, ICache, ILogger } from '@kb-labs/core-platform';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import type { RegistryEntry } from '@kb-labs/marketplace-registry-contracts';
 import { RegistryService } from '../registry-service.js';
 
@@ -1596,7 +1597,7 @@ describe('RegistryService official-only signing and channels', () => {
   });
 
   it('promotes channels cleanly with expectedRevision checks and blocks prerelease promotions to stable', async () => {
-    const svc = makeService();
+    const svc = makeService({ storage: new InMemoryStorage() });
     await svc.publish(
       Buffer.from('stable-1.0.0'),
       { ...makePkg({ name: 'promotable', identity: '@acme/promotable', version: '1.0.0' }), channel: 'stable' },

@@ -1332,4 +1332,206 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engine.cancelRun(runBId)
     await engine.dispose()
   })
+
+  // case: V2-01-C (Astra v7 P0-1 expired lease must never permit two executing owners)
+  it('fences execution leases against lost concurrency ownership and prevents expired takeover of active runs', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+      concurrency: { ttlMs: 2_000 },
+    })
+    const leaseGroup = `${PROJECT_ID}:p01-active-grp`
+
+    const runAResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p01-a',
+        concurrencyGroup: 'p01-active-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runAResult.status).toBe('admitted')
+    const runA = runAResult.run!
+    const jobA = runA.jobs[0]!
+    expect(await engine.markJobStarted(runA.id, jobA.id)).toBe(true)
+    expect(await engine.assertJobExecutionLease(runA.id, jobA.id)).toBe(true)
+
+    // Periodic daemon lease renewal keeps active run A's concurrency lease alive.
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: leaseGroup, owner: runA.id },
+      { $set: { expiresAtMs: Date.now() + 200 } },
+    )
+    await engine.renewDaemonLease()
+    const [renewedDoc] = await docs.find<{ id: string; createdAt: number; updatedAt: number; group: string; owner: string; expiresAtMs: number }>(
+      'workflow_concurrency_leases',
+      { group: leaseGroup },
+      { limit: 1 },
+    )
+    expect(renewedDoc?.owner).toBe(runA.id)
+    expect((renewedDoc?.expiresAtMs ?? 0) > Date.now() + 1_000).toBe(true)
+
+    // Force-expire A's concurrency lease while A's job remains running.
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: leaseGroup, owner: runA.id },
+      { $set: { expiresAtMs: Date.now() - 10 } },
+    )
+
+    // Submitting B with queue must NOT steal ownership from active A.
+    const runBResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'p01-b',
+        concurrencyGroup: 'p01-active-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runBResult.status).toBe('queued')
+    const runB = runBResult.run!
+    const jobB = runB.jobs[0]!
+    expect(await engine.markJobStarted(runB.id, jobB.id)).toBe(false)
+
+    // Even if ownership in the lease store is forcibly overwritten to B,
+    // A and B must NEVER both hold valid execution leases simultaneously.
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: leaseGroup },
+      { $set: { owner: runB.id, expiresAtMs: Date.now() + 5_000 } },
+    )
+    expect(await engine.assertJobExecutionLease(runA.id, jobA.id)).toBe(false)
+    expect(await engine.markJobStarted(runB.id, jobB.id)).toBe(true)
+    expect(await engine.assertJobExecutionLease(runB.id, jobB.id)).toBe(true)
+    expect(await engine.assertJobExecutionLease(runA.id, jobA.id)).toBe(false)
+
+    await engine.cancelRun(runA.id)
+    await engine.cancelRun(runB.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v7 P1-1 ambiguous initial acquire must not leave a phantom owner)
+  it('conditionally releases phantom lease when initial acquire commits before throwing', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const originalAcquire = engineConcurrency.acquire.bind(engineConcurrency)
+
+    let injected = false
+    const acquireSpy = vi.spyOn(engineConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      const ok = await originalAcquire(group, runId, opts)
+      if (!injected && group === 'phantom-grp') {
+        injected = true
+        throw new Error('lost initial acquire acknowledgement')
+      }
+      return ok
+    })
+
+    const input = makeInput({
+      idempotencyKey: 'phantom-1',
+      concurrencyGroup: 'phantom-grp',
+      concurrencyPolicy: 'skip',
+    })
+
+    await expect(engine.submitAutomation(input)).rejects.toThrow('lost initial acquire acknowledgement')
+    expect(injected).toBe(true)
+    expect(await engineConcurrency.getActiveRun('phantom-grp')).toBeNull()
+    expect(await engine.getStateStore().getAllRunIds()).toEqual([])
+
+    // Retry must be admitted cleanly instead of being suppressed by a phantom owner.
+    const retried = await engine.submitAutomation(input)
+    expect(retried.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun('phantom-grp')).toBe(retried.run!.id)
+
+    acquireSpy.mockRestore()
+    await engine.cancelRun(retried.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-C (Astra v7 P2 foreign expired lease during ensureConcurrencyLease)
+  it('reclaims an expired foreign lease for a terminal owner during ensureConcurrencyLease', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const leaseGroup = `${PROJECT_ID}:expired-foreign-grp`
+
+    const runResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'reclaim-1',
+        concurrencyGroup: 'expired-foreign-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runResult.status).toBe('admitted')
+    const run = runResult.run!
+
+    // Overwrite lease document with a stale/expired foreign owner that does not exist in stateStore.
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: leaseGroup },
+      { $set: { owner: 'dead-foreign-run', expiresAtMs: Date.now() - 10 } },
+    )
+    expect(await engine.ensureConcurrencyLease(run.id)).toBe(true)
+
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    expect(await engineConcurrency.getActiveRun('expired-foreign-grp')).toBe(run.id)
+
+    await engine.cancelRun(run.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v7 P2 reconciliation must not amplify duplicate scheduler entries)
+  it('does not re-enqueue an already pending job across repeated reconcileAbandonedRuns ticks', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+
+    const admitted = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'dedup-reconcile-1',
+        concurrencyGroup: 'dedup-reconcile-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(admitted.status).toBe('admitted')
+    const runId = admitted.run!.id
+
+    // Three reconciliation ticks before worker consumption must leave exactly 1 queued entry.
+    await engine.reconcileAbandonedRuns()
+    await engine.reconcileAbandonedRuns()
+    await engine.reconcileAbandonedRuns()
+
+    const first = await engine.nextJob(AbortSignal.timeout(200))
+    expect(first?.runId).toBe(runId)
+    const second = await engine.nextJob(AbortSignal.timeout(50))
+    expect(second).toBeNull()
+
+    await engine.cancelRun(runId)
+    await engine.dispose()
+  })
 })
