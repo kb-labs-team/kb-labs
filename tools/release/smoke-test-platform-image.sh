@@ -9,6 +9,14 @@ fi
 image_name="$1"
 image_ref="$2"
 
+cid=""
+cleanup() {
+  if [ -n "$cid" ]; then
+    docker rm -f "$cid" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
 echo "Smoke-testing filesystem integrity for ${image_name} (${image_ref})"
 docker run --rm --network none --entrypoint sh "$image_ref" -eu -c '
   if [ ! -f /app/dist/bin.cjs ] && [ ! -d /app/node_modules/.pnpm ]; then
@@ -26,8 +34,7 @@ docker run --rm --network none --entrypoint sh "$image_ref" -eu -c '
 '
 
 echo "Smoke-testing container module resolution for ${image_name}"
-set +e
-output="$(timeout 4 docker run --rm --network none \
+cid="$(docker run -d --network none \
   -e NODE_ENV=production \
   -e GATEWAY_JWT_SECRET=smoke-test-jwt-secret-minimum-32-bytes \
   -e GATEWAY_INTERNAL_SECRET=smoke-test-internal-secret \
@@ -36,19 +43,24 @@ output="$(timeout 4 docker run --rm --network none \
   -e KB_REGISTRY_URL=http://127.0.0.1:5071 \
   -e KB_STATE_DAEMON_URL=http://127.0.0.1:7777 \
   -e PORT=3000 \
-  "$image_ref" 2>&1)"
-rc=$?
-set -e
+  "$image_ref")"
+sleep 4
+
+status="$(docker inspect -f '{{.State.Status}}' "$cid")"
+rc="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+output="$(docker logs "$cid" 2>&1 || true)"
+docker rm -f "$cid" >/dev/null 2>&1 || true
+cid=""
 
 if printf '%s\n' "$output" | grep -Eq 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find package|Cannot find module|SyntaxError'; then
-  echo "Module resolution/syntax error detected in ${image_name} (rc=${rc}):" >&2
-  printf '%s\n' "$output" >&2
+  echo "Module resolution/syntax error detected in ${image_name} (status=${status}, rc=${rc}):" >&2
+  printf "%s\n" "$output" >&2
   exit 1
 fi
 
-if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ -z "$output" ]; then
-  echo "Container ${image_name} exited unexpectedly with rc=${rc} and empty output" >&2
+if [ "$status" != "running" ] && [ "$rc" -ne 0 ] && [ -z "$output" ]; then
+  echo "Container ${image_name} exited unexpectedly with status=${status}, rc=${rc} and empty output" >&2
   exit 1
 fi
 
-echo "Smoke check passed for ${image_name} (rc=${rc})"
+echo "Smoke check passed for ${image_name} (status=${status}, rc=${rc})"
