@@ -1019,7 +1019,35 @@ describe('official signing and channel HTTP integration', () => {
       expect(canaryResolve.statusCode).toBe(200);
       expect(canaryResolve.json()).toMatchObject({ status: 'found', package: { version: '1.1.0-canary.1' } });
 
-      // Stale revision fails with 409; valid promotion moves stable to 1.1.0.
+      // Invalid expectedIntegrity returns 422.
+      const badIntegrityTypeRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
+        headers: gatewayHeaders({ namespaceId: 'ns-official' }),
+        payload: { version: '1.1.0', expectedRevision: 1, expectedIntegrity: '   ' },
+      });
+      expect(badIntegrityTypeRes.statusCode).toBe(422);
+      expect(badIntegrityTypeRes.json()).toMatchObject({ code: 'INVALID_CHANNEL' });
+
+      // Wrong expectedIntegrity returns 409 INTEGRITY_MISMATCH without moving stable.
+      const wrongIntegrityRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
+        headers: gatewayHeaders({ namespaceId: 'ns-official' }),
+        payload: { version: '1.1.0', expectedRevision: 1, expectedIntegrity: 'sha256-wrong' },
+      });
+      expect(wrongIntegrityRes.statusCode).toBe(409);
+      expect(wrongIntegrityRes.json()).toMatchObject({ code: 'INTEGRITY_MISMATCH' });
+
+      const unchangedStableRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/packages/kb-labs/adapter/channels',
+        headers: gatewayHeaders(),
+      });
+      expect(unchangedStableRes.statusCode).toBe(200);
+      expect(unchangedStableRes.json()).toMatchObject({ stable: { version: '1.0.0', revision: 1 } });
+
+      // Stale revision fails with 409; valid promotion with matching expectedIntegrity moves stable to 1.1.0.
       const conflictRes = await app.inject({
         method: 'POST',
         url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
@@ -1029,11 +1057,12 @@ describe('official signing and channel HTTP integration', () => {
       expect(conflictRes.statusCode).toBe(409);
       expect(conflictRes.json()).toMatchObject({ code: 'CHANNEL_REVISION_CONFLICT' });
 
+      const candidateIntegrity = `sha256-${createHash('sha256').update(Buffer.from('official-candidate-1.1.0')).digest('base64')}`;
       const promoteRes = await app.inject({
         method: 'POST',
         url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
         headers: gatewayHeaders({ namespaceId: 'ns-official' }),
-        payload: { version: '1.1.0', expectedRevision: 1 },
+        payload: { version: '1.1.0', expectedRevision: 1, expectedIntegrity: candidateIntegrity },
       });
       expect(promoteRes.statusCode).toBe(200);
       expect(promoteRes.json()).toMatchObject({ channel: 'stable', version: '1.1.0', previousVersion: '1.0.0', revision: 2 });

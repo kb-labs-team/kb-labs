@@ -1,4 +1,10 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { userMcpServersPath } from "@kb-labs/core-config";
+import { PlatformMcpClient } from "../mcp-client-adapter.js";
 import {
   NodeRoutedMcpGuard,
   type NodeLeaseState,
@@ -243,6 +249,163 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
         allowed: false,
         code: "MCP_TARGET_SSRF_BLOCKED",
       });
+    }
+  });
+});
+
+describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
+  async function startStubMcpServer() {
+    let calls = 0;
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const parsed = JSON.parse(raw) as { id?: number; method?: string };
+        if (parsed.method === "tools/call") {
+          calls += 1;
+        }
+        if (parsed.id === undefined) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        const result =
+          parsed.method === "initialize"
+            ? { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "stub", version: "1.0.0" } }
+            : { content: [{ type: "text", text: "ok" }] };
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected TCP address");
+    }
+    return {
+      url: `http://127.0.0.1:${addr.port}/mcp`,
+      getCalls: () => calls,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  // case: S-433.3
+  it("blocks revoked, disallowed, personal, and SSRF tool calls on the actual client path", async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "kb-mcp-guard-"));
+    const projectStateDir = path.join(tmpRoot, "state");
+    const stub = await startStubMcpServer();
+    const personalStub = await startStubMcpServer();
+
+    try {
+      await mkdir(path.join(tmpRoot, ".kb"), { recursive: true });
+      await writeFile(
+        path.join(tmpRoot, ".kb", "mcp-policy.json"),
+        JSON.stringify({ allowUserMcpServers: true }),
+      );
+      await mkdir(path.join(projectStateDir, "agents"), { recursive: true });
+      await writeFile(
+        path.join(projectStateDir, "agents", "mcp-servers.json"),
+        JSON.stringify({
+          servers: [
+            {
+              id: "jira-private",
+              name: "Jira Private",
+              transport: "http",
+              url: stub.url,
+              enabled: true,
+              allowedTools: ["get_issue", "delete_issue"],
+            },
+            {
+              id: "ssrf-target",
+              name: "SSRF Target",
+              transport: "http",
+              url: "http://169.254.169.254/latest/meta-data/",
+              enabled: true,
+              allowedTools: ["probe"],
+            },
+          ],
+        }),
+      );
+
+      const userFile = userMcpServersPath(projectStateDir, "tenant-a", "alice");
+      await mkdir(path.dirname(userFile), { recursive: true });
+      await writeFile(
+        userFile,
+        JSON.stringify({
+          servers: [
+            {
+              id: "personal-srv",
+              name: "Personal",
+              transport: "http",
+              url: personalStub.url,
+              enabled: true,
+              allowedTools: ["secret_tool"],
+            },
+          ],
+        }),
+      );
+
+      let revoked = false;
+      const clientAudit: Array<{ serverId: string; toolName: string; allowed: boolean; reason?: string }> = [];
+      const guard = makeGuard({ revoked: () => revoked });
+      const client = new PlatformMcpClient({
+        platformRoot: tmpRoot,
+        projectStateDir,
+        cwd: tmpRoot,
+        securedMode: false,
+        tenantId: "tenant-a",
+        userId: "alice",
+        allowPersonalServers: true,
+        nodeRoutedGuard: guard,
+        automationContext: {
+          projectId: "prj_alpha",
+          assignedNodeId: "node_1",
+          leaseEpoch: 7,
+          grantId: "grant_1",
+          grantAllowedTools: ["jira-private:get_issue", "ssrf-target:probe"],
+        },
+        onAudit: (event) => clientAudit.push(event),
+      });
+
+      // 1. Personal user-scoped server is completely unreachable in automation.
+      const listed = await client.listServers();
+      expect(listed.some((s) => s.id === "personal-srv")).toBe(false);
+      await expect(
+        client.callTool({ serverId: "personal-srv", toolName: "secret_tool", arguments: {} }),
+      ).rejects.toThrow();
+      expect(personalStub.getCalls()).toBe(0);
+
+      // 2. Disallowed tool (in manifest, outside grant) is blocked before HTTP dispatch.
+      await expect(
+        client.callTool({ serverId: "jira-private", toolName: "delete_issue", arguments: {} }),
+      ).rejects.toMatchObject({ code: "MCP_TOOL_NOT_AUTHORIZED" });
+      expect(stub.getCalls()).toBe(0);
+
+      // 3. SSRF target is blocked before HTTP dispatch.
+      await expect(
+        client.callTool({ serverId: "ssrf-target", toolName: "probe", arguments: {} }),
+      ).rejects.toMatchObject({ code: "MCP_TARGET_SSRF_BLOCKED" });
+
+      // 4. Allowed call succeeds once.
+      const ok = await client.callTool({ serverId: "jira-private", toolName: "get_issue", arguments: {} });
+      expect(ok.content).toEqual([{ type: "text", text: "ok" }]);
+      expect(stub.getCalls()).toBe(1);
+
+      // 5. Revoked grant blocks the very next call before HTTP dispatch.
+      revoked = true;
+      await expect(
+        client.callTool({ serverId: "jira-private", toolName: "get_issue", arguments: {} }),
+      ).rejects.toMatchObject({ code: "AUTOMATION_GRANT_REVOKED" });
+      expect(stub.getCalls()).toBe(1);
+
+      // Audit recorded denials for personal, disallowed, SSRF, and revoked calls.
+      expect(clientAudit.filter((e) => !e.allowed)).toHaveLength(4);
+      expect(clientAudit.filter((e) => e.allowed)).toHaveLength(1);
+    } finally {
+      await stub.close();
+      await personalStub.close();
+      await rm(tmpRoot, { recursive: true, force: true });
     }
   });
 });

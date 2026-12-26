@@ -50,6 +50,47 @@ function mapConnectionRecord(record: ConnectionRecord): WebhookConnectionRecord 
   };
 }
 
+const TIMESTAMP_HEADER_NAMES = [
+  'x-webhook-timestamp',
+  'x-signature-timestamp',
+  'x-slack-request-timestamp',
+] as const;
+
+function parseWebhookTimestampMs(
+  headers: Record<string, string | string[] | undefined>,
+): number | undefined {
+  for (const name of TIMESTAMP_HEADER_NAMES) {
+    let raw: string | string[] | undefined = headers[name];
+    if (raw === undefined) {
+      for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() === name) {
+          raw = value;
+          break;
+        }
+      }
+    }
+    const str = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof str !== 'string') {
+      continue;
+    }
+    const trimmed = str.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric)) {
+        return numeric >= 1e12 ? Math.round(numeric) : Math.round(numeric * 1000);
+      }
+    }
+    const parsedIso = Date.parse(trimmed);
+    if (Number.isFinite(parsedIso)) {
+      return parsedIso;
+    }
+  }
+  return undefined;
+}
+
 function normalizeHeaders(
   headers: Record<string, string | string[] | undefined>,
 ): Record<string, string> {
@@ -113,16 +154,21 @@ export function createDurableWebhookBridge(deps: {
         data: payloadData,
       };
 
+      const eventTimestampMs = parseWebhookTimestampMs(input.headers);
       const result = await deps.eventInboxStore.ingestEvent({
         event,
         dedupKey: `conn:${input.connection.connectionId}:${input.deliveryId}`,
         bodyHash: input.bodyHash,
         requireBodyHashCheck: input.connection.requireBodyHashCheck ?? true,
         headers: normalizeHeaders(input.headers),
+        ...(eventTimestampMs !== undefined ? { eventTimestampMs } : {}),
+        ...(input.connection.replayWindowSec !== undefined
+          ? { replayWindowSec: input.connection.replayWindowSec }
+          : {}),
       });
 
       if (result.status === 'replay_rejected') {
-        return { status: 'replay_rejected', reason: 'body_hash_replay_detected' };
+        return { status: 'replay_rejected', reason: result.reason ?? 'body_hash_replay_detected' };
       }
       return result;
     },

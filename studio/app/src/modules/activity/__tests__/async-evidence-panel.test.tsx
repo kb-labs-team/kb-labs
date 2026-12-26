@@ -148,6 +148,66 @@ describe('AsyncEvidencePanel', () => {
     expect(runLink.getAttribute('href')).toBe('/p/workflows/runs/run_1');
   });
 
+  it('normalizes Gateway { correlations: [...] } payloads into campaign rollups', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path.endsWith('/correlations')) {
+        return {
+          ok: true,
+          correlations: [
+            {
+              correlationId: 'corr_gw_42',
+              tenantId: 'ten_demo',
+              totalRuns: 3,
+              succeeded: 2,
+              failed: 1,
+              running: 0,
+              waitingApproval: 0,
+              totalTokens: 18400,
+              totalNodeActiveSeconds: 45,
+              totalCostUsd: 0.24,
+              runs: [
+                {
+                  runId: 'run_gw_1',
+                  workflowId: 'ci-failure-auto-fix',
+                  status: 'succeeded',
+                  summary: 'Repaired flaky test',
+                  costUsd: 0.14,
+                  tokensUsed: 10400,
+                  startedAt: '2026-12-26T02:00:00.000Z',
+                },
+                {
+                  runId: 'run_gw_2',
+                  workflowId: 'pr-evidence-verification',
+                  status: 'failed',
+                  costUsd: 0.1,
+                  tokensUsed: 8000,
+                  startedAt: '2026-12-26T02:05:00.000Z',
+                },
+              ],
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    renderPanel();
+
+    const rollup = await screen.findByTestId('campaign-rollup-card');
+    expect(rollup.textContent).toContain('corr_gw_42');
+    expect(rollup.textContent).toContain('2 / 3 succeeded');
+    expect(rollup.textContent).toContain('1 failed');
+    expect(rollup.textContent).toContain('$0.24 · 18.4k tokens');
+
+    fireEvent.click(screen.getByRole('button', { name: /corr_gw_42/i }));
+    const firstLink = await screen.findByRole('link', { name: 'Repaired flaky test' });
+    expect(firstLink.getAttribute('href')).toBe('/p/workflows/runs/run_gw_1');
+    const secondLink = await screen.findByRole('link', { name: 'pr-evidence-verification' });
+    expect(secondLink.getAttribute('href')).toBe('/p/workflows/runs/run_gw_2');
+    expect(rollup.textContent).toContain('$0.14 · 10.4k tokens');
+  });
+
   it('renders source, event, workflowRef, and requiredPermissions/derivedPermissions on Needs decision cards', async () => {
     fetchMock.mockImplementation(async (path: string) => {
       if (path.endsWith('/trigger-proposals')) {

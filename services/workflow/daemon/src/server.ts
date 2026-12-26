@@ -13,7 +13,11 @@ import type { FastifyInstance } from 'fastify';
 import { verifyActivityReferenceRequest } from '@kb-labs/shared-daemon';
 import { createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import { resolveWorkflowActivityReference } from './activity-references.js';
-import type { WorkflowEngine, WorkflowService } from '@kb-labs/workflow-engine';
+import {
+  WaitEventStore,
+  type WorkflowEngine,
+  type WorkflowService,
+} from '@kb-labs/workflow-engine';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { ObservabilityCheck, ServiceHealthStatus, ServiceOperationSample } from '@kb-labs/core-contracts';
 import type { WorkflowHealthResponse } from '@kb-labs/workflow-contracts';
@@ -29,6 +33,7 @@ import { registerAutomationsAPI } from './api/automations-api.js';
 import { registerStatsAPI } from './api/stats-api.js';
 import type { WorkflowDaemonRbacDeps } from './rbac-deps.js';
 import type { WorkflowAdmission } from './workflow-admission.js';
+import { settleWaitEventStep } from './worker.js';
 
 export interface CreateServerOptions {
   projectId?: string;
@@ -41,6 +46,8 @@ export interface CreateServerOptions {
   isStopping?: () => boolean;
   admission?: WorkflowAdmission;
   rbac?: WorkflowDaemonRbacDeps;
+  waitEventStore?: WaitEventStore;
+  waitEventSweepIntervalMs?: number;
 }
 
 /**
@@ -151,8 +158,56 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         rbac: options.rbac,
       });
       registerStatsAPI({ server, hostService, cronScheduler, logger, projectId: options.projectId });
-      if (options.rbac && options.projectId) {
-        registerAutomationsAPI({ server, projectId: options.projectId, rbac: options.rbac });
+      const waitEventStore =
+        options.waitEventStore ??
+        (options.rbac?.docs ? new WaitEventStore(options.rbac.docs) : undefined);
+
+      registerAutomationsAPI({
+        server,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(options.rbac ? { rbac: options.rbac } : {}),
+        engine,
+        ...(workflowService ? { workflowService } : {}),
+        ...(waitEventStore ? { waitEventStore } : {}),
+        onWaitMatched: async (item) => {
+          await settleWaitEventStep({
+            engine,
+            runId: item.runId,
+            stepId: item.stepId,
+            output: item.output,
+          });
+        },
+      });
+
+      const sweepIntervalMs = options.waitEventSweepIntervalMs ?? 5_000;
+      if (waitEventStore && sweepIntervalMs > 0) {
+        const waitSweepTimer = setInterval(() => {
+          if (options.isStopping?.() || options.admission?.isOpen === false) {
+            return;
+          }
+          void waitEventStore
+            .sweepTimeouts()
+            .then(async (timedOut) => {
+              for (const item of timedOut) {
+                await settleWaitEventStep({
+                  engine,
+                  runId: item.runId,
+                  stepId: item.stepId,
+                  output: item.output,
+                  onTimeout: item.onTimeout,
+                });
+              }
+            })
+            .catch((error: unknown) => {
+              logger.warn('[wait-event] Timeout sweep failed', {
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+        }, sweepIntervalMs);
+        waitSweepTimer.unref?.();
+        server.addHook('onClose', async () => {
+          clearInterval(waitSweepTimer);
+        });
       }
 
       // Custom observability routes (workflow-specific data from hostService)

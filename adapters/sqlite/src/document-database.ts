@@ -436,7 +436,12 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
 
     const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
     const sortClause = compileSort(options?.sort);
-    const limitClause = options?.limit !== undefined ? `LIMIT ${Number(options.limit)}` : '';
+    const limitClause =
+      options?.limit !== undefined
+        ? `LIMIT ${Number(options.limit)}`
+        : options?.skip !== undefined
+          ? 'LIMIT -1'
+          : '';
     const offsetClause = options?.skip !== undefined ? `OFFSET ${Number(options.skip)}` : '';
 
     const sql = `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)}

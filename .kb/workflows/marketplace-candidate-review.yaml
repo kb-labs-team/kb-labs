@@ -1,6 +1,6 @@
 name: marketplace-candidate-review
 version: 1.0.0
-description: Automated review of a published marketplace candidate package with operator approval and CAS promotion to stable (S-432).
+description: Template workflow for reviewing a marketplace candidate package with operator approval and CAS promotion to stable (S-432). Bind real tarball verification and registry promotion commands before unattended enablement.
 
 on:
   manual: true
@@ -39,7 +39,7 @@ jobs:
     runsOn: sandbox
     steps:
       - id: verify_tarball
-        name: Verify candidate tarball and manifest
+        name: Template review — bind candidate tarball verification
         phase: verify
         env:
           PACKAGE_NAME: '${{ inputs.packageName }}'
@@ -51,16 +51,34 @@ jobs:
             source: outputs.summary
             label: Candidate Verification Report
             showInSummary: true
-        run: node -e "console.log('verify tarball and manifest for', process.env.PACKAGE_NAME, process.env.CANDIDATE_VERSION)"
+        run: |
+          node -e '
+            const pkg = (process.env.PACKAGE_NAME || "").trim();
+            const ver = (process.env.CANDIDATE_VERSION || "").trim();
+            const rawUrl = (process.env.TARBALL_URL || "").trim();
+            if (!pkg || !ver || !rawUrl) {
+              console.error("Missing required packageName, candidateVersion, or tarballUrl.");
+              process.exit(1);
+            }
+            const parsed = new URL(rawUrl);
+            if (parsed.protocol !== "https:") {
+              console.error(`tarballUrl must use https:, got ${parsed.protocol}`);
+              process.exit(1);
+            }
+            const summary = `TEMPLATE_ACTION_REQUIRED: bind tarball download, checksum, manifest schema, and permission verification for ${pkg}@${ver} before unattended enablement.`;
+            console.error(summary);
+            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED", summary }));
+            process.exit(1);
+          '
 
       - id: operator_approval
-        name: Approve promotion to stable
+        name: Template review — approve promotion to stable
         phase: approve
         uses: builtin:approval
         with:
           message: |
-            Candidate `${{ inputs.packageName }}@${{ inputs.candidateVersion }}` passed tarball and manifest verification.
-            Approve CAS promotion to `stable` (expected revision: ${{ inputs.expectedRevision }})?
+            Template review — bind project check command before unattended enablement.
+            Candidate `${{ inputs.packageName }}@${{ inputs.candidateVersion }}` requires verified tarball and manifest evidence before CAS promotion to `stable` (expected revision: ${{ inputs.expectedRevision }}).
 
       - id: approval_gate
         name: Check operator decision
@@ -74,10 +92,18 @@ jobs:
           default: fail
 
       - id: promote_stable
-        name: Promote candidate to stable channel via CAS
+        name: Template review — bind CAS promotion command
         phase: promote
         env:
           PACKAGE_NAME: '${{ inputs.packageName }}'
           CANDIDATE_VERSION: '${{ inputs.candidateVersion }}'
           EXPECTED_REVISION: '${{ inputs.expectedRevision }}'
-        run: printf 'Promoting %s@%s to stable with expectedRevision=%s\n' "$PACKAGE_NAME" "$CANDIDATE_VERSION" "$EXPECTED_REVISION"
+        run: |
+          node -e '
+            const pkg = (process.env.PACKAGE_NAME || "").trim();
+            const ver = (process.env.CANDIDATE_VERSION || "").trim();
+            const rev = (process.env.EXPECTED_REVISION || "").trim();
+            console.error(`TEMPLATE_ACTION_REQUIRED: no promotion executed for ${pkg}@${ver} (expectedRevision=${rev}). Bind the registry CAS promotion command before unattended enablement.`);
+            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED", promoted: false }));
+            process.exit(1);
+          '

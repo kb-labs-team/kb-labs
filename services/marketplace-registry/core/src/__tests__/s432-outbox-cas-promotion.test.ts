@@ -127,15 +127,85 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(duplicate.payload).toEqual({ packageId: 'acme/pkg', version: '1.0.0' });
     expect(await store.listPending()).toHaveLength(1);
 
+    const t0 = 1_700_000_000_000;
     const drainResult = await store.drain(async () => {
       throw new Error('downstream unavailable');
-    });
+    }, t0);
     expect(drainResult).toEqual({
       dispatched: 0,
       failed: 1,
       errors: [{ id: first.id, error: 'downstream unavailable' }],
     });
-    expect(await store.listPending()).toEqual([]);
+    // Not yet due right after failure.
+    expect(await store.listPending(t0)).toEqual([]);
+    // Still pending with exponential backoff nextRetryAt set in the future.
+    const dueAfterBackoff = await store.listPending(t0 + 1_000);
+    expect(dueAfterBackoff).toHaveLength(1);
+    expect(dueAfterBackoff[0]).toMatchObject({
+      id: first.id,
+      status: 'pending',
+      attempts: 1,
+      lastError: 'downstream unavailable',
+      nextRetryAt: new Date(t0 + 1_000).toISOString(),
+    });
+  });
+
+  // case: S-432.1
+  it('retries transient outbox failures with exponential backoff until recovery or terminal failure', async () => {
+    const storage = new InMemoryStorage();
+    const store = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+    const t0 = 1_700_000_000_000;
+
+    // 1. Recoverable item fails twice (backoff 1s, then 2s) and succeeds on attempt 3.
+    const recoverable = await store.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/recoverable@1.0.0:candidate',
+      payload: { packageId: 'acme/recoverable', version: '1.0.0' },
+    });
+
+    let calls = 0;
+    const flakeyDispatch = async () => {
+      calls += 1;
+      if (calls <= 2) {
+        throw new Error(`transient-${calls}`);
+      }
+    };
+
+    expect(await store.drain(flakeyDispatch, t0)).toMatchObject({ dispatched: 0, failed: 1 });
+    // Before 1s backoff expires, nothing is dispatched.
+    expect(await store.drain(flakeyDispatch, t0 + 999)).toEqual({ dispatched: 0, failed: 0, errors: [] });
+    // At t0 + 1000, attempt 2 runs and fails with 2s backoff.
+    expect(await store.drain(flakeyDispatch, t0 + 1_000)).toMatchObject({ dispatched: 0, failed: 1 });
+    expect(await store.listPending(t0 + 2_999)).toEqual([]);
+    // At t0 + 3000, attempt 3 runs and succeeds.
+    expect(await store.drain(flakeyDispatch, t0 + 3_000)).toEqual({ dispatched: 1, failed: 0, errors: [] });
+    expect(await store.listPending(t0 + 1_000_000)).toEqual([]);
+    expect(calls).toBe(3);
+
+    // Verify terminal transition after maxAttempts (5) consecutive failures.
+    const doomed = await store.enqueue({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey: 'promote:acme/doomed@1.0.0:stable:rev1',
+      payload: { packageId: 'acme/doomed', version: '1.0.0' },
+    });
+    let cursor = t0;
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const res = await store.drain(async () => {
+        throw new Error(`permanent-${attempt}`);
+      }, cursor);
+      expect(res.failed).toBe(1);
+      expect(res.errors[0]?.id).toBe(doomed.id);
+      cursor += 60_000;
+    }
+    expect(await store.listPending(t0 + 10_000_000)).toEqual([]);
+    expect(recoverable.id).not.toBe(doomed.id);
+    const rawDoomed = await storage.read(`marketplace-registry/outbox/${doomed.id}.json`);
+    expect(JSON.parse(rawDoomed!.toString('utf8'))).toMatchObject({
+      id: doomed.id,
+      status: 'failed',
+      attempts: 5,
+      lastError: 'permanent-5',
+    });
   });
 
   // case: S-432.4

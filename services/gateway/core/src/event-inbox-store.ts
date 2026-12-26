@@ -56,12 +56,18 @@ export interface IngestEventInput {
   readonly bodyHash?: string;
   readonly requireBodyHashCheck?: boolean;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly eventTimestampMs?: number;
+  readonly replayWindowSec?: number;
 }
 
 export type IngestEventResult =
   | { readonly status: 'accepted'; readonly eventId: string }
   | { readonly status: 'duplicate'; readonly eventId: string }
-  | { readonly status: 'replay_rejected'; readonly existingEventId: string };
+  | {
+      readonly status: 'replay_rejected';
+      readonly existingEventId?: string;
+      readonly reason?: string;
+    };
 
 export interface FanoutOptions {
   readonly now?: number;
@@ -92,6 +98,7 @@ export interface MarkFailedInput {
   readonly retryable?: boolean;
   readonly reason?: string;
   readonly now?: number;
+  readonly leaseOwner?: string;
 }
 
 export interface SweepInput {
@@ -314,6 +321,18 @@ export class EventInboxStore {
     const event = PlatformEventSchema.parse(input.event);
     const bodyHash = input.bodyHash !== undefined ? assertNonEmpty(input.bodyHash, 'bodyHash') : undefined;
     const headers = input.headers ? { ...input.headers } : undefined;
+    const nowMs = this.now();
+
+    if (
+      input.eventTimestampMs !== undefined &&
+      input.replayWindowSec !== undefined &&
+      Number.isFinite(input.eventTimestampMs) &&
+      Number.isFinite(input.replayWindowSec) &&
+      input.replayWindowSec >= 0 &&
+      Math.abs(nowMs - input.eventTimestampMs) > input.replayWindowSec * 1000
+    ) {
+      return { status: 'replay_rejected', reason: 'timestamp_outside_window' };
+    }
 
     const result = await this.withLock<IngestEventResult>(async () => {
       const requireBodyHashCheck = input.requireBodyHashCheck ?? true;
@@ -325,7 +344,11 @@ export class EventInboxStore {
           existing.bodyHash !== undefined &&
           existing.bodyHash !== bodyHash
         ) {
-          return { status: 'replay_rejected', existingEventId: existing.eventId };
+          return {
+            status: 'replay_rejected',
+            existingEventId: existing.eventId,
+            reason: 'body_hash_mismatch',
+          };
         }
         return { status: 'duplicate', eventId: existing.eventId };
       }
@@ -340,7 +363,11 @@ export class EventInboxStore {
           { limit: 1 },
         );
         if (replayMatch) {
-          return { status: 'replay_rejected', existingEventId: replayMatch.eventId };
+          return {
+            status: 'replay_rejected',
+            existingEventId: replayMatch.eventId,
+            reason: 'body_hash_replay_detected',
+          };
         }
       }
 
@@ -364,6 +391,18 @@ export class EventInboxStore {
         // Pre-persist storage errors must propagate so the dedupKey is never burned.
         const raced = await this.findEventDocByDedupKey(this.docs, dedupKey);
         if (raced) {
+          if (
+            requireBodyHashCheck &&
+            bodyHash !== undefined &&
+            raced.bodyHash !== undefined &&
+            raced.bodyHash !== bodyHash
+          ) {
+            return {
+              status: 'replay_rejected',
+              existingEventId: raced.eventId,
+              reason: 'body_hash_mismatch',
+            };
+          }
           return { status: 'duplicate', eventId: raced.eventId };
         }
         throw err;
@@ -553,6 +592,7 @@ export class EventInboxStore {
     deliveryId: string,
     runId: string,
     now?: number,
+    leaseOwner?: string,
   ): Promise<DeliveryRecord> {
     await this.ensureSchema();
     const id = assertNonEmpty(deliveryId, 'deliveryId');
@@ -573,9 +613,20 @@ export class EventInboxStore {
         );
       }
 
+      const filter: DocumentFilter<DeliveryDoc> =
+        leaseOwner !== undefined
+          ? {
+              $and: [
+                { deliveryId: { $eq: id } },
+                { leaseOwner: { $eq: leaseOwner } },
+                { status: { $in: ['pending', 'retry'] as DeliveryStatus[] } },
+              ],
+            }
+          : { deliveryId: { $eq: id } };
+
       const updated = await this.docs.updateOne<DeliveryDoc>(
         EVENT_DELIVERIES_COLLECTION,
-        { deliveryId: { $eq: id } },
+        filter,
         {
           $set: {
             status: 'admitted',
@@ -591,6 +642,9 @@ export class EventInboxStore {
         },
       );
       if (!updated) {
+        if (leaseOwner !== undefined) {
+          throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+        }
         throw new Error(`Delivery "${id}" not found`);
       }
       return docToDeliveryRecord(updated);
@@ -601,15 +655,27 @@ export class EventInboxStore {
     deliveryId: string,
     reason: string,
     now?: number,
+    leaseOwner?: string,
   ): Promise<DeliveryRecord> {
     await this.ensureSchema();
     const id = assertNonEmpty(deliveryId, 'deliveryId');
     const resolvedReason = assertNonEmpty(reason, 'reason');
     const ts = now ?? this.now();
 
+    const filter: DocumentFilter<DeliveryDoc> =
+      leaseOwner !== undefined
+        ? {
+            $and: [
+              { deliveryId: { $eq: id } },
+              { leaseOwner: { $eq: leaseOwner } },
+              { status: { $in: ['pending', 'retry'] as DeliveryStatus[] } },
+            ],
+          }
+        : { deliveryId: { $eq: id } };
+
     const updated = await this.docs.updateOne<DeliveryDoc>(
       EVENT_DELIVERIES_COLLECTION,
-      { deliveryId: { $eq: id } },
+      filter,
       {
         $set: {
           status: 'suppressed',
@@ -623,6 +689,9 @@ export class EventInboxStore {
       },
     );
     if (!updated) {
+      if (leaseOwner !== undefined) {
+        throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+      }
       throw new Error(`Delivery "${id}" not found`);
     }
     return docToDeliveryRecord(updated);
@@ -632,15 +701,27 @@ export class EventInboxStore {
     deliveryId: string,
     reason: string,
     now?: number,
+    leaseOwner?: string,
   ): Promise<DeliveryRecord> {
     await this.ensureSchema();
     const id = assertNonEmpty(deliveryId, 'deliveryId');
     const resolvedReason = assertNonEmpty(reason, 'reason');
     const ts = now ?? this.now();
 
+    const filter: DocumentFilter<DeliveryDoc> =
+      leaseOwner !== undefined
+        ? {
+            $and: [
+              { deliveryId: { $eq: id } },
+              { leaseOwner: { $eq: leaseOwner } },
+              { status: { $in: ['pending', 'retry'] as DeliveryStatus[] } },
+            ],
+          }
+        : { deliveryId: { $eq: id } };
+
     const updated = await this.docs.updateOne<DeliveryDoc>(
       EVENT_DELIVERIES_COLLECTION,
-      { deliveryId: { $eq: id } },
+      filter,
       {
         $set: {
           status: 'rejected',
@@ -655,6 +736,9 @@ export class EventInboxStore {
       },
     );
     if (!updated) {
+      if (leaseOwner !== undefined) {
+        throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+      }
       throw new Error(`Delivery "${id}" not found`);
     }
     return docToDeliveryRecord(updated);
@@ -665,12 +749,31 @@ export class EventInboxStore {
     const id = assertNonEmpty(deliveryId, 'deliveryId');
     const ts = input.now ?? this.now();
     const retryable = input.retryable ?? true;
+    const leaseOwner = input.leaseOwner;
 
     return this.withLock(async () => {
       const existing = await this.findDeliveryDocById(id);
       if (!existing) {
         throw new Error(`Delivery "${id}" not found`);
       }
+      if (
+        leaseOwner !== undefined &&
+        (existing.leaseOwner !== leaseOwner ||
+          (existing.status !== 'pending' && existing.status !== 'retry'))
+      ) {
+        throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+      }
+
+      const filter: DocumentFilter<DeliveryDoc> =
+        leaseOwner !== undefined
+          ? {
+              $and: [
+                { deliveryId: { $eq: id } },
+                { leaseOwner: { $eq: leaseOwner } },
+                { status: { $in: ['pending', 'retry'] as DeliveryStatus[] } },
+              ],
+            }
+          : { deliveryId: { $eq: id } };
 
       // If claimed, claimDelivery already incremented attempts; otherwise advance now.
       const attempts = existing.leaseOwner !== undefined ? existing.attempts : existing.attempts + 1;
@@ -678,7 +781,7 @@ export class EventInboxStore {
       if (ts >= existing.expiresAt) {
         const updated = await this.docs.updateOne<DeliveryDoc>(
           EVENT_DELIVERIES_COLLECTION,
-          { deliveryId: { $eq: id } },
+          filter,
           {
             $set: {
               status: 'expired',
@@ -694,13 +797,16 @@ export class EventInboxStore {
             },
           },
         );
-        return docToDeliveryRecord(updated!);
+        if (!updated) {
+          throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+        }
+        return docToDeliveryRecord(updated);
       }
 
       if (!retryable || attempts >= existing.maxAttempts) {
         const updated = await this.docs.updateOne<DeliveryDoc>(
           EVENT_DELIVERIES_COLLECTION,
-          { deliveryId: { $eq: id } },
+          filter,
           {
             $set: {
               status: 'dead_letter',
@@ -716,13 +822,16 @@ export class EventInboxStore {
             },
           },
         );
-        return docToDeliveryRecord(updated!);
+        if (!updated) {
+          throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+        }
+        return docToDeliveryRecord(updated);
       }
 
       const backoffMs = this.computeBackoffMs(attempts);
       const updated = await this.docs.updateOne<DeliveryDoc>(
         EVENT_DELIVERIES_COLLECTION,
-        { deliveryId: { $eq: id } },
+        filter,
         {
           $set: {
             status: 'retry',
@@ -738,7 +847,10 @@ export class EventInboxStore {
           },
         },
       );
-      return docToDeliveryRecord(updated!);
+      if (!updated) {
+        throw new Error(`Delivery "${id}" lease is no longer held by "${leaseOwner}"`);
+      }
+      return docToDeliveryRecord(updated);
     });
   }
 

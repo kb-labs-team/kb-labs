@@ -6,7 +6,7 @@
  * `admission.pause`, dry-run test evaluation, and audited replay.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { createErrorEnvelope, type ILogger } from '@kb-labs/core-platform';
@@ -134,6 +134,7 @@ export interface AutomationGrantSummary {
 export interface IAutomationGrantUpserter {
   upsertGrant(input: UpsertAutomationGrantParams): Promise<AutomationGrantSummary>;
   getGrant?(tenantId: string, grantId: string): Promise<AutomationGrantSummary | null>;
+  deleteGrant?(tenantId: string, grantId: string): Promise<unknown>;
 }
 
 export interface TriggerAuditEntry {
@@ -867,8 +868,10 @@ export function registerTriggerRoutes(
         return sendBadRequest(reply, 'source, event, and workflowRef are required.');
       }
 
-      const subscriptionId = asNonEmptyString(body.subscriptionId);
-      let grantId = asNonEmptyString(body.grantId);
+      const requestedSubscriptionId = asNonEmptyString(body.subscriptionId);
+      const subscriptionId = requestedSubscriptionId ?? `sub_${randomUUID()}`;
+      const requestedGrantId = asNonEmptyString(body.grantId);
+      let grantId = requestedGrantId;
       let grant: AutomationGrantSummary | undefined;
 
       if (isRecord(body.derivedGrant)) {
@@ -883,7 +886,7 @@ export function registerTriggerRoutes(
           ...(grantId ? { grantId } : {}),
           tenantId: auth.namespaceId,
           projectId,
-          automationId: subscriptionId ?? workflowRef,
+          automationId: subscriptionId,
           trigger: 'event',
           allowedPluginIds,
           allowedPermissions,
@@ -904,49 +907,65 @@ export function registerTriggerRoutes(
         return sendBadRequest(reply, 'grantId or derivedGrant is required.');
       }
 
-      const trigger = await subscriptions.create({
-        ...(subscriptionId ? { subscriptionId } : {}),
-        tenantId: auth.namespaceId,
-        projectId,
-        enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
-        ...(asNonEmptyString(body.name) ? { name: asNonEmptyString(body.name) } : {}),
-        ...(typeof body.description === 'string' ? { description: body.description } : {}),
-        source,
-        event,
-        ...(isRecord(body.match) ? { match: body.match } : {}),
-        workflowRef,
-        grantId,
-        ...(asConcurrencyPolicy(body.concurrencyPolicy)
-          ? { concurrencyPolicy: asConcurrencyPolicy(body.concurrencyPolicy) }
-          : {}),
-        ...(asNonNegativeNumber(body.cooldownMs) !== undefined
-          ? { cooldownMs: asNonNegativeNumber(body.cooldownMs) }
-          : {}),
-        ...(asPositiveInt(body.maxRunsPerWindow) !== undefined
-          ? { maxRunsPerWindow: asPositiveInt(body.maxRunsPerWindow) }
-          : {}),
-        ...(asPositiveInt(body.windowMs) !== undefined
-          ? { windowMs: asPositiveInt(body.windowMs) }
-          : {}),
-        ...(asPositiveInt(body.maxCausationDepth) !== undefined
-          ? { maxCausationDepth: asPositiveInt(body.maxCausationDepth) }
-          : {}),
-        ...(asPositiveInt(body.maxAttempts) !== undefined
-          ? { maxAttempts: asPositiveInt(body.maxAttempts) }
-          : {}),
-        ...(asPositiveInt(body.ttlMs) !== undefined ? { ttlMs: asPositiveInt(body.ttlMs) } : {}),
-        ...(asNonEmptyString(body.idempotencyKeyTemplate)
-          ? { idempotencyKeyTemplate: asNonEmptyString(body.idempotencyKeyTemplate) }
-          : {}),
-        ...(asNonEmptyString(body.concurrencyGroupTemplate)
-          ? { concurrencyGroupTemplate: asNonEmptyString(body.concurrencyGroupTemplate) }
-          : {}),
-        ...(asStringMap(body.inputMap) ? { inputMap: asStringMap(body.inputMap) } : {}),
-        ...(asNonEmptyString(body.trustedRef) ? { trustedRef: asNonEmptyString(body.trustedRef) } : {}),
-        ...(asNonEmptyString(body.sourceRef) ? { sourceRef: asNonEmptyString(body.sourceRef) } : {}),
-        createdBy: auth.userId,
-        updatedBy: auth.userId,
-      });
+      let trigger: TriggerSubscription;
+      try {
+        trigger = await subscriptions.create({
+          subscriptionId,
+          tenantId: auth.namespaceId,
+          projectId,
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+          ...(asNonEmptyString(body.name) ? { name: asNonEmptyString(body.name) } : {}),
+          ...(typeof body.description === 'string' ? { description: body.description } : {}),
+          source,
+          event,
+          ...(isRecord(body.match) ? { match: body.match } : {}),
+          workflowRef,
+          grantId,
+          ...(asConcurrencyPolicy(body.concurrencyPolicy)
+            ? { concurrencyPolicy: asConcurrencyPolicy(body.concurrencyPolicy) }
+            : {}),
+          ...(asNonNegativeNumber(body.cooldownMs) !== undefined
+            ? { cooldownMs: asNonNegativeNumber(body.cooldownMs) }
+            : {}),
+          ...(asPositiveInt(body.maxRunsPerWindow) !== undefined
+            ? { maxRunsPerWindow: asPositiveInt(body.maxRunsPerWindow) }
+            : {}),
+          ...(asPositiveInt(body.windowMs) !== undefined
+            ? { windowMs: asPositiveInt(body.windowMs) }
+            : {}),
+          ...(asPositiveInt(body.maxCausationDepth) !== undefined
+            ? { maxCausationDepth: asPositiveInt(body.maxCausationDepth) }
+            : {}),
+          ...(asPositiveInt(body.maxAttempts) !== undefined
+            ? { maxAttempts: asPositiveInt(body.maxAttempts) }
+            : {}),
+          ...(asPositiveInt(body.ttlMs) !== undefined ? { ttlMs: asPositiveInt(body.ttlMs) } : {}),
+          ...(asNonEmptyString(body.idempotencyKeyTemplate)
+            ? { idempotencyKeyTemplate: asNonEmptyString(body.idempotencyKeyTemplate) }
+            : {}),
+          ...(asNonEmptyString(body.concurrencyGroupTemplate)
+            ? { concurrencyGroupTemplate: asNonEmptyString(body.concurrencyGroupTemplate) }
+            : {}),
+          ...(asStringMap(body.inputMap) ? { inputMap: asStringMap(body.inputMap) } : {}),
+          ...(asNonEmptyString(body.trustedRef) ? { trustedRef: asNonEmptyString(body.trustedRef) } : {}),
+          ...(asNonEmptyString(body.sourceRef) ? { sourceRef: asNonEmptyString(body.sourceRef) } : {}),
+          createdBy: auth.userId,
+          updatedBy: auth.userId,
+        });
+      } catch (err) {
+        if (grant && !requestedGrantId && automationGrants?.deleteGrant) {
+          try {
+            await automationGrants.deleteGrant(auth.namespaceId, grant.grantId);
+          } catch (cleanupErr) {
+            options.logger?.warn('Failed to roll back automation grant after trigger creation error', {
+              subscriptionId,
+              grantId: grant.grantId,
+              error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+            });
+          }
+        }
+        throw err;
+      }
 
       return reply.code(201).send({
         ok: true,
@@ -994,6 +1013,35 @@ export function registerTriggerRoutes(
       }
 
       const ts = now();
+      let updatedGrant: AutomationGrantSummary | undefined;
+      if (isRecord(body.derivedGrant)) {
+        if (!automationGrants) {
+          return sendBadRequest(reply, 'derivedGrant requires automationGrants store.');
+        }
+        const allowedPluginIds = asStringArray(body.derivedGrant.allowedPluginIds) ?? [];
+        const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
+        const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
+        const shellAllow = shellRaw ? asStringArray(shellRaw.allow) : undefined;
+        updatedGrant = await automationGrants.upsertGrant({
+          grantId: asNonEmptyString(body.grantId) ?? existing.grantId,
+          tenantId: auth.namespaceId,
+          projectId,
+          automationId: subscriptionId,
+          trigger: 'event',
+          allowedPluginIds,
+          allowedPermissions,
+          ...(shellAllow
+            ? {
+                shell: {
+                  allow: shellAllow,
+                  runtime: 'sandbox' as const,
+                },
+              }
+            : {}),
+          configuredByUserId: auth.userId,
+        });
+      }
+
       const patch: UpdateSubscriptionInput = {
         ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
         ...(asNonEmptyString(body.name) ? { name: asNonEmptyString(body.name) } : {}),
@@ -1004,7 +1052,11 @@ export function registerTriggerRoutes(
         ...(asNonEmptyString(body.workflowRef)
           ? { workflowRef: asNonEmptyString(body.workflowRef) }
           : {}),
-        ...(asNonEmptyString(body.grantId) ? { grantId: asNonEmptyString(body.grantId) } : {}),
+        ...(updatedGrant
+          ? { grantId: updatedGrant.grantId }
+          : asNonEmptyString(body.grantId)
+            ? { grantId: asNonEmptyString(body.grantId) }
+            : {}),
         ...(asConcurrencyPolicy(body.concurrencyPolicy)
           ? { concurrencyPolicy: asConcurrencyPolicy(body.concurrencyPolicy) }
           : {}),
@@ -1058,7 +1110,11 @@ export function registerTriggerRoutes(
           },
           expectedRevision !== undefined ? { expectedRevision } : undefined,
         );
-        return reply.code(200).send({ ok: true, trigger: updated });
+        return reply.code(200).send({
+          ok: true,
+          trigger: updated,
+          ...(updatedGrant ? { grant: updatedGrant } : {}),
+        });
       } catch (err) {
         if (isRevisionConflictError(err)) {
           return sendConflict(reply, err instanceof Error ? err.message : 'Revision conflict');

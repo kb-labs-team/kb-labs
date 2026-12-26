@@ -451,12 +451,24 @@ export async function registerWebhookRoutes(
           });
         }
 
-        const eventType = (connection.eventTypeHeader
+        const githubHeader = getHeaderCaseInsensitive(headers, 'x-github-event');
+        const baseEventType = (connection.eventTypeHeader
           ? getHeaderCaseInsensitive(headers, connection.eventTypeHeader)
           : undefined)
-          ?? getHeaderCaseInsensitive(headers, 'x-github-event')
+          ?? githubHeader
           ?? connection.defaultEventType
           ?? 'webhook.event';
+        const payloadAction =
+          request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+            ? (request.body as Record<string, unknown>).action
+            : undefined;
+        const eventType =
+          (connection.provider === 'github' || githubHeader !== undefined)
+          && typeof payloadAction === 'string'
+          && payloadAction.trim().length > 0
+          && !baseEventType.includes('.')
+            ? `${baseEventType}.${payloadAction.trim()}`
+            : baseEventType;
 
         const rawBody: Buffer = request.rawBody
           ?? (request.body == null

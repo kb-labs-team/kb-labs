@@ -15,8 +15,9 @@ import { forwardedIdentityHeaders } from "@kb-labs/gateway-contracts";
 import type { IEntityRegistry, ManifestV3, WorkflowHandlerDecl } from "@kb-labs/plugin-contracts";
 import type { ExecutionBackend, ExecutionRequest } from "@kb-labs/plugin-execution";
 import type { WorkflowRun } from "@kb-labs/workflow-contracts";
-import { WorkflowEngine, WorkflowService, createDefaultSecretProvider } from "@kb-labs/workflow-engine";
+import { WorkflowEngine, WaitEventStore, WorkflowService, createDefaultSecretProvider } from "@kb-labs/workflow-engine";
 import { registerApprovalsAPI } from "../api/approvals-api.js";
+import { registerAutomationsAPI } from "../api/automations-api.js";
 import type { WorkflowHostService } from "../host/workflow-host-service.js";
 import type { OperationObserver } from "@kb-labs/shared-http";
 import {
@@ -24,7 +25,7 @@ import {
   syncWorkflowRbacPluginCatalog,
   type WorkflowDaemonRbacDeps,
 } from "../rbac-deps.js";
-import { createWorkflowWorker, type WorkflowWorker } from "../worker.js";
+import { createWorkflowWorker, settleWaitEventStep, type WorkflowWorker } from "../worker.js";
 
 const INTERNAL_SECRET = "s431-workflow-internal-secret";
 const TENANT_ID = "tenant-s431";
@@ -91,18 +92,22 @@ async function waitForTerminalRun(engine: WorkflowEngine, runId: string, timeout
 
 describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and automation approval continuation", () => {
   let workspaceRoot: string;
+  let docs: ReturnType<typeof createInMemoryDocumentDatabase>;
   let rbac: WorkflowDaemonRbacDeps;
+  let waitEventStore: WaitEventStore;
   let engine: WorkflowEngine;
   let worker: WorkflowWorker | undefined;
   let executedRequests: ExecutionRequest[];
   let workflowService: WorkflowService;
+  let cliApi: IEntityRegistry;
+  let executionBackend: ExecutionBackend;
 
   beforeEach(async () => {
     vi.stubEnv("GATEWAY_INTERNAL_SECRET", INTERNAL_SECRET);
     vi.stubEnv("KB_SECURED_MODE", "true");
 
     workspaceRoot = await mkdtemp(join(tmpdir(), "kb-wf-s431-"));
-    const docs = createInMemoryDocumentDatabase();
+    docs = createInMemoryDocumentDatabase();
     const eventBus = new InMemoryEventBus();
     const cache = new InMemoryCache();
     const storage = new InMemoryStorage();
@@ -112,7 +117,8 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       defaultTenantId: TENANT_ID,
       localMode: false,
     });
-    const cliApi = createStubEntityRegistry();
+    waitEventStore = new WaitEventStore(docs);
+    cliApi = createStubEntityRegistry();
     await rbac.roles.ensureBuiltInRoles(TENANT_ID);
     await syncWorkflowRbacPluginCatalog(rbac, cliApi, TENANT_ID);
 
@@ -152,7 +158,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     });
 
     executedRequests = [];
-    const executionBackend: ExecutionBackend = {
+    executionBackend = {
       executionMode: "in-process",
       execute: vi.fn(async (req: ExecutionRequest) => {
         executedRequests.push(req);
@@ -184,6 +190,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       platform: {
         executionBackend,
         hasExecutionBackend: true,
+        documentDatabase: docs,
         getAdapter: () => undefined,
       },
       workspaceRoot,
@@ -191,6 +198,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       projectId: PROJECT_ID,
       concurrency: 1,
       rbac,
+      waitEventStore,
     });
     void worker.start();
   });
@@ -552,6 +560,370 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       expect(revokedRes.json().error.code).toBe("KB_AUTH_FORBIDDEN");
       expect(mockEngine.answerActivityApproval).toHaveBeenCalledTimes(1);
       expect(mockEngine.resolveApproval).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
+  // case: S-431.4
+  it("denies autonomous builtin:shell in local mode (isSecured: false, rbac: undefined) and propagates sandboxRequired when explicitly granted", async () => {
+    vi.stubEnv("KB_DEPLOYMENT_MODE", "local");
+    vi.stubEnv("KB_SECURED_MODE", "false");
+    vi.stubEnv("GATEWAY_INTERNAL_SECRET", "");
+
+    // Swap out the secured worker for a local-mode worker without rbac
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+      worker = undefined;
+    }
+
+    const localNoRbacWorker = await createWorkflowWorker({
+      engine,
+      secretProvider: createDefaultSecretProvider(),
+      cliApi,
+      workflowService,
+      logger: new NoOpLogger(),
+      platform: {
+        executionBackend,
+        hasExecutionBackend: true,
+        documentDatabase: docs,
+        getAdapter: () => undefined,
+      },
+      workspaceRoot,
+      projectRoot: workspaceRoot,
+      projectId: PROJECT_ID,
+      concurrency: 1,
+    });
+    worker = localNoRbacWorker;
+    void worker.start();
+
+    const shellSpec = (command: string) => ({
+      name: "Local Mode Shell Check",
+      version: "1.0.0",
+      on: { manual: true as const },
+      jobs: {
+        main: {
+          runsOn: "local" as const,
+          steps: [
+            {
+              id: "sh-local",
+              name: "Run Shell",
+              uses: "builtin:shell" as const,
+              with: { command },
+            },
+          ],
+        },
+      },
+    });
+
+    const deniedNoRbac = await engine.runFromInline(shellSpec("pnpm test"), {
+      activityTenantId: TENANT_ID,
+      trigger: { type: "event" },
+      metadata: {
+        workflowId: "wf-local-shell-denied",
+        executionAuthority: {
+          kind: "automation",
+          grantId: "grant-missing",
+          automationId: "auto-local",
+          trigger: "event",
+        },
+      },
+    });
+    const finishedDeniedNoRbac = await waitForTerminalRun(engine, deniedNoRbac.id);
+    expect(finishedDeniedNoRbac.status).toBe("failed");
+    expect(finishedDeniedNoRbac.jobs[0]?.steps[0]?.error?.code).toBe("KB_AUTH_FORBIDDEN");
+    expect(executedRequests).toHaveLength(0);
+
+    // Local mode WITH rbac but grant lacks runtime: 'sandbox' -> still denied
+    await worker.stop();
+    await worker.waitForDrain();
+    worker = await createWorkflowWorker({
+      engine,
+      secretProvider: createDefaultSecretProvider(),
+      cliApi,
+      workflowService,
+      logger: new NoOpLogger(),
+      platform: {
+        executionBackend,
+        hasExecutionBackend: true,
+        documentDatabase: docs,
+        getAdapter: () => undefined,
+      },
+      workspaceRoot,
+      projectRoot: workspaceRoot,
+      projectId: PROJECT_ID,
+      concurrency: 1,
+      rbac,
+    });
+    void worker.start();
+
+    const noRuntimeGrant = await rbac.automationGrants.upsertGrant({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      automationId: "auto-local-no-sandbox",
+      trigger: "event",
+      allowedPluginIds: [],
+      allowedPermissions: [],
+      shell: { allow: ["pnpm test"] },
+      configuredByUserId: "usr-admin",
+    });
+    const deniedNoRuntime = await engine.runFromInline(shellSpec("pnpm test"), {
+      activityTenantId: TENANT_ID,
+      trigger: { type: "event" },
+      metadata: {
+        workflowId: "wf-local-shell-no-runtime",
+        executionAuthority: {
+          kind: "automation",
+          grantId: noRuntimeGrant.grantId,
+          automationId: "auto-local-no-sandbox",
+          trigger: "event",
+        },
+      },
+    });
+    const finishedDeniedNoRuntime = await waitForTerminalRun(engine, deniedNoRuntime.id);
+    expect(finishedDeniedNoRuntime.status).toBe("failed");
+    expect(finishedDeniedNoRuntime.jobs[0]?.steps[0]?.error?.code).toBe("KB_AUTH_FORBIDDEN");
+    expect(executedRequests).toHaveLength(0);
+
+    // Local mode WITH rbac AND explicit sandbox shell grant -> allowed with sandboxRequired: true
+    const sandboxGrant = await rbac.automationGrants.upsertGrant({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      automationId: "auto-local-sandbox",
+      trigger: "event",
+      allowedPluginIds: [],
+      allowedPermissions: [],
+      shell: { allow: ["pnpm test"], runtime: "sandbox" },
+      configuredByUserId: "usr-admin",
+    });
+    const allowedLocal = await engine.runFromInline(shellSpec("pnpm test"), {
+      activityTenantId: TENANT_ID,
+      trigger: { type: "event" },
+      metadata: {
+        workflowId: "wf-local-shell-allowed",
+        executionAuthority: {
+          kind: "automation",
+          grantId: sandboxGrant.grantId,
+          automationId: "auto-local-sandbox",
+          trigger: "event",
+        },
+      },
+    });
+    const finishedAllowedLocal = await waitForTerminalRun(engine, allowedLocal.id);
+    expect(finishedAllowedLocal.status).toBe("success");
+    expect(finishedAllowedLocal.jobs[0]?.steps[0]?.metadata?.sandboxRequired).toBe(true);
+    expect(executedRequests).toHaveLength(1);
+    expect(
+      (executedRequests[0]?.input as { env?: Record<string, string> } | undefined)?.env
+        ?.KB_SANDBOX_REQUIRED,
+    ).toBe("true");
+  });
+
+  // case: S-431.3
+  it("POST /api/v1/automations/submit constructs authoritative automation ExecutionAuthority and creates a real run", async () => {
+    const grant = await rbac.automationGrants.upsertGrant({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      automationId: "auto-submit-test",
+      trigger: "webhook",
+      allowedPluginIds: [PLUGIN_ID],
+      allowedPermissions: [
+        pluginAccessPermissionId(PLUGIN_ID),
+        `plugin:${PLUGIN_ID}:repair`,
+      ],
+      configuredByUserId: "usr-admin",
+    });
+
+    const server = Fastify({ logger: false });
+    registerAutomationsAPI({
+      server,
+      projectId: PROJECT_ID,
+      rbac,
+      engine,
+      workflowService,
+      waitEventStore,
+      onWaitMatched: async (item) => {
+        await settleWaitEventStep({
+          engine,
+          runId: item.runId,
+          stepId: item.stepId,
+          output: item.output,
+        });
+      },
+    });
+    await server.ready();
+
+    try {
+      const submitRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers: forwardedIdentityHeaders(undefined, INTERNAL_SECRET),
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "webhook",
+          grantId: grant.grantId,
+          automationId: "auto-submit-test",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          correlationId: "corr-submit-1",
+          eventId: "evt-submit-1",
+          deliveryId: "dlv-submit-1",
+          idempotencyKey: "idem-submit-1",
+          inputs: { ref: "main" },
+          // Attempt to spoof interactive authority — must be ignored
+          executionAuthority: { kind: "interactive" },
+        },
+      });
+      expect(submitRes.statusCode).toBe(201);
+      const submitBody = submitRes.json() as {
+        ok: boolean;
+        runId: string;
+        status: string;
+        deduplicated?: boolean;
+      };
+      expect(submitBody.ok).toBe(true);
+      expect(submitBody.runId).toBeTruthy();
+
+      const run = await engine.getRun(submitBody.runId);
+      expect(run?.metadata).toMatchObject({
+        workflowId: "wf-child-repair",
+        executionAuthority: {
+          kind: "automation",
+          grantId: grant.grantId,
+          automationId: "auto-submit-test",
+          trigger: "webhook",
+        },
+        correlationId: "corr-submit-1",
+        eventId: "evt-submit-1",
+        deliveryId: "dlv-submit-1",
+      });
+
+      const finished = await waitForTerminalRun(engine, submitBody.runId);
+      expect(finished.status).toBe("success");
+
+      // Duplicate submission with same idempotencyKey returns deduplicated runId
+      const dupRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers: forwardedIdentityHeaders(undefined, INTERNAL_SECRET),
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "webhook",
+          grantId: grant.grantId,
+          automationId: "auto-submit-test",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          idempotencyKey: "idem-submit-1",
+        },
+      });
+      expect(dupRes.statusCode).toBe(201);
+      expect(dupRes.json()).toMatchObject({
+        ok: true,
+        runId: submitBody.runId,
+        deduplicated: true,
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  // case: S-431.6
+  it("POST /api/v1/events/wait-deliver settles a parked builtin:wait-event step and resumes the workflow run", async () => {
+    const server = Fastify({ logger: false });
+    registerAutomationsAPI({
+      server,
+      projectId: PROJECT_ID,
+      rbac,
+      engine,
+      workflowService,
+      waitEventStore,
+      onWaitMatched: async (item) => {
+        await settleWaitEventStep({
+          engine,
+          runId: item.runId,
+          stepId: item.stepId,
+          output: item.output,
+        });
+      },
+    });
+    await server.ready();
+
+    try {
+      const waitRun = await engine.runFromInline(
+        {
+          name: "Wait Event Resume Flow",
+          version: "1.0.0",
+          on: { manual: true as const },
+          jobs: {
+            wait: {
+              runsOn: "local" as const,
+              steps: [
+                {
+                  id: "await-ci",
+                  name: "Wait for CI check suite",
+                  uses: "builtin:wait-event" as const,
+                  with: {
+                    event: "ci.check_suite.completed",
+                    correlationKey: "sha-abc123",
+                    timeoutMs: 60_000,
+                    match: { conclusion: "success" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        {
+          activityTenantId: TENANT_ID,
+          trigger: { type: "event" },
+          metadata: { workflowId: "wf-wait-event" },
+        },
+      );
+
+      // Wait until the worker parks the step in waiting_child and registers the durable wait
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const current = await engine.getRun(waitRun.id);
+        const step = current?.jobs[0]?.steps[0];
+        if (step?.status === "waiting_child" && step.metadata?.waitId) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      const parked = await engine.getRun(waitRun.id);
+      expect(parked?.jobs[0]?.steps[0]?.status).toBe("waiting_child");
+      expect(parked?.jobs[0]?.steps[0]?.metadata?.waitReason).toBe("wait-event");
+
+      const deliverRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/events/wait-deliver",
+        headers: forwardedIdentityHeaders(undefined, INTERNAL_SECRET),
+        payload: {
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          eventType: "ci.check_suite.completed",
+          correlationKey: "sha-abc123",
+          eventId: "evt-ci-done-1",
+          payload: { conclusion: "success", suiteId: 42 },
+        },
+      });
+      expect(deliverRes.statusCode).toBe(200);
+      expect(deliverRes.json()).toMatchObject({
+        ok: true,
+        matched: 1,
+        resumedRunIds: [waitRun.id],
+      });
+
+      const finished = await waitForTerminalRun(engine, waitRun.id);
+      expect(finished.status).toBe("success");
+      expect(finished.jobs[0]?.steps[0]?.outputs).toMatchObject({
+        matched: true,
+        timedOut: false,
+        eventId: "evt-ci-done-1",
+        eventType: "ci.check_suite.completed",
+        payload: { conclusion: "success", suiteId: 42 },
+      });
     } finally {
       await server.close();
     }

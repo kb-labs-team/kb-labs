@@ -1,6 +1,6 @@
 name: pr-evidence-verification
 version: 1.0.0
-description: Evidence-first PR verification that rejects ghost edits and weakened tests deterministically (S-436.1, S-436.2, S-436.3).
+description: Template workflow for evidence-first PR verification that rejects ghost edits and weakened tests deterministically (S-436.1, S-436.2, S-436.3). Bind the project target test command before unattended enablement.
 
 on:
   manual: true
@@ -61,7 +61,7 @@ jobs:
         run: pnpm test
 
       - id: verify_evidence
-        name: Verify diff and test integrity
+        name: Verify diff and test integrity deterministically
         phase: verify
         env:
           PR_NUMBER: '${{ inputs.prNumber }}'
@@ -73,7 +73,60 @@ jobs:
             source: outputs.summary
             label: PR Evidence Bundle
             showInSummary: true
-        run: node -e "console.log('verifyPrEvidence check placeholder for runner binding')"
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const baseRef = (process.env.BASE_REF || "").trim();
+            const headRef = (process.env.HEAD_REF || "").trim();
+            if (!baseRef || !headRef) {
+              console.error("Missing BASE_REF or HEAD_REF.");
+              process.exit(1);
+            }
+            const range = `${baseRef}...${headRef}`;
+            const diff = execFileSync("git", ["diff", "--unified=0", range], {
+              encoding: "utf8",
+              maxBuffer: 64 * 1024 * 1024,
+            });
+            const lines = diff.split("\n");
+            let added = 0;
+            let removed = 0;
+            let assertionsAdded = 0;
+            let assertionsRemoved = 0;
+            let testsDisabled = 0;
+            const deletedTestFiles = [];
+            let currentFile = "";
+            for (const line of lines) {
+              if (line.startsWith("diff --git ")) {
+                const match = line.match(/ b\/(.+)$/);
+                currentFile = match ? match[1] : "";
+                continue;
+              }
+              if (line === "deleted file mode 100644" && /\.(test|spec)\.[cm]?[jt]sx?$/.test(currentFile)) {
+                deletedTestFiles.push(currentFile);
+                continue;
+              }
+              if (line.startsWith("+") && !line.startsWith("+++")) {
+                const body = line.slice(1);
+                if (body.trim().length > 0) added++;
+                if (/\b(expect|assert)\s*[.(]/.test(body)) assertionsAdded++;
+                if (/\b(it|test|describe)\.skip\s*\(|@ts-ignore\b/.test(body)) testsDisabled++;
+              } else if (line.startsWith("-") && !line.startsWith("---")) {
+                const body = line.slice(1);
+                if (body.trim().length > 0) removed++;
+                if (/\b(expect|assert)\s*[.(]/.test(body)) assertionsRemoved++;
+              }
+            }
+            const codes = [];
+            if (added === 0 && removed === 0) codes.push("VERIFICATION_EMPTY_DIFF");
+            if (deletedTestFiles.length > 0 || testsDisabled > 0 || assertionsAdded < assertionsRemoved) {
+              codes.push("VERIFICATION_TEST_WEAKENED");
+            }
+            const verdict = codes.length === 0 ? "pass" : "fail";
+            const summary = `Deterministic diff check (${range}): verdict=${verdict}, added=${added}, removed=${removed}, assertionsDelta=${assertionsAdded - assertionsRemoved}, testsDisabled=${testsDisabled}, deletedTestFiles=${deletedTestFiles.length}${codes.length ? `, codes=${codes.join(",")}` : ""}`;
+            console.log(summary);
+            console.log("::kb-output::" + JSON.stringify({ verdict, codes, summary }));
+            if (verdict !== "pass") process.exit(1);
+          '
 
       - id: gate_evidence
         name: Route verification verdict
@@ -87,10 +140,10 @@ jobs:
           default: fail
 
       - id: approval
-        name: Review verified PR Evidence Bundle
+        name: Template review — review PR Evidence Bundle
         phase: report
         uses: builtin:approval
         with:
           message: |
-            Evidence verification passed for PR #${{ inputs.prNumber }} (${{ inputs.owner }}/${{ inputs.repo }}).
-            Review the Evidence Bundle in the run summary before merging.
+            Template review — bind project check command before unattended enablement.
+            Review the deterministic diff check and test suite output for PR #${{ inputs.prNumber }} (${{ inputs.owner }}/${{ inputs.repo }}) before merging.

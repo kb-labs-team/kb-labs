@@ -48,9 +48,55 @@ async function main(): Promise<void> {
       });
       await server.listen(getListenOptions(port, host));
 
+      const outboxGatewayUrl = process.env.KB_MARKETPLACE_OUTBOX_GATEWAY_URL?.trim();
+      const rawDrainInterval = Number.parseInt(process.env.KB_MARKETPLACE_OUTBOX_INTERVAL_MS ?? "", 10);
+      const outboxDrainIntervalMs = Number.isFinite(rawDrainInterval) && rawDrainInterval >= 1_000
+        ? rawDrainInterval
+        : 5_000;
+      let outboxTimer: ReturnType<typeof setInterval> | undefined;
+      let drainingOutbox = false;
+
+      if (outboxGatewayUrl) {
+        const dispatchOutbox = async () => {
+          if (drainingOutbox) { return; }
+          drainingOutbox = true;
+          try {
+            await service.drainOutbox(async (record) => {
+              const res = await fetch(outboxGatewayUrl, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "x-internal-secret": internalSecret,
+                  "x-idempotency-key": record.idempotencyKey,
+                },
+                body: JSON.stringify(record),
+              });
+              if (!res.ok) {
+                throw new Error(`Outbox gateway responded with HTTP ${res.status}`);
+              }
+            });
+          } catch (err) {
+            platform.logger.warn("Marketplace outbox drain tick failed", {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            drainingOutbox = false;
+          }
+        };
+
+        outboxTimer = setInterval(() => {
+          void dispatchOutbox();
+        }, outboxDrainIntervalMs);
+        outboxTimer.unref();
+      }
+
       // Note: actual binding may be via Unix socket (KB_SOCKET_PATH) — see getListenOptions()
 
       return async () => {
+        if (outboxTimer) {
+          clearInterval(outboxTimer);
+          outboxTimer = undefined;
+        }
         await server.close();
       };
     },
