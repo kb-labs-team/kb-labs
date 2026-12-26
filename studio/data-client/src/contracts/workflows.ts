@@ -1,4 +1,4 @@
-import type { JobState, RunState, StepState } from '@kb-labs/workflow-constants';
+import type { JobState, RunState, RunTriggerType, StepState } from '@kb-labs/workflow-constants';
 
 // Source of truth for these literals is `@kb-labs/workflow-constants` — do not
 // hand-roll this union again. Run/job/step status enums differ (e.g. jobs and
@@ -37,14 +37,16 @@ export interface JobRun {
   retries?: Record<string, unknown>;
   timeoutMs?: number;
   artifacts: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
   steps: StepRun[];
   error?: Record<string, unknown> | null;
 }
 
 export interface WorkflowTrigger {
-  type: 'manual' | 'webhook' | 'push' | 'schedule';
+  type: RunTriggerType;
   actor?: string;
   payload?: Record<string, unknown>;
+  data?: Record<string, unknown>;
 }
 
 export interface WorkflowRun {

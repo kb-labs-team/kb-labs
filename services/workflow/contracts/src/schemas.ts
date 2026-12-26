@@ -4,15 +4,18 @@ import {
   RUN_STATES,
   JOB_STATES,
   STEP_STATES,
+  RUN_TRIGGER_TYPES,
   type RunState,
   type JobState,
   type StepState,
+  type RunTriggerType,
 } from '@kb-labs/workflow-constants'
 
 type NonEmptyTuple<T> = [T, ...T[]]
 
 const RUN_STATE_VALUES = RUN_STATES as unknown as NonEmptyTuple<RunState>
 const JOB_STATE_VALUES = JOB_STATES as unknown as NonEmptyTuple<JobState>
+const RUN_TRIGGER_TYPE_VALUES = RUN_TRIGGER_TYPES as unknown as NonEmptyTuple<RunTriggerType>
 const STEP_STATE_VALUES = STEP_STATES as unknown as NonEmptyTuple<StepState>
 
 export const RunStateSchema = z.enum(RUN_STATE_VALUES)
@@ -216,8 +219,7 @@ export const WorkflowTriggerSchema = z
   })
   .strict()
   .refine(
-    (value) =>
-      value.manual,
+    (value) => value.manual !== undefined,
     {
       message: 'At least one trigger must be defined',
       path: ['manual'],
@@ -355,7 +357,7 @@ export const JobRunSchema = z.object({
 })
 
 export const RunTriggerSchema = z.object({
-  type: z.enum(['manual', 'webhook', 'push', 'schedule', 'workflow', 'event']),
+  type: z.enum(RUN_TRIGGER_TYPE_VALUES),
   actor: z.string().optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
   data: z.record(z.string(), z.unknown()).optional(),

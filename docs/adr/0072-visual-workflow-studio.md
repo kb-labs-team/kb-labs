@@ -284,7 +284,10 @@ In `Live Run` metrics mode, avoid misleading naive percentages on parallel DAGs.
 - Require comparable historical samples and a minimum sample count before flagging percentile anomalies.
 - Keep the heatmap strictly monochrome (`p0–p90`); reserve semantic warning/error tints strictly for `> p90` outliers and anomalies.
 
-### 4.5. Shared Status Adapter & Authoritative Builtin Schema Catalog
+### 4.5. Domain-Owned Federated Studio Plugin (`services/workflow/studio`), Status Adapter & Builtin Catalog
+
+- **Domain ownership (clean break — no workflow logic inside `studio/app`):** `services/workflow` owns ALL workflow domain contracts, status presentation metadata, builtin step schemas (`@kb-labs/workflow-constants` + `@kb-labs/workflow-contracts`), authoring engine (`@kb-labs/workflow-engine`), and Studio UI pages/panels inside a dedicated federated remote package **`services/workflow/studio`** (`workflowPlugin`, built via `createStudioRemoteConfig` from `@kb-labs/sdk/studio-build`, mirroring `plugins/agents`, `plugins/ops`, `plugins/release`, etc.).
+- **Zero duplicate workflow types in `studio/data-client`:** New Visual Workflow Studio surfaces are built exclusively in `services/workflow/studio` consuming `@kb-labs/workflow-contracts` and `@kb-labs/sdk` / `@kb-labs/studio-ui-kit` (never `studio/app` internals). Legacy hardcoded pages under `studio/app/src/modules/workflow/` and hand-rolled workflow contract copies in `studio/data-client/src/contracts/workflows.ts` are migrated into `services/workflow/studio` and removed rather than extended.
 
 Eliminate duplicated status maps and invented output field names across Studio and `services/workflow`:
 

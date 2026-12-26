@@ -52,6 +52,8 @@
     "waitingForApproval": "Ожидает согласования",
     "waitingApprovalDecision": "Ожидает вашего решения",
     "waitingChild": "Ожидает дочерний сценарий",
+    "waitingEvent": "Ожидает события",
+    "timedOut": "Истекло время ожидания",
     "interrupted": "Прервано",
     "dlq": "Dead Letter",
     "dlqSentence": "Dead letter",

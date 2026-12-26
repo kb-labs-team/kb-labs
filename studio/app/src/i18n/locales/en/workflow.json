@@ -52,6 +52,8 @@
     "waitingForApproval": "Waiting for approval",
     "waitingApprovalDecision": "Waiting for your decision",
     "waitingChild": "Waiting for child",
+    "waitingEvent": "Waiting for event",
+    "timedOut": "Timed out",
     "interrupted": "Interrupted",
     "dlq": "Dead Letter",
     "dlqSentence": "Dead letter",

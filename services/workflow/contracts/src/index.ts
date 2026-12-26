@@ -23,6 +23,7 @@ export type {
   DeliveriesListFlags, DeliveriesReplayFlags,
 } from './command-flags'
 export * from './service-commands'
+export * from './authoring'
 
 
 

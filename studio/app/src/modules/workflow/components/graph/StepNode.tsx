@@ -1,44 +1,15 @@
 /**
  * Custom reactflow node for a single step in the Graph view.
- * Reuses the status-color language from PipelineView.tsx so the two views
- * never disagree about what a given status looks like.
+ * Derives status colors, icons, labels, and lifecycle flags from the shared
+ * workflow status adapter so Graph and other views never diverge.
  */
 
 import { useLocale } from '@kb-labs/studio-hooks';
+import { GitBranch, Pause, Radio } from 'lucide-react';
 import { Handle, Position, type NodeProps } from 'reactflow'
+import { getWorkflowStatusPresentation } from '@kb-labs/workflow-contracts'
 import type { WorkflowGraphNodeData } from '../../hooks/use-workflow-graph'
 import { formatWorkflowDuration } from '../shared/format-duration'
-
-// Kept identical to PipelineView.tsx's S_COLOR — do not diverge.
-const S_COLOR: Record<string, string> = {
-  queued:           'var(--text-tertiary)',
-  running:          'var(--warning)',
-  success:          'var(--success)',
-  failed:           'var(--error)',
-  cancelled:        'var(--text-tertiary)',
-  skipped:          'var(--text-tertiary)',
-  waiting_approval: 'var(--info)',
-}
-
-const S_LABEL_KEY: Record<string, string> = {
-  queued:           'workflow.status.queued',
-  running:          'workflow.status.running',
-  success:          'workflow.status.done',
-  failed:           'workflow.status.failed',
-  cancelled:        'workflow.status.cancelled',
-  skipped:          'workflow.status.skipped',
-  waiting_approval: 'workflow.status.review',
-}
-
-const S_LABEL: Record<string, string> = {
-  queued:           'Queued',
-  running:          'Running',
-  success:          'Done',
-  failed:           'Failed',
-  cancelled:        'Cancelled',
-  skipped:          'Skipped',
-  waiting_approval: 'Review',
-}
 
 function formatDuration(ms?: number, locale?: string): string | null {
   return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null
@@ -49,17 +20,29 @@ const NODE_WIDTH = 224
 export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
   const { locale, t } = useLocale()
   const { stepRun, nodeType, iterations, maxIterations, branchCount } = data
-  const status = stepRun.status
-  const color = S_COLOR[status] ?? 'var(--text-tertiary)'
-  const isActive = status === 'running' || status === 'waiting_approval'
+  const metadata = stepRun.metadata as Record<string, unknown> | undefined
+  const presentation = getWorkflowStatusPresentation(stepRun.status, metadata)
+  const { status, color, cssVar, icon } = presentation
+  const isActive = presentation.isActive || status === 'waiting_approval'
   const isSkipped = status === 'skipped' || status === 'cancelled'
+  const isFilled =
+    status === 'success' ||
+    status === 'failed' ||
+    status === 'timed_out' ||
+    status === 'dlq' ||
+    (presentation.isParked && status !== 'interrupted')
   const isGate = nodeType === 'gate'
   const isApproval = nodeType === 'approval'
+  const isWaitingEvent = status === 'waiting_event'
+  const isWaitingChild = status === 'waiting_child'
   const hasBranches = isGate && (branchCount ?? 0) > 0
-  const statusLabel = S_LABEL_KEY[status] ? t(S_LABEL_KEY[status], undefined, S_LABEL[status] ?? status) : status
+  const statusLabel = t(presentation.labelKey, undefined, presentation.fallbackLabel)
 
   return (
     <div
+      data-status={status}
+      data-status-css-var={cssVar}
+      data-status-icon={icon}
       title={
         hasBranches
           ? t(
@@ -96,12 +79,14 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
         <span style={{
           display: 'inline-block', width: 7, height: 7, borderRadius: '50%',
-          background: status === 'success' || status === 'failed' || status === 'waiting_approval' ? color : 'transparent',
+          background: isFilled ? color : 'transparent',
           border: `2px solid ${color}`,
           flexShrink: 0,
         }} />
         {isGate && <span style={{ fontSize: 11, flexShrink: 0 }}>◆</span>}
-        {isApproval && <span style={{ color: 'var(--info)', flexShrink: 0, fontSize: 12 }}>⏸</span>}
+        {isApproval && <Pause size={12} aria-hidden="true" style={{ color: 'var(--warning)', flexShrink: 0 }} />}
+        {!isApproval && isWaitingEvent && <Radio size={12} aria-hidden="true" style={{ color, flexShrink: 0 }} />}
+        {!isApproval && isWaitingChild && <GitBranch size={12} aria-hidden="true" style={{ color, flexShrink: 0 }} />}
         <span style={{
           fontSize: 13,
           fontWeight: 500,
