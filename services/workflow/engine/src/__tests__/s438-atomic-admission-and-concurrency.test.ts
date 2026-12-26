@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import type { BaseDocument } from '@kb-labs/core-platform'
 import type { WorkflowSpec } from '@kb-labs/workflow-contracts'
 import {
   InMemoryCache,
@@ -18,10 +19,17 @@ import type { SubmitAutomationInput } from '../types.js'
 const PROJECT_ID = 'prj_0000000000000001'
 const SUBSCRIPTION_ID = 'sub_incident_remediation'
 
+interface ConcurrencyLeaseDoc extends BaseDocument {
+  group: string
+  owner?: string
+  expiresAtMs?: number
+}
+
 function makeSpec(name = 'ci-recovery'): WorkflowSpec {
   return {
     name,
     version: '1.0.0',
+    on: { manual: true },
     jobs: {
       repair: {
         runsOn: 'local',
@@ -33,7 +41,7 @@ function makeSpec(name = 'ci-recovery'): WorkflowSpec {
         ],
       },
     },
-  } as WorkflowSpec
+  }
 }
 
 function makeInput(overrides: Partial<SubmitAutomationInput> = {}): SubmitAutomationInput {
@@ -1364,7 +1372,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(await engine.assertJobExecutionLease(runA.id, jobA.id)).toBe(true)
 
     // Periodic daemon lease renewal keeps active run A's concurrency lease alive.
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup, owner: runA.id },
       { $set: { expiresAtMs: Date.now() + 200 } },
@@ -1379,7 +1387,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect((renewedDoc?.expiresAtMs ?? 0) > Date.now() + 1_000).toBe(true)
 
     // Force-expire A's concurrency lease while A's job remains running.
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup, owner: runA.id },
       { $set: { expiresAtMs: Date.now() - 10 } },
@@ -1400,7 +1408,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
 
     // Even if ownership in the lease store is forcibly overwritten to B,
     // A and B must NEVER both hold valid execution leases simultaneously.
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup },
       { $set: { owner: runB.id, expiresAtMs: Date.now() + 5_000 } },
@@ -1486,7 +1494,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const run = runResult.run!
 
     // Overwrite lease document with a stale/expired foreign owner that does not exist in stateStore.
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup },
       { $set: { owner: 'dead-foreign-run', expiresAtMs: Date.now() - 10 } },
@@ -1664,7 +1672,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await aPaused
 
     // Expire A's lease while A's job is still queued, then admit and start B.
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup, owner: runA.id },
       { $set: { expiresAtMs: Date.now() - 10 } },
@@ -1727,7 +1735,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const runId = admitted.run!.id
 
     for (let i = 0; i < 3; i += 1) {
-      await docs.updateOne(
+      await docs.updateOne<ConcurrencyLeaseDoc>(
         'workflow_concurrency_leases',
         { group: leaseGroup },
         { $set: { expiresAtMs: Date.now() - 10 } },
@@ -1770,7 +1778,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const runA = admittedA.run!
 
     // Simulate expired/missing lease so reconciliation considers re-acquiring A.
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-q-grp` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-q-grp` })
     expect(await engineConcurrency.getActiveRun('v9-p11-q-grp')).toBeNull()
 
     let cancelledInGap = false
@@ -1832,7 +1840,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
 
     // Remove lease so cleanupStaleRuns enters the active/parked reacquisition path.
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-r-grp` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-r-grp` })
     expect(await engineConcurrency.getActiveRun('v9-p11-r-grp')).toBeNull()
 
     let cancelledInGap = false
@@ -1891,7 +1899,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const runA = admittedA.run!
     expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
 
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-gap-grp` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-gap-grp` })
 
     let cancelledDuringAcquire = false
     const acquireSpy = vi.spyOn(engineConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
@@ -2087,7 +2095,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     await engine.renewDaemonLease()
 
     // Expire A's lease while step A remains running.
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup, owner: runA.id },
       { $set: { expiresAtMs: Date.now() - 10 } },
@@ -2177,7 +2185,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(await engine.markJobStarted(runA.id, jobA.id)).toBe(true)
     expect(await engine.markStepStarted(runA.id, jobA.id, stepA.id)).toBe(true)
 
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup, owner: runA.id },
       { $set: { expiresAtMs: Date.now() - 10 } },
@@ -2251,7 +2259,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
 
     // Remove lease so startup recovery attempts to reacquire A.
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v10-p11-grp` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:v10-p11-grp` })
     expect(await engineConcurrency.getActiveRun('v10-p11-grp')).toBeNull()
 
     let injected = false
@@ -2314,7 +2322,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     expect(admittedA.status).toBe('admitted')
     const runA = admittedA.run!
     expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v10-p11-inconclusive-grp` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:v10-p11-inconclusive-grp` })
 
     const store = engine.getStateStore()
     const origGetRun = store.getRun.bind(store)
@@ -2362,6 +2370,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const twoStepSpec: WorkflowSpec = {
       name: 'parent-with-child',
       version: '1.0.0',
+      on: { manual: true },
       jobs: {
         main: {
           runsOn: 'local',
@@ -2371,7 +2380,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
           ],
         },
       },
-    } as WorkflowSpec
+    }
 
     const admittedParent = await engine.submitAutomation(
       makeInput({
@@ -2564,7 +2573,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const runA = admittedA.run!
     expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
 
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:${groupName}` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:${groupName}` })
     expect(await engineConcurrency.getActiveRun(groupName)).toBeNull()
 
     const store = engine.getStateStore()
@@ -2648,7 +2657,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const runA = admittedA.run!
     expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
 
-    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:${groupName}` })
+    await docs.deleteMany<ConcurrencyLeaseDoc>('workflow_concurrency_leases', { group: `${PROJECT_ID}:${groupName}` })
 
     const store = engine.getStateStore()
     const origGetRun = store.getRun.bind(store)
@@ -2717,6 +2726,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const twoStepSpec: WorkflowSpec = {
       name: 'parent-resumed-dispatch',
       version: '1.0.0',
+      on: { manual: true },
       jobs: {
         main: {
           runsOn: 'local',
@@ -2726,7 +2736,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
           ],
         },
       },
-    } as WorkflowSpec
+    }
 
     const admittedParent = await engine.submitAutomation(
       makeInput({
@@ -2764,7 +2774,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     }
     expect(resumedEntry?.runId).toBe(parent.id)
 
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: leaseGroup, owner: parent.id },
       { $set: { expiresAtMs: Date.now() - 10 } },

@@ -23,7 +23,7 @@ import {
   AuthoringApiError,
   createWorkflowAuthoringClient,
   type WorkflowAuthoringClient,
-} from '../../../studio/src/api/authoring-client.js';
+} from '../../../studio/dist/index.js';
 import { JobBroker } from '../job-broker.js';
 import { createServer } from '../server.js';
 
@@ -112,7 +112,7 @@ function makeOperatorHeaders(): Record<string, string> {
  * and error envelope with zero wire mocks.
  */
 function createInjectFetch(server: FastifyInstance, defaultHeaders: Record<string, string>): typeof fetch {
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  return async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const rawHeaders = init?.headers;
     const headers: Record<string, string> = { ...defaultHeaders };

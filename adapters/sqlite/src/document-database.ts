@@ -24,6 +24,7 @@
  */
 
 import type Database from 'better-sqlite3';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { acquireHandle, type SharedHandle } from './shared-handle.js';
 import type {
@@ -322,6 +323,14 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   private readonly handle: SharedHandle;
   private readonly meta = new Map<string, CollectionMeta>();
   private readonly txMutex: Mutex;
+  private readonly txContext = new AsyncLocalStorage<boolean>();
+
+  private runWithTxLock<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.txContext.getStore()) {
+      return fn();
+    }
+    return this.txMutex.runExclusive(fn);
+  }
   private sweepHandle: NodeJS.Timeout | null = null;
   private closed = false;
 
@@ -368,7 +377,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   async ensureCollection(name: string, opts?: EnsureCollectionOpts): Promise<void> {
     // Serialize DDL + metadata updates so they cannot run inside (and be
     // rolled back with) an unrelated open transaction.
-    return this.txMutex.runExclusive(() => this.applyEnsureCollection(name, opts));
+    return this.runWithTxLock(() => this.applyEnsureCollection(name, opts));
   }
 
   private async applyEnsureCollection(name: string, opts?: EnsureCollectionOpts): Promise<void> {
@@ -547,7 +556,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>,
     options?: SignalOpts,
   ): Promise<T> {
-    return this.txMutex.runExclusive(() => this.applyInsertOne(collection, doc, options));
+    return this.runWithTxLock(() => this.applyInsertOne(collection, doc, options));
   }
 
   private async applyInsertOne<T extends BaseDocument>(
@@ -575,7 +584,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>,
     options?: SignalOpts,
   ): Promise<T[]> {
-    return this.txMutex.runExclusive(() => this.applyInsertMany(collection, docs, options));
+    return this.runWithTxLock(() => this.applyInsertMany(collection, docs, options));
   }
 
   private async applyInsertMany<T extends BaseDocument>(
@@ -610,7 +619,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     update: DocumentUpdate<T>,
     options?: SignalOpts,
   ): Promise<T | null> {
-    return this.txMutex.runExclusive(() => this.executeUpdateById(collection, id, update, options));
+    return this.runWithTxLock(() => this.executeUpdateById(collection, id, update, options));
   }
 
   private async executeUpdateById<T extends BaseDocument>(
@@ -647,7 +656,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<T | null> {
     // An independent conditional write must commit outside any open
     // transaction, even if another adapter instance owns it.
-    return this.txMutex.runExclusive(() => this.applyUpdateOne(collection, filter, update, options));
+    return this.runWithTxLock(() => this.applyUpdateOne(collection, filter, update, options));
   }
 
   private async applyUpdateOne<T extends BaseDocument>(
@@ -688,7 +697,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     update: DocumentUpdate<T>,
     options?: SignalOpts,
   ): Promise<number> {
-    return this.txMutex.runExclusive(() => this.applyUpdateMany(collection, filter, update, options));
+    return this.runWithTxLock(() => this.applyUpdateMany(collection, filter, update, options));
   }
 
   private async applyUpdateMany<T extends BaseDocument>(
@@ -709,7 +718,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   async deleteById(collection: string, id: string, options?: SignalOpts): Promise<boolean> {
-    return this.txMutex.runExclusive(() => this.applyDeleteById(collection, id, options));
+    return this.runWithTxLock(() => this.applyDeleteById(collection, id, options));
   }
 
   private async applyDeleteById(collection: string, id: string, options?: SignalOpts): Promise<boolean> {
@@ -724,7 +733,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     filter: DocumentFilter<T>,
     options?: SignalOpts,
   ): Promise<number> {
-    return this.txMutex.runExclusive(() => this.applyDeleteMany(collection, filter, options));
+    return this.runWithTxLock(() => this.applyDeleteMany(collection, filter, options));
   }
 
   private async applyDeleteMany<T extends BaseDocument>(
@@ -747,7 +756,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     ops: Array<BulkOp<T>>,
     options?: SignalOpts,
   ): Promise<BulkResult> {
-    return this.txMutex.runExclusive(() => this.applyBulkWrite(collection, ops, options));
+    return this.runWithTxLock(() => this.applyBulkWrite(collection, ops, options));
   }
 
   private async applyBulkWrite<T extends BaseDocument>(
@@ -810,23 +819,25 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
 
   async transaction<T>(fn: (tx: IDocumentTransaction) => Promise<T>): Promise<T> {
     this.checkOpen();
-    return this.txMutex.runExclusive(async () => {
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        const result = await fn(this.makeTxFacade());
-        this.db.exec('COMMIT');
-        return result;
-      } catch (err) {
+    return this.txMutex.runExclusive(() =>
+      this.txContext.run(true, async () => {
+        this.db.exec('BEGIN IMMEDIATE');
         try {
-          this.db.exec('ROLLBACK');
-        } catch {
-          /* nothing we can do */
+          const result = await fn(this.makeTxFacade());
+          this.db.exec('COMMIT');
+          return result;
+        } catch (err) {
+          try {
+            this.db.exec('ROLLBACK');
+          } catch {
+            /* nothing we can do */
+          }
+          throw err;
+        } finally {
+          this.inTransaction = false;
         }
-        throw err;
-      } finally {
-        this.inTransaction = false;
-      }
-    });
+      }),
+    );
   }
 
   private makeTxFacade(): IDocumentTransaction {

@@ -58,15 +58,15 @@ describe('P0 runtime regressions (workflow-engine)', () => {
           jobA: {
             runsOn: 'local',
             steps: [
-              { id: 'shared', uses: 'builtin:shell', with: { command: 'true' } },
-              { id: 'onlyA', uses: 'builtin:shell', with: { command: 'true' } },
+              { id: 'shared', name: 'shared', uses: 'builtin:shell', with: { command: 'true' } },
+              { id: 'onlyA', name: 'onlyA', uses: 'builtin:shell', with: { command: 'true' } },
             ],
           },
           jobB: {
             runsOn: 'local',
             steps: [
-              { id: 'shared', uses: 'builtin:shell', with: { command: 'true' } },
-              { id: 'onlyB', uses: 'builtin:shell', with: { command: 'true' } },
+              { id: 'shared', name: 'shared', uses: 'builtin:shell', with: { command: 'true' } },
+              { id: 'onlyB', name: 'onlyB', uses: 'builtin:shell', with: { command: 'true' } },
             ],
           },
         },
@@ -78,7 +78,7 @@ describe('P0 runtime regressions (workflow-engine)', () => {
         jobs: {
           main: {
             runsOn: 'local',
-            steps: [{ id: 'invoke', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 'invoke', name: 'invoke', uses: 'builtin:shell', with: { command: 'true' } }],
           },
         },
       };
@@ -141,7 +141,7 @@ describe('P0 runtime regressions (workflow-engine)', () => {
         jobs: {
           jobA: {
             runsOn: 'local',
-            steps: [{ id: 's1', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 's1', name: 's1', uses: 'builtin:shell', with: { command: 'true' } }],
           },
         },
       };
@@ -152,7 +152,7 @@ describe('P0 runtime regressions (workflow-engine)', () => {
         jobs: {
           main: {
             runsOn: 'local',
-            steps: [{ id: 'invoke', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 'invoke', name: 'invoke', uses: 'builtin:shell', with: { command: 'true' } }],
           },
         },
       };
@@ -206,32 +206,32 @@ describe('P0 runtime regressions (workflow-engine)', () => {
           jobA: {
             runsOn: 'local',
             steps: [
-              { id: 'shared', uses: 'builtin:shell', with: { command: 'true' } },
-              { id: 'onlyA', uses: 'builtin:shell', with: { command: 'true' } },
+              { id: 'shared', name: 'shared', uses: 'builtin:shell', with: { command: 'true' } },
+              { id: 'onlyA', name: 'onlyA', uses: 'builtin:shell', with: { command: 'true' } },
             ],
           },
           jobB: {
             runsOn: 'local',
             needs: ['jobA'],
-            steps: [{ id: 'shared', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 'shared', name: 'shared', uses: 'builtin:shell', with: { command: 'true' } }],
           },
           jobCheckAmbiguousOmitted: {
             runsOn: 'local',
             needs: ['jobA', 'jobB'],
             if: "${{ steps.shared.outputs.owner != 'a' && steps.shared.outputs.owner != 'b' && jobs.jobA.outputs.tag == 'alpha' && jobs.jobB.outputs.tag == 'beta' && steps.onlyA.outputs.ok == 'yes' }}",
-            steps: [{ id: 'verify', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 'verify', name: 'verify', uses: 'builtin:shell', with: { command: 'true' } }],
           },
           jobCheckContextTrue: {
             runsOn: 'local',
             needs: ['jobA', 'jobB'],
             if: "${{ context.reason == 'quality-fail' }}",
-            steps: [{ id: 'ctxTrue', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 'ctxTrue', name: 'ctxTrue', uses: 'builtin:shell', with: { command: 'true' } }],
           },
           jobCheckContextFalse: {
             runsOn: 'local',
             needs: ['jobA', 'jobB'],
             if: "${{ context.reason == 'unrelated' }}",
-            steps: [{ id: 'ctxFalse', uses: 'builtin:shell', with: { command: 'true' } }],
+            steps: [{ id: 'ctxFalse', name: 'ctxFalse', uses: 'builtin:shell', with: { command: 'true' } }],
           },
         },
       };

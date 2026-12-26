@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ConcurrencyManager } from '../concurrency-manager.js';
 import { ProjectScopedCache } from '../project-scoped-cache.js';
-import type { ICache } from '@kb-labs/core-platform';
+import type { BaseDocument, ICache } from '@kb-labs/core-platform';
 import { InMemoryCache, createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { mockLogger } from '@kb-labs/shared-testing';
@@ -26,6 +26,12 @@ class MockCache implements ICache {
   async stop() {}
 }
 
+
+interface ConcurrencyLeaseDoc extends BaseDocument {
+  group: string;
+  owner?: string;
+  expiresAtMs?: number;
+}
 
 describe('ConcurrencyManager', () => {
   let cache: MockCache;
@@ -119,8 +125,8 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
         // Simulate A's lease expiring
         await originalUpdateOne(
           collection,
-          { group: 'deploy', owner: 'run-A' },
-          { $set: { expiresAtMs: Date.now() - 10 } },
+          { group: 'deploy', owner: 'run-A' } as never,
+          { $set: { expiresAtMs: Date.now() - 10 } } as never,
         );
         // Replica B takes over the expired lease
         expect(await mgrB.acquire('deploy', 'run-B', { ttlMs: 5_000 })).toBe(true);
@@ -189,7 +195,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
 
     expect(await mgr.acquire('grp', 'run-A', { ttlMs: 500 })).toBe(true);
     // Force expiry while run-A is still active
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: 'grp', owner: 'run-A' },
       { $set: { expiresAtMs: Date.now() - 10 } },
@@ -201,7 +207,7 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgr.acquire('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
 
     // Expire again and mark run-A inactive: takeover now succeeds
-    await docs.updateOne(
+    await docs.updateOne<ConcurrencyLeaseDoc>(
       'workflow_concurrency_leases',
       { group: 'grp', owner: 'run-A' },
       { $set: { expiresAtMs: Date.now() - 10 } },

@@ -217,4 +217,46 @@ describe('SqliteDocumentDatabase transaction isolation (P0-2)', () => {
       await db.close();
     }
   });
+
+  it('allows re-entrant db writes inside transaction() without deadlocking while serializing concurrent siblings', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    try {
+      await db.ensureCollection('work');
+      const events: string[] = [];
+      let releaseTx!: () => void;
+      const txGate = new Promise<void>((resolve) => {
+        releaseTx = resolve;
+      });
+      let insideTxEntered!: () => void;
+      const enteredTx = new Promise<void>((resolve) => {
+        insideTxEntered = resolve;
+      });
+
+      const txPromise = db.transaction(async (tx) => {
+        await tx.insertOne<WorkDoc>('work', { label: 'from-tx', status: 'ok' });
+        await db.insertOne<WorkDoc>('work', { label: 'reentrant', status: 'ok' });
+        events.push('reentrant-done');
+        insideTxEntered();
+        await txGate;
+        events.push('tx-finishing');
+      });
+
+      await enteredTx;
+      const siblingPromise = db.insertOne<WorkDoc>('work', { label: 'sibling', status: 'ok' }).then((doc) => {
+        events.push('sibling-done');
+        return doc;
+      });
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(events).toEqual(['reentrant-done']);
+
+      releaseTx();
+      await Promise.all([txPromise, siblingPromise]);
+      expect(events).toEqual(['reentrant-done', 'tx-finishing', 'sibling-done']);
+      await expect(db.find<WorkDoc>('work', {})).resolves.toHaveLength(3);
+    } finally {
+      await db.close();
+    }
+  });
 });

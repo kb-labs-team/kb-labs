@@ -258,6 +258,7 @@ describe('wrapMcpClient & IPC governance (ADR-0068 / S-428)', () => {
       {
         tenantId: 't1',
         projectId: 'p1',
+        userId: 'u1',
         actorType: 'plugin',
         principalId: '@kb-labs/demo',
         mode: 'secured',
