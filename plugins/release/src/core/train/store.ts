@@ -122,6 +122,80 @@ export function loadRollbackReceipts(repoRoot: string, trainId: string): Release
   });
 }
 
+export interface PersistedTrainDispatch {
+  runId: string;
+  runUrl: string;
+  workflow: string;
+  repo: string;
+  planSha256: string;
+  status: string;
+  conclusion: string | null;
+  headSha?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function dispatchesFilePath(repoRoot: string, trainId: string): string {
+  return join(trainDir(repoRoot, trainId), 'dispatches.json');
+}
+
+function readDispatchesMap(repoRoot: string, trainId: string): Record<string, PersistedTrainDispatch> {
+  const filePath = dispatchesFilePath(repoRoot, trainId);
+  if (!existsSync(filePath)) {
+    return {};
+  }
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf-8')) as unknown;
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, PersistedTrainDispatch>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadTrainDispatchRecord(
+  repoRoot: string,
+  trainId: string,
+  key: string,
+): PersistedTrainDispatch | null {
+  const map = readDispatchesMap(repoRoot, trainId);
+  return map[key] ?? null;
+}
+
+export function saveTrainDispatchRecord(
+  repoRoot: string,
+  trainId: string,
+  key: string,
+  record: PersistedTrainDispatch,
+): void {
+  const map = readDispatchesMap(repoRoot, trainId);
+  map[key] = record;
+  writeAtomicJson(dispatchesFilePath(repoRoot, trainId), map);
+}
+
+export function hasTrainDispatchRecords(repoRoot: string, trainId: string): boolean {
+  return Object.keys(readDispatchesMap(repoRoot, trainId)).length > 0;
+}
+
+export function getTrainDispatchRepo(repoRoot: string, trainId: string): string | null {
+  const repos = new Set(
+    Object.values(readDispatchesMap(repoRoot, trainId))
+      .map((entry) => entry.repo?.trim())
+      .filter((repo): repo is string => Boolean(repo)),
+  );
+  if (repos.size === 0) {
+    return null;
+  }
+  if (repos.size > 1) {
+    throw new ReleaseTrainError(
+      'TRAIN_REPO_AMBIGUOUS',
+      `Release train "${trainId}" has dispatches targeting multiple repositories: ${Array.from(repos).join(', ')}. Pass --repo explicitly.`,
+    );
+  }
+  return Array.from(repos)[0]!;
+}
+
 export function findLatestPromotedTrain(
   repoRoot: string,
   channel: 'canary' | 'stable',

@@ -17,6 +17,7 @@ import {
   UITypographyText,
   UIStatusBadge,
   UIAlert,
+  usePluginI18n,
   type UITableColumn,
 } from '@kb-labs/sdk/studio';
 import type {
@@ -53,9 +54,19 @@ export function CompatibilityMatrixTable({
   breakingChanges,
   onToggleBreaking,
   readOnly = false,
-  title = 'Compatibility matrix',
+  title,
   compact = false,
 }: CompatibilityMatrixTableProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
+  const resolvedTitle = title ?? t('train.compat.title', undefined, 'Compatibility matrix');
+  const statusLabels = React.useMemo<Record<string, string>>(
+    () => ({
+      compatible: t('train.compat.statusCompatible', undefined, STATUS_BADGE_LABELS.compatible),
+      'requires-update': t('train.compat.statusUpdate', undefined, STATUS_BADGE_LABELS['requires-update']),
+      incompatible: t('train.compat.statusIncompatible', undefined, STATUS_BADGE_LABELS.incompatible),
+    }),
+    [t],
+  );
   const [filter, setFilter] = React.useState<MatrixFilter>('all');
   const [editingTarget, setEditingTarget] = React.useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = React.useState('');
@@ -111,7 +122,7 @@ export function CompatibilityMatrixTable({
   const columns: UITableColumn<CompatibilityMatrixEntry>[] = [
     {
       key: 'target',
-      title: 'Target',
+      title: t('train.compat.colTarget', undefined, 'Target'),
       dataIndex: 'target',
       width: 240,
       render: (target: string, record) => {
@@ -122,14 +133,14 @@ export function CompatibilityMatrixTable({
             {meta?.source === 'explicit' && (
               <div>
                 <UITypographyText type="secondary" style={{ fontSize: 11 }}>
-                  Explicit override
+                  {t('train.compat.sourceExplicit', undefined, 'Explicit override')}
                 </UITypographyText>
               </div>
             )}
             {record.breaking && meta?.source === 'commit' && (
               <div>
                 <UITypographyText type="secondary" style={{ fontSize: 11 }}>
-                  Detected from commit
+                  {t('train.compat.sourceCommit', undefined, 'Detected from commit')}
                 </UITypographyText>
               </div>
             )}
@@ -139,14 +150,14 @@ export function CompatibilityMatrixTable({
     },
     {
       key: 'kind',
-      title: 'Kind',
+      title: t('train.compat.colKind', undefined, 'Kind'),
       dataIndex: 'kind',
       width: 100,
       render: (kind: string) => <UITag>{kind}</UITag>,
     },
     {
       key: 'version',
-      title: 'Version',
+      title: t('train.compat.colVersion', undefined, 'Version'),
       dataIndex: 'version',
       width: 160,
       render: (version: string) => (
@@ -155,7 +166,7 @@ export function CompatibilityMatrixTable({
     },
     {
       key: 'platformRange',
-      title: 'Platform range',
+      title: t('train.compat.colPlatformRange', undefined, 'Host range'),
       dataIndex: 'platformRange',
       width: 160,
       render: (range: string) => (
@@ -164,7 +175,7 @@ export function CompatibilityMatrixTable({
     },
     {
       key: 'sdkRange',
-      title: 'SDK range',
+      title: t('train.compat.colSdkRange', undefined, 'SDK range'),
       dataIndex: 'sdkRange',
       width: 120,
       render: (range?: string) => (
@@ -175,14 +186,14 @@ export function CompatibilityMatrixTable({
     },
     {
       key: 'status',
-      title: 'Status',
+      title: t('train.compat.colStatus', undefined, 'Status'),
       dataIndex: 'status',
       width: 150,
       render: (status: CompatibilityMatrixEntry['status']) => (
         <UIStatusBadge
           status={status}
           variant={STATUS_VARIANT[status]}
-          labels={STATUS_BADGE_LABELS}
+          labels={statusLabels}
         />
       ),
     },
@@ -190,9 +201,9 @@ export function CompatibilityMatrixTable({
       ? [
           {
             key: 'breaking',
-            title: 'Breaking',
+            title: t('train.compat.colBreaking', undefined, 'Breaking'),
             dataIndex: 'breaking',
-            width: 150,
+            width: 160,
             render: (breaking: boolean, record: CompatibilityMatrixEntry) => {
               const existing = breakingByTarget.get(record.target);
               return (
@@ -200,8 +211,8 @@ export function CompatibilityMatrixTable({
                   <UISwitch
                     size="small"
                     checked={breaking}
-                    checkedChildren="Breaking"
-                    unCheckedChildren="Drop-in"
+                    checkedChildren={t('train.compat.toggleBreaking', undefined, 'Breaking')}
+                    unCheckedChildren={t('train.compat.toggleDropIn', undefined, 'Drop-in')}
                     aria-label={`Toggle breaking change for ${record.target}`}
                     onChange={(checked) => {
                       onToggleBreaking(
@@ -217,7 +228,7 @@ export function CompatibilityMatrixTable({
                     size="small"
                     onClick={() => openEditor(record)}
                   >
-                    Note
+                    {t('train.compat.noteAction', undefined, 'Note')}
                   </UIButton>
                 </UISpace>
               );
@@ -227,7 +238,7 @@ export function CompatibilityMatrixTable({
       : []),
     {
       key: 'migrationHint',
-      title: 'Migration hint',
+      title: t('train.compat.colHint', undefined, 'Migration hint'),
       dataIndex: 'migrationHint',
       render: (hint?: string) => (
         hint
@@ -246,12 +257,20 @@ export function CompatibilityMatrixTable({
       size={compact ? 'small' : undefined}
       title={
         <UISpace wrap size={8}>
-          <span>{title}</span>
+          <span>{resolvedTitle}</span>
           <UITag variant={isBreakingMigration ? 'error' : 'success'}>
             {isBreakingMigration ? 'breaking-migration' : 'drop-in'}
           </UITag>
           <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
-            {counts.compatible} compatible · {counts.requiresUpdate} update · {counts.incompatible} incompatible
+            {t(
+              'train.compat.summary',
+              {
+                compatible: counts.compatible,
+                update: counts.requiresUpdate,
+                incompatible: counts.incompatible,
+              },
+              `${counts.compatible} compatible · ${counts.requiresUpdate} update · ${counts.incompatible} incompatible`,
+            )}
           </UITypographyText>
         </UISpace>
       }
@@ -261,9 +280,9 @@ export function CompatibilityMatrixTable({
           value={filter}
           onChange={(val) => setFilter(val as MatrixFilter)}
           options={[
-            { label: `All (${matrix.entries.length})`, value: 'all' },
-            { label: `Breaking (${counts.breaking})`, value: 'breaking' },
-            { label: `Needs action (${counts.requiresUpdate + counts.incompatible})`, value: 'attention' },
+            { label: t('train.compat.filterAll', { count: matrix.entries.length }, `All (${matrix.entries.length})`), value: 'all' },
+            { label: t('train.compat.filterBreaking', { count: counts.breaking }, `Breaking (${counts.breaking})`), value: 'breaking' },
+            { label: t('train.compat.filterAttention', { count: counts.requiresUpdate + counts.incompatible }, `Needs action (${counts.requiresUpdate + counts.incompatible})`), value: 'attention' },
           ]}
         />
       }
@@ -273,31 +292,39 @@ export function CompatibilityMatrixTable({
           variant="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message={`Edit breaking-change note for ${editingRow.target}`}
+          message={t('train.compat.editNoteTitle', { target: editingRow.target }, `Edit breaking-change note for ${editingRow.target}`)}
           description={
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 8 }}>
-              <UIField label="Reason" htmlFor={`breaking-reason-${editingRow.target}`} hint="Shown in changelog and plan audit trail.">
+              <UIField
+                label={t('train.compat.reasonLabel', undefined, 'Reason')}
+                htmlFor={`breaking-reason-${editingRow.target}`}
+                hint={t('train.compat.reasonHint', undefined, 'Shown in changelog and audit trail.')}
+              >
                 <UIInput
                   id={`breaking-reason-${editingRow.target}`}
                   value={reasonDraft}
-                  placeholder="e.g. Manifest v4 removes legacy field"
+                  placeholder={t('train.compat.reasonPlaceholder', undefined, 'e.g. Schema v2 removes deprecated field')}
                   onChange={setReasonDraft}
                 />
               </UIField>
-              <UIField label="Migration hint" htmlFor={`breaking-hint-${editingRow.target}`} hint="Actionable upgrade step for operators.">
+              <UIField
+                label={t('train.compat.hintLabel', undefined, 'Migration hint')}
+                htmlFor={`breaking-hint-${editingRow.target}`}
+                hint={t('train.compat.hintHint', undefined, 'Actionable upgrade step for operators.')}
+              >
                 <UIInput
                   id={`breaking-hint-${editingRow.target}`}
                   value={hintDraft}
-                  placeholder="e.g. Run kb config migrate before restarting"
+                  placeholder={t('train.compat.hintPlaceholder', undefined, 'e.g. Run migration command before restarting')}
                   onChange={setHintDraft}
                 />
               </UIField>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
                 <UIButton size="small" variant="primary" onClick={() => handleSaveNote(editingRow)}>
-                  Apply note
+                  {t('train.compat.applyNote', undefined, 'Apply note')}
                 </UIButton>
                 <UIButton size="small" onClick={() => setEditingTarget(null)}>
-                  Cancel
+                  {t('common.cancel', undefined, 'Cancel')}
                 </UIButton>
               </div>
             </div>
@@ -306,7 +333,7 @@ export function CompatibilityMatrixTable({
       )}
 
       <UITable<CompatibilityMatrixEntry>
-        ariaLabel="Release train compatibility matrix"
+        ariaLabel={resolvedTitle}
         columns={columns}
         dataSource={filteredEntries}
         rowKey={(row) => `${row.kind}:${row.target}`}
@@ -330,14 +357,14 @@ export function CompatibilityMatrixTable({
                 <UIStatusBadge
                   status={record.status}
                   variant={STATUS_VARIANT[record.status]}
-                  labels={STATUS_BADGE_LABELS}
+                  labels={statusLabels}
                 />
               </div>
               <UISpace wrap size={6}>
                 <UITag>{record.kind}</UITag>
                 <UITypographyText code style={{ fontSize: 12 }}>{record.version}</UITypographyText>
                 <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                  platform {record.platformRange}
+                  {record.platformRange}
                 </UITypographyText>
               </UISpace>
               {record.migrationHint && (
@@ -350,8 +377,8 @@ export function CompatibilityMatrixTable({
                   <UISwitch
                     size="small"
                     checked={record.breaking}
-                    checkedChildren="Breaking"
-                    unCheckedChildren="Drop-in"
+                    checkedChildren={t('train.compat.toggleBreaking', undefined, 'Breaking')}
+                    unCheckedChildren={t('train.compat.toggleDropIn', undefined, 'Drop-in')}
                     aria-label={`Toggle breaking change for ${record.target}`}
                     onChange={(checked) => {
                       onToggleBreaking(
@@ -363,7 +390,7 @@ export function CompatibilityMatrixTable({
                     }}
                   />
                   <UIButton variant="text" size="small" onClick={() => openEditor(record)}>
-                    Edit note
+                    {t('train.compat.editNoteAction', undefined, 'Edit note')}
                   </UIButton>
                 </div>
               )}

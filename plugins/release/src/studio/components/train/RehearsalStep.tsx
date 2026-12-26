@@ -20,6 +20,7 @@ import {
   formatShortSha,
   useAsyncAction,
   useMutateData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type {
   ReleaseTrainManifest,
@@ -42,6 +43,7 @@ export function RehearsalStep({
   onDryRunComplete,
   onGoToScope,
 }: RehearsalStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const dryRunUrl = plan ? `/v1/plugins/release/trains/${encodeURIComponent(plan.trainId)}/dry-run` : '';
   const { mutateAsync: triggerDryRun } = useMutateData<Record<string, never>, TrainDryRunResponse>(
     dryRunUrl,
@@ -57,7 +59,12 @@ export function RehearsalStep({
     },
     {
       errorMode: 'inline',
-      successMessage: (result) => `4-track rehearsal completed (${result.simulatedActions.length} simulated actions, zero mutations)`,
+      successMessage: (result) =>
+        t(
+          'train.rehearsal.successMsg',
+          { count: result.simulatedActions.length },
+          `Rehearsal finished (${result.simulatedActions.length} simulated actions, zero mutations)`,
+        ),
       onSuccess: (result) => {
         onDryRunComplete(result);
       },
@@ -68,11 +75,11 @@ export function RehearsalStep({
     return (
       <UICard>
         <UIEmptyState
-          title="No release train plan loaded"
-          description="Create a 4-track plan in Step 1 before running a non-mutating rehearsal."
+          title={t('train.empty.noPlanTitle', undefined, 'No release plan loaded')}
+          description={t('train.empty.noPlanDesc', undefined, 'Choose a channel and target version in Step 1 to generate a release plan.')}
           action={
             <UIButton variant="primary" onClick={onGoToScope}>
-              Go to Scope & channel
+              {t('train.empty.goToScope', undefined, 'Go to Scope & channel')}
             </UIButton>
           }
         />
@@ -83,7 +90,7 @@ export function RehearsalStep({
   return (
     <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
       <UICard
-        title="Non-mutating 4-track rehearsal"
+        title={t('train.rehearsal.title', undefined, 'Safe rehearsal (dry-run)')}
         extra={
           <UIButton
             variant="primary"
@@ -91,7 +98,9 @@ export function RehearsalStep({
             disabled={hasPendingOverrides}
             onClick={() => void dryRunAction.run()}
           >
-            {dryRun ? 'Re-run dry-run' : 'Run 4-track dry-run'}
+            {dryRun
+              ? t('train.rehearsal.rerun', undefined, 'Re-run rehearsal')
+              : t('train.rehearsal.run', undefined, 'Run rehearsal')}
           </UIButton>
         }
       >
@@ -100,8 +109,12 @@ export function RehearsalStep({
             <UIAlert
               variant="warning"
               showIcon
-              message="Re-seal the plan before rehearsing"
-              description="Local breaking-change overrides differ from the sealed planSha256. Return to Step 2 and click Re-seal plan."
+              message={t('train.rehearsal.pendingTitle', undefined, 'Re-seal the plan before rehearsing')}
+              description={t(
+                'train.rehearsal.pendingDesc',
+                undefined,
+                'Local breaking-change overrides differ from the sealed plan. Return to Step 2 and re-seal first.',
+              )}
             />
           )}
 
@@ -114,32 +127,44 @@ export function RehearsalStep({
               <UIAlert
                 variant="success"
                 showIcon
-                message="Zero mutations confirmed · Zero publishing credentials used"
-                description={`Rehearsed planSha256 ${formatShortSha(dryRun.planSha256, 12)} on channel "${dryRun.channel}" in ${formatDuration(dryRun.durationMs)}.`}
+                message={t('train.rehearsal.confirmedTitle', undefined, 'Zero changes made · No credentials used')}
+                description={t(
+                  'train.rehearsal.confirmedDesc',
+                  {
+                    digest: formatShortSha(dryRun.planSha256, 12),
+                    channel: dryRun.channel,
+                    duration: formatDuration(dryRun.durationMs),
+                  },
+                  `Verified plan ${formatShortSha(dryRun.planSha256, 12)} on channel "${dryRun.channel}" in ${formatDuration(dryRun.durationMs)}.`,
+                )}
               />
 
               <UIMetricStrip
                 metrics={[
                   {
                     key: 'zeroMutations',
-                    label: 'Mutations',
-                    value: dryRun.zeroMutations ? '0 (verified)' : 'Unexpected',
+                    label: t('train.rehearsal.metricMutations', undefined, 'External changes'),
+                    value: dryRun.zeroMutations
+                      ? t('train.rehearsal.metricMutationsZero', undefined, 'None (verified)')
+                      : t('train.rehearsal.metricMutationsUnexpected', undefined, 'Unexpected'),
                     tone: dryRun.zeroMutations ? 'success' : 'error',
                   },
                   {
                     key: 'credentialsUsed',
-                    label: 'Credentials used',
-                    value: dryRun.credentialsUsed ? 'Yes' : 'None',
+                    label: t('train.rehearsal.metricCreds', undefined, 'Credentials used'),
+                    value: dryRun.credentialsUsed
+                      ? t('train.rehearsal.metricCredsYes', undefined, 'Yes')
+                      : t('train.rehearsal.metricCredsNone', undefined, 'None'),
                     tone: dryRun.credentialsUsed ? 'error' : 'success',
                   },
                   {
                     key: 'actions',
-                    label: 'Simulated actions',
+                    label: t('train.rehearsal.metricActions', undefined, 'Simulated actions'),
                     value: dryRun.simulatedActions.length,
                   },
                   {
                     key: 'duration',
-                    label: 'Duration',
+                    label: t('train.rehearsal.metricDuration', undefined, 'Duration'),
                     value: formatDuration(dryRun.durationMs),
                   },
                 ]}
@@ -147,10 +172,10 @@ export function RehearsalStep({
 
               <UIAccordion
                 size="small"
-                defaultActiveKey={dryRun.tracks.map((t) => t.track)}
+                defaultActiveKey={dryRun.tracks.map((tItem) => tItem.track)}
                 items={dryRun.tracks.map((trackResult) => ({
                   key: trackResult.track,
-                  label: TRACK_DISPLAY_LABELS[trackResult.track],
+                  label: t(`train.track.${trackResult.track}`, undefined, TRACK_DISPLAY_LABELS[trackResult.track]),
                   extra: (
                     <UISpace size={6}>
                       {trackResult.digest && (
@@ -181,8 +206,12 @@ export function RehearsalStep({
             </>
           ) : (
             <UIEmptyState
-              title="Ready to rehearse all 4 tracks"
-              description="Simulates Marketplace, 8 GHCR Containers, macOS Native Studio, and Platform with pushImages=false, uploadRelease=false, deliverCanary=false, and zero credentials."
+              title={t('train.rehearsal.emptyTitle', undefined, 'Ready to rehearse all tracks')}
+              description={t(
+                'train.rehearsal.emptyDesc',
+                undefined,
+                'Checks core packages, containers, native assets, and extensions without pushing images, publishing packages, or touching live channels.',
+              )}
             />
           )}
         </UISpace>

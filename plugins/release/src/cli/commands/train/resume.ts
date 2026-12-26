@@ -10,6 +10,9 @@ import {
 } from '@kb-labs/sdk';
 import {
   ReleaseTrainError,
+  createGitHubActionsTrackExecutors,
+  getTrainDispatchRepo,
+  hasTrainDispatchRecords,
   loadTrainCheckpoint,
   loadTrainManifest,
   resumeReleaseTrain,
@@ -21,6 +24,8 @@ import { formatTrainError, loadApprovalInput } from './helpers.js';
 export interface TrainResumeFlags {
   plan: string;
   approval?: string;
+  executor?: 'github' | 'stub';
+  repo?: string;
   json?: boolean;
 }
 
@@ -47,11 +52,26 @@ export default defineCommand({
           );
         }
         const approval = loadApprovalInput(flags.approval);
+        const isSimulation = flags.executor === 'stub';
+        const isGitHubBacked = plan.state === 'running' || hasTrainDispatchRecords(repoRoot, plan.trainId);
+        const useGitHub = flags.executor === 'github'
+          || (!flags.executor && (process.env['KB_RELEASE_EXECUTOR'] === 'github' || isGitHubBacked));
+        const simExecutor = async (trackCtx: { plan: typeof plan }) => ({
+          status: 'simulated' as const,
+          actions: [`[SIMULATION] Would resume track for ${trackCtx.plan.trainId} (zero checkpoint mutation)`],
+        });
+        const resolvedRepo = flags.repo ?? getTrainDispatchRepo(repoRoot, plan.trainId) ?? undefined;
+        const executors = useGitHub
+          ? createGitHubActionsTrackExecutors({ store: { repoRoot }, repo: resolvedRepo })
+          : isSimulation
+            ? { marketplace: simExecutor, images: simExecutor, native: simExecutor, platform: simExecutor }
+            : undefined;
         const result = await resumeReleaseTrain({
           plan,
           checkpoint,
           approval,
-          repoRoot,
+          executors,
+          repoRoot: isSimulation ? undefined : repoRoot,
           logger: ctx.platform?.logger,
         });
 

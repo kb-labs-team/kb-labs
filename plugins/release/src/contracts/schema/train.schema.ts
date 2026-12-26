@@ -455,6 +455,7 @@ export type TrainChangelogQuery = z.infer<typeof TrainChangelogQuerySchema>;
 
 export const TrainRunRequestSchema = z.object({
   approval: ReleaseTrainApprovalSchema,
+  executor: z.enum(['github', 'stub']).optional(),
 });
 export type TrainRunRequest = z.infer<typeof TrainRunRequestSchema>;
 
