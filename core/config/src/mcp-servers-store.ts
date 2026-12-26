@@ -150,8 +150,30 @@ function isSafeMcpPlaceholder(value: string): boolean {
  * adjacent flag/value pairs, URL credentials, reserved Host placeholders, or
  * known token shapes). Returns boolean only so callers never echo secrets.
  */
+const PLAINTEXT_ARG_SECRET_FLAGS_COMPACT = new Set(
+  Array.from(PLAINTEXT_ARG_SECRET_FLAGS)
+    .filter((flag) => flag.startsWith('--'))
+    .map((flag) => `--${flag.slice(2).replace(/[^a-z0-9]/g, '')}`),
+);
+
 function normalizeArgFlag(raw: string): string {
-  return raw.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/_/g, '-');
+  return raw
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/_/g, '-');
+}
+
+function isPlaintextSecretFlag(raw: string): boolean {
+  const normalized = normalizeArgFlag(raw);
+  if (PLAINTEXT_ARG_SECRET_FLAGS.has(normalized)) {
+    return true;
+  }
+  if (normalized.startsWith('--')) {
+    const compact = `--${normalized.slice(2).replace(/[^a-z0-9]/g, '')}`;
+    return PLAINTEXT_ARG_SECRET_FLAGS_COMPACT.has(compact);
+  }
+  return false;
 }
 
 export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): boolean {
@@ -177,17 +199,17 @@ export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): b
     if (PLAINTEXT_ARG_VALUE_RE.test(trimmed) || KNOWN_ARG_TOKEN_RE.test(trimmed)) {
       return true;
     }
-    // Check inline --flag=value form (normalizing camelCase and underscores to kebab-case).
+    // Check inline --flag=value form (normalizing acronym/camelCase/underscore boundaries).
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx > 0) {
-      const flag = normalizeArgFlag(trimmed.slice(0, eqIdx));
+      const flag = trimmed.slice(0, eqIdx);
       const val = trimmed.slice(eqIdx + 1).trim();
-      if (PLAINTEXT_ARG_SECRET_FLAGS.has(flag) && val && !isSafeMcpPlaceholder(val)) {
+      if (isPlaintextSecretFlag(flag) && val && !isSafeMcpPlaceholder(val)) {
         return true;
       }
     }
-    // Check separate flag + next arg value pair (normalizing camelCase and underscores to kebab-case).
-    if (PLAINTEXT_ARG_SECRET_FLAGS.has(normalizeArgFlag(trimmed))) {
+    // Check separate flag + next arg value pair (normalizing acronym/camelCase/underscore boundaries).
+    if (isPlaintextSecretFlag(trimmed)) {
       const next = (args[i + 1] ?? '').trim();
       if (next && !isSafeMcpPlaceholder(next)) {
         return true;

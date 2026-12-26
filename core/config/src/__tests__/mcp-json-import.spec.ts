@@ -228,4 +228,26 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
       }).success,
     ).toBe(false);
   });
+
+  // case: S-438.2
+  it('rejects acronym-boundary secret flags (--xAPIKey, --IDToken) in separate and =value forms without echoing', () => {
+    const val = ['acr', 'secret', 'val'].join('_');
+    const raw = JSON.stringify({
+      mcpServers: {
+        xApiSep: { command: 'mcp-proxy', args: ['--xAPIKey', val] },
+        xApiEq: { command: 'mcp-proxy', args: [`--xAPIKey=${val}`] },
+        idTokSep: { command: 'mcp-proxy', args: ['--IDToken', val] },
+        idTokEq: { command: 'mcp-proxy', args: [`--IDToken=${val}`] },
+      },
+    });
+    const res = parseMcpJsonImport(raw, { securedMode: false, scope: 'project' });
+    expect(res.entries).toEqual([]);
+    expect(res.issues.map((i) => i.code)).toEqual([
+      'PLAINTEXT_SECRET',
+      'PLAINTEXT_SECRET',
+      'PLAINTEXT_SECRET',
+      'PLAINTEXT_SECRET',
+    ]);
+    expect(JSON.stringify(res)).not.toContain(val);
+  });
 });

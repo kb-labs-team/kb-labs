@@ -1,23 +1,18 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
 const STUDIO = (process.env.STUDIO_URL ?? GATEWAY).replace(/\/+$/, '');
 
-function originHeaders(extra?: Record<string, string>): Record<string, string> {
+async function mutationHeaders(page: Page, withJson: boolean): Promise<Record<string, string>> {
+  const cookies = await page.context().cookies(GATEWAY).catch(() => []);
+  const csrf = cookies.find((c) => c.name === 'kb_csrf')?.value;
   return {
     Origin: GATEWAY,
-    ...extra,
-  };
-}
-
-function jsonHeaders(extra?: Record<string, string>): Record<string, string> {
-  return {
-    Origin: GATEWAY,
-    'Content-Type': 'application/json',
-    ...extra,
+    ...(withJson ? { 'Content-Type': 'application/json' } : {}),
+    ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}),
   };
 }
 
@@ -142,7 +137,8 @@ async function startMockOAuthMcpServer() {
 }
 
 // case: S-436.1, S-436.3
-test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, and opens Connect drawer', async ({ page, request }) => {
+test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, and opens Connect drawer', async ({ page }) => {
+  const request = page.request;
   const initialRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
   expect(initialRes.status(), 'GET /api/v1/platform/mcp/servers must succeed').toBe(200);
   const initialData = (await initialRes.json()) as {
@@ -187,13 +183,13 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
 
     // 3) Real domain allowlist enforcement via PATCH /policy + PUT /servers.
     const patchRes = await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
-      headers: jsonHeaders(),
+      headers: await mutationHeaders(page, true),
       data: { allowedRemoteDomains: ['mcp.figma.com'] },
     });
     expect(patchRes.status()).toBe(200);
 
     const blockedRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
-      headers: jsonHeaders(),
+      headers: await mutationHeaders(page, true),
       data: {
         scope: 'platform',
         config: {
@@ -209,7 +205,7 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
     expect(blockedRes.status()).toBe(403);
 
     const allowedRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
-      headers: jsonHeaders(),
+      headers: await mutationHeaders(page, true),
       data: {
         scope: 'platform',
         config: {
@@ -224,17 +220,18 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
     });
     expect(allowedRes.status()).toBe(200);
   } finally {
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${allowedId}?scope=platform`, { headers: originHeaders() }).catch(() => undefined);
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${blockedId}?scope=platform`, { headers: originHeaders() }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${allowedId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${blockedId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
     await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
-      headers: jsonHeaders(),
+      headers: await mutationHeaders(page, true),
       data: { allowedRemoteDomains: originalPolicy.allowedRemoteDomains ?? [] },
     }).catch(() => undefined);
   }
 });
 
-// case: S-437.1, S-437.3
-test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens', async ({ page, request }) => {
+// case: S-437.1
+test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens', async ({ page }) => {
+  const request = page.request;
   const mock = await startMockOAuthMcpServer();
   const serverId = `e2e-oauth-${crypto.randomBytes(3).toString('hex')}`;
   try {
@@ -244,7 +241,7 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     const securedMode = Boolean(info.data?.securedMode);
 
     const saveRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
-      headers: jsonHeaders(),
+      headers: await mutationHeaders(page, true),
       data: {
         scope: 'platform',
         config: {
@@ -271,9 +268,13 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
 
     // Start real OAuth flow inside browser context so HttpOnly SameSite=Lax tx cookie is stored.
     const startResult = await page.evaluate(async (id) => {
+      const csrf = document.cookie.match(/(?:^|;\s*)kb_csrf=([^;]+)/)?.[1];
       const r = await fetch('/api/v1/platform/mcp/oauth/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}),
+        },
         credentials: 'include',
         body: JSON.stringify({
           scope: 'platform',
@@ -297,7 +298,7 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
 
     // Real Host-side discovery test using the encrypted Vault token.
     const testRes = await request.post(`${GATEWAY}/api/v1/platform/mcp/test`, {
-      headers: jsonHeaders(),
+      headers: await mutationHeaders(page, true),
       data: { scope: 'platform', id: serverId },
     });
     expect(testRes.status()).toBe(200);
@@ -308,19 +309,20 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     // Real disconnect clears the encrypted Vault grant.
     const delGrantRes = await request.delete(
       `${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`,
-      { headers: originHeaders() },
+      { headers: await mutationHeaders(page, false) },
     );
     expect(delGrantRes.status()).toBe(200);
     expect((await delGrantRes.json()).data?.removed).toBe(true);
   } finally {
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`, { headers: originHeaders() }).catch(() => undefined);
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${serverId}?scope=platform`, { headers: originHeaders() }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${serverId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
     await mock.close();
   }
 });
 
 // case: S-438.1, S-438.2
-test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing and persists valid imported servers', async ({ page, request }) => {
+test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing and persists valid imported servers', async ({ page }) => {
+  const request = page.request;
   const validId = `e2e-imp-${crypto.randomBytes(3).toString('hex')}`;
   const secretVal = ['e2e', 'never', 'echo', crypto.randomBytes(4).toString('hex')].join('_');
 
@@ -375,6 +377,6 @@ test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing 
       }, { timeout: 10_000 })
       .toBe(true);
   } finally {
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${validId}?scope=platform`, { headers: originHeaders() }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${validId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
   }
 });

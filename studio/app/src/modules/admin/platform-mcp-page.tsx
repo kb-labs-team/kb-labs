@@ -498,6 +498,19 @@ export function PlatformMcpPage() {
           setFormError(t('admin.mcp.invalidJson', undefined, 'Fix invalid JSON before saving.'));
           return null;
         }
+        if (
+          parsed.auth?.type === 'oauth'
+          && snapshot?.mcpPolicy?.allowSharedOAuthGrants !== true
+          && parsed.auth.credentialMode === 'shared-optional'
+        ) {
+          return {
+            ...parsed,
+            auth: {
+              ...parsed.auth,
+              credentialMode: 'per-user',
+            },
+          };
+        }
         return parsed;
       } catch {
         setFormError(t('admin.mcp.invalidJson', undefined, 'Fix invalid JSON before saving.'));
