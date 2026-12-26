@@ -3086,4 +3086,186 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       payload: { actor: 'payloadA' },
     });
   });
+
+  // case: S-432.1 (Astra v11 P1-1: recover staged claim after interrupted materialization)
+  it('materializes missing staged record on retry after interrupted claim creation and delivers committed publish event', async () => {
+    class FaultStorage extends InMemoryStorage {
+      failStagedWriteCount = 0;
+      failPendingWriteOnce = false;
+
+      override async writeIfNotExists(path: string, data: Buffer | string): Promise<boolean> {
+        if (this.failStagedWriteCount > 0 && path.includes('/outbox/staged/') && path.endsWith('.json')) {
+          this.failStagedWriteCount -= 1;
+          throw new Error('simulated failure writing staged record');
+        }
+        if (this.failPendingWriteOnce && path.includes('/outbox/pending/') && path.endsWith('.json')) {
+          this.failPendingWriteOnce = false;
+          throw new Error('simulated failure activating pending record');
+        }
+        return super.writeIfNotExists(path, data);
+      }
+    }
+
+    const storage = new FaultStorage();
+    const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+    const bytes = Buffer.from('p1-1-candidate-tarball');
+    const integrity = sha256Integrity(bytes);
+    const publishReq = {
+      meta: {
+        name: 'staged-claim-recovery',
+        version: '1.0.0',
+        identity: '@acme/staged-claim-recovery',
+      },
+      visibility: 'public' as const,
+      primaryKind: 'plugin' as const,
+      channel: 'candidate' as const,
+    };
+
+    // Attempt 1: allow claims/ write, fail staged/ write.
+    // Also fail on attempt 2's staged/ write to prove primary metadata is NEVER mutated without durable intent.
+    storage.failStagedWriteCount = 2;
+    const svc1 = makeService(storage);
+    await expect(svc1.publish(bytes, publishReq, 'acme', 'ns-acme')).rejects.toThrow(
+      'simulated failure writing staged record',
+    );
+    expect(await rawOutbox.listStaged()).toEqual([]);
+    const claimPaths = await storage.list('marketplace-registry/outbox/claims/');
+    expect(claimPaths).toHaveLength(1);
+    expect(await svc1.getEntry('acme', 'staged-claim-recovery')).toBeNull();
+
+    // Attempt 2: staged/ materialization still fails -> must throw before writing meta.json.
+    const svc2 = makeService(storage);
+    await expect(svc2.publish(bytes, publishReq, 'acme', 'ns-acme')).rejects.toThrow(
+      'simulated failure writing staged record',
+    );
+    expect(await svc2.getEntry('acme', 'staged-claim-recovery')).toBeNull();
+    expect(await rawOutbox.listStaged()).toEqual([]);
+
+    // Attempt 3: allow staged/ materialization and meta.json commit, fail pending/ activation.
+    storage.failPendingWriteOnce = true;
+    const svc3 = makeService(storage);
+    await expect(svc3.publish(bytes, publishReq, 'acme', 'ns-acme')).rejects.toThrow(
+      'simulated failure activating pending record',
+    );
+    expect(await svc3.getEntry('acme', 'staged-claim-recovery')).not.toBeNull();
+    expect(await rawOutbox.listPending()).toEqual([]);
+    expect(await rawOutbox.listStaged()).toHaveLength(1);
+
+    // Restore healthy storage and drain through a fresh RegistryService.
+    const svc4 = makeService(storage);
+    const delivered: MarketplaceOutboxRecord[] = [];
+    const drainResult = await svc4.drainOutbox(async (ev) => {
+      delivered.push(ev);
+    });
+    expect(drainResult).toEqual({ dispatched: 1, failed: 0, errors: [] });
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/staged-claim-recovery@1.0.0:candidate',
+      payload: {
+        packageId: 'acme/staged-claim-recovery',
+        version: '1.0.0',
+        integrity,
+        channel: 'candidate',
+      },
+    });
+    expect(await rawOutbox.listStaged()).toEqual([]);
+  });
+
+  // case: S-432.1 (Astra v11 P1-5: isolate malformed promotion markers during staged confirmation)
+  it('isolates malformed promotion markers during staged confirmation, preserves uncertain staged record, and dispatches healthy pending events', async () => {
+    class FailSecondActivationStorage extends InMemoryStorage {
+      failNextPendingWrite = false;
+
+      override async writeIfNotExists(path: string, data: Buffer | string): Promise<boolean> {
+        if (this.failNextPendingWrite && path.includes('/outbox/pending/') && path.endsWith('.json')) {
+          this.failNextPendingWrite = false;
+          throw new Error('simulated crash before activating second package');
+        }
+        return super.writeIfNotExists(path, data);
+      }
+    }
+
+    const storage = new FailSecondActivationStorage();
+    const logger: ILogger = new NoOpLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    const makeSpyService = (): RegistryService =>
+      new RegistryService({
+        storage,
+        cache: new InMemoryCache(),
+        logger,
+        baseUrl: 'http://localhost:5071',
+        siteUrl: 'https://kblabs.ru',
+      });
+
+    const svc = makeSpyService();
+    const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+
+    // 1. Healthy pending publication.
+    await svc.publish(
+      Buffer.from('healthy-pkg-bytes'),
+      {
+        meta: { name: 'healthy-one', version: '1.0.0', identity: '@acme/healthy-one' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+
+    // 2. Interrupted second publication before pending/ activation.
+    storage.failNextPendingWrite = true;
+    await expect(
+      svc.publish(
+        Buffer.from('interrupted-pkg-bytes'),
+        {
+          meta: { name: 'corrupt-marker-pkg', version: '1.0.0', identity: '@acme/corrupt-marker-pkg' },
+          visibility: 'public',
+          primaryKind: 'plugin',
+          channel: 'candidate',
+        },
+        'acme',
+        'ns-acme',
+      ),
+    ).rejects.toThrow('simulated crash before activating second package');
+
+    const stagedBefore = await rawOutbox.listStaged();
+    expect(stagedBefore).toHaveLength(1);
+    const stagedCreatedAtMs = Date.parse(stagedBefore[0]!.createdAt);
+
+    // 3. Insert malformed JSON promotion marker for the second package.
+    await storage.write(
+      'marketplace-registry/packages/acme/corrupt-marker-pkg/promotions/stable/rev-1.json',
+      Buffer.from('{not valid json', 'utf8'),
+    );
+
+    // 4. Drain through fresh RegistryService even past orphan TTL: must NOT throw,
+    //    must preserve uncertain staged record, must log warning, and must deliver healthy event.
+    const fresh = makeSpyService();
+    const delivered: MarketplaceOutboxRecord[] = [];
+    const drainResult = await fresh.drainOutbox(
+      async (ev) => {
+        delivered.push(ev);
+      },
+      { nowMs: stagedCreatedAtMs + 10 * 60_000 },
+    );
+
+    expect(drainResult).toEqual({ dispatched: 1, failed: 0, errors: [] });
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.idempotencyKey).toBe('publish:acme/healthy-one@1.0.0:candidate');
+
+    const stagedAfter = await rawOutbox.listStaged();
+    expect(stagedAfter).toHaveLength(1);
+    expect(stagedAfter[0]?.idempotencyKey).toBe('publish:acme/corrupt-marker-pkg@1.0.0:candidate');
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('malformed'),
+      expect.objectContaining({
+        idempotencyKey: 'publish:acme/corrupt-marker-pkg@1.0.0:candidate',
+        handle: 'acme',
+        name: 'corrupt-marker-pkg',
+      }),
+    );
+  });
 });

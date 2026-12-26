@@ -100,6 +100,10 @@ export type StagedOutboxConfirmation =
       committed: true;
       payload?: Record<string, unknown>;
       createdAt?: string;
+    }
+  | {
+      committed: false;
+      uncertain?: boolean;
     };
 
 export function isOutboxLeaseLostError(err: unknown): boolean {
@@ -362,9 +366,24 @@ export class MarketplaceOutboxStore {
         continue;
       }
 
-      const confirmation = await confirmCommitted(record);
-      const isCommitted = typeof confirmation === 'boolean' ? confirmation : confirmation.committed;
-      if (isCommitted) {
+      let confirmation: StagedOutboxConfirmation;
+      try {
+        confirmation = await confirmCommitted(record);
+      } catch (err) {
+        this.log?.warn('Failed to confirm staged outbox record; preserving for retry', {
+          outboxId: record.id,
+          eventType: record.eventType,
+          idempotencyKey: record.idempotencyKey,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        pending += 1;
+        continue;
+      }
+      if (typeof confirmation !== 'boolean' && !confirmation.committed && confirmation.uncertain) {
+        pending += 1;
+        continue;
+      }
+      if (confirmation === true || (typeof confirmation !== 'boolean' && confirmation.committed)) {
         const authoritative = typeof confirmation === 'boolean' ? undefined : confirmation;
         const result = await this.activateStagedInternal(record.idempotencyKey, {
           eventType: record.eventType,
@@ -787,6 +806,49 @@ export class MarketplaceOutboxStore {
             if (latePending) {
               return latePending;
             }
+          }
+          if (existingClaim.status === 'staged') {
+            const preDispatched = await this.readDispatchedRecord(id);
+            if (preDispatched) {
+              return preDispatched;
+            }
+            const prePending = await this.readPendingRecord(id);
+            if (prePending) {
+              return prePending;
+            }
+            const materialized = await writeIfNotExists(
+              this.stagedPath(id),
+              Buffer.from(JSON.stringify(existingClaim, null, 2), 'utf8'),
+            );
+            if (materialized) {
+              const postDispatched = await this.readDispatchedRecord(id);
+              if (postDispatched) {
+                await this.deleteStagedBestEffort(id);
+                return postDispatched;
+              }
+              const postPending = await this.readPendingRecord(id);
+              if (postPending) {
+                await this.deleteStagedBestEffort(id);
+                return postPending;
+              }
+              return existingClaim;
+            }
+            const lateDispatched = await this.readDispatchedRecord(id);
+            if (lateDispatched) {
+              return lateDispatched;
+            }
+            const latePending = await this.readPendingRecord(id);
+            if (latePending) {
+              return latePending;
+            }
+            const lateStaged = await this.readStagedRecord(id);
+            if (lateStaged) {
+              return lateStaged;
+            }
+            throw Object.assign(
+              new Error(`Failed to materialize staged outbox record ${id} from existing claim`),
+              { code: 'OUTBOX_STAGING_FAILED', statusCode: 500 },
+            );
           }
           return existingClaim;
         }

@@ -395,4 +395,35 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     });
     expect(await mgr.getActiveRun('grp')).toBe('run-C');
   });
+
+  // case: V2-01-C (Astra v11 P1-4 empty-group acquisition must be atomic across distinct wrappers)
+  it('grants strictly one winner for concurrent replace(null -> run) and acquire() across distinct ProjectScopedCache wrappers', async () => {
+    const shared = new InMemoryCache();
+    const mgrA = new ConcurrencyManager(new ProjectScopedCache(shared, 'proj-empty-race'), new NoOpLogger());
+    const mgrB = new ConcurrencyManager(new ProjectScopedCache(shared, 'proj-empty-race'), new NoOpLogger());
+
+    const replaceResults = await Promise.all([
+      mgrA.replace('grp-replace', null, 'run-A', { ttlMs: 5_000 }),
+      mgrB.replace('grp-replace', null, 'run-B', { ttlMs: 5_000 }),
+    ]);
+    const replaceWinners = replaceResults.filter((r) => r.replaced);
+    const replaceLosers = replaceResults.filter((r) => !r.replaced);
+    expect(replaceWinners).toHaveLength(1);
+    expect(replaceLosers).toHaveLength(1);
+    expect(replaceWinners[0]?.previousRunId).toBeNull();
+    const replaceWinnerOwner = replaceResults[0]?.replaced ? 'run-A' : 'run-B';
+    expect(replaceLosers[0]?.previousRunId).toBe(replaceWinnerOwner);
+    expect(await mgrA.getActiveRun('grp-replace')).toBe(replaceWinnerOwner);
+    expect(await mgrB.getActiveRun('grp-replace')).toBe(replaceWinnerOwner);
+
+    const acquireResults = await Promise.all([
+      mgrA.acquire('grp-acquire', 'run-A', { ttlMs: 5_000 }),
+      mgrB.acquire('grp-acquire', 'run-B', { ttlMs: 5_000 }),
+    ]);
+    expect(acquireResults.filter(Boolean)).toHaveLength(1);
+    expect(acquireResults.filter((ok) => !ok)).toHaveLength(1);
+    const acquireWinnerOwner = acquireResults[0] ? 'run-A' : 'run-B';
+    expect(await mgrA.getActiveRun('grp-acquire')).toBe(acquireWinnerOwner);
+    expect(await mgrB.getActiveRun('grp-acquire')).toBe(acquireWinnerOwner);
+  });
 });

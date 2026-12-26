@@ -1179,7 +1179,22 @@ export class RegistryService {
     if (typeof handle !== 'string' || typeof name !== 'string' || typeof version !== 'string') {
       return false;
     }
-    const entry = await this.loadEntry(handle, name);
+    let entry: StoredRegistryEntry | null;
+    try {
+      entry = await this.loadEntry(handle, name);
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        this.log.warn('Skipping staged outbox confirmation due to malformed metadata or promotion marker', {
+          outboxId: record.id,
+          idempotencyKey: record.idempotencyKey,
+          handle,
+          name,
+          error: err.message,
+        });
+        return { committed: false, uncertain: true };
+      }
+      throw err;
+    }
     if (!entry) { return false; }
 
     const versionEntry = entry.versions.find(v => v.version === version);
@@ -1225,16 +1240,47 @@ export class RegistryService {
       });
 
       // Authoritative immutable promotion marker always governs event attribution.
-      const markerRaw = await this.storage.read(this.promotionMarkerPath(handle, name, targetChannel, revision));
+      const markerPath = this.promotionMarkerPath(handle, name, targetChannel, revision);
+      const markerRaw = await this.storage.read(markerPath);
       if (markerRaw) {
-        const marker = JSON.parse(markerRaw.toString('utf8')) as PromotionMarker;
+        let parsedMarker: unknown;
+        try {
+          parsedMarker = JSON.parse(markerRaw.toString('utf8'));
+        } catch (err) {
+          this.log.warn('Skipping staged outbox confirmation due to malformed promotion marker', {
+            outboxId: record.id,
+            idempotencyKey: record.idempotencyKey,
+            handle,
+            name,
+            markerPath,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return { committed: false, uncertain: true };
+        }
+        if (!isPlainObject(parsedMarker)) {
+          this.log.warn('Skipping staged outbox confirmation due to malformed promotion marker: expected JSON object', {
+            outboxId: record.id,
+            idempotencyKey: record.idempotencyKey,
+            handle,
+            name,
+            markerPath,
+          });
+          return { committed: false, uncertain: true };
+        }
+        const marker = parsedMarker as Partial<PromotionMarker>;
         if (
           marker.channel === targetChannel &&
           marker.revision === revision &&
           marker.version === version &&
           marker.integrity === integrity
         ) {
-          return buildAuthoritativeConfirmation(marker);
+          return buildAuthoritativeConfirmation({
+            version: marker.version,
+            integrity: marker.integrity,
+            revision: marker.revision,
+            updatedBy: typeof marker.updatedBy === 'string' ? marker.updatedBy : undefined,
+            updatedAt: typeof marker.updatedAt === 'string' ? marker.updatedAt : undefined,
+          });
         }
         return false;
       }

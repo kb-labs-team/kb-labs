@@ -29,7 +29,7 @@ import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
 
 const UNSUPPORTED_ATOMIC_CACHE_METHOD_PATTERN =
-  /^Method '(refreshIfEquals|deleteIfEquals|replaceIfEquals)' not found on adapter 'cache'$/;
+  /^Method '(refreshIfEquals|deleteIfEquals|replaceIfEquals)' not found on adapter 'cache'/;
 
 function rethrowUnsupportedAtomicCacheError(method: string, error: unknown): never {
   if (error instanceof Error && UNSUPPORTED_ATOMIC_CACHE_METHOD_PATTERN.test(error.message)) {

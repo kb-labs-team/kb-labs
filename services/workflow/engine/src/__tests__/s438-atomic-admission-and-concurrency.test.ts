@@ -2534,4 +2534,278 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engineA.dispose()
     await engineB.dispose()
   })
+
+  // case: V2-01-B (Astra v11 P1-2 inconclusive post-acquire read on cancelled run must release on healthy tick)
+  it('retains cancelled recovery lease during getRun failure then releases on healthy reconciliation so skip run B is admitted', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const origAcquire = engineConcurrency.acquire.bind(engineConcurrency)
+    const groupName = 'v11-p12-post-acquire-grp'
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v11-p12-post-acquire-a',
+        concurrencyGroup: groupName,
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
+
+    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:${groupName}` })
+    expect(await engineConcurrency.getActiveRun(groupName)).toBeNull()
+
+    const store = engine.getStateStore()
+    const origGetRun = store.getRun.bind(store)
+    let failRemaining = 0
+    let injected = false
+    const acquireSpy = vi.spyOn(engineConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      if (!injected && group === groupName && runId === runA.id) {
+        injected = true
+        await engine.cancelRun(runA.id)
+        const ok = await origAcquire(group, runId, opts)
+        expect(ok).toBe(true)
+        // Fail both the immediate post-acquire read and one follow-up revalidation read.
+        failRemaining = 2
+        return ok
+      }
+      return origAcquire(group, runId, opts)
+    })
+    store.getRun = async (id) => {
+      if (failRemaining > 0 && id === runA.id) {
+        failRemaining -= 1
+        throw new Error('transient getRun outage after recovery acquire')
+      }
+      return origGetRun(id)
+    }
+
+    await expect(engine.cleanupStaleRuns()).rejects.toThrow('transient getRun outage after recovery acquire')
+    acquireSpy.mockRestore()
+    expect(injected).toBe(true)
+    expect((await origGetRun(runA.id))?.status).toBe('cancelled')
+
+    // Lease MUST remain held while getRun is still failing.
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(runA.id)
+    await engine.reconcileAbandonedRuns()
+    expect(failRemaining).toBe(0)
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(runA.id)
+
+    // Once storage recovers, reconciliation revalidates and releases cancelled ownership.
+    store.getRun = origGetRun
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun(groupName)).toBeNull()
+
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v11-p12-post-acquire-b',
+        concurrencyGroup: groupName,
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(admittedB.run!.id)
+
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v11 P1-2 lost-ACK + inconclusive post-throw read must release on healthy tick)
+  it('retains cancelled recovery lease during lost-ACK + getRun failure then releases on healthy reconciliation', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const origAcquire = engineConcurrency.acquire.bind(engineConcurrency)
+    const groupName = 'v11-p12-lost-ack-grp'
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v11-p12-lost-ack-a',
+        concurrencyGroup: groupName,
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
+
+    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:${groupName}` })
+
+    const store = engine.getStateStore()
+    const origGetRun = store.getRun.bind(store)
+    let failNextGetRun = false
+    let injected = false
+    const acquireSpy = vi.spyOn(engineConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      if (!injected && group === groupName && runId === runA.id) {
+        injected = true
+        await engine.cancelRun(runA.id)
+        const ok = await origAcquire(group, runId, opts)
+        expect(ok).toBe(true)
+        failNextGetRun = true
+        throw new Error('lost recovery acquire acknowledgement')
+      }
+      return origAcquire(group, runId, opts)
+    })
+    store.getRun = async (id) => {
+      if (failNextGetRun && id === runA.id) {
+        failNextGetRun = false
+        throw new Error('getRun outage during ambiguous acquire check')
+      }
+      return origGetRun(id)
+    }
+
+    await expect(engine.cleanupStaleRuns()).rejects.toThrow('lost recovery acquire acknowledgement')
+    store.getRun = origGetRun
+    acquireSpy.mockRestore()
+
+    expect(injected).toBe(true)
+    expect((await engine.getRun(runA.id))?.status).toBe('cancelled')
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(runA.id)
+
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun(groupName)).toBeNull()
+
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v11-p12-lost-ack-b',
+        concurrencyGroup: groupName,
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(admittedB.run!.id)
+
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v11 P1-3 resumed running parent must recover missing eligible queued job with 1-entry dedup)
+  it('reacquires lease and reschedules missing queued job for a resumed running parent with exactly 1 scheduler entry', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const groupName = 'v11-p13-resumed-parent-grp'
+    const leaseGroup = `${PROJECT_ID}:${groupName}`
+
+    const twoStepSpec: WorkflowSpec = {
+      name: 'parent-resumed-dispatch',
+      version: '1.0.0',
+      jobs: {
+        main: {
+          runsOn: 'local',
+          steps: [
+            { name: 'spawn-child', uses: 'builtin:noop' },
+            { name: 'follow-up', uses: 'builtin:noop' },
+          ],
+        },
+      },
+    } as WorkflowSpec
+
+    const admittedParent = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v11-p13-parent',
+        concurrencyGroup: groupName,
+        concurrencyPolicy: 'skip',
+        spec: twoStepSpec,
+      }),
+    )
+    expect(admittedParent.status).toBe('admitted')
+    const parent = admittedParent.run!
+    const parentJob = parent.jobs[0]!
+    const step1 = parentJob.steps[0]!
+    const step2 = parentJob.steps[1]!
+
+    // Start parent job + step 1, park waiting on child, then complete child.
+    const initialEntry = await engine.nextJob(AbortSignal.timeout(500))
+    expect(initialEntry?.runId).toBe(parent.id)
+    expect(await engine.markJobStarted(parent.id, parentJob.id)).toBe(true)
+    expect(await engine.markStepStarted(parent.id, parentJob.id, step1.id)).toBe(true)
+
+    const child = await engine.createRun({
+      spec: makeSpec('child-wf-p13'),
+      trigger: { type: 'manual', parentRunId: parent.id },
+      metadata: { parentRunId: parent.id },
+    })
+    expect(await engine.markStepWaitingChild(parent.id, parentJob.id, step1.id, child.id)).toBe(true)
+    await engine.finalizeRun(child.id, 'success')
+    expect(await engine.reconcileChildInvocations()).toBeGreaterThanOrEqual(1)
+
+    // Dequeue the resumed parent entry, then expire the parent's lease before markJobStarted().
+    let resumedEntry = await engine.nextJob(AbortSignal.timeout(500))
+    while (resumedEntry && resumedEntry.runId !== parent.id) {
+      resumedEntry = await engine.nextJob(AbortSignal.timeout(500))
+    }
+    expect(resumedEntry?.runId).toBe(parent.id)
+
+    await docs.updateOne(
+      'workflow_concurrency_leases',
+      { group: leaseGroup, owner: parent.id },
+      { $set: { expiresAtMs: Date.now() - 10 } },
+    )
+    expect(
+      await engine.markJobStarted(parent.id, parentJob.id, undefined, undefined, resumedEntry!.queuedSequence ?? -1),
+    ).toBe(false)
+
+    // Periodic reconciliation must reacquire the lease AND reschedule the missing queued job once.
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(parent.id)
+
+    // Repeated reconciliation must NOT enqueue duplicate scheduler entries.
+    await engine.reconcileAbandonedRuns()
+    await engine.reconcileAbandonedRuns()
+
+    const schedulingCache = (engine as unknown as { schedulingCache: InMemoryCache }).schedulingCache
+    const entries = await schedulingCache.zrangebyscore('kb:jobqueue:normal', 0, Number.MAX_SAFE_INTEGER)
+    const parentEntries = entries
+      .map((raw) => JSON.parse(raw) as { runId?: string; jobId?: string; queuedSequence?: number })
+      .filter((entry) => entry.runId === parent.id && entry.jobId === parentJob.id)
+    expect(parentEntries).toHaveLength(1)
+
+    // Also verify recovery when the lease IS still held (activeRunId !== null)
+    // and the scheduler entry disappears before markJobStarted().
+    const droppedEntry = await engine.nextJob(AbortSignal.timeout(500))
+    expect(droppedEntry?.runId).toBe(parent.id)
+    expect(await engineConcurrency.getActiveRun(groupName)).toBe(parent.id)
+    await engine.reconcileAbandonedRuns()
+
+    // Recovered entry must start and complete step 2 cleanly.
+    const recoveredEntry = await engine.nextJob(AbortSignal.timeout(500))
+    expect(recoveredEntry?.runId).toBe(parent.id)
+    expect(recoveredEntry?.jobId).toBe(parentJob.id)
+    expect(
+      await engine.markJobStarted(parent.id, parentJob.id, undefined, undefined, recoveredEntry!.queuedSequence ?? -1),
+    ).toBe(true)
+    expect(await engine.markStepStarted(parent.id, parentJob.id, step2.id)).toBe(true)
+    await engine.markStepCompleted(parent.id, parentJob.id, step2.id)
+    await engine.markJobCompleted(parent.id, parentJob.id)
+    await engine.finalizeRun(parent.id, 'success')
+    expect((await engine.getRun(parent.id))?.status).toBe('success')
+
+    await engine.dispose()
+  })
 })
