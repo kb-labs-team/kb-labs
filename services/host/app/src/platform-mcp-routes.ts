@@ -1574,6 +1574,25 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           grantKind,
         };
         try {
+          let callbackOrigin: string | undefined;
+          if (!options.authEnabled && !env.KB_PUBLIC_URL?.trim()) {
+            const originHeader = typeof request.headers.origin === "string" ? request.headers.origin.trim() : "";
+            const hostHeader = typeof request.headers.host === "string" ? request.headers.host.trim() : "";
+            if (originHeader && hostHeader) {
+              try {
+                const originUrl = new URL(originHeader);
+                const hostUrl = new URL(`http://${hostHeader}`);
+                const isLoopback = originUrl.hostname === "localhost" || originUrl.hostname === "127.0.0.1";
+                const originPort = originUrl.port || "80";
+                const hostPort = hostUrl.port || "80";
+                if (originUrl.protocol === "http:" && isLoopback && originPort === hostPort) {
+                  callbackOrigin = originUrl.origin;
+                }
+              } catch {
+                callbackOrigin = undefined;
+              }
+            }
+          }
           const started = await oauth.startAuthorization({
             server: target,
             identity,
@@ -1583,6 +1602,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             initiatingScope: scope,
             ...(projectId ? { initiatingProjectId: projectId } : {}),
             returnPath: typeof body.returnPath === "string" ? body.returnPath : undefined,
+            ...(callbackOrigin ? { callbackOrigin } : {}),
           });
           reply.header("Set-Cookie", buildOAuthTxCookie(txToken, request, 600));
           return sendData(reply, { authorizationUrl: started.authorizationUrl });

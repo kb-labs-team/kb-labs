@@ -4,7 +4,7 @@ import type { ConfigProviderProps } from 'antd';
 import enUS from 'antd/locale/en_US';
 import ruRU from 'antd/locale/ru_RU';
 import { createStudioTheme, useLocale } from '@kb-labs/studio-hooks';
-import { UIKitLocaleProvider } from '@kb-labs/studio-ui-kit';
+import { registerUIMessageInstance, UIKitLocaleProvider, type UIMessageAPI } from '@kb-labs/studio-ui-kit';
 import { useOptionalSettings } from '@/providers/settings-provider';
 
 export type ThemeMode = 'light' | 'dark' | 'auto';
@@ -29,6 +29,15 @@ const ANTD_LOCALES = {
   en: enUS,
   ru: ruRU,
 } as const;
+
+function UIMessageBridge() {
+  const { message } = App.useApp();
+  React.useEffect(() => {
+    registerUIMessageInstance(message as unknown as UIMessageAPI);
+    return () => registerUIMessageInstance(null);
+  }, [message]);
+  return null;
+}
 
 export function KBConfigProvider({
   defaultTheme = 'auto',
@@ -102,6 +111,7 @@ export function KBConfigProvider({
       <ConfigProvider theme={themeConfig} locale={antdLocale} wave={{ disabled: true }} {...configProps}>
         <UIKitLocaleProvider locale={locale}>
           <App>
+            <UIMessageBridge />
             {children}
           </App>
         </UIKitLocaleProvider>

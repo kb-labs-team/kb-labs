@@ -1,6 +1,7 @@
 import { Navigate, useLocation, type RouteObject } from 'react-router-dom';
 import { PluginsPage } from '../pages/marketplace-page';
 import { PackageDetailPage } from '../pages/package-detail-page';
+import { McpServerDetailPage } from '../pages/mcp-server-detail-page';
 import { DirectInstallPage } from '../pages/direct-install-page';
 import { PluginSettingsPage } from '../pages/plugin-settings-page';
 import { ErrorBoundary } from '../../../components/error-boundary';
@@ -18,6 +19,7 @@ export const pluginsRoutes: RouteObject[] = [
   { path: '/marketplace', element: <PluginsPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/catalog', element: <CatalogRedirect source="gateway" /> },
   { path: '/marketplace/registry', element: <CatalogRedirect source="registry" /> },
+  { path: '/marketplace/mcp/:serverId', element: <McpServerDetailPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/package/:scope/:name', element: <PackageDetailPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/package/:name', element: <PackageDetailPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/registry/:handle/:name', element: <PackageDetailPage />, errorElement: <ErrorBoundary /> },

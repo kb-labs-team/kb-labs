@@ -5,6 +5,7 @@ import {
   KBError,
   useMcpCatalog,
   usePlatformAdapters,
+  usePlatformMcpServers,
   usePlatformPlugins,
   useProjectPlugins,
   useUpdateProjectPlugin,
@@ -24,8 +25,10 @@ import {
   gatewayCatalogItems,
   getKindDescriptor,
   isUpdateAvailable,
+  mcpDetailPath,
   packageDetailPath,
   registryCatalogItems,
+  resolveRegistrySummaryIdentity,
   type CatalogItem,
   type KindFilter,
   type SourceFilter,
@@ -125,7 +128,18 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const showMcpCatalog = (kind === 'all' || kind === 'mcp-server') && source !== 'gateway' && source !== 'registry';
   const mcpCatalog = useMcpCatalog(sources.platform, query.trim() || undefined, showMcpCatalog);
+  const mcpServersQuery = usePlatformMcpServers(
+    showMcpCatalog ? sources.platform : undefined,
+    projectId ? 'project' : 'platform',
+    projectId,
+  );
   const mcpEntries = showMcpCatalog ? (mcpCatalog.data?.entries ?? []) : [];
+  const connectedMcpById = new Map(
+    (mcpServersQuery.data?.effectiveServers ?? mcpServersQuery.data?.servers ?? []).map((server) => [
+      server.catalogId || server.id,
+      server,
+    ]),
+  );
   const localizeItem = (item: CatalogItem): CatalogItem => {
     if (locale === 'en' || item.kind !== 'plugin') {
       return item;
@@ -236,7 +250,11 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     setReviewError(null);
     const previousPermissions = resolveInstalledPermissions(item);
     if (item.source === 'registry') {
-      const summary = registry.data?.find(entry => entry.identity === item.identity);
+      const summary = registry.data?.find(entry => (
+        item.registryHandle && item.registryName
+          ? entry.handle === item.registryHandle && entry.name === item.registryName
+          : resolveRegistrySummaryIdentity(entry) === item.identity
+      ));
       if (!summary) return;
       setReviewing(item.identity);
       try {
@@ -344,31 +362,51 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
             const sourceLabel = entry.sourceId === "curated"
               ? t("plugins.mcpCatalog.sourceCurated", undefined, entry.sourceLabel)
               : entry.sourceLabel;
+            const connected = connectedMcpById.get(entry.id);
+            const detailHref = mcpDetailPath(entry.id, returnTo);
+            const connectedSource = connected && "source" in connected ? connected.source : undefined;
+            const footerOrigin = connected
+              ? connectedSource === "platform"
+                ? t("plugins.mcpDetail.connectedPlatform", undefined, "Connected · Platform")
+                : connectedSource === "user"
+                  ? t("plugins.mcpDetail.connectedPersonal", undefined, "Connected · Personal")
+                  : t("plugins.mcpDetail.connectedProject", undefined, "Connected · Project")
+              : [
+                  entry.transport.toUpperCase(),
+                  entry.auth.type === "oauth" ? "OAuth 2.1" : null,
+                  sourceLabel,
+                ].filter(Boolean).join(" · ");
             return (
               <article className={styles.card} key={`mcp:${entry.id}`}>
                 <div className={styles.cardHeader}>
-                  <PackageMark kind="mcp-server" name={entry.name} icon="plug" />
-                  <div className={styles.rowIdentity}>
-                    <span className={styles.name}>{entry.name}</span>
-                    <code>{entry.publisher} · {entry.transport.toUpperCase()}</code>
+                  <PackageMark kind="mcp-server" name={entry.name} identity={entry.id} icon="plug" />
+                  <div className={styles.cardTitleBlock}>
+                    <Link className={styles.name} to={detailHref}>
+                      {entry.name}
+                    </Link>
+                    {kind === "all" && <span className={styles.kindTag}>{t("plugins.kind.mcpServer", undefined, "MCP server")}</span>}
                   </div>
                 </div>
                 <p className={styles.description}>{localizedDesc}</p>
                 <div className={styles.cardFooter}>
-                  <div className={styles.meta}>
-                    <span>{t("plugins.kind.mcpServer", undefined, "MCP server")}</span>
-                    {entry.auth.type === "oauth" && <span>OAuth 2.1</span>}
-                    <span>{sourceLabel}</span>
+                  <span className={styles.cardOrigin} title={entry.url}>{footerOrigin}</span>
+                  <div className={styles.actions}>
+                    {connected ? (
+                      <UIButton size="small" onClick={() => navigate(detailHref)}>
+                        {t("plugins.common.manage", undefined, "Manage")}
+                      </UIButton>
+                    ) : (
+                      <UIButton
+                        size="small"
+                        variant={canWrite ? "primary" : "default"}
+                        onClick={() => setSelectedMcpEntry(entry)}
+                      >
+                        {canWrite
+                          ? t("plugins.mcpCatalog.connectOnly", undefined, "Connect")
+                          : t("plugins.mcpCatalog.requestForProject", undefined, "Request for project")}
+                      </UIButton>
+                    )}
                   </div>
-                  <UIButton
-                    size="small"
-                    variant={canWrite ? "primary" : "default"}
-                    onClick={() => setSelectedMcpEntry(entry)}
-                  >
-                    {canWrite
-                      ? t("plugins.mcpCatalog.connectOnly", undefined, "Connect")
-                      : t("plugins.mcpCatalog.requestForProject", undefined, "Request for project")}
-                  </UIButton>
                 </div>
               </article>
             );
@@ -403,7 +441,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
               : originLabel;
 
             return (
-              <article className={styles.card} key={`${item.source}:${item.identity}`}>
+              <article className={styles.card} key={`${item.source}:${item.detailPath}:${item.identity}`}>
                 <div className={styles.cardHeader}>
                   <PackageMark kind={item.kind} name={item.name} identity={item.identity} {...(state.icon ? { icon: state.icon } : {})} />
                   <div className={styles.cardTitleBlock}>

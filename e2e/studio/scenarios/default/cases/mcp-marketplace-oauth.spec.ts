@@ -21,6 +21,8 @@ async function startMockOAuthMcpServer() {
   const issuedCodes = new Map<string, string>();
   const mockBearer = ['mock', 'oauth', 'e2e', crypto.randomBytes(4).toString('hex')].join('_');
   let baseUrl = '';
+  let dcrCalled = false;
+  let lastClientId = '';
 
   const server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', baseUrl || 'http://127.0.0.1');
@@ -31,6 +33,7 @@ async function startMockOAuthMcpServer() {
           issuer: baseUrl,
           authorization_endpoint: `${baseUrl}/authorize`,
           token_endpoint: `${baseUrl}/token`,
+          registration_endpoint: `${baseUrl}/register`,
           revocation_endpoint: `${baseUrl}/revoke`,
           client_id_metadata_document_supported: true,
           code_challenge_methods_supported: ['S256'],
@@ -38,10 +41,29 @@ async function startMockOAuthMcpServer() {
       );
       return;
     }
+    if (u.pathname === '/register' && req.method === 'POST') {
+      dcrCalled = true;
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const clientId = `dcr_e2e_client_${crypto.randomBytes(4).toString('hex')}`;
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ client_id: clientId }));
+      });
+      return;
+    }
     if (u.pathname === '/authorize' && req.method === 'GET') {
       const redirectUri = u.searchParams.get('redirect_uri');
       const state = u.searchParams.get('state');
       const codeChallenge = u.searchParams.get('code_challenge');
+      const clientId = u.searchParams.get('client_id') ?? '';
+      lastClientId = clientId;
+      // Mirror real providers (Linear/Figma/Notion): reject non-HTTPS client_id metadata URLs.
+      if (clientId.startsWith('http://')) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_client', error_description: 'HTTPS CIMD URL required' }));
+        return;
+      }
       if (!redirectUri || !state || !codeChallenge) {
         res.writeHead(400).end('missing params');
         return;
@@ -135,6 +157,8 @@ async function startMockOAuthMcpServer() {
   return {
     baseUrl,
     mockBearer,
+    wasDcrCalled: () => dcrCalled,
+    getLastClientId: () => lastClientId,
     close: () =>
       new Promise<void>((r) => {
         server.close(() => {
@@ -144,8 +168,8 @@ async function startMockOAuthMcpServer() {
   };
 }
 
-// case: S-436.1, S-436.3
-test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, and opens Connect drawer', async ({ page }) => {
+// case: S-436.1, S-436.3, S-436.4, S-436.5
+test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, opens detail page, and shows toast on Connect @S-436.1 @S-436.3 @S-436.4 @S-436.5', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const request = page.request;
   const initialRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
@@ -180,15 +204,36 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
     expect(ids).toContain('linear');
     expect(ids).toContain('context7');
 
-    // 2) Real Studio UI renders catalog and opens Connect drawer.
+    // 2) Real Studio UI renders catalog, opens unified detail page, and connects Context7 with a visible toast.
     await page.goto(`${STUDIO}/marketplace?tab=discover&kind=mcp-server`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText('Figma').first()).toBeVisible({ timeout: 15_000 });
+    const figmaLink = page.getByRole('link', { name: 'Figma' }).first();
+    await expect(figmaLink).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Linear').first()).toBeVisible();
-    await page.getByRole('button', { name: /Connect|Подключить/i }).first().click();
+
+    await figmaLink.click();
+    await expect(page).toHaveURL(/\/marketplace\/mcp\/figma/, { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Figma' })).toBeVisible();
+    await expect(page.getByText('kb mcp config')).toBeVisible();
+    await expect(page.getByText('https://mcp.figma.com/mcp').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: /Documentation|Документация/i })).toHaveAttribute('href', 'https://developers.figma.com/docs/figma-mcp-server/');
+    await page.getByRole('tab', { name: /Configuration|Конфигурация/i }).click();
+    await expect(page.getByText(/"mcpServers"/)).toBeVisible();
+
+    // Connect Context7 (non-OAuth curated server) and assert a real visible .ant-message toast appears.
+    await page.goto(`${STUDIO}/marketplace/mcp/context7`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Context7' })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: /^Connect$|^Подключить$/i }).first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('code').first()).toBeVisible();
-    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: /^Connect$|^Подключить$/i }).click();
+    await expect(page.locator('.ant-message-notice').first()).toBeVisible({ timeout: 10_000 });
+
+    // Confirm Context7 appears on Installed linking to /marketplace/mcp/context7.
+    await page.goto(`${STUDIO}/marketplace?kind=mcp-server`, { waitUntil: 'domcontentloaded' });
+    const installedLink = page.getByRole('link', { name: 'Context7' }).first();
+    await expect(installedLink).toBeVisible({ timeout: 10_000 });
+    await expect(installedLink).toHaveAttribute('href', /\/marketplace\/mcp\/context7/);
 
     // 3) Real domain allowlist enforcement via PATCH /policy + PUT /servers.
     const patchRes = await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
@@ -229,6 +274,7 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
     });
     expect(allowedRes.status()).toBe(200);
   } finally {
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/context7?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
     await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${allowedId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
     await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${blockedId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
     await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
@@ -239,7 +285,7 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
 });
 
 // case: S-437.1
-test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens', async ({ page }) => {
+test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens @S-437.1', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const request = page.request;
   const mock = await startMockOAuthMcpServer();
@@ -273,6 +319,10 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     }
     expect(saveRes.status()).toBe(200);
 
+    await page.goto(`${STUDIO}/marketplace/mcp/${serverId}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(/Authorization required|Требуется авторизация/i).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: /Authorize with E2E OAuth Mock|Авторизовать через E2E OAuth Mock/i })).toBeVisible();
+
     await page.goto(`${STUDIO}/admin/platform/mcp`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('E2E OAuth Mock').first()).toBeVisible({ timeout: 15_000 });
 
@@ -299,10 +349,13 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     expect(startResult.status, JSON.stringify(startResult)).toBe(200);
     const authUrl = (startResult.body as { data?: { authorizationUrl?: string } })?.data?.authorizationUrl;
     expect(authUrl).toBeTruthy();
+    expect(mock.wasDcrCalled()).toBe(true);
+    expect(new URL(authUrl!).searchParams.get('client_id')).toMatch(/^dcr_e2e_client_/);
 
     // Navigate through mock AS -> Host callback -> Studio redirect with ?oauth=connected.
     await page.goto(authUrl!, { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(new RegExp(`oauth=connected.*serverId=${serverId}`), { timeout: 15_000 });
+    expect(mock.getLastClientId()).toMatch(/^dcr_e2e_client_/);
     const pageText = await page.locator('body').innerText();
     expect(pageText).not.toContain(mock.mockBearer);
 
@@ -331,7 +384,7 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
 });
 
 // case: S-438.1, S-438.2
-test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing and persists valid imported servers', async ({ page }) => {
+test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing and persists valid imported servers @S-438.1 @S-438.2', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const request = page.request;
   const validId = `e2e-imp-${crypto.randomBytes(3).toString('hex')}`;
