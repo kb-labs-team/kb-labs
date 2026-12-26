@@ -88,25 +88,114 @@ export const SubscriptionConcurrencyPolicySchema = z.enum([
 export type SubscriptionConcurrencyPolicy = z.infer<typeof SubscriptionConcurrencyPolicySchema>;
 
 /**
- * Minimal Phase 0 subscription shape used by the Durable Event Inbox fan-out
- * and sweep recovery (ADR-0069 §3.3, §6).
+ * Authoritative system event namespaces that external Platform Apps may never
+ * publish regardless of their allowlist (ADR-0069 §2).
+ */
+export const RESERVED_SYSTEM_EVENT_PREFIXES = [
+  'marketplace.',
+  'workflow.',
+  'metering.',
+  'system.',
+] as const;
+
+/**
+ * Returns `true` when `eventType` belongs to a reserved system namespace
+ * (case-insensitive prefix check).
+ */
+export function isReservedSystemEventType(eventType: string): boolean {
+  const normalized = eventType.trim().toLowerCase();
+  return RESERVED_SYSTEM_EVENT_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+/**
+ * Matches an event type against an exact topic, a prefix wildcard (`prefix.*`),
+ * or the global wildcard (`*`).
+ */
+export function matchesTopicPattern(pattern: string, eventType: string): boolean {
+  const normalizedPattern = pattern.trim();
+  const normalizedEvent = eventType.trim();
+  if (!normalizedPattern || !normalizedEvent) {
+    return false;
+  }
+  if (normalizedPattern === '*') {
+    return true;
+  }
+  if (normalizedPattern.endsWith('.*')) {
+    const prefix = normalizedPattern.slice(0, -1);
+    return normalizedEvent.startsWith(prefix) && normalizedEvent.length > prefix.length;
+  }
+  return normalizedPattern === normalizedEvent;
+}
+
+export const SubscriptionAdmissionPausedBySchema = z.enum(['finops', 'operator']);
+export type SubscriptionAdmissionPausedBy = z.infer<typeof SubscriptionAdmissionPausedBySchema>;
+
+/**
+ * Subscription schema used by the Durable Event Inbox fan-out, lifecycle
+ * management, dry-run evaluation, and YAML import (ADR-0069 §3.3, §6).
+ * Phase 1 fields are optional to remain backward-compatible with Phase 0 callers.
  */
 export const SubscriptionRecordSchema = z.object({
   subscriptionId: z.string().min(1),
   tenantId: z.string().min(1),
   projectId: z.string().min(1),
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
   enabled: z.boolean(),
   source: z.string().min(1),
   event: z.string().min(1),
   match: z.record(z.string(), z.unknown()).optional(),
   workflowRef: z.string().min(1),
   grantId: z.string().min(1),
+  inputs: z.record(z.string(), z.string()).optional(),
+  idempotencyKeyTemplate: z.string().min(1).optional(),
+  concurrencyGroupTemplate: z.string().min(1).optional(),
   concurrencyPolicy: SubscriptionConcurrencyPolicySchema.optional(),
+  cooldownMs: z.number().int().nonnegative().optional(),
+  maxRunsPerWindow: z.number().int().positive().optional(),
+  windowMs: z.number().int().positive().optional(),
+  maxCausationDepth: z.number().int().nonnegative().optional(),
   maxAttempts: z.number().int().positive().optional(),
   ttlMs: z.number().int().positive().optional(),
+  trustedBranch: z.string().min(1).optional(),
+  admissionPausedBy: SubscriptionAdmissionPausedBySchema.nullable().optional(),
+  revision: z.number().int().positive().optional(),
+  createdAt: z.number().finite().optional(),
+  updatedAt: z.number().finite().optional(),
+  pausedAt: z.number().finite().optional(),
+  resumedAt: z.number().finite().optional(),
   deletedAt: z.number().finite().optional(),
 });
 export type SubscriptionRecord = z.infer<typeof SubscriptionRecordSchema>;
+
+/**
+ * Declarative trigger specification parsed from `.kb/triggers/*.yaml` for
+ * operator-confirmed import into the Control-Plane DB (ADR-0069 §3.3).
+ */
+export const YamlTriggerSpecSchema = z.object({
+  subscriptionId: z.string().min(1),
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
+  enabled: z.boolean().optional(),
+  source: z.string().min(1),
+  event: z.string().min(1),
+  match: z.record(z.string(), z.unknown()).optional(),
+  workflowRef: z.string().min(1),
+  grantId: z.string().min(1),
+  grantCapabilities: z.array(z.string().min(1)).optional(),
+  inputs: z.record(z.string(), z.string()).optional(),
+  idempotencyKeyTemplate: z.string().min(1).optional(),
+  concurrencyGroupTemplate: z.string().min(1).optional(),
+  concurrencyPolicy: SubscriptionConcurrencyPolicySchema.optional(),
+  cooldownMs: z.number().int().nonnegative().optional(),
+  maxRunsPerWindow: z.number().int().positive().optional(),
+  windowMs: z.number().int().positive().optional(),
+  maxCausationDepth: z.number().int().nonnegative().optional(),
+  maxAttempts: z.number().int().positive().optional(),
+  ttlMs: z.number().int().positive().optional(),
+  trustedBranch: z.string().min(1).optional(),
+});
+export type YamlTriggerSpec = z.infer<typeof YamlTriggerSpecSchema>;
 
 export const DeliveryStatusSchema = z.enum([
   'pending',

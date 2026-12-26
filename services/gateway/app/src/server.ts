@@ -108,12 +108,19 @@ import {
 } from "./pressure/index.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
 import {
+  ConnectionStore,
+  EventInboxStore,
   ExecutionLeaseQueue,
   ExecutionMeteringJournal,
   LeaseOwnershipError,
   StaleLeaseEpochError,
+  SubscriptionStore,
   buildAdminNodeOnboardingBundle,
 } from "@kb-labs/gateway-core";
+import { registerConnectionRoutes } from "./connections/routes.js";
+import { registerEventEmitRoutes } from "./events/routes.js";
+import { registerTriggerRoutes } from "./triggers/routes.js";
+import { createDurableWebhookBridge } from "./webhook/durable-adapter.js";
 import {
   PreviewTunnelManager,
   registerPreviewDomainHook,
@@ -406,6 +413,19 @@ export async function createServer(
   const webhookHistoryStore = platform.hasResourceBroker
     ? new WebhookHistoryStore(platform.documentDatabase)
     : undefined;
+  const asyncDocs = platform.hasResourceBroker ? platform.documentDatabase : undefined;
+  const connectionStore = asyncDocs ? new ConnectionStore({ docs: asyncDocs }) : undefined;
+  const subscriptionStore = asyncDocs ? new SubscriptionStore({ docs: asyncDocs }) : undefined;
+  const eventInboxStore = asyncDocs
+    ? new EventInboxStore({
+        docs: asyncDocs,
+        ...(userAuth?.eventBus ? { eventBus: userAuth.eventBus } : {}),
+      })
+    : undefined;
+  const durableWebhookBridge =
+    connectionStore && eventInboxStore
+      ? createDurableWebhookBridge({ connectionStore, eventInboxStore })
+      : undefined;
 
   // OpenAPI / Swagger UI — must be registered before routes
   await registerOpenAPI(app, {
@@ -2918,6 +2938,88 @@ export async function createServer(
           historyStore: webhookHistoryStore,
         },
       );
+      if (connectionStore && eventInboxStore && subscriptionStore && asyncDocs) {
+        registerConnectionRoutes(
+          scope as unknown as Parameters<typeof registerConnectionRoutes>[0],
+          {
+            connectionStore,
+            eventInboxStore,
+            docs: asyncDocs,
+            baseUrl: webhookBaseUrl,
+            securedMode: access.authEnabled,
+            logger,
+          },
+        );
+        registerEventEmitRoutes(
+          scope as unknown as Parameters<typeof registerEventEmitRoutes>[0],
+          {
+            eventInboxStore,
+            platformApps: userAuth?.platformApps,
+            securedMode: access.authEnabled,
+            logger,
+          },
+        );
+        registerTriggerRoutes(
+          scope as unknown as Parameters<typeof registerTriggerRoutes>[0],
+          {
+            subscriptions: {
+              create: (input) => subscriptionStore.create(input),
+              getById: (id) => subscriptionStore.getById(id),
+              list: async (filter) => {
+                if (filter?.tenantId && filter?.projectId) {
+                  return subscriptionStore.listByProject(filter.tenantId, filter.projectId, {
+                    includeDeleted: filter.includeDeleted,
+                  });
+                }
+                const docs = await asyncDocs.find<BaseDocument & { subscriptionId?: string; tenantId?: string; projectId?: string; deletedAt?: number }>(
+                  "event_subscriptions",
+                  filter?.tenantId ? { tenantId: { $eq: filter.tenantId } } : {},
+                );
+                const records: Awaited<ReturnType<typeof subscriptionStore.getById>>[] = [];
+                for (const doc of docs) {
+                  if (!doc.subscriptionId) {
+                    continue;
+                  }
+                  const rec = await subscriptionStore.getById(doc.subscriptionId);
+                  if (rec && (filter?.includeDeleted || rec.deletedAt === undefined)) {
+                    if (!filter?.projectId || rec.projectId === filter.projectId) {
+                      records.push(rec);
+                    }
+                  }
+                }
+                return records.filter((r): r is NonNullable<typeof r> => r !== null);
+              },
+              update: async (id, patch, options) => {
+                const expectedRevision =
+                  options?.expectedRevision ?? (await subscriptionStore.getById(id))?.revision ?? 0;
+                return subscriptionStore.update(id, patch, { expectedRevision });
+              },
+              softDelete: async (id) => {
+                const deleted = await subscriptionStore.delete(id);
+                if (!deleted) {
+                  return null;
+                }
+                return subscriptionStore.getById(id);
+              },
+            },
+            eventInbox: eventInboxStore,
+            automationGrants: userAuth?.automationGrants
+              ? {
+                  upsertGrant: async (grant) => {
+                    const record = await userAuth.automationGrants!.upsertGrant(grant);
+                    return {
+                      grantId: record.grantId,
+                      allowedPluginIds: record.allowedPluginIds,
+                      allowedPermissions: record.allowedPermissions,
+                    };
+                  },
+                }
+              : undefined,
+            securedMode: access.authEnabled,
+            logger,
+          },
+        );
+      }
     }
   });
 
@@ -2925,7 +3027,7 @@ export async function createServer(
   // Registered in a separate Fastify scope so both user-auth and machine-token
   // middleware (which live only inside gatewayRoutes) are bypassed automatically.
   // Delivery auth is handled by the webhook router itself (secret / hmac / custom).
-  if (webhookManifests?.length && webhookHistoryStore) {
+  if ((webhookManifests?.length || durableWebhookBridge) && webhookHistoryStore) {
     const webhookBaseUrl =
       resolvePublicUrl(config.port);
     await app.register(async (webhookScope) => {
@@ -2933,9 +3035,15 @@ export async function createServer(
         cache,
         broker: platform.resourceBroker,
         logger,
-        manifests: webhookManifests,
+        manifests: webhookManifests ?? [],
         baseUrl: webhookBaseUrl,
         historyStore: webhookHistoryStore,
+        ...(durableWebhookBridge
+          ? {
+              connections: durableWebhookBridge.connections,
+              eventIngestor: durableWebhookBridge.eventIngestor,
+            }
+          : {}),
       });
     });
   }
