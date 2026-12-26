@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Bell, AlertTriangle, XCircle, X, CheckCheck } from 'lucide-react';
 import { useLocale, useViewport } from '@kb-labs/studio-hooks';
 import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph, formatRelativeTime } from '@kb-labs/studio-ui-kit';
@@ -6,11 +7,14 @@ import styles from './kb-notification-bell.module.css';
 
 export interface LogNotification {
   id: string;
+  /** Real persisted backend log ID (absent for synthetic/live-only entries) */
+  logId?: string;
   timestamp: string;
-  level: 'warn' | 'error';
+  level: 'warn' | 'error' | 'fatal';
   message: string;
   plugin?: string;
   executionId?: string;
+  traceId?: string;
   error?: {
     name: string;
     message: string;
@@ -27,6 +31,7 @@ export interface KBNotificationBellProps {
   onClearAll: () => void;
   onClearNotification: (id: string) => void;
   onNotificationClick?: (notification: LogNotification) => void;
+  onViewAllLogs?: () => void;
 }
 
 export function KBNotificationBell({
@@ -38,22 +43,62 @@ export function KBNotificationBell({
   onClearAll,
   onClearNotification,
   onNotificationClick,
+  onViewAllLogs,
 }: KBNotificationBellProps) {
   const [open, setOpen] = React.useState(false);
   const { isMobile } = useViewport();
   const { locale, t } = useLocale();
+  const navigate = useNavigate();
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => {
+    if (!open || isMobile) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      panelRef.current?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, isMobile]);
+
+  const handleViewAllLogs = () => {
+    setOpen(false);
+    if (onViewAllLogs) {
+      onViewAllLogs();
+    } else {
+      navigate('/observability/logs');
+    }
+  };
 
   const formatTimestamp = (timestamp: string) => formatRelativeTime(timestamp, Date.now(), locale);
 
-  const getLevelIcon = (level: 'warn' | 'error') => {
-    if (level === 'error') {
+  const getLevelIcon = (level: LogNotification['level']) => {
+    if (level === 'error' || level === 'fatal') {
       return <XCircle size={16} style={{ color: 'var(--error)' }} />;
     }
     return <AlertTriangle size={16} style={{ color: 'var(--warning)' }} />;
   };
 
   const notificationContent = (
-    <div className={styles.panel}>
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      role="region"
+      aria-label={t('shell.notifications', undefined, 'Notifications')}
+      className={styles.panel}
+    >
       {isMobile ? (
         notifications.length > 0 && (
           <div className={styles.sheetActionsBar}>
@@ -122,42 +167,48 @@ export function KBNotificationBell({
           </div>
         ) : (
           <div>
-            {notifications.map(notification => (
-              <div key={notification.id}
+            {notifications.map((notification) => (
+              <div
+                key={notification.id}
                 className={`${styles.notifItem} ${!notification.read ? styles.unread : ''}`}
-                onClick={() => {
-                  if (!notification.read) { onMarkAsRead(notification.id); }
-                  if (onNotificationClick) {
-                    setOpen(false);
-                    onNotificationClick(notification);
-                  }
-                }}
               >
                 <div className={styles.notifRow}>
-                  <div className={styles.notifIcon}>{getLevelIcon(notification.level)}</div>
-                  <div className={styles.notifBody}>
-                    <div className={styles.notifMeta}>
-                      <UITag variant={notification.level === 'error' ? 'error' : 'warning'}>
-                        {notification.level.toUpperCase()}
-                      </UITag>
-                      {notification.plugin && (
-                        <UITag>{notification.plugin}</UITag>
+                  <button
+                    type="button"
+                    className={styles.notifMainButton}
+                    onClick={() => {
+                      if (!notification.read) { onMarkAsRead(notification.id); }
+                      if (onNotificationClick) {
+                        setOpen(false);
+                        onNotificationClick(notification);
+                      }
+                    }}
+                  >
+                    <div className={styles.notifIcon}>{getLevelIcon(notification.level)}</div>
+                    <div className={styles.notifBody}>
+                      <div className={styles.notifMeta}>
+                        <UITag variant={notification.level === 'error' || notification.level === 'fatal' ? 'error' : 'warning'}>
+                          {notification.level.toUpperCase()}
+                        </UITag>
+                        {notification.plugin && (
+                          <UITag>{notification.plugin}</UITag>
+                        )}
+                        <span className={styles.notifTime}>
+                          {formatTimestamp(notification.timestamp)}
+                        </span>
+                      </div>
+                      <UITypographyParagraph className={styles.notifMessage} ellipsis={{ rows: 2 }}>
+                        {notification.error && typeof notification.error === 'object'
+                          ? `${notification.error.name || 'Error'}: ${notification.error.message || t('shell.unknownError', undefined, 'Unknown error')}`
+                          : notification.message || t('shell.noMessage', undefined, 'No message')}
+                      </UITypographyParagraph>
+                      {notification.executionId && (
+                        <span className={styles.notifExecId}>
+                          {t('shell.notificationExecPrefix', { id: notification.executionId.slice(0, 8) }, 'execution: {id}')}
+                        </span>
                       )}
-                      <span className={styles.notifTime}>
-                        {formatTimestamp(notification.timestamp)}
-                      </span>
                     </div>
-                    <UITypographyParagraph className={styles.notifMessage} ellipsis={{ rows: 2 }}>
-                      {notification.error && typeof notification.error === 'object'
-                        ? `${notification.error.name || 'Error'}: ${notification.error.message || t('shell.unknownError', undefined, 'Unknown error')}`
-                        : notification.message || t('shell.noMessage', undefined, 'No message')}
-                    </UITypographyParagraph>
-                    {notification.executionId && (
-                      <span className={styles.notifExecId}>
-                        exec: {notification.executionId.slice(0, 8)}
-                      </span>
-                    )}
-                  </div>
+                  </button>
                   <div className={styles.notifClear}>
                     <UIButton
                       variant="text"
@@ -174,20 +225,15 @@ export function KBNotificationBell({
         )}
       </div>
 
-      {notifications.length > 0 && (
-        <div className={styles.panelFooter}>
-          <UIButton
-            variant="link"
-            size="small"
-            onClick={() => {
-              setOpen(false);
-              window.location.href = '/observability/logs';
-            }}
-          >
-            {t('shell.viewAllLogs', undefined, 'View all logs →')}
-          </UIButton>
-        </div>
-      )}
+      <div className={styles.panelFooter}>
+        <UIButton
+          variant="link"
+          size="small"
+          onClick={handleViewAllLogs}
+        >
+          {t('shell.viewAllLogs', undefined, 'View all logs →')}
+        </UIButton>
+      </div>
     </div>
   );
 
@@ -203,9 +249,11 @@ export function KBNotificationBell({
 
   const triggerButton = (
     <button
+      ref={triggerRef}
       type="button"
       className={styles.railTrigger}
       aria-label={unreadLabel}
+      aria-expanded={open}
       title={t('shell.notifications', undefined, 'Notifications')}
       onClick={isMobile ? () => setOpen(true) : undefined}
     >
@@ -222,9 +270,11 @@ export function KBNotificationBell({
     return (
       <>
         <button
+          ref={triggerRef}
           type="button"
           className={styles.mobileTrigger}
           aria-label={unreadLabel}
+          aria-expanded={open}
           title={t('shell.notifications', undefined, 'Notifications')}
           onClick={() => setOpen(true)}
         >

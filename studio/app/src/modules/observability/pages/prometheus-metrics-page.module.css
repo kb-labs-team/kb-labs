@@ -184,7 +184,7 @@
 .issueStrip {
   margin-top: 16px;
   padding: 10px 14px;
-  border: 1px solid var(--error);
+  border: 1px solid var(--status-error-border, var(--border-primary));
   border-radius: 8px;
   font-size: 12px;
   color: var(--error-text, var(--error));
@@ -269,8 +269,31 @@
   color: var(--text-secondary);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   flex-wrap: wrap;
+}
+
+.serviceChecks::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--text-tertiary);
+}
+
+.sourcePill {
+  display: inline-block;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.noBreakId {
+  white-space: nowrap;
 }
 
 .serviceInstance {
@@ -413,9 +436,20 @@
 
 /* Flat semantic table inside calm surface */
 .tableWrap {
+  position: relative;
   width: 100%;
   overflow-x: auto;
   margin-top: 14px;
+  -webkit-overflow-scrolling: touch;
+  background:
+    linear-gradient(to right, var(--bg-secondary) 24%, transparent),
+    linear-gradient(to left, var(--bg-secondary) 24%, transparent),
+    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.16), transparent),
+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.16), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 24px 100%, 24px 100%, 12px 100%, 12px 100%;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .flatTable {
@@ -502,7 +536,10 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   color: var(--text-secondary);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
 }
 
 .drawerSectionHeading {

@@ -307,10 +307,10 @@ test('opens logs in history mode, syncs URL filters, counts traceId, opens Inspe
   await page.keyboard.press('Enter');
   await expect(rowButton).toHaveAttribute('aria-expanded', 'false');
 
-  // Errors quick filter -> URL sync & chip
+  // Errors quick filter -> URL sync without redundant chip for base preset
   await page.locator('.ant-segmented-item-label').filter({ hasText: 'Errors' }).click();
   await expect(page).toHaveURL(/level=error%2Cfatal|level=error,fatal/);
-  await expect(page.getByText('level: error,fatal')).toBeVisible();
+  await expect(page.getByText('level: error,fatal')).toHaveCount(0);
 
   // Inspect drawer
   await page.getByRole('button', { name: /Inspect/i }).first().click();
@@ -320,14 +320,15 @@ test('opens logs in history mode, syncs URL filters, counts traceId, opens Inspe
 
   await drawer.getByRole('tab', { name: /Related/i }).click();
   await expect(drawer.getByText('Retrying route mount')).toBeVisible();
+  await expect(drawer.getByText('Current')).toBeVisible();
 
   await drawer.getByRole('tab', { name: /Details/i }).click();
   await drawer.getByRole('button', { name: /Filter traceId/i }).click();
   await expect(page).toHaveURL(/traceId=trace-abc-123/);
 
-  await drawer.getByRole('link', { name: /Open full page/i }).click();
+  await drawer.getByRole('button', { name: /Open full page/i }).click();
   await expect(page).toHaveURL(/\/observability\/logs\/log-err-1/);
-  await expect(page.getByRole('link', { name: 'Logs' }).last()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Back to Logs/i })).toBeVisible();
   await expect(page.getByText('MountError', { exact: true })).toBeVisible();
   await expect(page.getByText('Retrying route mount')).toBeVisible();
   await expect(page.getByText('unknown', { exact: true })).toHaveCount(0);

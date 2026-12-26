@@ -44,13 +44,15 @@ export interface CommandsConfig {
   canManageProjectAccess?: boolean;
   copyRegistryUrl?: () => Promise<void> | void;
   onOpenShortcuts?: () => void;
+  t?: (key: string, params?: Record<string, unknown>, fallback?: string) => string;
 }
 
 const icon = (component: typeof PanelsTopLeft) => createElement(component, { size: 16, 'aria-hidden': true });
 
 /** Available shell destinations and actions. */
 export function getCommands(config: CommandsConfig): Command[] {
-  const { access, resolvedTheme, toggleTheme, refreshRegistry, invalidateCache } = config;
+  const { access, resolvedTheme, toggleTheme, refreshRegistry, invalidateCache, t } = config;
+  const tr = (key: string, fallback: string) => (t ? t(key, undefined, fallback) : fallback);
   const commands: Command[] = [
     { id: 'nav-dashboard', title: 'Dashboard', description: 'Main overview', category: 'navigation',
       path: '/', icon: icon(PanelsTopLeft), shortcut: formatShortcut('goDashboard'), tags: ['home', 'main', 'overview'], priority: 100 },
@@ -78,13 +80,13 @@ export function getCommands(config: CommandsConfig): Command[] {
       icon: icon(ShieldCheck), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
     { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
       icon: icon(Mail), priority: 70 },
-    { id: 'nav-state-broker', title: 'State Broker', category: 'navigation',
+    { id: 'nav-state-broker', title: tr('observability.stateBroker.title', 'State Broker'), category: 'navigation',
       path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon(Radio), priority: 70 },
-    { id: 'nav-system-events', title: 'System Events', category: 'navigation',
+    { id: 'nav-system-events', title: tr('observability.systemEvents.title', 'System Events'), category: 'navigation',
       path: OBSERVABILITY_PATHS.EVENTS, icon: icon(ClipboardList), priority: 70 },
-    { id: 'nav-logs', title: 'Logs', category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
+    { id: 'nav-logs', title: tr('observability.logs.title', 'Logs'), category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
       icon: icon(FileText), shortcut: formatShortcut('goLogs'), tags: ['observability'], priority: 75 },
-    { id: 'nav-metrics', title: 'Metrics', category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
+    { id: 'nav-metrics', title: tr('observability.metrics.title', 'Metrics'), category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
       icon: icon(ChartNoAxesCombined), tags: ['observability', 'monitoring'], priority: 75 },
     { id: 'nav-settings', title: 'Settings', category: 'navigation', path: '/settings',
       icon: icon(Palette), shortcut: formatShortcut('settings'), tags: ['preferences', 'appearance', 'theme'], priority: 88 },

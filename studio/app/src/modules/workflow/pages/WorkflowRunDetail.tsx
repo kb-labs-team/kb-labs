@@ -101,7 +101,7 @@ function formatDurationMs(ms: number, locale?: string): string {
 function formatTime(ts?: string): string {
   if (!ts) {return ''}
   try {
-    return new Date(ts).toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    return new Date(ts).toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
   } catch { return '' }
 }
 
@@ -152,7 +152,11 @@ function extractLogLines(ev: WorkflowLogEvent): LogLine[] {
   }
   const keys = Object.keys(payload).filter(k => !['status', 'jobName', 'durationMs', 'attempt'].includes(k))
   if (keys.length === 0) {return []}
-  return [{ time, text: JSON.stringify(payload, null, 2) }]
+  try {
+    return [{ time, text: JSON.stringify(payload, null, 2) }]
+  } catch {
+    return [{ time, text: String(payload) }]
+  }
 }
 
 interface StepLogGroup {
@@ -743,7 +747,7 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
             {run && <><WorkflowStatusBadge status={run.status} /><RunElapsed run={run} /></>}
           </div>
           {run && <div className={styles.headerActions}>
-            {run.status === 'failed' && runId && projectId && <Link to={`/observability/logs?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}&mode=history`}>{t('workflow.actions.inspectRunLogs', undefined, 'Inspect run logs')}</Link>}
+            {runId && projectId && <Link to={`/observability/logs?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}&mode=history`}>{t('workflow.actions.inspectRunLogs', undefined, 'Inspect run logs')}</Link>}
             <UIButton onClick={() => setDetailsOpen(true)} aria-haspopup="dialog">{t('workflow.actions.details', undefined, 'Details')}</UIButton>
             {!isTerminal && <UIButton danger loading={cancelMutation.isLoading} onClick={() => runId && cancelMutation.mutate()}>{t('workflow.actions.cancelRun', undefined, 'Cancel Run')}</UIButton>}
           </div>}

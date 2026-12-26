@@ -11,6 +11,15 @@
 
 Cases: S-431, S-432, S-433, S-434, S-435. Related: ADR-0026, ADR-0050, ADR-0061, ADR-0063, ADR-0064, ADR-0065, ADR-0066.
 
+### Observability console navigation, honest metrics, and dead legacy page retirement
+
+- **Single shell back control on `/observability/logs/:id`:** Reconciles `S-378.6` with `design-system.md` §4.5 by using only the shared TopBar `useShellBack` control (`← Logs`) across loading, error, and loaded states — removing duplicate inline `← Logs` links.
+- **Unmounted observability stubs retired:** Removes the unrouted `incidents-page.tsx`, `incident-detail-page.tsx`, and `devkit-page.tsx` modules along with their unused `devkit`, `incidents`, and `incidentDetail` translation blocks.
+- **Standalone AI log summary modal retired from `/observability/logs`:** Removes the `AI Summarize` button, modal, and prompt templates from the Logs view (keeping the backend `POST /api/v1/logs/summarize` endpoint intact for programmatic/compatibility use) because ad-hoc log investigation belongs in internal Agents/MCP rather than a bolted-on summary modal.
+- **Unified incident-investigation contract:** Logs summary counts are computed across the matched query (not only the current 50-row page), `Metrics` and `State Broker` share cache formatting and health thresholds, `plugin` filtering matches both short (`agents`) and scoped (`@kb-labs/agents`) IDs, and `Notification Bell` never navigates to synthetic random log IDs.
+
+Cases: S-122, S-270, S-378.
+
 ## 2026-12-25
 
 ### Platform-owned outbound MCP capability, proposals, and personal connections
