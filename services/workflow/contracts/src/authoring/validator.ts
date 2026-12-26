@@ -12,11 +12,6 @@ import {
   type GraphValidationIssue,
 } from './types'
 
-export interface ValidateWorkflowGraphOptions {
-  /** Optional workflow key used for diagnostics context. */
-  workflowKey?: string
-}
-
 const STEP_OUTPUT_REF_RE = /\bsteps\.([a-zA-Z0-9_-]+)\.outputs(?:\.[a-zA-Z0-9_.-]+)?/g
 const JOB_OUTPUT_REF_RE = /\bjobs\.([a-zA-Z0-9_-]+)\.outputs\.([a-zA-Z0-9_-]+)/g
 const QUOTED_LITERAL_RE = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g
@@ -362,7 +357,6 @@ function validateGateStep(
  */
 export function validateWorkflowGraph(
   spec: WorkflowSpec,
-  _options?: ValidateWorkflowGraphOptions,
 ): GraphValidationIssue[] {
   const issues: GraphValidationIssue[] = []
   const jobs = spec.jobs

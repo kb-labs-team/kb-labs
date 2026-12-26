@@ -1253,7 +1253,9 @@ describe('ADR-0071 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     });
 
     // Allow microtasks from eventBus wake-up handler to settle
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 25);
+    });
 
     const dlvs = await h.rawInbox.listDeliveries({
       projectId: 'proj_1',

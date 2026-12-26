@@ -21,7 +21,6 @@ import {
   TenantIdSchema,
   TimeoutSchema,
   WorkflowOutputFieldSchema,
-  WorkflowSpecSchema,
 } from './spec-schemas'
 
 export * from './spec-schemas'

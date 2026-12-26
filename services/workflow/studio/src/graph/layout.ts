@@ -402,7 +402,6 @@ function extractNodeLineRanges(
 
 export function analyzeWorkflowSourceClient(
   rawYaml: string,
-  workflowKey = 'workflow',
 ): ClientSourceAnalysis {
   const lineCounter = new LineCounter();
   const doc = parseDocument(rawYaml, { lineCounter, keepSourceTokens: true });
@@ -456,7 +455,7 @@ export function analyzeWorkflowSourceClient(
   }
 
   const spec = parsed.data;
-  const validationIssues = validateWorkflowGraph(spec, { workflowKey });
+  const validationIssues = validateWorkflowGraph(spec);
   const derivedPermissions = deriveWorkflowPermissionsClient(spec);
 
   return {

@@ -205,7 +205,9 @@ function appendCommittedPromotion(
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 const CANONICAL_PACKAGE_PART = /^[a-z0-9][a-z0-9._-]*$/;
 const SAFE_LEGACY_PATH_PART = /^[A-Za-z0-9._-]+$/;
@@ -1952,7 +1954,7 @@ export class RegistryService {
     }
 
     let changed = false;
-    let nextChannels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
+    const nextChannels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
       ...(entry.channels ?? {}),
     };
     let nextMeta = entry.meta;

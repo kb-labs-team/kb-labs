@@ -126,7 +126,9 @@ async function startStubMcpServer() {
       res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const address = server.address();
   if (!address || typeof address === "string") {
     throw new Error("Expected TCP address");
@@ -231,7 +233,9 @@ async function withStartedRuntime<T>(
     for (const listener of newTerm) {
       (listener as () => void)();
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 100);
+    });
     for (const listener of process.listeners("SIGTERM").filter((l) => !termBefore.has(l))) {
       process.off("SIGTERM", listener);
     }

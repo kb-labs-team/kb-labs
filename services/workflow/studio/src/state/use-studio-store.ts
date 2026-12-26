@@ -251,7 +251,7 @@ export function createInitialStudioState(
 
   if (initialYaml !== undefined) {
     const hash = computeLocalHash(initialYaml);
-    const analysis = analyzeWorkflowSourceClient(initialYaml, workflowId);
+    const analysis = analyzeWorkflowSourceClient(initialYaml);
     const projection = analysis.spec
       ? projectWorkflowGraphClient(analysis.spec, workflowId, analysis.nodeLineRanges)
       : null;
@@ -300,7 +300,7 @@ function deriveNextDraftState(
   | 'validationIssues'
   | 'derivedPermissions'
 > {
-  const analysis = analyzeWorkflowSourceClient(rawYaml, state.workflowId);
+  const analysis = analyzeWorkflowSourceClient(rawYaml);
   const syntaxErrors =
     overrides?.serverSyntaxErrors && overrides.serverSyntaxErrors.length > 0
       ? overrides.serverSyntaxErrors

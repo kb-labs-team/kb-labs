@@ -208,7 +208,7 @@ export default function WorkflowDefinitionDetail() {
       .getSource(workflowId)
       .then((src) => {
         if (cancelled || seq !== staticPreviewSeqRef.current) { return; }
-        const analysis = analyzeWorkflowSourceClient(src.rawYaml, workflowId);
+        const analysis = analyzeWorkflowSourceClient(src.rawYaml);
         if (!analysis.spec) {
           setStaticPreview({
             scopeKey,

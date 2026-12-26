@@ -508,9 +508,7 @@ function analyzeWorkflowSource(workflowId: string, rawYaml: string): SourceAnaly
   }
 
   const spec = schemaResult.data;
-  const graphIssues: GraphValidationIssue[] = validateWorkflowGraph(spec, {
-    workflowKey: workflowId,
-  });
+  const graphIssues: GraphValidationIssue[] = validateWorkflowGraph(spec);
   const graphProjection = projectWorkflowGraph(spec, { workflowKey: workflowId });
   const derivedPermissions = deriveWorkflowPermissions(spec);
 

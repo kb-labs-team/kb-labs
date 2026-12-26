@@ -193,7 +193,7 @@ describe('Gateway async-automation hardening', () => {
 
   // case: S-446.2
   it('V2-04: rejects duplicate POST /triggers with 409 before upserting grant and preserves existing grants on create failure', async () => {
-    let now = 1_700_000_000_000;
+    const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
     const subStore = new SubscriptionStore({ docs, now: () => now });
     const subscriptions = makeSubscriptionAdapter(subStore);
@@ -342,7 +342,7 @@ describe('Gateway async-automation hardening', () => {
 
   // case: S-446.2
   it('V2-05: PATCH /triggers/:id restores previous grant losslessly (shell + configuredByUserId) on concurrent conflict', async () => {
-    let now = 1_700_000_000_000;
+    const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
     const subStore = new SubscriptionStore({ docs, now: () => now });
     const subscriptions = makeSubscriptionAdapter(subStore);
@@ -674,11 +674,11 @@ describe('Gateway async-automation hardening', () => {
     const brokerSpy = vi.spyOn(platform, 'resourceBroker', 'get').mockReturnValue(broker);
     const docDbSpy = vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(docs);
 
-    let capturedDispatcher: TriggerDispatcher | undefined;
+    const capturedDispatchers: TriggerDispatcher[] = [];
     const startSpy = vi
       .spyOn(TriggerDispatcher.prototype, 'start')
       .mockImplementation(function (this: TriggerDispatcher) {
-        capturedDispatcher = this;
+        capturedDispatchers.push(this);
       });
 
     const delivered: Array<{ projectId: string; eventId: string; eventType: string }> = [];
@@ -707,7 +707,9 @@ describe('Gateway async-automation hardening', () => {
     });
 
     try {
-      await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
+      await new Promise<void>((resolve) => {
+        mockDaemon.listen(0, '127.0.0.1', resolve);
+      });
       const { port } = mockDaemon.address() as AddressInfo;
 
       const subStore = new SubscriptionStore({ docs, now: () => now });
@@ -786,6 +788,7 @@ describe('Gateway async-automation hardening', () => {
         { docs, now: () => now },
       );
       await app.ready();
+      const capturedDispatcher = capturedDispatchers[0];
       expect(capturedDispatcher).toBeDefined();
 
       // 1. Live forwarding delivers ONLY to Project A (NOT Project B)
@@ -833,7 +836,11 @@ describe('Gateway async-automation hardening', () => {
       expect(projBRes.statusCode).toBe(200);
       expect(projBRes.json<{ ok: boolean; events: unknown[] }>().events).toEqual([]);
     } finally {
-      await new Promise<void>((resolve) => mockDaemon.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        mockDaemon.close(() => {
+          resolve();
+        });
+      });
       startSpy.mockRestore();
       hasBrokerSpy.mockRestore();
       brokerSpy.mockRestore();
@@ -850,11 +857,11 @@ describe('Gateway async-automation hardening', () => {
     const brokerSpy = vi.spyOn(platform, 'resourceBroker', 'get').mockReturnValue(broker);
     const docDbSpy = vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(docs);
 
-    let capturedDispatcher: TriggerDispatcher | undefined;
+    const capturedDispatchers: TriggerDispatcher[] = [];
     const startSpy = vi
       .spyOn(TriggerDispatcher.prototype, 'start')
       .mockImplementation(function (this: TriggerDispatcher) {
-        capturedDispatcher = this;
+        capturedDispatchers.push(this);
       });
 
     let daemonUp = false;
@@ -896,7 +903,9 @@ describe('Gateway async-automation hardening', () => {
     });
 
     try {
-      await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
+      await new Promise<void>((resolve) => {
+        mockDaemon.listen(0, '127.0.0.1', resolve);
+      });
       const { port } = mockDaemon.address() as AddressInfo;
 
       const originalReceivedAtMs = now;
@@ -954,6 +963,7 @@ describe('Gateway async-automation hardening', () => {
         { docs, now: () => now },
       );
       await app.ready();
+      const capturedDispatcher = capturedDispatchers[0];
       expect(capturedDispatcher).toBeDefined();
 
       // Advance clock before first sweep so sweep ts !== originalReceivedAtMs
@@ -994,7 +1004,11 @@ describe('Gateway async-automation hardening', () => {
       await capturedDispatcher!.tick();
       expect(delivered).toHaveLength(1);
     } finally {
-      await new Promise<void>((resolve) => mockDaemon.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        mockDaemon.close(() => {
+          resolve();
+        });
+      });
       startSpy.mockRestore();
       hasBrokerSpy.mockRestore();
       brokerSpy.mockRestore();
@@ -1343,11 +1357,11 @@ describe('Gateway async-automation hardening', () => {
     const brokerSpy = vi.spyOn(platform, 'resourceBroker', 'get').mockReturnValue(broker);
     const docDbSpy = vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(docs);
 
-    let capturedDispatcher: TriggerDispatcher | undefined;
+    const capturedDispatchers: TriggerDispatcher[] = [];
     const startSpy = vi
       .spyOn(TriggerDispatcher.prototype, 'start')
       .mockImplementation(function (this: TriggerDispatcher) {
-        capturedDispatcher = this;
+        capturedDispatchers.push(this);
       });
 
     const delivered: Array<{ projectId: string; eventId: string; correlationKey: string }> = [];
@@ -1388,7 +1402,9 @@ describe('Gateway async-automation hardening', () => {
       });
 
     try {
-      await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
+      await new Promise<void>((resolve) => {
+        mockDaemon.listen(0, '127.0.0.1', resolve);
+      });
       const { port } = mockDaemon.address() as AddressInfo;
 
       const inbox = new EventInboxStore({ docs, now: () => now });
@@ -1444,6 +1460,7 @@ describe('Gateway async-automation hardening', () => {
         { docs, now: () => now },
       );
       await app.ready();
+      const capturedDispatcher = capturedDispatchers[0];
       expect(capturedDispatcher).toBeDefined();
 
       // 1. First tick fails inside beforeMarkReconciled -> inbox MUST stay 'pending' (never silently lost!)
@@ -1471,7 +1488,11 @@ describe('Gateway async-automation hardening', () => {
       expect(obligations[0]?.status).toBe('delivered');
     } finally {
       enqueueSpy.mockRestore();
-      await new Promise<void>((resolve) => mockDaemon.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        mockDaemon.close(() => {
+          resolve();
+        });
+      });
       startSpy.mockRestore();
       hasBrokerSpy.mockRestore();
       brokerSpy.mockRestore();

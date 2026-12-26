@@ -306,7 +306,7 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
       ],
     })),
     getSource: vi.fn(async (workflowId: string) => {
-      const analysis = analyzeWorkflowSourceClient(DIAMOND_DAG_YAML, workflowId);
+      const analysis = analyzeWorkflowSourceClient(DIAMOND_DAG_YAML);
       return {
         ok: true as const,
         workflowId,
@@ -330,7 +330,7 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
           message: patched.error,
         });
       }
-      const analysis = analyzeWorkflowSourceClient(patched.rawYaml, workflowId);
+      const analysis = analyzeWorkflowSourceClient(patched.rawYaml);
       return {
         ok: true as const,
         rawYaml: patched.rawYaml,
@@ -771,7 +771,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
         });
       }),
       getSource: vi.fn(async (workflowId: string) => {
-        const analysis = analyzeWorkflowSourceClient(freshRemoteYaml, workflowId);
+        const analysis = analyzeWorkflowSourceClient(freshRemoteYaml);
         return {
           ok: true as const,
           workflowId,
@@ -2537,7 +2537,7 @@ jobs:
             bypass:
               skipTo: step_b
 `;
-    const analysis = analyzeWorkflowSourceClient(multiEdgeYaml, 'multi-handles');
+    const analysis = analyzeWorkflowSourceClient(multiEdgeYaml);
     expect(analysis.spec).not.toBeNull();
     const projection = projectWorkflowGraphClient(
       analysis.spec!,
@@ -2883,7 +2883,7 @@ jobs:
         with:
           command: echo deploy
 `;
-    const analysis = analyzeWorkflowSourceClient(artifactYaml, 'routing-check');
+    const analysis = analyzeWorkflowSourceClient(artifactYaml);
     expect(analysis.spec).not.toBeNull();
     const projection = projectWorkflowGraphClient(
       analysis.spec!,

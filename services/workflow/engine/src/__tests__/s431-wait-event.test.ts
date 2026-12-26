@@ -204,7 +204,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
   })
 
   // case: S-442.4
-  it('registerWait always inserts waiting state even when preArrivalEvents are passed (P0-5-A)', async () => {
+  it('registerWait always inserts waiting state and matches strictly through two-phase deliverEvent (P0-5-A)', async () => {
     const preArrival: WaitEventCandidate[] = [
       {
         eventId: 'evt_pre_arrival',
@@ -217,21 +217,18 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
       },
     ]
 
-    const result = await store.registerWait(
-      {
-        tenantId: TENANT_A,
-        projectId: PROJECT_1,
-        runId: 'run_pre',
-        stepId: 'step_wait',
-        eventType: 'ci.check_suite.completed',
-        correlationKey: HEAD_SHA,
-        matchFilter: { 'check_suite.conclusion': 'success' },
-        timeoutMs: 60_000,
-        lookbackMs: 30_000,
-        nowMs: BASE_NOW_MS,
-      },
-      preArrival,
-    )
+    const result = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_pre',
+      stepId: 'step_wait',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: HEAD_SHA,
+      matchFilter: { 'check_suite.conclusion': 'success' },
+      timeoutMs: 60_000,
+      lookbackMs: 30_000,
+      nowMs: BASE_NOW_MS,
+    })
 
     expect(result.resumedImmediately).toBe(false)
     expect(result.output).toBeUndefined()
@@ -267,25 +264,26 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
       },
     ]
 
-    const result = await store.registerWait(
-      {
-        tenantId: TENANT_A,
-        projectId: PROJECT_1,
-        runId: 'run_stale',
-        stepId: 'step_wait',
-        eventType: 'ci.check_suite.completed',
-        correlationKey: HEAD_SHA,
-        matchFilter: { 'check_suite.conclusion': 'success' },
-        timeoutMs: 60_000,
-        lookbackMs: 10_000,
-        nowMs: BASE_NOW_MS,
-      },
-      staleInbox,
-    )
+    const result = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_stale',
+      stepId: 'step_wait',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: HEAD_SHA,
+      matchFilter: { 'check_suite.conclusion': 'success' },
+      timeoutMs: 60_000,
+      lookbackMs: 10_000,
+      nowMs: BASE_NOW_MS,
+    })
 
     expect(result.resumedImmediately).toBe(false)
     expect(result.output).toBeUndefined()
     expect(result.record.status).toBe('waiting')
+
+    const resumed = await store.deliverEvent(staleInbox[0]!, BASE_NOW_MS + 100)
+    expect(resumed).toEqual([])
+    expect((await store.getWait(result.record.id))?.status).toBe('waiting')
   })
 
   // case: S-442.5

@@ -252,13 +252,11 @@ export class WaitEventStore {
   /**
    * Persist a new wait-event suspension strictly in `'waiting'` state so every
    * match flows through two-phase `waiting -> settling -> matched | timed_out`
-   * settlement (`P0-5-A`). Any optional `preArrivalEvents` argument is kept for
-   * signature compatibility and ignored here; callers must feed candidates
-   * through `deliverEvent()` after parking the job/step.
+   * settlement (`P0-5-A`). Callers must feed candidates through `deliverEvent()`
+   * after parking the job/step.
    */
   async registerWait(
     input: RegisterWaitInput,
-    _preArrivalEvents?: ReadonlyArray<WaitEventCandidate>,
   ): Promise<RegisterWaitResult> {
     await this.ready()
     const nowMs = input.nowMs ?? Date.now()

@@ -71,7 +71,9 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     let saveCalls = 0
     stateStore.saveRun = async (run) => {
       saveCalls += 1
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 25)
+      })
       return originalSaveRun(run)
     }
 
@@ -505,7 +507,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () =
     const dispatchedIds: string[] = []
     for (let i = 0; i < 4; i += 1) {
       const next = await engine.nextJob(AbortSignal.timeout(60))
-      if (!next) break
+      if (!next) { break }
       dispatchedIds.push(next.runId)
     }
     expect(dispatchedIds).toContain(freeRun.run!.id)
