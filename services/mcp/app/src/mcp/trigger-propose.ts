@@ -1,5 +1,5 @@
 /**
- * Built-in MCP tool for proposing an async event trigger change (ADR-0069 / S-439.3).
+ * Built-in MCP tool for proposing an async event trigger change (ADR-0071 / S-448.3).
  *
  * Mirrors `mcp-propose-server.ts`:
  *   - Forwards ONLY caller `authorization`, `cookie`, and `x-csrf-token` headers.

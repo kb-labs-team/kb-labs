@@ -1,6 +1,6 @@
 /**
  * Durable webhook ConnectionStore backed strictly by `IDocumentDatabase`
- * (ADR-0069 §2, §3.1; `S-431.2`).
+ * (ADR-0071 §2, §3.1; `S-440.2`).
  *
  * No volatile `ICache` is used: connection configs and dual-secret rotation
  * state (`currentSecret`, `previousSecret`, `previousExpiresAt`) must survive

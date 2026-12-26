@@ -43,8 +43,8 @@ function makeTriggerTemplate(overrides?: Partial<TriggerTemplate>): TriggerTempl
   };
 }
 
-describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => {
-  // case: S-432.1, S-432.2
+describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => {
+  // case: S-441.1, S-441.2
   it('persists candidate publish outbox events across restart and drains idempotently', async () => {
     const storage = new InMemoryStorage();
     const svcBeforeRestart = makeService(storage);
@@ -107,7 +107,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(delivered).toHaveLength(1);
   });
 
-  // case: S-432.1
+  // case: S-441.1
   it('enforces idempotent enqueue and records dispatch failures in MarketplaceOutboxStore', async () => {
     const storage = new InMemoryStorage();
     const store = new MarketplaceOutboxStore({ storage, logger: noopLogger });
@@ -150,7 +150,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.1
+  // case: S-441.1
   it('retries transient outbox failures with exponential backoff until recovery or terminal failure', async () => {
     const storage = new InMemoryStorage();
     const store = new MarketplaceOutboxStore({ storage, logger: noopLogger });
@@ -208,7 +208,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4
+  // case: S-441.4
   it('rejects stale CAS promotion and integrity mismatch without downgrading stable', async () => {
     const storage = new InMemoryStorage();
     const svc = makeService(storage);
@@ -317,7 +317,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-439.4
+  // case: S-448.4
   it('validates triggerTemplates on publish and rejects secrets, bindings, or enabled: true', async () => {
     const storage = new InMemoryStorage();
     const svc = makeService(storage);
@@ -388,7 +388,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(validateTriggerTemplates([validTpl, validTpl]).ok).toBe(false);
   });
 
-  // case: S-439.4
+  // case: S-448.4
   it('computes deterministic TriggerTemplate permission diffs for upgrades', () => {
     const base = makeTriggerTemplate({
       id: 'deploy-watch',
@@ -435,7 +435,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.1
+  // case: S-441.1
   it('claims pending records exclusively across concurrent outbox store instances', async () => {
     const storage = new InMemoryStorage();
     const cache = new InMemoryCache();
@@ -503,7 +503,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect([...localClaimA.map(r => r.id), ...localClaimB.map(r => r.id)].sort()).toEqual([...localIds].sort());
   });
 
-  // case: S-432.1
+  // case: S-441.1
   it('enforces lease-owner fencing on markDispatched and markRetryableFailure after reclaim', async () => {
     const storage = new InMemoryStorage();
     const cache = new InMemoryCache();
@@ -597,7 +597,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(dispatched.claimedUntilMs).toBeUndefined();
   });
 
-  // case: S-432.1
+  // case: S-441.1
   it('recovers staged publish and promote outbox intents after a crash between saveEntry and activateStaged', async () => {
     class CrashOnActivateStorage extends InMemoryStorage {
       crashNextActivation = false;
@@ -721,7 +721,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await rawOutbox.listStaged()).toEqual([]);
   });
 
-  // case: S-432.1
+  // case: S-441.1
   it('does not emit orphaned staged intents when saveEntry fails and expires them after grace TTL', async () => {
     class FailEntryWriteStorage extends InMemoryStorage {
       failMetaWrite = false;
@@ -774,7 +774,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await rawOutbox.listStaged()).toEqual([]);
   });
 
-  // case: S-432.1 (V3-05)
+  // case: S-441.1 (V3-05)
   it('never activates a phantom staged promotion event when a later revision commits for another version', async () => {
     class FaultInjectableStorage extends InMemoryStorage {
       failMetaWrite = false;
@@ -940,7 +940,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     ]);
   });
 
-  // case: S-432.4 (P1-2)
+  // case: S-441.4 (P1-2)
   it('serializes concurrent promoteChannel CAS across separate RegistryService replicas sharing storage and cache', async () => {
     const storage = new InMemoryStorage();
     const cache = new InMemoryCache();
@@ -1034,7 +1034,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.1 (lease release hardening)
+  // case: S-441.1 (lease release hardening)
   it('never calls cache.delete on outbox lease release and isolates retries via attempt-keyed leases', async () => {
     const storage = new InMemoryStorage();
     const cache = new InMemoryCache();
@@ -1086,7 +1086,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(deleteSpy).not.toHaveBeenCalled();
   });
 
-  // case: S-432.4 (P1-2: lease-expiry & storage CAS write fencing)
+  // case: S-441.4 (P1-2: lease-expiry & storage CAS write fencing)
   it('fences a stalled writer whose write lock expired while another replica committed rev 1 without clobbering meta.json or activating a conflicting outbox event', async () => {
     const backingStorage = new InMemoryStorage();
     const sharedCache = new InMemoryCache();
@@ -1243,7 +1243,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     ]);
   });
 
-  // case: S-432.4 (P1-2: storage-level CAS & near-expiry lock safety margin)
+  // case: S-441.4 (P1-2: storage-level CAS & near-expiry lock safety margin)
   it('fences writes via storage-level CAS when caches diverge and rejects writes when lock is within safety margin', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -1437,7 +1437,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await nearExpirySvc.getChannel('acme', 'near-expiry', 'stable')).toBeNull();
   });
 
-  // case: S-432.1 (Astra v5 P1-1: never call cache.delete on outbox leases)
+  // case: S-441.1 (Astra v5 P1-1: never call cache.delete on outbox leases)
   it('never calls cache.delete even for healthy leases or reclaim locks and never deletes a replacement lease', async () => {
     const storage = new InMemoryStorage();
     const cache = new InMemoryCache();
@@ -1534,7 +1534,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(deleteSpy).not.toHaveBeenCalled();
   });
 
-  // case: S-432.4 (Astra v5 P1-2: stale meta.json overwrite reconciled from immutable marker)
+  // case: S-441.4 (Astra v5 P1-2: stale meta.json overwrite reconciled from immutable marker)
   it('reconciles authoritative promotions from immutable markers when a stale meta.json lands late', async () => {
     const backingStorage = new InMemoryStorage();
     const sharedCache = new InMemoryCache();
@@ -1668,7 +1668,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4 (Astra v5 P1-2: split-cache writer stalled before atomic marker write)
+  // case: S-441.4 (Astra v5 P1-2: split-cache writer stalled before atomic marker write)
   it('refuses to overwrite an immutable promotion marker committed by another writer under split cache', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -1787,7 +1787,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4 (Astra v6 P1-2: atomic insert-only promotion marker creation)
+  // case: S-441.4 (Astra v6 P1-2: atomic insert-only promotion marker creation)
   it('enforces atomic insert-only semantics in InMemoryStorage.writeIfNotExists', async () => {
     const storage = new InMemoryStorage();
     const target = 'marketplace-registry/packages/acme/atomic-pkg/promotions/stable/rev-1.json';
@@ -1804,7 +1804,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(stored?.toString('utf8')).toBe(firstPayload.toString('utf8'));
   });
 
-  // case: S-432.4 (Astra v6 P1-2: split-cache race on rev-1 promotion marker with writeIfNotExists)
+  // case: S-441.4 (Astra v6 P1-2: split-cache race on rev-1 promotion marker with writeIfNotExists)
   it('elects a single atomic winner for rev-1 promotion marker under split cache', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -1960,7 +1960,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     ]);
   });
 
-  // case: S-432.4 (Astra v6 P1-2: direct concurrent marker-write race after stalling A right before meta.json)
+  // case: S-441.4 (Astra v6 P1-2: direct concurrent marker-write race after stalling A right before meta.json)
   it('prevents a stalled marker winner from losing rev-1.json or admitting a second promotion under split cache', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -2109,7 +2109,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     ]);
   });
 
-  // case: S-432.4 (Astra v7 P1-3: fail closed when storage lacks writeIfNotExists)
+  // case: S-441.4 (Astra v7 P1-3: fail closed when storage lacks writeIfNotExists)
   it('fails closed with CHANNEL_CAS_UNSUPPORTED when storage lacks atomic writeIfNotExists without writing markers, meta, or events', async () => {
     const backingStorage = new InMemoryStorage();
     const storageWithoutCas: IStorage = {
@@ -2161,7 +2161,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await svc.listPendingOutbox()).toEqual([]);
   });
 
-  // case: S-432.4 (Astra v7 P1-2: same-version, different-actor split-cache race)
+  // case: S-441.4 (Astra v7 P1-2: same-version, different-actor split-cache race)
   it('binds activated promotion event strictly to winning actor when same-version contenders race under split cache', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -2288,7 +2288,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4 (Astra v7 P1-2: same-version different-actor crash before activateStaged)
+  // case: S-441.4 (Astra v7 P1-2: same-version different-actor crash before activateStaged)
   it('reconciles winning actor from committed marker when same-version winner crashes before activateStaged', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -2432,7 +2432,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4 (Astra v8 P1-3: promotion retry after orphan TTL expiry)
+  // case: S-441.4 (Astra v8 P1-3: promotion retry after orphan TTL expiry)
   it('reconstructs pending promotion event on retry even after reconcileStaged expires the prior staged intent', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -2578,7 +2578,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4 (Astra v8 P1-4: delayed initial staged write cannot overwrite dispatched event)
+  // case: S-441.4 (Astra v8 P1-4: delayed initial staged write cannot overwrite dispatched event)
   it('prevents a delayed initial staged write from regressing a dispatched event or emitting duplicate dispatches', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -2717,7 +2717,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await rawOutbox.listStaged()).toEqual([]);
   });
 
-  // case: S-432.4 (Astra v9 P1-3: committed marker recovery after orphan cleanup + activation failure)
+  // case: S-441.4 (Astra v9 P1-3: committed marker recovery after orphan cleanup + activation failure)
   it('recovers committed promotion event from marker after orphan cleanup and pending write failure', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -2904,7 +2904,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(delivered).toHaveLength(1);
   });
 
-  // case: S-432.1 (Astra v9 P2: direct enqueue preserves staged isolation)
+  // case: S-441.1 (Astra v9 P2: direct enqueue preserves staged isolation)
   it('preserves staged isolation when direct enqueue reuses an existing staged idempotency key', async () => {
     const storage = new InMemoryStorage();
     const store = new MarketplaceOutboxStore({ storage, logger: noopLogger });
@@ -2937,7 +2937,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.1 (Astra v10 P1 conditional: isolate malformed historical promotion markers)
+  // case: S-441.1 (Astra v10 P1 conditional: isolate malformed historical promotion markers)
   it('logs a warning and skips malformed historical promotion markers without blocking unrelated outbox dispatch', async () => {
     const storage = new InMemoryStorage();
     const logger: ILogger = new NoOpLogger();
@@ -3009,7 +3009,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     );
   });
 
-  // case: S-432.1 (Astra v10 P2: concurrent staged/direct enqueue isolation across separate storage clients)
+  // case: S-441.1 (Astra v10 P2: concurrent staged/direct enqueue isolation across separate storage clients)
   it('preserves staged isolation when concurrent direct enqueue races with enqueueStaged across separate storage clients', async () => {
     const backingStorage = new InMemoryStorage();
     const idempotencyKey = 'promote:acme/concurrent-staged-isolation@1.0.0:stable:rev1';
@@ -3087,7 +3087,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.1 (Astra v11 P1-1: recover staged claim after interrupted materialization)
+  // case: S-441.1 (Astra v11 P1-1: recover staged claim after interrupted materialization)
   it('materializes missing staged record on retry after interrupted claim creation and delivers committed publish event', async () => {
     class FaultStorage extends InMemoryStorage {
       failStagedWriteCount = 0;
@@ -3172,7 +3172,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await rawOutbox.listStaged()).toEqual([]);
   });
 
-  // case: S-432.1 (Astra v11 P1-5: isolate malformed promotion markers during staged confirmation)
+  // case: S-441.1 (Astra v11 P1-5: isolate malformed promotion markers during staged confirmation)
   it('isolates malformed promotion markers during staged confirmation, preserves uncertain staged record, and dispatches healthy pending events', async () => {
     class FailSecondActivationStorage extends InMemoryStorage {
       failNextPendingWrite = false;

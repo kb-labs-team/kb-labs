@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/triggers/dispatcher
  *
- * Durable Event Inbox dispatcher for ADR-0069 asynchronous triggers.
+ * Durable Event Inbox dispatcher for ADR-0071 asynchronous triggers.
  *
  * - Subscribes best-effort to `events.ingested` (`EVENTS_INGESTED_TOPIC`) on
  *   `IEventBus` to wake up immediately when new events are persisted.
@@ -708,7 +708,7 @@ export class TriggerDispatcher {
       const parsedOccurredMs = Date.parse(event.occurredAt);
       const eventTime = Number.isFinite(parsedOccurredMs) ? parsedOccurredMs : eventRecord.receivedAt;
 
-      // Never replay a stale backlog that occurred while the subscription was paused (S-437.1).
+      // Never replay a stale backlog that occurred while the subscription was paused (S-446.1).
       if (
         !delivery.replayedFromDeliveryId &&
         subscription.pausedAt !== undefined &&

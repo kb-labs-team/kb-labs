@@ -1,8 +1,8 @@
 /**
- * Integration tests for ADR-0069 Phase 4 Track 4A:
- *   - `kb_trigger_propose` backend (`TriggerProposalStore` + routes, S-439.3)
+ * Integration tests for ADR-0071 Phase 4 Track 4A:
+ *   - `kb_trigger_propose` backend (`TriggerProposalStore` + routes, S-448.3)
  *   - CLI <-> Gateway contract parity (`enabled`, `triggerId`, `{ payload, dryRun }`, unified `POST /triggers/import`)
- *   - RBAC-filtered `correlationId` rollup HTTP routes (S-435.5)
+ *   - RBAC-filtered `correlationId` rollup HTTP routes (S-444.5)
  */
 
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -147,7 +147,7 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     };
   }
 
-  // case: S-439.3
+  // case: S-448.3
   it('enforces operator-only approval, stale revision 409, idempotent double-approve, and reject flow', async () => {
     const ctx = await buildTestApp({ securedMode: true });
     const patToken = 'kbl_pat_' + 'agent123';
@@ -549,7 +549,7 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     expect(await ctx.subscriptionStore.getById('sub_imported')).not.toBeNull();
   });
 
-  // case: S-435.5
+  // case: S-444.5
   it('filters correlation rollups strictly by caller authorized projects with zero cross-project leakage', async () => {
     const ctx = await buildTestApp({ securedMode: true });
     const correlationId = 'corr-sdk-next';
@@ -800,7 +800,7 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     expect(forbiddenRes.statusCode).toBe(403);
   });
 
-  // case: S-439.3
+  // case: S-448.3
   it('binds unique per-trigger grants for the same workflow, updates grants on PATCH, and enforces durable CAS proposal claims', async () => {
     const ctx = await buildTestApp({ securedMode: true });
     ctx.setAuth(makeAuth({ source: 'browser-session', userId: 'human-op' }));

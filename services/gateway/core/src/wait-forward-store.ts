@@ -1,6 +1,6 @@
 /**
  * Durable wait-forward delivery obligation store backed by `IDocumentDatabase`
- * (ADR-0069 / P0-5-C). Guarantees that `POST /api/v1/events/wait-deliver`
+ * (ADR-0071 / P0-5-C). Guarantees that `POST /api/v1/events/wait-deliver`
  * forwarding survives workflow daemon downtime, restarts, and transient errors
  * without duplicating obligations on retries.
  */

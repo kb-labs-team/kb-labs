@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/triggers/routes
  *
- * REST API routes for ADR-0069 Triggers (`Subscription`) and Deliveries
+ * REST API routes for ADR-0071 Triggers (`Subscription`) and Deliveries
  * lifecycle management, operator-confirmed `.kb/triggers/*.yaml` import, FinOps
  * `admission.pause`, dry-run test evaluation, and audited replay.
  */
@@ -2293,7 +2293,7 @@ export function registerTriggerRoutes(
   });
   }
 
-  // ── RBAC-filtered correlation rollup routes (ADR-0069 / S-435.5) ──────────
+  // ── RBAC-filtered correlation rollup routes (ADR-0071 / S-444.5) ──────────
 
   app.get<{
     Params: { projectId: string; correlationId: string };

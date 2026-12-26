@@ -26,7 +26,7 @@ function assertDuplicate(result: MetaEventEmitResult): string {
 }
 
 describe('PlatformMetaEventEmitter', () => {
-  // case: S-434.1, S-434.3, S-434.4
+  // case: S-443.1, S-443.3, S-443.4
   it('ingests all 5 platform meta-events cleanly and deduplicates idempotently via EventInboxStore', async () => {
     const fixedNow = new Date('2026-12-26T02:00:00.000Z');
     const docs = createInMemoryDocumentDatabase({ now: () => fixedNow.getTime() });
@@ -217,7 +217,7 @@ describe('PlatformMetaEventEmitter', () => {
 });
 
 describe('detectMissedSchedules', () => {
-  // case: S-434.4
+  // case: S-443.4
   it('flags schedules overdue past grace period and ignores on-time or already-executed schedules', () => {
     const expectedMs = Date.parse('2026-12-26T01:00:00.000Z');
     const gracePeriodMs = 5 * 60 * 1000;
@@ -282,7 +282,7 @@ describe('detectMissedSchedules', () => {
 });
 
 describe('CorrelationRollupStore', () => {
-  // case: S-435.4, S-435.5
+  // case: S-444.4, S-444.5
   it('isolates runs and metering costs strictly by allowedProjectIds with zero cross-project oracle leakage', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now++ });

@@ -234,7 +234,7 @@ describe('wrapMcpClient & IPC governance (ADR-0068 / S-428)', () => {
     ).toBe(true);
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it('forwards isAutomation and automationContext through applyPluginGovernance and host IPC governance', () => {
     const fake = makeFakeMcp();
     const factory = vi.fn(() => fake);

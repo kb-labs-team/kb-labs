@@ -46,7 +46,7 @@ function makeInput(overrides: Partial<SubmitAutomationInput> = {}): SubmitAutoma
   }
 }
 
-describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () => {
+describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0071)', () => {
   let cache: InMemoryCache
   let storage: InMemoryStorage
   let logger: NoOpLogger
@@ -63,7 +63,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     coordinator = new RunCoordinator(cache, stateStore, concurrencyManager, logger)
   })
 
-  // case: S-438.1
+  // case: S-447.1
   it('concurrent submitAutomation race on the same admission key produces exactly 1 logical runId', async () => {
     const secondCoordinator = new RunCoordinator(cache, stateStore, concurrencyManager, logger)
 
@@ -105,7 +105,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await cache.get<string>(admissionKey)).toBe(runId)
   })
 
-  // case: S-438.1
+  // case: S-447.1
   it('releases the admission key when saveRun fails before persisting so retries succeed', async () => {
     const originalSaveRun = stateStore.saveRun.bind(stateStore)
     let failOnce = true
@@ -128,7 +128,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(retried.run?.id).toBeTruthy()
   })
 
-  // case: S-433.2
+  // case: S-442.2
   it('concurrencyPolicy skip admits exactly 1 run and suppresses subsequent ones without ghost admission keys', async () => {
     const inputs = Array.from({ length: 10 }, (_, idx) =>
       makeInput({
@@ -156,7 +156,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await concurrencyManager.getActiveRun('argocd:payments')).toBe(activeRunId)
   })
 
-  // case: S-433.2
+  // case: S-442.2
   it('concurrencyPolicy cancel-in-progress cancels run #1, replaces lock owner, and admits run #2', async () => {
     const cancelled: string[] = []
 
@@ -190,7 +190,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await concurrencyManager.getActiveRun('argocd:checkout')).toBe(second.run!.id)
   })
 
-  // case: S-433.2
+  // case: S-442.2
   it('concurrencyPolicy queue saves waiting runs in queued status and persists FIFO order in cache', async () => {
     const first = await coordinator.submitAutomation(
       makeInput({
@@ -231,7 +231,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await concurrencyManager.dequeue('argocd:billing')).toBeNull()
   })
 
-  // case: S-433.2
+  // case: S-442.2
   it('concurrencyPolicy error preserves existing throw behavior and releases admission key', async () => {
     const first = await coordinator.submitAutomation(
       makeInput({
@@ -254,7 +254,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await cache.get<string>(admissionKey)).toBeNull()
   })
 
-  // case: S-433.2
+  // case: S-442.2
   it('ConcurrencyManager.replace swaps owner only when expectedRunId matches', async () => {
     await concurrencyManager.acquire('deploy', 'run-1')
 
@@ -267,7 +267,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await concurrencyManager.getActiveRun('deploy')).toBe('run-2')
   })
 
-  // case: S-438.1
+  // case: S-447.1
   it('claims admission with a short 30s pending TTL, upgrades to full TTL only after saveRun succeeds, and rolls back on failure', async () => {
     const claimedTtls: Array<{ key: string; ttl?: number }> = []
     const promotedTtls: Array<{ key: string; ttl?: number }> = []
@@ -323,7 +323,7 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(await cache.get<string>(admissionKey)).toBe(admitted.run?.id)
   })
 
-  // case: S-433.2
+  // case: S-442.2
   it('WorkflowEngine.submitAutomation schedules queued run when active run reaches terminal status', async () => {
     const engine = new WorkflowEngine({
       cache,

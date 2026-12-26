@@ -17,8 +17,8 @@ function parseRemoteRefSha(stdout, remoteRef) {
 
 /**
  * Push HEAD to refs/heads/<branchName> safely without blind --force.
- * - Idempotent when remote SHA already equals local HEAD SHA (S-431.5a).
- * - Fails with KB_GIT_PUSH_CONFLICT when expectedHead mismatches remote SHA (S-431.5b).
+ * - Idempotent when remote SHA already equals local HEAD SHA (S-440.5a).
+ * - Fails with KB_GIT_PUSH_CONFLICT when expectedHead mismatches remote SHA (S-440.5b).
  */
 export function pushBranchSafe({
   branchName,

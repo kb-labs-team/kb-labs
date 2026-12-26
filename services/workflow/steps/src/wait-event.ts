@@ -3,7 +3,7 @@
  * Types and handler for builtin:wait-event step
  *
  * Wait-event steps suspend workflow execution until a matching durable event
- * arrives or the configured timeout expires (ADR-0069).
+ * arrives or the configured timeout expires (ADR-0071).
  */
 
 /**

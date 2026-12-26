@@ -96,7 +96,7 @@ export const ApprovalReviewItemSchema = z.object({
   decisions: z.boolean().optional(),
 })
 
-/** Input schema for `builtin:wait-event` step (`spec.with`, ADR-0069). */
+/** Input schema for `builtin:wait-event` step (`spec.with`, ADR-0071). */
 export const WaitEventStepInputSchema = z.object({
   event: z.string().min(1),
   match: z.record(z.string(), z.unknown()).optional(),
@@ -433,9 +433,9 @@ export const RunMetadataSchema = z.object({
   workspaceOwnerRunId: z.string().optional(),
   /** Sanitized initiating credential reference for async step authority continuity (ADR-0063 §4.5). */
   initiatingPrincipal: InitiatingPrincipalRefSchema.optional(),
-  /** Discriminated execution authority persisted across async dispatch and child runs (ADR-0069). */
+  /** Discriminated execution authority persisted across async dispatch and child runs (ADR-0071). */
   executionAuthority: ExecutionAuthoritySchema.optional(),
-  /** Cross-plane correlation, event, and delivery identifiers (ADR-0069). */
+  /** Cross-plane correlation, event, and delivery identifiers (ADR-0071). */
   correlationId: z.string().min(1).optional(),
   eventId: z.string().min(1).optional(),
   deliveryId: z.string().min(1).optional(),

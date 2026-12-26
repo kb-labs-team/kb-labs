@@ -2,7 +2,7 @@
  * @module events/routes
  *
  * Platform App programmatic event ingestion (`POST /api/v1/events/emit`,
- * ADR-0069 §2, §3.1; `S-433.1`).
+ * ADR-0071 §2, §3.1; `S-442.1`).
  *
  * Enforces:
  * - Fail-closed authentication (`401` if missing or revoked/expired app).
@@ -245,7 +245,7 @@ export function registerEventEmitRoutes(
 
     const { type, subject, causationId, deliveryId, data } = parsed.value;
 
-    // Hard-block authoritative system namespaces regardless of allowlist (S-433.1).
+    // Hard-block authoritative system namespaces regardless of allowlist (S-442.1).
     if (isReservedEventNamespace(type)) {
       return reply.code(403).send({
         ok: false,

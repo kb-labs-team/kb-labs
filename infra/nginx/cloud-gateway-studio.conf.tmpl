@@ -5,7 +5,7 @@
 #     /hosts/*   -> kb-gateway:4000 (WSS /hosts/connect + 50 MiB workspace snapshots)
 #     /api/*     -> kb-gateway:4000 (unbuffered NDJSON /api/v1/execute, SSE, WS, /api/auth/*)
 #     /auth/*    -> kb-gateway:4000 (OAuth/OIDC callbacks)
-#     /webhooks/* -> kb-gateway:4000 (signed external webhook ingress, ADR-0069)
+#     /webhooks/* -> kb-gateway:4000 (signed external webhook ingress, ADR-0071)
 #     /plugins/* -> kb-gateway:4000 (dynamic Module Federation plugin UI bundles)
 #     /*         -> kb-studio:3000  (stateless non-root read-only SPA container)
 #   This preserves strict connect-src 'self' and SameSite=Strict host-only cookies while
@@ -87,7 +87,7 @@ server {
         proxy_pass http://kb-gateway:4000;
     }
 
-    # Signed external webhooks (durable ingress — ADR-0069, S-431).
+    # Signed external webhooks (durable ingress — ADR-0071, S-440).
     location /webhooks/ {
         proxy_http_version 1.1;
         proxy_set_header Host $host;

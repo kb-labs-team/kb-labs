@@ -1,6 +1,6 @@
 /**
  * Internal platform meta-event emitters and missed-schedule watchdog helper
- * backed by `EventInboxStore` (ADR-0069; `S-434.1`, `S-434.3`, `S-434.4`).
+ * backed by `EventInboxStore` (ADR-0071; `S-443.1`, `S-443.3`, `S-443.4`).
  */
 
 import type { PlatformEvent } from '@kb-labs/gateway-contracts';
@@ -317,7 +317,7 @@ export class PlatformMetaEventEmitter {
 /**
  * Pure watchdog helper identifying active schedules whose expected tick has
  * elapsed past `gracePeriodMs` without any run recorded at or after the tick
- * (ADR-0069; `S-434.4`).
+ * (ADR-0071; `S-443.4`).
  */
 export function detectMissedSchedules(
   schedules: readonly ActiveScheduleCheck[],

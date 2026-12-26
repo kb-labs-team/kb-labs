@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * Wake-up hint topic published on `IEventBus` after an event is durably
- * persisted to the Control-Plane Event Inbox (ADR-0069 §3.2).
+ * persisted to the Control-Plane Event Inbox (ADR-0071 §3.2).
  *
  * Treat this strictly as a best-effort hint: the Event Inbox database and
  * periodic sweep remain the authoritative source of truth.
@@ -89,7 +89,7 @@ export type SubscriptionConcurrencyPolicy = z.infer<typeof SubscriptionConcurren
 
 /**
  * Authoritative system event namespaces that external Platform Apps may never
- * publish regardless of their allowlist (ADR-0069 §2).
+ * publish regardless of their allowlist (ADR-0071 §2).
  */
 export const RESERVED_SYSTEM_EVENT_PREFIXES = [
   'marketplace.',
@@ -132,7 +132,7 @@ export type SubscriptionAdmissionPausedBy = z.infer<typeof SubscriptionAdmission
 
 /**
  * Subscription schema used by the Durable Event Inbox fan-out, lifecycle
- * management, dry-run evaluation, and YAML import (ADR-0069 §3.3, §6).
+ * management, dry-run evaluation, and YAML import (ADR-0071 §3.3, §6).
  * Phase 1 fields are optional to remain backward-compatible with Phase 0 callers.
  */
 export const SubscriptionRecordSchema = z.object({
@@ -170,7 +170,7 @@ export type SubscriptionRecord = z.infer<typeof SubscriptionRecordSchema>;
 
 /**
  * Declarative trigger specification parsed from `.kb/triggers/*.yaml` for
- * operator-confirmed import into the Control-Plane DB (ADR-0069 §3.3).
+ * operator-confirmed import into the Control-Plane DB (ADR-0071 §3.3).
  */
 export const YamlTriggerSpecSchema = z.object({
   subscriptionId: z.string().min(1),

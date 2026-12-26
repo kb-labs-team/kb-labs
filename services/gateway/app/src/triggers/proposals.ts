@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/triggers/proposals
  *
- * Agent-proposed trigger changes (`kb_trigger_propose`, ADR-0069 / S-439.3).
+ * Agent-proposed trigger changes (`kb_trigger_propose`, ADR-0071 / S-448.3).
  *
  * Proposals are persisted in `async_trigger_proposals` with `operatorOnly: true`
  * and never mutate triggers or grants until an interactive human operator

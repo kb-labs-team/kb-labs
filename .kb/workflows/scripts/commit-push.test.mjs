@@ -69,8 +69,8 @@ after(() => {
   }
 });
 
-describe('pushBranchSafe (S-431.5)', () => {
-  // case: S-431.5
+describe('pushBranchSafe (S-440.5)', () => {
+  // case: S-440.5
   it('initial push succeeds, and retry with same HEAD returns alreadyPublished without duplicate push', () => {
     const { remoteDir, workDir, initialSha } = createRepoWithBareRemote();
     const runCmd = makeRunCmd(workDir);
@@ -110,7 +110,7 @@ describe('pushBranchSafe (S-431.5)', () => {
     assert.equal(pushedCommands.length, 1, 'idempotent retry must not push again');
   });
 
-  // case: S-431.5
+  // case: S-440.5
   it('throws KB_GIT_PUSH_CONFLICT and does not overwrite remote when expectedHead mismatches', () => {
     const { remoteDir, workDir, initialSha } = createRepoWithBareRemote();
     const siblingDir = makeTempDir('kb-commit-push-sibling-');
@@ -156,7 +156,7 @@ describe('pushBranchSafe (S-431.5)', () => {
     assert.equal(git(remoteDir, ['rev-parse', 'refs/heads/main']), remoteAdvanceSha);
   });
 
-  // case: S-431.5
+  // case: S-440.5
   it('pushes safely to a brand-new remote branch without bare --force', () => {
     const { remoteDir, workDir } = createRepoWithBareRemote();
     const runCmd = makeRunCmd(workDir);
@@ -186,7 +186,7 @@ describe('pushBranchSafe (S-431.5)', () => {
     assert.equal(git(remoteDir, ['rev-parse', 'refs/heads/codex/new-branch']), headSha);
   });
 
-  // case: S-431.5
+  // case: S-440.5
   it('throws on git ls-remote failure instead of treating it as a missing remote ref', () => {
     const { workDir } = createRepoWithBareRemote();
     const runCmd = makeRunCmd(workDir);
@@ -222,7 +222,7 @@ describe('pushBranchSafe (S-431.5)', () => {
     assert.equal(pushedCommands.length, 0, 'must not attempt git push when ls-remote fails');
   });
 
-  // case: S-431.5
+  // case: S-440.5
   it('throws KB_GIT_PUSH_CONFLICT when expectedHead is supplied but remote ref is missing', () => {
     const { workDir, initialSha } = createRepoWithBareRemote();
     const runCmd = makeRunCmd(workDir);

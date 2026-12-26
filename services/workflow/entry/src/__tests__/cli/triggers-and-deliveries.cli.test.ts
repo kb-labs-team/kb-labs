@@ -111,7 +111,7 @@ describe('workflow triggers and deliveries CLI', () => {
     ]);
   });
 
-  // case: S-437.1
+  // case: S-446.1
   it('pauses and re-enables a trigger via project-scoped routes and preserves paused state output', async () => {
     const requests: Array<{ method: string; path: string }> = [];
     MockedClient.mockImplementation(function MockedClientImplementation() {
@@ -163,7 +163,7 @@ describe('workflow triggers and deliveries CLI', () => {
     ]);
   });
 
-  // case: S-437.1
+  // case: S-446.1
   it('rejects missing or empty trigger ID before dispatch on enable and disable', async () => {
     const requestServiceOperation = vi.fn();
     MockedClient.mockImplementation(function MockedClientImplementation() {
@@ -180,7 +180,7 @@ describe('workflow triggers and deliveries CLI', () => {
     expect(requestServiceOperation).not.toHaveBeenCalled();
   });
 
-  // case: S-439.2
+  // case: S-448.2
   it('runs a dry-run trigger test with inline JSON and file payload without creating runs', async () => {
     const capturedRequests: Array<{ method: string; path: string; payload: unknown }> = [];
     const dryRunResponse = {
@@ -226,7 +226,7 @@ describe('workflow triggers and deliveries CLI', () => {
     ]);
   });
 
-  // case: S-439.2
+  // case: S-448.2
   it('validates trigger test ID and malformed payload before dispatch', async () => {
     const requestServiceOperation = vi.fn();
     MockedClient.mockImplementation(function MockedClientImplementation() {
@@ -250,7 +250,7 @@ describe('workflow triggers and deliveries CLI', () => {
     expect(requestServiceOperation).not.toHaveBeenCalled();
   });
 
-  // case: S-437.3
+  // case: S-446.3
   it('previews YAML trigger import by default and applies with expected CAS revision', async () => {
     const yamlPath = join(tempDir, 'ci.yaml');
     const yamlContent = 'id: trg_ci_repair\nsource: conn:gh-main\nevent: github.workflow_run.completed\n';
@@ -355,7 +355,7 @@ describe('workflow triggers and deliveries CLI', () => {
     ]);
   });
 
-  // case: S-437.3
+  // case: S-446.3
   it('fails closed when --apply preview returns no CAS revision', async () => {
     const requests: Array<{ method: string; path: string; payload: unknown }> = [];
     MockedClient.mockImplementation(function MockedClientImplementation() {
@@ -420,7 +420,7 @@ describe('workflow triggers and deliveries CLI', () => {
     ]);
   });
 
-  // case: S-438.4
+  // case: S-447.4
   it('replays a dead-letter delivery and preserves forbidden error envelopes for unauthorized callers', async () => {
     const requests: string[] = [];
     MockedClient.mockImplementation(function MockedClientImplementation() {
@@ -488,7 +488,7 @@ describe('workflow triggers and deliveries CLI', () => {
     ]);
   });
 
-  // case: S-438.4
+  // case: S-447.4
   it('unwraps Gateway nested { ok: true, delivery } replay envelope for JSON and human output', async () => {
     MockedClient.mockImplementation(function MockedClientImplementation() {
       return makeClient({
@@ -528,7 +528,7 @@ describe('workflow triggers and deliveries CLI', () => {
     );
   });
 
-  // case: S-438.4
+  // case: S-447.4
   it('returns the Gateway protocol failure envelope when replay receives malformed non-2xx JSON', async () => {
     MockedClient.mockImplementation(function MockedClientImplementation() {
       return makeClient({

@@ -1,7 +1,7 @@
 /**
  * Durable Event Inbox & Delivery Store backed by `IDocumentDatabase` with
- * optional best-effort `IEventBus` wake-up hints (ADR-0069 §3.2; `S-431.2`,
- * `S-438.1–.5`).
+ * optional best-effort `IEventBus` wake-up hints (ADR-0071 §3.2; `S-440.2`,
+ * `S-447.1–.5`).
  */
 
 import { randomUUID } from 'node:crypto';

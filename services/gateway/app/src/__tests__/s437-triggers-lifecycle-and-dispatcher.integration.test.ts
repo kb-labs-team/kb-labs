@@ -1,5 +1,5 @@
 /**
- * Integration tests for ADR-0069 Phase 1 Track 3:
+ * Integration tests for ADR-0071 Phase 1 Track 3:
  * Triggers & Deliveries REST API (`registerTriggerRoutes`) and `TriggerDispatcher`.
  */
 
@@ -422,7 +422,7 @@ function makeEvent(
   };
 }
 
-describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
+describe('ADR-0071 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
   const closers: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -548,7 +548,7 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     };
   }
 
-  // case: S-433.2
+  // case: S-442.2
   it('collapses 100 flapping events under skip + cooldown to 1 run / 99 suppressed, cancels run #1 under cancel-in-progress, and deduplicates requestKey', async () => {
     const h = await setupHarness();
 
@@ -681,7 +681,7 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     expect(h.submitter.runs.filter((r) => r.subscriptionId === 'sub_ops')).toHaveLength(1);
   });
 
-  // case: S-431.7
+  // case: S-440.7
   it('stops recursive CI-failure loops deterministically at maxRunsPerWindow and records stop reason', async () => {
     const h = await setupHarness();
 
@@ -730,7 +730,7 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     expect(h.submitter.runs).toHaveLength(2);
   });
 
-  // case: S-437.1
+  // case: S-446.1
   it('suppresses events while paused, skips missed backlog on resume, and admits only post-resume events', async () => {
     const h = await setupHarness();
 
@@ -877,7 +877,7 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     expect(h.submitter.runs[0]?.inputs).toEqual({ sha: 'sha_new' });
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('expires pending and retry deliveries with reason subscription_deleted on DELETE without affecting admitted runs', async () => {
     const h = await setupHarness();
 
@@ -946,8 +946,8 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     expect(byId.get(retryId)?.reason).toBe('subscription_deleted');
   });
 
-  // case: S-437.3
-  // case: S-437.4
+  // case: S-446.3
+  // case: S-446.4
   it('enforces operator-confirmed YAML import with CAS revision checks, rejects untrusted branches, and blocks PAT/app/host mutations with 403', async () => {
     const h = await setupHarness({ securedMode: true });
 
@@ -1127,7 +1127,7 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     expect(operatorResume.json<{ trigger: TriggerSubscription }>().trigger.admissionPausedBy).toBeNull();
   });
 
-  // case: S-438.4
+  // case: S-447.4
   it('restricts delivery replay to browser-session operator, writes audit log, and does not duplicate admitted sibling', async () => {
     const h = await setupHarness({ securedMode: true });
 
@@ -1273,7 +1273,7 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
     expect(after[0]?.status).toBe('admitted');
   });
 
-  // case: S-438.1
+  // case: S-447.1
   it('passes leaseOwner when settling deliveries and invokes onRunAdmitted best-effort after admission', async () => {
     const h = await setupHarness();
     const observedAdmitted: Array<{

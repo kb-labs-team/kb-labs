@@ -1,6 +1,6 @@
 /**
  * RBAC-filtered `correlationId` rollup store backed by `IDocumentDatabase` and
- * optional `ExecutionMeteringJournal` (ADR-0069; `S-432.2`, `S-435.4–.5`).
+ * optional `ExecutionMeteringJournal` (ADR-0071; `S-441.2`, `S-444.4–.5`).
  *
  * Strictly enforces tenant + `allowedProjectIds` isolation with zero leakage
  * of unauthorized project existence, counts, identifiers, or metered spend.

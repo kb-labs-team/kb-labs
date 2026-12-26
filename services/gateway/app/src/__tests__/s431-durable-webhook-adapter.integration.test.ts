@@ -18,7 +18,7 @@ import { registerWebhookRoutes } from '../webhook/router.js';
 import { createDurableWebhookBridge } from '../webhook/durable-adapter.js';
 import { registerConnectionRoutes } from '../connections/routes.js';
 
-describe('Durable webhook bridge integration (ADR-0069 Phase 0)', () => {
+describe('Durable webhook bridge integration (ADR-0071 Phase 0)', () => {
   const closers: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -27,8 +27,8 @@ describe('Durable webhook bridge integration (ADR-0069 Phase 0)', () => {
     }
   });
 
-  // case: S-431.1
-  // case: S-438.2
+  // case: S-440.1
+  // case: S-447.2
   it('accepts signed GitHub webhook with 0 hosts online, persists via EventInboxStore, strips secrets from stored headers, and sweeps into delivery', async () => {
     const docs = createInMemoryDocumentDatabase();
     const cache = new InMemoryCache();
@@ -144,8 +144,8 @@ describe('Durable webhook bridge integration (ADR-0069 Phase 0)', () => {
     expect(swept.claimedDeliveries[0]?.status).toBe('pending');
   });
 
-  // case: S-431.1
-  // case: S-431.2
+  // case: S-440.1
+  // case: S-440.2
   it('rejects tampered same-deliveryId payload with 409 by default, records webhook history into Connection Deliveries, exposes webhookUrl & lastDeliveryAt, and returns clean webhook 401/404 hints', async () => {
     const docs = createInMemoryDocumentDatabase();
     const cache = new InMemoryCache();

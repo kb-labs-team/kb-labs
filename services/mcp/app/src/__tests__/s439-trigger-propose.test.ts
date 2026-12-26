@@ -7,8 +7,8 @@ import {
   listTriggerProposeTools,
 } from '../mcp/trigger-propose.js';
 
-describe('kb_trigger_propose (ADR-0069 / S-439.3)', () => {
-  // case: S-439.3
+describe('kb_trigger_propose (ADR-0071 / S-448.3)', () => {
+  // case: S-448.3
   it('exposes the tool only when authenticated, pins projectId, forwards only caller auth headers, and calls trigger-proposals endpoint', async () => {
     expect(listTriggerProposeTools(false)).toEqual([]);
     expect(listTriggerProposeTools(true).map((t) => t.name)).toEqual([TRIGGER_PROPOSE_TOOL_NAME]);
@@ -108,7 +108,7 @@ describe('kb_trigger_propose (ADR-0069 / S-439.3)', () => {
     expect(sentBody.projectId).toBeUndefined();
   });
 
-  // case: S-439.3
+  // case: S-448.3
   it('propagates 403 and 401 gateway failures cleanly without throwing', async () => {
     const fetch403 = vi.fn(async () => new Response('forbidden', { status: 403 }));
     const res403 = await executeTriggerProposeToolCall({

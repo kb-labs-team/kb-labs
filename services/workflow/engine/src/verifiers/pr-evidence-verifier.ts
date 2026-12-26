@@ -253,7 +253,7 @@ function buildPrEvidenceSummary(
 }
 
 /**
- * Deterministically verifies PR diff and test evidence with zero LLM calls (S-436.1, S-436.2).
+ * Deterministically verifies PR diff and test evidence with zero LLM calls (S-445.1, S-445.2).
  */
 export function verifyPrEvidence(input: PrEvidenceInput): PrEvidenceReport {
   const parsed = parseUnifiedDiff(input.unifiedDiff)
@@ -330,7 +330,7 @@ export function verifyPrEvidence(input: PrEvidenceInput): PrEvidenceReport {
 }
 
 /**
- * Deterministically enforces repro-first bug-fix evidence and preview links (S-436.4, S-436.5).
+ * Deterministically enforces repro-first bug-fix evidence and preview links (S-445.4, S-445.5).
  */
 export function verifyReproFirstBugFix(input: ReproFirstInput): ReproFirstReport {
   const prReport = verifyPrEvidence({

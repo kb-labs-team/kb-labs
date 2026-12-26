@@ -19,8 +19,8 @@ const REFERENCE_WORKFLOWS = [
   'cve-reachability-remediation.yaml',
 ] as const
 
-describe('CVE reachability analyzer (S-435.1, S-435.2, S-435.3)', () => {
-  // case: S-435.1
+describe('CVE reachability analyzer (S-444.1, S-444.2, S-444.3)', () => {
+  // case: S-444.1
   it('classifies unused package or unrelated named symbols as unreachable and suppresses PR', () => {
     const unused = analyzeCveReachability({
       advisoryId: 'GHSA-0001-unused',
@@ -55,7 +55,7 @@ describe('CVE reachability analyzer (S-435.1, S-435.2, S-435.3)', () => {
     expect(unrelatedSymbol.evidencePaths).toEqual([])
   })
 
-  // case: S-435.2
+  // case: S-444.2
   it('classifies dynamic imports and ambiguous empty-symbol imports as unknown and escalates approval', () => {
     const dynamic = analyzeCveReachability({
       advisoryId: 'GHSA-0002-dynamic',
@@ -86,7 +86,7 @@ describe('CVE reachability analyzer (S-435.1, S-435.2, S-435.3)', () => {
     expect(ambiguous.evidencePaths).toEqual(['src/reexport.ts'])
   })
 
-  // case: S-435.3
+  // case: S-444.3
   it('classifies matching affected symbols, subpath imports, and namespace/default imports as reachable', () => {
     const directHit = analyzeCveReachability({
       advisoryId: 'GHSA-0003-hit',
@@ -120,8 +120,8 @@ describe('CVE reachability analyzer (S-435.1, S-435.2, S-435.3)', () => {
   })
 })
 
-describe('PR evidence verifier & repro-first verifier (S-436.1, S-436.2, S-436.4, S-436.5)', () => {
-  // case: S-436.2
+describe('PR evidence verifier & repro-first verifier (S-445.1, S-445.2, S-445.4, S-445.5)', () => {
+  // case: S-445.2
   it('rejects empty or whitespace-only diffs with VERIFICATION_EMPTY_DIFF', () => {
     const emptyFiles = verifyPrEvidence({
       changedFiles: [],
@@ -150,7 +150,7 @@ describe('PR evidence verifier & repro-first verifier (S-436.1, S-436.2, S-436.4
     expect(whitespaceOnly.metrics.removedLines).toBe(0)
   })
 
-  // case: S-436.1
+  // case: S-445.1
   it('detects .skip, @ts-ignore, deleted assertions, and deleted test files as VERIFICATION_TEST_WEAKENED', () => {
     const skipped = verifyPrEvidence({
       changedFiles: ['src/app.test.ts'],
@@ -220,7 +220,7 @@ describe('PR evidence verifier & repro-first verifier (S-436.1, S-436.2, S-436.4
     expect(deletedTest.metrics.deletedTestFiles).toEqual(['src/legacy.test.ts'])
   })
 
-  // case: S-436.1
+  // case: S-445.1
   it('flags failed or zero-test runs with VERIFICATION_TESTS_FAILED and passes valid diffs', () => {
     const failed = verifyPrEvidence({
       changedFiles: ['src/fix.ts'],
@@ -259,7 +259,7 @@ describe('PR evidence verifier & repro-first verifier (S-436.1, S-436.2, S-436.4
     expect(valid.metrics.assertionsDelta).toBe(1)
   })
 
-  // case: S-436.4, S-436.5
+  // case: S-445.4, S-445.5
   it('enforces repro-first failing test before fix, attaches preview links, and rejects weakened repro tests', () => {
     const fixDiff = [
       'diff --git a/src/calc.ts b/src/calc.ts',
@@ -321,7 +321,7 @@ describe('PR evidence verifier & repro-first verifier (S-436.1, S-436.2, S-436.4
   })
 })
 
-describe('ADR-0069 Phase 4 reference workflow YAML templates', () => {
+describe('ADR-0071 Phase 4 reference workflow YAML templates', () => {
   for (const filename of REFERENCE_WORKFLOWS) {
     it(`parses ${filename} with WorkflowSpecSchema`, () => {
       const fullPath = resolve(REPO_ROOT, '.kb/workflows', filename)

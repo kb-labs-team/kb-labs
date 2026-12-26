@@ -3301,7 +3301,7 @@ export async function createServer(
     }
   });
 
-  // ── Internal Event Inbox query (ADR-0069 / P0-5) ──────────────────────────
+  // ── Internal Event Inbox query (ADR-0071 / P0-5) ──────────────────────────
   if (eventInboxStore) {
     app.post<{
       Body: {
@@ -3390,7 +3390,7 @@ export async function createServer(
     });
   }
 
-  // ── Production TriggerDispatcher (ADR-0069 / P0-1, P0-2, P0-5, P1-9) ─────
+  // ── Production TriggerDispatcher (ADR-0071 / P0-1, P0-2, P0-5, P1-9) ─────
   if (eventInboxStore && subscriptionStore && asyncDocs) {
     const dispatchTransport = projectServiceTransport ?? serviceTransport;
     const submitTimeoutMs = config.projectRequestTimeoutMs ?? 30_000;

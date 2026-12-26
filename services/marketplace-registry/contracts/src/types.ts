@@ -48,7 +48,7 @@ export interface PackageMeta {
 }
 
 // ---------------------------------------------------------------------------
-// Trigger templates (ADR-0069 / S-439.4)
+// Trigger templates (ADR-0071 / S-448.4)
 // ---------------------------------------------------------------------------
 
 export type TriggerTemplateSourcePreset =
@@ -294,7 +294,7 @@ export function diffTriggerTemplatePermissions(
 }
 
 // ---------------------------------------------------------------------------
-// Outbox records (ADR-0069 / S-432.1–.2)
+// Outbox records (ADR-0071 / S-441.1–.2)
 // ---------------------------------------------------------------------------
 
 export type MarketplaceOutboxEventType =

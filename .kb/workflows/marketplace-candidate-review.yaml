@@ -1,6 +1,6 @@
 name: marketplace-candidate-review
 version: 1.0.0
-description: Template workflow for reviewing a marketplace candidate package with operator approval and CAS promotion to stable (S-432). Bind real tarball verification and registry promotion commands before unattended enablement.
+description: Template workflow for reviewing a marketplace candidate package with operator approval and CAS promotion to stable (S-441). Bind real tarball verification and registry promotion commands before unattended enablement.
 
 on:
   manual: true

@@ -1,6 +1,6 @@
 /**
  * Durable outbox backed by platform.storage for Marketplace Registry events
- * (ADR-0069 / S-432.1–.2).
+ * (ADR-0071 / S-441.1–.2).
  */
 
 import { createHash, randomUUID } from 'node:crypto';
