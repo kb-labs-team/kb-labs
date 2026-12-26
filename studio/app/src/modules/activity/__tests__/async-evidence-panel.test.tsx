@@ -148,6 +148,41 @@ describe('AsyncEvidencePanel', () => {
     expect(runLink.getAttribute('href')).toBe('/p/workflows/runs/run_1');
   });
 
+  it('renders source, event, workflowRef, and requiredPermissions/derivedPermissions on Needs decision cards', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/trigger-proposals')) {
+        return {
+          proposals: [
+            {
+              proposalId: 'prop_perm_card',
+              title: 'Auto-fix broken CI',
+              reason: 'Repeated failures on master.',
+              source: 'conn:gh-main',
+              event: 'workflow_run.completed',
+              workflowRef: 'ci-failure-auto-fix',
+              requiredPermissions: ['workflows:run', 'connections:use'],
+              derivedPermissions: ['connections:use', 'repo:read'],
+            },
+          ],
+        };
+      }
+      if (path.endsWith('/correlations')) return { rollups: [] };
+      return {};
+    });
+
+    renderPanel();
+
+    const card = await screen.findByTestId('evidence-decision-card');
+    expect(card.textContent).toContain('conn:gh-main');
+    expect(card.textContent).toContain('workflow_run.completed');
+    expect(card.textContent).toContain('→ ci-failure-auto-fix');
+    expect(card.textContent).toContain('Permissions:');
+    expect(card.textContent).toContain('workflows:run');
+    expect(card.textContent).toContain('connections:use');
+    expect(card.textContent).toContain('repo:read');
+    expect(screen.getAllByText('connections:use')).toHaveLength(1);
+  });
+
   it('localizes headings and actions in Russian without raw jargon', async () => {
     localeState.current = 'ru';
     fetchMock.mockImplementation(async (path: string) => {

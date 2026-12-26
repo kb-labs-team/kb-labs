@@ -17,6 +17,8 @@ export interface AsyncDecisionCard {
   proposalId: string;
   title?: string;
   name?: string;
+  source?: string;
+  event?: string;
   workflowRef?: string;
   reason?: string;
   status?: string;
@@ -26,6 +28,30 @@ export interface AsyncDecisionCard {
   tokensUsed?: number;
   artifacts?: EvidenceArtifactChip[];
   requestedPermissions?: string[];
+  requiredPermissions?: string[];
+  derivedPermissions?: string[];
+}
+
+function collectProposalPermissions(card: AsyncDecisionCard): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of [
+    card.requiredPermissions,
+    card.derivedPermissions,
+    card.requestedPermissions,
+  ]) {
+    if (!list) {
+      continue;
+    }
+    for (const perm of list) {
+      const trimmed = perm.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
 }
 
 export interface CampaignRunItem {
@@ -240,6 +266,8 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
             {cards.map((card) => {
               const summaryChips = (card.artifacts ?? []).filter((artifact) => artifact.showInSummary !== false);
               const costPill = formatCostPill(card.costUsd, card.tokensUsed);
+              const permissions = collectProposalPermissions(card);
+              const hasRouteMeta = Boolean(card.source || card.event || card.workflowRef);
               const isBusy = busyId === card.proposalId;
 
               return (
@@ -256,6 +284,26 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                   </div>
 
                   {card.reason && <p className={styles.cardSummary}>{card.reason}</p>}
+
+                  {hasRouteMeta && (
+                    <div className={styles.metaRow}>
+                      {card.source && (
+                        <UITag variant="neutral">
+                          <code>{card.source}</code>
+                        </UITag>
+                      )}
+                      {card.event && (
+                        <UITag variant="info">
+                          <code>{card.event}</code>
+                        </UITag>
+                      )}
+                      {card.workflowRef && (
+                        <UITag variant="neutral">
+                          <code>{`→ ${card.workflowRef}`}</code>
+                        </UITag>
+                      )}
+                    </div>
+                  )}
 
                   {(summaryChips.length > 0 || costPill || card.previewUrl) && (
                     <div className={styles.metaRow}>
@@ -279,12 +327,17 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                     </div>
                   )}
 
-                  {card.requestedPermissions && card.requestedPermissions.length > 0 && (
-                    <ul className={styles.permissionList}>
-                      {card.requestedPermissions.map((perm) => (
-                        <li key={perm}>{perm}</li>
+                  {permissions.length > 0 && (
+                    <div className={styles.metaRow}>
+                      <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                        {ru ? 'Права:' : 'Permissions:'}
+                      </span>
+                      {permissions.map((perm) => (
+                        <UITag key={perm} variant="neutral">
+                          <code>{perm}</code>
+                        </UITag>
                       ))}
-                    </ul>
+                    </div>
                   )}
 
                   <div className={styles.actions}>

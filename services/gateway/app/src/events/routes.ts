@@ -247,12 +247,15 @@ export function registerEventEmitRoutes(
 
     // Hard-block authoritative system namespaces regardless of allowlist (S-433.1).
     if (isReservedEventNamespace(type)) {
-      return sendAuthError(
-        reply,
-        403,
-        'events.publish',
-        `Event type "${type}" belongs to a reserved system namespace and cannot be emitted via /api/v1/events/emit.`,
-      );
+      return reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: 'events.publish' },
+          message: `Event type "${type}" belongs to a reserved system namespace and cannot be emitted via /api/v1/events/emit.`,
+          hint: `Reserved namespaces (${RESERVED_EVENT_NAMESPACE_PREFIXES.join(', ')}) are emitted only by platform services. Emit a custom event type instead.`,
+          correlationId: String(request.id),
+        }),
+      });
     }
 
     // Fail-closed allowlist check against Platform App manifestPermissions.platform.events.

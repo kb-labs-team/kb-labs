@@ -41,6 +41,7 @@ import {
   type EventInboxStore,
 } from '@kb-labs/gateway-core';
 import { sendAuthError } from '../auth/error-response.js';
+import type { WebhookHistoryStore } from '../webhook/history-store.js';
 
 export interface ConnectionPatchInput {
   readonly enabled?: boolean;
@@ -56,6 +57,7 @@ export type ConnectionStoreWithOptionalUpdate = ConnectionStore & {
 export interface RegisterConnectionRoutesOptions {
   readonly connectionStore: ConnectionStoreWithOptionalUpdate;
   readonly eventInboxStore?: EventInboxStore;
+  readonly historyStore?: WebhookHistoryStore;
   /** Optional document database backing fallback for PATCH when ConnectionStore.update is absent. */
   readonly docs?: IDocumentDatabase;
   readonly baseUrl: string;
@@ -70,9 +72,11 @@ export interface RedactedConnectionRecord {
   readonly provider: string;
   readonly enabled: boolean;
   readonly auth: ConnectionAuthConfig;
+  readonly webhookUrl: string;
   readonly hasSecret: true;
   readonly hasPreviousSecret: boolean;
   readonly previousExpiresAt?: number;
+  readonly lastDeliveryAt?: number;
   readonly idempotencySource?: ConnectionIdempotencySource;
   readonly replayWindowSec?: number;
   readonly requireBodyHashCheck?: boolean;
@@ -118,16 +122,22 @@ function buildWebhookUrl(baseUrl: string, connectionId: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/webhooks/v1/${encodeURIComponent(connectionId)}`;
 }
 
-function redactConnection(record: ConnectionRecord): RedactedConnectionRecord {
+function redactConnection(
+  record: ConnectionRecord,
+  baseUrl: string,
+  lastDeliveryAt?: number,
+): RedactedConnectionRecord {
   return {
     connectionId: record.connectionId,
     tenantId: record.tenantId,
     provider: record.provider,
     enabled: record.enabled,
     auth: record.auth,
+    webhookUrl: buildWebhookUrl(baseUrl, record.connectionId),
     hasSecret: true,
     hasPreviousSecret: record.previousSecret !== undefined,
     ...(record.previousExpiresAt !== undefined ? { previousExpiresAt: record.previousExpiresAt } : {}),
+    ...(lastDeliveryAt !== undefined ? { lastDeliveryAt } : {}),
     ...(record.idempotencySource !== undefined ? { idempotencySource: record.idempotencySource } : {}),
     ...(record.replayWindowSec !== undefined ? { replayWindowSec: record.replayWindowSec } : {}),
     ...(record.requireBodyHashCheck !== undefined
@@ -139,6 +149,34 @@ function redactConnection(record: ConnectionRecord): RedactedConnectionRecord {
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
+}
+
+interface ConnectionDeliveryEntry {
+  readonly deliveryId: string;
+  readonly eventId: string;
+  readonly subscriptionId?: string;
+  readonly status: string;
+  readonly reason?: string;
+  readonly attempts?: number;
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
+async function resolveLastDeliveryAt(
+  historyStore: WebhookHistoryStore | undefined,
+  tenantId: string,
+  connectionId: string,
+): Promise<number | undefined> {
+  if (!historyStore) {
+    return undefined;
+  }
+  const records = await historyStore.listEndpoint(tenantId, `conn:${connectionId}`, 'webhook', null);
+  const delivered = records.find((record) => record.outcome.type === 'delivered');
+  if (!delivered) {
+    return undefined;
+  }
+  const parsed = Date.parse(delivered.receivedAt);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function docToConnectionRecord(doc: ConnectionDoc): ConnectionRecord {
@@ -263,7 +301,7 @@ export function registerConnectionRoutes(
   app: FastifyInstance,
   options: RegisterConnectionRoutesOptions,
 ): void {
-  const { connectionStore, eventInboxStore, docs, baseUrl, logger } = options;
+  const { connectionStore, eventInboxStore, historyStore, docs, baseUrl, logger } = options;
   const securedMode = options.securedMode ?? true;
   const now = options.now ?? Date.now;
 
@@ -276,9 +314,17 @@ export function registerConnectionRoutes(
     }
 
     const records = await connectionStore.listByTenant(auth.namespaceId);
-    return reply.code(200).send({
-      connections: records.map(redactConnection),
-    });
+    const connections = await Promise.all(
+      records.map(async (record) => {
+        const lastDeliveryAt = await resolveLastDeliveryAt(
+          historyStore,
+          auth.namespaceId,
+          record.connectionId,
+        );
+        return redactConnection(record, baseUrl, lastDeliveryAt);
+      }),
+    );
+    return reply.code(200).send({ connections });
   });
 
   // ── POST /api/v1/connections ────────────────────────────────────────────────
@@ -433,7 +479,7 @@ export function registerConnectionRoutes(
     });
 
     return reply.code(201).send({
-      connection: redactConnection(created),
+      connection: redactConnection(created, baseUrl),
       webhookUrl: buildWebhookUrl(baseUrl, created.connectionId),
       secret,
     });
@@ -455,8 +501,13 @@ export function registerConnectionRoutes(
         return sendNotFound(reply, String(request.id), connectionId);
       }
 
+      const lastDeliveryAt = await resolveLastDeliveryAt(
+        historyStore,
+        auth.namespaceId,
+        record.connectionId,
+      );
       return reply.code(200).send({
-        connection: redactConnection(record),
+        connection: redactConnection(record, baseUrl, lastDeliveryAt),
       });
     },
   );
@@ -517,8 +568,14 @@ export function registerConnectionRoutes(
         previousExpiresAt: updated.previousExpiresAt,
       });
 
+      const lastDeliveryAt = await resolveLastDeliveryAt(
+        historyStore,
+        auth.namespaceId,
+        updated.connectionId,
+      );
       return reply.code(200).send({
-        connection: redactConnection(updated),
+        connection: redactConnection(updated, baseUrl, lastDeliveryAt),
+        webhookUrl: buildWebhookUrl(baseUrl, updated.connectionId),
         secret: newSecret,
         previousExpiresAt: updated.previousExpiresAt,
       });
@@ -629,8 +686,13 @@ export function registerConnectionRoutes(
         return sendNotFound(reply, correlationId, connectionId);
       }
 
+      const lastDeliveryAt = await resolveLastDeliveryAt(
+        historyStore,
+        auth.namespaceId,
+        updated.connectionId,
+      );
       return reply.code(200).send({
-        connection: redactConnection(updated),
+        connection: redactConnection(updated, baseUrl, lastDeliveryAt),
       });
     },
   );
@@ -686,34 +748,77 @@ export function registerConnectionRoutes(
         return sendNotFound(reply, correlationId, connectionId);
       }
 
-      if (!eventInboxStore) {
+      if (!eventInboxStore && !historyStore) {
         return reply.code(200).send({ deliveries: [] });
       }
 
       const limit = parseLimit(request.query.limit);
       const expectedSource = `conn:${connectionId}`;
-      const allTenantDeliveries = await eventInboxStore.listDeliveries({
-        tenantId: auth.namespaceId,
-      });
+      const matched: Array<DeliveryRecord | ConnectionDeliveryEntry> = [];
+      const seenCorrelationIds = new Set<string>();
 
-      const eventSourceCache = new Map<string, string | null>();
-      const matched: DeliveryRecord[] = [];
-      for (const delivery of allTenantDeliveries) {
-        let source = eventSourceCache.get(delivery.eventId);
-        if (source === undefined) {
-          const eventRecord = await eventInboxStore.getEvent(delivery.eventId);
-          source = eventRecord ? eventRecord.event.source : null;
-          eventSourceCache.set(delivery.eventId, source);
-        }
-        if (source === expectedSource) {
-          matched.push(delivery);
-          if (matched.length >= limit) {
-            break;
+      if (eventInboxStore) {
+        const allTenantDeliveries = await eventInboxStore.listDeliveries({
+          tenantId: auth.namespaceId,
+        });
+
+        const eventSourceCache = new Map<string, { source: string | null; correlationId?: string }>();
+        for (const delivery of allTenantDeliveries) {
+          let meta = eventSourceCache.get(delivery.eventId);
+          if (meta === undefined) {
+            const eventRecord = await eventInboxStore.getEvent(delivery.eventId);
+            meta = eventRecord
+              ? { source: eventRecord.event.source, correlationId: eventRecord.event.correlationId }
+              : { source: null };
+            eventSourceCache.set(delivery.eventId, meta);
+          }
+          if (meta.source === expectedSource) {
+            matched.push(delivery);
+            if (meta.correlationId) {
+              seenCorrelationIds.add(meta.correlationId);
+            }
           }
         }
       }
 
-      return reply.code(200).send({ deliveries: matched });
+      if (historyStore) {
+        const historyRecords = await historyStore.listEndpoint(
+          auth.namespaceId,
+          `conn:${connectionId}`,
+          'webhook',
+          null,
+        );
+        for (const record of historyRecords) {
+          if (record.outcome.type === 'delivered' && seenCorrelationIds.has(record.correlationId)) {
+            continue;
+          }
+          const ts = Date.parse(record.receivedAt);
+          const createdAt = Number.isFinite(ts) ? ts : now();
+          const isDuplicate = record.handler.endsWith(':duplicate');
+          const status = record.outcome.type === 'delivered'
+            ? 'delivered'
+            : record.outcome.type === 'rejected'
+              ? (record.outcome.code === 'rate_limited' ? 'rate_limited' : 'rejected')
+              : 'dead_letter';
+          const reason = record.outcome.type !== 'delivered'
+            ? record.outcome.code
+            : isDuplicate
+              ? 'duplicate'
+              : undefined;
+          matched.push({
+            deliveryId: record.webhookId,
+            eventId: record.correlationId,
+            status,
+            ...(reason !== undefined ? { reason } : {}),
+            attempts: 1,
+            createdAt,
+            updatedAt: createdAt,
+          });
+        }
+      }
+
+      matched.sort((a, b) => b.createdAt - a.createdAt);
+      return reply.code(200).send({ deliveries: matched.slice(0, limit) });
     },
   );
 }

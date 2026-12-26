@@ -268,7 +268,7 @@ describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connecte
       expect(ingestor.accepted[0]?.connection.tenantId).toBe(TENANT_ID);
       expect(mockDispatcher.firstHostWithCapability).not.toHaveBeenCalled();
 
-      // (c) Replayed signed payload with spoofed X-GitHub-Delivery -> 403 replay_detected
+      // (c) Replayed signed payload with spoofed X-GitHub-Delivery -> 409 Conflict replay_detected
       const resReplay = await app.inject({
         method: 'POST',
         url: `/webhooks/v1/${CONN_ID}`,
@@ -280,10 +280,11 @@ describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connecte
         },
         payload: validPayload,
       });
-      expect(resReplay.statusCode).toBe(403);
+      expect(resReplay.statusCode).toBe(409);
       expect(resReplay.json()).toMatchObject({
         status: 'replay_rejected',
-        error: 'replay_detected',
+        code: 'replay_detected',
+        error: { code: 'KB_ACTIVITY_CONFLICT' },
       });
       expect(ingestor.accepted).toHaveLength(1);
     } finally {

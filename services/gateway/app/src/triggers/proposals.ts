@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
-import type { ILogger } from '@kb-labs/core-platform';
+import { createErrorEnvelope, type ILogger } from '@kb-labs/core-platform';
 import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import { sendAuthError } from '../auth/error-response.js';
@@ -50,7 +50,7 @@ const FORBIDDEN_APPROVAL_SOURCES = new Set<string>([
   'automation',
 ]);
 
-const DEFAULT_WORKFLOW_PERMISSIONS = ['workflows:run'] as const;
+const DEFAULT_WORKFLOW_PERMISSIONS = ['workflows:write'] as const;
 
 export interface TriggerProposalRecord {
   readonly proposalId: string;
@@ -183,9 +183,6 @@ function deriveRequiredPermissions(input: {
   if (input.operation === 'create' || input.operation === 'update' || input.operation === 'enable') {
     for (const def of DEFAULT_WORKFLOW_PERMISSIONS) {
       perms.add(def);
-    }
-    if (input.connectionId || input.source?.startsWith('conn:')) {
-      perms.add('connections:use');
     }
   }
   for (const perm of input.derivedPermissions ?? []) {
@@ -501,10 +498,30 @@ function sendProposalError(
   code: string,
   message: string,
 ): FastifyReply {
+  const error = statusCode === 400
+    ? createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+        message,
+        hint: 'Check the proposal request fields and retry.',
+      })
+    : statusCode === 403
+      ? createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: 'trigger-proposals:approve' },
+          message,
+          hint: 'Sign in as an interactive human operator in Studio and retry.',
+        })
+      : statusCode === 404
+        ? createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+            message,
+            hint: 'Verify the proposal or trigger identifier and project scope, then retry.',
+          })
+        : createErrorEnvelope('KB_RUNTIME_WORKFLOW_CONFLICT', {
+            message,
+            hint: 'Reload the proposal and target trigger to get the latest revision, then retry.',
+          });
   return reply.code(statusCode).send({
     ok: false,
     code,
-    error: { code, message },
+    error,
   });
 }
 

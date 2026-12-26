@@ -184,6 +184,67 @@ describe('PlatformConnectionsPage', () => {
     expect(document.body.textContent ?? '').not.toMatch(JARGON_PATTERN);
   });
 
+  it('preserves Gateway webhookUrl on card Copy URL and Rotate banner instead of Studio origin', { timeout: 30000 }, async () => {
+    const gatewayUrl = 'http://localhost:4050/webhooks/v1/gh-gw';
+    const rotatedGatewayUrl = 'http://localhost:4050/webhooks/v1/gh-gw';
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    try {
+      fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+        if (path === '/v1/connections' && !init?.method) {
+          return {
+            connections: [
+              makeConnection({
+                connectionId: 'gh-gw',
+                webhookUrl: gatewayUrl,
+              }),
+            ],
+          };
+        }
+        if (path === '/v1/connections/gh-gw/rotate' && init?.method === 'POST') {
+          return {
+            connection: makeConnection({
+              connectionId: 'gh-gw',
+              webhookUrl: rotatedGatewayUrl,
+              hasPreviousSecret: true,
+              previousExpiresAt: Date.now() + 3_600_000,
+            }),
+            secret: ['whsec', 'gw', 'rotated'].join('_'),
+            previousExpiresAt: Date.now() + 3_600_000,
+          };
+        }
+        return { deliveries: [] };
+      });
+
+      renderPage();
+
+      expect(await screen.findByText(gatewayUrl)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Copy URL' }));
+      await waitFor(() => {
+        expect(writeTextMock).toHaveBeenCalledWith(gatewayUrl);
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }));
+      expect(await screen.findByText('Rotate signing secret?')).toBeTruthy();
+      const modalButtons = screen.getAllByRole('button', { name: 'Rotate secret' });
+      fireEvent.click(modalButtons[modalButtons.length - 1]!);
+
+      const secretPanel = await screen.findByTestId('revealed-secret-panel');
+      expect(secretPanel.textContent).toContain(rotatedGatewayUrl);
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: originalClipboard,
+        configurable: true,
+      });
+    }
+  });
+
   it('localizes headings, presets, and empty states in Russian without raw jargon', async () => {
     localeState.current = 'ru';
     fetchMock.mockResolvedValue({ connections: [] });
