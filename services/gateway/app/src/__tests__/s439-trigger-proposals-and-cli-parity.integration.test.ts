@@ -799,4 +799,142 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     });
     expect(forbiddenRes.statusCode).toBe(403);
   });
+
+  // case: S-439.3
+  it('binds unique per-trigger grants for the same workflow, updates grants on PATCH, and enforces durable CAS proposal claims', async () => {
+    const ctx = await buildTestApp({ securedMode: true });
+    ctx.setAuth(makeAuth({ source: 'browser-session', userId: 'human-op' }));
+
+    // 1. Two triggers targeting the exact same workflow without explicit subscriptionId
+    //    must get distinct subscriptionIds and distinct automationGrants (never overwriting each other).
+    const createA = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj-1/triggers',
+      payload: {
+        source: 'conn:gh',
+        event: 'github.push',
+        workflowRef: 'workflows/shared.yml@master',
+        derivedGrant: {
+          allowedPluginIds: ['plugin-a'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+        },
+      },
+    });
+    const createB = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj-1/triggers',
+      payload: {
+        source: 'conn:gh',
+        event: 'github.pull_request',
+        workflowRef: 'workflows/shared.yml@master',
+        derivedGrant: {
+          allowedPluginIds: ['plugin-b'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_WRITE],
+        },
+      },
+    });
+    expect(createA.statusCode).toBe(201);
+    expect(createB.statusCode).toBe(201);
+    const subA = (createA.json() as { trigger: { subscriptionId: string; grantId: string } }).trigger;
+    const subB = (createB.json() as { trigger: { subscriptionId: string; grantId: string } }).trigger;
+    expect(subA.subscriptionId).not.toBe(subB.subscriptionId);
+    expect(subA.grantId).not.toBe(subB.grantId);
+
+    const grantA = await ctx.automationGrants.getGrant('tenant-1', subA.grantId);
+    const grantB = await ctx.automationGrants.getGrant('tenant-1', subB.grantId);
+    expect(grantA?.automationId).toBe(subA.subscriptionId);
+    expect(grantA?.allowedPermissions).toEqual([PERMISSIONS.WORKFLOWS_READ]);
+    expect(grantB?.automationId).toBe(subB.subscriptionId);
+    expect(grantB?.allowedPermissions).toEqual([PERMISSIONS.WORKFLOWS_WRITE]);
+
+    // 2. PATCH with derivedGrant updates trigger A's grant without affecting trigger B
+    const patchRes = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/projects/proj-1/triggers/${subA.subscriptionId}`,
+      payload: {
+        workflowRef: 'workflows/shared-v2.yml@master',
+        derivedGrant: {
+          allowedPluginIds: ['plugin-a', 'plugin-c'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.PROJECTS_READ],
+        },
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    const updatedGrantA = await ctx.automationGrants.getGrant('tenant-1', subA.grantId);
+    expect(updatedGrantA?.allowedPluginIds).toEqual(['plugin-a', 'plugin-c']);
+    expect(updatedGrantA?.allowedPermissions).toEqual([
+      PERMISSIONS.WORKFLOWS_READ,
+      PERMISSIONS.PROJECTS_READ,
+    ]);
+    const untouchedGrantB = await ctx.automationGrants.getGrant('tenant-1', subB.grantId);
+    expect(untouchedGrantB?.allowedPermissions).toEqual([PERMISSIONS.WORKFLOWS_WRITE]);
+
+    // 3. Durable CAS claim: pending -> approving allows only one winner, revert returns to pending,
+    //    and finalizeApproved transitions approving -> approved.
+    const prop = await ctx.proposals.create({
+      tenantId: 'tenant-1',
+      projectId: 'proj-1',
+      operation: 'create',
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workflows/cas.yml@master',
+      reason: 'Verify durable CAS claim',
+      proposedBy: 'agent-1',
+    });
+    const [claim1, claim2] = await Promise.all([
+      ctx.proposals.claimForApproval({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        proposalId: prop.proposalId,
+        expectedRevision: 1,
+      }),
+      ctx.proposals.claimForApproval({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        proposalId: prop.proposalId,
+        expectedRevision: 1,
+      }),
+    ]);
+    const winners = [claim1, claim2].filter((c) => c !== null);
+    expect(winners).toHaveLength(1);
+    expect(winners[0]!.status).toBe('approving');
+    expect(winners[0]!.revision).toBe(2);
+
+    // Concurrent HTTP approve while proposal is in 'approving' returns 409
+    const duringClaim = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/projects/proj-1/trigger-proposals/${prop.proposalId}/approve`,
+      payload: {},
+    });
+    expect(duringClaim.statusCode).toBe(409);
+
+    // Revert restores pending state with bumped revision
+    const reverted = await ctx.proposals.revertApprovalClaim({
+      tenantId: 'tenant-1',
+      projectId: 'proj-1',
+      proposalId: prop.proposalId,
+      expectedRevision: winners[0]!.revision,
+    });
+    expect(reverted?.status).toBe('pending');
+    expect(reverted?.revision).toBe(3);
+
+    // Re-claim and approve via HTTP endpoint succeeds cleanly and binds automationId === subscriptionId
+    const finalApprove = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/projects/proj-1/trigger-proposals/${prop.proposalId}/approve`,
+      payload: { expectedRevision: 3 },
+    });
+    expect(finalApprove.statusCode).toBe(200);
+    const approvedBody = finalApprove.json() as {
+      proposal: { status: string; revision: number; createdSubscriptionId: string };
+      subscription: { subscriptionId: string; grantId: string };
+    };
+    expect(approvedBody.proposal.status).toBe('approved');
+    expect(approvedBody.proposal.revision).toBe(4);
+    const proposalGrant = await ctx.automationGrants.getGrant(
+      'tenant-1',
+      approvedBody.subscription.grantId,
+    );
+    expect(proposalGrant?.automationId).toBe(approvedBody.subscription.subscriptionId);
+  });
 });

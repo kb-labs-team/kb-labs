@@ -516,4 +516,114 @@ describe('EventInboxStore', () => {
     expect(secondFanout.created).toHaveLength(0);
     expect(secondFanout.existing).toHaveLength(2);
   });
+
+  // case: S-431.2
+  it('rejects events outside replayWindowSec and checks bodyHash on concurrent duplicate-key race', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const store = new EventInboxStore({ docs, now: () => now });
+
+    // Stale timestamp outside 300s replay window is rejected before persisting
+    const stale = await store.ingestEvent({
+      event: makeEvent({ id: 'evt-stale-ts' }),
+      dedupKey: 'conn:conn-gh-1:deliv-stale',
+      bodyHash: 'sha256:stale',
+      eventTimestampMs: now - 301_000,
+      replayWindowSec: 300,
+    });
+    expect(stale).toEqual({ status: 'replay_rejected', reason: 'timestamp_outside_window' });
+    expect(await store.listDeliveries()).toHaveLength(0);
+
+    // Future timestamp outside replay window is also rejected
+    const future = await store.ingestEvent({
+      event: makeEvent({ id: 'evt-future-ts' }),
+      dedupKey: 'conn:conn-gh-1:deliv-future',
+      bodyHash: 'sha256:future',
+      eventTimestampMs: now + 301_000,
+      replayWindowSec: 300,
+    });
+    expect(future).toEqual({ status: 'replay_rejected', reason: 'timestamp_outside_window' });
+
+    // Timestamp inside replay window succeeds
+    const valid = await store.ingestEvent({
+      event: makeEvent({ id: 'evt-fresh-ts' }),
+      dedupKey: 'conn:conn-gh-1:deliv-fresh',
+      bodyHash: 'sha256:original',
+      eventTimestampMs: now - 60_000,
+      replayWindowSec: 300,
+    });
+    expect(valid.status).toBe('accepted');
+
+    // Simulate concurrent unique-index race where findEventDocByDedupKey initially misses,
+    // another writer commits same dedupKey with a different bodyHash, and insertOne throws E11000.
+    const originalFind = docs.find.bind(docs);
+    const originalInsert = docs.insertOne.bind(docs);
+    let racedOnce = false;
+    const findSpy = vi.spyOn(docs, 'find').mockImplementation(async (...args) => {
+      const [collection, filter] = args;
+      if (
+        !racedOnce &&
+        collection === 'event_inbox' &&
+        filter &&
+        typeof filter === 'object' &&
+        'dedupKey' in filter
+      ) {
+        racedOnce = true;
+        return [];
+      }
+      return originalFind(...args);
+    });
+    const insertSpy = vi.spyOn(docs, 'insertOne').mockRejectedValueOnce(new Error('duplicate key'));
+
+    const raced = await store.ingestEvent({
+      event: makeEvent({ id: 'evt-tampered-race' }),
+      dedupKey: 'conn:conn-gh-1:deliv-fresh',
+      bodyHash: 'sha256:tampered',
+      requireBodyHashCheck: true,
+    });
+    expect(raced.status).toBe('replay_rejected');
+    if (raced.status === 'replay_rejected') {
+      expect(raced.reason).toBe('body_hash_mismatch');
+    }
+    findSpy.mockRestore();
+    insertSpy.mockImplementation(originalInsert);
+  });
+
+  // case: S-438.1
+  it('fences markAdmitted, markSuppressed, and markFailed by leaseOwner so expired workers cannot overwrite another worker', async () => {
+    let now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const store = new EventInboxStore({ docs, now: () => now });
+
+    const ingest = await store.ingestEvent({
+      event: makeEvent({ id: 'evt-fence-1' }),
+      dedupKey: 'src:conn:conn-gh-1:evt-fence-1',
+    });
+    if (ingest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
+    const fanout = await store.fanoutEvent(ingest.eventId, [makeSubscription()], { now });
+    const deliveryId = fanout.created[0]!.deliveryId;
+
+    // Worker A claims with 10s lease
+    const claimA = await store.claimDelivery({ deliveryId, workerId: 'worker-a', leaseMs: 10_000, now });
+    expect(claimA?.leaseOwner).toBe('worker-a');
+
+    // Lease expires and Worker B reclaims
+    now += 11_000;
+    const claimB = await store.claimDelivery({ deliveryId, workerId: 'worker-b', leaseMs: 10_000, now });
+    expect(claimB?.leaseOwner).toBe('worker-b');
+
+    // Stale Worker A cannot settle the delivery via any fenced method
+    await expect(store.markAdmitted(deliveryId, 'run-stale', now, 'worker-a')).rejects.toThrow(/lease/i);
+    await expect(store.markSuppressed(deliveryId, 'paused', now, 'worker-a')).rejects.toThrow(/lease/i);
+    await expect(
+      store.markFailed(deliveryId, { error: 'late failure', now, leaseOwner: 'worker-a' }),
+    ).rejects.toThrow(/lease/i);
+
+    // Current lease holder Worker B succeeds cleanly
+    const admitted = await store.markAdmitted(deliveryId, 'run-winner', now, 'worker-b');
+    expect(admitted.status).toBe('admitted');
+    expect(admitted.runId).toBe('run-winner');
+  });
 });

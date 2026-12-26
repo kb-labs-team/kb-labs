@@ -1,6 +1,6 @@
 name: repro-first-bug-triage
 version: 1.0.0
-description: Repro-first bug triage requiring a failing regression test and before/after previews before proposing a fix (S-436.4, S-436.5).
+description: Template workflow for repro-first bug triage requiring a failing regression test and before/after previews before proposing a fix (S-436.4, S-436.5). Bind project repro, fix, and preview commands before unattended enablement.
 
 on:
   manual: true
@@ -43,12 +43,19 @@ jobs:
     runsOn: sandbox
     steps:
       - id: write_repro
-        name: Create failing regression test
+        name: Template review — bind failing regression test command
         phase: reproduce
         env:
           BUG_ID: '${{ inputs.bugId }}'
           BASE_SHA: '${{ inputs.baseSha }}'
-        run: node -e "console.log('repro test creation for', process.env.BUG_ID)"
+        run: |
+          node -e '
+            const bugId = (process.env.BUG_ID || "").trim();
+            const baseSha = (process.env.BASE_SHA || "").trim();
+            console.error(`TEMPLATE_ACTION_REQUIRED: bind failing regression test command for ${bugId || "<unset>"} on ${baseSha || "<unset>"} before unattended enablement.`);
+            console.log("::kb-output::" + JSON.stringify({ reproduced: "false", status: "TEMPLATE_ACTION_REQUIRED" }));
+            process.exit(1);
+          '
 
       - id: repro_gate
         name: Require deterministic reproduction failure
@@ -73,10 +80,21 @@ jobs:
             source: outputs.url
             label: Before Preview
             showInSummary: true
-        run: printf '%s\n' "${BEFORE_PREVIEW_URL}"
+        run: |
+          node -e '
+            const rawUrl = (process.env.BEFORE_PREVIEW_URL || "").trim();
+            if (rawUrl) {
+              const parsed = new URL(rawUrl);
+              if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+                console.error(`Invalid beforePreviewUrl protocol: ${parsed.protocol}`);
+                process.exit(1);
+              }
+            }
+            console.log("::kb-output::" + JSON.stringify({ url: rawUrl }));
+          '
 
       - id: apply_fix
-        name: Apply fix and verify regression test passes
+        name: Run regression test suite (bind fix step before unattended use)
         phase: fix
         env:
           BUG_ID: '${{ inputs.bugId }}'
@@ -91,7 +109,7 @@ jobs:
         run: pnpm test
 
       - id: capture_after_preview
-        name: Record after preview evidence
+        name: Template review — bind after preview capture command
         phase: fix
         env:
           BUG_ID: '${{ inputs.bugId }}'
@@ -101,13 +119,19 @@ jobs:
             source: outputs.url
             label: After Preview
             showInSummary: true
-        run: node -e "console.log('after preview placeholder for', process.env.BUG_ID)"
+        run: |
+          node -e '
+            const bugId = (process.env.BUG_ID || "").trim();
+            console.error(`TEMPLATE_ACTION_REQUIRED: bind after-preview deployment/capture command for ${bugId || "<unset>"} before unattended enablement.`);
+            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED", url: "" }));
+            process.exit(1);
+          '
 
       - id: approve_fix
-        name: Approve repro-verified bug fix
+        name: Template review — approve repro-first bug fix
         phase: review
         uses: builtin:approval
         with:
           message: |
-            Bug ${{ inputs.bugId }} reproduced deterministically and fixed.
-            Compare the before and after preview links and verification report before opening/merging the PR.
+            Template review — bind project check command before unattended enablement.
+            Verify real reproduction failure, passing regression test output, and before/after previews for bug ${{ inputs.bugId }} before opening or merging a PR.

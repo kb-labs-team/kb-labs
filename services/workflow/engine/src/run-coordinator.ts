@@ -18,6 +18,7 @@ import type {
 } from './types'
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 1000 * 60 * 60 * 24 // 24h
+const PENDING_ADMISSION_RESERVATION_TTL_MS = 30_000
 const ADMISSION_POLL_MAX_ATTEMPTS = 25
 const ADMISSION_POLL_BASE_MS = 10
 const ADMISSION_POLL_MAX_MS = 100
@@ -165,11 +166,15 @@ export class RunCoordinator {
       const now = new Date().toISOString()
 
       if (admissionKey) {
+        const pendingTtlMs = Math.min(
+          PENDING_ADMISSION_RESERVATION_TTL_MS,
+          this.idempotencyTtlMs,
+        )
         const claimed = await withCacheKeyLock(this.cache, admissionKey, () =>
           this.cache.setIfNotExists(
             admissionKey,
             runId,
-            this.idempotencyTtlMs,
+            pendingTtlMs,
           ),
         )
         if (!claimed) {
@@ -222,6 +227,7 @@ export class RunCoordinator {
               const run = this.buildInitialRun(input, runId, now)
               await this.stateStore.saveRun(run)
               runPersisted = true
+              await this.promoteAdmissionKey(admissionKey, run.id)
               await this.concurrencyManager.enqueue(input.concurrencyGroup, run.id)
               this.logger.info('Automation run queued by concurrency policy', {
                 runId: run.id,
@@ -264,6 +270,7 @@ export class RunCoordinator {
         const run = this.buildInitialRun(input, runId, now)
         await this.stateStore.saveRun(run)
         runPersisted = true
+        await this.promoteAdmissionKey(admissionKey, run.id)
 
         this.logger.info('Automation workflow run admitted', {
           runId: run.id,
@@ -357,6 +364,21 @@ export class RunCoordinator {
     throw new Error(
       `Timed out waiting for admitted run ${lastClaimedRunId ?? 'unknown'} for admission key ${admissionKey}`,
     )
+  }
+
+  private async promoteAdmissionKey(
+    admissionKey: string | undefined,
+    runId: string,
+  ): Promise<void> {
+    if (!admissionKey) {
+      return
+    }
+    await withCacheKeyLock(this.cache, admissionKey, async () => {
+      const current = await this.cache.get<string>(admissionKey)
+      if (current === runId) {
+        await this.cache.set(admissionKey, runId, this.idempotencyTtlMs)
+      }
+    })
   }
 
   private async releaseAdmissionKey(

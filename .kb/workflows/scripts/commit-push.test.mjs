@@ -185,4 +185,72 @@ describe('pushBranchSafe (S-431.5)', () => {
     assert.ok(!pushedCommands[0].includes('--force'), 'must never pass bare --force');
     assert.equal(git(remoteDir, ['rev-parse', 'refs/heads/codex/new-branch']), headSha);
   });
+
+  // case: S-431.5
+  it('throws on git ls-remote failure instead of treating it as a missing remote ref', () => {
+    const { workDir } = createRepoWithBareRemote();
+    const runCmd = makeRunCmd(workDir);
+    const pushedCommands = [];
+
+    const failingRunCmd = (cmd, args = [], opts = {}) => {
+      if (cmd === 'git' && args[0] === 'ls-remote') {
+        return {
+          status: 128,
+          stdout: '',
+          stderr: 'fatal: could not read from remote repository',
+        };
+      }
+      if (cmd === 'git' && args[0] === 'push') {
+        pushedCommands.push(args);
+      }
+      return runCmd(cmd, args, opts);
+    };
+
+    assert.throws(
+      () =>
+        pushBranchSafe({
+          branchName: 'main',
+          remote: 'origin',
+          runCmd: failingRunCmd,
+        }),
+      (err) => {
+        assert.equal(err.code, 'KB_GIT_LS_REMOTE_FAILED');
+        assert.match(err.message, /could not read from remote repository/);
+        return true;
+      },
+    );
+    assert.equal(pushedCommands.length, 0, 'must not attempt git push when ls-remote fails');
+  });
+
+  // case: S-431.5
+  it('throws KB_GIT_PUSH_CONFLICT when expectedHead is supplied but remote ref is missing', () => {
+    const { workDir, initialSha } = createRepoWithBareRemote();
+    const runCmd = makeRunCmd(workDir);
+    const pushedCommands = [];
+
+    const trackingRunCmd = (cmd, args = [], opts = {}) => {
+      if (cmd === 'git' && args[0] === 'push') {
+        pushedCommands.push(args);
+      }
+      return runCmd(cmd, args, opts);
+    };
+
+    assert.throws(
+      () =>
+        pushBranchSafe({
+          branchName: 'codex/deleted-branch',
+          expectedHead: initialSha,
+          remote: 'origin',
+          runCmd: trackingRunCmd,
+        }),
+      (err) => {
+        assert.equal(err.code, 'KB_GIT_PUSH_CONFLICT');
+        assert.equal(err.details.branchName, 'codex/deleted-branch');
+        assert.equal(err.details.expectedHead, initialSha);
+        assert.equal(err.details.remoteSha, null);
+        return true;
+      },
+    );
+    assert.equal(pushedCommands.length, 0, 'must not push when expectedHead ref does not exist on remote');
+  });
 });

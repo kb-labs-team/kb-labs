@@ -92,13 +92,33 @@ export interface IEventInboxForTriggers {
     expiredDeliveryIds: string[];
     claimedDeliveries: DeliveryRecord[];
   }>;
-  markAdmitted(deliveryId: string, runId: string, now?: number): Promise<DeliveryRecord>;
-  markSuppressed(deliveryId: string, reason: string, now?: number): Promise<DeliveryRecord>;
-  markRejected?(deliveryId: string, reason: string, now?: number): Promise<DeliveryRecord>;
-  markExpired?(deliveryId: string, reason: string, now?: number): Promise<DeliveryRecord>;
+  markAdmitted(
+    deliveryId: string,
+    runId: string,
+    now?: number,
+    leaseOwner?: string,
+  ): Promise<DeliveryRecord>;
+  markSuppressed(
+    deliveryId: string,
+    reason: string,
+    now?: number,
+    leaseOwner?: string,
+  ): Promise<DeliveryRecord>;
+  markRejected?(
+    deliveryId: string,
+    reason: string,
+    now?: number,
+    leaseOwner?: string,
+  ): Promise<DeliveryRecord>;
+  markExpired?(
+    deliveryId: string,
+    reason: string,
+    now?: number,
+    leaseOwner?: string,
+  ): Promise<DeliveryRecord>;
   markFailed(
     deliveryId: string,
-    input: { error: string; retryable?: boolean; reason?: string; now?: number },
+    input: { error: string; retryable?: boolean; reason?: string; now?: number; leaseOwner?: string },
   ): Promise<DeliveryRecord>;
   listDeliveries?(filter?: {
     eventId?: string;
@@ -150,11 +170,22 @@ export interface IAutomationSubmitter {
 
 export type AutomationSubmitFn = (input: SubmitAutomationInput) => Promise<SubmitAutomationResult>;
 
+export interface RunAdmittedInfo {
+  readonly correlationId: string;
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly runId: string;
+  readonly workflowId: string;
+  readonly startedAt: string;
+  readonly triggerId: string;
+}
+
 export interface TriggerDispatcherOptions {
   readonly eventInbox: IEventInboxForTriggers;
   readonly subscriptions: ISubscriptionReader;
   readonly loopGuard?: ITriggerLoopGuard;
   readonly submitAutomation: IAutomationSubmitter | AutomationSubmitFn;
+  readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
   readonly eventBus?: IEventBus;
   readonly workerId: string;
   readonly leaseMs?: number;
@@ -438,6 +469,7 @@ export class TriggerDispatcher {
   private readonly subscriptions: ISubscriptionReader;
   private readonly loopGuard?: ITriggerLoopGuard;
   private readonly submitFn: AutomationSubmitFn;
+  private readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
   private readonly eventBus?: IEventBus;
   private readonly workerId: string;
   private readonly leaseMs: number;
@@ -458,6 +490,7 @@ export class TriggerDispatcher {
       typeof options.submitAutomation === 'function'
         ? options.submitAutomation
         : (input) => (options.submitAutomation as IAutomationSubmitter).submitAutomation(input);
+    this.onRunAdmitted = options.onRunAdmitted;
     this.eventBus = options.eventBus;
     this.workerId = options.workerId;
     this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
@@ -518,12 +551,16 @@ export class TriggerDispatcher {
     }
   }
 
-  private async expireOrSuppressDeleted(deliveryId: string, ts: number): Promise<void> {
+  private async expireOrSuppressDeleted(
+    deliveryId: string,
+    ts: number,
+    leaseOwner?: string,
+  ): Promise<void> {
     if (this.eventInbox.markExpired) {
-      await this.eventInbox.markExpired(deliveryId, 'subscription_deleted', ts);
+      await this.eventInbox.markExpired(deliveryId, 'subscription_deleted', ts, leaseOwner);
       return;
     }
-    await this.eventInbox.markSuppressed(deliveryId, 'subscription_deleted', ts);
+    await this.eventInbox.markSuppressed(deliveryId, 'subscription_deleted', ts, leaseOwner);
   }
 
   private async runSingleTick(): Promise<TriggerDispatcherTickResult> {
@@ -550,34 +587,68 @@ export class TriggerDispatcher {
     });
 
     for (const delivery of swept.claimedDeliveries) {
+      const leaseOwner = delivery.leaseOwner;
       const subscription = await this.subscriptions.getById(delivery.subscriptionId);
       if (!subscription || subscription.deletedAt !== undefined) {
-        await this.expireOrSuppressDeleted(delivery.deliveryId, ts);
-        suppressed.push({ deliveryId: delivery.deliveryId, reason: 'subscription_deleted' });
+        try {
+          await this.expireOrSuppressDeleted(delivery.deliveryId, ts, leaseOwner);
+          suppressed.push({ deliveryId: delivery.deliveryId, reason: 'subscription_deleted' });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to settle deleted-subscription delivery (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
         continue;
       }
 
       if (!subscription.enabled) {
-        await this.eventInbox.markSuppressed(delivery.deliveryId, 'paused', ts);
-        suppressed.push({ deliveryId: delivery.deliveryId, reason: 'paused' });
+        try {
+          await this.eventInbox.markSuppressed(delivery.deliveryId, 'paused', ts, leaseOwner);
+          suppressed.push({ deliveryId: delivery.deliveryId, reason: 'paused' });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark delivery paused (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
         continue;
       }
 
       if (subscription.admissionPausedBy) {
-        await this.eventInbox.markSuppressed(delivery.deliveryId, 'admission_paused', ts);
-        suppressed.push({ deliveryId: delivery.deliveryId, reason: 'admission_paused' });
+        try {
+          await this.eventInbox.markSuppressed(delivery.deliveryId, 'admission_paused', ts, leaseOwner);
+          suppressed.push({ deliveryId: delivery.deliveryId, reason: 'admission_paused' });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark delivery admission_paused (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
         continue;
       }
 
       const eventRecord = await this.eventInbox.getEvent(delivery.eventId);
       if (!eventRecord) {
         const error = `Event "${delivery.eventId}" not found in inbox`;
-        await this.eventInbox.markFailed(delivery.deliveryId, {
-          error,
-          retryable: false,
-          reason: 'event_missing',
-          now: ts,
-        });
+        try {
+          await this.eventInbox.markFailed(delivery.deliveryId, {
+            error,
+            retryable: false,
+            reason: 'event_missing',
+            now: ts,
+            ...(leaseOwner !== undefined ? { leaseOwner } : {}),
+          });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark missing-event delivery failed (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
         failed.push({ deliveryId: delivery.deliveryId, error });
         continue;
       }
@@ -595,8 +666,16 @@ export class TriggerDispatcher {
         subscription.resumedAt !== null &&
         eventTime < subscription.resumedAt
       ) {
-        await this.eventInbox.markSuppressed(delivery.deliveryId, 'missed_while_paused', ts);
-        suppressed.push({ deliveryId: delivery.deliveryId, reason: 'missed_while_paused' });
+        try {
+          await this.eventInbox.markSuppressed(delivery.deliveryId, 'missed_while_paused', ts, leaseOwner);
+          suppressed.push({ deliveryId: delivery.deliveryId, reason: 'missed_while_paused' });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark delivery missed_while_paused (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
         continue;
       }
 
@@ -608,8 +687,16 @@ export class TriggerDispatcher {
           now: ts,
         });
         if (!guardResult.allowed) {
-          await this.eventInbox.markSuppressed(delivery.deliveryId, guardResult.reason, ts);
-          suppressed.push({ deliveryId: delivery.deliveryId, reason: guardResult.reason });
+          try {
+            await this.eventInbox.markSuppressed(delivery.deliveryId, guardResult.reason, ts, leaseOwner);
+            suppressed.push({ deliveryId: delivery.deliveryId, reason: guardResult.reason });
+          } catch (settleErr) {
+            this.logger?.warn('TriggerDispatcher failed to mark loop-guarded delivery suppressed (possible lease loss)', {
+              deliveryId: delivery.deliveryId,
+              leaseOwner,
+              error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+            });
+          }
           continue;
         }
       }
@@ -620,8 +707,9 @@ export class TriggerDispatcher {
       const concurrencyPolicy: SubscriptionConcurrencyPolicy =
         subscription.concurrencyPolicy ?? 'skip';
 
+      let result: SubmitAutomationResult;
       try {
-        const result = await this.submitFn({
+        result = await this.submitFn({
           tenantId: subscription.tenantId,
           projectId: subscription.projectId,
           subscriptionId: subscription.subscriptionId,
@@ -641,23 +729,70 @@ export class TriggerDispatcher {
           ...(event.causationDepth !== undefined ? { causationDepth: event.causationDepth } : {}),
           now: ts,
         });
-
-        if (result.status === 'admitted' || result.status === 'reused' || result.status === 'queued') {
-          await this.eventInbox.markAdmitted(delivery.deliveryId, result.runId, ts);
-          admitted.push(delivery.deliveryId);
-        } else {
-          const reason = result.reason ?? 'concurrency_skip';
-          await this.eventInbox.markSuppressed(delivery.deliveryId, reason, ts);
-          suppressed.push({ deliveryId: delivery.deliveryId, reason });
-        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        await this.eventInbox.markFailed(delivery.deliveryId, {
-          error: message,
-          retryable: true,
-          now: ts,
-        });
+        try {
+          await this.eventInbox.markFailed(delivery.deliveryId, {
+            error: message,
+            retryable: true,
+            now: ts,
+            ...(leaseOwner !== undefined ? { leaseOwner } : {}),
+          });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark delivery failed (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
         failed.push({ deliveryId: delivery.deliveryId, error: message });
+        continue;
+      }
+
+      if (result.status === 'admitted' || result.status === 'reused' || result.status === 'queued') {
+        try {
+          await this.eventInbox.markAdmitted(delivery.deliveryId, result.runId, ts, leaseOwner);
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark delivery admitted (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            runId: result.runId,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+          continue;
+        }
+        admitted.push(delivery.deliveryId);
+        if (this.onRunAdmitted) {
+          try {
+            await this.onRunAdmitted({
+              correlationId: event.correlationId ?? event.id,
+              tenantId: subscription.tenantId,
+              projectId: subscription.projectId,
+              runId: result.runId,
+              workflowId: subscription.workflowRef,
+              startedAt: new Date(ts).toISOString(),
+              triggerId: subscription.subscriptionId,
+            });
+          } catch (rollupErr) {
+            this.logger?.warn('TriggerDispatcher onRunAdmitted callback failed', {
+              deliveryId: delivery.deliveryId,
+              runId: result.runId,
+              error: rollupErr instanceof Error ? rollupErr.message : String(rollupErr),
+            });
+          }
+        }
+      } else {
+        const reason = result.reason ?? 'concurrency_skip';
+        try {
+          await this.eventInbox.markSuppressed(delivery.deliveryId, reason, ts, leaseOwner);
+          suppressed.push({ deliveryId: delivery.deliveryId, reason });
+        } catch (settleErr) {
+          this.logger?.warn('TriggerDispatcher failed to mark delivery suppressed (possible lease loss)', {
+            deliveryId: delivery.deliveryId,
+            leaseOwner,
+            error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+          });
+        }
       }
     }
 

@@ -76,6 +76,69 @@ export interface CampaignRollupItem {
   runs: CampaignRunItem[];
 }
 
+interface GatewayCorrelationRun {
+  runId: string;
+  workflowId: string;
+  status: string;
+  summary?: string;
+  costUsd?: number;
+  tokensUsed?: number;
+  startedAt?: string;
+}
+
+interface GatewayCorrelationRollup {
+  correlationId: string;
+  title?: string;
+  totalRuns: number;
+  succeeded: number;
+  failed: number;
+  running: number;
+  waitingApproval?: number;
+  totalTokens?: number;
+  totalCostUsd?: number;
+  runs?: GatewayCorrelationRun[];
+}
+
+interface CorrelationsResponse {
+  correlations?: GatewayCorrelationRollup[];
+  rollups?: CampaignRollupItem[];
+}
+
+function normalizeCorrelationRollup(item: GatewayCorrelationRollup): CampaignRollupItem {
+  return {
+    correlationId: item.correlationId,
+    title: item.title,
+    totalRuns: item.totalRuns,
+    succeeded: item.succeeded,
+    failed: item.failed,
+    running: item.running,
+    waitingApproval: item.waitingApproval,
+    totalTokens: item.totalTokens,
+    totalCostUsd: item.totalCostUsd,
+    runs: (item.runs ?? []).map((run) => ({
+      runId: run.runId,
+      workflowId: run.workflowId,
+      status: run.status,
+      summary: run.summary,
+      costUsd: run.costUsd,
+      tokensUsed: run.tokensUsed,
+    })),
+  };
+}
+
+function extractRollups(response: CorrelationsResponse): CampaignRollupItem[] {
+  if (Array.isArray(response.correlations) && response.correlations.length > 0) {
+    return response.correlations.map(normalizeCorrelationRollup);
+  }
+  if (Array.isArray(response.rollups)) {
+    return response.rollups;
+  }
+  if (Array.isArray(response.correlations)) {
+    return response.correlations.map(normalizeCorrelationRollup);
+  }
+  return [];
+}
+
 export interface AsyncEvidencePanelProps {
   projectId: string;
 }
@@ -160,7 +223,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
     promise: Promise<
       [
         PromiseSettledResult<{ proposals?: AsyncDecisionCard[] }>,
-        PromiseSettledResult<{ rollups?: CampaignRollupItem[] }>,
+        PromiseSettledResult<CorrelationsResponse>,
       ]
     >;
   } | null>(null);
@@ -177,10 +240,10 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
     if (!inflightRef.current || inflightRef.current.projectId !== projectId) {
       const promise = Promise.allSettled([
         authClient.fetch<{ proposals?: AsyncDecisionCard[] }>(`/v1/projects/${encoded}/trigger-proposals`),
-        authClient.fetch<{ rollups?: CampaignRollupItem[] }>(`/v1/projects/${encoded}/correlations`).catch((err: unknown) => {
+        authClient.fetch<CorrelationsResponse>(`/v1/projects/${encoded}/correlations`).catch((err: unknown) => {
           const status = (err as { status?: number } | undefined)?.status;
           if (status === 404) {
-            return { rollups: [] };
+            return { correlations: [], rollups: [] };
           }
           throw err;
         }),
@@ -200,7 +263,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
         setCards([]);
       }
       if (rollupsRes.status === 'fulfilled') {
-        setRollups(rollupsRes.value.rollups ?? []);
+        setRollups(extractRollups(rollupsRes.value));
       } else {
         setRollups([]);
       }

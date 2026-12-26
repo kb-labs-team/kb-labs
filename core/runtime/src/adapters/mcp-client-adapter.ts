@@ -45,10 +45,19 @@ import type {
   McpToolPage,
   McpToolSearchInput,
 } from "@kb-labs/core-platform";
+import type { NodeRoutedMcpGuard } from "./node-routed-mcp-guard.js";
 
 const RPC_TIMEOUT_MS = 10_000;
 const MAX_PAGES = 20;
 const MAX_TOOLS = 2_000;
+
+export interface PlatformMcpClientAutomationContext {
+  readonly projectId: string;
+  readonly assignedNodeId: string;
+  readonly leaseEpoch: number;
+  readonly grantId: string;
+  readonly grantAllowedTools: readonly string[];
+}
 
 export interface PlatformMcpClientOptions {
   readonly platformRoot: string;
@@ -59,6 +68,10 @@ export interface PlatformMcpClientOptions {
   readonly userId?: string;
   /** True only for verified non-delegated human executions (never PAT/cron/webhook). */
   readonly allowPersonalServers?: boolean;
+  /** Optional node-routed MCP governance guard enforced before every tool call. */
+  readonly nodeRoutedGuard?: NodeRoutedMcpGuard;
+  /** Automation execution context; disables personal user-scoped servers unconditionally. */
+  readonly automationContext?: PlatformMcpClientAutomationContext;
   readonly trustedBuiltinUrl?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly proposeHandler?: (input: McpChangeProposalInput) => Promise<McpProposalReceipt>;
@@ -546,9 +559,13 @@ export class PlatformMcpClient implements IMcpClient {
       readMcpServersFile(`${this.options.projectStateDir}/agents/mcp-servers.json`),
     ]);
 
+    // Automation runs must never reach personal user-scoped MCP servers.
+    const allowPersonalServers = this.options.automationContext
+      ? false
+      : Boolean(this.options.allowPersonalServers);
     let userServers: McpServerConfig[] = [];
     if (
-      this.options.allowPersonalServers
+      allowPersonalServers
       && this.options.tenantId
       && this.options.userId
     ) {
@@ -707,6 +724,59 @@ export class PlatformMcpClient implements IMcpClient {
         reason: "Server disabled or tool not in allowlist",
       });
       throw new Error(`MCP tool "${input.serverId}.${input.toolName}" is not enabled or allowed.`);
+    }
+
+    if (this.options.nodeRoutedGuard) {
+      const ctx = this.options.automationContext;
+      if (!ctx) {
+        const reason = "nodeRoutedGuard requires automationContext to authorize MCP tool call.";
+        this.options.onAudit?.({
+          serverId: server.id,
+          toolName: input.toolName,
+          allowed: false,
+          reason,
+        });
+        throw Object.assign(new Error(reason), { code: "NODE_ROUTE_BINDING_MISMATCH" });
+      }
+
+      const qualifiedToolName = input.toolName.includes(":")
+        ? input.toolName
+        : `${server.id}:${input.toolName}`;
+      const manifestAllowedTools = server.allowedTools.map((entry) =>
+        entry === "*" || entry.includes(":") ? entry : `${server.id}:${entry}`,
+      );
+
+      const decision = await this.options.nodeRoutedGuard.authorizeToolCall({
+        server: {
+          serverId: server.id,
+          projectId: ctx.projectId,
+          assignedNodeId: ctx.assignedNodeId,
+          scope: server.source,
+          enabled: server.enabled,
+          ...(server.url !== undefined ? { targetUrl: server.url } : {}),
+          manifestAllowedTools,
+        },
+        projectId: ctx.projectId,
+        assignedNodeId: ctx.assignedNodeId,
+        leaseEpoch: ctx.leaseEpoch,
+        grantId: ctx.grantId,
+        grantAllowedTools: ctx.grantAllowedTools,
+        toolName: qualifiedToolName,
+        isAutomation: true,
+      });
+
+      if (!decision.allowed) {
+        this.options.onAudit?.({
+          serverId: server.id,
+          toolName: input.toolName,
+          allowed: false,
+          reason: `${decision.code}: ${decision.reason}`,
+        });
+        throw Object.assign(
+          new Error(`MCP tool "${server.id}.${input.toolName}" blocked by node-routed guard: ${decision.reason}`),
+          { code: decision.code },
+        );
+      }
     }
 
     this.options.onAudit?.({

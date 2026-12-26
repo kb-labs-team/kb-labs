@@ -266,10 +266,13 @@ function createTestSubmitter(): IAutomationSubmitter & {
 }
 
 function acceptedEventId(
-  result: { status: 'accepted'; eventId: string } | { status: 'duplicate'; eventId: string } | { status: 'replay_rejected'; existingEventId: string },
+  result:
+    | { status: 'accepted'; eventId: string }
+    | { status: 'duplicate'; eventId: string }
+    | { status: 'replay_rejected'; existingEventId?: string; reason?: string },
 ): string {
   if (result.status === 'replay_rejected') {
-    throw new Error(`Unexpected replay_rejected for ${result.existingEventId}`);
+    throw new Error(`Unexpected replay_rejected for ${result.existingEventId ?? result.reason}`);
   }
   return result.eventId;
 }
@@ -289,9 +292,12 @@ function wrapEventInbox(
   return {
     getEvent: (eventId) => store.getEvent(eventId),
     sweep: (input) => store.sweep(input),
-    markAdmitted: (deliveryId, runId, ts) => store.markAdmitted(deliveryId, runId, ts),
-    markSuppressed: (deliveryId, reason, ts) => store.markSuppressed(deliveryId, reason, ts),
-    markRejected: (deliveryId, reason, ts) => store.markRejected(deliveryId, reason, ts),
+    markAdmitted: (deliveryId, runId, ts, leaseOwner) =>
+      store.markAdmitted(deliveryId, runId, ts, leaseOwner),
+    markSuppressed: (deliveryId, reason, ts, leaseOwner) =>
+      store.markSuppressed(deliveryId, reason, ts, leaseOwner),
+    markRejected: (deliveryId, reason, ts, leaseOwner) =>
+      store.markRejected(deliveryId, reason, ts, leaseOwner),
     markFailed: (deliveryId, input) => store.markFailed(deliveryId, input),
     listDeliveries: (filter) => store.listDeliveries(filter),
     replayDelivery: (deliveryId, actorId, ts) => store.replayDelivery(deliveryId, actorId, ts),
@@ -1249,5 +1255,86 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
       subscriptionId: 'sub_hint',
     });
     expect(after[0]?.status).toBe('admitted');
+  });
+
+  // case: S-438.1
+  it('passes leaseOwner when settling deliveries and invokes onRunAdmitted best-effort after admission', async () => {
+    const h = await setupHarness();
+    const observedAdmitted: Array<{
+      correlationId: string;
+      tenantId: string;
+      projectId: string;
+      runId: string;
+      workflowId: string;
+      startedAt: string;
+      triggerId: string;
+    }> = [];
+    const seenLeaseOwners: Array<string | undefined> = [];
+
+    const fencedInbox: IEventInboxForTriggers = {
+      ...h.eventInbox,
+      async markAdmitted(deliveryId, runId, ts, leaseOwner) {
+        seenLeaseOwners.push(leaseOwner);
+        return h.eventInbox.markAdmitted(deliveryId, runId, ts, leaseOwner);
+      },
+    };
+
+    const fencedDispatcher = new TriggerDispatcher({
+      eventInbox: fencedInbox,
+      subscriptions: h.subscriptions,
+      submitAutomation: h.submitter,
+      workerId: 'dispatcher-fenced-1',
+      leaseMs: 30_000,
+      now: h.now,
+      onRunAdmitted: async (info) => {
+        observedAdmitted.push(info);
+        throw new Error('rollup transient write error');
+      },
+    });
+
+    await h.subscriptions.create({
+      subscriptionId: 'sub_rollup',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workspace:deploy',
+      grantId: 'grant_rollup',
+    });
+
+    await h.rawInbox.ingestEvent({
+      event: makeEvent(
+        {
+          id: 'evt_rollup_1',
+          type: 'github.push',
+          source: 'conn:gh',
+          tenantId: 'tenant-1',
+          projectId: 'proj_1',
+          correlationId: 'corr_xyz',
+        },
+        h.now(),
+      ),
+      dedupKey: 'rollup:1',
+    });
+
+    const tickResult = await fencedDispatcher.tick();
+    expect(tickResult.admitted).toHaveLength(1);
+    expect(tickResult.failed).toHaveLength(0);
+    expect(seenLeaseOwners).toEqual(['dispatcher-fenced-1']);
+    expect(observedAdmitted).toHaveLength(1);
+    expect(observedAdmitted[0]).toMatchObject({
+      correlationId: 'corr_xyz',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      workflowId: 'workspace:deploy',
+      triggerId: 'sub_rollup',
+    });
+
+    const dlvs = await h.rawInbox.listDeliveries({
+      projectId: 'proj_1',
+      subscriptionId: 'sub_rollup',
+    });
+    expect(dlvs[0]?.status).toBe('admitted');
   });
 });

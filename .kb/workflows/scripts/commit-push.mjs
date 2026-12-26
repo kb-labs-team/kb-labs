@@ -37,29 +37,50 @@ export function pushBranchSafe({
   }
 
   const lsRes = runCmd('git', ['ls-remote', remote, remoteRef], { allowFailure: true });
+  if (lsRes.status !== 0) {
+    const detail = (lsRes.stderr || lsRes.stdout || '').trim();
+    const err = new Error(
+      `Failed to query remote ref ${remote}/${remoteRef} (exit ${lsRes.status})${detail ? `: ${detail}` : ''}`,
+    );
+    err.code = 'KB_GIT_LS_REMOTE_FAILED';
+    err.status = lsRes.status;
+    err.stderr = lsRes.stderr;
+    throw err;
+  }
   const remoteSha = parseRemoteRefSha(lsRes.stdout, remoteRef);
 
   if (remoteSha && remoteSha === localSha) {
     return { pushed: false, alreadyPublished: true, sha: localSha };
   }
 
-  if (expectedHead && remoteSha && remoteSha !== expectedHead) {
+  const normalizedExpectedHead =
+    typeof expectedHead === 'string' && expectedHead.trim().length > 0
+      ? expectedHead.trim()
+      : undefined;
+
+  if (normalizedExpectedHead && remoteSha !== normalizedExpectedHead) {
     const err = new Error(
-      `Remote branch ${branchName} head (${remoteSha}) does not match expectedHead (${expectedHead})`,
+      remoteSha
+        ? `Remote branch ${branchName} head (${remoteSha}) does not match expectedHead (${normalizedExpectedHead})`
+        : `Remote branch ${branchName} does not exist, expected head (${normalizedExpectedHead})`,
     );
     err.code = 'KB_GIT_PUSH_CONFLICT';
-    err.details = { branchName, expectedHead, remoteSha };
+    err.details = {
+      branchName,
+      expectedHead: normalizedExpectedHead,
+      remoteSha,
+    };
     throw err;
   }
 
   if (!remoteSha) {
     runCmd('git', ['push', remote, `HEAD:${remoteRef}`, `--force-with-lease=${remoteRef}:`]);
-  } else if (expectedHead) {
+  } else if (normalizedExpectedHead) {
     runCmd('git', [
       'push',
       remote,
       `HEAD:${remoteRef}`,
-      `--force-with-lease=${remoteRef}:${expectedHead}`,
+      `--force-with-lease=${remoteRef}:${normalizedExpectedHead}`,
     ]);
   } else {
     runCmd('git', ['push', remote, `HEAD:${remoteRef}`]);

@@ -260,7 +260,7 @@ describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connecte
       expect(ingestor.accepted).toHaveLength(1);
       expect(ingestor.accepted[0]).toMatchObject({
         eventId: acceptedBody.eventId,
-        eventType: 'workflow_run',
+        eventType: 'workflow_run.completed',
         deliveryId: 'del-valid-001',
         bodyHash: sha256Hex(validPayload),
         correlationId: acceptedBody.correlationId,

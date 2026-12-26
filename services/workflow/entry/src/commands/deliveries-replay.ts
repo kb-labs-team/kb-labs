@@ -43,8 +43,9 @@ function unwrapReplayResult(response: {
       correlationId: randomUUID(),
     }));
   }
-  const data = envelope?.ok === true ? asRecord(envelope.data) : envelope;
-  if (!data) {
+  const data = envelope?.ok === true ? (asRecord(envelope.data) ?? envelope) : envelope;
+  const delivery = data ? (asRecord(data.delivery) ?? data) : undefined;
+  if (!delivery || typeof delivery.deliveryId !== 'string' || typeof delivery.status !== 'string') {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE', {
       details: {
         httpStatus: String(response.statusCode),
@@ -54,7 +55,7 @@ function unwrapReplayResult(response: {
       correlationId: randomUUID(),
     }));
   }
-  return data as DeliveryReplayResult;
+  return delivery as DeliveryReplayResult;
 }
 
 export default defineCommand<unknown, CLIInput<DeliveriesReplayFlags>, unknown>({

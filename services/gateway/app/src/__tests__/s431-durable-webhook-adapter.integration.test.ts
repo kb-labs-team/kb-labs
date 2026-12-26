@@ -97,6 +97,7 @@ describe('Durable webhook bridge integration (ADR-0069 Phase 0)', () => {
 
     const stored = await eventInboxStore.getEvent(body.eventId);
     expect(stored).not.toBeNull();
+    expect(stored?.event.type).toBe('workflow_run.completed');
     expect(stored?.event.source).toBe('conn:conn_gh_e2e');
     expect(stored?.event.tenantId).toBe('tenant-cloud');
     expect(stored?.event.correlationId).toBe(body.correlationId);

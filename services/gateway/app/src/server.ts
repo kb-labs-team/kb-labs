@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import type { RouteOptions } from 'fastify';
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import fastifyCookie from "@fastify/cookie";
 import fastifyCors from "@fastify/cors";
 import fastifyHttpProxy from "@fastify/http-proxy";
@@ -18,6 +19,7 @@ import {
   type ICache,
   type ILogger,
   type IServiceTransport,
+  type ProjectServiceConnectionInfo,
 } from "@kb-labs/core-platform";
 import type { BaseDocument, IDocumentDatabase, IDocumentTransaction, IEventBus, IKVStore } from "@kb-labs/core-platform/adapters";
 import {
@@ -34,7 +36,12 @@ import type {
   PluginCallerDescriptor,
   ProjectServiceDeclaration,
 } from "@kb-labs/plugin-contracts";
-import { HostDescriptorSchema, HostListResponseSchema, HostRegistrationSchema } from "@kb-labs/gateway-contracts";
+import {
+  HostDescriptorSchema,
+  HostListResponseSchema,
+  HostRegistrationSchema,
+  INTERNAL_SECRET_HEADER,
+} from "@kb-labs/gateway-contracts";
 import {
   AuthService,
   type AccountProvisioningConfig,
@@ -122,6 +129,10 @@ import {
 import { registerConnectionRoutes } from "./connections/routes.js";
 import { registerEventEmitRoutes } from "./events/routes.js";
 import { registerTriggerRoutes } from "./triggers/routes.js";
+import {
+  TriggerDispatcher,
+  type SubmitAutomationResult,
+} from "./triggers/dispatcher.js";
 import {
   TriggerProposalStore,
   registerTriggerProposalRoutes,
@@ -3057,8 +3068,39 @@ export async function createServer(
                       allowedPermissions: record.allowedPermissions,
                     };
                   },
+                  getGrant: async (tenantId, grantId) => {
+                    const record = await userAuth.automationGrants!.getGrant(tenantId, grantId);
+                    if (!record) {
+                      return null;
+                    }
+                    return {
+                      grantId: record.grantId,
+                      allowedPluginIds: record.allowedPluginIds,
+                      allowedPermissions: record.allowedPermissions,
+                    };
+                  },
+                  deleteGrant: async (tenantId, grantId) => {
+                    return userAuth.automationGrants!.deleteGrant(tenantId, grantId);
+                  },
                 }
               : undefined,
+            auditLog: userAuth?.securityAudit
+              ? {
+                  append: (entry) => userAuth.securityAudit!.append(entry),
+                }
+              : {
+                  append: async (entry) => {
+                    logger.info("Trigger audit event", {
+                      tenantId: entry.tenantId,
+                      action: entry.action,
+                      actorId: entry.actorId,
+                      targetId: entry.targetId,
+                      outcome: entry.outcome,
+                      code: entry.code,
+                      details: entry.details,
+                    });
+                  },
+                },
             securedMode: access.authEnabled,
             logger,
           },
@@ -3120,6 +3162,20 @@ export async function createServer(
                         allowedPermissions: record.allowedPermissions,
                       };
                     },
+                    getGrant: async (tenantId, grantId) => {
+                      const record = await userAuth.automationGrants!.getGrant(tenantId, grantId);
+                      if (!record) {
+                        return null;
+                      }
+                      return {
+                        grantId: record.grantId,
+                        allowedPluginIds: record.allowedPluginIds,
+                        allowedPermissions: record.allowedPermissions,
+                      };
+                    },
+                    deleteGrant: async (tenantId, grantId) => {
+                      return userAuth.automationGrants!.deleteGrant(tenantId, grantId);
+                    },
                   }
                 : undefined,
               securedMode: access.authEnabled,
@@ -3130,6 +3186,181 @@ export async function createServer(
       }
     }
   });
+
+  // ── Production TriggerDispatcher (ADR-0069 / P0-1, P0-2, P1-9) ───────────
+  if (eventInboxStore && subscriptionStore && asyncDocs) {
+    const dispatchTransport = projectServiceTransport ?? serviceTransport;
+    const submitTimeoutMs = config.projectRequestTimeoutMs ?? 30_000;
+    const dispatchSubscriptions = {
+      getById: (id: string) => subscriptionStore.getById(id),
+      list: async (filter?: {
+        tenantId?: string;
+        projectId?: string;
+        includeDeleted?: boolean;
+      }) => {
+        if (filter?.tenantId && filter?.projectId) {
+          return subscriptionStore.listByProject(filter.tenantId, filter.projectId, {
+            includeDeleted: filter.includeDeleted,
+          });
+        }
+        const docs = await asyncDocs.find<
+          BaseDocument & { subscriptionId?: string; tenantId?: string; projectId?: string }
+        >(
+          "event_subscriptions",
+          filter?.tenantId ? { tenantId: { $eq: filter.tenantId } } : {},
+        );
+        const records: Awaited<ReturnType<typeof subscriptionStore.getById>>[] = [];
+        for (const doc of docs) {
+          if (!doc.subscriptionId) {
+            continue;
+          }
+          const rec = await subscriptionStore.getById(doc.subscriptionId);
+          if (rec && (filter?.includeDeleted || rec.deletedAt === undefined)) {
+            if (!filter?.projectId || rec.projectId === filter.projectId) {
+              records.push(rec);
+            }
+          }
+        }
+        return records.filter((r): r is NonNullable<typeof r> => r !== null);
+      },
+    };
+
+    const postAutomationSubmit = async (
+      upstream: ProjectServiceConnectionInfo,
+      headers: Record<string, string>,
+      body: Record<string, unknown>,
+    ): Promise<{ statusCode: number; bodyText: string }> => {
+      const targetUrl = new URL(`${upstream.baseUrl}${upstream.pathPrefix ?? ""}/api/v1/automations/submit`);
+      const serialized = JSON.stringify(body);
+      const isHttps = targetUrl.protocol === "https:" && !upstream.socketPath;
+      const reqFn = isHttps ? httpsRequest : httpRequest;
+
+      return new Promise((resolve, reject) => {
+        const req = reqFn(
+          {
+            protocol: isHttps ? "https:" : "http:",
+            hostname: upstream.socketPath ? "localhost" : targetUrl.hostname,
+            port: upstream.socketPath ? undefined : (targetUrl.port || (isHttps ? 443 : 80)),
+            socketPath: upstream.socketPath,
+            path: `${targetUrl.pathname}${targetUrl.search}`,
+            method: "POST",
+            headers: {
+              ...upstream.headers,
+              ...headers,
+              "content-length": String(Buffer.byteLength(serialized)),
+            },
+            timeout: submitTimeoutMs,
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () => {
+              resolve({
+                statusCode: res.statusCode ?? 0,
+                bodyText: Buffer.concat(chunks).toString("utf8"),
+              });
+            });
+          },
+        );
+        req.on("timeout", () => {
+          req.destroy(new Error(`Workflow automation submit timed out after ${submitTimeoutMs}ms`));
+        });
+        req.on("error", reject);
+        req.end(serialized);
+      });
+    };
+
+    const triggerDispatcher = new TriggerDispatcher({
+      eventInbox: eventInboxStore,
+      subscriptions: dispatchSubscriptions,
+      eventBus: userAuth?.eventBus,
+      workerId: `gateway-dispatcher-${bootId}`,
+      logger,
+      submitAutomation: async (input): Promise<SubmitAutomationResult> => {
+        const upstream = await dispatchTransport.resolveProjectService(input.projectId, "workflow");
+        if (!upstream) {
+          throw new Error(`Workflow service unavailable for project "${input.projectId}"`);
+        }
+        try {
+          const { statusCode, bodyText } = await postAutomationSubmit(
+            upstream,
+            {
+              "content-type": "application/json",
+              "x-kb-project-id": input.projectId,
+              "x-kb-tenant-id": input.tenantId,
+              ...(effectiveInternalSecret
+                ? { [INTERNAL_SECRET_HEADER]: effectiveInternalSecret }
+                : {}),
+            },
+            {
+              workflowId: input.workflowRef,
+              inputs: input.inputs,
+              trigger: "event",
+              grantId: input.grantId,
+              automationId: input.subscriptionId,
+              correlationId: input.correlationId,
+              eventId: input.eventId,
+              deliveryId: input.deliveryId,
+              idempotencyKey: input.idempotencyKey,
+              concurrencyKey: input.concurrencyGroup,
+              concurrencyPolicy: input.concurrencyPolicy,
+              tenantId: input.tenantId,
+              projectId: input.projectId,
+            },
+          );
+          if (statusCode < 200 || statusCode >= 300) {
+            throw new Error(
+              `Workflow automation submit failed (${statusCode}): ${bodyText.slice(0, 300)}`,
+            );
+          }
+          const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+          const nestedData =
+            parsed.data && typeof parsed.data === "object" && !Array.isArray(parsed.data)
+              ? (parsed.data as Record<string, unknown>)
+              : undefined;
+          const status = parsed.status ?? nestedData?.status;
+          if (status === "suppressed") {
+            const reason = parsed.reason ?? nestedData?.reason;
+            return {
+              status: "suppressed",
+              ...(typeof reason === "string" ? { reason } : {}),
+            };
+          }
+          const runId = parsed.runId ?? nestedData?.runId;
+          if (typeof runId !== "string" || runId.trim().length === 0) {
+            throw new Error("Workflow automation submit response is missing runId");
+          }
+          if (status === "reused") {
+            return { status: "reused", runId };
+          }
+          if (status === "queued") {
+            return { status: "queued", runId };
+          }
+          return { status: "admitted", runId };
+        } finally {
+          upstream.release?.();
+        }
+      },
+      onRunAdmitted: correlationRollupStore
+        ? async (info) => {
+            await correlationRollupStore.recordRunLink({
+              correlationId: info.correlationId,
+              tenantId: info.tenantId,
+              projectId: info.projectId,
+              runId: info.runId,
+              workflowId: info.workflowId,
+              status: "running",
+              startedAt: info.startedAt,
+            });
+          }
+        : undefined,
+    });
+    triggerDispatcher.start(5_000);
+    app.addHook("onClose", async () => {
+      triggerDispatcher.stop();
+    });
+    gatewayLogger.info("TriggerDispatcher started (interval=5000ms)");
+  }
 
   // ── Webhook delivery routes (outside gatewayRoutes — no auth middleware) ──────
   // Registered in a separate Fastify scope so both user-auth and machine-token

@@ -489,6 +489,46 @@ describe('workflow triggers and deliveries CLI', () => {
   });
 
   // case: S-438.4
+  it('unwraps Gateway nested { ok: true, delivery } replay envelope for JSON and human output', async () => {
+    MockedClient.mockImplementation(function MockedClientImplementation() {
+      return makeClient({
+        requestServiceOperation: async () => ({
+          ok: true,
+          statusCode: 202,
+          payload: {
+            ok: true,
+            delivery: {
+              deliveryId: 'dlv_replay_gw_002',
+              replayedFromDeliveryId: 'dlv_dead_gw_001',
+              status: 'pending',
+            },
+          },
+        }),
+      });
+    });
+
+    const { ui, captured } = createCapturedUI();
+    const jsonResult = await deliveriesReplayCommand.execute(
+      createMockContext({ ui }),
+      mockCLIInput({ argv: ['dlv_dead_gw_001'], flags: { json: true } }),
+    );
+    expect(jsonResult).toEqual({
+      deliveryId: 'dlv_replay_gw_002',
+      replayedFromDeliveryId: 'dlv_dead_gw_001',
+      status: 'pending',
+    });
+
+    const humanResult = await deliveriesReplayCommand.execute(
+      createMockContext({ ui }),
+      mockCLIInput({ argv: ['dlv_dead_gw_001'], flags: {} }),
+    );
+    expect(humanResult).toBeUndefined();
+    expect(captured.success[0]?.message).toContain(
+      'dlv_dead_gw_001 -> dlv_replay_gw_002 (pending)',
+    );
+  });
+
+  // case: S-438.4
   it('returns the Gateway protocol failure envelope when replay receives malformed non-2xx JSON', async () => {
     MockedClient.mockImplementation(function MockedClientImplementation() {
       return makeClient({

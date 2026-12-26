@@ -258,4 +258,60 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(match).toEqual({ replaced: true, previousRunId: 'run-1' })
     expect(await concurrencyManager.getActiveRun('deploy')).toBe('run-2')
   })
+
+  // case: S-438.1
+  it('claims admission with a short 30s pending TTL, upgrades to full TTL only after saveRun succeeds, and rolls back on failure', async () => {
+    const claimedTtls: Array<{ key: string; ttl?: number }> = []
+    const promotedTtls: Array<{ key: string; ttl?: number }> = []
+    const origSetIfNotExists = cache.setIfNotExists.bind(cache)
+    const origSet = cache.set.bind(cache)
+    let insideSetIfNotExists = false
+
+    cache.setIfNotExists = async (key, value, ttl) => {
+      if (key.startsWith('admission:')) {
+        claimedTtls.push({ key, ttl })
+      }
+      insideSetIfNotExists = true
+      try {
+        return await origSetIfNotExists(key, value, ttl)
+      } finally {
+        insideSetIfNotExists = false
+      }
+    }
+    cache.set = async (key, value, ttl) => {
+      if (!insideSetIfNotExists && key.startsWith('admission:')) {
+        promotedTtls.push({ key, ttl })
+      }
+      return origSet(key, value, ttl)
+    }
+
+    const originalSaveRun = stateStore.saveRun.bind(stateStore)
+    let shouldFail = true
+    stateStore.saveRun = async (run) => {
+      if (shouldFail) {
+        shouldFail = false
+        throw new Error('crash before saveRun commit')
+      }
+      return originalSaveRun(run)
+    }
+
+    const admissionKey = `admission:${PROJECT_ID}:${SUBSCRIPTION_ID}:ttl-rollback-1`
+    const input = makeInput({ idempotencyKey: 'ttl-rollback-1' })
+
+    // 1. Failed saveRun: claimed with 30_000ms pending TTL, never promoted, immediately deleted
+    await expect(coordinator.submitAutomation(input)).rejects.toThrow('crash before saveRun commit')
+    expect(claimedTtls).toEqual([{ key: admissionKey, ttl: 30_000 }])
+    expect(promotedTtls).toEqual([])
+    expect(await cache.get<string>(admissionKey)).toBeNull()
+
+    // 2. Retry succeeds: claimed with 30_000ms pending TTL, then promoted to full 24h TTL after saveRun
+    const admitted = await coordinator.submitAutomation(input)
+    expect(admitted.status).toBe('admitted')
+    expect(claimedTtls).toEqual([
+      { key: admissionKey, ttl: 30_000 },
+      { key: admissionKey, ttl: 30_000 },
+    ])
+    expect(promotedTtls).toEqual([{ key: admissionKey, ttl: 1000 * 60 * 60 * 24 }])
+    expect(await cache.get<string>(admissionKey)).toBe(admitted.run?.id)
+  })
 })

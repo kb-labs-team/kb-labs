@@ -1,6 +1,6 @@
 name: ci-failure-auto-fix
 version: 1.0.0
-description: Diagnose a CI failure, apply and verify a patch, safely push, wait for CI green via builtin:wait-event, and present a summary approval (S-431).
+description: Template workflow to diagnose a CI failure, apply and verify a patch, safely push, wait for CI green via builtin:wait-event, and request operator review (S-431). Bind project check, agent, and push commands before unattended enablement.
 
 on:
   manual: true
@@ -46,7 +46,7 @@ jobs:
     runsOn: sandbox
     steps:
       - id: diagnose_ci
-        name: Diagnose failing CI checks
+        name: Template review — bind CI failure diagnosis command
         phase: diagnose
         env:
           OWNER: '${{ inputs.owner }}'
@@ -59,14 +59,34 @@ jobs:
             source: outputs.summary
             label: CI Failure Diagnosis
             showInSummary: true
-        run: node -e "console.log('diagnose CI failure for', process.env.FAILED_SHA)"
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const sha = (process.env.FAILED_SHA || "").trim();
+            if (!sha) {
+              console.error("Missing FAILED_SHA input.");
+              process.exit(1);
+            }
+            const status = execFileSync("git", ["status", "--short"], { encoding: "utf8" }).trim();
+            console.log("Working tree status:", status || "(clean)");
+            const summary = `TEMPLATE_ACTION_REQUIRED: bind CI log diagnosis command for ${process.env.OWNER}/${process.env.REPO}#${process.env.PR_NUMBER} (${sha}) before unattended enablement.`;
+            console.error(summary);
+            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED", summary }));
+            process.exit(1);
+          '
 
       - id: apply_patch
-        name: Apply minimal fix patch
+        name: Template review — bind patch application command
         phase: fix
         env:
           BRANCH: '${{ inputs.branch }}'
-        run: node -e "console.log('apply patch on', process.env.BRANCH)"
+        run: |
+          node -e '
+            const branch = (process.env.BRANCH || "").trim();
+            console.error(`TEMPLATE_ACTION_REQUIRED: bind patch-application command for branch ${branch || "<unset>"} before unattended enablement.`);
+            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED" }));
+            process.exit(1);
+          '
 
       - id: verify_local
         name: Run local verification checks
@@ -74,11 +94,17 @@ jobs:
         run: pnpm check
 
       - id: safe_push
-        name: Push verified fix commit safely
+        name: Template review — bind safe push command
         phase: fix
         env:
           BRANCH: '${{ inputs.branch }}'
-        run: node -e "console.log('safe push placeholder for', process.env.BRANCH)"
+        run: |
+          node -e '
+            const branch = (process.env.BRANCH || "").trim();
+            console.error(`TEMPLATE_ACTION_REQUIRED: bind safe push (e.g. node .kb/workflows/scripts/commit-push.mjs with BRANCH_NAME and EXPECTED_HEAD) for ${branch || "<unset>"} before unattended enablement.`);
+            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED" }));
+            process.exit(1);
+          '
 
       - id: wait_ci_green
         name: Wait for CI check suite completion
@@ -96,10 +122,10 @@ jobs:
           onTimeout: fail
 
       - id: final_approval
-        name: Review recovered CI summary
+        name: Template review — operator sign-off
         phase: approve
         uses: builtin:approval
         with:
           message: |
-            CI recovered for PR #${{ inputs.prNumber }} on branch `${{ inputs.branch }}`.
-            Review the diagnosis and check suite result before merging.
+            Template review — bind project check command before unattended enablement.
+            Verify real CI check suite logs and git diff evidence for PR #${{ inputs.prNumber }} on branch `${{ inputs.branch }}` before merging.

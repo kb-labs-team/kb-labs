@@ -24,7 +24,7 @@ import type { TriggerSubscription } from './dispatcher.js';
 export const TRIGGER_PROPOSALS_COLLECTION = 'async_trigger_proposals';
 
 export type TriggerProposalOperation = 'create' | 'update' | 'enable' | 'disable' | 'delete';
-export type TriggerProposalStatus = 'pending' | 'approved' | 'rejected';
+export type TriggerProposalStatus = 'pending' | 'approving' | 'approved' | 'rejected';
 
 const VALID_OPERATIONS = new Set<TriggerProposalOperation>([
   'create',
@@ -306,6 +306,96 @@ export class TriggerProposalStore {
     return docs
       .sort((a, b) => b.recordCreatedAt - a.recordCreatedAt || a.proposalId.localeCompare(b.proposalId))
       .map(docToRecord);
+  }
+
+  async claimForApproval(input: {
+    readonly tenantId: string;
+    readonly projectId: string;
+    readonly proposalId: string;
+    readonly expectedRevision: number;
+  }): Promise<TriggerProposalRecord | null> {
+    await this.ensureSchema();
+    const ts = this.now();
+    const updated = await this.docs.updateOne<TriggerProposalDoc>(
+      TRIGGER_PROPOSALS_COLLECTION,
+      {
+        proposalId: { $eq: input.proposalId },
+        tenantId: { $eq: input.tenantId },
+        projectId: { $eq: input.projectId },
+        status: { $eq: 'pending' },
+        revision: { $eq: input.expectedRevision },
+      },
+      {
+        $set: {
+          status: 'approving',
+          recordUpdatedAt: ts,
+        },
+        $inc: { revision: 1 },
+      },
+    );
+    return updated ? docToRecord(updated) : null;
+  }
+
+  async finalizeApproved(input: {
+    readonly tenantId: string;
+    readonly projectId: string;
+    readonly proposalId: string;
+    readonly expectedRevision: number;
+    readonly approvedBy: string;
+    readonly createdSubscriptionId?: string;
+  }): Promise<TriggerProposalRecord | null> {
+    await this.ensureSchema();
+    const ts = this.now();
+    const updated = await this.docs.updateOne<TriggerProposalDoc>(
+      TRIGGER_PROPOSALS_COLLECTION,
+      {
+        proposalId: { $eq: input.proposalId },
+        tenantId: { $eq: input.tenantId },
+        projectId: { $eq: input.projectId },
+        status: { $eq: 'approving' },
+        revision: { $eq: input.expectedRevision },
+      },
+      {
+        $set: {
+          status: 'approved',
+          approvedBy: input.approvedBy,
+          approvedAt: ts,
+          recordUpdatedAt: ts,
+          ...(input.createdSubscriptionId !== undefined
+            ? { createdSubscriptionId: input.createdSubscriptionId }
+            : {}),
+        },
+      },
+    );
+    return updated ? docToRecord(updated) : null;
+  }
+
+  async revertApprovalClaim(input: {
+    readonly tenantId: string;
+    readonly projectId: string;
+    readonly proposalId: string;
+    readonly expectedRevision: number;
+  }): Promise<TriggerProposalRecord | null> {
+    await this.ensureSchema();
+    const ts = this.now();
+    const updated = await this.docs.updateOne<TriggerProposalDoc>(
+      TRIGGER_PROPOSALS_COLLECTION,
+      {
+        proposalId: { $eq: input.proposalId },
+        tenantId: { $eq: input.tenantId },
+        projectId: { $eq: input.projectId },
+        status: { $eq: 'approving' },
+        revision: { $eq: input.expectedRevision },
+      },
+      {
+        $set: {
+          status: 'pending',
+          recordUpdatedAt: ts,
+        },
+        $inc: { revision: 1 },
+      },
+    );
+    return updated ? docToRecord(updated) : null;
   }
 
   async markApproved(input: {
@@ -788,6 +878,15 @@ export function registerTriggerProposalRoutes(
           );
         }
 
+        if (proposal.status === 'approving') {
+          return sendProposalError(
+            reply,
+            409,
+            'PROPOSAL_REVISION_CONFLICT',
+            `Trigger proposal "${proposalId}" is currently being approved.`,
+          );
+        }
+
         if (expectedRevision !== undefined && proposal.revision !== expectedRevision) {
           return sendProposalError(
             reply,
@@ -797,8 +896,41 @@ export function registerTriggerProposalRoutes(
           );
         }
 
+        // Durable cross-instance CAS claim: transition pending -> approving before mutating target state.
+        const claimed = await proposals.claimForApproval({
+          tenantId: auth.namespaceId,
+          projectId,
+          proposalId,
+          expectedRevision: proposal.revision,
+        });
+        if (!claimed) {
+          return sendProposalError(
+            reply,
+            409,
+            'PROPOSAL_REVISION_CONFLICT',
+            `Proposal "${proposalId}" was concurrently claimed or modified.`,
+          );
+        }
+
+        const revertClaim = async () => {
+          try {
+            await proposals.revertApprovalClaim({
+              tenantId: auth.namespaceId,
+              projectId,
+              proposalId,
+              expectedRevision: claimed.revision,
+            });
+          } catch (revertErr) {
+            options.logger?.warn('Failed to revert proposal approval claim', {
+              proposalId,
+              error: revertErr instanceof Error ? revertErr.message : String(revertErr),
+            });
+          }
+        };
+
         const ts = now();
         let appliedSubscription: TriggerSubscription | null = null;
+        let createdGrantId: string | undefined;
 
         try {
           if (proposal.operation === 'create') {
@@ -806,6 +938,7 @@ export function registerTriggerProposalRoutes(
               proposal.source
               ?? (proposal.connectionId ? `conn:${proposal.connectionId}` : undefined);
             if (!source || !proposal.event || !proposal.workflowRef) {
+              await revertClaim();
               return sendProposalError(
                 reply,
                 400,
@@ -814,23 +947,25 @@ export function registerTriggerProposalRoutes(
               );
             }
 
+            const subscriptionId = proposal.triggerId ?? `sub_${randomUUID()}`;
             let grantId = `grant_${proposal.proposalId}`;
             if (automationGrants) {
               const grant = await automationGrants.upsertGrant({
                 grantId,
                 tenantId: auth.namespaceId,
                 projectId,
-                automationId: proposal.triggerId ?? proposal.proposalId,
+                automationId: subscriptionId,
                 trigger: 'event',
                 allowedPluginIds: [],
                 allowedPermissions: proposal.requiredPermissions,
                 configuredByUserId: auth.userId,
               });
               grantId = grant.grantId;
+              createdGrantId = grant.grantId;
             }
 
             appliedSubscription = await subscriptions.create({
-              ...(proposal.triggerId ? { subscriptionId: proposal.triggerId } : {}),
+              subscriptionId,
               tenantId: auth.namespaceId,
               projectId,
               enabled: true,
@@ -847,6 +982,7 @@ export function registerTriggerProposalRoutes(
           } else {
             const triggerId = proposal.triggerId;
             if (!triggerId) {
+              await revertClaim();
               return sendProposalError(
                 reply,
                 400,
@@ -861,6 +997,7 @@ export function registerTriggerProposalRoutes(
               || existing.tenantId !== auth.namespaceId
               || existing.projectId !== projectId
             ) {
+              await revertClaim();
               return sendProposalError(
                 reply,
                 404,
@@ -874,6 +1011,7 @@ export function registerTriggerProposalRoutes(
               && existing.revision !== undefined
               && existing.revision !== proposal.baseRevision
             ) {
+              await revertClaim();
               return sendProposalError(
                 reply,
                 409,
@@ -928,6 +1066,18 @@ export function registerTriggerProposalRoutes(
             }
           }
         } catch (err) {
+          if (createdGrantId && automationGrants?.deleteGrant) {
+            try {
+              await automationGrants.deleteGrant(auth.namespaceId, createdGrantId);
+            } catch (cleanupErr) {
+              options.logger?.warn('Failed to roll back automation grant after proposal approval error', {
+                proposalId,
+                grantId: createdGrantId,
+                error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+              });
+            }
+          }
+          await revertClaim();
           if (isRevisionConflictError(err)) {
             return sendProposalError(
               reply,
@@ -939,11 +1089,11 @@ export function registerTriggerProposalRoutes(
           throw err;
         }
 
-        const approved = await proposals.markApproved({
+        const approved = await proposals.finalizeApproved({
           tenantId: auth.namespaceId,
           projectId,
           proposalId,
-          expectedRevision: proposal.revision,
+          expectedRevision: claimed.revision,
           approvedBy: auth.userId,
           ...(appliedSubscription ? { createdSubscriptionId: appliedSubscription.subscriptionId } : {}),
         });
