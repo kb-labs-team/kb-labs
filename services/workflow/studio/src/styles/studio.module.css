@@ -24,19 +24,12 @@
 .header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   min-height: 48px;
   padding: 6px 14px;
   border-bottom: 1px solid var(--border-primary, #27272a);
   background: var(--bg-secondary, #0f1014);
   flex-wrap: nowrap;
-}
-
-.popoverAnchor {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
 }
 
 .popoverTitle {
@@ -110,47 +103,13 @@
   cursor: pointer;
 }
 
-.morePopover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--z-popover, 400);
-  min-width: 220px;
-  padding: 4px;
-  border-radius: 8px;
-  border: 1px solid var(--border-primary, #27272a);
-  background: var(--bg-secondary, #0f1014);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.moreMenuItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary, #f4f4f5);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.moreMenuItem:hover {
-  background: var(--bg-hover, #18181b);
-}
-
 .headerLeft {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 110px;
+  max-width: 34%;
 }
 
 .breadcrumb {
@@ -206,6 +165,8 @@
   font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid var(--border-primary, #27272a);
   background: var(--bg-tertiary, #18181b);
   color: var(--text-secondary, #a1a1aa);
@@ -220,12 +181,15 @@
 .headerCenter {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-shrink: 0;
 }
 
 .segmented {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   padding: 2px;
   border-radius: 7px;
   border: 1px solid var(--border-primary, #27272a);
@@ -240,6 +204,7 @@
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  flex-shrink: 0;
   background: transparent;
   color: var(--text-secondary, #a1a1aa);
   cursor: pointer;
@@ -268,7 +233,9 @@
 .headerRight {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  flex: 1 1 120px;
+  min-width: 0;
   position: relative;
 }
 
@@ -327,16 +294,8 @@
 }
 
 .layersPopover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--z-popover, 400);
-  min-width: 256px;
+  min-width: 248px;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-primary, #27272a);
-  background: var(--bg-secondary, #0f1014);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -2448,6 +2407,8 @@ button.readinessItem:hover {
 
   .headerLeft {
     width: 100%;
+    max-width: 100%;
+    flex: 1 1 100%;
     flex-wrap: nowrap;
     justify-content: space-between;
     gap: 8px;
@@ -2468,31 +2429,9 @@ button.readinessItem:hover {
   }
 
   .headerRight {
-    flex-wrap: wrap;
     width: 100%;
-    overflow-x: visible;
-    gap: 4px;
-    padding-bottom: 2px;
-  }
-
-  .headerRight > .toolBtn,
-  .headerRight > .primaryCta {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-
-  .headerRight > .primaryCta {
-    margin-left: auto;
-  }
-
-  .layersPopover {
-    position: fixed;
-    top: auto;
-    bottom: 80px;
-    left: 12px;
-    right: 12px;
-    width: auto;
-    z-index: var(--z-overlay, 500);
+    flex: 1 1 100%;
+    min-width: 0;
   }
 
   .headerCenter {
@@ -2608,11 +2547,5 @@ button.readinessItem:hover {
     padding: 4px 8px;
     text-align: center;
     white-space: nowrap;
-  }
-
-  .headerRight > .toolBtn,
-  .headerRight > .primaryCta {
-    min-height: 38px;
-    padding: 0 9px;
   }
 }
