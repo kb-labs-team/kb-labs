@@ -1292,7 +1292,7 @@ describe('WorkflowEngine', () => {
       );
     });
 
-    // case: V3-06
+    // probe: V3-06
     it('scopes job-level if: expression context strictly to jobs declared in needs', async () => {
       const spec: WorkflowSpec = {
         name: 'Scoped If Context Test',
