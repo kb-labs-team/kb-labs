@@ -8,6 +8,7 @@
     "docs:images": "node scripts/optimize-images.mjs",
     "docs:source-check": "node scripts/docs-source-check.mjs",
     "docs:source-sync": "node scripts/docs-source-check.mjs --write",
+    "docs:staleness": "node scripts/docs-staleness.mjs --git-diff --summary",
     "lint": "eslint .",
     "start": "next start -p 3001",
     "test": "node --test scripts/*.test.mjs",

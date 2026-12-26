@@ -41,9 +41,10 @@ jobs:
       - name: Check generated docs sources and deprecated CLI examples
         run: node sites/web/apps/docs/scripts/docs-source-check.mjs
 
-  # ── Staleness check — posts reminder threads, never blocks merge ───────────
-  # Inline threads on changed files tell the author which doc pages to verify.
-  # Threads are resolved manually after updating or confirming no change needed.
+  # ── Staleness check — merge-queue-safe review thread lifecycle ─────────────
+  # Preserves resolved threads across pushes, auto-resolves threads once the
+  # affected doc page is updated (or the code change is reverted), and opens
+  # new inline threads only for unresolved, un-updated affected pages.
   docs-staleness:
     name: Doc staleness
     runs-on: ubuntu-latest
@@ -69,137 +70,143 @@ jobs:
         run: |
           node scripts/docs-staleness.mjs < "$RUNNER_TEMP/docs-changed-files" > /tmp/staleness.json
 
-      - name: Post staleness comment
+      - name: Reconcile staleness comment and review threads
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
-            const staleness = JSON.parse(require('fs').readFileSync('/tmp/staleness.json', 'utf8'));
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+
+            const reconcileUrl = pathToFileURL(
+              path.resolve('sites/web/apps/docs/scripts/docs-bot-reconcile.mjs'),
+            ).href;
+            const { BOT_MARKER, REVIEW_MARKER, planDocsBotActions } = await import(reconcileUrl);
+
+            const staleness = JSON.parse(fs.readFileSync('/tmp/staleness.json', 'utf8'));
             const { affected } = staleness;
 
-            const pr    = context.payload.pull_request.number;
+            const pr = context.payload.pull_request.number;
             const owner = context.repo.owner;
-            const repo  = context.repo.repo;
-            const BOT_MARKER    = '<!-- docs-bot-v1 -->';
-            const REVIEW_MARKER = '<!-- docs-bot-review-v1 -->';
+            const repo = context.repo.repo;
 
-            // ── Build comment body ───────────────────────────────────────────
-            let body;
-            if (affected.length === 0) {
-              body = [
-                BOT_MARKER,
-                '## 📚 Docs Bot',
-                '',
-                '✅ No doc pages affected by this change.',
-              ].join('\n');
-            } else {
-              const riskIcon = { high: '🔴', medium: '🟡', low: '🟢' };
-              const rows = affected.map(a => {
-                const icon  = riskIcon[a.stalenessRisk] ?? '🟡';
-                const files = a.matchedFiles.slice(0, 3).map(f => `\`${f}\``).join(', ');
-                const more  = a.matchedFiles.length > 3 ? ` +${a.matchedFiles.length - 3}` : '';
-                return `| ${icon} | \`${a.slug}\` | [open](https://docs.kblabs.ru${a.docPath}) | ${files}${more} |`;
-              }).join('\n');
+            // Fetch all PR files (paginated) and all review threads via GraphQL
+            const prFiles = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: pr,
+              per_page: 100,
+            });
 
-              body = [
-                BOT_MARKER,
-                '<!-- docs-agent-review-queue:v1 -->',
-                '## 📚 Docs Bot',
-                '',
-                `**${affected.length} doc page(s) are candidates for review.** Exact source references take precedence over broad ownership zones. Resolve each inline thread after updating the page or confirming it remains accurate.`,
-                '',
-                '| Risk | Doc page | Link | Changed files |',
-                '|------|----------|------|---------------|',
-                rows,
-                '',
-                '### Agent review queue',
-                '',
-                'For each entry, compare the changed source with the guide, update stale prose or examples, and leave an explicit no-change reason when the page remains accurate.',
-                '',
-                ...affected.map(a => {
-                  const sourceRefs = a.sourceReferences?.length
-                    ? `; generated references: ${a.sourceReferences.map(ref => `\`${ref}\``).join(', ')}`
-                    : '';
-                  const confidence = a.matchKind === 'exact' ? 'exact source link' : `ownership zone \`${a.matchedOwner}\``;
-                  return `- **${a.slug}** (${confidence}) — review source files: ${a.matchedFiles.map(f => `\`${f}\``).join(', ')}${sourceRefs}`;
-                }),
-                '',
-                `_[CONVENTIONS.md](https://github.com/${owner}/${repo}/blob/master/sites/web/apps/docs/CONVENTIONS.md)_`,
-              ].join('\n');
+            const existingThreads = [];
+            let cursor = null;
+            for (let page = 0; page < 10; page += 1) {
+              const result = await github.graphql(
+                `query($owner: String!, $repo: String!, $pr: Int!, $cursor: String) {
+                  repository(owner: $owner, name: $repo) {
+                    pullRequest(number: $pr) {
+                      reviewThreads(first: 100, after: $cursor) {
+                        pageInfo { hasNextPage endCursor }
+                        nodes {
+                          id
+                          isResolved
+                          path
+                          comments(first: 1) {
+                            nodes { body }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }`,
+                { owner, repo, pr, cursor },
+              );
+              const conn = result?.repository?.pullRequest?.reviewThreads;
+              if (!conn) break;
+              for (const node of conn.nodes ?? []) {
+                existingThreads.push({
+                  id: node.id,
+                  isResolved: Boolean(node.isResolved),
+                  path: node.path,
+                  body: node.comments?.nodes?.[0]?.body ?? '',
+                });
+              }
+              if (!conn.pageInfo?.hasNextPage) break;
+              cursor = conn.pageInfo.endCursor;
             }
 
-            // ── Fetch all issue comments once ────────────────────────────────
-            const allComments = await github.rest.issues.listComments({ owner, repo, issue_number: pr, per_page: 100 });
+            const { threadsToResolve, threadsToCreate, summaryBody, stats } = planDocsBotActions({
+              affected,
+              existingThreads,
+              prFiles,
+              maxInline: 5,
+              owner,
+              repo,
+            });
 
-            // ── Post or update main comment ──────────────────────────────────
-            const existing = allComments.data.find(c => c.body?.includes(BOT_MARKER) && !c.body?.includes(REVIEW_MARKER));
-            let summaryId;
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
-              summaryId = existing.id;
+            // Post or update the single summary comment
+            const allComments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr,
+              per_page: 100,
+            });
+            const existingSummary = allComments.find(
+              (c) => c.body?.includes(BOT_MARKER) && !c.body?.includes(REVIEW_MARKER),
+            );
+            if (existingSummary) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existingSummary.id,
+                body: summaryBody,
+              });
             } else {
-              const created = await github.rest.issues.createComment({ owner, repo, issue_number: pr, body });
-              summaryId = created.data.id;
-            }
-
-            if (affected.length === 0) return;
-
-            // ── Clean up old bot inline threads + review bodies ──────────────
-            const existingThreads = await github.rest.pulls.listReviewComments({ owner, repo, pull_number: pr, per_page: 100 });
-
-            await Promise.all([
-              ...existingThreads.data
-                .filter(c => c.body?.includes(BOT_MARKER))
-                .map(c => github.rest.pulls.deleteReviewComment({ owner, repo, comment_id: c.id }).catch(() => {})),
-              ...allComments.data
-                .filter(c => c.id !== summaryId && c.body?.includes(REVIEW_MARKER))
-                .map(c => github.rest.issues.deleteComment({ owner, repo, comment_id: c.id }).catch(() => {})),
-            ]);
-
-            // ── Post inline threads (cap 5, highest risk first) ──────────────
-            const MAX_INLINE = 5;
-            const prFiles = await github.rest.pulls.listFiles({ owner, repo, pull_number: pr });
-            const prFileSet = new Set(prFiles.data.map(f => f.filename));
-            const threads = [];
-
-            for (const page of affected.slice(0, MAX_INLINE)) {
-              const targetFile = page.matchedFiles.find(f => prFileSet.has(f));
-              if (!targetFile) continue;
-
-              const prFile = prFiles.data.find(f => f.filename === targetFile);
-              if (!prFile?.patch) continue;
-
-              const patchLines = prFile.patch.split('\n');
-              const position = Math.max(1, patchLines.reduce((last, line, idx) =>
-                line.startsWith('+') ? idx : last, 1));
-
-              threads.push({
-                path: targetFile,
-                position,
-                body: [
-                  `📚 **Check doc page:** [\`${page.slug}\`](https://docs.kblabs.ru${page.docPath})`,
-                  '',
-                  page.matchKind === 'exact'
-                    ? `This page has an explicit generated reference to this source (${(page.sourceReferences ?? []).map(ref => `\`${ref}\``).join(', ')}). Verify related surrounding guidance, then resolve this thread.`
-                    : `This file matches ownership zone \`${page.matchedOwner}\` (a review hint, not proof of a direct dependency). Verify whether the page is affected, then resolve this thread.`,
-                  '',
-                  `_Risk: **${page.stalenessRisk}** · [Edit](https://github.com/${owner}/${repo}/edit/master/sites/web/apps/docs/content/en/${page.slug}.mdx)_`,
-                  BOT_MARKER,
-                ].join('\n'),
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pr,
+                body: summaryBody,
               });
             }
 
-            if (threads.length === 0) return;
+            // Auto-resolve threads whose doc page was updated or is no longer affected
+            for (const item of threadsToResolve) {
+              await github
+                .graphql(
+                  `mutation($threadId: ID!) {
+                    resolveReviewThread(input: { threadId: $threadId }) {
+                      thread { isResolved }
+                    }
+                  }`,
+                  { threadId: item.threadId },
+                )
+                .catch((err) => {
+                  console.warn(`Could not resolve thread ${item.threadId}:`, err.message);
+                });
+            }
 
-            const hiddenCount = affected.length - threads.length;
-            const hiddenNote = hiddenCount > 0 ? ` (+${hiddenCount} more in comment above)` : '';
+            // Open inline review threads only for newly affected, unresolved, un-updated pages
+            if (threadsToCreate.length > 0) {
+              const hiddenCount = Math.max(
+                0,
+                affected.length - (stats.keptOpen + stats.keptResolved + threadsToCreate.length),
+              );
+              const hiddenNote = hiddenCount > 0 ? ` (+${hiddenCount} more in summary comment)` : '';
+              await github.rest.pulls
+                .createReview({
+                  owner,
+                  repo,
+                  pull_number: pr,
+                  event: 'COMMENT',
+                  body: `${REVIEW_MARKER}\n📚 **${threadsToCreate.length} new doc page(s) to verify** — see inline threads.${hiddenNote}`,
+                  comments: threadsToCreate,
+                })
+                .catch((err) => {
+                  console.warn('Inline threads failed, summary comment already updated:', err.message);
+                });
+            }
 
-            await github.rest.pulls.createReview({
-              owner, repo, pull_number: pr,
-              event: 'COMMENT',
-              body: `${REVIEW_MARKER}\n📚 **${threads.length} doc page(s) to verify** — see inline threads.${hiddenNote}`,
-              comments: threads,
-            }).catch(err => {
-              console.warn('Inline threads failed, comment already posted:', err.message);
-            });
-
-            console.log(`Staleness: ${affected.length} affected pages, ${threads.length} inline threads posted.`);
+            console.log(
+              `Docs Bot: affected=${stats.affected}, created=${stats.created}, resolved=${stats.resolved}, keptOpen=${stats.keptOpen}, keptResolved=${stats.keptResolved}`,
+            );
