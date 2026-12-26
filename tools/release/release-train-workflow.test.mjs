@@ -243,4 +243,8 @@ test('publish-platform-images.yml preserves .pnpm via tar artifact and smoke-tes
   assert.match(smokeScriptRaw, /docker run -d --network none/);
   assert.match(smokeScriptRaw, /docker rm -f "\$cid"/);
   assert.doesNotMatch(smokeScriptRaw, /timeout\s+\S+\s+docker run/);
+  assert.match(smokeScriptRaw, /expect-workflow-guard/);
+  assert.match(smokeScriptRaw, /expect-project-unknown/);
+  assert.match(smokeScriptRaw, /expect-gateway-transport-guard/);
+  assert.match(smokeScriptRaw, /probe_http_in_container/);
 });

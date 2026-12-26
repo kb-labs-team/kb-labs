@@ -147,7 +147,11 @@ services:
       - NODE_ENV=production
       # Explicit secured-mode default matching the baked cloud kb.config.json
       # (tools/release/generate-platform-image-default.mjs sets gateway.access.mode: "secured").
+      # Note: this base compose is adapter-agnostic; delivery layers (e.g. kb-labs-infra or
+      # `kb-create deployment export`) must mount read-only adapters and kb.config.override.json
+      # to provide `serviceTransport`.
       - KB_GATEWAY_AUTH_MODE=${KB_GATEWAY_AUTH_MODE:-secured}
+      - GATEWAY_PROJECT_SCOPE=${GATEWAY_PROJECT_SCOPE:-platform}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - GATEWAY_JWT_SECRET=${GATEWAY_JWT_SECRET}
       - GATEWAY_INTERNAL_SECRET=${GATEWAY_INTERNAL_SECRET:?set GATEWAY_INTERNAL_SECRET in the deployment secret configuration}
