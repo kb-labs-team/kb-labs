@@ -403,6 +403,7 @@ export const ExecutionAuthoritySchema = z.discriminatedUnion('kind', [
 export const RunMetadataSchema = z.object({
   workflowRegistrationId: z.string().uuid().optional(),
   idempotencyKey: IdempotencyKeySchema.optional(),
+  admissionKey: z.string().min(1).optional(),
   concurrencyGroup: ConcurrencyGroupSchema.optional(),
   target: ExecutionTargetSchema.optional(),
   isolation: IsolationProfileSchema.optional(),

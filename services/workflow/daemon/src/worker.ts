@@ -182,25 +182,63 @@ export interface WaitEventSettlementInput {
   readonly stepId: string;
   readonly output: WaitEventOutput;
   readonly onTimeout?: 'fail' | 'continue';
+  readonly waitId?: string;
 }
 
 /**
  * Atomically settle a parked `builtin:wait-event` step (either matched event or timeout)
- * and re-enqueue its job (or fail the job/run when `onTimeout === 'fail'`).
+ * and re-enqueue its job (or cascade downstream cancellation, finalize run, and release
+ * concurrency when `onTimeout === 'fail'`, `V3-07`).
+ *
+ * Idempotent on crash recovery (`P0-5-D`): if the step is already out of `waiting_child`
+ * with a matching `metadata.waitId` and in terminal `success` or `failed` status, ensure
+ * downstream continuation / completion / concurrency release has happened and return `true`
+ * so the caller can confirm the wait record.
  */
 export async function settleWaitEventStep(input: WaitEventSettlementInput): Promise<boolean> {
-  const { engine, runId, stepId, output, onTimeout = 'fail' } = input;
+  const { engine, runId, stepId, output, onTimeout = 'fail', waitId } = input;
   const shouldFail = output.timedOut && onTimeout === 'fail';
+  const timeoutMessage = 'Wait-event step timed out awaiting event';
   let jobToEnqueue: JobRun | undefined;
+  let failedJobInfo: { id: string; jobName: string; message: string } | undefined;
+  let alreadySettled:
+    | {
+        job: JobRun;
+        stepStatus: 'success' | 'failed';
+        runStatus: WorkflowRun['status'];
+        errorMessage?: string;
+      }
+    | undefined;
+
   const updated = await engine.getStateStore().updateRunIfRetrying(runId, (run) => {
+    const job = run.jobs.find((candidate) => candidate.steps.some((step) => step.id === stepId));
+    const step = job?.steps.find((candidate) => candidate.id === stepId);
+    if (!job || !step) {
+      return false;
+    }
+
+    const storedWaitId = step.metadata?.['waitId'];
+    const waitIdMatches = waitId !== undefined && storedWaitId === waitId;
+
+    if (job.status !== 'waiting_child' || step.status !== 'waiting_child') {
+      if (waitIdMatches && (step.status === 'success' || step.status === 'failed')) {
+        alreadySettled = {
+          job: { ...job },
+          stepStatus: step.status,
+          runStatus: run.status,
+          ...(step.error?.message ? { errorMessage: step.error.message } : {}),
+        };
+      }
+      return false;
+    }
+
     if (isTerminal(run.status, 'run')) {
       return false;
     }
-    const job = run.jobs.find((candidate) => candidate.steps.some((step) => step.id === stepId));
-    const step = job?.steps.find((candidate) => candidate.id === stepId);
-    if (!job || !step || job.status !== 'waiting_child' || step.status !== 'waiting_child') {
+    if (waitId !== undefined && typeof storedWaitId === 'string' && storedWaitId !== waitId) {
       return false;
     }
+
     const now = new Date().toISOString();
     assertTransition('step', step.status, shouldFail ? 'failed' : 'success');
     step.status = shouldFail ? 'failed' : 'success';
@@ -208,14 +246,14 @@ export async function settleWaitEventStep(input: WaitEventSettlementInput): Prom
     step.finishedAt = now;
     step.eventSequence = run.eventSequence;
     if (shouldFail) {
-      const message = 'Wait-event step timed out awaiting event';
-      step.error = { code: 'WAIT_EVENT_TIMEOUT', message };
+      step.error = { code: 'WAIT_EVENT_TIMEOUT', message: timeoutMessage };
       assertTransition('job', job.status, 'failed');
       job.status = 'failed';
-      job.error = { code: 'WAIT_EVENT_TIMEOUT', message };
+      job.error = { code: 'WAIT_EVENT_TIMEOUT', message: timeoutMessage };
       job.finishedAt = now;
       job.attempt += 1;
       job.eventSequence = run.eventSequence;
+      failedJobInfo = { id: job.id, jobName: job.jobName, message: timeoutMessage };
       return true;
     }
     assertTransition('job', job.status, 'queued');
@@ -225,23 +263,47 @@ export async function settleWaitEventStep(input: WaitEventSettlementInput): Prom
     jobToEnqueue = job;
     return true;
   });
+
   if (!updated) {
-    return false;
+    if (!alreadySettled) {
+      return false;
+    }
+    if (alreadySettled.stepStatus === 'failed') {
+      if (alreadySettled.job.status === 'failed') {
+        await engine.reconcileFailedJobOutcome(
+          runId,
+          alreadySettled.job.id,
+          alreadySettled.job.jobName,
+          alreadySettled.errorMessage ?? timeoutMessage,
+        );
+      }
+      await engine.ensureConcurrencyReleased(runId);
+      return true;
+    }
+    if (alreadySettled.job.status === 'queued') {
+      await engine.getScheduler().enqueueJob(
+        runId,
+        alreadySettled.job,
+        alreadySettled.job.priority ?? 'normal',
+      );
+    } else if (alreadySettled.job.status === 'success' && !isTerminal(alreadySettled.runStatus, 'run')) {
+      await engine.reconcileCompletedJobOutcome(runId, alreadySettled.job.id);
+    } else if (isTerminal(alreadySettled.runStatus, 'run')) {
+      await engine.ensureConcurrencyReleased(runId);
+    }
+    return true;
   }
+
   if (jobToEnqueue) {
     await engine.getScheduler().enqueueJob(runId, jobToEnqueue, jobToEnqueue.priority ?? 'normal');
   }
-  if (shouldFail) {
-    const allTerminal = updated.jobs.every((candidate) => isTerminal(candidate.status, 'job'));
-    if (allTerminal && !isTerminal(updated.status, 'run')) {
-      await engine.getStateStore().finishRun(runId, 'failed', (draft) => {
-        draft.finishedAt = new Date().toISOString();
-        draft.error = {
-          code: 'WAIT_EVENT_TIMEOUT',
-          message: 'Wait-event step timed out awaiting event',
-        };
-      });
-    }
+  if (failedJobInfo) {
+    await engine.reconcileFailedJobOutcome(
+      runId,
+      failedJobInfo.id,
+      failedJobInfo.jobName,
+      failedJobInfo.message,
+    );
   }
   return true;
 }
@@ -1468,37 +1530,20 @@ export async function createWorkflowWorker(
               run.tenantId ??
               rbac?.defaultTenantId ??
               (isWorkflowSecuredMode() ? 'default' : 'local');
-            let preArrivalEvents: WaitEventCandidate[] | undefined;
-            if (options.fetchPreArrivalEvents) {
-              const sinceMs =
-                waitInput.lookbackMs !== undefined ? Date.now() - waitInput.lookbackMs : undefined;
-              preArrivalEvents = await options.fetchPreArrivalEvents({
-                tenantId: waitTenantId,
-                projectId,
-                eventType: waitInput.event,
-                correlationKey: waitInput.correlationKey,
-                ...(sinceMs !== undefined ? { sinceMs } : {}),
-              });
-            }
-            const registration = await waitEventStore.registerWait(
-              {
-                tenantId: waitTenantId,
-                projectId,
-                runId: run.id,
-                stepId: step.id,
-                eventType: waitInput.event,
-                correlationKey: waitInput.correlationKey,
-                ...(waitInput.match !== undefined ? { matchFilter: waitInput.match } : {}),
-                timeoutMs: waitInput.timeoutMs,
-                ...(waitInput.lookbackMs !== undefined ? { lookbackMs: waitInput.lookbackMs } : {}),
-                onTimeout: waitInput.onTimeout,
-              },
-              preArrivalEvents,
-            );
-            if (registration.resumedImmediately && registration.output) {
-              await engine.markStepCompleted(run.id, job.id, step.id, { ...registration.output });
-              continue;
-            }
+            // 1. Register strictly in 'waiting' state FIRST (`P0-5-A`).
+            const registration = await waitEventStore.registerWait({
+              tenantId: waitTenantId,
+              projectId,
+              runId: run.id,
+              stepId: step.id,
+              eventType: waitInput.event,
+              correlationKey: waitInput.correlationKey,
+              ...(waitInput.match !== undefined ? { matchFilter: waitInput.match } : {}),
+              timeoutMs: waitInput.timeoutMs,
+              ...(waitInput.lookbackMs !== undefined ? { lookbackMs: waitInput.lookbackMs } : {}),
+              onTimeout: waitInput.onTimeout,
+            });
+            // 2. Park job + step in waiting_child with waitId BEFORE checking pre-arrival events.
             const parked = await engine.getStateStore().updateRunIfRetrying(run.id, (draft) => {
               if (isTerminal(draft.status, 'run')) {
                 return false;
@@ -1534,7 +1579,64 @@ export async function createWorkflowWorker(
               await waitEventStore.cancelRunWaits(waitTenantId, projectId, run.id);
               return;
             }
-            // Re-check once in case delivery or timeout raced with parking the job/step.
+            // 3. Query pre-arrival events and flow every match through two-phase deliverEvent -> settle -> confirmSettled.
+            if (options.fetchPreArrivalEvents) {
+              const nowMs = Date.now();
+              const sinceMs =
+                waitInput.lookbackMs !== undefined ? nowMs - waitInput.lookbackMs : undefined;
+              try {
+                const preArrivalEvents = await options.fetchPreArrivalEvents({
+                  tenantId: waitTenantId,
+                  projectId,
+                  eventType: waitInput.event,
+                  correlationKey: waitInput.correlationKey,
+                  ...(sinceMs !== undefined ? { sinceMs } : {}),
+                });
+                for (const candidate of preArrivalEvents) {
+                  if (
+                    sinceMs !== undefined &&
+                    candidate.receivedAtMs !== undefined &&
+                    candidate.receivedAtMs < sinceMs
+                  ) {
+                    continue;
+                  }
+                  const resumedItems = await waitEventStore.deliverEvent(candidate);
+                  let settledOwnWait = false;
+                  for (const item of resumedItems) {
+                    const itemOnTimeout =
+                      item.waitId === registration.record.id
+                        ? waitInput.onTimeout
+                        : (await waitEventStore.getWait(item.waitId))?.onTimeout;
+                    const settled = await settleWaitEventStep({
+                      engine,
+                      runId: item.runId,
+                      stepId: item.stepId,
+                      output: item.output,
+                      waitId: item.waitId,
+                      ...(itemOnTimeout !== undefined ? { onTimeout: itemOnTimeout } : {}),
+                    });
+                    if (settled) {
+                      await waitEventStore.confirmSettled(item.waitId, item.revision);
+                    }
+                    if (item.waitId === registration.record.id) {
+                      settledOwnWait = true;
+                    }
+                  }
+                  if (settledOwnWait) {
+                    break;
+                  }
+                }
+              } catch (error) {
+                safeStepLogger.warn('[wait-event] Pre-arrival event lookup failed; wait remains active', {
+                  runId: run.id,
+                  jobId: job.id,
+                  stepId: step.id,
+                  waitId: registration.record.id,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              }
+            }
+            // 4. Re-check in case a concurrent delivery or timeout raced with parking the job/step.
             const latestWait = await waitEventStore.getWait(registration.record.id);
             const latestOutcome =
               latestWait?.status === 'settling' ? latestWait.pendingOutcome : latestWait?.status;
@@ -1543,6 +1645,7 @@ export async function createWorkflowWorker(
                 engine,
                 runId: run.id,
                 stepId: step.id,
+                waitId: latestWait.id,
                 output: {
                   matched: true,
                   timedOut: false,
@@ -1561,6 +1664,7 @@ export async function createWorkflowWorker(
                 engine,
                 runId: run.id,
                 stepId: step.id,
+                waitId: latestWait.id,
                 output: { matched: false, timedOut: true },
                 onTimeout: latestWait.onTimeout,
               });

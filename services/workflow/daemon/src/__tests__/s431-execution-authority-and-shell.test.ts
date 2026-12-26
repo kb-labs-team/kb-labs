@@ -828,6 +828,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
           engine,
           runId: item.runId,
           stepId: item.stepId,
+          waitId: item.waitId,
           output: item.output,
         });
         if (settled) {
@@ -926,6 +927,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
           engine,
           runId: item.runId,
           stepId: item.stepId,
+          waitId: item.waitId,
           output: item.output,
         });
         if (settled) {
@@ -1157,19 +1159,49 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-433.4
-  it("worker calls fetchPreArrivalEvents before registering builtin:wait-event and resumes immediately on match", async () => {
-    const fetchPreArrivalEvents = vi.fn(async () => [
-      {
-        eventId: "evt-pre-1",
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        eventType: "ci.check_suite.completed",
-        correlationKey: "sha-pre-1",
-        payload: { conclusion: "success" },
-        receivedAtMs: Date.now() - 1_000,
-      },
-    ]);
+  // case: S-433.4, P0-5-A
+  it("worker registers builtin:wait-event in waiting state, parks job/step, then fetches pre-arrival events through deliverEvent", async () => {
+    const callOrder: string[] = [];
+    const origRegister = waitEventStore.registerWait.bind(waitEventStore);
+    const origDeliver = waitEventStore.deliverEvent.bind(waitEventStore);
+    const origConfirm = waitEventStore.confirmSettled.bind(waitEventStore);
+
+    vi.spyOn(waitEventStore, "registerWait").mockImplementation(async (...args) => {
+      callOrder.push("registerWait");
+      const res = await origRegister(...args);
+      expect(res.record.status).toBe("waiting");
+      expect(res.resumedImmediately).toBe(false);
+      return res;
+    });
+    vi.spyOn(waitEventStore, "deliverEvent").mockImplementation(async (...args) => {
+      callOrder.push("deliverEvent");
+      return origDeliver(...args);
+    });
+    vi.spyOn(waitEventStore, "confirmSettled").mockImplementation(async (...args) => {
+      callOrder.push("confirmSettled");
+      return origConfirm(...args);
+    });
+
+    const fetchPreArrivalEvents = vi.fn(async () => {
+      callOrder.push("fetchPreArrivalEvents");
+      const waits = await waitEventStore.listWaiting({ projectId: PROJECT_ID });
+      expect(waits).toHaveLength(1);
+      const parkedRun = await engine.getRun(waits[0]!.runId);
+      expect(parkedRun?.jobs[0]?.status).toBe("waiting_child");
+      expect(parkedRun?.jobs[0]?.steps[0]?.status).toBe("waiting_child");
+      expect(parkedRun?.jobs[0]?.steps[0]?.metadata?.waitId).toBe(waits[0]!.id);
+      return [
+        {
+          eventId: "evt-pre-1",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          eventType: "ci.check_suite.completed",
+          correlationKey: "sha-pre-1",
+          payload: { conclusion: "success" },
+          receivedAtMs: Date.now() - 1_000,
+        },
+      ];
+    });
 
     if (worker) {
       await worker.stop();
@@ -1239,11 +1271,345 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
         correlationKey: "sha-pre-1",
       }),
     );
+    expect(callOrder).toEqual([
+      "registerWait",
+      "fetchPreArrivalEvents",
+      "deliverEvent",
+      "confirmSettled",
+    ]);
     expect(finished.jobs[0]?.steps[0]?.outputs).toMatchObject({
       matched: true,
       timedOut: false,
       eventId: "evt-pre-1",
     });
+  });
+
+  // case: V3-07
+  it("wait-event timeout with onTimeout=fail cascades downstream cancellation, fails run, and releases concurrency", async () => {
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+      worker = undefined;
+    }
+
+    const firstAdmission = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-timeout",
+      idempotencyKey: "timeout-1",
+      concurrencyGroup: "timeout-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-timeout-dag" },
+      spec: {
+        name: "Timeout DAG Flow",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          waitJob: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ci",
+                name: "Wait CI",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.check_suite.completed",
+                  correlationKey: "sha-timeout-1",
+                  timeoutMs: 1_000,
+                  onTimeout: "fail",
+                },
+              },
+            ],
+          },
+          downstreamJob: {
+            runsOn: "local" as const,
+            needs: ["waitJob"],
+            steps: [
+              {
+                id: "after-wait",
+                name: "After Wait",
+                uses: "builtin:noop" as const,
+              },
+            ],
+          },
+        },
+      },
+    });
+    const secondAdmission = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-timeout",
+      idempotencyKey: "timeout-2",
+      concurrencyGroup: "timeout-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-timeout-next" },
+      spec: {
+        name: "Queued Next Run",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          next: {
+            runsOn: "local" as const,
+            steps: [{ name: "Next", uses: "builtin:noop" as const }],
+          },
+        },
+      },
+    });
+
+    expect(firstAdmission.status).toBe("admitted");
+    expect(secondAdmission.status).toBe("queued");
+    const run1 = firstAdmission.run!;
+    const run2 = secondAdmission.run!;
+    const waitJob = run1.jobs.find((j) => j.jobName === "waitJob")!;
+    const waitStep = waitJob.steps[0]!;
+
+    const registered = await waitEventStore.registerWait({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      runId: run1.id,
+      stepId: waitStep.id,
+      eventType: "ci.check_suite.completed",
+      correlationKey: "sha-timeout-1",
+      timeoutMs: 1_000,
+      onTimeout: "fail",
+      nowMs: 1_000,
+    });
+
+    await engine.getStateStore().updateRunIfRetrying(run1.id, (draft) => {
+      const j = draft.jobs.find((c) => c.id === waitJob.id)!;
+      const s = j.steps.find((c) => c.id === waitStep.id)!;
+      j.status = "waiting_child";
+      s.status = "waiting_child";
+      s.metadata = { waitId: registered.record.id, waitReason: "wait-event" };
+      return true;
+    });
+
+    // Drain run1's initial queued job before testing timeout release
+    await engine.nextJob(AbortSignal.timeout(100));
+
+    const timedOut = await waitEventStore.sweepTimeouts(2_500);
+    expect(timedOut).toHaveLength(1);
+
+    const settled = await settleWaitEventStep({
+      engine,
+      runId: timedOut[0]!.runId,
+      stepId: timedOut[0]!.stepId,
+      waitId: timedOut[0]!.waitId,
+      output: timedOut[0]!.output,
+      onTimeout: timedOut[0]!.onTimeout,
+    });
+    expect(settled).toBe(true);
+    const confirmed = await waitEventStore.confirmSettled(timedOut[0]!.waitId, timedOut[0]!.revision);
+    expect(confirmed?.status).toBe("timed_out");
+
+    const finished = await engine.getRun(run1.id);
+    expect(finished?.status).toBe("failed");
+    expect(finished?.jobs.find((j) => j.jobName === "waitJob")?.status).toBe("failed");
+    expect(finished?.jobs.find((j) => j.jobName === "downstreamJob")?.status).toBe("cancelled");
+
+    // Concurrency lock must have transferred to run2 and run2's job scheduled
+    const nextDispatched = await engine.nextJob(AbortSignal.timeout(500));
+    expect(nextDispatched?.runId).toBe(run2.id);
+
+    await engine.cancelRun(run2.id);
+  });
+
+  // case: P0-5-D
+  it("settleWaitEventStep idempotently recovers already-settled steps with matching waitId and rejects mismatched waitId", async () => {
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+      worker = undefined;
+    }
+
+    // Subcase 1: matched step already updated to success & job queued (crash before enqueueJob & confirmSettled)
+    const runMatch = await engine.runFromInline(
+      {
+        name: "Idempotent Match Recovery",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          waitJob: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ev",
+                name: "Wait Event",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.done",
+                  correlationKey: "sha-idem-match",
+                  timeoutMs: 60_000,
+                },
+              },
+            ],
+          },
+        },
+      },
+      { activityTenantId: TENANT_ID, trigger: { type: "event" }, metadata: { workflowId: "wf-idem-match" } },
+    );
+    await engine.nextJob(AbortSignal.timeout(100));
+
+    const matchJob = runMatch.jobs[0]!;
+    const matchStep = matchJob.steps[0]!;
+    const regMatch = await waitEventStore.registerWait({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      runId: runMatch.id,
+      stepId: matchStep.id,
+      eventType: "ci.done",
+      correlationKey: "sha-idem-match",
+      timeoutMs: 60_000,
+    });
+    const delivered = await waitEventStore.deliverEvent({
+      eventId: "evt-idem-1",
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      eventType: "ci.done",
+      correlationKey: "sha-idem-match",
+    });
+    expect(delivered).toHaveLength(1);
+
+    await engine.getStateStore().updateRunIfRetrying(runMatch.id, (draft) => {
+      const j = draft.jobs[0]!;
+      const s = j.steps[0]!;
+      j.status = "queued";
+      s.status = "success";
+      s.metadata = { waitId: regMatch.record.id, waitReason: "wait-event" };
+      return true;
+    });
+
+    // Wrong waitId must return false and not re-enqueue
+    const wrong = await settleWaitEventStep({
+      engine,
+      runId: runMatch.id,
+      stepId: matchStep.id,
+      waitId: "wait-wrong-id",
+      output: delivered[0]!.output,
+    });
+    expect(wrong).toBe(false);
+    expect(await engine.nextJob(AbortSignal.timeout(50))).toBeNull();
+
+    // Matching waitId returns true, re-enqueues job, and allows confirmSettled
+    const recoveredMatch = await settleWaitEventStep({
+      engine,
+      runId: runMatch.id,
+      stepId: matchStep.id,
+      waitId: regMatch.record.id,
+      output: delivered[0]!.output,
+    });
+    expect(recoveredMatch).toBe(true);
+    const reEnqueued = await engine.nextJob(AbortSignal.timeout(200));
+    expect(reEnqueued?.runId).toBe(runMatch.id);
+    expect((await waitEventStore.confirmSettled(regMatch.record.id, delivered[0]!.revision))?.status).toBe("matched");
+    await engine.cancelRun(runMatch.id);
+
+    // Subcase 2: timeout step already marked failed (crash before cancelDownstreamJobs / checkRunCompletion / confirmSettled)
+    const runFail = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-idem-fail",
+      idempotencyKey: "idem-fail-1",
+      concurrencyGroup: "idem-fail-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-idem-fail" },
+      spec: {
+        name: "Idempotent Fail Recovery",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          waitJob: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ev",
+                name: "Wait Event",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.done",
+                  correlationKey: "sha-idem-fail",
+                  timeoutMs: 1_000,
+                  onTimeout: "fail",
+                },
+              },
+            ],
+          },
+          downstreamJob: {
+            runsOn: "local" as const,
+            needs: ["waitJob"],
+            steps: [{ name: "After", uses: "builtin:noop" as const }],
+          },
+        },
+      },
+    });
+    const runFailNext = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-idem-fail",
+      idempotencyKey: "idem-fail-2",
+      concurrencyGroup: "idem-fail-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-idem-fail-next" },
+      spec: {
+        name: "Idempotent Fail Next",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          next: {
+            runsOn: "local" as const,
+            steps: [{ name: "Next", uses: "builtin:noop" as const }],
+          },
+        },
+      },
+    });
+    await engine.nextJob(AbortSignal.timeout(100));
+
+    const failJob = runFail.run!.jobs.find((j) => j.jobName === "waitJob")!;
+    const failStep = failJob.steps[0]!;
+    const regFail = await waitEventStore.registerWait({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      runId: runFail.run!.id,
+      stepId: failStep.id,
+      eventType: "ci.done",
+      correlationKey: "sha-idem-fail",
+      timeoutMs: 1_000,
+      onTimeout: "fail",
+      nowMs: 1_000,
+    });
+    const timedOut = await waitEventStore.sweepTimeouts(2_500);
+    expect(timedOut).toHaveLength(1);
+
+    await engine.getStateStore().updateRunIfRetrying(runFail.run!.id, (draft) => {
+      const j = draft.jobs.find((c) => c.id === failJob.id)!;
+      const s = j.steps.find((c) => c.id === failStep.id)!;
+      j.status = "failed";
+      j.error = { code: "WAIT_EVENT_TIMEOUT", message: "Wait-event step timed out awaiting event" };
+      j.finishedAt = new Date().toISOString();
+      s.status = "failed";
+      s.error = { code: "WAIT_EVENT_TIMEOUT", message: "Wait-event step timed out awaiting event" };
+      s.finishedAt = new Date().toISOString();
+      s.metadata = { waitId: regFail.record.id, waitReason: "wait-event" };
+      return true;
+    });
+
+    const recoveredFail = await settleWaitEventStep({
+      engine,
+      runId: runFail.run!.id,
+      stepId: failStep.id,
+      waitId: regFail.record.id,
+      output: timedOut[0]!.output,
+      onTimeout: "fail",
+    });
+    expect(recoveredFail).toBe(true);
+    expect((await waitEventStore.confirmSettled(regFail.record.id, timedOut[0]!.revision))?.status).toBe("timed_out");
+
+    const finishedFail = await engine.getRun(runFail.run!.id);
+    expect(finishedFail?.status).toBe("failed");
+    expect(finishedFail?.jobs.find((j) => j.jobName === "downstreamJob")?.status).toBe("cancelled");
+    const nextRun = await engine.nextJob(AbortSignal.timeout(500));
+    expect(nextRun?.runId).toBe(runFailNext.run!.id);
+    await engine.cancelRun(runFailNext.run!.id);
   });
 
   it("isolates step outputs per job and exposes only needs-declared job outputs to downstream jobs", async () => {

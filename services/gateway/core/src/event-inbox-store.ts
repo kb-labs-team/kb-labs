@@ -129,6 +129,7 @@ export interface ListDeliveriesFilter {
 export interface FindRecentEventsQuery {
   readonly tenantId?: string;
   readonly projectId?: string;
+  readonly allowedSources?: ReadonlySet<string> | readonly string[];
   readonly eventType: string;
   readonly correlationKey: string;
   readonly sinceMs?: number;
@@ -219,13 +220,15 @@ function buildBodyHashKey(source: string, bodyHash: string): string {
 }
 
 export function extractEventCorrelationKey(event: PlatformEvent): string | undefined {
-  if (typeof event.correlationId === 'string' && event.correlationId.trim().length > 0) {
-    return event.correlationId.trim();
-  }
+  // Prefer explicit semantic correlationKey in payload over transport-level correlationId
+  // (e.g. webhook ingress defaults correlationId to Fastify's `req.id`).
   const data = event.data as Record<string, unknown> | undefined;
   const dataCorrelationKey = data?.correlationKey;
   if (typeof dataCorrelationKey === 'string' && dataCorrelationKey.trim().length > 0) {
     return dataCorrelationKey.trim();
+  }
+  if (typeof event.correlationId === 'string' && event.correlationId.trim().length > 0) {
+    return event.correlationId.trim();
   }
   if (typeof event.subject === 'string' && event.subject.trim().length > 0) {
     return event.subject.trim();
@@ -1169,6 +1172,13 @@ export class EventInboxStore {
       { sort: { receivedAt: -1 } },
     );
 
+    const allowedSourceSet =
+      query.allowedSources === undefined
+        ? undefined
+        : query.allowedSources instanceof Set
+          ? query.allowedSources
+          : new Set(query.allowedSources);
+
     const matches: RecentEventMatch[] = [];
     for (const doc of docs) {
       if (doc.event.type !== eventType) {
@@ -1177,15 +1187,22 @@ export class EventInboxStore {
       if (query.tenantId !== undefined && doc.event.tenantId !== query.tenantId) {
         continue;
       }
-      if (query.projectId !== undefined && doc.event.projectId !== query.projectId) {
-        continue;
+      if (query.projectId !== undefined) {
+        const matchesProject = doc.event.projectId === query.projectId;
+        const matchesAuthorizedProjectless =
+          doc.event.projectId === undefined &&
+          allowedSourceSet !== undefined &&
+          allowedSourceSet.has(doc.event.source);
+        if (!matchesProject && !matchesAuthorizedProjectless) {
+          continue;
+        }
       }
       if (!eventMatchesCorrelationKey(doc.event, correlationKey)) {
         continue;
       }
       matches.push({
         tenantId: doc.event.tenantId,
-        projectId: doc.event.projectId ?? '',
+        projectId: doc.event.projectId ?? query.projectId ?? '',
         eventType: doc.event.type,
         correlationKey,
         eventId: doc.eventId,

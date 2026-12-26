@@ -70,6 +70,19 @@ export interface UpsertAutomationGrantInput {
   readonly configuredByUserId: string;
 }
 
+export interface RestoreAutomationGrantSnapshot {
+  readonly projectId: string;
+  readonly automationId: string;
+  readonly trigger: AutomationTriggerKind;
+  readonly allowedPluginIds: readonly string[];
+  readonly allowedPermissions: readonly string[];
+  readonly shell?: {
+    readonly allow: readonly string[];
+    readonly runtime?: 'sandbox';
+  };
+  readonly configuredByUserId: string;
+}
+
 export interface AutomationGrantMutationOptions {
   readonly tx?: IDocumentTransaction;
   readonly bumpRevision?: boolean;
@@ -370,5 +383,83 @@ export class AutomationGrantsStore {
       });
     }
     return deleted > 0;
+  }
+
+  async deleteGrantIfRevision(
+    tenantId: string,
+    grantId: string,
+    expectedRevision: number,
+    options: AutomationGrantMutationOptions = {},
+  ): Promise<boolean> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(options.tx);
+    const deleted = await store.deleteMany<AutomationGrantDoc>(COLLECTION, {
+      $and: [
+        { tenantId: { $eq: tenantId } },
+        { grantId: { $eq: grantId } },
+        { revision: { $eq: expectedRevision } },
+      ],
+    });
+    if (deleted > 0 && options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return deleted > 0;
+  }
+
+  async restoreGrantIfRevision(
+    tenantId: string,
+    grantId: string,
+    expectedRevision: number,
+    snapshot: RestoreAutomationGrantSnapshot,
+    options: AutomationGrantMutationOptions = {},
+  ): Promise<boolean> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const allowedPluginIds = validatePluginIds(snapshot.allowedPluginIds);
+    const allowedPermissions = validateGrantPermissions(snapshot.allowedPermissions);
+    const shell = validateShellGrant(snapshot.shell);
+    const ts = this.now();
+    const store = this.target(options.tx);
+
+    const updated = await store.updateOne<AutomationGrantDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { tenantId: { $eq: tenantId } },
+          { grantId: { $eq: grantId } },
+          { revision: { $eq: expectedRevision } },
+        ],
+      },
+      {
+        $set: {
+          projectId: snapshot.projectId.trim(),
+          automationId: snapshot.automationId.trim(),
+          trigger: snapshot.trigger,
+          allowedPluginIds,
+          allowedPermissions,
+          configuredByUserId: snapshot.configuredByUserId,
+          recordedUpdatedAt: ts,
+          ...(shell !== undefined ? { shell } : {}),
+        },
+        ...(shell === undefined ? { $unset: { shell: 1 } } : {}),
+        $inc: { revision: 1 },
+      },
+    );
+    if (!updated) {
+      return false;
+    }
+    if (options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return true;
   }
 }

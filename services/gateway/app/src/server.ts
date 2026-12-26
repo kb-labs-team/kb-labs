@@ -125,8 +125,10 @@ import {
   StaleLeaseEpochError,
   SubscriptionStore,
   TriggerLoopGuard,
+  WaitForwardStore,
   buildAdminNodeOnboardingBundle,
   extractEventCorrelationKey,
+  type WaitForwardObligation,
 } from "@kb-labs/gateway-core";
 import { registerConnectionRoutes } from "./connections/routes.js";
 import { registerEventEmitRoutes } from "./events/routes.js";
@@ -472,8 +474,10 @@ export async function createServer(
     ? new WebhookHistoryStore(platform.documentDatabase)
     : undefined;
   const asyncDocs = platform.hasResourceBroker ? platform.documentDatabase : undefined;
+  const asyncNow = distributedExecution?.now ?? Date.now;
   const connectionStore = asyncDocs ? new ConnectionStore({ docs: asyncDocs }) : undefined;
   const subscriptionStore = asyncDocs ? new SubscriptionStore({ docs: asyncDocs }) : undefined;
+  const waitForwardStore = asyncDocs ? new WaitForwardStore({ docs: asyncDocs, now: asyncNow }) : undefined;
   const triggerProposalStore = asyncDocs ? new TriggerProposalStore({ docs: asyncDocs }) : undefined;
   const correlationRollupStore = asyncDocs
     ? new CorrelationRollupStore({
@@ -3135,6 +3139,26 @@ export async function createServer(
                   deleteGrant: async (tenantId, grantId) => {
                     return userAuth.automationGrants!.deleteGrant(tenantId, grantId);
                   },
+                  deleteGrantIfRevision: async (tenantId, grantId, expectedRevision) => {
+                    return userAuth.automationGrants!.deleteGrantIfRevision(
+                      tenantId,
+                      grantId,
+                      expectedRevision,
+                    );
+                  },
+                  restoreGrantIfRevision: async (
+                    tenantId,
+                    grantId,
+                    expectedRevision,
+                    snapshot,
+                  ) => {
+                    return userAuth.automationGrants!.restoreGrantIfRevision(
+                      tenantId,
+                      grantId,
+                      expectedRevision,
+                      snapshot,
+                    );
+                  },
                 }
               : undefined,
             auditLog: userAuth?.securityAudit
@@ -3305,9 +3329,21 @@ export async function createServer(
           ? body.limit
           : undefined;
 
+      let allowedSources: Set<string> | undefined;
+      if (projectId !== undefined && tenantId !== undefined && subscriptionStore) {
+        const projectSubs = await subscriptionStore.listByProject(tenantId, projectId);
+        allowedSources = new Set<string>();
+        for (const sub of projectSubs) {
+          if (sub.deletedAt === undefined && sub.enabled && sub.source !== "*") {
+            allowedSources.add(sub.source);
+          }
+        }
+      }
+
       const events = await eventInboxStore.findRecentEvents({
         ...(tenantId !== undefined ? { tenantId } : {}),
         ...(projectId !== undefined ? { projectId } : {}),
+        ...(allowedSources !== undefined ? { allowedSources } : {}),
         eventType,
         correlationKey,
         ...(sinceMs !== undefined ? { sinceMs } : {}),
@@ -3321,14 +3357,15 @@ export async function createServer(
   if (eventInboxStore && subscriptionStore && asyncDocs) {
     const dispatchTransport = projectServiceTransport ?? serviceTransport;
     const submitTimeoutMs = config.projectRequestTimeoutMs ?? 30_000;
-    const triggerLoopGuard = new TriggerLoopGuard({ docs: asyncDocs });
+    const triggerLoopGuard = new TriggerLoopGuard({ docs: asyncDocs, now: asyncNow });
     const dispatcherLoopGuard: ITriggerLoopGuard = {
-      checkAndRecord: ({ subscription, event }) =>
+      checkAndRecord: ({ subscription, event, deliveryId }) =>
         triggerLoopGuard.checkAndRecord({
           tenantId: subscription.tenantId,
           projectId: subscription.projectId,
           subscriptionId: subscription.subscriptionId,
           event,
+          deliveryId,
           ...(subscription.cooldownMs !== undefined ? { cooldownMs: subscription.cooldownMs } : {}),
           ...(subscription.maxRunsPerWindow !== undefined
             ? { maxRunsPerWindow: subscription.maxRunsPerWindow }
@@ -3426,6 +3463,82 @@ export async function createServer(
     ): Promise<{ statusCode: number; bodyText: string }> =>
       postUpstreamJson(upstream, "/api/v1/automations/submit", headers, body);
 
+    const deliverWaitObligation = async (
+      obligation: WaitForwardObligation,
+      ts: number,
+    ): Promise<void> => {
+      if (!waitForwardStore) {
+        return;
+      }
+      const upstream = await dispatchTransport.resolveProjectService(
+        obligation.projectId,
+        "workflow",
+      );
+      if (!upstream) {
+        gatewayLogger.warn("Workflow service unavailable for wait-deliver forwarding", {
+          projectId: obligation.projectId,
+          eventId: obligation.eventId,
+          eventType: obligation.eventType,
+          obligationId: obligation.obligationId,
+        });
+        await waitForwardStore.markFailed(
+          obligation.obligationId,
+          `Workflow service unavailable for project "${obligation.projectId}"`,
+          ts,
+        );
+        return;
+      }
+      try {
+        const { statusCode, bodyText } = await postUpstreamJson(
+          upstream,
+          "/api/v1/events/wait-deliver",
+          {
+            "content-type": "application/json",
+            "x-kb-project-id": obligation.projectId,
+            "x-kb-tenant-id": obligation.tenantId,
+            ...(effectiveInternalSecret
+              ? { [INTERNAL_SECRET_HEADER]: effectiveInternalSecret }
+              : {}),
+          },
+          {
+            tenantId: obligation.tenantId,
+            projectId: obligation.projectId,
+            eventType: obligation.eventType,
+            correlationKey: obligation.correlationKey,
+            eventId: obligation.eventId,
+            ...(obligation.payload !== undefined ? { payload: obligation.payload } : {}),
+          },
+        );
+        if (statusCode < 200 || statusCode >= 300) {
+          gatewayLogger.warn("Workflow wait-deliver forwarding returned non-2xx", {
+            projectId: obligation.projectId,
+            eventId: obligation.eventId,
+            obligationId: obligation.obligationId,
+            statusCode,
+            body: bodyText.slice(0, 300),
+          });
+          await waitForwardStore.markFailed(
+            obligation.obligationId,
+            `HTTP ${statusCode}: ${bodyText.slice(0, 300)}`,
+            ts,
+          );
+          return;
+        }
+        await waitForwardStore.markDelivered(obligation.obligationId, ts);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        gatewayLogger.warn("Workflow wait-deliver forwarding failed", {
+          projectId: obligation.projectId,
+          eventId: obligation.eventId,
+          obligationId: obligation.obligationId,
+          error: message,
+        });
+        await waitForwardStore.markFailed(obligation.obligationId, message, ts);
+      } finally {
+        upstream.release?.();
+      }
+    };
+
     const triggerDispatcher = new TriggerDispatcher({
       eventInbox: eventInboxStore,
       subscriptions: dispatchSubscriptions,
@@ -3433,74 +3546,57 @@ export async function createServer(
       eventBus: userAuth?.eventBus,
       workerId: `gateway-dispatcher-${bootId}`,
       logger,
+      now: asyncNow,
       onEventReconciled: async (event, eventId) => {
         const correlationKey = extractEventCorrelationKey(event);
-        if (!event.tenantId || !event.type || !correlationKey) {
+        if (!event.tenantId || !event.type || !correlationKey || !waitForwardStore) {
           return;
         }
         const targetProjectIds = new Set<string>();
         if (event.projectId) {
           targetProjectIds.add(event.projectId);
         } else {
-          // External webhooks (e.g. GitHub `workflow_run.completed`) and platform-wide events
-          // carry no `event.projectId`; fan out wait-deliver to projects subscribed in this tenant.
+          // Projectless webhooks (e.g. GitHub `workflow_run.completed`) route strictly to
+          // projects holding an active subscription for the exact (tenantId, source).
           const tenantSubs = await dispatchSubscriptions.list({ tenantId: event.tenantId });
           for (const sub of tenantSubs) {
-            if (sub.projectId) {
+            if (
+              sub.projectId &&
+              sub.deletedAt === undefined &&
+              sub.enabled &&
+              sub.tenantId === event.tenantId &&
+              sub.source === event.source &&
+              sub.source !== "*"
+            ) {
               targetProjectIds.add(sub.projectId);
             }
           }
         }
+        const ts = asyncNow();
         for (const projectId of targetProjectIds) {
-          const upstream = await dispatchTransport.resolveProjectService(projectId, "workflow");
-          if (!upstream) {
-            gatewayLogger.warn("Workflow service unavailable for wait-deliver forwarding", {
-              projectId,
-              eventId,
-              eventType: event.type,
-            });
-            continue;
-          }
-          try {
-            const { statusCode, bodyText } = await postUpstreamJson(
-              upstream,
-              "/api/v1/events/wait-deliver",
-              {
-                "content-type": "application/json",
-                "x-kb-project-id": projectId,
-                "x-kb-tenant-id": event.tenantId,
-                ...(effectiveInternalSecret
-                  ? { [INTERNAL_SECRET_HEADER]: effectiveInternalSecret }
-                  : {}),
-              },
-              {
-                tenantId: event.tenantId,
-                projectId,
-                eventType: event.type,
-                correlationKey,
-                eventId,
-                ...(event.data !== undefined ? { payload: event.data } : {}),
-              },
-            );
-            if (statusCode < 200 || statusCode >= 300) {
-              gatewayLogger.warn("Workflow wait-deliver forwarding returned non-2xx", {
-                projectId,
-                eventId,
-                statusCode,
-                body: bodyText.slice(0, 300),
-              });
-            }
-          } catch (err) {
-            gatewayLogger.warn("Workflow wait-deliver forwarding failed", {
-              projectId,
-              eventId,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          } finally {
-            upstream.release?.();
+          const { obligation, created } = await waitForwardStore.enqueue({
+            tenantId: event.tenantId,
+            projectId,
+            eventId,
+            eventType: event.type,
+            correlationKey,
+            ...(event.data !== undefined ? { payload: event.data } : {}),
+            now: ts,
+          });
+          if (obligation.status === "pending" && (created || obligation.nextAttemptAt <= ts)) {
+            await deliverWaitObligation(obligation, ts);
           }
         }
       },
+      onDrainWaitObligations: waitForwardStore
+        ? async (ts) => {
+            await waitForwardStore.expireOverdue(ts);
+            const due = await waitForwardStore.listDue(ts);
+            for (const obligation of due) {
+              await deliverWaitObligation(obligation, ts);
+            }
+          }
+        : undefined,
       submitAutomation: async (input): Promise<SubmitAutomationResult> => {
         const upstream = await dispatchTransport.resolveProjectService(input.projectId, "workflow");
         if (!upstream) {

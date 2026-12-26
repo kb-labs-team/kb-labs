@@ -405,7 +405,9 @@ export class WorkflowEngine {
       }
       const acquired = await this.concurrency.acquire(group, nextRun.id)
       if (!acquired) {
-        await this.concurrency.enqueue(group, nextRun.id)
+        if ((await this.concurrency.getActiveRun(group)) !== nextRun.id) {
+          await this.concurrency.enqueue(group, nextRun.id)
+        }
         return
       }
       try {
@@ -1514,6 +1516,41 @@ export class WorkflowEngine {
   }
 
   /**
+   * Cascade downstream blocked jobs to cancelled after an externally settled
+   * job failure (e.g., `builtin:wait-event` timeout) and re-evaluate run
+   * completion so the run finishes terminally and releases concurrency (`V3-07`).
+   */
+  async reconcileFailedJobOutcome(
+    runId: string,
+    jobId: string,
+    jobName: string,
+    reason: string,
+  ): Promise<void> {
+    await this.cancelDownstreamJobs(runId, jobName, reason)
+    await this.checkRunCompletion(runId, jobId)
+  }
+
+  /**
+   * Idempotently re-evaluate run completion after an externally recovered job
+   * settlement (`P0-5-D`).
+   */
+  async reconcileCompletedJobOutcome(runId: string, jobId: string): Promise<void> {
+    await this.checkRunCompletion(runId, jobId)
+  }
+
+  /**
+   * Idempotently ensure a terminal run has released its concurrency lock and
+   * scheduled the next queued run (`P0-5-D`, `V3-07`).
+   */
+  async ensureConcurrencyReleased(runId: string): Promise<void> {
+    const run = await this.getRun(runId)
+    if (!run || !isTerminal(run.status, 'run')) {
+      return
+    }
+    await this.releaseConcurrencyAndScheduleNext(run)
+  }
+
+  /**
    * Mark job as completed successfully.
    */
   async markJobCompleted(runId: string, jobId: string): Promise<WorkflowOperationResult> {
@@ -1539,8 +1576,7 @@ export class WorkflowEngine {
     const dispatch = { jobs: [] as JobRun[], skipped: [] as JobRun[] }
     if (job?.jobName) {
       const run = await this.stateStore.getRun(runId)
-      const exprCtx = this.buildExpressionContext(run)
-      await this.persistSuccessfulDependents(runId, job, exprCtx, dispatch)
+      await this.persistSuccessfulDependents(runId, job, run, dispatch)
     }
 
     await this.checkRunCompletion(runId, jobId, ancillaryFailures)
@@ -1570,15 +1606,16 @@ export class WorkflowEngine {
   private async persistSuccessfulDependents(
     runId: string,
     completedJob: JobRun,
-    exprCtx: ExpressionContext,
+    run: WorkflowRun | undefined | null,
     dispatch: { jobs: JobRun[]; skipped: JobRun[] },
   ): Promise<void> {
     const released = await this.stateStore.resolveBlockedJobs(runId, completedJob.jobName, { outcome: 'success' })
     for (const releasedJob of released) {
+      const exprCtx = this.buildExpressionContext(run, releasedJob)
       if (releasedJob.if && !this.evaluateJobIf(releasedJob.if, exprCtx)) {
         if (!(await this.skipQueuedJob(runId, releasedJob.id))) { continue }
         dispatch.skipped.push(releasedJob)
-        await this.persistSuccessfulDependents(runId, releasedJob, exprCtx, dispatch)
+        await this.persistSuccessfulDependents(runId, releasedJob, run, dispatch)
       } else {
         dispatch.jobs.push(releasedJob)
       }
@@ -1598,8 +1635,15 @@ export class WorkflowEngine {
     return updated !== null
   }
 
-  /** Build a minimal ExpressionContext from run state (for job-level if evaluation). */
-  private buildExpressionContext(run: WorkflowRun | undefined | null): ExpressionContext {
+  /**
+   * Build a minimal ExpressionContext from run state.
+   * When `targetJob` is provided (job-level `if:` evaluation), scope `jobs` and
+   * `steps` strictly to jobs declared in `targetJob.needs` (`V3-06`).
+   */
+  private buildExpressionContext(
+    run: WorkflowRun | undefined | null,
+    targetJob?: { needs?: readonly string[] },
+  ): ExpressionContext {
     const ctx: ExpressionContext = {
       env: run?.env ?? {},
       trigger: run?.trigger ?? { type: 'manual' },
@@ -1608,7 +1652,11 @@ export class WorkflowEngine {
       jobs: {},
     }
     if (run) {
+      const allowedJobNames = targetJob ? new Set(targetJob.needs ?? []) : null
       for (const j of run.jobs) {
+        if (allowedJobNames && !allowedJobNames.has(j.jobName)) {
+          continue
+        }
         if (j.status === 'success' && ctx.jobs) {
           ctx.jobs[j.jobName] = { outputs: (j.outputs ?? {}) as Record<string, unknown> }
         }
@@ -2176,9 +2224,8 @@ export class WorkflowEngine {
       }
       if (!recoverDispatch || run.activityControlState) { continue }
       const dispatch = { jobs: [] as JobRun[], skipped: [] as JobRun[] }
-      const context = this.buildExpressionContext(run)
       for (const job of run.jobs) {
-        if (job.status === 'success') { await this.persistSuccessfulDependents(runId, job, context, dispatch) }
+        if (job.status === 'success') { await this.persistSuccessfulDependents(runId, job, run, dispatch) }
         else if (job.status === 'failed' && !hasPendingWorkflowRetry(job)) {
           await this.cancelDownstreamJobs(runId, job.jobName, job.error?.message ?? 'Upstream job failed')
         }
@@ -2186,18 +2233,39 @@ export class WorkflowEngine {
       const current = await this.stateStore.getRun(runId)
       if (!current) { continue }
       for (const job of current.jobs) {
-        if (job.status === 'queued' && !job.blocked && job.if && !this.evaluateJobIf(job.if, context)
+        const jobExprCtx = this.buildExpressionContext(current, job)
+        if (job.status === 'queued' && !job.blocked && job.if && !this.evaluateJobIf(job.if, jobExprCtx)
             && await this.skipQueuedJob(runId, job.id)) {
-          await this.persistSuccessfulDependents(runId, job, context, dispatch)
+          await this.persistSuccessfulDependents(runId, job, current, dispatch)
         }
       }
       const ready = await this.stateStore.getRun(runId)
       if (!ready) { continue }
       // Re-delivery is safe: document-backed starts require a queued job and
       // atomically claim its revision before executing any effects.
-      for (const job of ready.jobs) {
-        if (job.status !== 'queued' || job.blocked) { continue }
-        await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
+      // Respect concurrency group ownership before re-enqueueing queued jobs (`V2-01-C`).
+      const queuedJobs = ready.jobs.filter((job) => job.status === 'queued' && !job.blocked)
+      if (queuedJobs.length > 0) {
+        const concurrencyGroup = ready.metadata?.concurrencyGroup
+        let canDispatch = true
+        if (concurrencyGroup) {
+          const activeRunId = await this.concurrency.getActiveRun(concurrencyGroup)
+          if (activeRunId && activeRunId !== ready.id) {
+            await this.concurrency.enqueue(concurrencyGroup, ready.id)
+            canDispatch = false
+          } else if (!activeRunId) {
+            const acquired = await this.concurrency.acquire(concurrencyGroup, ready.id)
+            if (!acquired) {
+              await this.concurrency.enqueue(concurrencyGroup, ready.id)
+              canDispatch = false
+            }
+          }
+        }
+        if (canDispatch) {
+          for (const job of queuedJobs) {
+            await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
+          }
+        }
       }
       await this.checkRunCompletion(runId, run.jobs[0]?.id ?? '')
     }

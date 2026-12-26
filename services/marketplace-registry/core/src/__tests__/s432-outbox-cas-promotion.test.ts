@@ -762,4 +762,294 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(await rawOutbox.listPending(createdAtMs + 5 * 60_000 + 1)).toEqual([]);
     expect(await rawOutbox.listStaged()).toEqual([]);
   });
+
+  // case: S-432.1 (V3-05)
+  it('never activates a phantom staged promotion event when a later revision commits for another version', async () => {
+    class FaultInjectableStorage extends InMemoryStorage {
+      failMetaWrite = false;
+      crashNextActivation = false;
+
+      override async write(path: string, data: Buffer): Promise<void> {
+        if (this.failMetaWrite && path.endsWith('/meta.json')) {
+          throw new Error('simulated saveEntry failure');
+        }
+        if (this.crashNextActivation && path.includes('/outbox/') && path.endsWith('.json')) {
+          const parsed = JSON.parse(data.toString('utf8')) as { status?: string };
+          if (parsed.status === 'pending') {
+            this.crashNextActivation = false;
+            throw new Error('simulated crash before activateStaged');
+          }
+        }
+        await super.write(path, data);
+      }
+    }
+
+    const storage = new FaultInjectableStorage();
+    const svc = makeService(storage);
+    const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+    const vXBytes = Buffer.from('version-x-1.0.0');
+    const vYBytes = Buffer.from('version-y-2.0.0');
+    const vXIntegrity = sha256Integrity(vXBytes);
+    const vYIntegrity = sha256Integrity(vYBytes);
+
+    await svc.publish(
+      vXBytes,
+      {
+        meta: { name: 'phantom-pkg', version: '1.0.0', identity: '@acme/phantom-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await svc.publish(
+      vYBytes,
+      {
+        meta: { name: 'phantom-pkg', version: '2.0.0', identity: '@acme/phantom-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+
+    // Advance stable channel to revision 7.
+    for (let rev = 0; rev < 7; rev += 1) {
+      await svc.promoteChannel(
+        'acme',
+        'phantom-pkg',
+        'stable',
+        {
+          version: rev % 2 === 0 ? '1.0.0' : '2.0.0',
+          expectedRevision: rev,
+          expectedIntegrity: rev % 2 === 0 ? vXIntegrity : vYIntegrity,
+        },
+        'ns-reviewer',
+      );
+    }
+    await svc.drainOutbox(async () => undefined);
+
+    // Stage promotion of version X (1.0.0) at rev 8, but fail saveEntry().
+    storage.failMetaWrite = true;
+    await expect(
+      svc.promoteChannel(
+        'acme',
+        'phantom-pkg',
+        'stable',
+        { version: '1.0.0', expectedRevision: 7, expectedIntegrity: vXIntegrity },
+        'ns-reviewer',
+      ),
+    ).rejects.toThrow('simulated saveEntry failure');
+    storage.failMetaWrite = false;
+
+    const phantomKey = 'promote:acme/phantom-pkg@1.0.0:stable:rev8';
+    const stagedBefore = await rawOutbox.listStaged();
+    expect(stagedBefore.map(r => r.idempotencyKey)).toEqual([phantomKey]);
+    const phantomCreatedAtMs = Date.parse(stagedBefore[0]!.createdAt);
+
+    // Now another promotion commits version Y (2.0.0) at rev 8 and advances to rev 9.
+    await svc.promoteChannel(
+      'acme',
+      'phantom-pkg',
+      'stable',
+      { version: '2.0.0', expectedRevision: 7, expectedIntegrity: vYIntegrity },
+      'ns-reviewer',
+    );
+    await svc.promoteChannel(
+      'acme',
+      'phantom-pkg',
+      'stable',
+      { version: '2.0.0', expectedRevision: 8, expectedIntegrity: vYIntegrity },
+      'ns-reviewer',
+    );
+
+    const emitted: MarketplaceOutboxRecord[] = [];
+    const drainResult = await svc.drainOutbox(async (ev) => {
+      emitted.push(ev);
+    }, phantomCreatedAtMs + 10_000);
+    expect(drainResult).toEqual({ dispatched: 2, failed: 0, errors: [] });
+    expect(emitted.map(e => e.idempotencyKey)).toEqual([
+      'promote:acme/phantom-pkg@2.0.0:stable:rev8',
+      'promote:acme/phantom-pkg@2.0.0:stable:rev9',
+    ]);
+    expect(emitted.some(e => e.idempotencyKey === phantomKey)).toBe(false);
+
+    // Phantom staged record remains unactivated within grace TTL, then expires without emitting.
+    expect((await rawOutbox.listStaged()).map(r => r.idempotencyKey)).toEqual([phantomKey]);
+    const lateReconcile = await svc.reconcileStagedOutbox(phantomCreatedAtMs + 5 * 60_000 + 1);
+    expect(lateReconcile).toEqual({ activated: 0, expired: 1, pending: 0 });
+    expect(await rawOutbox.listPending(phantomCreatedAtMs + 5 * 60_000 + 1)).toEqual([]);
+
+    // Conversely, a truly committed promotion (rev 10, version X) whose activateStaged crashed
+    // IS still recovered via committedPromotions even after rev 11 commits for version Y.
+    storage.crashNextActivation = true;
+    await expect(
+      svc.promoteChannel(
+        'acme',
+        'phantom-pkg',
+        'stable',
+        { version: '1.0.0', expectedRevision: 9, expectedIntegrity: vXIntegrity },
+        'ns-reviewer',
+      ),
+    ).rejects.toThrow('simulated crash before activateStaged');
+    await svc.promoteChannel(
+      'acme',
+      'phantom-pkg',
+      'stable',
+      { version: '2.0.0', expectedRevision: 10, expectedIntegrity: vYIntegrity },
+      'ns-reviewer',
+    );
+
+    const recovered: MarketplaceOutboxRecord[] = [];
+    const recoverDrain = await svc.drainOutbox(async (ev) => {
+      recovered.push(ev);
+    });
+    expect(recoverDrain).toEqual({ dispatched: 2, failed: 0, errors: [] });
+    expect(recovered.map(e => e.idempotencyKey).sort()).toEqual([
+      'promote:acme/phantom-pkg@1.0.0:stable:rev10',
+      'promote:acme/phantom-pkg@2.0.0:stable:rev11',
+    ]);
+  });
+
+  // case: S-432.4 (P1-2)
+  it('serializes concurrent promoteChannel CAS across separate RegistryService replicas sharing storage and cache', async () => {
+    const storage = new InMemoryStorage();
+    const cache = new InMemoryCache();
+    const replicaA = new RegistryService({
+      storage,
+      cache,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage,
+      cache,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('replica-cas-v1');
+    const v2Bytes = Buffer.from('replica-cas-v2');
+    const v1Integrity = sha256Integrity(v1Bytes);
+    const v2Integrity = sha256Integrity(v2Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'shared-cas-pkg', version: '1.0.0', identity: '@acme/shared-cas-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.publish(
+      v2Bytes,
+      {
+        meta: { name: 'shared-cas-pkg', version: '2.0.0', identity: '@acme/shared-cas-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+
+    const results = await Promise.allSettled([
+      replicaA.promoteChannel(
+        'acme',
+        'shared-cas-pkg',
+        'stable',
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        'ns-replica-a',
+      ),
+      replicaB.promoteChannel(
+        'acme',
+        'shared-cas-pkg',
+        'stable',
+        { version: '2.0.0', expectedRevision: 0, expectedIntegrity: v2Integrity },
+        'ns-replica-b',
+      ),
+    ]);
+
+    const fulfilled = results.filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<RegistryService['promoteChannel']>>> => r.status === 'fulfilled');
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toMatchObject({
+      code: 'CHANNEL_REVISION_CONFLICT',
+      statusCode: 409,
+    });
+
+    const winner = fulfilled[0]!.value;
+    expect(winner.revision).toBe(1);
+    expect(await replicaA.getChannel('acme', 'shared-cas-pkg', 'stable')).toMatchObject({
+      version: winner.version,
+      revision: 1,
+    });
+    expect(await replicaB.getChannel('acme', 'shared-cas-pkg', 'stable')).toMatchObject({
+      version: winner.version,
+      revision: 1,
+    });
+
+    const outbox = await replicaA.listPendingOutbox();
+    const promoteEvents = outbox.filter(r => r.eventType === 'marketplace.channel.promoted');
+    expect(promoteEvents).toHaveLength(1);
+    expect(promoteEvents[0]!.payload).toMatchObject({
+      version: winner.version,
+      revision: 1,
+    });
+  });
+
+  // case: S-432.1 (lease release hardening)
+  it('does not clobber another owner or expired lease during outbox cache lease release and tolerates delete failures', async () => {
+    const storage = new InMemoryStorage();
+    const cache = new InMemoryCache();
+    const store = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    const t0 = 1_700_000_000_000;
+
+    const rec = await store.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/lease-hardening@1.0.0:candidate',
+      createdAt: new Date(t0).toISOString(),
+      payload: { packageId: 'acme/lease-hardening', version: '1.0.0' },
+    });
+
+    const claimed = await store.claimPending(1, 'worker-a', 10_000, t0);
+    expect(claimed).toHaveLength(1);
+    const leaseKey = `marketplace-registry/outbox:lease:${rec.id}`;
+    expect(await cache.get(leaseKey)).toMatchObject({ owner: 'worker-a' });
+
+    // Simulate cache lease already expired (e.g. taken over by another owner with a different token).
+    const replacementLease = { owner: 'worker-a', token: 'other-token', expiresAtMs: t0 + 30_000 };
+    await cache.set(leaseKey, replacementLease, 30_000);
+    await store.markDispatched(rec.id, 'worker-a', new Date(t0 + 1_000).toISOString());
+    // Replacement lease must NOT be deleted because its token did not match the released claim.
+    expect(await cache.get(leaseKey)).toEqual(replacementLease);
+
+    // Cache delete error during lease release must not fail markDispatched.
+    class FailingDeleteCache extends InMemoryCache {
+      override async delete(): Promise<void> {
+        throw new Error('redis delete timeout');
+      }
+    }
+    const flakyCache = new FailingDeleteCache();
+    const flakyStore = new MarketplaceOutboxStore({ storage: new InMemoryStorage(), cache: flakyCache, logger: noopLogger });
+    const rec2 = await flakyStore.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/lease-delete-fail@1.0.0:candidate',
+      createdAt: new Date(t0).toISOString(),
+      payload: { packageId: 'acme/lease-delete-fail', version: '1.0.0' },
+    });
+    await flakyStore.claimPending(1, 'worker-a', 10_000, t0);
+    await expect(
+      flakyStore.markDispatched(rec2.id, 'worker-a', new Date(t0 + 500).toISOString()),
+    ).resolves.toMatchObject({ status: 'dispatched' });
+  });
 });

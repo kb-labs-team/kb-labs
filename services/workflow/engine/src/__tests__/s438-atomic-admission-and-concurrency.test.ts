@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { WorkflowSpec } from '@kb-labs/workflow-contracts'
-import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
+import {
+  InMemoryCache,
+  InMemoryEventBus,
+  InMemoryStorage,
+  createInMemoryDocumentDatabase,
+} from '@kb-labs/core-platform/inmemory'
 import { NoOpLogger } from '@kb-labs/core-platform/noop'
 import { ConcurrencyManager } from '../concurrency-manager.js'
 import { WorkflowEngine } from '../engine.js'
@@ -358,6 +363,156 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     expect(dequeued2?.runId).toBe(second.run!.id)
 
     await engine.cancelRun(second.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-A
+  it('recovers durable admission identity across cache loss before promoteAdmissionKey (storage & document store)', async () => {
+    for (const mode of ['storage', 'document'] as const) {
+      const localCache = new InMemoryCache()
+      const localStorage = new InMemoryStorage()
+      const docs = mode === 'document' ? createInMemoryDocumentDatabase() : undefined
+      const localStateStore = new StateStore(localCache, localStorage, logger, PROJECT_ID, docs)
+      const localConcurrency = new ConcurrencyManager(localCache, logger)
+      const localCoordinator = new RunCoordinator(localCache, localStateStore, localConcurrency, logger)
+
+      const admissionKey = `admission:${PROJECT_ID}:${SUBSCRIPTION_ID}:crash-before-promote-${mode}`
+      const input = makeInput({
+        idempotencyKey: `crash-before-promote-${mode}`,
+        concurrencyGroup: `grp-${mode}`,
+        concurrencyPolicy: 'skip',
+      })
+
+      const first = await localCoordinator.submitAutomation(input)
+      expect(first.status).toBe('admitted')
+      expect(first.run?.metadata?.admissionKey).toBe(admissionKey)
+
+      // Simulate process crash after saveRun() and pending-TTL eviction/loss in cache
+      await localCache.delete(admissionKey)
+      expect(await localCache.get<string>(admissionKey)).toBeNull()
+
+      const persisted = await localStateStore.findRunByAdmissionKey(admissionKey)
+      expect(persisted?.id).toBe(first.run!.id)
+
+      const originalSaveRun = localStateStore.saveRun.bind(localStateStore)
+      let extraSaves = 0
+      localStateStore.saveRun = async (run) => {
+        extraSaves += 1
+        return originalSaveRun(run)
+      }
+
+      // Retry must reuse the durable run instead of creating a duplicate or suppressing via concurrency
+      const retry = await localCoordinator.submitAutomation(input)
+      expect(retry.status).toBe('reused')
+      expect(retry.run?.id).toBe(first.run!.id)
+      expect(extraSaves).toBe(0)
+      expect(await localCache.get<string>(admissionKey)).toBe(first.run!.id)
+    }
+  })
+
+  // case: V2-01-B
+  it('re-acquires a free concurrency lock after enqueue when release raced ahead of enqueue', async () => {
+    const first = await coordinator.submitAutomation(
+      makeInput({
+        idempotencyKey: 'race-q-1',
+        concurrencyGroup: 'race-group',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(first.status).toBe('admitted')
+
+    // Simulate releaseConcurrencyAndScheduleNext seeing an empty queue and releasing
+    // the lock right after run #2 calls enqueue()
+    const origEnqueue = concurrencyManager.enqueue.bind(concurrencyManager)
+    concurrencyManager.enqueue = async (group, runId) => {
+      await origEnqueue(group, runId)
+      await concurrencyManager.release(group, first.run!.id)
+    }
+
+    const second = await coordinator.submitAutomation(
+      makeInput({
+        idempotencyKey: 'race-q-2',
+        concurrencyGroup: 'race-group',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+
+    expect(second.status).toBe('admitted')
+    expect(second.run?.id).toBeTruthy()
+    expect(await concurrencyManager.getActiveRun('race-group')).toBe(second.run!.id)
+    expect(await concurrencyManager.peekQueue('race-group')).toEqual([])
+  })
+
+  // case: V2-01-C
+  it('restart dispatch recovery respects concurrency group ownership and acquires before scheduling', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+
+    const owner = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'restart-owner',
+        concurrencyGroup: 'restart-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    const waiter = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'restart-waiter',
+        concurrencyGroup: 'restart-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(owner.status).toBe('admitted')
+    expect(waiter.status).toBe('queued')
+
+    // Drain in-memory queue to simulate fresh restart state
+    while (await engine.nextJob(AbortSignal.timeout(30))) {
+      // discard
+    }
+
+    // 1. While owner still holds the lock, recovery must NOT schedule waiter
+    await engine.cleanupStaleRuns()
+    const recovered1 = await engine.nextJob(AbortSignal.timeout(100))
+    expect(recovered1?.runId).toBe(owner.run!.id)
+    const shouldStayQueued = await engine.nextJob(AbortSignal.timeout(100))
+    expect(shouldStayQueued).toBeNull()
+    expect(await engineConcurrency.peekQueue('restart-grp')).toContain(waiter.run!.id)
+
+    // 2. Standalone queued run on a free group acquires the lock before scheduling
+    await engineConcurrency.acquire('restart-free-grp', 'stale-holder')
+    const freeRun = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'restart-free-run',
+        concurrencyGroup: 'restart-free-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(freeRun.status).toBe('queued')
+    await engineConcurrency.release('restart-free-grp', 'stale-holder')
+
+    await engine.cleanupStaleRuns()
+    expect(await engineConcurrency.getActiveRun('restart-free-grp')).toBe(freeRun.run!.id)
+    const dispatchedIds: string[] = []
+    for (let i = 0; i < 4; i += 1) {
+      const next = await engine.nextJob(AbortSignal.timeout(60))
+      if (!next) break
+      dispatchedIds.push(next.runId)
+    }
+    expect(dispatchedIds).toContain(freeRun.run!.id)
+    expect(dispatchedIds).not.toContain(waiter.run!.id)
+
+    await engine.cancelRun(owner.run!.id)
+    await engine.cancelRun(waiter.run!.id)
+    await engine.cancelRun(freeRun.run!.id)
     await engine.dispose()
   })
 })

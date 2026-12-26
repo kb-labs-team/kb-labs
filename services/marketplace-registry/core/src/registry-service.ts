@@ -40,7 +40,92 @@ const MAX_TARBALL_SIZE = 50 * 1024 * 1024; // 50 MB
 const SHARE_TOKEN_PATTERN = /^kbrt_(?:[a-f0-9]{32}|[A-Za-z0-9_-]{43})$/;
 const SHARE_TOKEN_DIGEST_PREFIX = 'sha256:';
 const MAX_PACKAGE_CACHE_ALIASES = 4096;
+const MAX_COMMITTED_PROMOTIONS_PER_CHANNEL = 50;
+const MAX_COMMITTED_PROMOTIONS_TOTAL = 100;
+const WRITE_LOCK_TTL_MS = 30_000;
+const WRITE_LOCK_TIMEOUT_MS = 10_000;
+const WRITE_LOCK_POLL_INTERVAL_MS = 20;
 const CANONICAL_AUTHOR_HANDLE = /^[a-z0-9-]{2,32}$/;
+
+interface CommittedChannelPromotion {
+  channel: RegistryChannel;
+  revision: number;
+  version: string;
+  integrity: string;
+}
+
+type StoredRegistryEntry = RegistryEntry & {
+  committedPromotions?: CommittedChannelPromotion[];
+};
+
+interface WriteLockEntry {
+  owner: string;
+  expiresAtMs: number;
+}
+
+// Serializes concurrent write critical sections per (IStorage instance, lockKey)
+// within a single process so multiple RegistryService instances sharing the same
+// storage cannot race even when backed by a non-atomic cache (e.g. InMemoryCache).
+const STORAGE_WRITE_LOCKS = new WeakMap<IStorage, Map<string, Promise<void>>>();
+
+async function withStorageWriteLock<T>(
+  storage: IStorage,
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let locks = STORAGE_WRITE_LOCKS.get(storage);
+  if (!locks) {
+    locks = new Map<string, Promise<void>>();
+    STORAGE_WRITE_LOCKS.set(storage, locks);
+  }
+
+  const previous = locks.get(key) ?? Promise.resolve();
+  let release: () => void = () => undefined;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  locks.set(key, tail);
+
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(key) === tail) {
+      locks.delete(key);
+    }
+  }
+}
+
+function appendCommittedPromotion(
+  existing: readonly CommittedChannelPromotion[] | undefined,
+  promotion: CommittedChannelPromotion,
+): CommittedChannelPromotion[] {
+  const deduped = (existing ?? []).filter(
+    (item) => !(item.channel === promotion.channel && item.revision === promotion.revision),
+  );
+  const next = [...deduped, promotion];
+  const countsByChannel = new Map<RegistryChannel, number>();
+  const keptReversed: CommittedChannelPromotion[] = [];
+  for (let i = next.length - 1; i >= 0; i -= 1) {
+    const item = next[i]!;
+    const count = countsByChannel.get(item.channel) ?? 0;
+    if (count >= MAX_COMMITTED_PROMOTIONS_PER_CHANNEL) {
+      continue;
+    }
+    countsByChannel.set(item.channel, count + 1);
+    keptReversed.push(item);
+    if (keptReversed.length >= MAX_COMMITTED_PROMOTIONS_TOTAL) {
+      break;
+    }
+  }
+  return keptReversed.reverse();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 const CANONICAL_PACKAGE_PART = /^[a-z0-9][a-z0-9._-]*$/;
 const SAFE_LEGACY_PATH_PART = /^[A-Za-z0-9._-]+$/;
 const SEMVER_IDENTIFIER = '(?:0|[1-9]\\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)';
@@ -329,6 +414,59 @@ export class RegistryService {
     }
   }
 
+  private async withDistributedWriteLock<T>(
+    authorHandle: string,
+    name: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const lockKey = `registry:write-lock:${authorHandle}/${name}`;
+    return withStorageWriteLock(this.storage, lockKey, async () => {
+      const owner = randomBytes(16).toString('hex');
+      const deadline = Date.now() + WRITE_LOCK_TIMEOUT_MS;
+      let acquired = false;
+
+      while (!acquired) {
+        const entry: WriteLockEntry = {
+          owner,
+          expiresAtMs: Date.now() + WRITE_LOCK_TTL_MS,
+        };
+        acquired = await this.cache.setIfNotExists(lockKey, entry, WRITE_LOCK_TTL_MS);
+        if (acquired) {
+          break;
+        }
+        if (Date.now() >= deadline) {
+          throw Object.assign(
+            new Error(`Timed out acquiring write lock for ${authorHandle}/${name}`),
+            {
+              code: 'REGISTRY_WRITE_LOCK_TIMEOUT',
+              statusCode: 409,
+              hint: 'Retry the operation after the concurrent write finishes.',
+            },
+          );
+        }
+        await sleep(WRITE_LOCK_POLL_INTERVAL_MS);
+      }
+
+      try {
+        return await fn();
+      } finally {
+        // ICache lacks atomic compare-and-delete; checking owner and expiry
+        // before delete minimizes the race window if the lock expired mid-flight.
+        try {
+          const current = await this.cache.get<WriteLockEntry>(lockKey);
+          if (current && current.owner === owner && current.expiresAtMs > Date.now()) {
+            await this.cache.delete(lockKey);
+          }
+        } catch (err) {
+          this.log.warn('Failed to release registry write lock', {
+            lockKey,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    });
+  }
+
   // ── Publish ────────────────────────────────────────────────────────────────
 
   async publish(
@@ -358,11 +496,19 @@ export class RegistryService {
       );
     }
     const existing = await this.loadEntry(authorHandle, name);
+    if (existing && existing.authorNamespaceId !== authorNamespaceId) {
+      throw Object.assign(
+        new Error(`Namespace ${authorNamespaceId} does not own ${authorHandle}/${name}`),
+        { code: 'FORBIDDEN' },
+      );
+    }
     if (!existing && !isCanonicalPackageName(name)) {
       rejectPublishAddress('package name');
     }
     return this.withHandleLock(authorHandle, () =>
-      this.publishVersion(tarball, req, authorHandle, authorNamespaceId, isOfficialTarget && isOfficialPublisher),
+      this.withDistributedWriteLock(authorHandle, name, () =>
+        this.publishVersion(tarball, req, authorHandle, authorNamespaceId, isOfficialTarget && isOfficialPublisher),
+      ),
     );
   }
 
@@ -576,110 +722,120 @@ export class RegistryService {
       rejectInvalidChannel('expectedIntegrity must be a non-empty string.');
     }
 
-    return this.withHandleLock(authorHandle, async () => {
-      const entry = await this.requireEntry(authorHandle, name);
-      const targetVersion = entry.versions.find(v => v.version === req.version);
-      if (!targetVersion) {
-        throw Object.assign(new Error(`Version ${req.version} not found`), { code: 'VERSION_NOT_FOUND' });
-      }
-      if (targetVersion.yanked) {
-        throw Object.assign(new Error(`Version ${req.version} has been yanked`), { code: 'VERSION_YANKED' });
-      }
-      if (channel === 'stable' && semver.prerelease(req.version)) {
-        rejectInvalidChannel(
-          `Prerelease version ${req.version} cannot be promoted to stable channel`,
-          'Publish a non-prerelease SemVer version to the candidate channel before promoting it to stable.',
-        );
-      }
+    return this.withHandleLock(authorHandle, () =>
+      this.withDistributedWriteLock(authorHandle, name, async () => {
+        const entry = await this.requireEntry(authorHandle, name);
+        const targetVersion = entry.versions.find(v => v.version === req.version);
+        if (!targetVersion) {
+          throw Object.assign(new Error(`Version ${req.version} not found`), { code: 'VERSION_NOT_FOUND' });
+        }
+        if (targetVersion.yanked) {
+          throw Object.assign(new Error(`Version ${req.version} has been yanked`), { code: 'VERSION_YANKED' });
+        }
+        if (channel === 'stable' && semver.prerelease(req.version)) {
+          rejectInvalidChannel(
+            `Prerelease version ${req.version} cannot be promoted to stable channel`,
+            'Publish a non-prerelease SemVer version to the candidate channel before promoting it to stable.',
+          );
+        }
 
-      const currentPointer = entry.channels?.[channel];
-      const currentRevision = currentPointer?.revision ?? 0;
-      if (req.expectedRevision !== undefined && req.expectedRevision !== currentRevision) {
-        throw Object.assign(
-          new Error(`Channel ${channel} revision mismatch: expected ${req.expectedRevision}, actual ${currentRevision}`),
-          {
-            code: 'CHANNEL_REVISION_CONFLICT',
-            statusCode: 409,
-            hint: `Re-read the current ${channel} channel pointer and retry with expectedRevision ${currentRevision}.`,
-          },
-        );
-      }
-      if (req.expectedIntegrity !== undefined && targetVersion.integrity !== req.expectedIntegrity) {
-        throw Object.assign(
-          new Error(
-            `Integrity mismatch for ${entry.authorHandle}/${entry.name}@${req.version}: expected ${req.expectedIntegrity}, actual ${targetVersion.integrity}`,
-          ),
-          {
-            code: 'INTEGRITY_MISMATCH',
-            statusCode: 409,
-            hint: 'Verify the exact tarball integrity from the release event before promoting.',
-          },
-        );
-      }
+        const currentPointer = entry.channels?.[channel];
+        const currentRevision = currentPointer?.revision ?? 0;
+        if (req.expectedRevision !== undefined && req.expectedRevision !== currentRevision) {
+          throw Object.assign(
+            new Error(`Channel ${channel} revision mismatch: expected ${req.expectedRevision}, actual ${currentRevision}`),
+            {
+              code: 'CHANNEL_REVISION_CONFLICT',
+              statusCode: 409,
+              hint: `Re-read the current ${channel} channel pointer and retry with expectedRevision ${currentRevision}.`,
+            },
+          );
+        }
+        if (req.expectedIntegrity !== undefined && targetVersion.integrity !== req.expectedIntegrity) {
+          throw Object.assign(
+            new Error(
+              `Integrity mismatch for ${entry.authorHandle}/${entry.name}@${req.version}: expected ${req.expectedIntegrity}, actual ${targetVersion.integrity}`,
+            ),
+            {
+              code: 'INTEGRITY_MISMATCH',
+              statusCode: 409,
+              hint: 'Verify the exact tarball integrity from the release event before promoting.',
+            },
+          );
+        }
 
-      const now = new Date().toISOString();
-      const nextRevision = currentRevision + 1;
-      const nextPointer: RegistryChannelPointer = {
-        channel,
-        version: req.version,
-        revision: nextRevision,
-        updatedAt: now,
-        updatedBy: updatedBy ?? entry.authorNamespaceId,
-      };
-      const channels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
-        ...(entry.channels ?? {}),
-        [channel]: nextPointer,
-      };
-      const updatedEntry: RegistryEntry = channel === 'stable'
-        ? {
-            ...entry,
-            channels,
-            meta: targetVersion.meta ?? entry.meta,
-            visibility: targetVersion.visibility ?? entry.visibility,
-            primaryKind: targetVersion.primaryKind ?? entry.primaryKind,
-            updatedAt: now,
-          }
-        : {
-            ...entry,
-            channels,
-            updatedAt: now,
-          };
-
-      const packageId = `${entry.authorHandle}/${entry.name}`;
-      const outboxEvent = {
-        eventType: 'marketplace.channel.promoted' as const,
-        idempotencyKey: `promote:${packageId}@${req.version}:${channel}:rev${nextRevision}`,
-        createdAt: now,
-        payload: {
-          packageId,
-          handle: entry.authorHandle,
-          name: entry.name,
+        const now = new Date().toISOString();
+        const nextRevision = currentRevision + 1;
+        const nextPointer: RegistryChannelPointer = {
+          channel,
+          version: req.version,
+          revision: nextRevision,
+          updatedAt: now,
+          updatedBy: updatedBy ?? entry.authorNamespaceId,
+        };
+        const channels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
+          ...(entry.channels ?? {}),
+          [channel]: nextPointer,
+        };
+        const committedPromotions = appendCommittedPromotion(entry.committedPromotions, {
+          channel,
+          revision: nextRevision,
           version: req.version,
           integrity: targetVersion.integrity,
-          channel,
-          ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
-          revision: nextRevision,
-          updatedBy: nextPointer.updatedBy,
-        },
-      };
-      await this.outbox.enqueueStaged(outboxEvent);
-      await this.saveEntry(authorHandle, name, updatedEntry);
-      await this.outbox.activateStaged(outboxEvent.idempotencyKey);
-      await this.invalidateCaches(entry.authorHandle, entry.name);
-      if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
-        await this.rebuildIndex();
-      }
+        });
+        const updatedEntry: StoredRegistryEntry = channel === 'stable'
+          ? {
+              ...entry,
+              channels,
+              committedPromotions,
+              meta: targetVersion.meta ?? entry.meta,
+              visibility: targetVersion.visibility ?? entry.visibility,
+              primaryKind: targetVersion.primaryKind ?? entry.primaryKind,
+              updatedAt: now,
+            }
+          : {
+              ...entry,
+              channels,
+              committedPromotions,
+              updatedAt: now,
+            };
 
-      return {
-        handle: entry.authorHandle,
-        name: entry.name,
-        channel,
-        version: req.version,
-        revision: nextRevision,
-        ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
-        updatedAt: now,
-      };
-    });
+        const packageId = `${entry.authorHandle}/${entry.name}`;
+        const outboxEvent = {
+          eventType: 'marketplace.channel.promoted' as const,
+          idempotencyKey: `promote:${packageId}@${req.version}:${channel}:rev${nextRevision}`,
+          createdAt: now,
+          payload: {
+            packageId,
+            handle: entry.authorHandle,
+            name: entry.name,
+            version: req.version,
+            integrity: targetVersion.integrity,
+            channel,
+            ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
+            revision: nextRevision,
+            updatedBy: nextPointer.updatedBy,
+          },
+        };
+        await this.outbox.enqueueStaged(outboxEvent);
+        await this.saveEntry(authorHandle, name, updatedEntry);
+        await this.outbox.activateStaged(outboxEvent.idempotencyKey);
+        await this.invalidateCaches(entry.authorHandle, entry.name);
+        if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
+          await this.rebuildIndex();
+        }
+
+        return {
+          handle: entry.authorHandle,
+          name: entry.name,
+          channel,
+          version: req.version,
+          revision: nextRevision,
+          ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
+          updatedAt: now,
+        };
+      }),
+    );
   }
 
   // ── Outbox ─────────────────────────────────────────────────────────────────
@@ -764,16 +920,32 @@ export class RegistryService {
     }
 
     if (record.eventType === 'marketplace.channel.promoted') {
-      if (typeof channel !== 'string' || !VALID_CHANNELS.has(channel as RegistryChannel)) {
+      if (
+        typeof channel !== 'string' ||
+        !VALID_CHANNELS.has(channel as RegistryChannel) ||
+        typeof revision !== 'number' ||
+        !Number.isInteger(revision) ||
+        typeof integrity !== 'string'
+      ) {
         return false;
       }
-      const pointer = entry.channels?.[channel as RegistryChannel];
-      if (!pointer) { return false; }
-      if (typeof revision === 'number') {
-        if (pointer.revision < revision) { return false; }
-        if (pointer.revision === revision && pointer.version !== version) { return false; }
+      const targetChannel = channel as RegistryChannel;
+      const pointer = entry.channels?.[targetChannel];
+      if (
+        pointer &&
+        pointer.channel === targetChannel &&
+        pointer.revision === revision &&
+        pointer.version === version
+      ) {
+        return true;
       }
-      return true;
+      return (entry.committedPromotions ?? []).some(
+        (committed) =>
+          committed.channel === targetChannel &&
+          committed.revision === revision &&
+          committed.version === version &&
+          committed.integrity === integrity,
+      );
     }
 
     return false;
@@ -968,8 +1140,9 @@ export class RegistryService {
         Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
       ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
       : undefined;
+    const { committedPromotions: _committedPromotions, ...visibleBase } = entry as StoredRegistryEntry;
     return {
-      ...entry,
+      ...visibleBase,
       authorNamespaceId: isOwner ? entry.authorNamespaceId : '',
       allowlist: isOwner ? entry.allowlist : [],
       legacyStatsVisibility: undefined,
@@ -1247,17 +1420,17 @@ export class RegistryService {
     return `${STORAGE_PREFIX}/packages/${handle}/${name}/${this.versionStorageSegment(version)}.sig`;
   }
 
-  private async loadEntry(handle: string, name: string): Promise<RegistryEntry | null> {
+  private async loadEntry(handle: string, name: string): Promise<StoredRegistryEntry | null> {
     const raw = await this.storage.read(this.metaPath(handle, name));
     if (!raw) { return null; }
-    return JSON.parse(raw.toString()) as RegistryEntry;
+    return JSON.parse(raw.toString()) as StoredRegistryEntry;
   }
 
-  private async saveEntry(handle: string, name: string, entry: RegistryEntry): Promise<void> {
+  private async saveEntry(handle: string, name: string, entry: StoredRegistryEntry): Promise<void> {
     await this.storage.write(this.metaPath(handle, name), Buffer.from(JSON.stringify(entry, null, 2)));
   }
 
-  private async requireEntry(handle: string, name: string): Promise<RegistryEntry> {
+  private async requireEntry(handle: string, name: string): Promise<StoredRegistryEntry> {
     const entry = await this.loadEntry(handle, name);
     if (!entry) {
       throw Object.assign(new Error(`Package ${handle}/${name} not found`), { code: 'PACKAGE_NOT_FOUND' });

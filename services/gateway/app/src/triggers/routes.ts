@@ -141,10 +141,34 @@ export interface AutomationGrantSummary {
   readonly revision?: number;
 }
 
+export interface RestoreAutomationGrantSnapshot {
+  readonly projectId: string;
+  readonly automationId: string;
+  readonly trigger: 'cron' | 'webhook' | 'event';
+  readonly allowedPluginIds: readonly string[];
+  readonly allowedPermissions: readonly string[];
+  readonly shell?: {
+    readonly allow: readonly string[];
+    readonly runtime?: 'sandbox';
+  };
+  readonly configuredByUserId: string;
+}
+
 export interface IAutomationGrantUpserter {
   upsertGrant(input: UpsertAutomationGrantParams): Promise<AutomationGrantSummary>;
   getGrant?(tenantId: string, grantId: string): Promise<AutomationGrantSummary | null>;
   deleteGrant?(tenantId: string, grantId: string): Promise<unknown>;
+  deleteGrantIfRevision?(
+    tenantId: string,
+    grantId: string,
+    expectedRevision: number,
+  ): Promise<boolean>;
+  restoreGrantIfRevision?(
+    tenantId: string,
+    grantId: string,
+    expectedRevision: number,
+    snapshot: RestoreAutomationGrantSnapshot,
+  ): Promise<boolean>;
 }
 
 export interface TriggerAuditEntry {
@@ -908,6 +932,8 @@ export function registerTriggerRoutes(
         if (!automationGrants) {
           return sendBadRequest(reply, 'derivedGrant requires automationGrants store.');
         }
+        const generatedGrantId = requestedGrantId ? undefined : `grant_${randomUUID()}`;
+        const targetGrantId = requestedGrantId ?? generatedGrantId!;
         const existingGrant =
           requestedGrantId && automationGrants.getGrant
             ? await automationGrants.getGrant(auth.namespaceId, requestedGrantId)
@@ -916,26 +942,35 @@ export function registerTriggerRoutes(
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
         const shellAllow = shellRaw ? asStringArray(shellRaw.allow) : undefined;
-        grant = await automationGrants.upsertGrant({
-          ...(grantId ? { grantId } : {}),
-          tenantId: auth.namespaceId,
-          projectId,
-          automationId: subscriptionId,
-          trigger: 'event',
-          allowedPluginIds,
-          allowedPermissions,
-          ...(shellAllow
-            ? {
-                shell: {
-                  allow: shellAllow,
-                  runtime: 'sandbox' as const,
-                },
-              }
-            : {}),
-          configuredByUserId: auth.userId,
-        });
+        try {
+          grant = await automationGrants.upsertGrant({
+            grantId: targetGrantId,
+            tenantId: auth.namespaceId,
+            projectId,
+            automationId: subscriptionId,
+            trigger: 'event',
+            allowedPluginIds,
+            allowedPermissions,
+            ...(shellAllow
+              ? {
+                  shell: {
+                    allow: shellAllow,
+                    runtime: 'sandbox' as const,
+                  },
+                }
+              : {}),
+            configuredByUserId: auth.userId,
+          });
+        } catch (err) {
+          if (isDuplicateSubscriptionError(err)) {
+            return sendConflict(reply, err instanceof Error ? err.message : 'Trigger grant conflict');
+          }
+          throw err;
+        }
         createdNewGrant =
-          existingGrant === null && (grant.revision === undefined || grant.revision <= 1);
+          existingGrant === null &&
+          grant.grantId === targetGrantId &&
+          (grant.revision === undefined || grant.revision <= 1);
         grantId = grant.grantId;
       }
 
@@ -989,9 +1024,17 @@ export function registerTriggerRoutes(
           updatedBy: auth.userId,
         });
       } catch (err) {
-        if (grant && createdNewGrant && automationGrants?.deleteGrant) {
+        if (grant && createdNewGrant && automationGrants) {
           try {
-            await automationGrants.deleteGrant(auth.namespaceId, grant.grantId);
+            if (automationGrants.deleteGrantIfRevision && grant.revision !== undefined) {
+              await automationGrants.deleteGrantIfRevision(
+                auth.namespaceId,
+                grant.grantId,
+                grant.revision,
+              );
+            } else if (automationGrants.deleteGrant) {
+              await automationGrants.deleteGrant(auth.namespaceId, grant.grantId);
+            }
           } catch (cleanupErr) {
             options.logger?.warn('Failed to roll back automation grant after trigger creation error', {
               subscriptionId,
@@ -1166,9 +1209,7 @@ export function registerTriggerRoutes(
         if (updatedGrant && automationGrants) {
           try {
             if (previousGrant) {
-              await automationGrants.upsertGrant({
-                grantId: previousGrant.grantId,
-                tenantId: auth.namespaceId,
+              const snapshot: RestoreAutomationGrantSnapshot = {
                 projectId: previousGrant.projectId ?? projectId,
                 automationId: previousGrant.automationId ?? subscriptionId,
                 trigger: previousGrant.trigger ?? 'event',
@@ -1185,9 +1226,41 @@ export function registerTriggerRoutes(
                     }
                   : {}),
                 configuredByUserId: previousGrant.configuredByUserId ?? auth.userId,
-              });
-            } else if (createdNewGrant && automationGrants.deleteGrant) {
-              await automationGrants.deleteGrant(auth.namespaceId, updatedGrant.grantId);
+              };
+              if (automationGrants.restoreGrantIfRevision && updatedGrant.revision !== undefined) {
+                const restored = await automationGrants.restoreGrantIfRevision(
+                  auth.namespaceId,
+                  updatedGrant.grantId,
+                  updatedGrant.revision,
+                  snapshot,
+                );
+                if (!restored) {
+                  options.logger?.warn(
+                    'Skipped automation grant rollback because a concurrent update changed its revision',
+                    {
+                      subscriptionId,
+                      grantId: updatedGrant.grantId,
+                      expectedRevision: updatedGrant.revision,
+                    },
+                  );
+                }
+              } else {
+                await automationGrants.upsertGrant({
+                  grantId: previousGrant.grantId,
+                  tenantId: auth.namespaceId,
+                  ...snapshot,
+                });
+              }
+            } else if (createdNewGrant) {
+              if (automationGrants.deleteGrantIfRevision && updatedGrant.revision !== undefined) {
+                await automationGrants.deleteGrantIfRevision(
+                  auth.namespaceId,
+                  updatedGrant.grantId,
+                  updatedGrant.revision,
+                );
+              } else if (automationGrants.deleteGrant) {
+                await automationGrants.deleteGrant(auth.namespaceId, updatedGrant.grantId);
+              }
             }
           } catch (rollbackErr) {
             options.logger?.warn('Failed to roll back automation grant after trigger update error', {

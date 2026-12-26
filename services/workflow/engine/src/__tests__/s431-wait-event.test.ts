@@ -204,7 +204,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
   })
 
   // case: S-433.4
-  it('settles immediately from pre-arrival inbox event within lookbackMs without hanging', async () => {
+  it('registerWait always inserts waiting state even when preArrivalEvents are passed (P0-5-A)', async () => {
     const preArrival: WaitEventCandidate[] = [
       {
         eventId: 'evt_pre_arrival',
@@ -233,17 +233,23 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
       preArrival,
     )
 
-    expect(result.resumedImmediately).toBe(true)
-    expect(result.record.status).toBe('matched')
-    expect(result.record.matchedEventId).toBe('evt_pre_arrival')
-    expect(result.output).toEqual({
-      matched: true,
-      timedOut: false,
-      eventId: 'evt_pre_arrival',
-      eventType: 'ci.check_suite.completed',
-      payload: { check_suite: { conclusion: 'success' } },
-      matchedAt: new Date(BASE_NOW_MS).toISOString(),
-    })
+    expect(result.resumedImmediately).toBe(false)
+    expect(result.output).toBeUndefined()
+    expect(result.record.status).toBe('waiting')
+    expect(result.record.revision).toBe(1)
+    expect(await store.listWaiting({ runId: 'run_pre' })).toHaveLength(1)
+
+    // Matching flows strictly through two-phase deliverEvent -> settling -> confirmSettled -> matched
+    const resumed = await store.deliverEvent(preArrival[0]!, BASE_NOW_MS + 100)
+    expect(resumed).toHaveLength(1)
+    expect(resumed[0]?.waitId).toBe(result.record.id)
+    expect(resumed[0]?.revision).toBe(2)
+    expect((await store.getWait(result.record.id))?.status).toBe('settling')
+
+    const confirmed = await store.confirmSettled(result.record.id, resumed[0]!.revision, BASE_NOW_MS + 200)
+    expect(confirmed?.status).toBe('matched')
+    expect(confirmed?.matchedEventId).toBe('evt_pre_arrival')
+    expect(confirmed?.revision).toBe(3)
     expect(await store.listWaiting({ runId: 'run_pre' })).toEqual([])
   })
 

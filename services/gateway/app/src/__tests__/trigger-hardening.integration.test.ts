@@ -7,6 +7,8 @@
  *   - P0-5: POST /api/v1/internal/events/query internal-secret auth in secured and local modes
  */
 
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
@@ -22,7 +24,11 @@ import {
   type AuthContext,
   type PlatformEvent,
 } from '@kb-labs/gateway-contracts';
-import { EventInboxStore, SubscriptionStore } from '@kb-labs/gateway-core';
+import {
+  EventInboxStore,
+  SubscriptionStore,
+  WaitForwardStore,
+} from '@kb-labs/gateway-core';
 import {
   TriggerDispatcher,
   type TriggerSubscription,
@@ -32,6 +38,7 @@ import {
   type AutomationGrantSummary,
   type IAutomationGrantUpserter,
   type ISubscriptionStore,
+  type RestoreAutomationGrantSnapshot,
   type TriggerAuditEntry,
   type UpsertAutomationGrantParams,
 } from '../triggers/routes.js';
@@ -211,12 +218,8 @@ describe('Gateway async-automation hardening', () => {
       PERMISSIONS.WORKFLOWS_READ,
     ]);
 
-    // 2. When subscriptions.create fails after updating an existing grant, do NOT delete it
-    const origCreate = subscriptions.create;
-    subscriptions.create = async () => {
-      throw new Error('simulated create failure');
-    };
-    const failExistingRes = await app.inject({
+    // 2a. Reusing another trigger's grantId with derivedGrant returns 409 and never mutates/deletes it
+    const crossGrantRes = await app.inject({
       method: 'POST',
       url: '/api/v1/projects/proj_1/triggers',
       payload: {
@@ -231,9 +234,43 @@ describe('Gateway async-automation hardening', () => {
         },
       },
     });
-    expect(failExistingRes.statusCode).toBe(500);
+    expect(crossGrantRes.statusCode).toBe(409);
     expect(grants.deleteSpy).not.toHaveBeenCalled();
     expect(await grantStore.getGrant('tenant-1', 'grant_dup')).not.toBeNull();
+
+    // 2b. When subscriptions.create fails after updating an existing grant for the same automationId, do NOT delete it
+    await grantStore.upsertGrant({
+      grantId: 'grant_existing_same_sub',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      automationId: 'sub_new_with_existing_grant',
+      trigger: 'event',
+      allowedPluginIds: ['ops'],
+      allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+      configuredByUserId: 'orig_owner',
+    });
+    const origCreate = subscriptions.create;
+    subscriptions.create = async () => {
+      throw new Error('simulated create failure');
+    };
+    const failExistingRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj_1/triggers',
+      payload: {
+        subscriptionId: 'sub_new_with_existing_grant',
+        grantId: 'grant_existing_same_sub',
+        source: 'conn:gh',
+        event: 'github.push',
+        workflowRef: 'workspace:ci',
+        derivedGrant: {
+          allowedPluginIds: ['ops'],
+          allowedPermissions: ['workflows:read'],
+        },
+      },
+    });
+    expect(failExistingRes.statusCode).toBe(500);
+    expect(grants.deleteSpy).not.toHaveBeenCalled();
+    expect(await grantStore.getGrant('tenant-1', 'grant_existing_same_sub')).not.toBeNull();
 
     // 3. When subscriptions.create fails after creating a BRAND NEW grant, roll it back via deleteGrant
     const failNewRes = await app.inject({
@@ -578,5 +615,644 @@ describe('Gateway async-automation hardening', () => {
       brokerSpy.mockRestore();
       docDbSpy.mockRestore();
     }
+  });
+
+  // case: S-438.5
+  it('P0-5-B: routes projectless webhooks strictly to projects with matching active (tenantId, source) in both live forwarding and pre-arrival query', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend());
+    const hasBrokerSpy = vi.spyOn(platform, 'hasResourceBroker', 'get').mockReturnValue(true);
+    const brokerSpy = vi.spyOn(platform, 'resourceBroker', 'get').mockReturnValue(broker);
+    const docDbSpy = vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(docs);
+
+    let capturedDispatcher: TriggerDispatcher | undefined;
+    const startSpy = vi
+      .spyOn(TriggerDispatcher.prototype, 'start')
+      .mockImplementation(function (this: TriggerDispatcher) {
+        capturedDispatcher = this;
+      });
+
+    const delivered: Array<{ projectId: string; eventId: string; eventType: string }> = [];
+    const mockDaemon: Server = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/api/v1/events/wait-deliver' && req.method === 'POST') {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            projectId: string;
+            eventId: string;
+            eventType: string;
+          };
+          delivered.push({
+            projectId: parsed.projectId,
+            eventId: parsed.eventId,
+            eventType: parsed.eventType,
+          });
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    try {
+      await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
+      const { port } = mockDaemon.address() as AddressInfo;
+
+      const subStore = new SubscriptionStore({ docs, now: () => now });
+      await subStore.create({
+        subscriptionId: 'sub_proj_a',
+        tenantId: 'tenant-1',
+        projectId: 'proj_a',
+        enabled: true,
+        source: 'conn:gh-a',
+        event: 'github.workflow_run.completed',
+        workflowRef: 'workspace:ci-a',
+        grantId: 'grant_a',
+      });
+      await subStore.create({
+        subscriptionId: 'sub_proj_b',
+        tenantId: 'tenant-1',
+        projectId: 'proj_b',
+        enabled: true,
+        source: 'conn:gh-b',
+        event: 'github.workflow_run.completed',
+        workflowRef: 'workspace:ci-b',
+        grantId: 'grant_b',
+      });
+
+      const inbox = new EventInboxStore({ docs, now: () => now });
+      const ingested = await inbox.ingestEvent({
+        event: {
+          id: 'evt_projectless_gh_a',
+          type: 'github.workflow_run.completed',
+          source: 'conn:gh-a',
+          occurredAt: new Date(now).toISOString(),
+          tenantId: 'tenant-1',
+          correlationId: 'gh-run-777',
+          data: { conclusion: 'success' },
+        },
+        dedupKey: 'gh:projectless:777',
+      });
+      if (ingested.status !== 'accepted') {
+        throw new Error('Expected accepted event');
+      }
+
+      const secret = ['test', 'internal', 'p05b'].join('-');
+      app = await createServer(
+        GatewayConfigSchema.parse({
+          port: 4097,
+          upstreams: {},
+          staticTokens: {},
+          pressure: { enabled: false },
+        }),
+        new InMemoryCache(),
+        new NoOpLogger(),
+        { secret: 'test-jwt-secret-at-least-32-chars-long!' },
+        undefined,
+        mockServiceTransport({
+          call: async () => ({ ok: true, statusCode: 200, payload: null }),
+          stream: async () => {
+            throw new Error('not used');
+          },
+          resolveProjectService: async () => ({
+            baseUrl: `http://127.0.0.1:${port}`,
+            headers: {},
+          }),
+        }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        secret,
+        { docs, now: () => now },
+      );
+      await app.ready();
+      expect(capturedDispatcher).toBeDefined();
+
+      // 1. Live forwarding delivers ONLY to Project A (NOT Project B)
+      await capturedDispatcher!.tick();
+      expect(delivered).toEqual([
+        {
+          projectId: 'proj_a',
+          eventId: ingested.eventId,
+          eventType: 'github.workflow_run.completed',
+        },
+      ]);
+
+      // 2. Pre-arrival query returns the event for Project A...
+      const projARes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/events/query',
+        headers: { [INTERNAL_SECRET_HEADER]: secret },
+        payload: {
+          tenantId: 'tenant-1',
+          projectId: 'proj_a',
+          eventType: 'github.workflow_run.completed',
+          correlationKey: 'gh-run-777',
+        },
+      });
+      expect(projARes.statusCode).toBe(200);
+      expect(projARes.json<{ ok: boolean; events: Array<{ eventId: string; projectId: string }> }>().events).toEqual([
+        expect.objectContaining({
+          eventId: ingested.eventId,
+          projectId: 'proj_a',
+        }),
+      ]);
+
+      // 3. ...and returns EMPTY for unrelated Project B
+      const projBRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/events/query',
+        headers: { [INTERNAL_SECRET_HEADER]: secret },
+        payload: {
+          tenantId: 'tenant-1',
+          projectId: 'proj_b',
+          eventType: 'github.workflow_run.completed',
+          correlationKey: 'gh-run-777',
+        },
+      });
+      expect(projBRes.statusCode).toBe(200);
+      expect(projBRes.json<{ ok: boolean; events: unknown[] }>().events).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => mockDaemon.close(() => resolve()));
+      startSpy.mockRestore();
+      hasBrokerSpy.mockRestore();
+      brokerSpy.mockRestore();
+      docDbSpy.mockRestore();
+    }
+  });
+
+  // case: S-438.5
+  it('P0-5-C: persists durable wait_forward_obligations when workflow daemon is down and delivers on subsequent sweep when back up', async () => {
+    let now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend());
+    const hasBrokerSpy = vi.spyOn(platform, 'hasResourceBroker', 'get').mockReturnValue(true);
+    const brokerSpy = vi.spyOn(platform, 'resourceBroker', 'get').mockReturnValue(broker);
+    const docDbSpy = vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(docs);
+
+    let capturedDispatcher: TriggerDispatcher | undefined;
+    const startSpy = vi
+      .spyOn(TriggerDispatcher.prototype, 'start')
+      .mockImplementation(function (this: TriggerDispatcher) {
+        capturedDispatcher = this;
+      });
+
+    let daemonUp = false;
+    const delivered: Array<{ projectId: string; eventId: string; correlationKey: string }> = [];
+    const mockDaemon: Server = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/api/v1/events/wait-deliver' && req.method === 'POST') {
+          if (!daemonUp) {
+            res.writeHead(503, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'starting' }));
+            return;
+          }
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            projectId: string;
+            eventId: string;
+            correlationKey: string;
+          };
+          delivered.push({
+            projectId: parsed.projectId,
+            eventId: parsed.eventId,
+            correlationKey: parsed.correlationKey,
+          });
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    try {
+      await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
+      const { port } = mockDaemon.address() as AddressInfo;
+
+      const inbox = new EventInboxStore({ docs, now: () => now });
+      const waitStore = new WaitForwardStore({ docs, now: () => now });
+      const ingested = await inbox.ingestEvent({
+        event: makeEvent({
+          id: 'evt_wait_retry',
+          type: 'deploy.approved',
+          tenantId: 'tenant-1',
+          projectId: 'proj_retry',
+          correlationId: 'deploy-retry-1',
+          data: { approver: 'bob' },
+        }),
+        dedupKey: 'wait-retry:1',
+      });
+      if (ingested.status !== 'accepted') {
+        throw new Error('Expected accepted event');
+      }
+
+      const secret = ['test', 'internal', 'p05c'].join('-');
+      app = await createServer(
+        GatewayConfigSchema.parse({
+          port: 4096,
+          upstreams: {},
+          staticTokens: {},
+          pressure: { enabled: false },
+        }),
+        new InMemoryCache(),
+        new NoOpLogger(),
+        { secret: 'test-jwt-secret-at-least-32-chars-long!' },
+        undefined,
+        mockServiceTransport({
+          call: async () => ({ ok: true, statusCode: 200, payload: null }),
+          stream: async () => {
+            throw new Error('not used');
+          },
+          resolveProjectService: async () => ({
+            baseUrl: `http://127.0.0.1:${port}`,
+            headers: {},
+          }),
+        }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        secret,
+        { docs, now: () => now },
+      );
+      await app.ready();
+      expect(capturedDispatcher).toBeDefined();
+
+      // Tick 1: daemon returns 503 -> durable pending obligation persisted with backoff
+      await capturedDispatcher!.tick();
+      expect(delivered).toHaveLength(0);
+      const afterFail = await waitStore.list({ eventId: ingested.eventId });
+      expect(afterFail).toHaveLength(1);
+      expect(afterFail[0]).toMatchObject({
+        status: 'pending',
+        attempts: 1,
+        projectId: 'proj_retry',
+        correlationKey: 'deploy-retry-1',
+      });
+      expect(afterFail[0]!.lastError).toContain('503');
+
+      // Advance clock past backoff & bring daemon back up -> Tick 2 delivers obligation
+      daemonUp = true;
+      now += 2_000;
+      await capturedDispatcher!.tick();
+      expect(delivered).toEqual([
+        {
+          projectId: 'proj_retry',
+          eventId: ingested.eventId,
+          correlationKey: 'deploy-retry-1',
+        },
+      ]);
+      const afterSuccess = await waitStore.list({ eventId: ingested.eventId });
+      expect(afterSuccess).toHaveLength(1);
+      expect(afterSuccess[0]?.status).toBe('delivered');
+
+      // Tick 3: already delivered, never re-sent
+      now += 10_000;
+      await capturedDispatcher!.tick();
+      expect(delivered).toHaveLength(1);
+    } finally {
+      await new Promise<void>((resolve) => mockDaemon.close(() => resolve()));
+      startSpy.mockRestore();
+      hasBrokerSpy.mockRestore();
+      brokerSpy.mockRestore();
+      docDbSpy.mockRestore();
+    }
+  });
+
+  // case: S-437.2
+  it('V3-03: concurrent POST /triggers without grantId generate distinct grantIds and roll back strictly via deleteGrantIfRevision', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const subStore = new SubscriptionStore({ docs, now: () => now });
+    const subscriptions = makeSubscriptionAdapter(subStore);
+    const eventInbox = new EventInboxStore({ docs, now: () => now });
+    const grantStore = new AutomationGrantsStore(docs, { now: () => now });
+
+    const generatedGrantIds: string[] = [];
+    const deleteIfRevSpy = vi.fn(
+      async (tenantId: string, grantId: string, expectedRevision: number) =>
+        grantStore.deleteGrantIfRevision(tenantId, grantId, expectedRevision),
+    );
+    const deleteUncondSpy = vi.fn(async (tenantId: string, grantId: string) =>
+      grantStore.deleteGrant(tenantId, grantId),
+    );
+
+    const adapter: IAutomationGrantUpserter = {
+      upsertGrant: async (input) => {
+        if (input.grantId) {
+          generatedGrantIds.push(input.grantId);
+        }
+        const rec = await grantStore.upsertGrant(input);
+        return {
+          grantId: rec.grantId,
+          projectId: rec.projectId,
+          automationId: rec.automationId,
+          trigger: rec.trigger,
+          allowedPluginIds: rec.allowedPluginIds,
+          allowedPermissions: rec.allowedPermissions,
+          ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+          configuredByUserId: rec.configuredByUserId,
+          revision: rec.revision,
+        };
+      },
+      getGrant: async (tenantId, grantId) => {
+        const rec = await grantStore.getGrant(tenantId, grantId);
+        if (!rec) {
+          return null;
+        }
+        return {
+          grantId: rec.grantId,
+          projectId: rec.projectId,
+          automationId: rec.automationId,
+          trigger: rec.trigger,
+          allowedPluginIds: rec.allowedPluginIds,
+          allowedPermissions: rec.allowedPermissions,
+          ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+          configuredByUserId: rec.configuredByUserId,
+          revision: rec.revision,
+        };
+      },
+      deleteGrant: deleteUncondSpy,
+      deleteGrantIfRevision: deleteIfRevSpy,
+    };
+
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    registerTriggerRoutes(app, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: adapter,
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await app.ready();
+
+    // 1. Two concurrent POSTs for the same subscriptionId without grantId both pass getById,
+    // generate distinct grantIds, and never delete the winning request's grant.
+    let getByIdBarrierCount = 0;
+    let releaseGetByIdBarrier!: () => void;
+    const getByIdBarrier = new Promise<void>((resolve) => {
+      releaseGetByIdBarrier = resolve;
+    });
+    const origGetById = subscriptions.getById;
+    subscriptions.getById = async (id) => {
+      const result = await origGetById(id);
+      if (id === 'sub_concurrent_post') {
+        getByIdBarrierCount += 1;
+        if (getByIdBarrierCount >= 2) {
+          releaseGetByIdBarrier();
+        } else {
+          await getByIdBarrier;
+        }
+      }
+      return result;
+    };
+
+    const [res1, res2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/proj_1/triggers',
+        payload: {
+          subscriptionId: 'sub_concurrent_post',
+          source: 'conn:gh',
+          event: 'github.push',
+          workflowRef: 'workspace:ci',
+          derivedGrant: {
+            allowedPluginIds: ['ops'],
+            allowedPermissions: ['workflows:read'],
+          },
+        },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/proj_1/triggers',
+        payload: {
+          subscriptionId: 'sub_concurrent_post',
+          source: 'conn:gh',
+          event: 'github.push',
+          workflowRef: 'workspace:ci',
+          derivedGrant: {
+            allowedPluginIds: ['ops'],
+            allowedPermissions: ['workflows:read'],
+          },
+        },
+      }),
+    ]);
+    subscriptions.getById = origGetById;
+
+    const statuses = [res1.statusCode, res2.statusCode].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+    expect(generatedGrantIds).toHaveLength(2);
+    expect(new Set(generatedGrantIds).size).toBe(2);
+    expect(deleteUncondSpy).not.toHaveBeenCalled();
+
+    const winningSub = await subStore.getById('sub_concurrent_post');
+    expect(winningSub).not.toBeNull();
+    expect(await grantStore.getGrant('tenant-1', winningSub!.grantId)).not.toBeNull();
+
+    // 2. When subscriptions.create fails after creating a new grant, rollback uses deleteGrantIfRevision
+    // and leaves the grant intact if a concurrent writer bumped its revision first.
+    const origCreate = subscriptions.create;
+    subscriptions.create = async (input) => {
+      await grantStore.upsertGrant({
+        grantId: input.grantId,
+        tenantId: 'tenant-1',
+        projectId: 'proj_1',
+        automationId: input.subscriptionId ?? 'sub_rev_race',
+        trigger: 'event',
+        allowedPluginIds: ['winner'],
+        allowedPermissions: ['workflows:write'],
+        configuredByUserId: 'concurrent_winner',
+      });
+      throw new Error('simulated create failure after concurrent grant bump');
+    };
+    const failRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj_1/triggers',
+      payload: {
+        subscriptionId: 'sub_rev_race',
+        source: 'conn:gh',
+        event: 'github.push',
+        workflowRef: 'workspace:ci',
+        derivedGrant: {
+          allowedPluginIds: ['ops'],
+          allowedPermissions: ['workflows:read'],
+        },
+      },
+    });
+    subscriptions.create = origCreate;
+
+    expect(failRes.statusCode).toBe(500);
+    expect(deleteUncondSpy).not.toHaveBeenCalled();
+    expect(deleteIfRevSpy).toHaveBeenCalledTimes(1);
+    expect(deleteIfRevSpy.mock.calls[0]?.[2]).toBe(1);
+    const preserved = await grantStore.findByAutomation('tenant-1', 'proj_1', 'sub_rev_race', 'event');
+    expect(preserved).toMatchObject({
+      allowedPluginIds: ['winner'],
+      allowedPermissions: ['workflows:write'],
+      revision: 2,
+    });
+  });
+
+  // case: S-437.2
+  it('V3-04: PATCH /triggers/:id uses restoreGrantIfRevision and never overwrites a concurrent winning grant update', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const subStore = new SubscriptionStore({ docs, now: () => now });
+    const subscriptions = makeSubscriptionAdapter(subStore);
+    const eventInbox = new EventInboxStore({ docs, now: () => now });
+    const grantStore = new AutomationGrantsStore(docs, { now: () => now });
+
+    await grantStore.upsertGrant({
+      grantId: 'grant_patch_race',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      automationId: 'sub_patch_race',
+      trigger: 'event',
+      allowedPluginIds: ['ops'],
+      allowedPermissions: ['workflows:read'],
+      configuredByUserId: 'orig_admin',
+    });
+    const sub = await subStore.create({
+      subscriptionId: 'sub_patch_race',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workspace:ci',
+      grantId: 'grant_patch_race',
+    });
+
+    const restoreSpy = vi.fn(
+      async (
+        tenantId: string,
+        grantId: string,
+        expectedRevision: number,
+        snapshot: RestoreAutomationGrantSnapshot,
+      ) => grantStore.restoreGrantIfRevision(tenantId, grantId, expectedRevision, snapshot),
+    );
+    const upsertSpy = vi.fn(async (input: UpsertAutomationGrantParams) => {
+      const rec = await grantStore.upsertGrant(input);
+      return {
+        grantId: rec.grantId,
+        projectId: rec.projectId,
+        automationId: rec.automationId,
+        trigger: rec.trigger,
+        allowedPluginIds: rec.allowedPluginIds,
+        allowedPermissions: rec.allowedPermissions,
+        ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+        configuredByUserId: rec.configuredByUserId,
+        revision: rec.revision,
+      };
+    });
+
+    // Simulate a winning concurrent PATCH that updates both the grant and the subscription revision
+    // right before the losing PATCH executes subscriptions.update().
+    const origUpdate = subscriptions.update;
+    subscriptions.update = async (id, patch, opts) => {
+      await grantStore.upsertGrant({
+        grantId: 'grant_patch_race',
+        tenantId: 'tenant-1',
+        projectId: 'proj_1',
+        automationId: 'sub_patch_race',
+        trigger: 'event',
+        allowedPluginIds: ['ops', 'security'],
+        allowedPermissions: ['workflows:read', 'workflows:write'],
+        shell: { allow: ['ls'], runtime: 'sandbox' },
+        configuredByUserId: 'winning_admin',
+      });
+      await subStore.update(id, { description: 'winning patch' }, { expectedRevision: 1 });
+      return origUpdate(id, patch, opts);
+    };
+
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    registerTriggerRoutes(app, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: {
+        upsertGrant: upsertSpy,
+        getGrant: async (tenantId, grantId) => {
+          const rec = await grantStore.getGrant(tenantId, grantId);
+          if (!rec) {
+            return null;
+          }
+          return {
+            grantId: rec.grantId,
+            projectId: rec.projectId,
+            automationId: rec.automationId,
+            trigger: rec.trigger,
+            allowedPluginIds: rec.allowedPluginIds,
+            allowedPermissions: rec.allowedPermissions,
+            ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+            configuredByUserId: rec.configuredByUserId,
+            revision: rec.revision,
+          };
+        },
+        restoreGrantIfRevision: restoreSpy,
+      },
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await app.ready();
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/projects/proj_1/triggers/sub_patch_race',
+      payload: {
+        expectedRevision: sub.revision,
+        derivedGrant: {
+          allowedPluginIds: ['stale'],
+          allowedPermissions: ['workflows:read'],
+        },
+      },
+    });
+    expect(patchRes.statusCode).toBe(409);
+    // Only the initial grant update called upsertGrant; rollback used restoreGrantIfRevision strictly.
+    expect(upsertSpy).toHaveBeenCalledTimes(1);
+    expect(restoreSpy).toHaveBeenCalledTimes(1);
+    expect(restoreSpy.mock.calls[0]?.[2]).toBe(2);
+
+    // The winning concurrent grant update is completely preserved (NOT reverted to orig_admin).
+    const finalGrant = await grantStore.getGrant('tenant-1', 'grant_patch_race');
+    expect(finalGrant).toMatchObject({
+      grantId: 'grant_patch_race',
+      allowedPluginIds: ['ops', 'security'],
+      allowedPermissions: ['workflows:read', 'workflows:write'],
+      shell: { allow: ['ls'], runtime: 'sandbox' },
+      configuredByUserId: 'winning_admin',
+      revision: 3,
+    });
   });
 });

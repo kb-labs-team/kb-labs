@@ -89,7 +89,9 @@ function noopModule(id: string): ProjectRuntimeModule {
 
 async function startStubMcpServer() {
   let calls = 0;
+  let requests = 0;
   const server = createServer((req, res) => {
+    requests += 1;
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -112,7 +114,14 @@ async function startStubMcpServer() {
               capabilities: {},
               serverInfo: { name: "stub", version: "1.0.0" },
             }
-          : { content: [{ type: "text", text: "ok" }] };
+          : parsed.method === "tools/list"
+            ? {
+                tools: [
+                  { name: "get_issue", description: "Read issue", inputSchema: {} },
+                  { name: "delete_issue", description: "Delete issue", inputSchema: {} },
+                ],
+              }
+            : { content: [{ type: "text", text: "ok" }] };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
     });
@@ -125,6 +134,7 @@ async function startStubMcpServer() {
   return {
     url: `http://127.0.0.1:${address.port}/mcp`,
     getCalls: () => calls,
+    getRequests: () => requests,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
@@ -266,6 +276,9 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
             arguments: {},
           }),
         ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
+        await expect(
+          noContextClient!.searchTools({ serverId: "jira-private" }),
+        ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
 
         // Even with automationContext supplied, default failClosedMcpGuard rejects
         const withContextClient = factory!({
@@ -287,8 +300,12 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
             arguments: {},
           }),
         ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
+        await expect(
+          withContextClient!.searchTools({ serverId: "jira-private" }),
+        ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
 
         expect(stub.getCalls()).toBe(0);
+        expect(stub.getRequests()).toBe(0);
       });
     } finally {
       await stub.close();
@@ -356,6 +373,11 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
               arguments: {},
             }),
           ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
+          await expect(
+            makeClient({ assignedNodeId: "node_other" }).searchTools({
+              serverId: "jira-private",
+            }),
+          ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
 
           // Stale lease epoch -> STALE_NODE_LEASE_EPOCH
           await expect(
@@ -363,6 +385,11 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
               serverId: "jira-private",
               toolName: "get_issue",
               arguments: {},
+            }),
+          ).rejects.toMatchObject({ code: "STALE_NODE_LEASE_EPOCH" });
+          await expect(
+            makeClient({ leaseEpoch: 4 }).searchTools({
+              serverId: "jira-private",
             }),
           ).rejects.toMatchObject({ code: "STALE_NODE_LEASE_EPOCH" });
 
@@ -376,6 +403,11 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
           ).rejects.toMatchObject({ code: "MCP_TOOL_NOT_AUTHORIZED" });
 
           expect(stub.getCalls()).toBe(0);
+          expect(stub.getRequests()).toBe(0);
+
+          // Valid discovery succeeds and filters out grant-disallowed tools
+          const page = await makeClient().searchTools({ serverId: "jira-private" });
+          expect(page.tools.map((tool) => tool.name)).toEqual(["get_issue"]);
 
           // Valid call succeeds
           const ok = await makeClient().callTool({
@@ -386,8 +418,12 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
           expect(ok.content).toEqual([{ type: "text", text: "ok" }]);
           expect(stub.getCalls()).toBe(1);
 
-          // Revoked grant blocks next call
+          // Revoked grant blocks the next discovery and tool call with zero new HTTP requests
+          const requestsBeforeRevoke = stub.getRequests();
           revoked = true;
+          await expect(
+            makeClient().searchTools({ serverId: "jira-private" }),
+          ).rejects.toMatchObject({ code: "AUTOMATION_GRANT_REVOKED" });
           await expect(
             makeClient().callTool({
               serverId: "jira-private",
@@ -396,6 +432,7 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
             }),
           ).rejects.toMatchObject({ code: "AUTOMATION_GRANT_REVOKED" });
           expect(stub.getCalls()).toBe(1);
+          expect(stub.getRequests()).toBe(requestsBeforeRevoke);
         },
       );
     } finally {
