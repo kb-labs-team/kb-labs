@@ -238,4 +238,9 @@ test('publish-platform-images.yml preserves .pnpm via tar artifact and smoke-tes
   assert.notEqual(smokeIdx, -1, 'images job must run smoke-test-platform-image.sh');
   assert.notEqual(pushIdx, -1, 'images job must have Build and push image step');
   assert.ok(smokeIdx < pushIdx, 'smoke test must run before Build and push image');
+
+  const smokeScriptRaw = readFileSync(new URL('./smoke-test-platform-image.sh', import.meta.url), 'utf8');
+  assert.match(smokeScriptRaw, /docker run -d --network none/);
+  assert.match(smokeScriptRaw, /docker rm -f "\$cid"/);
+  assert.doesNotMatch(smokeScriptRaw, /timeout\s+\S+\s+docker run/);
 });
