@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PublishPreviewResponse } from '../api/authoring-client';
+import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -15,9 +16,56 @@ export interface PublishReviewDrawerProps {
   preview: PublishPreviewResponse | null;
   loading: boolean;
   error?: string | null;
+  statusMessage?: string | null;
   t: TranslateFn;
   onClose: () => void;
   onPublishCandidate: (artifactDigest: string) => void;
+}
+
+interface PermissionDiffRow {
+  capability: string;
+  declared: boolean;
+  derived: boolean;
+  mismatch: boolean;
+}
+
+function buildPermissionDiffRows(preview: PublishPreviewResponse): PermissionDiffRow[] {
+  const { permissionDiff } = preview;
+  const declaredSet = new Set(permissionDiff.declared);
+  const derivedSet = new Set(permissionDiff.derived);
+  const all = new Set<string>([
+    ...permissionDiff.declared,
+    ...permissionDiff.derived,
+    ...permissionDiff.added,
+    ...permissionDiff.removed,
+  ]);
+  return [...all].sort().map((capability) => {
+    const declared = declaredSet.has(capability);
+    const derived = derivedSet.has(capability);
+    return {
+      capability,
+      declared,
+      derived,
+      mismatch: declared !== derived,
+    };
+  });
+}
+
+function inferFindingCategory(code: string): string {
+  const upper = code.toUpperCase();
+  if (upper.includes('SECRET') || upper.includes('TOKEN') || upper.includes('KEY')) {
+    return 'secret';
+  }
+  if (upper.includes('PATH') || upper.includes('LOCAL')) {
+    return 'local_path';
+  }
+  if (upper.includes('BIND') || upper.includes('TRIGGER')) {
+    return 'hidden_binding';
+  }
+  if (upper.includes('PERM')) {
+    return 'permission_mismatch';
+  }
+  return code.toLowerCase();
 }
 
 export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
@@ -25,24 +73,51 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
   preview,
   loading,
   error,
+  statusMessage,
   t,
   onClose,
   onPublishCandidate,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef, onClose);
+
+  const permissionRows = useMemo(
+    () => (preview ? buildPermissionDiffRows(preview) : []),
+    [preview],
+  );
+
   if (!open) {
     return null;
   }
 
-  const hasBlocking = Boolean(
-    preview &&
-      (preview.hasBlockingFindings ||
-        preview.hasPermissionMismatch ||
-        preview.findings.some((f) => f.severity === 'blocking') ||
-        preview.permissionDiff.some((p) => p.mismatch)),
+  const hasBlockingFindings = Boolean(
+    preview && preview.findings.some((f) => f.severity === 'blocking'),
   );
+  const hasPermissionMismatch = Boolean(preview?.permissionDiff.hasMismatch);
+  const hasBlocking = Boolean(
+    preview && (!preview.canPublish || hasBlockingFindings || hasPermissionMismatch),
+  );
+
+  const metadataName =
+    typeof preview?.artifact.metadata.name === 'string' && preview.artifact.metadata.name.trim()
+      ? preview.artifact.metadata.name
+      : preview?.workflowId ?? '';
+  const metadataVersion =
+    typeof preview?.artifact.metadata.version === 'string'
+      ? preview.artifact.metadata.version
+      : '0.0.0';
+  const metadataChannel =
+    typeof preview?.artifact.metadata.channel === 'string'
+      ? preview.artifact.metadata.channel
+      : 'candidate';
+  const strippedFields = Array.isArray(preview?.artifact.metadata.strippedFields)
+    ? preview.artifact.metadata.strippedFields.filter((f): f is string => typeof f === 'string')
+    : [];
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className={styles.saveDrawerBackdrop}
       role="dialog"
       aria-modal="true"
@@ -78,21 +153,28 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
             </div>
           )}
 
+          {statusMessage && (
+            <div className={styles.noticeBox} role="status" data-testid="publish-status-notice">
+              <Package size={14} aria-hidden="true" />
+              <span>{statusMessage}</span>
+            </div>
+          )}
+
           {preview && (
             <>
               <div className={styles.publishMetaGrid}>
                 <div className={styles.metaBadge}>
-                  {preview.packageName}@{preview.version}
+                  {metadataName}@{metadataVersion}
                 </div>
                 <div className={styles.metaBadge}>
-                  {t('publish.channel', { channel: preview.channel })}
+                  {t('publish.channel', { channel: metadataChannel })}
                 </div>
                 <div className={styles.provenancePill} data-testid="publish-digest">
                   {preview.artifactDigest.slice(0, 14)}
                 </div>
               </div>
 
-              {preview.triggersForcedDisabled && (
+              {preview.artifact.enabled === false && (
                 <div className={styles.noticeBox} role="status">
                   {t('publish.triggersDisabledNotice')}
                 </div>
@@ -121,43 +203,45 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
                   </div>
                 ) : (
                   <div className={styles.findingList}>
-                    {preview.findings.map((finding) => (
-                      <div
-                        key={finding.id}
-                        className={
-                          finding.severity === 'blocking'
-                            ? styles.findingCardBlocking
-                            : styles.findingCardWarning
-                        }
-                        data-testid={`publish-finding-${finding.category}`}
-                      >
-                        <div className={styles.findingTopRow}>
-                          <span className={styles.findingCategory}>
-                            {t(`publish.category.${finding.category}`, undefined, finding.category)}
-                          </span>
-                          <span className={styles.findingSeverity}>
-                            {finding.severity === 'blocking'
-                              ? t('publish.severity.blocking')
-                              : t('publish.severity.warning')}
-                          </span>
+                    {preview.findings.map((finding, index) => {
+                      const category = inferFindingCategory(finding.code);
+                      return (
+                        <div
+                          key={`${finding.code}:${finding.file}:${finding.line}:${index}`}
+                          className={
+                            finding.severity === 'blocking'
+                              ? styles.findingCardBlocking
+                              : styles.findingCardWarning
+                          }
+                          data-testid={`publish-finding-${category}`}
+                        >
+                          <div className={styles.findingTopRow}>
+                            <span className={styles.findingCategory}>
+                              {t(`publish.category.${category}`, undefined, finding.code)}
+                            </span>
+                            <span className={styles.findingSeverity}>
+                              {finding.severity === 'blocking'
+                                ? t('publish.severity.blocking')
+                                : t('publish.severity.warning')}
+                            </span>
+                          </div>
+                          <div className={styles.findingLocation}>
+                            {finding.file}:{finding.line}
+                          </div>
+                          <div className={styles.findingMessage}>{finding.message}</div>
+                          {finding.snippet && (
+                            <pre className={styles.diffPre}>{finding.snippet}</pre>
+                          )}
                         </div>
-                        <div className={styles.findingLocation}>
-                          {finding.file}
-                          {finding.line !== undefined ? `:${finding.line}` : ''}
-                        </div>
-                        <div className={styles.findingMessage}>{finding.message}</div>
-                        {finding.snippet && (
-                          <pre className={styles.diffPre}>{finding.snippet}</pre>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
 
               <section aria-label={t('publish.permissionDiffTitle')} data-testid="publish-permission-diff">
                 <div className={styles.sectionHeading}>{t('publish.permissionDiffTitle')}</div>
-                {preview.permissionDiff.length === 0 ? (
+                {permissionRows.length === 0 ? (
                   <div className={styles.stepSublabel}>{t('save.permissionsNone')}</div>
                 ) : (
                   <div className={styles.tableWrap}>
@@ -171,9 +255,9 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {preview.permissionDiff.map((row) => (
+                        {permissionRows.map((row) => (
                           <tr
-                            key={`${row.kind}:${row.capability}`}
+                            key={row.capability}
                             className={row.mismatch ? styles.permRowMismatch : undefined}
                           >
                             <td className={styles.inputMono}>{row.capability}</td>
@@ -192,11 +276,11 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
                 )}
               </section>
 
-              {preview.strippedFields.length > 0 && (
+              {strippedFields.length > 0 && (
                 <section aria-label={t('publish.strippedTitle')}>
                   <div className={styles.sectionHeading}>{t('publish.strippedTitle')}</div>
                   <div className={styles.chipBar}>
-                    {preview.strippedFields.map((f) => (
+                    {strippedFields.map((f) => (
                       <span key={f} className={styles.metaBadgeMuted}>
                         {f}
                       </span>

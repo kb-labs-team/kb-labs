@@ -9,20 +9,21 @@ import {
   Shield,
   Zap,
 } from 'lucide-react';
-import type { WorkflowListItem } from '../api/authoring-client';
-import type { TranslateFn } from '../i18n/messages';
+import type { AuthoringWorkflowSummaryWire } from '../api/authoring-client';
+import { formatPlural, type StudioLocale, type TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
 export interface WorkflowGalleryProps {
-  workflows: readonly WorkflowListItem[];
+  workflows: readonly AuthoringWorkflowSummaryWire[];
   loading: boolean;
   error?: string | null;
+  locale?: StudioLocale;
   t: TranslateFn;
   onOpenWorkflow: (workflowId: string) => void;
   onCreateWorkflow: () => void;
 }
 
-function countPermissions(item: WorkflowListItem): number {
+function countPermissions(item: AuthoringWorkflowSummaryWire): number {
   const p = item.derivedPermissions;
   return (
     p.secrets.length +
@@ -40,6 +41,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
   workflows,
   loading,
   error,
+  locale = 'en',
   t,
   onOpenWorkflow,
   onCreateWorkflow,
@@ -48,11 +50,6 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
     <div className={styles.galleryRoot} data-testid="workflow-gallery">
       <header className={styles.galleryHeader}>
         <div className={styles.galleryHeaderText}>
-          <div className={styles.breadcrumb}>
-            <span>{t('header.breadcrumbRoot')}</span>
-            <span aria-hidden="true">/</span>
-            <span className={styles.fileName}>{t('gallery.title')}</span>
-          </div>
           <h1 className={styles.galleryTitle}>{t('gallery.title')}</h1>
           <p className={styles.gallerySubtitle}>{t('gallery.subtitle')}</p>
         </div>
@@ -81,7 +78,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
             <div key={i} className={styles.gallerySkeletonCard} />
           ))}
         </div>
-      ) : workflows.length === 0 ? (
+      ) : error && workflows.length === 0 ? null : workflows.length === 0 ? (
         <div className={styles.galleryEmpty} data-testid="gallery-empty">
           <FileCode2 size={28} aria-hidden="true" className={styles.galleryEmptyIcon} />
           <div className={styles.galleryEmptyTitle}>{t('gallery.emptyTitle')}</div>
@@ -100,7 +97,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
         <div className={styles.galleryGrid} role="list">
           {workflows.map((wf) => {
             const permCount = countPermissions(wf);
-            const hasEvents = (wf.externalTriggerCount ?? 0) > 0;
+            const hasEvents = false;
             return (
               <button
                 key={wf.workflowId}
@@ -125,7 +122,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                 <div className={styles.galleryBadges}>
                   <span className={styles.metaBadge}>
                     <Layers size={11} aria-hidden="true" />
-                    {t('gallery.jobsSteps', { jobs: wf.jobCount, steps: wf.stepCount })}
+                    {`${formatPlural(t, locale, 'gallery.jobs', wf.jobCount)} · ${formatPlural(t, locale, 'gallery.steps', wf.stepCount)}`}
                   </span>
                   {wf.manualEnabled && (
                     <span className={styles.metaBadge}>
@@ -136,7 +133,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                   {hasEvents && (
                     <span className={styles.metaBadge}>
                       <GitBranch size={11} aria-hidden="true" />
-                      {t('gallery.triggerEvent', { count: wf.externalTriggerCount ?? 0 })}
+                      {formatPlural(t, locale, 'gallery.triggerEvent', 0)}
                     </span>
                   )}
                   {!wf.manualEnabled && !hasEvents && (
@@ -146,7 +143,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                   )}
                   <span className={styles.metaBadge}>
                     <Shield size={11} aria-hidden="true" />
-                    {t('gallery.permissionsCount', { count: permCount })}
+                    {formatPlural(t, locale, 'gallery.permissions', permCount)}
                   </span>
                 </div>
 
@@ -156,7 +153,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                     <span>
                       {wf.parseStatus === 'invalid'
                         ? t('gallery.invalidYaml')
-                        : t('gallery.validationErrors', { count: wf.validationErrorCount })}
+                        : formatPlural(t, locale, 'gallery.validationErrors', wf.validationErrorCount)}
                     </span>
                   </div>
                 )}

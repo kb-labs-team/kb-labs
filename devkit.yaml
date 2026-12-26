@@ -84,6 +84,7 @@ workspace:
     plugin-entry:
       match:
         - "plugins/*"
+        - "services/workflow/studio"
       language: typescript
       preset: plugin-entry
 

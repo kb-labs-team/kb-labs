@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import type {
   SourceSyntaxError,
   UnsupportedYamlConstruct,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import type { NodeLineRange } from '../graph/layout';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
@@ -14,6 +14,7 @@ export interface YamlEditorPaneProps {
   syntaxErrors: readonly SourceSyntaxError[];
   unsupportedConstructs: readonly UnsupportedYamlConstruct[];
   selectedRange?: NodeLineRange;
+  expanded?: boolean;
   t: TranslateFn;
   onChangeYaml: (nextYaml: string) => void;
   onCursorLineChange?: (line: number) => void;
@@ -26,6 +27,7 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
   syntaxErrors,
   unsupportedConstructs,
   selectedRange,
+  expanded = false,
   t,
   onChangeYaml,
   onCursorLineChange,
@@ -57,7 +59,7 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
 
   return (
     <section
-      className={styles.yamlPane}
+      className={`${styles.yamlPane} ${expanded ? styles.yamlPaneExpanded : ''}`}
       aria-label={t('yaml.title')}
       data-testid="yaml-editor-pane"
     >

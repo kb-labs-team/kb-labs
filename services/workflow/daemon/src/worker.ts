@@ -1191,6 +1191,7 @@ export async function createWorkflowWorker(
             env: freshRun?.env ?? {},
             trigger: freshRun?.trigger ?? { type: "manual" },
             inputs: freshRun?.inputs ?? {},
+            ...(freshRun?.metadata?.context ? { context: freshRun.metadata.context } : {}),
             steps: {},
             jobs: {},
           };
@@ -2093,6 +2094,7 @@ export async function createWorkflowWorker(
             env: completedRun.env ?? {},
             trigger: completedRun.trigger ?? { type: "manual" },
             inputs: completedRun.inputs ?? {},
+            ...(completedRun.metadata?.context ? { context: completedRun.metadata.context } : {}),
             steps: {},
             jobs: {},
           };
@@ -2478,6 +2480,13 @@ async function applyGateRestart(
     gate.metadata = { ...(gate.metadata ?? {}), iterations: nextIteration }
     if (context) {
       draft.trigger.payload = { ...((draft.trigger.payload ?? {}) as Record<string, unknown>), ...context }
+      draft.metadata = {
+        ...(draft.metadata ?? {}),
+        context: {
+          ...(draft.metadata?.context ?? {}),
+          ...context,
+        },
+      }
     }
     const sameJobTarget = gateJob.steps.some((s) => s.spec.id === restartFrom || s.id === restartFrom)
     const resetNames = new Set<string>(sameJobTarget ? [gateJob.jobName] : [restartFrom])

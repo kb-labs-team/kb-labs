@@ -7,7 +7,7 @@
 import { useLocale } from '@kb-labs/studio-hooks';
 import { GitBranch, Pause, Radio } from 'lucide-react';
 import { Handle, Position, type NodeProps } from 'reactflow'
-import { getWorkflowStatusPresentation } from '@kb-labs/workflow-contracts'
+import { getWorkflowStatusPresentation } from '@kb-labs/workflow-contracts/authoring'
 import type { WorkflowGraphNodeData } from '../../hooks/use-workflow-graph'
 import { formatWorkflowDuration } from '../shared/format-duration'
 

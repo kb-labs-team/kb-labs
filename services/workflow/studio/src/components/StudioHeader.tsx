@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  ChevronLeft,
   Code2,
   GitBranch,
   Layers,
@@ -105,21 +106,22 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   return (
     <header className={styles.header} data-testid="studio-header">
       <div className={styles.headerLeft}>
-        <nav aria-label="Breadcrumb" className={styles.breadcrumb}>
-          {onBackToGallery ? (
+        <nav aria-label={t('header.breadcrumbAria')} className={styles.breadcrumb}>
+          {onBackToGallery && (
             <button
               type="button"
-              className={styles.breadcrumbLink}
+              className={styles.backChevronBtn}
+              aria-label={t('header.backToGallery')}
+              title={t('header.backToGallery')}
               onClick={onBackToGallery}
               data-testid="back-to-gallery-btn"
             >
-              {t('header.breadcrumbRoot')}
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
-          ) : (
-            <span>{t('header.breadcrumbRoot')}</span>
           )}
-          <span aria-hidden="true">/</span>
-          <span className={styles.fileName}>{displayFile}</span>
+          <span className={styles.fileName} title={displayFile}>
+            {displayFile}
+          </span>
         </nav>
         <span
           className={`${styles.draftPill} ${isDirty ? styles.draftPillDirty : ''}`}
@@ -130,7 +132,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
       </div>
 
       <div className={styles.headerCenter}>
-        <div role="tablist" aria-label="Studio mode" className={styles.segmented}>
+        <div role="tablist" aria-label={t('header.modeAria')} className={styles.segmented}>
           {MODES.map((entry) => {
             const active = mode === entry.id;
             return (

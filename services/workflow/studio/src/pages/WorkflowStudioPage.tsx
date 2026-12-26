@@ -1,21 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useProjectScope } from '@kb-labs/sdk/studio';
 import type {
-  AiGraphPatchProposal,
+  AiProposalWire,
   BuiltinStepSchema,
   PinDataTtl,
   RerunMode,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import { SlidersHorizontal } from 'lucide-react';
 import {
   AuthoringApiError,
   createWorkflowAuthoringClient,
+  type AuthoringWorkflowSummaryWire,
+  type PinDataRecordWire,
   type PublishPreviewResponse,
   type RerunCompatibilityResponse,
   type TestStepResponse,
   type WorkflowAuthoringClient,
-  type WorkflowListItem,
-  type WorkflowPinRecord,
   type WorkflowSourcePatch,
 } from '../api/authoring-client';
 import {
@@ -49,8 +50,8 @@ export interface WorkflowStudioPageProps {
   initialOutlineOpen?: boolean;
   initialSplitYamlOpen?: boolean;
   initialLiveRunOverlay?: LiveRunOverlay | null;
-  initialPins?: Readonly<Record<string, WorkflowPinRecord>>;
-  initialAiProposals?: readonly AiGraphPatchProposal[];
+  initialPins?: Readonly<Record<string, PinDataRecordWire>>;
+  initialAiProposals?: readonly AiProposalWire[];
   initialHeatmapOpen?: boolean;
   authoringClient?: WorkflowAuthoringClient;
   locale?: StudioLocale;
@@ -70,6 +71,20 @@ jobs:
         with:
           command: echo "ready"
 `;
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  return Boolean(target.closest('[contenteditable="true"], .cm-editor'));
+}
 
 function buildDefaultStepForBuiltin(schema: BuiltinStepSchema, index: number): Record<string, unknown> {
   const shortKind = schema.uses.replace(/^builtin:/, '');
@@ -122,22 +137,25 @@ export default function WorkflowStudioPage({
 }: WorkflowStudioPageProps = {}) {
   const routeParams = useParams<{ workflowId?: string }>();
   const navigate = useNavigate();
+  const scopedProjectId = useProjectScope();
+  const effectiveProjectId = projectId ?? scopedProjectId ?? undefined;
 
   const [gallerySelectedId, setGallerySelectedId] = useState<string | null>(null);
-  const [galleryItems, setGalleryItems] = useState<WorkflowListItem[]>([]);
+  const [galleryItems, setGalleryItems] = useState<AuthoringWorkflowSummaryWire[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
   const [createdDraftYaml, setCreatedDraftYaml] = useState<string | undefined>(undefined);
+  const [isNewWorkflow, setIsNewWorkflow] = useState(false);
 
   const explicitWorkflowId = workflowIdProp ?? routeParams.workflowId ?? gallerySelectedId;
   const showGallery = !explicitWorkflowId && initialYaml === undefined;
   const activeWorkflowId = explicitWorkflowId ?? 'new-workflow';
 
-  const { t } = useWorkflowStudioI18n(localeOverride);
+  const { t, locale } = useWorkflowStudioI18n(localeOverride);
 
   const client = useMemo(
-    () => injectedClient ?? createWorkflowAuthoringClient({ projectId }),
-    [injectedClient, projectId],
+    () => injectedClient ?? createWorkflowAuthoringClient({ projectId: effectiveProjectId }),
+    [injectedClient, effectiveProjectId],
   );
 
   const {
@@ -151,10 +169,11 @@ export default function WorkflowStudioPage({
   } = useStudioStore(activeWorkflowId, initialYaml ?? createdDraftYaml, initialLiveRunOverlay);
 
   // Wave 2: Pin Data & Test Step state
-  const [pinsByNodeKey, setPinsByNodeKey] = useState<Record<string, WorkflowPinRecord>>(
+  const [pinsByNodeKey, setPinsByNodeKey] = useState<Record<string, PinDataRecordWire>>(
     () => (initialPins ? { ...initialPins } : {}),
   );
   const [testResultsByNodeId, setTestResultsByNodeId] = useState<Record<string, TestStepResponse>>({});
+  const [testErrorsByNodeId, setTestErrorsByNodeId] = useState<Record<string, string>>({});
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [compareWithRunOpen, setCompareWithRunOpen] = useState(false);
 
@@ -162,11 +181,13 @@ export default function WorkflowStudioPage({
   const [rerunModalOpen, setRerunModalOpen] = useState(false);
   const [rerunCompatibility, setRerunCompatibility] = useState<RerunCompatibilityResponse | null>(null);
   const [rerunLoading, setRerunLoading] = useState(false);
+  const [rerunSubmitting, setRerunSubmitting] = useState(false);
   const [rerunError, setRerunError] = useState<string | null>(null);
+  const [rerunSuccessMessage, setRerunSuccessMessage] = useState<string | null>(null);
 
   // Wave 3: AI Proposal Drawer state
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
-  const [aiProposals, setAiProposals] = useState<AiGraphPatchProposal[]>(
+  const [aiProposals, setAiProposals] = useState<AiProposalWire[]>(
     () => (initialAiProposals ? [...initialAiProposals] : []),
   );
   const [activeAiProposalId, setActiveAiProposalId] = useState<string | null>(
@@ -180,6 +201,7 @@ export default function WorkflowStudioPage({
   const [publishPreview, setPublishPreview] = useState<PublishPreviewResponse | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishStatusMessage, setPublishStatusMessage] = useState<string | null>(null);
 
   // Responsive mobile inspector sheet
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -249,6 +271,7 @@ export default function WorkflowStudioPage({
       .getSource(activeWorkflowId)
       .then((source) => {
         if (!cancelled) {
+          setIsNewWorkflow(false);
           dispatch({ type: 'LOAD_SOURCE', payload: source });
         }
       })
@@ -271,7 +294,7 @@ export default function WorkflowStudioPage({
         .getPins(activeWorkflowId)
         .then((res) => {
           if (!cancelled && Array.isArray(res?.pins)) {
-            const map: Record<string, WorkflowPinRecord> = {};
+            const map: Record<string, PinDataRecordWire> = {};
             for (const pin of res.pins) {
               map[pin.nodeKey] = pin;
             }
@@ -300,9 +323,22 @@ export default function WorkflowStudioPage({
     };
   }, [showGallery, client, activeWorkflowId, initialPins, initialAiProposals]);
 
+  const refreshAiProposals = useCallback(async () => {
+    try {
+      const res = await client.listAiProposals(state.workflowId);
+      setAiProposals(res.proposals);
+      if (res.proposals.length > 0 && !res.proposals.some((p) => p.proposalId === activeAiProposalId)) {
+        setActiveAiProposalId(res.proposals[0]!.proposalId);
+      }
+    } catch {
+      // Preserve current state if refresh fails
+    }
+  }, [client, state.workflowId, activeAiProposalId]);
+
   const handleOpenWorkflow = useCallback(
     (id: string) => {
       setCreatedDraftYaml(undefined);
+      setIsNewWorkflow(false);
       setGallerySelectedId(id);
       if (!workflowIdProp) {
         navigate(`/p/workflows/studio/${encodeURIComponent(id)}`);
@@ -314,19 +350,21 @@ export default function WorkflowStudioPage({
   const handleCreateWorkflow = useCallback(() => {
     const newId = `workflow-${Date.now().toString(36)}`;
     setCreatedDraftYaml(NEW_WORKFLOW_DRAFT_YAML);
+    setIsNewWorkflow(true);
     setGallerySelectedId(newId);
     dispatch({
       type: 'LOAD_SOURCE',
       payload: {
+        ok: true,
         workflowId: newId,
         filePath: `.kb/workflows/${newId}.yaml`,
-        revision: 'draft',
         rawYaml: NEW_WORKFLOW_DRAFT_YAML,
         documentHash: 'new-draft',
         parseStatus: 'valid',
         syntaxErrors: [],
         unsupportedConstructs: [],
         validationIssues: [],
+        graphProjection: null,
         derivedPermissions: {
           secrets: [],
           plugins: [],
@@ -348,6 +386,7 @@ export default function WorkflowStudioPage({
   const handleBackToGallery = useCallback(() => {
     setGallerySelectedId(null);
     setCreatedDraftYaml(undefined);
+    setIsNewWorkflow(false);
     if (!workflowIdProp) {
       navigate('/p/workflows/studio');
     }
@@ -362,19 +401,50 @@ export default function WorkflowStudioPage({
       try {
         const preview = await client.patchPreview(state.workflowId, {
           rawYaml: state.rawYaml,
-          baseDocumentHash: state.documentHash,
-          patches,
+          // Always pin baseDocumentHash to the last known disk hash, never the draft hash.
+          ...(!isNewWorkflow && state.baseDocumentHash
+            ? { baseDocumentHash: state.baseDocumentHash }
+            : {}),
+          patches: [...patches],
         });
         dispatch({
           type: 'APPLY_DRAFT_YAML',
           rawYaml: preview.rawYaml,
           documentHash: preview.documentHash,
-          serverIssues: preview.validationIssues,
+          serverIssues: preview.validationIssues.map((i) => ({
+            ...i,
+            code: i.code as typeof state.validationIssues[number]['code'],
+          })),
           serverPermissions: preview.derivedPermissions,
-          serverSyntaxErrors: preview.syntaxErrors,
-          serverUnsupportedConstructs: preview.unsupportedConstructs,
+          serverSyntaxErrors: preview.syntaxErrors.map((e) => ({
+            message: e.message,
+            line: e.range.startLine,
+            column: e.range.startCol,
+            offset: e.range.startOffset,
+            endOffset: e.range.endOffset,
+          })),
+          serverUnsupportedConstructs: preview.unsupportedConstructs.map((c) => ({
+            kind: c.kind,
+            message: c.detail,
+            line: c.range.startLine,
+            column: c.range.startCol,
+            offset: c.range.startOffset,
+            endOffset: c.range.endOffset,
+            path: c.path.join('.'),
+          })),
         });
       } catch (err) {
+        if (err instanceof AuthoringApiError && err.status === 409) {
+          dispatch({
+            type: 'SAVE_CONFLICT',
+            conflict: err.conflict ?? {
+              currentDocumentHash: 'external',
+              currentRawYaml: state.savedRawYaml,
+              reason: err.message,
+            },
+          });
+          return;
+        }
         if (err instanceof AuthoringApiError && err.status === 422) {
           dispatch({
             type: 'SAVE_ERROR',
@@ -392,7 +462,7 @@ export default function WorkflowStudioPage({
         }
       }
     },
-    [client, isVisualReadOnly, state.workflowId, state.rawYaml, state.documentHash, dispatch],
+    [client, isVisualReadOnly, isNewWorkflow, state.workflowId, state.rawYaml, state.baseDocumentHash, state.savedRawYaml, dispatch],
   );
 
   const handleSelectBuiltin = useCallback(
@@ -424,9 +494,13 @@ export default function WorkflowStudioPage({
       try {
         const result = await client.savePlan(state.workflowId, {
           rawYaml: state.rawYaml,
-          baseDocumentHash: state.baseDocumentHash,
-          forceOverwrite: options?.forceOverwrite,
-          retryPlanId: options?.retryPlanId,
+          ...(isNewWorkflow
+            ? { createNew: true }
+            : state.baseDocumentHash
+              ? { baseDocumentHash: state.baseDocumentHash }
+              : {}),
+          ...(options?.forceOverwrite !== undefined ? { forceOverwrite: options.forceOverwrite } : {}),
+          ...(options?.retryPlanId !== undefined ? { retryPlanId: options.retryPlanId } : {}),
         });
         const hasFailedStep = result.plan.steps.some((s) => s.status === 'failed');
         if (hasFailedStep || result.plan.status === 'failed') {
@@ -437,10 +511,11 @@ export default function WorkflowStudioPage({
           });
           return;
         }
+        setIsNewWorkflow(false);
         dispatch({
           type: 'SAVE_COMMITTED',
           documentHash: result.documentHash,
-          revision: result.revision,
+          revision: result.plan.trustedRevision,
           plan: result.plan,
         });
       } catch (err) {
@@ -474,28 +549,31 @@ export default function WorkflowStudioPage({
         });
       }
     },
-    [client, state.workflowId, state.rawYaml, state.baseDocumentHash, state.savedRawYaml, dispatch],
+    [client, isNewWorkflow, state.workflowId, state.rawYaml, state.baseDocumentHash, state.savedRawYaml, dispatch],
   );
 
   const handleReloadFromConflict = useCallback(async () => {
     try {
       const fresh = await client.getSource(state.workflowId);
+      setIsNewWorkflow(false);
       dispatch({ type: 'LOAD_SOURCE', payload: fresh });
       dispatch({ type: 'SET_SAVE_DRAWER', open: false });
     } catch {
       if (state.conflict?.currentRawYaml) {
+        setIsNewWorkflow(false);
         dispatch({
           type: 'LOAD_SOURCE',
           payload: {
+            ok: true,
             workflowId: state.workflowId,
-            filePath: state.filePath,
-            revision: state.revision,
+            filePath: state.filePath ?? `.kb/workflows/${state.workflowId}.yaml`,
             rawYaml: state.conflict.currentRawYaml,
             documentHash: state.conflict.currentDocumentHash,
             parseStatus: 'valid',
             syntaxErrors: [],
             unsupportedConstructs: [],
             validationIssues: [],
+            graphProjection: null,
             derivedPermissions: state.derivedPermissions,
           },
         });
@@ -523,7 +601,7 @@ export default function WorkflowStudioPage({
         ttl,
         payload,
       });
-      setPinsByNodeKey((prev) => ({ ...prev, [nodeKey]: saved }));
+      setPinsByNodeKey((prev) => ({ ...prev, [nodeKey]: saved.pin }));
     },
     [client, state.workflowId],
   );
@@ -544,35 +622,42 @@ export default function WorkflowStudioPage({
     async (params: {
       jobKey: string;
       stepKey: string;
+      stepIndex: number;
       nodeId: string;
       pinnedPayload?: Record<string, unknown>;
       syntheticApproval?: 'approved' | 'rejected';
       syntheticEvent?: Record<string, unknown>;
     }) => {
       setTestingNodeId(params.nodeId);
+      setTestErrorsByNodeId((prev) => {
+        if (!(params.nodeId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[params.nodeId];
+        return next;
+      });
       try {
+        const syntheticDecision =
+          params.syntheticApproval !== undefined
+            ? params.syntheticApproval
+            : params.syntheticEvent !== undefined
+              ? params.syntheticEvent
+              : undefined;
         const res = await client.testStep(state.workflowId, {
           rawYaml: state.rawYaml,
           jobKey: params.jobKey,
           stepKey: params.stepKey,
+          stepIndex: params.stepIndex,
           nodeId: params.nodeId,
           ...(params.pinnedPayload ? { pinnedPayload: params.pinnedPayload } : {}),
-          ...(params.syntheticApproval ? { syntheticApproval: params.syntheticApproval } : {}),
-          ...(params.syntheticEvent ? { syntheticEvent: params.syntheticEvent } : {}),
+          ...(syntheticDecision !== undefined ? { syntheticDecision } : {}),
         });
         setTestResultsByNodeId((prev) => ({ ...prev, [params.nodeId]: res }));
       } catch (err) {
-        setTestResultsByNodeId((prev) => ({
+        setTestErrorsByNodeId((prev) => ({
           ...prev,
-          [params.nodeId]: {
-            ok: false,
-            nodeId: params.nodeId,
-            containment: 'simulated',
-            upstreamStepsExecuted: 0,
-            sideEffectsExecuted: 0,
-            output: null,
-            error: err instanceof Error ? err.message : String(err),
-          },
+          [params.nodeId]: err instanceof Error ? err.message : String(err),
         }));
       } finally {
         setTestingNodeId(null);
@@ -588,6 +673,7 @@ export default function WorkflowStudioPage({
       }
       setRerunLoading(true);
       setRerunError(null);
+      setRerunSuccessMessage(null);
       try {
         const selectedStep = state.lastValidProjection?.steps.find(
           (s) => s.id === state.selectedNodeId,
@@ -596,9 +682,11 @@ export default function WorkflowStudioPage({
           sourceRunId: state.liveRunOverlay.runId,
           mode,
           rawYaml: state.rawYaml,
-          sourceHash: state.liveRunOverlay.sourceHash,
+          ...(state.liveRunOverlay.sourceHash
+            ? { sourceDocumentHash: state.liveRunOverlay.sourceHash }
+            : {}),
           ...(selectedStep
-            ? { targetJobId: selectedStep.jobKey, targetStepId: selectedStep.stepKey }
+            ? { targetJobKey: selectedStep.jobKey, targetStepKey: selectedStep.stepKey }
             : {}),
         });
         setRerunCompatibility(res);
@@ -611,10 +699,42 @@ export default function WorkflowStudioPage({
     [client, state.workflowId, state.liveRunOverlay, state.rawYaml, state.lastValidProjection, state.selectedNodeId],
   );
 
+  const handleConfirmRerun = useCallback(
+    async (mode: RerunMode) => {
+      if (!state.liveRunOverlay) {
+        return;
+      }
+      setRerunSubmitting(true);
+      setRerunError(null);
+      setRerunSuccessMessage(null);
+      try {
+        const selectedStep = state.lastValidProjection?.steps.find(
+          (s) => s.id === state.selectedNodeId,
+        );
+        const result =
+          mode === 'run_again'
+            ? await client.rerunRun(state.liveRunOverlay.runId, { failedOnly: false })
+            : await client.restartRun(
+                state.liveRunOverlay.runId,
+                mode === 'rerun_from_here' && selectedStep
+                  ? { fromStepId: selectedStep.stepKey }
+                  : {},
+              );
+        setRerunSuccessMessage(t('rerun.started', { runId: result.runId }));
+      } catch (err) {
+        setRerunError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setRerunSubmitting(false);
+      }
+    },
+    [client, state.liveRunOverlay, state.lastValidProjection, state.selectedNodeId, t],
+  );
+
   const handleOpenPublishReview = useCallback(async () => {
     setPublishDrawerOpen(true);
     setPublishLoading(true);
     setPublishError(null);
+    setPublishStatusMessage(null);
     try {
       const preview = await client.publishPreview(state.workflowId, {
         rawYaml: state.rawYaml,
@@ -627,64 +747,84 @@ export default function WorkflowStudioPage({
     }
   }, [client, state.workflowId, state.rawYaml]);
 
+  const handlePublishCandidate = useCallback(
+    (artifactDigest: string) => {
+      setPublishStatusMessage(
+        t('publish.awaitingRegistry', { digest: artifactDigest.slice(0, 14) }),
+      );
+    },
+    [t],
+  );
+
   const handleReviewAiChange = useCallback(
     (payload: {
       proposalId: string;
-      acceptedOpIds: string[];
-      rejectedOpIds: string[];
-      tweaks: Record<string, unknown>;
-      approvalInvalidated: boolean;
+      expectedRevision: number;
+      expectedDigest: string;
+      acceptNodeIds: string[];
+      rejectNodeIds: string[];
+      tweaks: Record<string, Record<string, unknown>>;
     }) => {
       void client
         .reviewAiProposal(state.workflowId, payload.proposalId, {
-          baseDocumentHash: state.documentHash,
-          acceptedOpIds: payload.acceptedOpIds,
-          rejectedOpIds: payload.rejectedOpIds,
+          expectedRevision: payload.expectedRevision,
+          expectedDigest: payload.expectedDigest,
+          acceptNodeIds: payload.acceptNodeIds,
+          rejectNodeIds: payload.rejectNodeIds,
           tweaks: payload.tweaks,
-          invalidateApproval: payload.approvalInvalidated,
         })
-        .catch(() => {
-          // Local drawer state keeps UI responsive when offline
+        .then((res) => {
+          setAiProposals((prev) =>
+            prev.map((p) => (p.proposalId === res.proposal.proposalId ? res.proposal : p)),
+          );
+        })
+        .catch((err) => {
+          if (
+            err instanceof AuthoringApiError &&
+            (err.status === 409 || err.code === 'PROPOSAL_CONFLICT')
+          ) {
+            setAiError(t('ai.conflictReloaded'));
+            void refreshAiProposals();
+            return;
+          }
+          // Non-fatal offline keep-local behavior
         });
     },
-    [client, state.workflowId, state.documentHash],
+    [client, state.workflowId, t, refreshAiProposals],
   );
 
   const handleApproveAiProposal = useCallback(
     async (payload: {
       proposalId: string;
-      proposalDigest: string;
-      acceptedOpIds: string[];
-      rejectedOpIds: string[];
-      tweaks: Record<string, unknown>;
+      expectedDigest: string;
+      expectedRevision: number;
     }) => {
       setAiSubmitting(true);
       setAiError(null);
       try {
         const res = await client.approveAiProposal(state.workflowId, payload.proposalId, {
-          proposalDigest: payload.proposalDigest,
-          baseDocumentHash: state.documentHash,
-          acceptedOpIds: payload.acceptedOpIds,
-          rejectedOpIds: payload.rejectedOpIds,
-          tweaks: payload.tweaks,
-        });
-        dispatch({
-          type: 'APPLY_DRAFT_YAML',
-          rawYaml: res.draftRawYaml,
-          documentHash: res.draftDocumentHash,
-          serverPermissions: res.derivedPermissions,
+          expectedDigest: payload.expectedDigest,
+          expectedRevision: payload.expectedRevision,
         });
         setAiProposals((prev) =>
           prev.map((p) => (p.proposalId === res.proposal.proposalId ? res.proposal : p)),
         );
         setAiDrawerOpen(false);
       } catch (err) {
+        if (
+          err instanceof AuthoringApiError &&
+          (err.status === 409 || err.code === 'PROPOSAL_CONFLICT')
+        ) {
+          setAiError(t('ai.conflictReloaded'));
+          await refreshAiProposals();
+          return;
+        }
         setAiError(err instanceof Error ? err.message : String(err));
       } finally {
         setAiSubmitting(false);
       }
     },
-    [client, state.workflowId, state.documentHash, dispatch],
+    [client, state.workflowId, t, refreshAiProposals],
   );
 
   const handleCursorLineChange = useCallback(
@@ -717,8 +857,12 @@ export default function WorkflowStudioPage({
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      const editable = isEditableEventTarget(event.target);
       const meta = event.metaKey || event.ctrlKey;
       if (meta && event.key.toLowerCase() === 'k') {
+        if (editable) {
+          return;
+        }
         event.preventDefault();
         if (!isVisualReadOnly && state.mode === 'edit') {
           const defaultJob = state.lastValidProjection?.jobs[0]?.jobKey ?? 'main';
@@ -728,6 +872,9 @@ export default function WorkflowStudioPage({
         event.preventDefault();
         dispatch({ type: 'SET_SPLIT_YAML', open: !state.splitYamlOpen });
       } else if (meta && event.key.toLowerCase() === 'z') {
+        if (editable) {
+          return;
+        }
         if (event.shiftKey) {
           if (canRedo) {
             event.preventDefault();
@@ -738,6 +885,9 @@ export default function WorkflowStudioPage({
           dispatch({ type: 'UNDO' });
         }
       } else if (event.key === 'Escape') {
+        if (editable) {
+          return;
+        }
         if (state.paletteOpen) {
           dispatch({ type: 'CLOSE_PALETTE' });
         } else if (state.saveDrawerOpen) {
@@ -786,7 +936,7 @@ export default function WorkflowStudioPage({
       return {};
     }
     const map: Record<string, AiDiffBadgeKind> = {};
-    for (const op of active.operations) {
+    for (const op of active.ops) {
       map[op.targetNodeId] = classifyOpDiffKind(op);
     }
     return map;
@@ -799,6 +949,7 @@ export default function WorkflowStudioPage({
           workflows={galleryItems}
           loading={galleryLoading}
           error={galleryError}
+          locale={locale}
           t={t}
           onOpenWorkflow={handleOpenWorkflow}
           onCreateWorkflow={handleCreateWorkflow}
@@ -862,17 +1013,20 @@ export default function WorkflowStudioPage({
           <WorkflowCanvas
             projection={state.lastValidProjection}
             parseStatus={state.parseStatus}
+            syntaxErrors={state.syntaxErrors}
             unsupportedConstructs={state.unsupportedConstructs}
             validationIssues={state.validationIssues}
             mode={state.mode}
             layers={state.layers}
             selectedNodeId={state.selectedNodeId}
             outlineOpen={state.outlineOpen}
+            splitYamlOpen={state.splitYamlOpen}
             externalTriggerCount={state.externalTriggerCount}
             dryRunResult={state.dryRunResult}
             liveRunOverlay={state.liveRunOverlay}
             compareWithRunOpen={compareWithRunOpen}
             aiDiffByNodeId={aiDiffByNodeId}
+            locale={locale}
             t={t}
             onSelectNode={(nodeId) => {
               selectNode(nodeId);
@@ -883,6 +1037,7 @@ export default function WorkflowStudioPage({
             onRequestInsertStep={(jobKey, insertIndex) =>
               dispatch({ type: 'OPEN_PALETTE', target: { jobKey, insertIndex } })
             }
+            onOpenYamlEditor={() => dispatch({ type: 'SET_SPLIT_YAML', open: true })}
             onToggleCompareWithRun={() => setCompareWithRunOpen((prev) => !prev)}
             onOpenRerun={() => setRerunModalOpen(true)}
           />
@@ -894,6 +1049,7 @@ export default function WorkflowStudioPage({
             syntaxErrors={state.syntaxErrors}
             unsupportedConstructs={state.unsupportedConstructs}
             selectedRange={selectedRange}
+            expanded={!state.lastValidProjection && state.parseStatus === 'invalid'}
             t={t}
             onChangeYaml={(nextYaml) =>
               dispatch({ type: 'APPLY_DRAFT_YAML', rawYaml: nextYaml })
@@ -912,7 +1068,12 @@ export default function WorkflowStudioPage({
           isVisualReadOnly={isVisualReadOnly}
           pinsByNodeKey={pinsByNodeKey}
           testResultsByNodeId={testResultsByNodeId}
+          testErrorsByNodeId={testErrorsByNodeId}
           testingNodeId={testingNodeId}
+          sourceProvenance={t('header.sourceProvenance', {
+            revision: state.revision ?? 'local',
+            hash: state.documentHash ? state.documentHash.slice(0, 7) : 'draft',
+          })}
           mobileOpen={mobileInspectorOpen}
           t={t}
           onCloseMobile={() => setMobileInspectorOpen(false)}
@@ -975,11 +1136,10 @@ export default function WorkflowStudioPage({
         preview={publishPreview}
         loading={publishLoading}
         error={publishError}
+        statusMessage={publishStatusMessage}
         t={t}
         onClose={() => setPublishDrawerOpen(false)}
-        onPublishCandidate={() => {
-          setPublishDrawerOpen(false);
-        }}
+        onPublishCandidate={handlePublishCandidate}
       />
 
       {state.liveRunOverlay && (
@@ -989,12 +1149,12 @@ export default function WorkflowStudioPage({
           selectedNodeId={state.selectedNodeId}
           compatibility={rerunCompatibility}
           loading={rerunLoading}
+          submitting={rerunSubmitting}
           error={rerunError}
+          successMessage={rerunSuccessMessage}
           t={t}
           onSelectMode={(mode) => void handleCheckRerunMode(mode)}
-          onConfirm={() => {
-            setRerunModalOpen(false);
-          }}
+          onConfirm={(mode) => void handleConfirmRerun(mode)}
           onClose={() => setRerunModalOpen(false)}
         />
       )}

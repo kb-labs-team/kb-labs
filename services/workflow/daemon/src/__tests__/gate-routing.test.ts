@@ -502,5 +502,55 @@ describe('builtin:gate restartFrom (same-job)', () => {
 
     // context.reason should be merged into trigger.payload after restart
     expect((run.trigger?.payload as any)?.reason).toBe('quality-fail');
+    // P0.1: context.reason should also be persisted into canonical metadata.context
+    expect(run.metadata?.context?.reason).toBe('quality-fail');
+  });
+
+  it('persists gate restart context into metadata.context and resolves ${{ context.* }} on retry', async () => {
+    const runId = 'run-restart-context-expr';
+    const jobId = `${runId}:job`;
+
+    const steps = [
+      makeStep('step-impl', 'step_impl', 'plugin:test/handler', {
+        feedback: '${{ context.reason }}',
+        keep: '${{ context.existing }}',
+      }),
+      makeStep('gate-review', 'gate_review', 'builtin:gate', {
+        decision: 'steps.step_impl.outputs.passed',
+        routes: { false: { restartFrom: 'step_impl', context: { reason: 'needs-revision' } } },
+        default: 'continue',
+        maxIterations: 3,
+      }),
+    ];
+
+    const { engine, run, completion } = buildEngine(runId, jobId, steps);
+    run.metadata = { context: { existing: 'preserved' } };
+
+    const seenWith: Array<Record<string, unknown>> = [];
+    let implCalls = 0;
+    mockRunnerExecute.mockImplementation(async (req: any) => {
+      if (req.spec.id === 'step_impl') {
+        implCalls++;
+        seenWith.push({ ...(req.spec.with ?? {}) });
+        return { status: 'success', outputs: { passed: implCalls > 1 ? 'true' : 'false' } };
+      }
+      return { status: 'success', outputs: {} };
+    });
+
+    const worker = await startWorker(engine);
+    const startPromise = worker.start();
+
+    await timeout(completion.promise, 'context expression test');
+    await worker.stop();
+    await startPromise;
+
+    expect(implCalls).toBe(2);
+    expect(run.metadata?.context).toEqual({
+      existing: 'preserved',
+      reason: 'needs-revision',
+    });
+    expect(run.trigger?.payload?.reason).toBe('needs-revision');
+    expect(seenWith[0]).toMatchObject({ feedback: '', keep: 'preserved' });
+    expect(seenWith[1]).toMatchObject({ feedback: 'needs-revision', keep: 'preserved' });
   });
 });

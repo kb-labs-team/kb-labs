@@ -176,6 +176,36 @@ describe('resolveValue', () => {
     expect(resolveValue('context.prototype', scopedCtx)).toBe('')
   })
 
+  it('resolves bracket numeric array indexing across trigger.data, jobs, and steps', () => {
+    const arrayCtx: ExpressionContext = {
+      ...ctx,
+      trigger: {
+        ...ctx.trigger,
+        data: {
+          commits: [
+            { id: 'sha-0', author: { name: 'Alice' } },
+            { id: 'sha-1', author: { name: 'Bob' } },
+          ],
+          matrix: [[10, 20], [30, 40]],
+        },
+      },
+      jobs: {
+        build: { outputs: { artifacts: [{ path: 'dist/a.js' }] } },
+      },
+      steps: {
+        parse: { outputs: { rows: [{ value: 'first' }, { value: 'second' }] } },
+      },
+    }
+    expect(resolveValue('trigger.data.commits[0].id', arrayCtx)).toBe('sha-0')
+    expect(resolveValue('trigger.data.commits[1].author.name', arrayCtx)).toBe('Bob')
+    expect(resolveValue('trigger.data.matrix[1][0]', arrayCtx)).toBe(30)
+    expect(resolveValue('trigger.data.commits[5].id', arrayCtx)).toBe('')
+    expect(resolveValue('jobs.build.outputs.artifacts[0].path', arrayCtx)).toBe('dist/a.js')
+    expect(resolveValue('steps.parse.outputs.rows[1].value', arrayCtx)).toBe('second')
+    expect(resolveValue('trigger.data.commits[0].__proto__', arrayCtx)).toBe('')
+    expect(resolveValue('trigger.data.commits[-1].id', arrayCtx)).toBe('')
+  })
+
   // case: S-384.5
   it('blocks prototype-chain lookups and prototype mutation across expression contexts', () => {
     expect(resolveValue('env.__proto__', ctx)).toBe('')

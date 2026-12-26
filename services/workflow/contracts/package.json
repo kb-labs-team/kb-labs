@@ -25,6 +25,11 @@
       "types": "./dist/service-commands.d.ts",
       "import": "./dist/service-commands.js",
       "require": "./dist/service-commands.js"
+    },
+    "./authoring": {
+      "types": "./dist/authoring.d.ts",
+      "import": "./dist/authoring.js",
+      "require": "./dist/authoring.js"
     }
   },
   "files": [

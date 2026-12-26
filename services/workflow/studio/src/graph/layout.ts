@@ -15,7 +15,7 @@ import {
   type StepSpec,
   type UnsupportedYamlConstruct,
   type WorkflowSpec,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import {
   isAlias,
   isMap,
@@ -28,13 +28,13 @@ import {
 } from 'yaml';
 import type { WorkflowSourcePatch } from '../api/authoring-client';
 
-export const STEP_WIDTH = 264;
-export const STEP_HEIGHT = 76;
-export const JOB_PADDING = 24;
-export const JOB_HEADER_HEIGHT = 44;
-export const COL_GAP = 64;
-export const ROW_GAP = 28;
-export const LEVEL_GAP = 64;
+export const STEP_WIDTH = 256;
+export const STEP_HEIGHT = 68;
+export const JOB_PADDING = 18;
+export const JOB_HEADER_HEIGHT = 38;
+export const COL_GAP = 56;
+export const ROW_GAP = 22;
+export const LEVEL_GAP = 44;
 
 export interface NodeLineRange {
   startLine: number;

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import type { RerunMode } from '@kb-labs/workflow-contracts';
+import React, { useEffect, useRef, useState } from 'react';
+import type { RerunMode } from '@kb-labs/workflow-contracts/authoring';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { RerunCompatibilityResponse } from '../api/authoring-client';
+import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -18,7 +19,9 @@ export interface RerunModalProps {
   selectedNodeId: string | null;
   compatibility: RerunCompatibilityResponse | null;
   loading: boolean;
+  submitting?: boolean;
   error?: string | null;
+  successMessage?: string | null;
   t: TranslateFn;
   onSelectMode: (mode: RerunMode) => void;
   onConfirm: (mode: RerunMode) => void;
@@ -49,13 +52,17 @@ export const RerunModal: React.FC<RerunModalProps> = ({
   selectedNodeId,
   compatibility,
   loading,
+  submitting = false,
   error,
+  successMessage,
   t,
   onSelectMode,
   onConfirm,
   onClose,
 }) => {
   const [mode, setMode] = useState<RerunMode>('rerun_from_here');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef, onClose);
 
   useEffect(() => {
     if (open) {
@@ -79,6 +86,8 @@ export const RerunModal: React.FC<RerunModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className={styles.overlayBackdrop}
       role="dialog"
       aria-modal="true"
@@ -138,6 +147,13 @@ export const RerunModal: React.FC<RerunModalProps> = ({
           {error && (
             <div className={styles.errorBox} role="alert" data-testid="rerun-compat-error">
               {error}
+            </div>
+          )}
+
+          {successMessage && (
+            <div className={styles.noticeBox} role="status" data-testid="rerun-success-notice">
+              <CheckCircle2 size={14} aria-hidden="true" />
+              <span>{successMessage}</span>
             </div>
           )}
 
@@ -222,11 +238,15 @@ export const RerunModal: React.FC<RerunModalProps> = ({
           <button
             type="button"
             className={styles.primaryCta}
-            disabled={loading || (mode === 'rerun_from_here' && compatibility?.compatible === false)}
+            disabled={
+              loading ||
+              submitting ||
+              (mode === 'rerun_from_here' && compatibility?.compatible === false)
+            }
             onClick={() => onConfirm(mode)}
             data-testid="rerun-confirm-btn"
           >
-            {t('rerun.confirm')}
+            {submitting ? t('rerun.starting') : t('rerun.confirm')}
           </button>
         </div>
       </div>

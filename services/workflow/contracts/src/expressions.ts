@@ -142,10 +142,31 @@ export function evaluateExpression(
 const FORBIDDEN_EXPR_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function getSafeOwnProperty(record: unknown, key: string): unknown {
-  if (!record || typeof record !== 'object' || FORBIDDEN_EXPR_KEYS.has(key) || !Object.hasOwn(record, key)) {
+  if (!record || typeof record !== 'object' || FORBIDDEN_EXPR_KEYS.has(key)) {
+    return undefined
+  }
+  if (Array.isArray(record)) {
+    if (!/^(?:0|[1-9]\d*)$/.test(key)) {
+      return undefined
+    }
+    const idx = Number(key)
+    return idx >= 0 && idx < record.length ? record[idx] : undefined
+  }
+  if (!Object.hasOwn(record, key)) {
     return undefined
   }
   return (record as Record<string, unknown>)[key]
+}
+
+function parseDotPathSegments(path: string): string[] {
+  const segments: string[] = []
+  const normalized = path.replace(/\[(\d+)\]/g, '.$1')
+  for (const part of normalized.split('.')) {
+    if (part.length > 0) {
+      segments.push(part)
+    }
+  }
+  return segments
 }
 
 function resolveDotPath(source: unknown, path: string): unknown {
@@ -153,7 +174,10 @@ function resolveDotPath(source: unknown, path: string): unknown {
   if (direct !== undefined) {
     return direct
   }
-  const parts = path.split('.')
+  const parts = parseDotPathSegments(path)
+  if (parts.length === 0) {
+    return ''
+  }
   let value: unknown = source
   for (const part of parts) {
     if (value === undefined || value === null || typeof value !== 'object') {
@@ -234,14 +258,7 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
       const stepEntry = getSafeOwnProperty(context.steps, stepId)
       const outputs = getSafeOwnProperty(stepEntry, 'outputs')
       if (outputs === undefined) {return ''}
-      // Navigate nested path (e.g. "result.passed" → outputs.result.passed)
-      const parts = outputKey.split('.')
-      let value: unknown = outputs
-      for (const part of parts) {
-        if (value === undefined || value === null || typeof value !== 'object') {return ''}
-        value = getSafeOwnProperty(value, part)
-      }
-      return value !== undefined ? value : ''
+      return resolveDotPath(outputs, outputKey)
     }
     return ''
   }

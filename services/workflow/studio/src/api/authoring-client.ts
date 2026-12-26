@@ -1,329 +1,90 @@
-import type {
-  AiGraphPatchProposal,
-  DerivedPermissionsSummary,
-  GraphValidationIssue,
-  PinDataScope,
-  PinDataSourceKind,
-  PinDataTtl,
-  RedactedSentinel,
-  RerunCompatibilityResult,
-  RerunMode,
-  SourceSyntaxError,
-  StagedSavePlan,
-  UnsupportedYamlConstruct,
-} from '@kb-labs/workflow-contracts';
-import { projectWorkflowRoute } from '@kb-labs/workflow-contracts';
+import {
+  AUTHORING_ROUTES,
+  AiProposalListResponseSchema,
+  AiProposalSingleResponseSchema,
+  DryRunResponseSchema,
+  PatchPreviewResponseSchema,
+  PinDeleteResponseSchema,
+  PinListResponseSchema,
+  PinSingleResponseSchema,
+  PublishPreviewResponseSchema,
+  RerunCompatibilityResponseSchema,
+  SavePlanResponseSchema,
+  TestStepResponseSchema,
+  WorkflowAuthoringListResponseSchema,
+  WorkflowSourceResponseSchema,
+  type AiProposalListResponse,
+  type AiProposalSingleResponse,
+  type AiProposalWire,
+  type ApproveAiProposalRequest,
+  type AuthoringWorkflowSummaryWire,
+  type CreateAiProposalRequest,
+  type DryRunRequest,
+  type DryRunResponse,
+  type GraphValidationIssue,
+  type PatchPreviewRequest,
+  type PatchPreviewResponse,
+  type PinDataRecordWire,
+  type PinDeleteResponse,
+  type PinListResponse,
+  type PinSingleResponse,
+  type PublishPermissionDiffWire,
+  type PublishPreviewRequest,
+  type PublishPreviewResponse,
+  type PutPinRequest,
+  type RedactedSentinel,
+  type RerunCompatibilityRequest,
+  type RerunCompatibilityResponse,
+  type ReviewAiProposalRequest,
+  type SavePlanRequest,
+  type SavePlanResponse,
+  type SourcePathSegment,
+  type StagedSavePlan,
+  type TestStepRequest,
+  type TestStepResponse,
+  type UnsupportedYamlConstruct,
+  type WorkflowAuthoringListResponse,
+  type WorkflowSourcePatch,
+  type WorkflowSourceResponse,
+} from '@kb-labs/workflow-contracts/authoring';
+import { projectWorkflowRoute } from '@kb-labs/workflow-contracts/routes';
 
-export type SourcePathSegment = string | number;
+export type {
+  AiProposalListResponse,
+  AiProposalSingleResponse,
+  AiProposalWire,
+  ApproveAiProposalRequest,
+  AuthoringWorkflowSummaryWire,
+  CreateAiProposalRequest,
+  DryRunRequest,
+  DryRunResponse,
+  PatchPreviewRequest,
+  PatchPreviewResponse,
+  PinDataRecordWire,
+  PinDeleteResponse,
+  PinListResponse,
+  PinSingleResponse,
+  PublishPermissionDiffWire,
+  PublishPreviewRequest,
+  PublishPreviewResponse,
+  PutPinRequest,
+  RerunCompatibilityRequest,
+  RerunCompatibilityResponse,
+  ReviewAiProposalRequest,
+  SavePlanRequest,
+  SavePlanResponse,
+  SourcePathSegment,
+  TestStepRequest,
+  TestStepResponse,
+  WorkflowAuthoringListResponse,
+  WorkflowSourcePatch,
+  WorkflowSourceResponse,
+};
 
-export type WorkflowSourcePatch =
-  | {
-      op: 'set_scalar';
-      path: readonly SourcePathSegment[];
-      value: string | number | boolean | null;
-    }
-  | {
-      op: 'delete_key';
-      path: readonly SourcePathSegment[];
-    }
-  | {
-      op: 'set_on_manual';
-      enabled: boolean;
-    }
-  | {
-      op: 'upsert_step';
-      jobId: string;
-      step: Record<string, unknown>;
-      index?: number;
-    }
-  | {
-      op: 'remove_step';
-      jobId: string;
-      stepIndex: number;
-    }
-  | {
-      op: 'reorder_step';
-      jobId: string;
-      fromIndex: number;
-      toIndex: number;
-    }
-  | {
-      op: 'set_job_needs';
-      jobId: string;
-      needs: readonly string[];
-    }
-  | {
-      op: 'set_job_outputs';
-      jobId: string;
-      outputs: Record<string, string | { source: string }>;
-    };
-
-export interface WorkflowListItem {
-  workflowId: string;
-  fileName: string;
-  filePath: string;
-  name: string;
-  version?: string;
-  description?: string;
-  documentHash: string;
-  parseStatus: 'valid' | 'invalid';
-  syntaxErrorCount: number;
-  unsupportedConstructCount: number;
-  validationErrorCount: number;
-  jobCount: number;
-  stepCount: number;
-  manualEnabled: boolean;
-  externalTriggerCount?: number;
-  derivedPermissions: DerivedPermissionsSummary;
-  updatedAt: string;
-}
-
-export interface WorkflowListResponse {
-  workflows: WorkflowListItem[];
-}
-
-export interface WorkflowSourceResponse {
-  workflowId: string;
-  filePath?: string;
-  revision?: string;
-  rawYaml: string;
-  documentHash: string;
-  parseStatus: 'valid' | 'invalid';
-  syntaxErrors: SourceSyntaxError[];
-  unsupportedConstructs: UnsupportedYamlConstruct[];
-  validationIssues: GraphValidationIssue[];
-  derivedPermissions: DerivedPermissionsSummary;
-  externalTriggerCount?: number;
-}
-
-export interface PatchPreviewRequest {
-  rawYaml: string;
-  baseDocumentHash: string;
-  patches: readonly WorkflowSourcePatch[];
-}
-
-export interface PatchPreviewResponse {
-  rawYaml: string;
-  documentHash: string;
-  changed: boolean;
-  parseStatus: 'valid' | 'invalid';
-  syntaxErrors: SourceSyntaxError[];
-  unsupportedConstructs: UnsupportedYamlConstruct[];
-  validationIssues: GraphValidationIssue[];
-  derivedPermissions: DerivedPermissionsSummary;
-}
-
-export interface SavePlanRequest {
-  rawYaml: string;
-  baseDocumentHash: string;
-  forceOverwrite?: boolean;
-  retryPlanId?: string;
-  createNew?: boolean;
-}
-
-export interface SavePlanResponse {
-  plan: StagedSavePlan;
-  documentHash: string;
-  revision?: string;
-  rawYaml?: string;
-}
-
-export interface DryRunRequest {
-  rawYaml: string;
-  inputs?: Record<string, unknown>;
-  triggerData?: Record<string, unknown>;
-}
-
-export type DryRunStepStatus =
-  | 'would_run'
-  | 'pure'
-  | 'simulated'
-  | 'sandbox_required'
-  | 'synthetic_decision'
-  | 'skipped'
-  | 'unknown';
-
-export interface DryRunStepPrediction {
-  nodeId: string;
-  jobKey: string;
-  stepKey: string;
-  status: DryRunStepStatus;
-  reason?: string;
-}
-
-export interface DryRunResponse {
-  ok: boolean;
-  steps: DryRunStepPrediction[];
-  warnings?: string[];
-}
-
-// ─── Wave 2: Pin Data & Test This Step ────────────────────────────────────────
-
-export interface PinDataDriftInfo {
-  stale: boolean;
-  addedFields: string[];
-  removedFields: string[];
-  reason?: string;
-}
-
-export interface WorkflowPinRecord {
-  nodeKey: string;
-  sampleId: string;
-  sourceKind: PinDataSourceKind;
-  scope: PinDataScope;
-  ttl: PinDataTtl;
-  payload: Record<string, unknown>;
-  redactedFieldCount: number;
-  truncated?: boolean;
-  truncationReason?: string;
-  isFixture?: boolean;
-  contractFingerprint?: string;
-  drift?: PinDataDriftInfo;
-  createdAt: string;
-  expiresAt?: string;
-}
-
-export interface WorkflowPinsResponse {
-  pins: WorkflowPinRecord[];
-}
-
-export interface PutPinRequest {
-  sourceKind?: PinDataSourceKind;
-  scope?: PinDataScope;
-  ttl: PinDataTtl;
-  payload: Record<string, unknown>;
-  isFixture?: boolean;
-}
-
-export interface DeletePinResponse {
-  ok: boolean;
-  nodeKey: string;
-}
-
-export type StepContainmentMode =
-  | 'simulated'
-  | 'sandbox_required'
-  | 'synthetic_decision'
-  | 'pure';
-
-export interface TestStepRequest {
-  rawYaml: string;
-  jobKey: string;
-  stepKey: string;
-  nodeId: string;
-  inputs?: Record<string, unknown>;
-  pinnedPayload?: Record<string, unknown>;
-  syntheticApproval?: 'approved' | 'rejected';
-  syntheticEvent?: Record<string, unknown>;
-}
-
-export interface TestStepResponse {
-  ok: boolean;
-  nodeId: string;
-  containment: StepContainmentMode;
-  upstreamStepsExecuted: number;
-  sideEffectsExecuted: number;
-  output: unknown;
-  warnings?: string[];
-  error?: string;
-  durationMs?: number;
-}
-
-// ─── Wave 2: Rerun Compatibility ──────────────────────────────────────────────
-
-export interface RerunCompatibilityRequest {
-  sourceRunId: string;
-  mode: RerunMode;
-  rawYaml?: string;
-  targetJobId?: string;
-  targetStepId?: string;
-  sourceHash?: string;
-}
-
-export interface RerunCompatibilityResponse extends RerunCompatibilityResult {
-  reusableNodeIds: string[];
-  invalidatedNodeIds: string[];
-}
-
-// ─── Wave 3: AI Co-Authoring Proposals ────────────────────────────────────────
-
-export interface AiProposalListResponse {
-  proposals: AiGraphPatchProposal[];
-}
-
-export interface ReviewAiProposalRequest {
-  baseDocumentHash: string;
-  acceptedOpIds: string[];
-  rejectedOpIds: string[];
-  tweaks?: Record<string, unknown>;
-  invalidateApproval?: boolean;
-}
-
-export interface ReviewAiProposalResponse {
-  proposal: AiGraphPatchProposal;
-  recalculatedPermissions: DerivedPermissionsSummary;
-  approvalInvalidated: boolean;
-  blockedOpErrors?: Array<{ opId: string; missingDependencyOpIds: string[]; message: string }>;
-}
-
-export interface ApproveAiProposalRequest {
-  proposalDigest: string;
-  baseDocumentHash: string;
-  acceptedOpIds: string[];
-  rejectedOpIds: string[];
-  tweaks?: Record<string, unknown>;
-}
-
-export interface ApproveAiProposalResponse {
-  proposal: AiGraphPatchProposal;
-  draftRawYaml: string;
-  draftDocumentHash: string;
-  derivedPermissions: DerivedPermissionsSummary;
-}
-
-// ─── Wave 4: Marketplace Publish Review ───────────────────────────────────────
-
-export type PublishScanCategory = 'secret' | 'local_path' | 'hidden_binding' | 'permission_mismatch';
-
-export interface PublishScanFinding {
-  id: string;
-  severity: 'blocking' | 'warning';
-  category: PublishScanCategory;
-  file: string;
-  line?: number;
-  message: string;
-  snippet?: string;
-}
-
-export interface PublishPermissionDiffEntry {
-  capability: string;
-  kind: 'secret' | 'plugin' | 'command' | 'sub_workflow' | 'shell' | 'workspace_patch' | 'approval' | 'wait_event';
-  declared: boolean;
-  derived: boolean;
-  mismatch: boolean;
-  source?: string;
-}
-
-export interface PublishPreviewRequest {
-  rawYaml: string;
-  declaredPermissions?: string[];
-  version?: string;
-  channel?: string;
-}
-
-export interface PublishPreviewResponse {
-  artifactDigest: string;
-  packageName: string;
-  version: string;
-  channel: string;
-  triggersForcedDisabled: boolean;
-  strippedFields: string[];
-  findings: PublishScanFinding[];
-  permissionDiff: PublishPermissionDiffEntry[];
-  hasBlockingFindings: boolean;
-  hasPermissionMismatch: boolean;
-  readmePreview?: string;
-  sanitizedYamlPreview?: string;
+export interface RunDispatchResponse {
+  runId: string;
+  status?: string;
+  fromStepId?: string;
 }
 
 export interface SaveConflictDetails {
@@ -361,26 +122,30 @@ export class AuthoringApiError extends Error {
 }
 
 export interface WorkflowAuthoringClient {
-  listWorkflows(): Promise<WorkflowListResponse>;
+  listWorkflows(): Promise<WorkflowAuthoringListResponse>;
   getSource(workflowId: string): Promise<WorkflowSourceResponse>;
   patchPreview(workflowId: string, request: PatchPreviewRequest): Promise<PatchPreviewResponse>;
   savePlan(workflowId: string, request: SavePlanRequest): Promise<SavePlanResponse>;
   dryRun(workflowId: string, request: DryRunRequest): Promise<DryRunResponse>;
-  getPins(workflowId: string): Promise<WorkflowPinsResponse>;
-  putPin(workflowId: string, nodeKey: string, body: PutPinRequest): Promise<WorkflowPinRecord>;
-  deletePin(workflowId: string, nodeKey: string): Promise<DeletePinResponse>;
+  getPins(workflowId: string): Promise<PinListResponse>;
+  putPin(workflowId: string, nodeKey: string, body: PutPinRequest): Promise<PinSingleResponse>;
+  deletePin(workflowId: string, nodeKey: string): Promise<PinDeleteResponse>;
   testStep(workflowId: string, body: TestStepRequest): Promise<TestStepResponse>;
   listAiProposals(workflowId: string): Promise<AiProposalListResponse>;
+  createAiProposal(
+    workflowId: string,
+    body: CreateAiProposalRequest,
+  ): Promise<AiProposalSingleResponse>;
   reviewAiProposal(
     workflowId: string,
     proposalId: string,
     body: ReviewAiProposalRequest,
-  ): Promise<ReviewAiProposalResponse>;
+  ): Promise<AiProposalSingleResponse>;
   approveAiProposal(
     workflowId: string,
     proposalId: string,
     body: ApproveAiProposalRequest,
-  ): Promise<ApproveAiProposalResponse>;
+  ): Promise<AiProposalSingleResponse>;
   checkRerunCompatibility(
     workflowId: string,
     body: RerunCompatibilityRequest,
@@ -389,6 +154,11 @@ export interface WorkflowAuthoringClient {
     workflowId: string,
     body: PublishPreviewRequest,
   ): Promise<PublishPreviewResponse>;
+  rerunRun(runId: string, body?: { failedOnly?: boolean }): Promise<RunDispatchResponse>;
+  restartRun(
+    runId: string,
+    body?: { fromStepId?: string; env?: Record<string, string> },
+  ): Promise<RunDispatchResponse>;
 }
 
 export interface CreateAuthoringClientOptions {
@@ -435,6 +205,19 @@ function isMutatingMethod(method?: string): boolean {
   return upper === 'POST' || upper === 'PUT' || upper === 'DELETE' || upper === 'PATCH';
 }
 
+function fillRouteTemplate(
+  template: string,
+  params: Record<string, string>,
+): string {
+  return template.replace(/:([a-zA-Z0-9_]+)/g, (_, key: string) => {
+    const val = params[key];
+    if (val === undefined) {
+      throw new Error(`Missing route parameter ":${key}" for template "${template}"`);
+    }
+    return encodeURIComponent(val);
+  });
+}
+
 function buildRouteUrl(options: CreateAuthoringClientOptions, relPath: string): string {
   const path = options.projectId
     ? projectWorkflowRoute(options.projectId, relPath)
@@ -445,17 +228,9 @@ function buildRouteUrl(options: CreateAuthoringClientOptions, relPath: string): 
   return `${options.baseUrl.replace(/\/+$/, '')}${path}`;
 }
 
-function buildWorkflowAuthoringUrl(
-  options: CreateAuthoringClientOptions,
-  workflowId: string,
-  suffix: string,
-): string {
-  const encodedId = encodeURIComponent(workflowId);
-  return buildRouteUrl(options, `/workflows/${encodedId}/${suffix}`);
-}
-
 interface RawEnvelope<T> {
   ok?: boolean;
+  code?: string;
   data?: T;
   error?: {
     code?: string;
@@ -500,10 +275,15 @@ function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string)
   return Object.keys(headers).some((k) => k.toLowerCase() === lower);
 }
 
+interface ResponseSchema<T> {
+  safeParse(input: unknown): { success: true; data: T } | { success: false; error: { message: string } };
+}
+
 async function requestJson<T>(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
+  schema?: ResponseSchema<T>,
 ): Promise<T> {
   const mergedHeaders: Record<string, string> = {};
   if (init.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)) {
@@ -531,6 +311,7 @@ async function requestJson<T>(
 
   if (!response.ok || parsed?.ok === false) {
     const code =
+      parsed?.code ??
       parsed?.error?.code ??
       (response.status === 409
         ? 'CONFLICT'
@@ -571,11 +352,24 @@ async function requestJson<T>(
     });
   }
 
-  if (parsed && typeof parsed === 'object' && 'data' in parsed && parsed.data !== undefined) {
-    return parsed.data;
+  const payload =
+    parsed && typeof parsed === 'object' && 'data' in parsed && parsed.data !== undefined
+      ? parsed.data
+      : parsed;
+
+  if (schema) {
+    const validated = schema.safeParse(payload);
+    if (!validated.success) {
+      throw new AuthoringApiError({
+        status: response.status,
+        code: 'WIRE_CONTRACT_MISMATCH',
+        message: `Response failed canonical wire contract validation: ${validated.error.message}`,
+      });
+    }
+    return validated.data;
   }
 
-  return parsed as unknown as T;
+  return payload as T;
 }
 
 export function isRedactedSentinel(value: unknown): value is RedactedSentinel {
@@ -598,192 +392,248 @@ export function createWorkflowAuthoringClient(
     ...options.headers,
   };
 
+  const jsonPostHeaders = {
+    ...baseHeaders,
+    'Content-Type': 'application/json',
+  };
+
   return {
-    listWorkflows(): Promise<WorkflowListResponse> {
-      const url = buildRouteUrl(options, '/workflows/authoring/list');
-      return requestJson<WorkflowListResponse>(fetchImpl, url, {
-        method: 'GET',
-        headers: baseHeaders,
-      });
+    listWorkflows(): Promise<WorkflowAuthoringListResponse> {
+      const url = buildRouteUrl(options, AUTHORING_ROUTES.LIST);
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'GET', headers: baseHeaders },
+        WorkflowAuthoringListResponseSchema,
+      );
     },
 
     getSource(workflowId: string): Promise<WorkflowSourceResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'source');
-      return requestJson<WorkflowSourceResponse>(fetchImpl, url, {
-        method: 'GET',
-        headers: baseHeaders,
-      });
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.SOURCE, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'GET', headers: baseHeaders },
+        WorkflowSourceResponseSchema,
+      );
     },
 
     patchPreview(
       workflowId: string,
       request: PatchPreviewRequest,
     ): Promise<PatchPreviewResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'patch-preview');
-      return requestJson<PatchPreviewResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(request),
-      });
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.PATCH_PREVIEW, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(request) },
+        PatchPreviewResponseSchema,
+      );
     },
 
     savePlan(workflowId: string, request: SavePlanRequest): Promise<SavePlanResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'save-plan');
-      return requestJson<SavePlanResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(request),
-      });
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.SAVE_PLAN, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(request) },
+        SavePlanResponseSchema,
+      );
     },
 
     dryRun(workflowId: string, request: DryRunRequest): Promise<DryRunResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'dry-run');
-      return requestJson<DryRunResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(request),
-      });
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.DRY_RUN, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(request) },
+        DryRunResponseSchema,
+      );
     },
 
-    getPins(workflowId: string): Promise<WorkflowPinsResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'pins');
-      return requestJson<WorkflowPinsResponse>(fetchImpl, url, {
-        method: 'GET',
-        headers: baseHeaders,
-      });
+    getPins(workflowId: string): Promise<PinListResponse> {
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.PINS, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'GET', headers: baseHeaders },
+        PinListResponseSchema,
+      );
     },
 
     putPin(
       workflowId: string,
       nodeKey: string,
       body: PutPinRequest,
-    ): Promise<WorkflowPinRecord> {
-      const url = buildWorkflowAuthoringUrl(
+    ): Promise<PinSingleResponse> {
+      const url = buildRouteUrl(
         options,
-        workflowId,
-        `pins/${encodeURIComponent(nodeKey)}`,
+        fillRouteTemplate(AUTHORING_ROUTES.PIN_DETAIL, { id: workflowId, nodeKey }),
       );
-      return requestJson<WorkflowPinRecord>(fetchImpl, url, {
-        method: 'PUT',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'PUT', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        PinSingleResponseSchema,
+      );
     },
 
-    deletePin(workflowId: string, nodeKey: string): Promise<DeletePinResponse> {
-      const url = buildWorkflowAuthoringUrl(
+    deletePin(workflowId: string, nodeKey: string): Promise<PinDeleteResponse> {
+      const url = buildRouteUrl(
         options,
-        workflowId,
-        `pins/${encodeURIComponent(nodeKey)}`,
+        fillRouteTemplate(AUTHORING_ROUTES.PIN_DETAIL, { id: workflowId, nodeKey }),
       );
-      return requestJson<DeletePinResponse>(fetchImpl, url, {
-        method: 'DELETE',
-        headers: baseHeaders,
-      });
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'DELETE', headers: baseHeaders },
+        PinDeleteResponseSchema,
+      );
     },
 
     testStep(workflowId: string, body: TestStepRequest): Promise<TestStepResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'test-step');
-      return requestJson<TestStepResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.TEST_STEP, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        TestStepResponseSchema,
+      );
     },
 
     listAiProposals(workflowId: string): Promise<AiProposalListResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'ai-proposals');
-      return requestJson<AiProposalListResponse>(fetchImpl, url, {
-        method: 'GET',
-        headers: baseHeaders,
-      });
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSALS, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'GET', headers: baseHeaders },
+        AiProposalListResponseSchema,
+      );
+    },
+
+    createAiProposal(
+      workflowId: string,
+      body: CreateAiProposalRequest,
+    ): Promise<AiProposalSingleResponse> {
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSALS, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        AiProposalSingleResponseSchema,
+      );
     },
 
     reviewAiProposal(
       workflowId: string,
       proposalId: string,
       body: ReviewAiProposalRequest,
-    ): Promise<ReviewAiProposalResponse> {
-      const url = buildWorkflowAuthoringUrl(
+    ): Promise<AiProposalSingleResponse> {
+      const url = buildRouteUrl(
         options,
-        workflowId,
-        `ai-proposals/${encodeURIComponent(proposalId)}/review`,
+        fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSAL_REVIEW, { id: workflowId, proposalId }),
       );
-      return requestJson<ReviewAiProposalResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        AiProposalSingleResponseSchema,
+      );
     },
 
     approveAiProposal(
       workflowId: string,
       proposalId: string,
       body: ApproveAiProposalRequest,
-    ): Promise<ApproveAiProposalResponse> {
-      const url = buildWorkflowAuthoringUrl(
+    ): Promise<AiProposalSingleResponse> {
+      const url = buildRouteUrl(
         options,
-        workflowId,
-        `ai-proposals/${encodeURIComponent(proposalId)}/approve`,
+        fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSAL_APPROVE, { id: workflowId, proposalId }),
       );
-      return requestJson<ApproveAiProposalResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        AiProposalSingleResponseSchema,
+      );
     },
 
     checkRerunCompatibility(
       workflowId: string,
       body: RerunCompatibilityRequest,
     ): Promise<RerunCompatibilityResponse> {
-      const url = buildWorkflowAuthoringUrl(
+      const url = buildRouteUrl(
         options,
-        workflowId,
-        'rerun/compatibility',
+        fillRouteTemplate(AUTHORING_ROUTES.RERUN_COMPATIBILITY, { id: workflowId }),
       );
-      return requestJson<RerunCompatibilityResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        RerunCompatibilityResponseSchema,
+      );
     },
 
     publishPreview(
       workflowId: string,
       body: PublishPreviewRequest,
     ): Promise<PublishPreviewResponse> {
-      const url = buildWorkflowAuthoringUrl(options, workflowId, 'publish-preview');
-      return requestJson<PublishPreviewResponse>(fetchImpl, url, {
+      const url = buildRouteUrl(
+        options,
+        fillRouteTemplate(AUTHORING_ROUTES.PUBLISH_PREVIEW, { id: workflowId }),
+      );
+      return requestJson(
+        fetchImpl,
+        url,
+        { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
+        PublishPreviewResponseSchema,
+      );
+    },
+
+    rerunRun(
+      runId: string,
+      body: { failedOnly?: boolean } = {},
+    ): Promise<RunDispatchResponse> {
+      const url = buildRouteUrl(options, `/runs/${encodeURIComponent(runId)}/rerun`);
+      return requestJson<RunDispatchResponse>(fetchImpl, url, {
         method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json',
-        },
+        headers: jsonPostHeaders,
+        body: JSON.stringify(body),
+      });
+    },
+
+    restartRun(
+      runId: string,
+      body: { fromStepId?: string; env?: Record<string, string> } = {},
+    ): Promise<RunDispatchResponse> {
+      const url = buildRouteUrl(options, `/runs/${encodeURIComponent(runId)}/restart`);
+      return requestJson<RunDispatchResponse>(fetchImpl, url, {
+        method: 'POST',
+        headers: jsonPostHeaders,
         body: JSON.stringify(body),
       });
     },

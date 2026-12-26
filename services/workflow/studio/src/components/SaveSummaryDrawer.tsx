@@ -1,11 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import type {
   DerivedPermissionsSummary,
   GraphValidationIssue,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import { AlertTriangle, CheckCircle2, RefreshCw, Shield, X } from 'lucide-react';
 import type { SaveConflictDetails } from '../api/authoring-client';
 import { computeUnifiedDiff } from '../graph/layout';
+import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import type { SaveState } from '../state/use-studio-store';
 import styles from '../styles/studio.module.css';
@@ -39,6 +40,9 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
   onConfirmSave,
   onReloadFromConflict,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef, onClose);
+
   const diffLines = useMemo(
     () => computeUnifiedDiff(savedRawYaml, draftRawYaml),
     [savedRawYaml, draftRawYaml],
@@ -91,6 +95,8 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className={styles.saveDrawerBackdrop}
       role="dialog"
       aria-modal="true"

@@ -490,7 +490,11 @@ describe('S-454: Workflow Daemon Authoring, Lossless Patching, Staged Save & Pur
     expect(saveBody.ok).toBe(true);
     expect(saveBody.changed).toBe(true);
     expect(saveBody.plan.status).toBe('committed');
-    expect(saveBody.plan.trustedRevision).toBe(saveBody.documentHash);
+    expect(saveBody.plan.trustedRevision).toBeUndefined();
+    const activateStep = saveBody.plan.steps.find(
+      (s: { id: string; status: string }) => s.id === 'activate',
+    );
+    expect(activateStep?.status).toBe('pending_activation');
     expect(saveBody.derivedPermissions.usesShell).toBe(true);
     expect(saveBody.graphProjection.jobs).toHaveLength(4);
 
@@ -603,6 +607,51 @@ jobs:
     });
     expect(duplicateCreateRes.statusCode).toBe(409);
     expect(duplicateCreateRes.json().code).toBe('KB_RUNTIME_WORKFLOW_CONFLICT');
+
+    // 6. forceOverwrite: true explicitly overrides stale hash and records displacedDocumentHash
+    const forcedYaml = newYaml.replace('Brand New Workflow', 'Forced Overwrite Workflow');
+    const forceRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/workflows/brand-new/save-plan',
+      payload: {
+        baseDocumentHash: 'intentionally-stale-hash',
+        forceOverwrite: true,
+        rawYaml: forcedYaml,
+      },
+    });
+    expect(forceRes.statusCode).toBe(200);
+    expect(forceRes.json().changed).toBe(true);
+    expect(forceRes.json().plan.forceOverwrite).toBe(true);
+    expect(forceRes.json().plan.displacedDocumentHash).toBe(sha256(newYaml));
+    expect(await readFile(join(workflowsDir, 'brand-new.yaml'), 'utf8')).toBe(forcedYaml);
+
+    // 7. retryPlanId against an already-committed plan with matching disk hash returns idempotent success
+    const retryRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/workflows/brand-new/save-plan',
+      payload: {
+        retryPlanId: forceRes.json().plan.planId,
+      },
+    });
+    expect(retryRes.statusCode).toBe(200);
+    expect(retryRes.json().changed).toBe(false);
+    expect(retryRes.json().plan.planId).toBe(forceRes.json().plan.planId);
+
+    // 8. Concurrent createNew: true requests allow only one writer (409 for the loser)
+    const [raceA, raceB] = await Promise.all([
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/workflows/concurrent-create/save-plan',
+        payload: { createNew: true, rawYaml: newYaml },
+      }),
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/workflows/concurrent-create/save-plan',
+        payload: { createNew: true, rawYaml: forcedYaml },
+      }),
+    ]);
+    const raceStatuses = [raceA.statusCode, raceB.statusCode].sort((a, b) => a - b);
+    expect(raceStatuses).toEqual([200, 409]);
   });
 
   it('POST /save-plan enforces workflows:write and browser-operator guard when widening permissions in secured mode', async () => {

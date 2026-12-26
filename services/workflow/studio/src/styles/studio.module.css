@@ -4,11 +4,19 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100%;
-  min-height: 620px;
+  height: calc(100vh - 56px);
+  max-height: calc(100vh - 56px);
+  min-height: 520px;
+  overflow: hidden;
   background: var(--bg-primary, #09090b);
   color: var(--text-primary, #f4f4f5);
   font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif);
+}
+
+.galleryRoot {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* ── 4-Question Persistent Header ─────────────────────────────────────── */
@@ -35,8 +43,33 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 13px;
   color: var(--text-secondary, #a1a1aa);
+}
+
+.backChevronBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  cursor: pointer;
+  transition: background var(--motion-fast, 140ms) var(--ease-out, ease-out),
+    color var(--motion-fast, 140ms) var(--ease-out, ease-out),
+    border-color var(--motion-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.backChevronBtn:hover {
+  background: var(--bg-hover, #18181b);
+  border-color: var(--border-primary, #27272a);
+  color: var(--text-primary, #f4f4f5);
 }
 
 .fileName {
@@ -44,6 +77,10 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary, #f4f4f5);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .draftPill {
@@ -219,15 +256,100 @@
 .canvasStage {
   position: relative;
   flex: 1;
-  min-height: 420px;
+  min-height: 0;
   overflow: auto;
-  padding: 24px;
+  padding: 18px 24px 32px;
   background-color: var(--bg-primary, #09090b);
   background-image: radial-gradient(
     color-mix(in srgb, var(--text-tertiary, #71717a) 18%, transparent) 1px,
     transparent 1px
   );
   background-size: 24px 24px;
+}
+
+.invalidEmptyStage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex: 0 0 auto;
+  padding: 20px 24px;
+  background-color: var(--bg-primary, #09090b);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--text-tertiary, #71717a) 14%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
+}
+
+.invalidDiagnosticCard {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--status-warning-border, var(--warning, #f59e0b));
+  background: var(--bg-secondary, #0f1014);
+}
+
+.invalidDiagnosticHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.invalidDiagnosticIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning, #f59e0b);
+}
+
+.invalidDiagnosticTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary, #f4f4f5);
+}
+
+.invalidDiagnosticBody {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary, #a1a1aa);
+}
+
+.invalidErrorList {
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--error, #ef4444) 35%, transparent);
+  background: var(--status-error-bg, rgba(239, 68, 68, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--error, #ef4444);
+}
+
+.invalidErrorItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.invalidErrorLoc {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--error, #ef4444) 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .canvasStale {
@@ -255,9 +377,9 @@
 .triggerNode {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  margin-bottom: 20px;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-bottom: 14px;
   border-radius: 999px;
   border: 1px solid var(--border-primary, #27272a);
   background: var(--bg-secondary, #0f1014);
@@ -267,6 +389,19 @@
   transition: border-color var(--motion-fast, 140ms) var(--ease-out, ease-out);
 }
 
+.triggerTitle {
+  font-weight: 500;
+  color: var(--text-primary, #f4f4f5);
+}
+
+.triggerStatusLabel {
+  padding-left: 8px;
+  border-left: 1px solid var(--border-primary, #27272a);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-secondary, #a1a1aa);
+}
+
 .triggerNodeSelected {
   border-color: var(--link, #3b82f6);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--link, #3b82f6) 28%, transparent);
@@ -274,8 +409,8 @@
 
 .dagBoard {
   position: relative;
-  min-width: 640px;
-  min-height: 360px;
+  min-width: 300px;
+  min-height: 240px;
 }
 
 .edgeSvgLayer {
@@ -305,8 +440,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 44px;
-  padding: 0 14px;
+  height: 38px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border-primary, #27272a);
   cursor: pointer;
 }
@@ -335,8 +470,8 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
-  padding: 10px 12px 10px 14px;
+  gap: 2px;
+  padding: 8px 12px 8px 14px;
   border-radius: 8px;
   border: 1px solid var(--border-primary, #27272a);
   background: var(--bg-secondary, #0f1014);
@@ -549,6 +684,11 @@
   cursor: pointer;
 }
 
+.outlineItemBtn > span:last-child {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .outlineItemBtn:hover,
 .outlineItemBtn:focus-visible {
   background: var(--bg-hover, #18181b);
@@ -685,7 +825,23 @@
   background: var(--bg-secondary, #0f1014);
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   height: 240px;
+}
+
+.permissionBullet {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary, #a1a1aa);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.yamlPaneExpanded {
+  flex: 1;
+  height: auto;
+  min-height: 320px;
 }
 
 .yamlPaneHeader {
@@ -1706,17 +1862,64 @@
 
   .header {
     padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .headerLeft {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: space-between;
     gap: 8px;
   }
 
+  .breadcrumb {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .fileName {
+    font-size: 12px;
+  }
+
+  .draftPill {
+    flex-shrink: 0;
+  }
+
   .headerRight {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 4px;
+    padding-bottom: 2px;
+  }
+
+  .headerRight::-webkit-scrollbar {
+    display: none;
+  }
+
+  .headerRight > .toolBtn,
+  .headerRight > .primaryCta {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .layersPopover {
+    position: fixed;
+    top: auto;
+    bottom: 80px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    z-index: 60;
   }
 
   .headerCenter {
     flex-wrap: wrap;
     width: 100%;
+    gap: 6px;
   }
 
   .toolBtn,
@@ -1724,6 +1927,11 @@
   .segmentedBtn,
   .inspectorTabBtn {
     min-height: 44px;
+  }
+
+  .backChevronBtn {
+    min-width: 32px;
+    min-height: 32px;
   }
 
   .workspace {
@@ -1766,7 +1974,7 @@
     gap: 6px;
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 80px;
     z-index: 45;
     min-height: 44px;
     padding: 0 14px;
@@ -1789,10 +1997,40 @@
   }
 
   .canvasStage {
-    padding: 14px;
+    padding: 14px 16px 140px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .invalidEmptyStage {
+    padding: 14px 12px;
   }
 
   .heatmapBarRow {
     grid-template-columns: 92px 1fr 48px;
+  }
+}
+
+@media (max-width: 640px) {
+  .headerCenter .provenancePill {
+    display: none;
+  }
+
+  .segmented {
+    width: 100%;
+  }
+
+  .segmentedBtn {
+    flex: 1;
+    min-height: 36px;
+    padding: 4px 8px;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .headerRight > .toolBtn,
+  .headerRight > .primaryCta {
+    min-height: 38px;
+    padding: 0 9px;
   }
 }

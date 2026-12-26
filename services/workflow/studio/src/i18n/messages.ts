@@ -19,6 +19,9 @@ const EN_MESSAGES: Record<string, string> = {
   'nav.emptyWorkflows': 'No workflows discovered yet',
 
   'header.breadcrumbRoot': 'Workflows',
+  'header.backToGallery': 'Back to workflows',
+  'header.breadcrumbAria': 'Breadcrumb',
+  'header.modeAria': 'Studio mode',
   'header.saved': 'Saved',
   'header.draftChanges': 'Draft · {count} changes',
   'header.draftOneChange': 'Draft · 1 change',
@@ -44,12 +47,27 @@ const EN_MESSAGES: Record<string, string> = {
   'gallery.emptyTitle': 'No workflows yet',
   'gallery.emptyBody': 'Create your first workflow draft to start authoring in Visual Studio.',
   'gallery.jobsSteps': '{jobs} jobs · {steps} steps',
+  'gallery.jobs.one': '{count} job',
+  'gallery.jobs.few': '{count} jobs',
+  'gallery.jobs.many': '{count} jobs',
+  'gallery.steps.one': '{count} step',
+  'gallery.steps.few': '{count} steps',
+  'gallery.steps.many': '{count} steps',
   'gallery.triggerManual': 'Manual',
   'gallery.triggerEvent': '{count} event triggers',
+  'gallery.triggerEvent.one': '{count} event trigger',
+  'gallery.triggerEvent.few': '{count} event triggers',
+  'gallery.triggerEvent.many': '{count} event triggers',
   'gallery.triggerInactive': 'Inactive',
   'gallery.permissionsCount': '{count} permissions',
+  'gallery.permissions.one': '{count} permission',
+  'gallery.permissions.few': '{count} permissions',
+  'gallery.permissions.many': '{count} permissions',
   'gallery.invalidYaml': 'Invalid YAML',
   'gallery.validationErrors': '{count} validation issues',
+  'gallery.validationErrors.one': '{count} validation issue',
+  'gallery.validationErrors.few': '{count} validation issues',
+  'gallery.validationErrors.many': '{count} validation issues',
 
   'inspector.tabsAria': 'Inspector sections',
   'inspector.tabs.config': 'Config',
@@ -104,6 +122,8 @@ const EN_MESSAGES: Record<string, string> = {
   'rerun.invalidatedNodes': 'Invalidated ({count})',
   'rerun.none': 'None',
   'rerun.confirm': 'Start rerun',
+  'rerun.starting': 'Starting rerun…',
+  'rerun.started': 'Started rerun {runId}.',
   'rerun.check.upstream': 'Upstream',
   'rerun.check.inputs': 'Inputs',
   'rerun.check.versions': 'Versions',
@@ -124,6 +144,7 @@ const EN_MESSAGES: Record<string, string> = {
   'ai.saveTweak': 'Save tweak',
   'ai.tweakInvalidatedWarning': 'Tweaking a step invalidates prior approval. Review permissions and approve the updated digest.',
   'ai.dependencyBlocked': 'Cannot accept "{op}" while required dependency ({deps}) is rejected.',
+  'ai.conflictReloaded': 'This proposal was updated concurrently. Latest revision has been reloaded — please review again.',
   'ai.draftOnlyHint': 'Approving applies changes to your draft only — saving and enabling triggers remain explicit actions.',
   'ai.approveApply': 'Approve & Apply to Draft',
 
@@ -162,6 +183,7 @@ const EN_MESSAGES: Record<string, string> = {
   'publish.status.mismatch': 'Mismatch',
   'publish.strippedTitle': 'Stripped from export',
   'publish.confirm': 'Publish candidate',
+  'publish.awaitingRegistry': 'Artifact preview verified ({digest}). Publishing candidates requires a connected Marketplace registry.',
 
   'layers.title': 'Graph layers',
   'layers.controlFlow': 'Control flow',
@@ -176,7 +198,11 @@ const EN_MESSAGES: Record<string, string> = {
   'canvas.triggerManualEnabled': 'Manual launch enabled',
   'canvas.triggerNoActive': 'No active triggers',
   'canvas.jobHeader': 'Job',
+  'canvas.jobAriaLabel': 'Job {job}',
   'canvas.jobOutputs': '{count} outputs',
+  'canvas.jobOutputs.one': '{count} output',
+  'canvas.jobOutputs.few': '{count} outputs',
+  'canvas.jobOutputs.many': '{count} outputs',
   'canvas.needsLabel': 'needs',
   'canvas.insertStepAria': 'Insert step in {job} at position {index}',
   'canvas.addStepButton': 'Add step',
@@ -188,6 +214,9 @@ const EN_MESSAGES: Record<string, string> = {
   'canvas.outlineToggle': 'Outline',
   'canvas.outlineHint': 'Use arrow keys to navigate, Enter to inspect, + to insert.',
   'canvas.emptyState': 'No workflow loaded',
+  'canvas.invalidYamlTitle': 'Unable to render workflow graph',
+  'canvas.invalidYamlBody': 'Fix the YAML syntax or schema errors below to restore the visual canvas.',
+  'canvas.openYamlEditor': 'Open YAML editor',
 
   'palette.title': 'Insert step',
   'palette.searchPlaceholder': 'Search steps and built-in primitives…',
@@ -317,6 +346,9 @@ const RU_MESSAGES: Record<string, string> = {
   'nav.emptyWorkflows': 'Сценарии пока не найдены',
 
   'header.breadcrumbRoot': 'Сценарии',
+  'header.backToGallery': 'К списку сценариев',
+  'header.breadcrumbAria': 'Навигационная цепочка',
+  'header.modeAria': 'Режим конструктора',
   'header.saved': 'Сохранено',
   'header.draftChanges': 'Черновик · {count} изм.',
   'header.draftOneChange': 'Черновик · 1 изм.',
@@ -342,12 +374,27 @@ const RU_MESSAGES: Record<string, string> = {
   'gallery.emptyTitle': 'Сценариев пока нет',
   'gallery.emptyBody': 'Создайте первый черновик сценария, чтобы начать работу в конструкторе.',
   'gallery.jobsSteps': '{jobs} задач · {steps} шагов',
+  'gallery.jobs.one': '{count} задача',
+  'gallery.jobs.few': '{count} задачи',
+  'gallery.jobs.many': '{count} задач',
+  'gallery.steps.one': '{count} шаг',
+  'gallery.steps.few': '{count} шага',
+  'gallery.steps.many': '{count} шагов',
   'gallery.triggerManual': 'Ручной',
   'gallery.triggerEvent': 'Событий: {count}',
+  'gallery.triggerEvent.one': '{count} триггер события',
+  'gallery.triggerEvent.few': '{count} триггера события',
+  'gallery.triggerEvent.many': '{count} триггеров события',
   'gallery.triggerInactive': 'Неактивен',
   'gallery.permissionsCount': 'Прав: {count}',
+  'gallery.permissions.one': '{count} право',
+  'gallery.permissions.few': '{count} права',
+  'gallery.permissions.many': '{count} прав',
   'gallery.invalidYaml': 'Ошибка YAML',
   'gallery.validationErrors': 'Ошибок проверки: {count}',
+  'gallery.validationErrors.one': '{count} ошибка проверки',
+  'gallery.validationErrors.few': '{count} ошибки проверки',
+  'gallery.validationErrors.many': '{count} ошибок проверки',
 
   'inspector.tabsAria': 'Разделы инспектора',
   'inspector.tabs.config': 'Настройки',
@@ -402,6 +449,8 @@ const RU_MESSAGES: Record<string, string> = {
   'rerun.invalidatedNodes': 'Будут перезапущены ({count})',
   'rerun.none': 'Нет',
   'rerun.confirm': 'Запустить',
+  'rerun.starting': 'Запуск…',
+  'rerun.started': 'Перезапуск запущен: {runId}.',
   'rerun.check.upstream': 'Зависимости',
   'rerun.check.inputs': 'Входы',
   'rerun.check.versions': 'Версии',
@@ -422,6 +471,7 @@ const RU_MESSAGES: Record<string, string> = {
   'ai.saveTweak': 'Сохранить правку',
   'ai.tweakInvalidatedWarning': 'Правка шага сбрасывает прежнее одобрение. Проверьте права и подтвердите обновлённый набор изменений.',
   'ai.dependencyBlocked': 'Нельзя принять «{op}», пока отклонена зависимость ({deps}).',
+  'ai.conflictReloaded': 'Предложение было изменено параллельно. Загружена актуальная ревизия — проверьте изменения повторно.',
   'ai.draftOnlyHint': 'Одобрение обновляет только черновик — сохранение и включение триггеров выполняются отдельно.',
   'ai.approveApply': 'Одобрить и применить к черновику',
 
@@ -460,6 +510,7 @@ const RU_MESSAGES: Record<string, string> = {
   'publish.status.mismatch': 'Расхождение',
   'publish.strippedTitle': 'Исключено из пакета',
   'publish.confirm': 'Опубликовать кандидата',
+  'publish.awaitingRegistry': 'Артефакт проверен ({digest}). Публикация кандидатов ожидает подключения реестра маркетплейса.',
 
   'layers.title': 'Слои графа',
   'layers.controlFlow': 'Порядок выполнения',
@@ -474,7 +525,11 @@ const RU_MESSAGES: Record<string, string> = {
   'canvas.triggerManualEnabled': 'Ручной запуск включён',
   'canvas.triggerNoActive': 'Нет активных триггеров',
   'canvas.jobHeader': 'Задача',
+  'canvas.jobAriaLabel': 'Задача {job}',
   'canvas.jobOutputs': 'выходов: {count}',
+  'canvas.jobOutputs.one': '{count} выход',
+  'canvas.jobOutputs.few': '{count} выхода',
+  'canvas.jobOutputs.many': '{count} выходов',
   'canvas.needsLabel': 'после',
   'canvas.insertStepAria': 'Вставить шаг в задачу {job} на позицию {index}',
   'canvas.addStepButton': 'Добавить шаг',
@@ -486,6 +541,9 @@ const RU_MESSAGES: Record<string, string> = {
   'canvas.outlineToggle': 'Структура',
   'canvas.outlineHint': 'Стрелки для навигации, Enter для выбора, + для вставки шага.',
   'canvas.emptyState': 'Сценарий не загружен',
+  'canvas.invalidYamlTitle': 'Не удалось построить граф сценария',
+  'canvas.invalidYamlBody': 'Исправьте ошибки синтаксиса или схемы YAML, чтобы вернуть визуальный граф.',
+  'canvas.openYamlEditor': 'Открыть редактор YAML',
 
   'palette.title': 'Вставить шаг',
   'palette.searchPlaceholder': 'Поиск шагов и встроенных действий…',
@@ -604,6 +662,37 @@ const RU_MESSAGES: Record<string, string> = {
   'workflow.status.interrupted': 'Прервано',
   'workflow.status.dlqSentence': 'Доставка не удалась',
 };
+
+export type PluralForm = 'one' | 'few' | 'many';
+
+export function pluralCategory(count: number, locale: StudioLocale = 'en'): PluralForm {
+  const abs = Math.abs(Math.trunc(count));
+  if (locale === 'ru') {
+    const mod100 = abs % 100;
+    const mod10 = abs % 10;
+    if (mod100 >= 11 && mod100 <= 19) {
+      return 'many';
+    }
+    if (mod10 === 1) {
+      return 'one';
+    }
+    if (mod10 >= 2 && mod10 <= 4) {
+      return 'few';
+    }
+    return 'many';
+  }
+  return abs === 1 ? 'one' : 'many';
+}
+
+export function formatPlural(
+  t: TranslateFn,
+  locale: StudioLocale,
+  baseKey: string,
+  count: number,
+): string {
+  const form = pluralCategory(count, locale);
+  return t(`${baseKey}.${form}`, { count });
+}
 
 function interpolate(
   template: string,

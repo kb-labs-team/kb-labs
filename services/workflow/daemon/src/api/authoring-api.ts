@@ -10,6 +10,7 @@ import {
   access,
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   realpath,
@@ -20,6 +21,7 @@ import {
 } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import {
   createErrorEnvelope,
@@ -30,6 +32,7 @@ import {
 import type { ForwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import {
+  AUTHORING_ROUTES,
   WorkflowSpecSchema,
   evaluateExpression,
   extractExpressions,
@@ -50,6 +53,7 @@ import {
   type RerunMode,
   type StagedSavePlan,
   type StepSpec,
+  type WorkflowSourcePatch,
   type WorkflowSpec,
 } from '@kb-labs/workflow-contracts';
 import {
@@ -60,7 +64,6 @@ import {
   type UnsupportedYamlConstruct,
   type WorkflowGraphProjection,
   type WorkflowService,
-  type WorkflowSourcePatch,
   type YamlSyntaxError,
 } from '@kb-labs/workflow-engine';
 import { isWorkflowSecuredMode, requireWorkflowPermission } from './auth-guard.js';
@@ -162,7 +165,77 @@ interface SavePlanStore {
 }
 
 const SAVE_PLANS_COLLECTION = 'workflow_save_plans';
+const WORKFLOW_RUN_RECORDS_COLLECTION = 'workflow_run_records_v1';
 const SAFE_WORKFLOW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const RESERVED_PUBLISH_FILES = new Set([
+  'workflow.yaml',
+  'metadata.json',
+  'trigger-template.json',
+  'package.json',
+  'readme.md',
+]);
+
+const workflowWriteLocks = new Map<string, Promise<unknown>>();
+
+async function withWorkflowWriteLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  const prev = workflowWriteLocks.get(lockKey) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolveLock) => {
+    release = resolveLock;
+  });
+  const chained = prev.then(() => current, () => current);
+  workflowWriteLocks.set(lockKey, chained);
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (workflowWriteLocks.get(lockKey) === chained) {
+      workflowWriteLocks.delete(lockKey);
+    }
+  }
+}
+
+interface StoredRunRecordDoc extends BaseDocument {
+  projectId: string;
+  runId: string;
+  revision?: number;
+  payload?: string;
+}
+
+async function lookupAuthoritativeRun(
+  documentDatabase: IDocumentDatabase | undefined,
+  projectId: string,
+  runId: string,
+): Promise<StoredRunRecordDoc | null> {
+  if (!documentDatabase) {
+    return null;
+  }
+  const docs = await documentDatabase.find<StoredRunRecordDoc>(
+    WORKFLOW_RUN_RECORDS_COLLECTION,
+    { projectId, runId },
+    { limit: 1 },
+  );
+  return docs[0] ?? null;
+}
+
+function isUnsafePublishScriptPath(scriptName: string): boolean {
+  if (
+    !scriptName ||
+    scriptName.includes('\0') ||
+    scriptName.includes('\\') ||
+    scriptName.startsWith('/') ||
+    scriptName.includes('..') ||
+    isAbsolute(scriptName)
+  ) {
+    return true;
+  }
+  const segments = scriptName.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return true;
+  }
+  return RESERVED_PUBLISH_FILES.has(scriptName) || RESERVED_PUBLISH_FILES.has(scriptName.toLowerCase());
+}
 const QUOTED_LITERAL_RE = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
 const SECRET_REF_RE = /\bsecrets\.([a-zA-Z0-9_-]+)/g;
 const STEP_OUTPUT_REF_RE = /\bsteps\.([a-zA-Z0-9_-]+)\.outputs(?:\.([a-zA-Z0-9_.-]+))?/g;
@@ -605,8 +678,27 @@ async function resolveWorkflowTarget(
 
 function createSavePlanStore(documentDatabase?: IDocumentDatabase): SavePlanStore {
   if (documentDatabase) {
+    let collectionReady: Promise<void> | undefined;
+    const ensureReady = async (): Promise<void> => {
+      if (typeof documentDatabase.ensureCollection !== 'function') {
+        return;
+      }
+      if (!collectionReady) {
+        collectionReady = documentDatabase
+          .ensureCollection(SAVE_PLANS_COLLECTION, {
+            indexes: [{ path: ['planId'], unique: true }],
+          })
+          .catch((error) => {
+            collectionReady = undefined;
+            throw error;
+          });
+      }
+      await collectionReady;
+    };
+
     return {
       async create(plan: StagedSavePlan): Promise<void> {
+        await ensureReady();
         await documentDatabase.insertOne<WorkflowSavePlanDoc>(SAVE_PLANS_COLLECTION, {
           planId: plan.planId,
           projectId: plan.projectId,
@@ -616,6 +708,7 @@ function createSavePlanStore(documentDatabase?: IDocumentDatabase): SavePlanStor
         });
       },
       async update(plan: StagedSavePlan): Promise<void> {
+        await ensureReady();
         await documentDatabase.updateOne<WorkflowSavePlanDoc>(
           SAVE_PLANS_COLLECTION,
           { planId: plan.planId },
@@ -623,6 +716,7 @@ function createSavePlanStore(documentDatabase?: IDocumentDatabase): SavePlanStor
         );
       },
       async get(planId: string): Promise<StagedSavePlan | null> {
+        await ensureReady();
         const docs = await documentDatabase.find<WorkflowSavePlanDoc>(
           SAVE_PLANS_COLLECTION,
           { planId },
@@ -921,6 +1015,8 @@ interface SavePlanBody {
   rawYaml?: string;
   patches?: WorkflowSourcePatch[];
   createNew?: boolean;
+  forceOverwrite?: boolean;
+  retryPlanId?: string;
 }
 
 interface DryRunBody {
@@ -935,14 +1031,19 @@ interface TestStepBody {
   rawYaml?: string;
   jobKey?: string;
   stepIndex?: number;
+  stepKey?: string;
+  nodeId?: string;
   inputs?: Record<string, unknown>;
   triggerData?: Record<string, unknown>;
   pinnedUpstreamOutputs?: Record<string, unknown>;
+  pinnedPayload?: Record<string, unknown>;
   syntheticDecision?: unknown;
 }
 
 interface RerunCompatibilityBody {
   mode?: RerunMode;
+  sourceRunId?: string;
+  sourceDocumentHash?: string;
   sourceRevision?: string;
   currentDocumentHash?: string;
   rawYaml?: string;
@@ -991,6 +1092,10 @@ export interface PublishScanFinding {
 
 export interface PublishPermissionDiff {
   readonly hasMismatch: boolean;
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+  readonly declared: readonly string[];
+  readonly derived: readonly string[];
   readonly missingDeclaredSecrets: readonly string[];
   readonly missingDeclaredPlugins: readonly string[];
   readonly missingDeclaredCommands: readonly string[];
@@ -1191,7 +1296,7 @@ const PUBLISH_SCAN_RULES: readonly ScanRule[] = [
   {
     code: 'SECRET_ASSIGNMENT',
     severity: 'blocking',
-    pattern: /(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|passwd|webhook[_-]?secret)\s*[:=]\s*["']?(?!\$\{\{)[^\s"',;}{]{6,}/i,
+    pattern: /["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|client[_-]?secret|signing[_-]?secret|webhook[_-]?secret|password|passwd|pwd|secret|token)["']?[ \t]*[:=][ \t]*["']?(?!\$\{\{)[^\s"',;}{]{4,}/i,
     message: 'Hardcoded secret assignment detected in distributable artifact.',
     redactSnippet: true,
   },
@@ -1321,14 +1426,56 @@ function stripPublishBindingsDeep(value: unknown): unknown {
   return out;
 }
 
+function sanitizePackagedYaml(sourceYaml: string): string {
+  try {
+    const parsed: unknown = parseYaml(sourceYaml);
+    if (!parsed || typeof parsed !== 'object') {
+      return sourceYaml;
+    }
+    const sanitized = stripPublishBindingsDeep(parsed);
+    return stringifyYaml(sanitized);
+  } catch {
+    return sourceYaml;
+  }
+}
+
+function flattenDerivedPermissionTokens(derived: DerivedPermissionsSummary): string[] {
+  const tokens: string[] = [
+    ...derived.secrets.map((s) => `secret:${s}`),
+    ...derived.plugins.map((p) => `plugin:${p}`),
+    ...derived.commands.map((c) => `command:${c}`),
+    ...derived.subWorkflows.map((w) => `workflow:${w}`),
+  ];
+  if (derived.usesShell) { tokens.push('builtin:shell'); }
+  if (derived.usesWorkspacePatch) { tokens.push('builtin:workspace-patch'); }
+  if (derived.usesApproval) { tokens.push('builtin:approval'); }
+  if (derived.usesWaitEvent) { tokens.push('builtin:wait-event'); }
+  return tokens.sort();
+}
+
+function flattenDeclaredPermissionTokens(declared?: DeclaredPermissionsInput): string[] {
+  const tokens: string[] = [
+    ...(declared?.secrets ?? []).map((s) => `secret:${s}`),
+    ...(declared?.plugins ?? []).map((p) => `plugin:${p}`),
+    ...(declared?.commands ?? []).map((c) => `command:${c}`),
+    ...(declared?.subWorkflows ?? []).map((w) => `workflow:${w}`),
+  ];
+  if (declared?.usesShell) { tokens.push('builtin:shell'); }
+  if (declared?.usesWorkspacePatch) { tokens.push('builtin:workspace-patch'); }
+  if (declared?.usesApproval) { tokens.push('builtin:approval'); }
+  if (declared?.usesWaitEvent) { tokens.push('builtin:wait-event'); }
+  return [...new Set(tokens)].sort();
+}
+
 function computePublishPermissionDiff(
   derived: DerivedPermissionsSummary,
   declared?: DeclaredPermissionsInput,
 ): PublishPermissionDiff {
-  const dSecrets = new Set(declared?.secrets ?? []);
-  const dPlugins = new Set(declared?.plugins ?? []);
-  const dCommands = new Set(declared?.commands ?? []);
-  const dSubWorkflows = new Set(declared?.subWorkflows ?? []);
+  const effectiveDeclared = declared ?? {};
+  const dSecrets = new Set(effectiveDeclared.secrets ?? []);
+  const dPlugins = new Set(effectiveDeclared.plugins ?? []);
+  const dCommands = new Set(effectiveDeclared.commands ?? []);
+  const dSubWorkflows = new Set(effectiveDeclared.subWorkflows ?? []);
 
   const missingDeclaredSecrets = derived.secrets.filter((s) => !dSecrets.has(s));
   const missingDeclaredPlugins = derived.plugins.filter((p) => !dPlugins.has(p));
@@ -1336,16 +1483,16 @@ function computePublishPermissionDiff(
   const missingDeclaredSubWorkflows = derived.subWorkflows.filter((w) => !dSubWorkflows.has(w));
 
   const missingDeclaredCapabilities: string[] = [];
-  if (derived.usesShell && !declared?.usesShell) {
+  if (derived.usesShell && !effectiveDeclared.usesShell) {
     missingDeclaredCapabilities.push('builtin:shell');
   }
-  if (derived.usesWorkspacePatch && !declared?.usesWorkspacePatch) {
+  if (derived.usesWorkspacePatch && !effectiveDeclared.usesWorkspacePatch) {
     missingDeclaredCapabilities.push('builtin:workspace-patch');
   }
-  if (derived.usesApproval && !declared?.usesApproval) {
+  if (derived.usesApproval && !effectiveDeclared.usesApproval) {
     missingDeclaredCapabilities.push('builtin:approval');
   }
-  if (derived.usesWaitEvent && !declared?.usesWaitEvent) {
+  if (derived.usesWaitEvent && !effectiveDeclared.usesWaitEvent) {
     missingDeclaredCapabilities.push('builtin:wait-event');
   }
 
@@ -1359,15 +1506,29 @@ function computePublishPermissionDiff(
   const extraDeclaredCommands = [...dCommands].filter((c) => !derivedCommandSet.has(c));
   const extraDeclaredSubWorkflows = [...dSubWorkflows].filter((w) => !derivedSubWorkflowSet.has(w));
 
-  const hasMismatch =
-    missingDeclaredSecrets.length > 0 ||
-    missingDeclaredPlugins.length > 0 ||
-    missingDeclaredCommands.length > 0 ||
-    missingDeclaredSubWorkflows.length > 0 ||
-    missingDeclaredCapabilities.length > 0;
+  const added = [
+    ...missingDeclaredSecrets.map((s) => `secret:${s}`),
+    ...missingDeclaredPlugins.map((p) => `plugin:${p}`),
+    ...missingDeclaredCommands.map((c) => `command:${c}`),
+    ...missingDeclaredSubWorkflows.map((w) => `workflow:${w}`),
+    ...missingDeclaredCapabilities,
+  ].sort();
+
+  const removed = [
+    ...extraDeclaredSecrets.map((s) => `secret:${s}`),
+    ...extraDeclaredPlugins.map((p) => `plugin:${p}`),
+    ...extraDeclaredCommands.map((c) => `command:${c}`),
+    ...extraDeclaredSubWorkflows.map((w) => `workflow:${w}`),
+  ].sort();
+
+  const hasMismatch = added.length > 0;
 
   return {
     hasMismatch,
+    added,
+    removed,
+    declared: flattenDeclaredPermissionTokens(effectiveDeclared),
+    derived: flattenDerivedPermissionTokens(derived),
     missingDeclaredSecrets,
     missingDeclaredPlugins,
     missingDeclaredCommands,
@@ -1430,7 +1591,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // GET /api/v1/workflows/authoring/list
   server.get(
-    '/api/v1/workflows/authoring/list',
+    `/api/v1${AUTHORING_ROUTES.LIST}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -1538,7 +1699,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // GET /api/v1/workflows/:id/source
   server.get<{ Params: WorkflowIdParams }>(
-    '/api/v1/workflows/:id/source',
+    `/api/v1${AUTHORING_ROUTES.SOURCE}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -1594,7 +1755,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // POST /api/v1/workflows/:id/patch-preview
   server.post<{ Params: WorkflowIdParams; Body: PatchPreviewBody }>(
-    '/api/v1/workflows/:id/patch-preview',
+    `/api/v1${AUTHORING_ROUTES.PATCH_PREVIEW}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -1720,7 +1881,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // POST /api/v1/workflows/:id/save-plan
   server.post<{ Params: WorkflowIdParams; Body: SavePlanBody }>(
-    '/api/v1/workflows/:id/save-plan',
+    `/api/v1${AUTHORING_ROUTES.SAVE_PLAN}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -1755,13 +1916,18 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
       const body = request.body ?? {};
       const createNew = body.createNew === true;
+      const forceOverwrite = body.forceOverwrite === true;
+      const retryPlanId =
+        typeof body.retryPlanId === 'string' && body.retryPlanId.trim().length > 0
+          ? body.retryPlanId.trim()
+          : undefined;
 
-      if (!createNew && (typeof body.baseDocumentHash !== 'string' || !body.baseDocumentHash.trim())) {
+      if (!createNew && !forceOverwrite && !retryPlanId && (typeof body.baseDocumentHash !== 'string' || !body.baseDocumentHash.trim())) {
         return reply.code(400).send({
           ok: false,
           code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID',
           error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
-            message: 'baseDocumentHash is required unless createNew is true.',
+            message: 'baseDocumentHash is required unless createNew, forceOverwrite, or retryPlanId is provided.',
           }),
         });
       }
@@ -1792,7 +1958,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           }),
         });
       }
-      if (!createNew && body.rawYaml === undefined && body.patches === undefined) {
+      if (!createNew && !retryPlanId && body.rawYaml === undefined && body.patches === undefined) {
         return reply.code(400).send({
           ok: false,
           code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID',
@@ -1802,337 +1968,483 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
         });
       }
 
-      // Preflight CAS check against disk
-      let currentRawYaml: string | null = null;
-      let currentHash: string;
-      if (createNew) {
-        if (target.exists) {
-          const existingRaw = await readFile(target.absolutePath, 'utf8');
-          return sendConflict(
-            reply,
-            existingRaw,
-            sha256Hex(existingRaw),
-            `Workflow "${target.canonicalId}" already exists on disk.`,
-          );
-        }
-        currentHash = body.baseDocumentHash?.trim() || 'new';
-      } else {
-        if (!target.exists) {
-          return reply.code(404).send({
-            ok: false,
-            code: 'KB_RUNTIME_WORKFLOW_NOT_FOUND',
-            error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_NOT_FOUND', {
-              message: `Workflow source "${target.canonicalId}" was not found in .kb/workflows.`,
-            }),
-          });
-        }
-        currentRawYaml = await readFile(target.absolutePath, 'utf8');
-        currentHash = sha256Hex(currentRawYaml);
-        if (body.baseDocumentHash !== currentHash) {
-          return sendConflict(
-            reply,
-            currentRawYaml,
-            currentHash,
-            'Workflow source changed externally on disk; reconcile before saving.',
-          );
-        }
-      }
-
-      // Compute nextRawYaml
-      let nextRawYaml: string;
-      if (body.patches !== undefined) {
-        const patchBase = body.rawYaml ?? currentRawYaml ?? '';
-        const patchResult = applySourcePatch(patchBase, body.patches);
-        if (!patchResult.ok) {
-          return reply.code(422).send({
-            ok: false,
-            code: patchResult.code,
-            error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
-              message: patchResult.message,
-            }),
-            message: patchResult.message,
-            ...(patchResult.line !== undefined ? { line: patchResult.line } : {}),
-          });
-        }
-        nextRawYaml = patchResult.rawYaml;
-      } else {
-        nextRawYaml = body.rawYaml!;
-      }
-
-      // Validate syntax + schema + static graph
-      const analysis = analyzeWorkflowSource(target.canonicalId, nextRawYaml);
-      if (analysis.parseStatus === 'invalid') {
-        return reply.code(422).send({
-          ok: false,
-          code: 'SOURCE_YAML_INVALID',
-          error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
-            message: analysis.syntaxErrors[0]?.message ?? 'Workflow YAML syntax is invalid.',
-          }),
-          syntaxErrors: analysis.syntaxErrors,
-          validationIssues: analysis.validationIssues,
-        });
-      }
-
-      const blockingErrors = analysis.validationIssues.filter(
-        (issue) => issue.severity === 'error',
-      );
-      if (blockingErrors.length > 0) {
-        return reply.code(422).send({
-          ok: false,
-          code: 'WORKFLOW_VALIDATION_FAILED',
-          error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
-            message: blockingErrors[0]!.message,
-          }),
-          syntaxErrors: analysis.syntaxErrors,
-          validationIssues: analysis.validationIssues,
-        });
-      }
-
-      // Operator mutation guard when permissions widen in secured mode
-      if (isWorkflowSecuredMode() && identity.kind === 'identity') {
-        const previousPermissions =
-          currentRawYaml !== null
-            ? analyzeWorkflowSource(target.canonicalId, currentRawYaml).derivedPermissions
-            : emptyDerivedPermissions();
-        if (didPermissionsWiden(previousPermissions, analysis.derivedPermissions)) {
-          const hasOperatorAssurance =
-            identity.auth.source === 'browser-session' ||
-            identity.auth.assurance === 'browser-operator' ||
-            identity.auth.assurance === 'owner-reauthenticated';
-          if (!hasOperatorAssurance) {
-            return reply.code(403).send({
+      // Serialize all mutations for the same workflow file path inside this process.
+      return withWorkflowWriteLock(target.absolutePath, async () => {
+        // Optional idempotent retry of an existing StagedSavePlan
+        let existingRetryPlan: StagedSavePlan | null = null;
+        if (retryPlanId) {
+          existingRetryPlan = await savePlanStore.get(retryPlanId);
+          if (
+            !existingRetryPlan ||
+            existingRetryPlan.projectId !== resolvedProjectId ||
+            existingRetryPlan.workflowKey !== target.canonicalId
+          ) {
+            return reply.code(404).send({
               ok: false,
-              code: 'KB_AUTH_FORBIDDEN',
-              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
-                details: { permission: PERMISSIONS.WORKFLOWS_WRITE },
-                message:
-                  'Widening workflow permissions requires browser-operator confirmation in secured mode.',
+              code: 'SAVE_PLAN_NOT_FOUND',
+              error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_NOT_FOUND', {
+                message: `Save plan "${retryPlanId}" not found for workflow "${target.canonicalId}".`,
               }),
             });
           }
+          if (existingRetryPlan.status === 'committed' && (await fileExists(target.absolutePath))) {
+            const existingDiskRaw = await readFile(target.absolutePath, 'utf8');
+            const existingDiskHash = sha256Hex(existingDiskRaw);
+            if (existingDiskHash === existingRetryPlan.targetDocumentHash) {
+              const existingAnalysis = analyzeWorkflowSource(target.canonicalId, existingDiskRaw);
+              return {
+                ok: true,
+                changed: false,
+                documentHash: existingDiskHash,
+                plan: existingRetryPlan,
+                derivedPermissions: existingAnalysis.derivedPermissions,
+                graphProjection: existingAnalysis.graphProjection,
+              };
+            }
+          }
         }
-      }
 
-      // Byte-identical no-op: do NOT rewrite disk bytes
-      if (currentRawYaml !== null && nextRawYaml === currentRawYaml) {
-        const now = new Date().toISOString();
-        const plan = StagedSavePlanSchema.parse({
-          planId: `plan_${randomUUID()}`,
-          projectId: resolvedProjectId,
-          workflowKey: target.canonicalId,
-          baseDocumentHash: currentHash,
-          targetDocumentHash: currentHash,
-          status: 'committed',
-          trustedRevision: currentHash,
-          steps: [
-            {
-              id: 'yaml',
-              kind: 'yaml',
-              entityId: target.filePath,
-              status: 'skipped',
-              expectedRevision: currentHash,
-              appliedRevision: currentHash,
-              updatedAt: now,
-            },
-          ],
-          createdAt: now,
-          updatedAt: now,
-        });
+        // Preflight CAS check against disk (re-verified under write lock)
+        const existsNow = await fileExists(target.absolutePath);
+        let currentRawYaml: string | null = null;
+        let currentHash: string;
+        let displacedDocumentHash: string | undefined;
 
-        return {
-          ok: true,
-          changed: false,
-          documentHash: currentHash,
-          plan,
-          derivedPermissions: analysis.derivedPermissions,
-          graphProjection: analysis.graphProjection,
-        };
-      }
-
-      // Durable Staged Save Protocol: persist plan -> CAS re-check -> atomic temp+rename -> verify -> commit
-      return observability.observeOperation('workflow.authoring.save_plan', async () => {
-        const planId = `plan_${randomUUID()}`;
-        const createdAt = new Date().toISOString();
-        let plan: StagedSavePlan = StagedSavePlanSchema.parse({
-          planId,
-          projectId: resolvedProjectId,
-          workflowKey: target.canonicalId,
-          baseDocumentHash: currentHash,
-          targetDocumentHash: analysis.documentHash,
-          status: 'staged',
-          steps: [
-            {
-              id: 'yaml',
-              kind: 'yaml',
-              entityId: target.filePath,
-              status: 'in_progress',
-              expectedRevision: currentHash,
-              updatedAt: createdAt,
-            },
-            {
-              id: 'revision_verify',
-              kind: 'revision_verify',
-              entityId: target.filePath,
-              status: 'pending',
-              updatedAt: createdAt,
-            },
-            {
-              id: 'activate',
-              kind: 'activate',
-              entityId: target.canonicalId,
-              status: 'pending',
-              updatedAt: createdAt,
-            },
-          ],
-          createdAt,
-          updatedAt: createdAt,
-        });
-
-        await savePlanStore.create(plan);
-        await mkdir(workflowsDir, { recursive: true });
-
-        // Re-check disk CAS immediately before atomic swap to narrow TOCTOU window
         if (createNew) {
-          if (await fileExists(target.absolutePath)) {
-            const latestRaw = await readFile(target.absolutePath, 'utf8');
-            const latestHash = sha256Hex(latestRaw);
-            const conflictTime = new Date().toISOString();
-            plan = StagedSavePlanSchema.parse({
-              ...plan,
-              status: 'conflict',
-              conflictReason: 'Workflow file was created concurrently before commit.',
-              updatedAt: conflictTime,
-              steps: plan.steps.map((s) =>
-                s.id === 'yaml'
-                  ? { ...s, status: 'conflict', errorMessage: 'Concurrent file creation', updatedAt: conflictTime }
-                  : s,
-              ),
-            });
-            await savePlanStore.update(plan);
+          if (existsNow && !forceOverwrite) {
+            const existingRaw = await readFile(target.absolutePath, 'utf8');
             return sendConflict(
               reply,
-              latestRaw,
-              latestHash,
-              'Workflow file was created concurrently before commit.',
-              plan,
+              existingRaw,
+              sha256Hex(existingRaw),
+              `Workflow "${target.canonicalId}" already exists on disk.`,
             );
+          }
+          if (existsNow && forceOverwrite) {
+            currentRawYaml = await readFile(target.absolutePath, 'utf8');
+            currentHash = sha256Hex(currentRawYaml);
+            displacedDocumentHash = currentHash;
+          } else {
+            currentHash = body.baseDocumentHash?.trim() || 'new';
           }
         } else {
-          const latestRaw = await readFile(target.absolutePath, 'utf8');
-          const latestHash = sha256Hex(latestRaw);
-          if (latestHash !== currentHash) {
-            const conflictTime = new Date().toISOString();
+          if (!existsNow) {
+            return reply.code(404).send({
+              ok: false,
+              code: 'KB_RUNTIME_WORKFLOW_NOT_FOUND',
+              error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_NOT_FOUND', {
+                message: `Workflow source "${target.canonicalId}" was not found in .kb/workflows.`,
+              }),
+            });
+          }
+          currentRawYaml = await readFile(target.absolutePath, 'utf8');
+          currentHash = sha256Hex(currentRawYaml);
+          const expectedBaseHash = body.baseDocumentHash ?? existingRetryPlan?.baseDocumentHash;
+          if (!forceOverwrite && expectedBaseHash !== currentHash) {
+            return sendConflict(
+              reply,
+              currentRawYaml,
+              currentHash,
+              'Workflow source changed externally on disk; reconcile before saving.',
+            );
+          }
+          if (forceOverwrite && expectedBaseHash && expectedBaseHash !== currentHash) {
+            displacedDocumentHash = currentHash;
+          }
+        }
+
+        // Compute nextRawYaml
+        let nextRawYaml: string;
+        if (body.patches !== undefined) {
+          const patchBase = body.rawYaml ?? currentRawYaml ?? '';
+          const patchResult = applySourcePatch(patchBase, body.patches);
+          if (!patchResult.ok) {
+            return reply.code(422).send({
+              ok: false,
+              code: patchResult.code,
+              error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
+                message: patchResult.message,
+              }),
+              message: patchResult.message,
+              ...(patchResult.line !== undefined ? { line: patchResult.line } : {}),
+            });
+          }
+          nextRawYaml = patchResult.rawYaml;
+        } else if (body.rawYaml !== undefined) {
+          nextRawYaml = body.rawYaml;
+        } else {
+          return reply.code(400).send({
+            ok: false,
+            code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID',
+            error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
+              message: 'Either rawYaml or patches must be provided to retry an uncommitted plan.',
+            }),
+          });
+        }
+
+        // Validate syntax + schema + static graph
+        const analysis = analyzeWorkflowSource(target.canonicalId, nextRawYaml);
+        if (analysis.parseStatus === 'invalid') {
+          return reply.code(422).send({
+            ok: false,
+            code: 'SOURCE_YAML_INVALID',
+            error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
+              message: analysis.syntaxErrors[0]?.message ?? 'Workflow YAML syntax is invalid.',
+            }),
+            syntaxErrors: analysis.syntaxErrors,
+            validationIssues: analysis.validationIssues,
+          });
+        }
+
+        const blockingErrors = analysis.validationIssues.filter(
+          (issue) => issue.severity === 'error',
+        );
+        if (blockingErrors.length > 0) {
+          return reply.code(422).send({
+            ok: false,
+            code: 'WORKFLOW_VALIDATION_FAILED',
+            error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
+              message: blockingErrors[0]!.message,
+            }),
+            syntaxErrors: analysis.syntaxErrors,
+            validationIssues: analysis.validationIssues,
+          });
+        }
+
+        // Operator mutation guard when permissions widen in secured mode
+        if (isWorkflowSecuredMode() && identity.kind === 'identity') {
+          const previousPermissions =
+            currentRawYaml !== null
+              ? analyzeWorkflowSource(target.canonicalId, currentRawYaml).derivedPermissions
+              : emptyDerivedPermissions();
+          if (didPermissionsWiden(previousPermissions, analysis.derivedPermissions)) {
+            const hasOperatorAssurance =
+              identity.auth.source === 'browser-session' ||
+              identity.auth.assurance === 'browser-operator' ||
+              identity.auth.assurance === 'owner-reauthenticated';
+            if (!hasOperatorAssurance) {
+              return reply.code(403).send({
+                ok: false,
+                code: 'KB_AUTH_FORBIDDEN',
+                error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                  details: { permission: PERMISSIONS.WORKFLOWS_WRITE },
+                  message:
+                    'Widening workflow permissions requires browser-operator confirmation in secured mode.',
+                }),
+              });
+            }
+          }
+        }
+
+        // Byte-identical no-op: do NOT rewrite disk bytes
+        if (currentRawYaml !== null && nextRawYaml === currentRawYaml) {
+          const now = new Date().toISOString();
+          const plan = StagedSavePlanSchema.parse({
+            planId: existingRetryPlan?.planId ?? `plan_${randomUUID()}`,
+            projectId: resolvedProjectId,
+            workflowKey: target.canonicalId,
+            baseDocumentHash: currentHash,
+            targetDocumentHash: currentHash,
+            status: 'committed',
+            ...(forceOverwrite ? { forceOverwrite: true } : {}),
+            ...(displacedDocumentHash ? { displacedDocumentHash } : {}),
+            steps: [
+              {
+                id: 'yaml',
+                kind: 'yaml',
+                entityId: target.filePath,
+                status: 'skipped',
+                expectedRevision: currentHash,
+                appliedRevision: currentHash,
+                updatedAt: now,
+              },
+              {
+                id: 'activate',
+                kind: 'activate',
+                entityId: target.canonicalId,
+                status: 'pending_activation',
+                updatedAt: now,
+              },
+            ],
+            createdAt: existingRetryPlan?.createdAt ?? now,
+            updatedAt: now,
+          });
+          if (existingRetryPlan) {
+            await savePlanStore.update(plan);
+          }
+
+          return {
+            ok: true,
+            changed: false,
+            documentHash: currentHash,
+            plan,
+            derivedPermissions: analysis.derivedPermissions,
+            graphProjection: analysis.graphProjection,
+          };
+        }
+
+        // Durable Staged Save Protocol: persist plan -> CAS re-check under lock -> atomic write -> verify -> commit (pending_activation)
+        return observability.observeOperation('workflow.authoring.save_plan', async () => {
+          const planId = existingRetryPlan?.planId ?? `plan_${randomUUID()}`;
+          const createdAt = existingRetryPlan?.createdAt ?? new Date().toISOString();
+          const stageAt = new Date().toISOString();
+          let plan: StagedSavePlan = StagedSavePlanSchema.parse({
+            planId,
+            projectId: resolvedProjectId,
+            workflowKey: target.canonicalId,
+            baseDocumentHash: currentHash,
+            targetDocumentHash: analysis.documentHash,
+            status: 'staged',
+            ...(forceOverwrite ? { forceOverwrite: true } : {}),
+            ...(displacedDocumentHash ? { displacedDocumentHash } : {}),
+            steps: [
+              {
+                id: 'yaml',
+                kind: 'yaml',
+                entityId: target.filePath,
+                status: 'in_progress',
+                expectedRevision: currentHash,
+                updatedAt: stageAt,
+              },
+              {
+                id: 'revision_verify',
+                kind: 'revision_verify',
+                entityId: target.filePath,
+                status: 'pending',
+                updatedAt: stageAt,
+              },
+              {
+                id: 'activate',
+                kind: 'activate',
+                entityId: target.canonicalId,
+                status: 'pending',
+                updatedAt: stageAt,
+              },
+            ],
+            createdAt,
+            updatedAt: stageAt,
+          });
+
+          if (existingRetryPlan) {
+            await savePlanStore.update(plan);
+          } else {
+            await savePlanStore.create(plan);
+          }
+          await mkdir(workflowsDir, { recursive: true });
+
+          // Re-check disk CAS immediately before swap (unless explicit forceOverwrite)
+          if (!createNew && !forceOverwrite) {
+            const latestRaw = await readFile(target.absolutePath, 'utf8');
+            const latestHash = sha256Hex(latestRaw);
+            if (latestHash !== currentHash) {
+              const conflictTime = new Date().toISOString();
+              plan = StagedSavePlanSchema.parse({
+                ...plan,
+                status: 'conflict',
+                conflictReason: 'Workflow source changed externally before atomic commit.',
+                updatedAt: conflictTime,
+                steps: plan.steps.map((s) =>
+                  s.id === 'yaml'
+                    ? { ...s, status: 'conflict', errorMessage: 'Hash drift detected before swap', updatedAt: conflictTime }
+                    : s,
+                ),
+              });
+              await savePlanStore.update(plan);
+              return sendConflict(
+                reply,
+                latestRaw,
+                latestHash,
+                'Workflow source changed externally before atomic commit.',
+                plan,
+              );
+            }
+          }
+
+          if (createNew && !forceOverwrite) {
+            // OS-level exclusive creation using open(dest, 'wx')
+            let fileHandle;
+            try {
+              fileHandle = await open(target.absolutePath, 'wx', 0o644);
+              await fileHandle.writeFile(nextRawYaml, 'utf8');
+              await fileHandle.close();
+              fileHandle = undefined;
+            } catch (error) {
+              if (fileHandle) {
+                await fileHandle.close().catch(() => undefined);
+                await unlink(target.absolutePath).catch(() => undefined);
+              }
+              if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') {
+                const latestRaw = await readFile(target.absolutePath, 'utf8');
+                const latestHash = sha256Hex(latestRaw);
+                const conflictTime = new Date().toISOString();
+                plan = StagedSavePlanSchema.parse({
+                  ...plan,
+                  status: 'conflict',
+                  conflictReason: 'Workflow file was created concurrently before commit.',
+                  updatedAt: conflictTime,
+                  steps: plan.steps.map((s) =>
+                    s.id === 'yaml'
+                      ? { ...s, status: 'conflict', errorMessage: 'Concurrent file creation (EEXIST)', updatedAt: conflictTime }
+                      : s,
+                  ),
+                });
+                await savePlanStore.update(plan);
+                return sendConflict(
+                  reply,
+                  latestRaw,
+                  latestHash,
+                  'Workflow file was created concurrently before commit.',
+                  plan,
+                );
+              }
+              const failTime = new Date().toISOString();
+              const message = error instanceof Error ? error.message : String(error);
+              plan = StagedSavePlanSchema.parse({
+                ...plan,
+                status: 'failed',
+                updatedAt: failTime,
+                steps: plan.steps.map((s) =>
+                  s.id === 'yaml'
+                    ? { ...s, status: 'failed', errorMessage: message, updatedAt: failTime }
+                    : s,
+                ),
+              });
+              await savePlanStore.update(plan);
+              logger.error('[authoring-api] Exclusive YAML create failed', error instanceof Error ? error : undefined, {
+                planId,
+                workflowId: target.canonicalId,
+              });
+              throw error;
+            }
+          } else {
+            // Atomic write via sibling temp file + rename
+            const tmpPath = join(workflowsDir, `.${target.fileName}.${planId}.tmp`);
+            try {
+              await writeFile(tmpPath, nextRawYaml, { encoding: 'utf8' });
+              if (!createNew && !forceOverwrite) {
+                const recheckRaw = await readFile(target.absolutePath, 'utf8');
+                const recheckHash = sha256Hex(recheckRaw);
+                if (recheckHash !== currentHash) {
+                  await unlink(tmpPath).catch(() => undefined);
+                  const conflictTime = new Date().toISOString();
+                  plan = StagedSavePlanSchema.parse({
+                    ...plan,
+                    status: 'conflict',
+                    conflictReason: 'Workflow source changed externally before atomic rename.',
+                    updatedAt: conflictTime,
+                    steps: plan.steps.map((s) =>
+                      s.id === 'yaml'
+                        ? { ...s, status: 'conflict', errorMessage: 'Hash drift detected immediately before rename', updatedAt: conflictTime }
+                        : s,
+                    ),
+                  });
+                  await savePlanStore.update(plan);
+                  return sendConflict(
+                    reply,
+                    recheckRaw,
+                    recheckHash,
+                    'Workflow source changed externally before atomic rename.',
+                    plan,
+                  );
+                }
+              }
+              await rename(tmpPath, target.absolutePath);
+            } catch (error) {
+              await unlink(tmpPath).catch(() => undefined);
+              const failTime = new Date().toISOString();
+              const message = error instanceof Error ? error.message : String(error);
+              plan = StagedSavePlanSchema.parse({
+                ...plan,
+                status: 'failed',
+                updatedAt: failTime,
+                steps: plan.steps.map((s) =>
+                  s.id === 'yaml'
+                    ? { ...s, status: 'failed', errorMessage: message, updatedAt: failTime }
+                    : s,
+                ),
+              });
+              await savePlanStore.update(plan);
+              logger.error('[authoring-api] Atomic YAML write failed', error instanceof Error ? error : undefined, {
+                planId,
+                workflowId: target.canonicalId,
+              });
+              throw error;
+            }
+          }
+
+          // Post-write hash verification
+          const writtenRaw = await readFile(target.absolutePath, 'utf8');
+          const writtenHash = sha256Hex(writtenRaw);
+          if (writtenHash !== analysis.documentHash) {
+            const failTime = new Date().toISOString();
             plan = StagedSavePlanSchema.parse({
               ...plan,
-              status: 'conflict',
-              conflictReason: 'Workflow source changed externally before atomic commit.',
-              updatedAt: conflictTime,
+              status: 'failed',
+              updatedAt: failTime,
               steps: plan.steps.map((s) =>
                 s.id === 'yaml'
-                  ? { ...s, status: 'conflict', errorMessage: 'Hash drift detected before swap', updatedAt: conflictTime }
-                  : s,
+                  ? { ...s, status: 'succeeded', appliedRevision: analysis.documentHash, updatedAt: failTime }
+                  : s.id === 'revision_verify'
+                    ? {
+                        ...s,
+                        status: 'failed',
+                        errorMessage: `Post-write hash mismatch: expected ${analysis.documentHash}, got ${writtenHash}`,
+                        updatedAt: failTime,
+                      }
+                    : s,
               ),
             });
             await savePlanStore.update(plan);
             return sendConflict(
               reply,
-              latestRaw,
-              latestHash,
-              'Workflow source changed externally before atomic commit.',
+              writtenRaw,
+              writtenHash,
+              'Post-write hash verification detected a concurrent external modification.',
               plan,
             );
           }
-        }
 
-        // Atomic write via sibling temp file + rename
-        const tmpPath = join(workflowsDir, `.${target.fileName}.${planId}.tmp`);
-        try {
-          await writeFile(tmpPath, nextRawYaml, { encoding: 'utf8' });
-          await rename(tmpPath, target.absolutePath);
-        } catch (error) {
-          await unlink(tmpPath).catch(() => undefined);
-          const failTime = new Date().toISOString();
-          const message = error instanceof Error ? error.message : String(error);
+          // Honest activation status: no live Control-Plane subscription/grant transaction
+          // occurred in this local file save path, so keep activate='pending_activation'
+          // and omit trustedRevision.
+          const commitTime = new Date().toISOString();
           plan = StagedSavePlanSchema.parse({
             ...plan,
-            status: 'failed',
-            updatedAt: failTime,
-            steps: plan.steps.map((s) =>
-              s.id === 'yaml'
-                ? { ...s, status: 'failed', errorMessage: message, updatedAt: failTime }
-                : s,
-            ),
-          });
-          await savePlanStore.update(plan);
-          logger.error('[authoring-api] Atomic YAML write failed', error instanceof Error ? error : undefined, {
-            planId,
-            workflowId: target.canonicalId,
-          });
-          throw error;
-        }
-
-        // Post-write hash verification
-        const writtenRaw = await readFile(target.absolutePath, 'utf8');
-        const writtenHash = sha256Hex(writtenRaw);
-        if (writtenHash !== analysis.documentHash) {
-          const failTime = new Date().toISOString();
-          plan = StagedSavePlanSchema.parse({
-            ...plan,
-            status: 'failed',
-            updatedAt: failTime,
-            steps: plan.steps.map((s) =>
-              s.id === 'yaml'
-                ? { ...s, status: 'succeeded', appliedRevision: analysis.documentHash, updatedAt: failTime }
-                : s.id === 'revision_verify'
-                  ? {
-                      ...s,
-                      status: 'failed',
-                      errorMessage: `Post-write hash mismatch: expected ${analysis.documentHash}, got ${writtenHash}`,
-                      updatedAt: failTime,
-                    }
-                  : s,
-            ),
-          });
-          await savePlanStore.update(plan);
-          return sendConflict(
-            reply,
-            writtenRaw,
-            writtenHash,
-            'Post-write hash verification detected a concurrent external modification.',
-            plan,
-          );
-        }
-
-        const commitTime = new Date().toISOString();
-        plan = StagedSavePlanSchema.parse({
-          ...plan,
-          status: 'committed',
-          trustedRevision: writtenHash,
-          updatedAt: commitTime,
-          steps: plan.steps.map((s) => ({
-            ...s,
-            status: 'succeeded',
-            appliedRevision: writtenHash,
+            status: 'committed',
             updatedAt: commitTime,
-          })),
-        });
-        await savePlanStore.update(plan);
+            steps: plan.steps.map((s) =>
+              s.id === 'activate'
+                ? {
+                    ...s,
+                    status: 'pending_activation',
+                    updatedAt: commitTime,
+                  }
+                : {
+                    ...s,
+                    status: 'succeeded',
+                    appliedRevision: writtenHash,
+                    updatedAt: commitTime,
+                  },
+            ),
+          });
+          await savePlanStore.update(plan);
 
-        return {
-          ok: true,
-          changed: true,
-          documentHash: writtenHash,
-          plan,
-          derivedPermissions: analysis.derivedPermissions,
-          graphProjection: analysis.graphProjection,
-        };
+          return {
+            ok: true,
+            changed: true,
+            documentHash: writtenHash,
+            plan,
+            derivedPermissions: analysis.derivedPermissions,
+            graphProjection: analysis.graphProjection,
+          };
+        });
       });
     },
   );
 
   // POST /api/v1/workflows/:id/dry-run
   server.post<{ Params: WorkflowIdParams; Body: DryRunBody }>(
-    '/api/v1/workflows/:id/dry-run',
+    `/api/v1${AUTHORING_ROUTES.DRY_RUN}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -2257,7 +2569,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // POST /api/v1/workflows/:id/test-step (S-453 Containment)
   server.post<{ Params: WorkflowIdParams; Body: TestStepBody }>(
-    '/api/v1/workflows/:id/test-step',
+    `/api/v1${AUTHORING_ROUTES.TEST_STEP}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -2291,12 +2603,17 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           }),
         });
       }
-      if (typeof body.stepIndex !== 'number' || !Number.isInteger(body.stepIndex) || body.stepIndex < 0) {
+      const hasStepIndex =
+        typeof body.stepIndex === 'number' &&
+        Number.isInteger(body.stepIndex) &&
+        body.stepIndex >= 0;
+      const hasStepKey = typeof body.stepKey === 'string' && body.stepKey.trim().length > 0;
+      if (!hasStepIndex && !hasStepKey) {
         return reply.code(400).send({
           ok: false,
           code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID',
           error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
-            message: 'stepIndex must be a non-negative integer.',
+            message: 'Either stepIndex (non-negative integer) or stepKey is required.',
           }),
         });
       }
@@ -2345,21 +2662,47 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           }),
         });
       }
-      const step = job.steps[body.stepIndex];
+
+      let resolvedStepIndex: number;
+      if (hasStepIndex) {
+        resolvedStepIndex = body.stepIndex!;
+      } else {
+        const wantedKey = body.stepKey!.trim();
+        resolvedStepIndex = job.steps.findIndex((candidate, idx) => {
+          const candidateKey = candidate.id ?? makeAnonymousStepKey(String(idx));
+          return candidateKey === wantedKey || candidate.id === wantedKey;
+        });
+        if (resolvedStepIndex === -1) {
+          return reply.code(404).send({
+            ok: false,
+            code: 'KB_RUNTIME_WORKFLOW_NOT_FOUND',
+            error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_NOT_FOUND', {
+              message: `Step "${wantedKey}" not found in job "${body.jobKey}".`,
+            }),
+          });
+        }
+      }
+
+      const step = job.steps[resolvedStepIndex];
       if (!step) {
         return reply.code(404).send({
           ok: false,
           code: 'KB_RUNTIME_WORKFLOW_NOT_FOUND',
           error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_NOT_FOUND', {
-            message: `Step index ${body.stepIndex} out of range for job "${body.jobKey}".`,
+            message: `Step index ${resolvedStepIndex} out of range for job "${body.jobKey}".`,
           }),
         });
       }
 
-      const stepKey = step.id ?? makeAnonymousStepKey(String(body.stepIndex));
+      const stepKey = step.id ?? makeAnonymousStepKey(String(resolvedStepIndex));
       const nodeId = makeStepNodeId(body.jobKey, stepKey);
-      const pinnedKeys = new Set(Object.keys(body.pinnedUpstreamOutputs ?? {}));
-      const skippedUpstreamSteps = job.steps.slice(0, body.stepIndex).map((prev, idx) => {
+      const pinnedRaw = isPlainRecord(body.pinnedUpstreamOutputs)
+        ? body.pinnedUpstreamOutputs
+        : isPlainRecord(body.pinnedPayload)
+          ? body.pinnedPayload
+          : undefined;
+      const pinnedKeys = new Set(Object.keys(pinnedRaw ?? {}));
+      const skippedUpstreamSteps = job.steps.slice(0, resolvedStepIndex).map((prev, idx) => {
         const prevKey = prev.id ?? makeAnonymousStepKey(String(idx));
         return {
           stepKey: prevKey,
@@ -2386,9 +2729,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ...(isPlainRecord(body.triggerData) ? { data: body.triggerData } : {}),
         },
         inputs: resolvedInputs,
-        steps: normalizePinnedOutputsForContext(
-          isPlainRecord(body.pinnedUpstreamOutputs) ? body.pinnedUpstreamOutputs : undefined,
-        ),
+        steps: normalizePinnedOutputsForContext(pinnedRaw),
         jobs: {},
       };
 
@@ -2401,7 +2742,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ok: true,
           workflowId: target.canonicalId,
           jobKey: body.jobKey,
-          stepIndex: body.stepIndex,
+          stepIndex: resolvedStepIndex,
           stepKey,
           nodeId,
           uses: uses ?? 'builtin:shell',
@@ -2427,7 +2768,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ok: true,
           workflowId: target.canonicalId,
           jobKey: body.jobKey,
-          stepIndex: body.stepIndex,
+          stepIndex: resolvedStepIndex,
           stepKey,
           nodeId,
           uses,
@@ -2472,7 +2813,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ok: true,
           workflowId: target.canonicalId,
           jobKey: body.jobKey,
-          stepIndex: body.stepIndex,
+          stepIndex: resolvedStepIndex,
           stepKey,
           nodeId,
           uses,
@@ -2508,7 +2849,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ok: true,
           workflowId: target.canonicalId,
           jobKey: body.jobKey,
-          stepIndex: body.stepIndex,
+          stepIndex: resolvedStepIndex,
           stepKey,
           nodeId,
           uses,
@@ -2530,7 +2871,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
         ok: true,
         workflowId: target.canonicalId,
         jobKey: body.jobKey,
-        stepIndex: body.stepIndex,
+        stepIndex: resolvedStepIndex,
         stepKey,
         nodeId,
         ...(uses ? { uses } : {}),
@@ -2553,7 +2894,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // POST /api/v1/workflows/:id/rerun-compatibility (ADR-0072 P0.5)
   server.post<{ Params: WorkflowIdParams; Body: RerunCompatibilityBody }>(
-    '/api/v1/workflows/:id/rerun-compatibility',
+    `/api/v1${AUTHORING_ROUTES.RERUN_COMPATIBILITY}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -2619,27 +2960,6 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
         });
       }
 
-      const currentDocumentHash = body.currentDocumentHash ?? analysis.documentHash;
-      const sourceRevision = body.sourceRevision ?? currentDocumentHash;
-      const inputsMatch =
-        body.originalInputHash === undefined ||
-        body.currentInputHash === undefined ||
-        body.originalInputHash === body.currentInputHash;
-      const pluginVersionsMatch = body.pluginVersionsMatch !== false;
-      const artifactIntegrityMatch = body.artifactIntegrityValid !== false;
-      const executionScopeMatch = body.executionScopeMatch !== false;
-      const authorizationValid = body.authorizationValid !== false;
-      const upstreamDependencies = body.upstreamAncestryValid !== false;
-
-      const checkedChecks = {
-        upstreamDependencies,
-        inputsMatch,
-        pluginVersionsMatch,
-        artifactIntegrityMatch,
-        executionScopeMatch,
-        authorizationValid,
-      };
-
       const spec = analysis.spec;
       const allJobIds = Object.keys(spec.jobs);
       const allStepNodeIds: string[] = [];
@@ -2667,14 +2987,6 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
         ...allStepNodeIds,
       ];
 
-      const reasons: string[] = [];
-      if (!upstreamDependencies) { reasons.push('Upstream checkpoint ancestry changed or is unavailable.'); }
-      if (!inputsMatch) { reasons.push('Input hash changed since the original run.'); }
-      if (!pluginVersionsMatch) { reasons.push('Plugin or step implementation version changed.'); }
-      if (!artifactIntegrityMatch) { reasons.push('Artifact integrity hash check failed.'); }
-      if (!executionScopeMatch) { reasons.push('Execution scope changed since the original run.'); }
-      if (!authorizationValid) { reasons.push('Authorization or approval has expired or changed.'); }
-
       if (mode === 'run_again') {
         return {
           ok: true,
@@ -2687,11 +2999,103 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           invalidatedStepIds: allStepNodeIds,
           reusableStepIds: [],
           reasons: ['run_again executes the full workflow fresh without reusing checkpoints.'],
-          checkedChecks,
+          checkedChecks: {
+            upstreamDependencies: false,
+            inputsMatch: false,
+            pluginVersionsMatch: false,
+            artifactIntegrityMatch: false,
+            executionScopeMatch: false,
+            authorizationValid: false,
+          },
         };
       }
 
-      const revisionChanged = sourceRevision !== currentDocumentHash;
+      // Fail-closed provenance & integrity checks (P0.5)
+      const sourceRunId =
+        typeof body.sourceRunId === 'string' && body.sourceRunId.trim().length > 0
+          ? body.sourceRunId.trim()
+          : undefined;
+      const sourceDocumentHash =
+        typeof body.sourceDocumentHash === 'string' && body.sourceDocumentHash.trim().length > 0
+          ? body.sourceDocumentHash.trim()
+          : typeof body.sourceRevision === 'string' && body.sourceRevision.trim().length > 0
+            ? body.sourceRevision.trim()
+            : undefined;
+      const targetJobKey = body.targetJobKey ?? body.jobKey;
+      const targetStepKey = body.targetStepKey ?? body.stepKey;
+
+      const missingProvenanceReasons: string[] = [];
+      if (!sourceRunId) {
+        missingProvenanceReasons.push('Missing sourceRunId.');
+      }
+      if (!sourceDocumentHash) {
+        missingProvenanceReasons.push('Missing sourceDocumentHash.');
+      }
+      if (mode === 'rerun_from_here' && !targetStepKey && !targetJobKey) {
+        missingProvenanceReasons.push('Missing targetStepKey for rerun_from_here.');
+      }
+
+      const authoritativeRun = sourceRunId
+        ? await lookupAuthoritativeRun(documentDatabase, resolvedProjectId, sourceRunId)
+        : null;
+      if (sourceRunId && !authoritativeRun) {
+        missingProvenanceReasons.push(`Authoritative run record "${sourceRunId}" not found.`);
+      }
+
+      if (missingProvenanceReasons.length > 0) {
+        return {
+          ok: true,
+          mode,
+          compatible: false,
+          ...(targetJobKey ? { targetJobKey } : {}),
+          ...(targetStepKey ? { targetStepKey } : {}),
+          invalidatedNodeIds: allNodeIds,
+          reusableNodeIds: [],
+          invalidatedJobIds: allJobIds,
+          reusableJobIds: [],
+          invalidatedStepIds: allStepNodeIds,
+          reusableStepIds: [],
+          reasons: ['missing_run_provenance', ...missingProvenanceReasons],
+          checkedChecks: {
+            upstreamDependencies: false,
+            inputsMatch: false,
+            pluginVersionsMatch: false,
+            artifactIntegrityMatch: false,
+            executionScopeMatch: false,
+            authorizationValid: false,
+          },
+        };
+      }
+
+      const currentDocumentHash = body.currentDocumentHash ?? analysis.documentHash;
+      const inputsMatch =
+        body.originalInputHash !== undefined &&
+        body.currentInputHash !== undefined &&
+        body.originalInputHash === body.currentInputHash;
+      const pluginVersionsMatch = body.pluginVersionsMatch === true;
+      const artifactIntegrityMatch = body.artifactIntegrityValid === true;
+      const executionScopeMatch = body.executionScopeMatch === true;
+      const authorizationValid = body.authorizationValid === true;
+      const upstreamDependencies = body.upstreamAncestryValid === true;
+
+      const checkedChecks = {
+        upstreamDependencies,
+        inputsMatch,
+        pluginVersionsMatch,
+        artifactIntegrityMatch,
+        executionScopeMatch,
+        authorizationValid,
+      };
+
+      const reasons: string[] = [];
+      if (!upstreamDependencies) { reasons.push('Upstream checkpoint ancestry is unverified or changed.'); }
+      if (!inputsMatch) { reasons.push('Input hash is unverified or changed since the original run.'); }
+      if (!pluginVersionsMatch) { reasons.push('Plugin or step implementation version match is unverified or changed.'); }
+      if (!artifactIntegrityMatch) { reasons.push('Artifact integrity verification is missing or failed.'); }
+      if (!executionScopeMatch) { reasons.push('Execution scope match is unverified or changed.'); }
+      if (!authorizationValid) { reasons.push('Authorization or approval validity is unverified or expired.'); }
+
+      const revisionChanged = sourceDocumentHash !== currentDocumentHash;
       if (mode === 'replay_original') {
         if (revisionChanged) {
           reasons.push('Workflow revision changed; replay_original requires the exact original revision.');
@@ -2719,6 +3123,8 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ok: true,
           mode,
           compatible: false,
+          ...(targetJobKey ? { targetJobKey } : {}),
+          ...(targetStepKey ? { targetStepKey } : {}),
           invalidatedNodeIds: allNodeIds,
           reusableNodeIds: [],
           invalidatedJobIds: allJobIds,
@@ -2730,8 +3136,6 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
         };
       }
 
-      const targetJobKey = body.targetJobKey ?? body.jobKey;
-      const targetStepKey = body.targetStepKey ?? body.stepKey;
       const seedStepNodeIds = new Set<string>();
       const seedJobKeys = new Set<string>();
 
@@ -2763,7 +3167,6 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
       const invalidatedStepSet = new Set<string>();
       const invalidatedJobSet = new Set<string>(seedJobKeys);
 
-      // Invalidate seed steps and all subsequent steps in their same job, and queue their job's downstream dependents.
       for (const stepNodeId of seedStepNodeIds) {
         invalidatedStepSet.add(stepNodeId);
         const ownerJobKey = stepToJobMap.get(stepNodeId);
@@ -2780,7 +3183,6 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
         }
       }
 
-      // Compute all downstream dependent jobs via DAG reachability.
       const downstreamJobs = computeDownstreamJobReachability(spec.jobs, seedJobKeys);
       for (const depJob of downstreamJobs) {
         invalidatedJobSet.add(depJob);
@@ -2788,7 +3190,6 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           invalidatedStepSet.add(depStep);
         }
       }
-      // For jobs directly targeted (not via a specific step index), invalidate all their steps too.
       for (const jKey of seedJobKeys) {
         const hasTargetedStepInJob = [...seedStepNodeIds].some(
           (stepId) => stepToJobMap.get(stepId) === jKey,
@@ -2840,7 +3241,7 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
 
   // POST /api/v1/workflows/:id/publish-preview (S-459 P0 Security Gate)
   server.post<{ Params: WorkflowIdParams; Body: PublishPreviewBody }>(
-    '/api/v1/workflows/:id/publish-preview',
+    `/api/v1${AUTHORING_ROUTES.PUBLISH_PREVIEW}`,
     {
       schema: {
         tags: ['Workflow Authoring'],
@@ -2865,6 +3266,21 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
       }
 
       const body = request.body ?? {};
+      // Reject caller-provided scripts that overwrite reserved artifact files or traverse paths.
+      if (isPlainRecord(body.scripts)) {
+        for (const scriptName of Object.keys(body.scripts)) {
+          if (isUnsafePublishScriptPath(scriptName)) {
+            return reply.code(400).send({
+              ok: false,
+              code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID',
+              error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_INPUT_INVALID', {
+                message: `Script path "${scriptName}" is reserved or contains forbidden path traversal characters.`,
+              }),
+            });
+          }
+        }
+      }
+
       let sourceYaml: string;
       if (typeof body.rawYaml === 'string') {
         sourceYaml = body.rawYaml;
@@ -2884,7 +3300,31 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
       const analysis = analyzeWorkflowSource(target.canonicalId, sourceYaml);
       const derivedPermissions = analysis.derivedPermissions;
 
-      // Assemble allow-listed distributable artifact files.
+      // Fail-closed validation findings for invalid YAML or invalid WorkflowSpec.
+      const findings: PublishScanFinding[] = [];
+      if (analysis.parseStatus === 'invalid') {
+        findings.push({
+          code: 'SOURCE_YAML_INVALID',
+          severity: 'blocking',
+          file: 'workflow.yaml',
+          line: analysis.syntaxErrors[0]?.range.startLine ?? 1,
+          message: analysis.syntaxErrors[0]?.message ?? 'Workflow YAML syntax is invalid.',
+          snippet: '',
+        });
+      } else if (!analysis.spec) {
+        findings.push({
+          code: 'WORKFLOW_VALIDATION_FAILED',
+          severity: 'blocking',
+          file: 'workflow.yaml',
+          line: 1,
+          message:
+            analysis.validationIssues[0]?.message ??
+            'Workflow specification failed schema validation.',
+          snippet: '',
+        });
+      }
+
+      // Assemble allow-listed distributable artifact files with structural sanitization.
       const sanitizedMetadata = stripPublishBindingsDeep(
         isPlainRecord(body.metadata)
           ? body.metadata
@@ -2911,46 +3351,44 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           ? body.readme
           : `# ${analysis.spec?.name ?? target.canonicalId}\n\n${analysis.spec?.description ?? 'Reusable KB Labs workflow template.'}\n`;
 
+      const packagedYaml = sanitizePackagedYaml(sourceYaml);
       const artifactFiles: Record<string, string> = {
-        'workflow.yaml': sourceYaml,
+        'workflow.yaml': packagedYaml,
         'metadata.json': JSON.stringify(sanitizedMetadata, null, 2),
         'trigger-template.json': JSON.stringify(triggerTemplate, null, 2),
         'README.md': readmeContent,
       };
       if (isPlainRecord(body.scripts)) {
         for (const [scriptName, scriptContent] of Object.entries(body.scripts)) {
-          if (typeof scriptContent === 'string' && !scriptName.includes('..') && !scriptName.includes('\0')) {
+          if (typeof scriptContent === 'string') {
             artifactFiles[scriptName] = scriptContent;
           }
         }
       }
 
-      // Run full-artifact secret, local-path, and hidden-binding scan across EVERY file.
-      const findings: PublishScanFinding[] = [];
-      for (const [fileName, fileContent] of Object.entries(artifactFiles)) {
+      // Scan raw sourceYaml AND every assembled artifact file so stripped hidden bindings,
+      // comments, local paths, and JSON/YAML secrets ALWAYS block publication with redacted snippets.
+      const scannedContents: Record<string, string> = {
+        ...artifactFiles,
+        'workflow.yaml': sourceYaml,
+      };
+      for (const [fileName, fileContent] of Object.entries(scannedContents)) {
         findings.push(...scanArtifactFile(fileName, fileContent));
       }
 
-      // Declared-vs-derived PermissionDiff check.
+      // ALWAYS compute declared-vs-derived PermissionDiff (defaulting omitted declaredPermissions to empty).
       const permissionDiff = computePublishPermissionDiff(
         derivedPermissions,
         body.declaredPermissions,
       );
-      if (body.declaredPermissions && permissionDiff.hasMismatch) {
-        const missingList = [
-          ...permissionDiff.missingDeclaredSecrets.map((s) => `secret:${s}`),
-          ...permissionDiff.missingDeclaredPlugins.map((p) => `plugin:${p}`),
-          ...permissionDiff.missingDeclaredCommands.map((c) => `command:${c}`),
-          ...permissionDiff.missingDeclaredSubWorkflows.map((w) => `workflow:${w}`),
-          ...permissionDiff.missingDeclaredCapabilities,
-        ];
+      if (permissionDiff.hasMismatch) {
         findings.push({
           code: 'UNDECLARED_EFFECTIVE_PERMISSION',
           severity: 'blocking',
           file: 'trigger-template.json',
           line: 1,
-          message: `Declared requiredPermissions omit derived effective capabilities: ${missingList.join(', ')}.`,
-          snippet: missingList.join(', '),
+          message: `Declared requiredPermissions omit derived effective capabilities: ${permissionDiff.added.join(', ')}.`,
+          snippet: permissionDiff.added.join(', '),
         });
       }
 
@@ -2960,7 +3398,11 @@ export function registerAuthoringAPI(options: RegisterAuthoringAPIOptions): void
           .map((k) => `${k}\0${artifactFiles[k]}`)
           .join('\n---\n'),
       );
-      const canPublish = findings.filter((f) => f.severity === 'blocking').length === 0;
+      const canPublish =
+        analysis.parseStatus === 'valid' &&
+        analysis.spec !== null &&
+        !permissionDiff.hasMismatch &&
+        findings.filter((f) => f.severity === 'blocking').length === 0;
 
       return {
         ok: true,

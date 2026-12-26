@@ -250,6 +250,17 @@ const PII_KEY_NAMES = new Set([
   'iban',
   'dob',
   'dateofbirth',
+  'birthday',
+  'birthdate',
+  'street',
+  'homeaddress',
+  'fullname',
+  'firstname',
+  'lastname',
+  'taxid',
+  'nationalid',
+  'driverslicense',
+  'userip',
 ])
 
 const PII_KEY_TOKENS = new Set([
@@ -263,6 +274,10 @@ const PII_KEY_TOKENS = new Set([
   'iban',
   'creditcard',
   'cardnumber',
+  'birthday',
+  'birthdate',
+  'taxid',
+  'nationalid',
 ])
 
 const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
@@ -277,12 +292,15 @@ const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
   /\bBasic\s+[A-Za-z0-9+/=]{8,}/i,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
   /\b(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\b/,
-  /(?:password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?[^\s"',;}{]{6,}/i,
+  /["']?(?:password|passwd|pwd|secret|client[_-]?secret|webhook[_-]?secret|signing[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|token)["']?\s*[:=]\s*["']?(?!\$\{\{)[^\s"',;}{]{4,}/i,
   /https?:\/\/[^/\s:@]+:[^/\s:@]+@/i,
 ]
 
 const EMAIL_VALUE_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/
 const SSN_VALUE_RE = /\b\d{3}-\d{2}-\d{4}\b/
+const IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/
+const IPV6_VALUE_RE = /(?:^|[^A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:))(?:$|[^A-Za-z0-9:])/
+const CREDIT_CARD_VALUE_RE = /\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{4}[ -]\d{6}[ -]\d{5}\b/
 const PHONE_VALUE_RE = /(?:^|[^\w])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}(?:$|[^\w])/
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
 
@@ -352,6 +370,15 @@ function classifyStringValue(value: string): RedactedSentinelKind | null {
     return 'pii'
   }
   if (SSN_VALUE_RE.test(value)) {
+    return 'pii'
+  }
+  if (IPV4_VALUE_RE.test(value)) {
+    return 'pii'
+  }
+  if (IPV6_VALUE_RE.test(value)) {
+    return 'pii'
+  }
+  if (CREDIT_CARD_VALUE_RE.test(value)) {
     return 'pii'
   }
   if (!ISO_DATE_RE.test(value.trim()) && PHONE_VALUE_RE.test(value)) {
@@ -635,12 +662,18 @@ function decryptPayload(
 
 // ─── PinDataStore ────────────────────────────────────────────────────────────
 
+function isMissingCollectionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error)
+  return /no such table|collection.*does not exist/i.test(msg)
+}
+
 export class PinDataStore {
   private readonly docs?: IDocumentDatabase
   private readonly key: Buffer
   private readonly sessionTtlMs: number
   private readonly clock: () => number
   private readonly memory = new Map<string, PinSampleDocument>()
+  private collectionReady?: Promise<void>
 
   constructor(options: PinDataStoreOptions = {}) {
     this.docs = options.documentDatabase
@@ -649,8 +682,38 @@ export class PinDataStore {
     this.clock = options.clock ?? (() => Date.now())
   }
 
-  private compositeKey(tenantId: string, projectId: string, workflowId: string, nodeKey: string): string {
-    return `${tenantId}\0${projectId}\0${workflowId}\0${nodeKey}`
+  private async ensureCollection(): Promise<void> {
+    if (!this.docs || typeof this.docs.ensureCollection !== 'function') {
+      return
+    }
+    if (!this.collectionReady) {
+      this.collectionReady = this.docs
+        .ensureCollection(PIN_DATA_COLLECTION, {
+          indexes: [
+            { path: ['pinId'], unique: true },
+            { path: ['workflowId'] },
+          ],
+        })
+        .catch((error) => {
+          this.collectionReady = undefined
+          throw error
+        })
+    }
+    await this.collectionReady
+  }
+
+  private compositeKey(
+    tenantId: string,
+    projectId: string,
+    workflowId: string,
+    nodeKey: string,
+    scope: PinDataScope,
+    ownerId: string,
+  ): string {
+    if (scope === 'private') {
+      return `${tenantId}\0${projectId}\0${workflowId}\0${nodeKey}\0private\0${ownerId}`
+    }
+    return `${tenantId}\0${projectId}\0${workflowId}\0${nodeKey}\0project`
   }
 
   private ttlMsFor(ttl: PinDataTtl): number {
@@ -659,26 +722,53 @@ export class PinDataStore {
 
   private async deleteRaw(doc: PinSampleDocument): Promise<void> {
     if (this.docs) {
-      await this.docs.deleteMany<PinSampleDocument>(PIN_DATA_COLLECTION, {
-        pinId: doc.pinId,
-      })
+      try {
+        await this.docs.deleteMany<PinSampleDocument>(PIN_DATA_COLLECTION, {
+          pinId: doc.pinId,
+        })
+      } catch (error) {
+        if (!isMissingCollectionError(error)) {
+          throw error
+        }
+      }
       return
     }
     this.memory.delete(
-      this.compositeKey(doc.tenantId, doc.projectId, doc.workflowId, doc.nodeKey),
+      this.compositeKey(
+        doc.tenantId,
+        doc.projectId,
+        doc.workflowId,
+        doc.nodeKey,
+        doc.scope,
+        doc.ownerId,
+      ),
     )
   }
 
   private async findByWorkflow(workflowId: string): Promise<PinSampleDocument[]> {
     if (this.docs) {
-      return this.docs.find<PinSampleDocument>(PIN_DATA_COLLECTION, { workflowId })
+      try {
+        return await this.docs.find<PinSampleDocument>(PIN_DATA_COLLECTION, { workflowId })
+      } catch (error) {
+        if (isMissingCollectionError(error)) {
+          return []
+        }
+        throw error
+      }
     }
     return [...this.memory.values()].filter((doc) => doc.workflowId === workflowId)
   }
 
   private async findByWorkflowAndNode(workflowId: string, nodeKey: string): Promise<PinSampleDocument[]> {
     if (this.docs) {
-      return this.docs.find<PinSampleDocument>(PIN_DATA_COLLECTION, { workflowId, nodeKey })
+      try {
+        return await this.docs.find<PinSampleDocument>(PIN_DATA_COLLECTION, { workflowId, nodeKey })
+      } catch (error) {
+        if (isMissingCollectionError(error)) {
+          return []
+        }
+        throw error
+      }
     }
     return [...this.memory.values()].filter(
       (doc) => doc.workflowId === workflowId && doc.nodeKey === nodeKey,
@@ -742,13 +832,14 @@ export class PinDataStore {
     const aad = buildAad(input.tenantId, input.projectId, input.workflowId, input.nodeKey)
     const encryptedPayload = encryptPayload(this.key, sanitized.payload, aad)
 
-    // Remove any previous pin for the same owner/node (or same project node if shared).
+    // Remove any previous pin for the same owner/node with the same scope (or same project node if shared).
     const existing = await this.findByWorkflowAndNode(input.workflowId, input.nodeKey)
     for (const prev of existing) {
       if (
         prev.tenantId === input.tenantId &&
         prev.projectId === input.projectId &&
-        (prev.ownerId === input.ownerId || (scope === 'project' && prev.scope === 'project'))
+        ((scope === 'private' && prev.scope === 'private' && prev.ownerId === input.ownerId) ||
+          (scope === 'project' && prev.scope === 'project'))
       ) {
         await this.deleteRaw(prev)
       }
@@ -780,6 +871,7 @@ export class PinDataStore {
 
     let stored: PinSampleDocument
     if (this.docs) {
+      await this.ensureCollection()
       stored = await this.docs.insertOne<PinSampleDocument>(PIN_DATA_COLLECTION, docBody)
     } else {
       stored = {
@@ -789,7 +881,14 @@ export class PinDataStore {
         updatedAt: nowMs,
       }
       this.memory.set(
-        this.compositeKey(input.tenantId, input.projectId, input.workflowId, input.nodeKey),
+        this.compositeKey(
+          input.tenantId,
+          input.projectId,
+          input.workflowId,
+          input.nodeKey,
+          scope,
+          input.ownerId,
+        ),
         stored,
       )
     }

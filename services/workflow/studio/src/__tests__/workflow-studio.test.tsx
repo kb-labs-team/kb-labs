@@ -4,13 +4,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   listBuiltinSchemas,
-  type AiGraphPatchProposal,
-} from '@kb-labs/workflow-contracts';
+  type AiProposalWire,
+} from '@kb-labs/workflow-contracts/authoring';
 import {
   AuthoringApiError,
   createWorkflowAuthoringClient,
+  type PinDataRecordWire,
   type WorkflowAuthoringClient,
-  type WorkflowPinRecord,
 } from '../api/authoring-client';
 import { analyzeWorkflowSourceClient, applyClientYamlPatches } from '../graph/layout';
 import WorkflowStudioPage, { type WorkflowStudioPageProps } from '../pages/WorkflowStudioPage';
@@ -79,9 +79,38 @@ jobs:
           timeoutMs: 30000
 `;
 
+const EMPTY_PERMISSIONS = {
+  secrets: [] as string[],
+  plugins: [] as string[],
+  commands: [] as string[],
+  subWorkflows: [] as string[],
+  usesShell: false,
+  usesWorkspacePatch: false,
+  usesApproval: false,
+  usesWaitEvent: false,
+  isolationProfiles: [] as Array<'strict' | 'balanced' | 'relaxed'>,
+};
+
+function makeEmptyPermissionDiff() {
+  return {
+    addedSecrets: [] as string[],
+    removedSecrets: [] as string[],
+    addedPlugins: [] as string[],
+    removedPlugins: [] as string[],
+    addedCommands: [] as string[],
+    removedCommands: [] as string[],
+    addedSubWorkflows: [] as string[],
+    removedSubWorkflows: [] as string[],
+    addedCapabilities: [] as string[],
+    removedCapabilities: [] as string[],
+    expandsPermissions: false,
+  };
+}
+
 function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): WorkflowAuthoringClient {
   return {
     listWorkflows: vi.fn(async () => ({
+      ok: true as const,
       workflows: [
         {
           workflowId: 'release-pipeline',
@@ -98,7 +127,6 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
           jobCount: 4,
           stepCount: 4,
           manualEnabled: true,
-          externalTriggerCount: 1,
           derivedPermissions: {
             secrets: ['DEPLOY_TOKEN'],
             plugins: ['linter'],
@@ -117,20 +145,21 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
     getSource: vi.fn(async (workflowId: string) => {
       const analysis = analyzeWorkflowSourceClient(DIAMOND_DAG_YAML, workflowId);
       return {
+        ok: true as const,
         workflowId,
         filePath: `.kb/workflows/${workflowId}.yaml`,
-        revision: 'master',
         rawYaml: DIAMOND_DAG_YAML,
         documentHash: 'hash-initial-01',
         parseStatus: analysis.parseStatus,
-        syntaxErrors: analysis.syntaxErrors,
-        unsupportedConstructs: analysis.unsupportedConstructs,
+        syntaxErrors: [],
+        unsupportedConstructs: [],
         validationIssues: analysis.validationIssues,
+        graphProjection: null,
         derivedPermissions: analysis.derivedPermissions,
       };
     }),
     patchPreview: vi.fn(async (workflowId, req) => {
-      const patched = applyClientYamlPatches(req.rawYaml, req.patches);
+      const patched = applyClientYamlPatches(req.rawYaml ?? DIAMOND_DAG_YAML, req.patches ?? []);
       if (!patched.ok) {
         throw new AuthoringApiError({
           status: 422,
@@ -140,24 +169,30 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
       }
       const analysis = analyzeWorkflowSourceClient(patched.rawYaml, workflowId);
       return {
+        ok: true as const,
         rawYaml: patched.rawYaml,
-        documentHash: 'hash-patched-02',
+        documentHash: `hash-patched-${Math.random().toString(36).slice(2, 8)}`,
         changed: patched.rawYaml !== req.rawYaml,
+        changedRanges: [],
         parseStatus: analysis.parseStatus,
-        syntaxErrors: analysis.syntaxErrors,
-        unsupportedConstructs: analysis.unsupportedConstructs,
+        syntaxErrors: [],
+        unsupportedConstructs: [],
         validationIssues: analysis.validationIssues,
+        graphProjection: null,
         derivedPermissions: analysis.derivedPermissions,
       };
     }),
     savePlan: vi.fn(async (workflowId: string, req) => ({
+      ok: true as const,
+      changed: true,
       documentHash: 'hash-saved-03',
-      revision: 'master',
+      derivedPermissions: EMPTY_PERMISSIONS,
+      graphProjection: null,
       plan: {
         planId: 'plan-1',
         projectId: 'proj-1',
         workflowKey: workflowId,
-        baseDocumentHash: req.baseDocumentHash,
+        baseDocumentHash: req.baseDocumentHash ?? 'none',
         targetDocumentHash: 'hash-saved-03',
         status: 'committed' as const,
         steps: [
@@ -172,43 +207,112 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
         updatedAt: new Date().toISOString(),
       },
     })),
-    dryRun: vi.fn(async () => ({
-      ok: true,
+    dryRun: vi.fn(async (workflowId: string) => ({
+      ok: true as const,
+      workflowId,
+      documentHash: 'hash-initial-01',
+      persistedRuns: 0 as const,
+      sideEffectsExecuted: 0 as const,
+      validationIssues: [],
+      derivedPermissions: EMPTY_PERMISSIONS,
+      jobs: [],
       steps: [],
-      warnings: [],
+      summary: {
+        totalJobs: 0,
+        totalSteps: 0,
+        unknownSteps: 0,
+        skippedSteps: 0,
+        simulatedSteps: 0,
+        sandboxRequiredSteps: 0,
+      },
     })),
-    getPins: vi.fn(async () => ({ pins: [] })),
-    putPin: vi.fn(async (_workflowId, nodeKey, body) => ({
+    getPins: vi.fn(async (workflowId: string) => ({ ok: true as const, workflowId, pins: [] })),
+    putPin: vi.fn(async (workflowId, nodeKey, body) => ({
+      ok: true as const,
+      pin: {
+        pinId: 'pin-1',
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        workflowId,
+        nodeKey,
+        ownerId: 'user-1',
+        sourceKind: body.sourceKind ?? 'step_output',
+        sourceId: body.sourceId ?? 'manual',
+        scope: body.scope ?? 'private',
+        ttl: body.ttl ?? 'session',
+        payload: (body.payload ?? {}) as Record<string, unknown>,
+        redactedFieldCount: 0,
+        truncated: false,
+        byteLength: 2,
+        maxDepth: 1,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 86400_000).toISOString(),
+      },
+    })),
+    deletePin: vi.fn(async (workflowId, nodeKey) => ({
+      ok: true as const,
+      deleted: true,
+      workflowId,
       nodeKey,
-      sampleId: 'sample-1',
-      sourceKind: body.sourceKind ?? 'step_output',
-      scope: body.scope ?? 'private',
-      ttl: body.ttl,
-      payload: body.payload,
-      redactedFieldCount: 0,
-      createdAt: new Date().toISOString(),
     })),
-    deletePin: vi.fn(async (_workflowId, nodeKey) => ({ ok: true, nodeKey })),
-    testStep: vi.fn(async (_workflowId, req) => ({
-      ok: true,
-      nodeId: req.nodeId,
+    testStep: vi.fn(async (workflowId, req) => ({
+      ok: true as const,
+      workflowId,
+      jobKey: req.jobKey,
+      stepIndex: req.stepIndex ?? 0,
+      stepKey: req.stepKey ?? 'step-0',
+      nodeId: req.nodeId ?? `step:${req.jobKey}:${req.stepKey ?? 'step-0'}`,
+      status: 'simulated' as const,
       containment: 'simulated' as const,
-      upstreamStepsExecuted: 0,
-      sideEffectsExecuted: 0,
-      output: { ok: true, stdout: 'simulated output' },
+      executed: true,
+      upstreamExecutedCount: 0 as const,
+      sideEffectsExecuted: 0 as const,
+      skippedUpstreamSteps: [],
       durationMs: 18,
+      output: { ok: true, stdout: 'simulated output' },
+      logs: [],
     })),
-    listAiProposals: vi.fn(async () => ({ proposals: [] })),
+    listAiProposals: vi.fn(async (workflowId: string) => ({
+      ok: true as const,
+      workflowId,
+      proposals: [],
+    })),
+    createAiProposal: vi.fn(async (_workflowId, body) => ({
+      ok: true as const,
+      proposal: {
+        proposalId: 'prop-new',
+        projectId: 'proj-1',
+        workflowKey: 'release-pipeline',
+        sourceRevision: body.sourceRevision ?? 'master',
+        baseDocumentHash: body.baseDocumentHash ?? 'hash-initial-01',
+        proposedBy: body.proposedBy ?? 'agent',
+        revision: 1,
+        proposalDigest: 'digest-new-1234',
+        status: 'pending' as const,
+        ops: body.ops,
+        acceptedNodeIds: [],
+        rejectedNodeIds: [],
+        tweaks: {},
+        basePermissions: EMPTY_PERMISSIONS,
+        derivedPermissions: EMPTY_PERMISSIONS,
+        permissionDiff: makeEmptyPermissionDiff(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    })),
     reviewAiProposal: vi.fn(async (_workflowId, proposalId, body) => ({
+      ok: true as const,
       proposal: {
         proposalId,
         projectId: 'proj-1',
         workflowKey: 'release-pipeline',
         sourceRevision: 'master',
-        baseDocumentHash: body.baseDocumentHash,
+        baseDocumentHash: 'hash-initial-01',
+        proposedBy: 'agent',
+        revision: (body.expectedRevision ?? 1) + 1,
         proposalDigest: 'digest-abc123456789',
         status: 'pending' as const,
-        operations: [
+        ops: [
           {
             opId: 'op-1',
             kind: 'add_step' as const,
@@ -217,34 +321,30 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
             summary: 'Add security scan step',
           },
         ],
-        acceptedOpIds: body.acceptedOpIds,
-        rejectedOpIds: body.rejectedOpIds,
+        acceptedNodeIds: body.acceptNodeIds ?? [],
+        rejectedNodeIds: body.rejectNodeIds ?? [],
+        tweaks: body.tweaks ?? {},
+        basePermissions: EMPTY_PERMISSIONS,
+        derivedPermissions: EMPTY_PERMISSIONS,
+        permissionDiff: makeEmptyPermissionDiff(),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       },
-      recalculatedPermissions: {
-        secrets: [],
-        plugins: [],
-        commands: [],
-        subWorkflows: [],
-        usesShell: false,
-        usesWorkspacePatch: false,
-        usesApproval: false,
-        usesWaitEvent: false,
-        isolationProfiles: [],
-      },
-      approvalInvalidated: Boolean(body.invalidateApproval),
+      approvalInvalidated: false,
     })),
     approveAiProposal: vi.fn(async (_workflowId, proposalId, body) => ({
+      ok: true as const,
       proposal: {
         proposalId,
         projectId: 'proj-1',
         workflowKey: 'release-pipeline',
         sourceRevision: 'master',
-        baseDocumentHash: body.baseDocumentHash,
-        proposalDigest: body.proposalDigest,
-        status: 'applied' as const,
-        operations: [
+        baseDocumentHash: 'hash-initial-01',
+        proposedBy: 'agent',
+        revision: (body.expectedRevision ?? 1) + 1,
+        proposalDigest: body.expectedDigest,
+        status: 'approved' as const,
+        ops: [
           {
             opId: 'op-1',
             kind: 'add_step' as const,
@@ -253,16 +353,29 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
             summary: 'Add security scan step',
           },
         ],
-        acceptedOpIds: body.acceptedOpIds,
-        rejectedOpIds: body.rejectedOpIds,
+        acceptedNodeIds: ['step:prepare:scan'],
+        rejectedNodeIds: [],
+        tweaks: {},
+        basePermissions: EMPTY_PERMISSIONS,
+        derivedPermissions: EMPTY_PERMISSIONS,
+        permissionDiff: makeEmptyPermissionDiff(),
+        approvedBy: 'operator-1',
+        approvedAt: new Date().toISOString(),
+        draftPatchPath: '.kb/drafts/prop-1.yaml',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       },
-      draftRawYaml: DIAMOND_DAG_YAML,
-      draftDocumentHash: 'hash-ai-applied-99',
-      derivedPermissions: analyzeWorkflowSourceClient(DIAMOND_DAG_YAML, 'release-pipeline').derivedPermissions,
+      approvalReceipt: {
+        approvedBy: 'operator-1',
+        approvedAt: new Date().toISOString(),
+        proposalDigest: body.expectedDigest,
+        baseDocumentHash: 'hash-initial-01',
+        draftPatchPath: '.kb/drafts/prop-1.yaml',
+      },
+      draftPatchPath: '.kb/drafts/prop-1.yaml',
     })),
     checkRerunCompatibility: vi.fn(async (_workflowId, body) => ({
+      ok: true as const,
       mode: body.mode,
       compatible: true,
       reusableJobIds: ['prepare', 'lint'],
@@ -281,25 +394,52 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
         authorizationValid: true,
       },
     })),
-    publishPreview: vi.fn(async () => ({
+    publishPreview: vi.fn(async (workflowId: string) => ({
+      ok: true as const,
+      workflowId,
+      documentHash: 'hash-initial-01',
       artifactDigest: 'sha256:clean-artifact-001',
-      packageName: 'release-pipeline',
-      version: '1.0.0',
-      channel: 'candidate',
-      triggersForcedDisabled: true,
-      strippedFields: ['pinData', 'connectionId'],
+      canPublish: true,
       findings: [],
-      permissionDiff: [
-        {
-          capability: 'DEPLOY_TOKEN',
-          kind: 'secret' as const,
-          declared: true,
-          derived: true,
-          mismatch: false,
+      permissionDiff: {
+        hasMismatch: false,
+        added: [],
+        removed: [],
+        declared: ['DEPLOY_TOKEN'],
+        derived: ['DEPLOY_TOKEN'],
+        missingDeclaredSecrets: [],
+        missingDeclaredPlugins: [],
+        missingDeclaredCommands: [],
+        missingDeclaredSubWorkflows: [],
+        missingDeclaredCapabilities: [],
+        extraDeclaredSecrets: [],
+        extraDeclaredPlugins: [],
+        extraDeclaredCommands: [],
+        extraDeclaredSubWorkflows: [],
+      },
+      derivedPermissions: EMPTY_PERMISSIONS,
+      declaredPermissions: { secrets: ['DEPLOY_TOKEN'] },
+      triggerTemplate: {},
+      artifact: {
+        files: ['workflow.yaml'],
+        metadata: {
+          name: 'release-pipeline',
+          version: '1.0.0',
+          channel: 'candidate',
+          strippedFields: ['pinData', 'connectionId'],
         },
-      ],
-      hasBlockingFindings: false,
-      hasPermissionMismatch: false,
+        enabled: false as const,
+        hasReadme: true,
+      },
+    })),
+    rerunRun: vi.fn(async (runId: string) => ({
+      runId: `${runId}-rerun-1`,
+      status: 'queued',
+    })),
+    restartRun: vi.fn(async (runId: string, body) => ({
+      runId: `${runId}-restart-1`,
+      status: 'queued',
+      ...(body?.fromStepId ? { fromStepId: body.fromStepId } : {}),
     })),
     ...overrides,
   };
@@ -445,15 +585,16 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
       getSource: vi.fn(async (workflowId: string) => {
         const analysis = analyzeWorkflowSourceClient(freshRemoteYaml, workflowId);
         return {
+          ok: true as const,
           workflowId,
           filePath: `.kb/workflows/${workflowId}.yaml`,
-          revision: 'master',
           rawYaml: freshRemoteYaml,
           documentHash: 'hash-remote-99',
           parseStatus: analysis.parseStatus,
-          syntaxErrors: analysis.syntaxErrors,
-          unsupportedConstructs: analysis.unsupportedConstructs,
+          syntaxErrors: [],
+          unsupportedConstructs: [],
           validationIssues: analysis.validationIssues,
+          graphProjection: null,
           derivedPermissions: analysis.derivedPermissions,
         };
       }),
@@ -501,7 +642,79 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
   it('7. CSRF client forwards credentials: include and x-csrf-token from kb_csrf/csrf-token on mutations', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), init });
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith('/pins/trigger') && init?.method === 'PUT') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pin: {
+              pinId: 'pin-1',
+              tenantId: 't1',
+              projectId: 'proj-alpha',
+              workflowId: 'release-pipeline',
+              nodeKey: 'trigger',
+              ownerId: 'u1',
+              scope: 'private',
+              ttl: '24h',
+              sourceKind: 'delivery',
+              sourceId: 'manual',
+              payload: { ok: true },
+              redactedFieldCount: 0,
+              truncated: false,
+              byteLength: 11,
+              maxDepth: 1,
+              createdAt: '2026-12-26T00:00:00.000Z',
+              expiresAt: '2026-12-27T00:00:00.000Z',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/pins/trigger') && init?.method === 'DELETE') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            deleted: true,
+            workflowId: 'release-pipeline',
+            nodeKey: 'trigger',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/publish-preview')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            workflowId: 'release-pipeline',
+            documentHash: 'h1',
+            artifactDigest: 'd1',
+            canPublish: true,
+            findings: [],
+            permissionDiff: {
+              hasMismatch: false,
+              added: [],
+              removed: [],
+              declared: [],
+              derived: [],
+              missingDeclaredSecrets: [],
+              missingDeclaredPlugins: [],
+              missingDeclaredCommands: [],
+              missingDeclaredSubWorkflows: [],
+              missingDeclaredCapabilities: [],
+              extraDeclaredSecrets: [],
+              extraDeclaredPlugins: [],
+              extraDeclaredCommands: [],
+              extraDeclaredSubWorkflows: [],
+            },
+            derivedPermissions: EMPTY_PERMISSIONS,
+            declaredPermissions: null,
+            triggerTemplate: {},
+            artifact: { files: ['workflow.yaml'], metadata: {}, enabled: false, hasReadme: false },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       return new Response(JSON.stringify({ ok: true, workflows: [] }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -540,7 +753,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     expect((calls[3]?.init?.headers as Record<string, string>)['x-csrf-token']).toBe('tok-alt-456');
   });
 
-  it('8. Workflow Gallery renders project workflows when no :workflowId is present and New workflow opens a draft', async () => {
+  it('8. Workflow Gallery renders project workflows when no :workflowId is present and New workflow sends createNew: true on first save', async () => {
     const client = createMockClient();
     renderStudio({ authoringClient: client }, '/p/workflows/studio');
 
@@ -555,15 +768,32 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     await waitFor(() => {
       expect(screen.getByTestId('workflow-canvas')).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByTestId('open-save-drawer-btn'));
+    fireEvent.click(screen.getByTestId('confirm-save-btn'));
+
+    await waitFor(() => {
+      expect(client.savePlan).toHaveBeenCalledWith(
+        expect.stringMatching(/^workflow-/),
+        expect.objectContaining({ createNew: true }),
+      );
+    });
+    const saveArg = vi.mocked(client.savePlan).mock.calls[0]![1];
+    expect(saveArg.baseDocumentHash).toBeUndefined();
   });
 
   it('9. Pin Data tab shows server-redacted pills with original types, TTL selector, drift warning, and Delete', async () => {
     const client = createMockClient();
-    const initialPins: Record<string, WorkflowPinRecord> = {
+    const initialPins: Record<string, PinDataRecordWire> = {
       trigger: {
+        pinId: 'smp-1',
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        workflowId: 'release-pipeline',
         nodeKey: 'trigger',
-        sampleId: 'smp-1',
+        ownerId: 'user-1',
         sourceKind: 'delivery',
+        sourceId: 'del-1',
         scope: 'private',
         ttl: '24h',
         payload: {
@@ -582,12 +812,12 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
           },
         },
         redactedFieldCount: 2,
-        drift: {
-          stale: true,
-          addedFields: ['ref'],
-          removedFields: ['legacy'],
-        },
+        truncated: false,
+        byteLength: 120,
+        maxDepth: 2,
+        stale: true,
         createdAt: '2026-12-26T00:00:00.000Z',
+        expiresAt: '2026-12-27T00:00:00.000Z',
       },
     };
 
@@ -630,16 +860,27 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     });
   });
 
-  it('10. Test this step shows containment badge, 0 upstream steps executed, synthetic event input, and output preview', async () => {
+  it('10. Test this step sends stepKey + stepIndex and shows containment badge, 0 upstream steps executed, and output preview', async () => {
     const client = createMockClient({
-      testStep: vi.fn(async (_id, req) => ({
-        ok: true,
-        nodeId: req.nodeId,
+      testStep: vi.fn(async (workflowId, req) => ({
+        ok: true as const,
+        workflowId,
+        jobKey: req.jobKey,
+        stepIndex: req.stepIndex ?? 0,
+        stepKey: req.stepKey ?? 'wait-ci',
+        nodeId: req.nodeId ?? 'step:test:wait-ci',
+        status: 'synthetic_decision' as const,
         containment: 'synthetic_decision' as const,
-        upstreamStepsExecuted: 0,
-        sideEffectsExecuted: 0,
-        output: { matched: true, conclusion: req.syntheticEvent?.conclusion },
+        executed: true,
+        upstreamExecutedCount: 0 as const,
+        sideEffectsExecuted: 0 as const,
+        skippedUpstreamSteps: [],
+        output: {
+          matched: true,
+          conclusion: (req.syntheticDecision as { conclusion?: string } | undefined)?.conclusion,
+        },
         durationMs: 9,
+        logs: [],
       })),
     });
 
@@ -661,7 +902,14 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     fireEvent.click(screen.getByTestId('test-this-step-btn'));
 
     await waitFor(() => {
-      expect(client.testStep).toHaveBeenCalledTimes(1);
+      expect(client.testStep).toHaveBeenCalledWith(
+        'release-pipeline',
+        expect.objectContaining({
+          jobKey: 'test',
+          stepKey: 'wait-ci',
+          stepIndex: 0,
+        }),
+      );
       expect(screen.getByTestId('test-step-output').textContent).toContain('"matched": true');
     });
 
@@ -672,16 +920,18 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     );
   });
 
-  it('11. AI Visual Graph Diff blocks accepting node with rejected dependency and warns on Tweak invalidation', async () => {
-    const proposal: AiGraphPatchProposal = {
+  it('11. AI Visual Graph Diff uses canonical wire fields, blocks rejected dependency, warns on Tweak, and handles 409 PROPOSAL_CONFLICT', async () => {
+    const proposal: AiProposalWire = {
       proposalId: 'prop-1',
       projectId: 'proj-1',
       workflowKey: 'release-pipeline',
       sourceRevision: 'master',
       baseDocumentHash: 'hash-initial-01',
+      proposedBy: 'agent',
+      revision: 2,
       proposalDigest: 'sha256:prop-digest-1234',
       status: 'pending',
-      operations: [
+      ops: [
         {
           opId: 'op-dep',
           kind: 'add_step',
@@ -699,20 +949,30 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
           summary: 'Gate deploy on approval',
         },
       ],
-      acceptedOpIds: [],
-      rejectedOpIds: [],
-      permissionDiffSummary: {
+      acceptedNodeIds: [],
+      rejectedNodeIds: [],
+      tweaks: {},
+      basePermissions: EMPTY_PERMISSIONS,
+      derivedPermissions: EMPTY_PERMISSIONS,
+      permissionDiff: {
+        ...makeEmptyPermissionDiff(),
         addedSecrets: ['AUDIT_TOKEN'],
-        removedSecrets: [],
         addedCapabilities: ['approval'],
-        removedCapabilities: [],
         expandsPermissions: true,
       },
       createdAt: '2026-12-26T00:00:00.000Z',
       updatedAt: '2026-12-26T00:00:00.000Z',
     };
 
-    const client = createMockClient();
+    const client = createMockClient({
+      approveAiProposal: vi.fn(async () => {
+        throw new AuthoringApiError({
+          status: 409,
+          code: 'PROPOSAL_CONFLICT',
+          message: 'Proposal changed concurrently',
+        });
+      }),
+    });
     renderStudio({
       workflowId: 'release-pipeline',
       initialYaml: DIAMOND_DAG_YAML,
@@ -732,8 +992,19 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     fireEvent.click(screen.getByTestId('ai-accept-op-child'));
     expect(screen.getByTestId('ai-dependency-block-error')).toBeTruthy();
 
-    // Accept dependency, then Tweak -> approval invalidation warning + live recalculated permissions
+    // Accept dependency, verify canonical CAS fields sent
     fireEvent.click(screen.getByTestId('ai-accept-op-dep'));
+    expect(client.reviewAiProposal).toHaveBeenLastCalledWith(
+      'release-pipeline',
+      'prop-1',
+      expect.objectContaining({
+        expectedRevision: 2,
+        expectedDigest: 'sha256:prop-digest-1234',
+        acceptNodeIds: ['step:prepare:checkout'],
+      }),
+    );
+
+    // Tweak -> approval invalidation warning + live recalculated permissions
     fireEvent.click(screen.getByTestId('ai-tweak-op-dep'));
     fireEvent.change(screen.getByTestId('ai-tweak-input-op-dep'), {
       target: { value: '{"uses":"builtin:shell","command":"echo tweaked"}' },
@@ -742,6 +1013,13 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
 
     expect(screen.getByTestId('ai-tweak-invalidated-warning')).toBeTruthy();
     expect(screen.getByTestId('ai-recalculated-permissions').textContent).toContain('AUDIT_TOKEN');
+
+    // Approve hitting 409 PROPOSAL_CONFLICT surfaces honest error & reloads
+    fireEvent.click(screen.getByTestId('ai-approve-apply-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-proposal-error').textContent).toContain('updated concurrently');
+      expect(client.listAiProposals).toHaveBeenCalledWith('release-pipeline');
+    });
   });
 
   it('12. Honest Parallel DAG Heatmap renders N/A instead of $0.00 when metering is missing and marks critical path', () => {
@@ -781,7 +1059,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     expect(screen.getByTestId('live-run-banner').textContent).toContain('run-99');
   });
 
-  it('13. 3-mode Rerun modal checks compatibility and previews reusableNodeIds vs invalidatedNodeIds', async () => {
+  it('13. 3-mode Rerun modal checks canonical compatibility route and invokes real restart/rerun endpoints on confirm', async () => {
     const client = createMockClient();
     renderStudio({
       workflowId: 'release-pipeline',
@@ -801,59 +1079,85 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
 
     await waitFor(() => {
       expect(screen.getByTestId('rerun-modal')).toBeTruthy();
-      expect(screen.getByTestId('rerun-mode-replay_original')).toBeTruthy();
-      expect(screen.getByTestId('rerun-mode-run_again')).toBeTruthy();
-      expect(screen.getByTestId('rerun-mode-rerun_from_here')).toBeTruthy();
       expect(screen.getByTestId('rerun-reusable-list').textContent).toContain('step:prepare:checkout');
       expect(screen.getByTestId('rerun-invalidated-list').textContent).toContain('step:deploy:publish');
     });
+
+    fireEvent.click(screen.getByTestId('rerun-confirm-btn'));
+    await waitFor(() => {
+      expect(client.restartRun).toHaveBeenCalledWith('run-77', {});
+      expect(screen.getByTestId('rerun-success-notice').textContent).toContain('run-77-restart-1');
+    });
+
+    fireEvent.click(screen.getByTestId('rerun-mode-run_again'));
+    await waitFor(() => {
+      expect((screen.getByTestId('rerun-confirm-btn') as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId('rerun-confirm-btn'));
+    await waitFor(() => {
+      expect(client.rerunRun).toHaveBeenCalledWith('run-77', { failedOnly: false });
+      expect(screen.getByTestId('rerun-success-notice').textContent).toContain('run-77-rerun-1');
+    });
   });
 
-  it('14. Publish Review Drawer disables Publish candidate when secret or local-path blocking findings exist', async () => {
-    const client = createMockClient({
-      publishPreview: vi.fn(async () => ({
+  it('14. Publish Review Drawer consumes canonical permissionDiff object, blocks on mismatches, and shows honest awaiting-registry notice when clean', async () => {
+    const blockedClient = createMockClient({
+      publishPreview: vi.fn(async (workflowId) => ({
+        ok: true as const,
+        workflowId,
+        documentHash: 'h1',
         artifactDigest: 'sha256:blocked-001',
-        packageName: 'release-pipeline',
-        version: '1.0.0',
-        channel: 'candidate',
-        triggersForcedDisabled: true,
-        strippedFields: ['pinData'],
+        canPublish: false,
         findings: [
           {
-            id: 'f-1',
+            code: 'HARDCODED_SECRET',
             severity: 'blocking' as const,
-            category: 'secret' as const,
             file: 'workflow.yaml',
             line: 12,
             message: 'Hardcoded API token detected',
+            snippet: 'token: ***',
           },
           {
-            id: 'f-2',
+            code: 'LOCAL_ABSOLUTE_PATH',
             severity: 'blocking' as const,
-            category: 'local_path' as const,
             file: 'README.md',
             line: 4,
             message: 'Local path /Users/dev/project detected',
+            snippet: '/Users/dev/project',
           },
         ],
-        permissionDiff: [
-          {
-            capability: 'builtin:shell',
-            kind: 'shell' as const,
-            declared: false,
-            derived: true,
-            mismatch: true,
-          },
-        ],
-        hasBlockingFindings: true,
-        hasPermissionMismatch: true,
+        permissionDiff: {
+          hasMismatch: true,
+          added: ['builtin:shell'],
+          removed: [],
+          declared: [],
+          derived: ['builtin:shell'],
+          missingDeclaredSecrets: [],
+          missingDeclaredPlugins: [],
+          missingDeclaredCommands: [],
+          missingDeclaredSubWorkflows: [],
+          missingDeclaredCapabilities: ['builtin:shell'],
+          extraDeclaredSecrets: [],
+          extraDeclaredPlugins: [],
+          extraDeclaredCommands: [],
+          extraDeclaredSubWorkflows: [],
+        },
+        derivedPermissions: EMPTY_PERMISSIONS,
+        declaredPermissions: null,
+        triggerTemplate: {},
+        artifact: {
+          files: ['workflow.yaml'],
+          metadata: { name: 'release-pipeline', version: '1.0.0', channel: 'candidate' },
+          enabled: false as const,
+          hasReadme: true,
+        },
       })),
     });
 
     renderStudio({
       workflowId: 'release-pipeline',
       initialYaml: DIAMOND_DAG_YAML,
-      authoringClient: client,
+      authoringClient: blockedClient,
     });
 
     fireEvent.click(screen.getByTestId('open-publish-btn'));
@@ -866,6 +1170,23 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
       expect(screen.getByTestId('publish-permission-diff').textContent).toContain('Mismatch');
       expect((screen.getByTestId('publish-candidate-btn') as HTMLButtonElement).disabled).toBe(true);
     });
+
+    cleanup();
+
+    const cleanClient = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      authoringClient: cleanClient,
+    });
+
+    fireEvent.click(screen.getByTestId('open-publish-btn'));
+    await waitFor(() => {
+      expect((screen.getByTestId('publish-candidate-btn') as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId('publish-candidate-btn'));
+    expect(screen.getByTestId('publish-status-notice').textContent).toContain('Marketplace registry');
+    expect(screen.getByTestId('publish-review-drawer')).toBeTruthy();
   });
 
   it('15. Russian locale renders natural copy with Нет данных instead of $0.00', () => {
@@ -888,5 +1209,136 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     expect(screen.getByTestId('open-publish-btn').textContent).toContain('Публикация в маркетплейс');
     expect(screen.getByTestId('heatmap-total-cost').textContent).toContain('Нет данных');
     expect(screen.getByTestId('heatmap-total-cost').textContent).not.toContain('$0.00');
+  });
+
+  it('16. pins baseDocumentHash to the last known disk hash across consecutive visual edits', async () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      authoringClient: client,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('step-node-step:prepare:checkout')).toBeTruthy();
+    });
+
+    // Edit 1: insert approval step
+    fireEvent.click(screen.getByTestId('open-step-palette-btn'));
+    fireEvent.click(screen.getByTestId('palette-item-builtin:approval'));
+    await waitFor(() => expect(client.patchPreview).toHaveBeenCalledTimes(1));
+
+    // Edit 2: insert gate step — baseDocumentHash MUST remain 'hash-initial-01', NOT the draft hash!
+    fireEvent.click(screen.getByTestId('open-step-palette-btn'));
+    fireEvent.click(screen.getByTestId('palette-item-builtin:gate'));
+    await waitFor(() => expect(client.patchPreview).toHaveBeenCalledTimes(2));
+
+    const firstReq = vi.mocked(client.patchPreview).mock.calls[0]![1];
+    const secondReq = vi.mocked(client.patchPreview).mock.calls[1]![1];
+    expect(firstReq.baseDocumentHash).toBe('hash-initial-01');
+    expect(secondReq.baseDocumentHash).toBe('hash-initial-01');
+  });
+
+  it('17. ignores global ⌘Z / ⌘K / Esc shortcuts inside editable inputs and restores dialog focus on Escape', async () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      initialSplitYamlOpen: true,
+      authoringClient: client,
+    });
+
+    // Select a step so an input is focused
+    fireEvent.click(screen.getByTestId('step-node-step:prepare:checkout'));
+    const nameInput = screen.getByTestId('step-name-input');
+    nameInput.focus();
+
+    fireEvent.keyDown(nameInput, { key: 'k', metaKey: true });
+    expect(screen.queryByTestId('step-palette')).toBeNull();
+
+    // Open Save drawer via trigger button, then close with Escape -> focus returns to trigger!
+    const triggerBtn = screen.getByTestId('open-save-drawer-btn');
+    triggerBtn.focus();
+    fireEvent.click(triggerBtn);
+    await waitFor(() => expect(screen.getByTestId('save-summary-drawer')).toBeTruthy());
+
+    fireEvent.keyDown(screen.getByTestId('save-summary-drawer'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('save-summary-drawer')).toBeNull());
+    expect(document.activeElement).toBe(triggerBtn);
+  });
+
+  it('18. formats singular/plural EN & RU labels cleanly across Gallery and Canvas', async () => {
+    const pluralClient = createMockClient({
+      listWorkflows: vi.fn(async () => ({
+        ok: true as const,
+        workflows: [
+          {
+            workflowId: 'single-job',
+            fileName: 'single-job.yaml',
+            filePath: '.kb/workflows/single-job.yaml',
+            name: 'single-job',
+            version: '1.0.0',
+            documentHash: 'h-single',
+            parseStatus: 'valid' as const,
+            syntaxErrorCount: 0,
+            unsupportedConstructCount: 0,
+            validationErrorCount: 1,
+            jobCount: 1,
+            stepCount: 1,
+            manualEnabled: true,
+            derivedPermissions: {
+              ...EMPTY_PERMISSIONS,
+              usesShell: true,
+            },
+            updatedAt: '2026-12-26T00:00:00.000Z',
+          },
+        ],
+      })),
+    });
+
+    renderStudio({ authoringClient: pluralClient, locale: 'en' }, '/p/workflows/studio');
+    await waitFor(() => expect(screen.getByTestId('gallery-card-single-job')).toBeTruthy());
+    const enCard = screen.getByTestId('gallery-card-single-job').textContent ?? '';
+    expect(enCard).toContain('1 job · 1 step');
+    expect(enCard).toContain('1 permission');
+    expect(enCard).toContain('1 validation issue');
+    cleanup();
+
+    renderStudio({ authoringClient: pluralClient, locale: 'ru' }, '/p/workflows/studio');
+    await waitFor(() => expect(screen.getByTestId('gallery-card-single-job')).toBeTruthy());
+    const ruCard = screen.getByTestId('gallery-card-single-job').textContent ?? '';
+    expect(ruCard).toContain('1 задача · 1 шаг');
+    expect(ruCard).toContain('1 право');
+    expect(ruCard).toContain('1 ошибка проверки');
+    cleanup();
+
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      locale: 'en',
+      authoringClient: pluralClient,
+    });
+    expect(screen.getByTestId('job-node-job:prepare').textContent).toContain('1 output');
+    expect(screen.getByTestId('job-node-job:prepare').textContent).not.toMatch(/\b1 outputs\b/);
+    expect(screen.getByTestId('studio-header').textContent).not.toContain('Workflows /');
+  });
+
+  it('19. auto-opens YAML editor and shows diagnostic card when invalid YAML has no prior projection', () => {
+    const brokenYaml = 'name: legacy-broken\njobs:\n  broken:\n    steps: [\n';
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'legacy-broken',
+      initialYaml: brokenYaml,
+      authoringClient: client,
+    });
+
+    expect(screen.getByTestId('invalid-yaml-diagnostic')).toBeTruthy();
+    expect(screen.getByTestId('invalid-yaml-error-list')).toBeTruthy();
+    expect(screen.getByTestId('yaml-editor-pane')).toBeTruthy();
+
+    // Closing YAML pane shows primary CTA to reopen it
+    fireEvent.click(screen.getByTestId('toggle-yaml-btn'));
+    expect(screen.queryByTestId('yaml-editor-pane')).toBeNull();
+    fireEvent.click(screen.getByTestId('open-yaml-from-empty-btn'));
+    expect(screen.getByTestId('yaml-editor-pane')).toBeTruthy();
   });
 });

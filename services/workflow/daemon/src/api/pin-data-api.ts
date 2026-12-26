@@ -4,7 +4,6 @@
  * Sanitized, encrypted, private-by-default Pin Data REST API (ADR-0072 §3.1, S-452).
  */
 
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -13,6 +12,7 @@ import { createErrorEnvelope, type IDocumentDatabase, type ILogger } from '@kb-l
 import type { ForwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import {
+  AUTHORING_ROUTES,
   PinDataScopeSchema,
   PinDataSourceKindSchema,
   PinDataTtlSchema,
@@ -21,6 +21,8 @@ import {
   type PinDataTtl,
 } from '@kb-labs/workflow-contracts';
 import {
+  computeContractFingerprint,
+  parseWorkflowSource,
   PinDataAccessError,
   PinDataStore,
   type PinDataActor,
@@ -106,7 +108,8 @@ function actorFromIdentity(
   const hasSharePerm =
     hasOperatorAssurance &&
     (permissionSetAllows(auth.permissions, PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE) ||
-      permissionSetAllows(auth.permissions, PERMISSIONS.WORKFLOWS_WRITE));
+      permissionSetAllows(auth.permissions, 'workflows:admin') ||
+      permissionSetAllows(auth.permissions, 'pins:share'));
 
   return {
     tenantId: auth.namespaceId,
@@ -122,14 +125,98 @@ function toPublicPinView(record: PinDataRecord): Omit<PinDataRecord, 'expiresAtM
   return rest;
 }
 
-async function computeDiskFingerprint(workflowsDir: string, workflowId: string): Promise<string | undefined> {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeStepContract(step: Record<string, unknown>): Record<string, unknown> {
+  const uses =
+    typeof step.uses === 'string'
+      ? step.uses
+      : typeof step.run === 'string'
+        ? 'builtin:shell'
+        : null;
+  const withKeys = isPlainObject(step.with) ? Object.keys(step.with).sort() : [];
+  return {
+    uses,
+    withKeys,
+    ...(typeof step.version === 'string' ? { version: step.version } : {}),
+  };
+}
+
+async function computeStepContractFingerprint(
+  workflowsDir: string,
+  workflowId: string,
+  nodeKey?: string,
+): Promise<string | undefined> {
+  if (!nodeKey) {
+    return undefined;
+  }
   const stem = workflowId.replace(/\.(?:yaml|yml)$/, '');
+  let content: string | undefined;
   for (const fileName of [`${stem}.yaml`, `${stem}.yml`]) {
     try {
-      const content = await readFile(resolve(workflowsDir, fileName), 'utf8');
-      return createHash('sha256').update(content, 'utf8').digest('hex');
+      content = await readFile(resolve(workflowsDir, fileName), 'utf8');
+      break;
     } catch {
       // Try next extension.
+    }
+  }
+  if (!content) {
+    return undefined;
+  }
+
+  const parsed = parseWorkflowSource(content);
+  if (parsed.parseStatus === 'invalid' || !isPlainObject(parsed.specPreview)) {
+    return undefined;
+  }
+  const jobs = isPlainObject(parsed.specPreview.jobs) ? parsed.specPreview.jobs : undefined;
+  if (!jobs) {
+    return undefined;
+  }
+
+  let targetJobKey: string | undefined;
+  let targetStepKey: string | undefined;
+  if (nodeKey.startsWith('step:')) {
+    const rest = nodeKey.slice('step:'.length);
+    const sep = rest.indexOf(':');
+    if (sep > 0) {
+      targetJobKey = rest.slice(0, sep);
+      targetStepKey = rest.slice(sep + 1);
+    }
+  } else if (nodeKey.startsWith('job:')) {
+    targetJobKey = nodeKey.slice('job:'.length);
+  } else if (nodeKey.includes(':')) {
+    const sep = nodeKey.indexOf(':');
+    targetJobKey = nodeKey.slice(0, sep);
+    targetStepKey = nodeKey.slice(sep + 1);
+  } else {
+    targetStepKey = nodeKey;
+  }
+
+  for (const [jobKey, rawJob] of Object.entries(jobs)) {
+    if (targetJobKey && jobKey !== targetJobKey) {
+      continue;
+    }
+    if (!isPlainObject(rawJob)) {
+      continue;
+    }
+    const steps = Array.isArray(rawJob.steps) ? rawJob.steps : [];
+    if (!targetStepKey && targetJobKey === jobKey) {
+      return computeContractFingerprint({
+        jobKey,
+        steps: steps
+          .filter(isPlainObject)
+          .map((step) => ({
+            id: typeof step.id === 'string' ? step.id : null,
+            ...normalizeStepContract(step),
+          })),
+      });
+    }
+    for (const rawStep of steps) {
+      if (isPlainObject(rawStep) && rawStep.id === targetStepKey) {
+        return computeContractFingerprint(normalizeStepContract(rawStep));
+      }
     }
   }
   return undefined;
@@ -168,7 +255,7 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
 
   // GET /api/v1/workflows/:id/pins
   server.get<{ Params: WorkflowParams; Querystring: ListPinsQuery }>(
-    '/api/v1/workflows/:id/pins',
+    `/api/v1${AUTHORING_ROUTES.PINS}`,
     {
       schema: {
         tags: ['Workflow Pin Data'],
@@ -203,7 +290,8 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
         request.headers as ForwardedIdentityHeaders,
       );
       const currentFingerprint =
-        request.query.contractFingerprint ?? (await computeDiskFingerprint(workflowsDir, workflowId));
+        request.query.contractFingerprint ??
+        (await computeStepContractFingerprint(workflowsDir, workflowId, request.query.nodeKey));
 
       return observability.observeOperation('workflow.pins.list', async () => {
         if (request.query.nodeKey !== undefined) {
@@ -242,13 +330,24 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
           }
         }
 
-        const pins = await pinStore.listPins(workflowId, actor, {
-          ...(currentFingerprint ? { currentContractFingerprint: currentFingerprint } : {}),
-        });
+        const pins = await pinStore.listPins(workflowId, actor);
+        const enriched = await Promise.all(
+          pins.map(async (pin) => {
+            const fp =
+              request.query.contractFingerprint ??
+              (await computeStepContractFingerprint(workflowsDir, workflowId, pin.nodeKey));
+            const stale =
+              pin.contractFingerprint && fp
+                ? pin.contractFingerprint !== fp
+                : pin.stale;
+            const pub = toPublicPinView(pin);
+            return stale !== undefined ? { ...pub, stale } : pub;
+          }),
+        );
         return {
           ok: true,
           workflowId,
-          pins: pins.map(toPublicPinView),
+          pins: enriched,
         };
       });
     },
@@ -256,7 +355,7 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
 
   // GET /api/v1/workflows/:id/pins/:nodeKey
   server.get<{ Params: PinNodeParams; Querystring: { contractFingerprint?: string } }>(
-    '/api/v1/workflows/:id/pins/:nodeKey',
+    `/api/v1${AUTHORING_ROUTES.PIN_DETAIL}`,
     {
       schema: {
         tags: ['Workflow Pin Data'],
@@ -291,7 +390,8 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
         request.headers as ForwardedIdentityHeaders,
       );
       const currentFingerprint =
-        request.query.contractFingerprint ?? (await computeDiskFingerprint(workflowsDir, workflowId));
+        request.query.contractFingerprint ??
+        (await computeStepContractFingerprint(workflowsDir, workflowId, nodeKey));
 
       try {
         const pin = await pinStore.getPin(workflowId, nodeKey, actor, {
@@ -321,7 +421,7 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
 
   // PUT /api/v1/workflows/:id/pins/:nodeKey
   server.put<{ Params: PinNodeParams; Body: PutPinBody }>(
-    '/api/v1/workflows/:id/pins/:nodeKey',
+    `/api/v1${AUTHORING_ROUTES.PIN_DETAIL}`,
     {
       schema: {
         tags: ['Workflow Pin Data'],
@@ -414,7 +514,7 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
       const contractFingerprint =
         typeof body.contractFingerprint === 'string' && body.contractFingerprint.trim().length > 0
           ? body.contractFingerprint.trim()
-          : await computeDiskFingerprint(workflowsDir, workflowId);
+          : await computeStepContractFingerprint(workflowsDir, workflowId, nodeKey);
 
       return observability.observeOperation('workflow.pins.put', async () => {
         const stored = await pinStore.putPin({
@@ -443,7 +543,7 @@ export function registerPinDataAPI(options: RegisterPinDataAPIOptions): void {
 
   // DELETE /api/v1/workflows/:id/pins/:nodeKey
   server.delete<{ Params: PinNodeParams }>(
-    '/api/v1/workflows/:id/pins/:nodeKey',
+    `/api/v1${AUTHORING_ROUTES.PIN_DETAIL}`,
     {
       schema: {
         tags: ['Workflow Pin Data'],

@@ -2,17 +2,19 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   getWorkflowStatusPresentation,
   type GraphValidationIssue,
+  type SourceSyntaxError,
   type UnsupportedYamlConstruct,
-} from '@kb-labs/workflow-contracts';
-import { AlertTriangle, Clock, GitCompare, Plus, RotateCcw, Shield, Zap } from 'lucide-react';
+} from '@kb-labs/workflow-contracts/authoring';
+import { AlertTriangle, Clock, Code2, GitCompare, Plus, RotateCcw, Shield, Zap } from 'lucide-react';
 import type { DryRunResponse } from '../api/authoring-client';
-import type {
-  ClientGraphEdge,
-  ClientGraphProjection,
-  ClientJobNode,
-  ClientStepNode,
+import {
+  ROW_GAP,
+  type ClientGraphEdge,
+  type ClientGraphProjection,
+  type ClientJobNode,
+  type ClientStepNode,
 } from '../graph/layout';
-import type { TranslateFn } from '../i18n/messages';
+import { formatPlural, type StudioLocale, type TranslateFn } from '../i18n/messages';
 import type { LiveRunOverlay, StudioLayers, StudioMode } from '../state/use-studio-store';
 import type { AiDiffBadgeKind } from './AiProposalDrawer';
 import styles from '../styles/studio.module.css';
@@ -20,20 +22,24 @@ import styles from '../styles/studio.module.css';
 export interface WorkflowCanvasProps {
   projection: ClientGraphProjection | null;
   parseStatus: 'valid' | 'invalid';
+  syntaxErrors?: readonly SourceSyntaxError[];
   unsupportedConstructs: readonly UnsupportedYamlConstruct[];
   validationIssues: readonly GraphValidationIssue[];
   mode: StudioMode;
   layers: StudioLayers;
   selectedNodeId: string | null;
   outlineOpen: boolean;
+  splitYamlOpen?: boolean;
   externalTriggerCount: number;
   dryRunResult: DryRunResponse | null;
   liveRunOverlay: LiveRunOverlay | null;
   compareWithRunOpen?: boolean;
   aiDiffByNodeId?: Readonly<Record<string, AiDiffBadgeKind>>;
+  locale?: StudioLocale;
   t: TranslateFn;
   onSelectNode: (nodeId: string | null) => void;
   onRequestInsertStep: (jobKey: string, insertIndex?: number) => void;
+  onOpenYamlEditor?: () => void;
   onToggleCompareWithRun?: () => void;
   onOpenRerun?: () => void;
 }
@@ -161,20 +167,24 @@ function computeEdgePath(
 export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   projection,
   parseStatus,
+  syntaxErrors = [],
   unsupportedConstructs,
   validationIssues,
   mode,
   layers,
   selectedNodeId,
   outlineOpen,
+  splitYamlOpen = false,
   externalTriggerCount,
   dryRunResult,
   liveRunOverlay,
   compareWithRunOpen = false,
   aiDiffByNodeId = {},
+  locale = 'en',
   t,
   onSelectNode,
   onRequestInsertStep,
+  onOpenYamlEditor,
   onToggleCompareWithRun,
   onOpenRerun,
 }) => {
@@ -355,13 +365,13 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
 
   const boardBounds = useMemo(() => {
     if (!projection || projection.jobs.length === 0) {
-      return { width: 640, height: 360 };
+      return { width: 320, height: 240 };
     }
-    let maxRight = 640;
-    let maxBottom = 360;
+    let maxRight = 320;
+    let maxBottom = 240;
     for (const job of projection.jobs) {
-      maxRight = Math.max(maxRight, job.x + job.width + 80);
-      maxBottom = Math.max(maxBottom, job.y + job.height + 64);
+      maxRight = Math.max(maxRight, job.x + job.width + 64);
+      maxBottom = Math.max(maxBottom, job.y + job.height + 48);
     }
     return { width: maxRight, height: maxBottom };
   }, [projection]);
@@ -393,6 +403,63 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   };
 
   if (!projection) {
+    if (isStale) {
+      return (
+        <div
+          className={styles.invalidEmptyStage}
+          data-testid="invalid-yaml-diagnostic"
+          role="alert"
+        >
+          <div className={styles.invalidDiagnosticCard}>
+            <div className={styles.invalidDiagnosticHeader}>
+              <AlertTriangle size={18} aria-hidden="true" className={styles.invalidDiagnosticIcon} />
+              <div>
+                <h2 className={styles.invalidDiagnosticTitle}>
+                  {t('canvas.invalidYamlTitle')}
+                </h2>
+                <p className={styles.invalidDiagnosticBody}>
+                  {t('canvas.invalidYamlBody')}
+                </p>
+              </div>
+            </div>
+
+            {syntaxErrors.length > 0 && (
+              <ul className={styles.invalidErrorList} data-testid="invalid-yaml-error-list">
+                {syntaxErrors.map((err, idx) => {
+                  const loc =
+                    typeof err.line === 'number'
+                      ? typeof err.column === 'number'
+                        ? `${t('yaml.lineLabel', { line: err.line })}:${err.column}`
+                        : t('yaml.lineLabel', { line: err.line })
+                      : null;
+                  return (
+                    <li key={idx} className={styles.invalidErrorItem}>
+                      {loc && <span className={styles.invalidErrorLoc}>{loc}</span>}
+                      <span>{err.message}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {!splitYamlOpen && onOpenYamlEditor && (
+              <div>
+                <button
+                  type="button"
+                  className={styles.primaryCta}
+                  onClick={onOpenYamlEditor}
+                  data-testid="open-yaml-from-empty-btn"
+                >
+                  <Code2 size={13} aria-hidden="true" />
+                  {t('canvas.openYamlEditor')}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className={styles.canvasStage} data-testid="workflow-canvas-empty">
         <p>{t('canvas.emptyState')}</p>
@@ -593,8 +660,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
             data-testid="trigger-node"
           >
             <Zap size={13} aria-hidden="true" />
-            <span>{t('canvas.triggerTitle')}</span>
-            <span className={styles.stepKindLabel}>
+            <span className={styles.triggerTitle}>{t('canvas.triggerTitle')}</span>
+            <span className={styles.triggerStatusLabel}>
               {hasActiveTrigger ? t('canvas.triggerManualEnabled') : t('canvas.triggerNoActive')}
             </span>
           </button>
@@ -661,7 +728,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               return (
                 <section
                   key={job.id}
-                  aria-label={`Job ${job.jobKey}`}
+                  aria-label={t('canvas.jobAriaLabel', { job: job.jobKey })}
                   data-testid={`job-node-${job.id}`}
                   data-node-id={job.id}
                   data-level={job.level}
@@ -706,7 +773,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                       )}
                       {job.outputs.length > 0 && (
                         <span className={styles.trustBadge}>
-                          {t('canvas.jobOutputs', { count: job.outputs.length })}
+                          {formatPlural(t, locale, 'canvas.jobOutputs', job.outputs.length)}
                         </span>
                       )}
                       {layers.trustBoundaries && (
@@ -859,7 +926,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                             className={styles.insertEdgeHitArea}
                             style={{
                               left: step.relativeX + step.width / 2,
-                              top: step.relativeY + step.height + 14,
+                              top: step.relativeY + step.height + ROW_GAP / 2,
                             }}
                             disabled={isReadOnly}
                             aria-label={t('canvas.insertStepAria', {

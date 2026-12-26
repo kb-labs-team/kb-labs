@@ -263,6 +263,7 @@ export type StagedSaveStepKind = z.infer<typeof StagedSaveStepKindSchema>
 export const StagedSaveStepStatusSchema = z.enum([
   'pending',
   'in_progress',
+  'pending_activation',
   'succeeded',
   'failed',
   'skipped',
@@ -294,6 +295,8 @@ export const StagedSavePlanSchema = z.object({
   trustedRevision: z.string().min(1).optional(),
   activeGrantId: z.string().min(1).optional(),
   activeSubscriptionIds: z.array(z.string().min(1)).optional(),
+  forceOverwrite: z.boolean().optional(),
+  displacedDocumentHash: z.string().min(1).optional(),
   conflictReason: z.string().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

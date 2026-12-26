@@ -5,7 +5,7 @@ import {
   type GraphValidationIssue,
   type PinDataTtl,
   type WorkflowSpec,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import {
   AlertCircle,
   AlertTriangle,
@@ -23,9 +23,8 @@ import {
 } from 'lucide-react';
 import {
   isRedactedSentinel,
-  type StepContainmentMode,
+  type PinDataRecordWire,
   type TestStepResponse,
-  type WorkflowPinRecord,
   type WorkflowSourcePatch,
 } from '../api/authoring-client';
 import type { ClientGraphProjection, ClientStepNode } from '../graph/layout';
@@ -33,6 +32,7 @@ import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
 export type InspectorTab = 'config' | 'pin' | 'test';
+type StepContainmentMode = TestStepResponse['containment'];
 
 export interface NodeInspectorProps {
   spec: WorkflowSpec | null;
@@ -42,9 +42,11 @@ export interface NodeInspectorProps {
   derivedPermissions: DerivedPermissionsSummary;
   externalTriggerCount: number;
   isVisualReadOnly: boolean;
-  pinsByNodeKey?: Readonly<Record<string, WorkflowPinRecord>>;
+  pinsByNodeKey?: Readonly<Record<string, PinDataRecordWire>>;
   testResultsByNodeId?: Readonly<Record<string, TestStepResponse>>;
+  testErrorsByNodeId?: Readonly<Record<string, string>>;
   testingNodeId?: string | null;
+  sourceProvenance?: string;
   mobileOpen?: boolean;
   t: TranslateFn;
   onCloseMobile?: () => void;
@@ -54,6 +56,7 @@ export interface NodeInspectorProps {
   onTestStep?: (params: {
     jobKey: string;
     stepKey: string;
+    stepIndex: number;
     nodeId: string;
     pinnedPayload?: Record<string, unknown>;
     syntheticApproval?: 'approved' | 'rejected';
@@ -151,7 +154,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   isVisualReadOnly,
   pinsByNodeKey = {},
   testResultsByNodeId = {},
+  testErrorsByNodeId = {},
   testingNodeId = null,
+  sourceProvenance,
   mobileOpen = false,
   t,
   onCloseMobile,
@@ -201,7 +206,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     }
     setPinError(null);
     setTestInputError(null);
-  }, [activePinKey, activePin?.sampleId, activePin?.ttl]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activePinKey, activePin?.pinId, activePin?.ttl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const availableExpressionChips = useMemo(() => {
     if (!spec || !selectedStep) {
@@ -284,17 +289,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
     return (
       <div className={styles.inspectorBody} data-testid="pin-data-tab">
-        {activePin?.drift?.stale && (
+        {activePin?.stale && (
           <div className={styles.noticeBox} role="status" data-testid="pin-drift-warning">
             <AlertTriangle size={13} aria-hidden="true" />
             <div>
               <strong>{t('pin.driftTitle')}</strong>
-              <div className={styles.stepSublabel}>
-                {t('pin.driftDelta', {
-                  added: activePin.drift.addedFields.length,
-                  removed: activePin.drift.removedFields.length,
-                })}
-              </div>
             </div>
           </div>
         )}
@@ -308,7 +307,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <span className={styles.metaBadge} data-testid="pin-ttl-badge">
               {t(`pin.ttl.${activePin.ttl}`, undefined, activePin.ttl)}
             </span>
-            {activePin.isFixture && (
+            {activePin.sourceKind === 'fixture' && (
               <span className={styles.metaBadgeMuted}>{t('pin.fixtureBadge')}</span>
             )}
             {activePin.truncated && (
@@ -444,6 +443,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       void onTestStep?.({
         jobKey: stepNode.jobKey,
         stepKey: stepNode.stepKey,
+        stepIndex: stepNode.index,
         nodeId: stepNode.id,
         pinnedPayload: activePin?.payload,
         ...(isApproval ? { syntheticApproval } : {}),
@@ -452,6 +452,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     };
 
     const effectiveContainment = result?.containment ?? containment;
+    const testError = testErrorsByNodeId[stepNode.id];
 
     return (
       <div className={styles.inspectorBody} data-testid="test-step-tab">
@@ -466,7 +467,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           </span>
           <span className={styles.upstreamZeroBadge} data-testid="test-upstream-zero">
             {t('test.upstreamExecuted', {
-              count: result?.upstreamStepsExecuted ?? 0,
+              count: result?.upstreamExecutedCount ?? 0,
             })}
           </span>
         </div>
@@ -518,27 +519,28 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           {isTesting ? t('test.running') : t('test.runButton')}
         </button>
 
+        {testError && (
+          <div className={styles.errorBox} role="alert" data-testid="test-step-error">
+            {testError}
+          </div>
+        )}
+
         {result && (
           <div className={styles.fieldGroup} data-testid="test-step-output">
             <div className={styles.fieldLabel}>
               <span>{t('test.outputTitle')}</span>
-              {result.durationMs !== undefined && (
-                <span className={styles.stepKindLabel}>{result.durationMs}ms</span>
-              )}
+              <span className={styles.stepKindLabel}>{result.durationMs}ms</span>
             </div>
-            {result.error ? (
-              <div className={styles.errorBox} role="alert">
-                {result.error}
-              </div>
-            ) : (
-              <pre className={styles.diffPre}>
-                {JSON.stringify(result.output, null, 2)}
-              </pre>
+            <pre className={styles.diffPre}>
+              {JSON.stringify(result.output, null, 2)}
+            </pre>
+            {result.message && (
+              <div className={styles.noticeBox}>{result.message}</div>
             )}
-            {result.warnings && result.warnings.length > 0 && (
+            {result.logs.length > 0 && (
               <div className={styles.noticeBox}>
-                {result.warnings.map((w, idx) => (
-                  <div key={idx}>{w}</div>
+                {result.logs.map((line, idx) => (
+                  <div key={idx}>{line}</div>
                 ))}
               </div>
             )}
@@ -607,6 +609,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
         {renderHeader(t('inspector.workflowSummary'))}
         <div className={styles.inspectorBody}>
+          {sourceProvenance && (
+            <div className={styles.provenancePill} data-testid="inspector-source-provenance">
+              {sourceProvenance}
+            </div>
+          )}
           {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
         </div>
       </aside>
@@ -1122,6 +1129,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       {renderHeader(t('inspector.workflowSummary'), `${spec.name} · v${spec.version}`)}
 
       <div className={styles.inspectorBody}>
+        {sourceProvenance && (
+          <div className={styles.provenancePill} data-testid="inspector-source-provenance">
+            {sourceProvenance}
+          </div>
+        )}
         {spec.description && (
           <div style={{ fontSize: 12, color: 'var(--text-secondary, #a1a1aa)' }}>
             {spec.description}
@@ -1137,16 +1149,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         <div className={styles.fieldGroup}>
           <div className={styles.fieldLabel}>{t('save.permissionsTitle')}</div>
           {derivedPermissions.usesShell && (
-            <div className={styles.stepSublabel}>• {t('save.permissionsShell')}</div>
+            <div className={styles.permissionBullet}>• {t('save.permissionsShell')}</div>
           )}
           {derivedPermissions.usesWorkspacePatch && (
-            <div className={styles.stepSublabel}>• {t('save.permissionsWorkspacePatch')}</div>
+            <div className={styles.permissionBullet}>• {t('save.permissionsWorkspacePatch')}</div>
           )}
           {derivedPermissions.usesApproval && (
-            <div className={styles.stepSublabel}>• {t('save.permissionsApproval')}</div>
+            <div className={styles.permissionBullet}>• {t('save.permissionsApproval')}</div>
           )}
           {derivedPermissions.usesWaitEvent && (
-            <div className={styles.stepSublabel}>• {t('save.permissionsWaitEvent')}</div>
+            <div className={styles.permissionBullet}>• {t('save.permissionsWaitEvent')}</div>
           )}
           {derivedPermissions.secrets.length > 0 && (
             <div className={styles.stepSublabel}>

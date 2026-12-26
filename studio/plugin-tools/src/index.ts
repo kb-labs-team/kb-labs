@@ -156,7 +156,7 @@ export async function createStudioRemoteConfig(options: KbStudioRemoteOptions): 
                 // `exportsConvention: 'as-is'`) and with the tsup CSS Modules
                 // plugin used by library packages like ui-kit
                 // (infra/devkit/tsup/css-modules-plugin.js).
-                modules: { exportLocalsConvention: 'as-is' },
+                modules: { namedExport: false, exportLocalsConvention: 'as-is' },
               },
             },
           ],

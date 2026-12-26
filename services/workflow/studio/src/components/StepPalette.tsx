@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   listBuiltinSchemas,
   type BuiltinStepSchema,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import { Search, X } from 'lucide-react';
+import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -24,6 +25,9 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocus(open, dialogRef, onClose);
 
   const builtins = useMemo(() => listBuiltinSchemas(), []);
 
@@ -68,6 +72,8 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className={styles.overlayBackdrop}
       role="dialog"
       aria-modal="true"

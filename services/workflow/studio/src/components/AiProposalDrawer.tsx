@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AiGraphPatchOp,
-  AiGraphPatchProposal,
+  AiProposalWire,
   DerivedPermissionsSummary,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import {
   AlertTriangle,
   Check,
@@ -12,6 +12,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -19,7 +20,7 @@ export type AiDiffBadgeKind = 'added' | 'modified' | 'removed';
 
 export interface AiProposalDrawerProps {
   open: boolean;
-  proposals: readonly AiGraphPatchProposal[];
+  proposals: readonly AiProposalWire[];
   activeProposalId: string | null;
   basePermissions: DerivedPermissionsSummary;
   submitting?: boolean;
@@ -29,17 +30,16 @@ export interface AiProposalDrawerProps {
   onClose: () => void;
   onReviewChange?: (payload: {
     proposalId: string;
-    acceptedOpIds: string[];
-    rejectedOpIds: string[];
-    tweaks: Record<string, unknown>;
-    approvalInvalidated: boolean;
+    expectedRevision: number;
+    expectedDigest: string;
+    acceptNodeIds: string[];
+    rejectNodeIds: string[];
+    tweaks: Record<string, Record<string, unknown>>;
   }) => void;
   onApproveAndApply: (payload: {
     proposalId: string;
-    proposalDigest: string;
-    acceptedOpIds: string[];
-    rejectedOpIds: string[];
-    tweaks: Record<string, unknown>;
+    expectedDigest: string;
+    expectedRevision: number;
   }) => void;
 }
 
@@ -53,9 +53,12 @@ export function classifyOpDiffKind(op: AiGraphPatchOp): AiDiffBadgeKind {
   return 'modified';
 }
 
-function collectCapabilitiesFromOp(op: AiGraphPatchOp, tweaks: Record<string, unknown>): string[] {
+function collectCapabilitiesFromOp(
+  op: AiGraphPatchOp,
+  tweaks: Record<string, Record<string, unknown>>,
+): string[] {
   const caps: string[] = [];
-  const candidate = tweaks[op.opId] ?? op.after;
+  const candidate = tweaks[op.targetNodeId] ?? tweaks[op.opId] ?? op.after;
   if (candidate && typeof candidate === 'object') {
     const serialized = JSON.stringify(candidate);
     if (serialized.includes('builtin:shell')) {
@@ -81,6 +84,10 @@ function collectCapabilitiesFromOp(op: AiGraphPatchOp, tweaks: Record<string, un
   return caps;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
   open,
   proposals,
@@ -94,6 +101,9 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
   onReviewChange,
   onApproveAndApply,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef, onClose);
+
   const activeProposal = useMemo(
     () =>
       proposals.find((p) => p.proposalId === activeProposalId) ??
@@ -103,11 +113,12 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
     [proposals, activeProposalId],
   );
 
-  const [acceptedIds, setAcceptedIds] = useState<string[]>([]);
-  const [rejectedIds, setRejectedIds] = useState<string[]>([]);
-  const [tweaks, setTweaks] = useState<Record<string, unknown>>({});
+  const [acceptedNodeIds, setAcceptedNodeIds] = useState<string[]>([]);
+  const [rejectedNodeIds, setRejectedNodeIds] = useState<string[]>([]);
+  const [tweaks, setTweaks] = useState<Record<string, Record<string, unknown>>>({});
   const [tweakingOpId, setTweakingOpId] = useState<string | null>(null);
   const [tweakText, setTweakText] = useState('');
+  const [tweakError, setTweakError] = useState<string | null>(null);
   const [approvalInvalidated, setApprovalInvalidated] = useState(false);
   const [depBlockMessage, setDepBlockMessage] = useState<string | null>(null);
 
@@ -115,17 +126,26 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
     if (!activeProposal) {
       return;
     }
-    setAcceptedIds([...activeProposal.acceptedOpIds]);
-    setRejectedIds([...activeProposal.rejectedOpIds]);
-    setTweaks({});
+    setAcceptedNodeIds([...activeProposal.acceptedNodeIds]);
+    setRejectedNodeIds([...activeProposal.rejectedNodeIds]);
+    setTweaks({ ...activeProposal.tweaks });
     setTweakingOpId(null);
-    setApprovalInvalidated(false);
+    setTweakError(null);
+    setApprovalInvalidated(Boolean(activeProposal.approvalInvalidated));
     setDepBlockMessage(null);
-  }, [activeProposal?.proposalId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeProposal?.proposalId, activeProposal?.revision, activeProposal?.proposalDigest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const opById = useMemo(() => {
+    const map = new Map<string, AiGraphPatchOp>();
+    for (const op of activeProposal?.ops ?? []) {
+      map.set(op.opId, op);
+    }
+    return map;
+  }, [activeProposal]);
 
   const counts = useMemo(() => {
     const out = { added: 0, modified: 0, removed: 0 };
-    for (const op of activeProposal?.operations ?? []) {
+    for (const op of activeProposal?.ops ?? []) {
       const kind = classifyOpDiffKind(op);
       out[kind] += 1;
     }
@@ -134,43 +154,50 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
 
   const recalculatedPermissions = useMemo(() => {
     const set = new Set<string>();
-    for (const s of basePermissions.secrets) set.add(`secret:${s}`);
-    if (basePermissions.usesShell) set.add('shell');
-    if (basePermissions.usesWorkspacePatch) set.add('workspace-patch');
-    if (basePermissions.usesApproval) set.add('approval');
-    if (basePermissions.usesWaitEvent) set.add('wait-event');
-    for (const p of basePermissions.plugins) set.add(`plugin:${p}`);
+    const perms = activeProposal?.derivedPermissions ?? basePermissions;
+    for (const s of perms.secrets) set.add(`secret:${s}`);
+    if (perms.usesShell) set.add('shell');
+    if (perms.usesWorkspacePatch) set.add('workspace-patch');
+    if (perms.usesApproval) set.add('approval');
+    if (perms.usesWaitEvent) set.add('wait-event');
+    for (const p of perms.plugins) set.add(`plugin:${p}`);
 
     if (activeProposal) {
-      for (const op of activeProposal.operations) {
-        if (!acceptedIds.includes(op.opId)) {
+      for (const op of activeProposal.ops) {
+        if (!acceptedNodeIds.includes(op.targetNodeId)) {
           continue;
         }
         for (const cap of collectCapabilitiesFromOp(op, tweaks)) {
           set.add(cap);
         }
       }
-      if (acceptedIds.length > 0 && activeProposal.permissionDiffSummary) {
-        for (const s of activeProposal.permissionDiffSummary.addedSecrets) {
+      if (acceptedNodeIds.length > 0) {
+        for (const s of activeProposal.permissionDiff.addedSecrets) {
           set.add(`secret:${s}`);
         }
-        for (const c of activeProposal.permissionDiffSummary.addedCapabilities) {
+        for (const c of activeProposal.permissionDiff.addedCapabilities) {
           set.add(c);
         }
       }
     }
     return [...set].sort();
-  }, [basePermissions, activeProposal, acceptedIds, tweaks]);
+  }, [basePermissions, activeProposal, acceptedNodeIds, tweaks]);
 
   if (!open) {
     return null;
   }
 
+  const getRejectedDepIds = (op: AiGraphPatchOp): string[] =>
+    op.dependsOnOpIds.filter((depId) => {
+      const depOp = opById.get(depId);
+      return depOp ? rejectedNodeIds.includes(depOp.targetNodeId) : rejectedNodeIds.includes(depId);
+    });
+
   const handleAccept = (op: AiGraphPatchOp) => {
     if (!activeProposal) {
       return;
     }
-    const rejectedDeps = op.dependsOnOpIds.filter((depId) => rejectedIds.includes(depId));
+    const rejectedDeps = getRejectedDepIds(op);
     if (rejectedDeps.length > 0) {
       setDepBlockMessage(
         t('ai.dependencyBlocked', {
@@ -181,18 +208,19 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
       return;
     }
     setDepBlockMessage(null);
-    const nextAccepted = acceptedIds.includes(op.opId)
-      ? acceptedIds
-      : [...acceptedIds, op.opId];
-    const nextRejected = rejectedIds.filter((id) => id !== op.opId);
-    setAcceptedIds(nextAccepted);
-    setRejectedIds(nextRejected);
+    const nextAccepted = acceptedNodeIds.includes(op.targetNodeId)
+      ? acceptedNodeIds
+      : [...acceptedNodeIds, op.targetNodeId];
+    const nextRejected = rejectedNodeIds.filter((id) => id !== op.targetNodeId);
+    setAcceptedNodeIds(nextAccepted);
+    setRejectedNodeIds(nextRejected);
     onReviewChange?.({
       proposalId: activeProposal.proposalId,
-      acceptedOpIds: nextAccepted,
-      rejectedOpIds: nextRejected,
+      expectedRevision: activeProposal.revision,
+      expectedDigest: activeProposal.proposalDigest,
+      acceptNodeIds: nextAccepted,
+      rejectNodeIds: nextRejected,
       tweaks,
-      approvalInvalidated,
     });
   };
 
@@ -201,24 +229,26 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
       return;
     }
     setDepBlockMessage(null);
-    const nextRejected = rejectedIds.includes(op.opId)
-      ? rejectedIds
-      : [...rejectedIds, op.opId];
-    const nextAccepted = acceptedIds.filter((id) => id !== op.opId);
-    setAcceptedIds(nextAccepted);
-    setRejectedIds(nextRejected);
+    const nextRejected = rejectedNodeIds.includes(op.targetNodeId)
+      ? rejectedNodeIds
+      : [...rejectedNodeIds, op.targetNodeId];
+    const nextAccepted = acceptedNodeIds.filter((id) => id !== op.targetNodeId);
+    setAcceptedNodeIds(nextAccepted);
+    setRejectedNodeIds(nextRejected);
     onReviewChange?.({
       proposalId: activeProposal.proposalId,
-      acceptedOpIds: nextAccepted,
-      rejectedOpIds: nextRejected,
+      expectedRevision: activeProposal.revision,
+      expectedDigest: activeProposal.proposalDigest,
+      acceptNodeIds: nextAccepted,
+      rejectNodeIds: nextRejected,
       tweaks,
-      approvalInvalidated,
     });
   };
 
   const handleStartTweak = (op: AiGraphPatchOp) => {
     setTweakingOpId(op.opId);
-    const initial = tweaks[op.opId] ?? op.after ?? {};
+    setTweakError(null);
+    const initial = tweaks[op.targetNodeId] ?? op.after ?? {};
     setTweakText(typeof initial === 'string' ? initial : JSON.stringify(initial, null, 2));
   };
 
@@ -226,42 +256,50 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
     if (!activeProposal) {
       return;
     }
-    let parsed: unknown = tweakText;
+    let parsed: unknown;
     try {
       parsed = JSON.parse(tweakText);
     } catch {
-      parsed = tweakText;
+      setTweakError(t('pin.errorJson'));
+      return;
     }
-    const nextTweaks = { ...tweaks, [op.opId]: parsed };
-    const nextAccepted = acceptedIds.includes(op.opId)
-      ? acceptedIds
-      : [...acceptedIds, op.opId];
-    const nextRejected = rejectedIds.filter((id) => id !== op.opId);
+    if (!isRecord(parsed)) {
+      setTweakError(t('pin.errorObject'));
+      return;
+    }
+    setTweakError(null);
+    const nextTweaks = { ...tweaks, [op.targetNodeId]: parsed };
+    const nextAccepted = acceptedNodeIds.includes(op.targetNodeId)
+      ? acceptedNodeIds
+      : [...acceptedNodeIds, op.targetNodeId];
+    const nextRejected = rejectedNodeIds.filter((id) => id !== op.targetNodeId);
     setTweaks(nextTweaks);
-    setAcceptedIds(nextAccepted);
-    setRejectedIds(nextRejected);
+    setAcceptedNodeIds(nextAccepted);
+    setRejectedNodeIds(nextRejected);
     setTweakingOpId(null);
     setApprovalInvalidated(true);
     onReviewChange?.({
       proposalId: activeProposal.proposalId,
-      acceptedOpIds: nextAccepted,
-      rejectedOpIds: nextRejected,
+      expectedRevision: activeProposal.revision,
+      expectedDigest: activeProposal.proposalDigest,
+      acceptNodeIds: nextAccepted,
+      rejectNodeIds: nextRejected,
       tweaks: nextTweaks,
-      approvalInvalidated: true,
     });
   };
 
-  const hasAccepted = acceptedIds.length > 0;
+  const hasAccepted = acceptedNodeIds.length > 0;
   const unresolvedAcceptedBlock = Boolean(
-    activeProposal?.operations.some(
+    activeProposal?.ops.some(
       (op) =>
-        acceptedIds.includes(op.opId) &&
-        op.dependsOnOpIds.some((depId) => rejectedIds.includes(depId)),
+        acceptedNodeIds.includes(op.targetNodeId) && getRejectedDepIds(op).length > 0,
     ),
   );
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className={styles.saveDrawerBackdrop}
       role="dialog"
       aria-modal="true"
@@ -285,6 +323,12 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
         </div>
 
         <div className={styles.saveDrawerBody}>
+          {error && (
+            <div className={styles.errorBox} role="alert" data-testid="ai-proposal-error">
+              {error}
+            </div>
+          )}
+
           {proposals.length === 0 ? (
             <div className={styles.stepSublabel} data-testid="ai-empty-state">
               {t('ai.empty')}
@@ -304,7 +348,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                   >
                     {proposals.map((p) => (
                       <option key={p.proposalId} value={p.proposalId}>
-                        {p.proposalId} · {p.status}
+                        {p.proposalId} · {p.status} · r{p.revision}
                       </option>
                     ))}
                   </select>
@@ -349,20 +393,12 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                     </div>
                   )}
 
-                  {error && (
-                    <div className={styles.errorBox} role="alert">
-                      {error}
-                    </div>
-                  )}
-
                   <div className={styles.aiOpList}>
-                    {activeProposal.operations.map((op) => {
+                    {activeProposal.ops.map((op) => {
                       const diffKind = classifyOpDiffKind(op);
-                      const isAccepted = acceptedIds.includes(op.opId);
-                      const isRejected = rejectedIds.includes(op.opId);
-                      const rejectedDeps = op.dependsOnOpIds.filter((d) =>
-                        rejectedIds.includes(d),
-                      );
+                      const isAccepted = acceptedNodeIds.includes(op.targetNodeId);
+                      const isRejected = rejectedNodeIds.includes(op.targetNodeId);
+                      const rejectedDeps = getRejectedDepIds(op);
                       const isBlocked = rejectedDeps.length > 0;
 
                       return (
@@ -415,6 +451,11 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                                 onChange={(e) => setTweakText(e.target.value)}
                                 data-testid={`ai-tweak-input-${op.opId}`}
                               />
+                              {tweakError && (
+                                <div className={styles.errorBox} role="alert">
+                                  {tweakError}
+                                </div>
+                              )}
                               <div style={{ display: 'flex', gap: 6 }}>
                                 <button
                                   type="button"
@@ -427,7 +468,10 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                                 <button
                                   type="button"
                                   className={styles.toolBtn}
-                                  onClick={() => setTweakingOpId(null)}
+                                  onClick={() => {
+                                    setTweakingOpId(null);
+                                    setTweakError(null);
+                                  }}
                                 >
                                   {t('save.close')}
                                 </button>
@@ -514,17 +558,14 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                 submitting ||
                 !hasAccepted ||
                 unresolvedAcceptedBlock ||
-                activeProposal.status === 'stale'
+                activeProposal.status === 'stale' ||
+                activeProposal.status === 'conflict'
               }
               onClick={() =>
                 onApproveAndApply({
                   proposalId: activeProposal.proposalId,
-                  proposalDigest: approvalInvalidated
-                    ? `${activeProposal.proposalDigest}:tweaked`
-                    : activeProposal.proposalDigest,
-                  acceptedOpIds: acceptedIds,
-                  rejectedOpIds: rejectedIds,
-                  tweaks,
+                  expectedDigest: activeProposal.proposalDigest,
+                  expectedRevision: activeProposal.revision,
                 })
               }
               data-testid="ai-approve-apply-btn"

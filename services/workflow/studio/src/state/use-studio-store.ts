@@ -7,12 +7,56 @@ import type {
   UnsupportedYamlConstruct,
   WorkflowSpec,
   WorkflowStatusMetadata,
-} from '@kb-labs/workflow-contracts';
+} from '@kb-labs/workflow-contracts/authoring';
 import type {
   DryRunResponse,
   SaveConflictDetails,
   WorkflowSourceResponse,
 } from '../api/authoring-client';
+
+function normalizeWireSyntaxErrors(
+  errors?: WorkflowSourceResponse['syntaxErrors'],
+): SourceSyntaxError[] | undefined {
+  if (!errors || errors.length === 0) {
+    return undefined;
+  }
+  return errors.map((err) => ({
+    message: err.message,
+    line: err.range.startLine,
+    column: err.range.startCol,
+    offset: err.range.startOffset,
+    endOffset: err.range.endOffset,
+  }));
+}
+
+function normalizeWireUnsupportedConstructs(
+  constructs?: WorkflowSourceResponse['unsupportedConstructs'],
+): UnsupportedYamlConstruct[] | undefined {
+  if (!constructs || constructs.length === 0) {
+    return undefined;
+  }
+  return constructs.map((c) => ({
+    kind: c.kind,
+    message: c.detail,
+    line: c.range.startLine,
+    column: c.range.startCol,
+    offset: c.range.startOffset,
+    endOffset: c.range.endOffset,
+    path: c.path.join('.'),
+  }));
+}
+
+function normalizeWireValidationIssues(
+  issues?: WorkflowSourceResponse['validationIssues'],
+): GraphValidationIssue[] | undefined {
+  if (!issues) {
+    return undefined;
+  }
+  return issues.map((i) => ({
+    ...i,
+    code: i.code as GraphValidationIssue['code'],
+  }));
+}
 import {
   analyzeWorkflowSourceClient,
   computeLocalHash,
@@ -208,6 +252,7 @@ export function createInitialStudioState(
       lastValidProjection: projection,
       validationIssues: analysis.validationIssues,
       derivedPermissions: analysis.derivedPermissions,
+      splitYamlOpen: analysis.parseStatus === 'invalid' && !projection,
     };
   }
 
@@ -289,25 +334,30 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
     case 'LOAD_SOURCE': {
       const { payload } = action;
       const derived = deriveNextDraftState(state, payload.rawYaml, payload.documentHash, {
-        serverIssues: payload.validationIssues,
+        serverIssues: normalizeWireValidationIssues(payload.validationIssues),
         serverPermissions: payload.derivedPermissions,
-        serverSyntaxErrors: payload.syntaxErrors,
-        serverUnsupportedConstructs: payload.unsupportedConstructs,
+        serverSyntaxErrors: normalizeWireSyntaxErrors(payload.syntaxErrors),
+        serverUnsupportedConstructs: normalizeWireUnsupportedConstructs(
+          payload.unsupportedConstructs,
+        ),
       });
+      const shouldAutoOpenYaml =
+        derived.parseStatus === 'invalid' && !derived.lastValidProjection;
       return {
         ...state,
         ...derived,
         workflowId: payload.workflowId,
         filePath: payload.filePath,
-        revision: payload.revision,
+        revision: undefined,
         savedRawYaml: payload.rawYaml,
         baseDocumentHash: payload.documentHash,
-        externalTriggerCount: payload.externalTriggerCount ?? 0,
+        externalTriggerCount: 0,
         undoStack: [],
         redoStack: [],
         changeCount: 0,
         conflict: null,
         saveState: { status: 'idle' },
+        splitYamlOpen: shouldAutoOpenYaml ? true : state.splitYamlOpen,
       };
     }
 

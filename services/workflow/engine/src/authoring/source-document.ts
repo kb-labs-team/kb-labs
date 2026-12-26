@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto'
+import type {
+  SourcePathSegment,
+  WorkflowSourcePatch,
+} from '@kb-labs/workflow-contracts'
 import {
   isAlias,
   isMap,
@@ -15,7 +19,7 @@ import {
   type YAMLMap,
 } from 'yaml'
 
-export type SourcePathSegment = string | number
+export type { SourcePathSegment, WorkflowSourcePatch }
 
 export interface SourceRange {
   startOffset: number
@@ -53,48 +57,6 @@ export interface WorkflowSourceParseResult {
   unsupportedConstructs: readonly UnsupportedYamlConstruct[]
   specPreview: Record<string, unknown> | null
 }
-
-export type WorkflowSourcePatch =
-  | {
-      op: 'set_scalar'
-      path: readonly SourcePathSegment[]
-      value: string | number | boolean | null
-    }
-  | {
-      op: 'delete_key'
-      path: readonly SourcePathSegment[]
-    }
-  | {
-      op: 'set_on_manual'
-      enabled: boolean
-    }
-  | {
-      op: 'upsert_step'
-      jobId: string
-      step: Record<string, unknown>
-      index?: number
-    }
-  | {
-      op: 'remove_step'
-      jobId: string
-      stepIndex: number
-    }
-  | {
-      op: 'reorder_step'
-      jobId: string
-      fromIndex: number
-      toIndex: number
-    }
-  | {
-      op: 'set_job_needs'
-      jobId: string
-      needs: readonly string[]
-    }
-  | {
-      op: 'set_job_outputs'
-      jobId: string
-      outputs: Record<string, string | { source: string }>
-    }
 
 export type SourcePatchErrorCode =
   | 'SOURCE_YAML_INVALID'

@@ -29,11 +29,13 @@ import {
 import type { ForwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import {
+  AUTHORING_ROUTES,
   AiGraphPatchOpSchema,
   WorkflowSpecSchema,
   type AiGraphPatchOp,
   type DerivedPermissionsSummary,
-  type IsolationProfile,
+  type JobSpec,
+  type StepSpec,
   type WorkflowSpec,
 } from '@kb-labs/workflow-contracts';
 import { parseWorkflowSource } from '@kb-labs/workflow-engine';
@@ -89,6 +91,7 @@ export interface AiProposalRecord {
   readonly baseDocumentHash: string;
   readonly sourceRevision: string;
   readonly proposedBy: string;
+  readonly revision: number;
   readonly status: AiProposalStatus;
   readonly ops: readonly AiGraphPatchOp[];
   readonly acceptedNodeIds: readonly string[];
@@ -111,12 +114,19 @@ interface AiProposalDocument extends BaseDocument {
   proposalId: string;
   projectId: string;
   workflowKey: string;
+  revision: number;
+  proposalDigest: string;
+  status: AiProposalStatus;
   proposal: AiProposalRecord;
 }
 
 interface AiProposalStore {
   create(proposal: AiProposalRecord): Promise<void>;
-  update(proposal: AiProposalRecord): Promise<void>;
+  updateIfMatch(
+    expectedRevision: number,
+    expectedDigest: string,
+    proposal: AiProposalRecord,
+  ): Promise<boolean>;
   get(proposalId: string): Promise<AiProposalRecord | null>;
   list(projectId: string, workflowKey: string): Promise<AiProposalRecord[]>;
 }
@@ -173,38 +183,98 @@ function emptyPermissions(): DerivedPermissionsSummary {
   };
 }
 
+function isMissingCollectionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /no such table|collection.*does not exist/i.test(msg);
+}
+
 function createProposalStore(documentDatabase?: IDocumentDatabase): AiProposalStore {
   if (documentDatabase) {
+    let collectionReady: Promise<void> | undefined;
+    const ensureReady = async (): Promise<void> => {
+      if (typeof documentDatabase.ensureCollection !== 'function') {
+        return;
+      }
+      if (!collectionReady) {
+        collectionReady = documentDatabase
+          .ensureCollection(PROPOSALS_COLLECTION, {
+            indexes: [{ path: ['proposalId'], unique: true }],
+          })
+          .catch((error) => {
+            collectionReady = undefined;
+            throw error;
+          });
+      }
+      await collectionReady;
+    };
+
     return {
       async create(proposal: AiProposalRecord): Promise<void> {
+        await ensureReady();
         await documentDatabase.insertOne<AiProposalDocument>(PROPOSALS_COLLECTION, {
           proposalId: proposal.proposalId,
           projectId: proposal.projectId,
           workflowKey: proposal.workflowKey,
+          revision: proposal.revision,
+          proposalDigest: proposal.proposalDigest,
+          status: proposal.status,
           proposal,
         });
       },
-      async update(proposal: AiProposalRecord): Promise<void> {
-        await documentDatabase.updateOne<AiProposalDocument>(
+      async updateIfMatch(
+        expectedRevision: number,
+        expectedDigest: string,
+        proposal: AiProposalRecord,
+      ): Promise<boolean> {
+        await ensureReady();
+        const updated = await documentDatabase.updateOne<AiProposalDocument>(
           PROPOSALS_COLLECTION,
-          { proposalId: proposal.proposalId },
-          { $set: { proposal } },
+          {
+            proposalId: proposal.proposalId,
+            revision: expectedRevision,
+            proposalDigest: expectedDigest,
+          },
+          {
+            $set: {
+              revision: proposal.revision,
+              proposalDigest: proposal.proposalDigest,
+              status: proposal.status,
+              proposal,
+            },
+          },
         );
+        return updated !== null;
       },
       async get(proposalId: string): Promise<AiProposalRecord | null> {
-        const docs = await documentDatabase.find<AiProposalDocument>(
-          PROPOSALS_COLLECTION,
-          { proposalId },
-          { limit: 1 },
-        );
-        return docs[0]?.proposal ?? null;
+        await ensureReady();
+        try {
+          const docs = await documentDatabase.find<AiProposalDocument>(
+            PROPOSALS_COLLECTION,
+            { proposalId },
+            { limit: 1 },
+          );
+          return docs[0]?.proposal ?? null;
+        } catch (error) {
+          if (isMissingCollectionError(error)) {
+            return null;
+          }
+          throw error;
+        }
       },
       async list(projectId: string, workflowKey: string): Promise<AiProposalRecord[]> {
-        const docs = await documentDatabase.find<AiProposalDocument>(PROPOSALS_COLLECTION, {
-          projectId,
-          workflowKey,
-        });
-        return docs.map((doc) => doc.proposal);
+        await ensureReady();
+        try {
+          const docs = await documentDatabase.find<AiProposalDocument>(PROPOSALS_COLLECTION, {
+            projectId,
+            workflowKey,
+          });
+          return docs.map((doc) => doc.proposal);
+        } catch (error) {
+          if (isMissingCollectionError(error)) {
+            return [];
+          }
+          throw error;
+        }
       },
     };
   }
@@ -214,8 +284,21 @@ function createProposalStore(documentDatabase?: IDocumentDatabase): AiProposalSt
     async create(proposal: AiProposalRecord): Promise<void> {
       memory.set(proposal.proposalId, proposal);
     },
-    async update(proposal: AiProposalRecord): Promise<void> {
+    async updateIfMatch(
+      expectedRevision: number,
+      expectedDigest: string,
+      proposal: AiProposalRecord,
+    ): Promise<boolean> {
+      const current = memory.get(proposal.proposalId);
+      if (
+        !current ||
+        current.revision !== expectedRevision ||
+        current.proposalDigest !== expectedDigest
+      ) {
+        return false;
+      }
       memory.set(proposal.proposalId, proposal);
+      return true;
     },
     async get(proposalId: string): Promise<AiProposalRecord | null> {
       return memory.get(proposalId) ?? null;
@@ -262,31 +345,106 @@ function parseBaseSpec(rawYaml: string): {
   };
 }
 
-function extractPluginId(uses: string): string {
-  const trimmed = uses.replace(/^plugin:/, '').split('#')[0] ?? uses;
-  const parts = trimmed.split('/');
-  if (parts[0]?.startsWith('@') && parts.length >= 2) {
-    return `${parts[0]}/${parts[1]}`;
+function cloneSpecForPatching(baseSpec: WorkflowSpec | null): WorkflowSpec {
+  if (baseSpec) {
+    return structuredClone(baseSpec);
   }
-  return parts[0] ?? trimmed;
+  return {
+    name: 'proposal-draft',
+    version: '1.0.0',
+    on: { manual: true },
+    jobs: {},
+  } as WorkflowSpec;
 }
 
-const SECRET_EXPR_RE = /\bsecrets\.([a-zA-Z0-9_-]+)/g;
+function parseJobKeyFromTargetNodeId(targetNodeId: string): string {
+  if (targetNodeId.startsWith('job:')) {
+    return targetNodeId.slice('job:'.length);
+  }
+  if (targetNodeId.startsWith('step:')) {
+    const rest = targetNodeId.slice('step:'.length);
+    const sep = rest.indexOf(':');
+    return sep > 0 ? rest.slice(0, sep) : rest;
+  }
+  return targetNodeId;
+}
 
-function collectStringsDeep(value: unknown, out: string[]): void {
-  if (typeof value === 'string') {
-    out.push(value);
-    return;
+function parseStepTargetFromNodeId(targetNodeId: string): {
+  readonly jobKey: string;
+  readonly stepKey: string;
+} | null {
+  if (!targetNodeId.startsWith('step:')) {
+    return null;
   }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectStringsDeep(item, out);
+  const rest = targetNodeId.slice('step:'.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0) {
+    return null;
+  }
+  return {
+    jobKey: rest.slice(0, sep),
+    stepKey: rest.slice(sep + 1),
+  };
+}
+
+function normalizeStepRecord(
+  raw: Record<string, unknown>,
+  fallbackId?: string,
+): StepSpec {
+  const id = typeof raw.id === 'string' && raw.id.trim().length > 0 ? raw.id : fallbackId;
+  const name = typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name : id ?? 'step';
+  return {
+    ...raw,
+    ...(id ? { id } : {}),
+    name,
+  } as StepSpec;
+}
+
+function normalizeJobRecord(raw: Record<string, unknown>): JobSpec {
+  const steps = Array.isArray(raw.steps)
+    ? raw.steps
+        .filter(isPlainRecord)
+        .map((step, idx) => normalizeStepRecord(step, `step_${idx}`))
+    : [];
+  const runsOn =
+    typeof raw.runsOn === 'string' && raw.runsOn.trim().length > 0
+      ? raw.runsOn
+      : 'sandbox';
+  return {
+    ...raw,
+    runsOn,
+    steps,
+  } as JobSpec;
+}
+
+function collectBaseWorkflowNodeIds(spec: WorkflowSpec | null): Set<string> {
+  const ids = new Set<string>();
+  if (!spec) {
+    return ids;
+  }
+  for (const [jobKey, job] of Object.entries(spec.jobs)) {
+    ids.add(jobKey);
+    ids.add(`job:${jobKey}`);
+    for (const step of job.steps) {
+      if (step.id) {
+        ids.add(step.id);
+        ids.add(`${jobKey}:${step.id}`);
+        ids.add(`step:${jobKey}:${step.id}`);
+      }
     }
+  }
+  return ids;
+}
+
+function collectSecretsFromRecord(value: unknown, target: Set<string>): void {
+  if (!isPlainRecord(value)) {
     return;
   }
-  if (isPlainRecord(value)) {
-    for (const item of Object.values(value)) {
-      collectStringsDeep(item, out);
+  if (Array.isArray(value.secrets)) {
+    for (const entry of value.secrets) {
+      if (typeof entry === 'string' && entry.trim().length > 0) {
+        target.add(entry.trim());
+      }
     }
   }
 }
@@ -310,101 +468,187 @@ function mergeOpWithTweak(
   return { ...op, after: mergedAfter };
 }
 
-function deriveEffectivePermissionsForOps(
-  basePermissions: DerivedPermissionsSummary,
+/**
+ * Apply the accepted AI patch operations (with any operator tweaks merged) onto
+ * a cloned effective `WorkflowSpec`, then derive permissions directly via
+ * `deriveWorkflowPermissions(effectiveSpec)` so additions (including jobs with
+ * `builtin:shell`) and removals accurately add/subtract capabilities.
+ */
+function applyAcceptedOpsToSpec(
+  baseSpec: WorkflowSpec | null,
   ops: readonly AiGraphPatchOp[],
-  acceptedNodeIds: ReadonlySet<string>,
+  acceptedIds: ReadonlySet<string>,
   tweaks: Readonly<Record<string, Record<string, unknown>>>,
-): DerivedPermissionsSummary {
-  const secrets = new Set(basePermissions.secrets);
-  const plugins = new Set(basePermissions.plugins);
-  const commands = new Set(basePermissions.commands);
-  const subWorkflows = new Set(basePermissions.subWorkflows);
-  const isolationProfiles = new Set<IsolationProfile>(basePermissions.isolationProfiles);
-
-  let usesShell = basePermissions.usesShell;
-  let usesWorkspacePatch = basePermissions.usesWorkspacePatch;
-  let usesApproval = basePermissions.usesApproval;
-  let usesWaitEvent = basePermissions.usesWaitEvent;
+): WorkflowSpec {
+  const spec = cloneSpecForPatching(baseSpec);
+  const declaredSecrets = new Set<string>(Array.isArray(spec.secrets) ? spec.secrets : []);
+  const mutableJobs: Record<string, JobSpec> = { ...spec.jobs };
 
   for (const rawOp of ops) {
     const isAccepted =
-      acceptedNodeIds.has(rawOp.targetNodeId) || acceptedNodeIds.has(rawOp.opId);
+      acceptedIds.has(rawOp.targetNodeId) || acceptedIds.has(rawOp.opId);
     if (!isAccepted) {
       continue;
     }
     const op = mergeOpWithTweak(rawOp, tweaks);
-    if (op.kind === 'remove_step' || op.kind === 'remove_job') {
-      continue;
-    }
     const after = isPlainRecord(op.after) ? op.after : undefined;
-    if (!after) {
-      continue;
-    }
 
-    if (typeof after.run === 'string' && after.run.trim().length > 0) {
-      usesShell = true;
-    }
-    if (typeof after.uses === 'string' && after.uses.trim().length > 0) {
-      const uses = after.uses.trim();
-      if (uses === 'builtin:shell') {
-        usesShell = true;
-      } else if (uses === 'builtin:workspace-patch') {
-        usesWorkspacePatch = true;
-      } else if (uses === 'builtin:approval') {
-        usesApproval = true;
-      } else if (uses === 'builtin:wait-event') {
-        usesWaitEvent = true;
-      } else if (uses.startsWith('command:')) {
-        const cmd = uses.slice('command:'.length).trim();
-        if (cmd) { commands.add(cmd); }
-      } else if (uses.startsWith('workflow:')) {
-        const wf = uses.slice('workflow:'.length).trim();
-        if (wf) { subWorkflows.add(wf); }
-      } else if (uses.startsWith('mcp:')) {
-        plugins.add(uses);
-      } else if (!uses.startsWith('builtin:')) {
-        plugins.add(extractPluginId(uses));
-      }
-    }
-    if (after.isolation === 'strict' || after.isolation === 'balanced' || after.isolation === 'relaxed') {
-      isolationProfiles.add(after.isolation);
-    }
-    if (Array.isArray(after.secrets)) {
-      for (const s of after.secrets) {
-        if (typeof s === 'string' && s.trim()) {
-          secrets.add(s.trim());
+    switch (op.kind) {
+      case 'add_job': {
+        const jobKey = parseJobKeyFromTargetNodeId(op.targetNodeId);
+        if (after) {
+          mutableJobs[jobKey] = normalizeJobRecord(after);
+          collectSecretsFromRecord(after, declaredSecrets);
         }
+        break;
       }
-    }
-    if (isPlainRecord(after.with) && typeof after.with.mcpServer === 'string' && after.with.mcpServer.trim()) {
-      plugins.add(`mcp:${after.with.mcpServer.trim()}`);
-    }
-
-    const strings: string[] = [];
-    collectStringsDeep(after, strings);
-    for (const s of strings) {
-      SECRET_EXPR_RE.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while ((match = SECRET_EXPR_RE.exec(s)) !== null) {
-        if (match[1]) {
-          secrets.add(match[1]);
+      case 'update_job': {
+        const jobKey = parseJobKeyFromTargetNodeId(op.targetNodeId);
+        if (after) {
+          const existing = mutableJobs[jobKey];
+          const merged = existing
+            ? { ...(existing as unknown as Record<string, unknown>), ...after }
+            : after;
+          mutableJobs[jobKey] = normalizeJobRecord(merged);
+          collectSecretsFromRecord(after, declaredSecrets);
         }
+        break;
+      }
+      case 'remove_job': {
+        const jobKey = parseJobKeyFromTargetNodeId(op.targetNodeId);
+        delete mutableJobs[jobKey];
+        break;
+      }
+      case 'add_step': {
+        const target = parseStepTargetFromNodeId(op.targetNodeId);
+        if (target && after) {
+          const job = mutableJobs[target.jobKey] ?? normalizeJobRecord({ steps: [] });
+          const nextStep = normalizeStepRecord(after, target.stepKey);
+          const steps = [...job.steps];
+          const idx = steps.findIndex((s) => s.id === nextStep.id);
+          if (idx >= 0) {
+            steps[idx] = nextStep;
+          } else {
+            steps.push(nextStep);
+          }
+          mutableJobs[target.jobKey] = { ...job, steps };
+          collectSecretsFromRecord(after, declaredSecrets);
+        }
+        break;
+      }
+      case 'update_step': {
+        const target = parseStepTargetFromNodeId(op.targetNodeId);
+        if (target && after) {
+          const job = mutableJobs[target.jobKey] ?? normalizeJobRecord({ steps: [] });
+          const steps = [...job.steps];
+          const idx = steps.findIndex((s) => s.id === target.stepKey);
+          if (idx >= 0) {
+            const existingStep = steps[idx] as unknown as Record<string, unknown>;
+            steps[idx] = normalizeStepRecord({ ...existingStep, ...after }, target.stepKey);
+          } else {
+            steps.push(normalizeStepRecord(after, target.stepKey));
+          }
+          mutableJobs[target.jobKey] = { ...job, steps };
+          collectSecretsFromRecord(after, declaredSecrets);
+        }
+        break;
+      }
+      case 'remove_step': {
+        const target = parseStepTargetFromNodeId(op.targetNodeId);
+        if (target && mutableJobs[target.jobKey]) {
+          const job = mutableJobs[target.jobKey]!;
+          mutableJobs[target.jobKey] = {
+            ...job,
+            steps: job.steps.filter((s) => s.id !== target.stepKey),
+          };
+        }
+        break;
+      }
+      case 'move_step': {
+        const target = parseStepTargetFromNodeId(op.targetNodeId);
+        if (target && after) {
+          const destJobKey =
+            typeof after.jobKey === 'string'
+              ? after.jobKey
+              : typeof after.toJobKey === 'string'
+                ? after.toJobKey
+                : target.jobKey;
+          const srcJob = mutableJobs[target.jobKey];
+          const existingStep = srcJob?.steps.find((s) => s.id === target.stepKey);
+          if (srcJob && destJobKey !== target.jobKey) {
+            mutableJobs[target.jobKey] = {
+              ...srcJob,
+              steps: srcJob.steps.filter((s) => s.id !== target.stepKey),
+            };
+          }
+          if (existingStep) {
+            const destJob = mutableJobs[destJobKey] ?? normalizeJobRecord({ steps: [] });
+            const destSteps = destJob.steps.filter((s) => s.id !== target.stepKey);
+            destSteps.push(existingStep);
+            mutableJobs[destJobKey] = { ...destJob, steps: destSteps };
+          }
+        }
+        break;
+      }
+      case 'add_edge':
+      case 'remove_edge': {
+        if (after && typeof after.from === 'string' && typeof after.to === 'string') {
+          const destJob = mutableJobs[after.to];
+          if (destJob) {
+            const needs = new Set(destJob.needs ?? []);
+            if (op.kind === 'add_edge') {
+              needs.add(after.from);
+            } else {
+              needs.delete(after.from);
+            }
+            mutableJobs[after.to] = { ...destJob, needs: [...needs] };
+          }
+        }
+        break;
+      }
+      case 'update_trigger': {
+        if (after) {
+          (spec as { on: Record<string, unknown> }).on = {
+            ...(spec.on as unknown as Record<string, unknown>),
+            ...after,
+          };
+        }
+        break;
+      }
+      case 'update_workflow_meta': {
+        if (after) {
+          collectSecretsFromRecord(after, declaredSecrets);
+          if (
+            after.isolation === 'strict' ||
+            after.isolation === 'balanced' ||
+            after.isolation === 'relaxed'
+          ) {
+            spec.isolation = after.isolation;
+          }
+          if (isPlainRecord(after.env)) {
+            spec.env = { ...(spec.env ?? {}), ...(after.env as Record<string, string>) };
+          }
+        }
+        break;
       }
     }
   }
 
-  return {
-    secrets: [...secrets].sort(),
-    plugins: [...plugins].sort(),
-    commands: [...commands].sort(),
-    subWorkflows: [...subWorkflows].sort(),
-    usesShell,
-    usesWorkspacePatch,
-    usesApproval,
-    usesWaitEvent,
-    isolationProfiles: [...isolationProfiles].sort(),
-  };
+  spec.jobs = mutableJobs;
+  if (declaredSecrets.size > 0) {
+    spec.secrets = [...declaredSecrets].sort();
+  }
+  return spec;
+}
+
+function deriveEffectivePermissionsForOps(
+  baseSpec: WorkflowSpec | null,
+  ops: readonly AiGraphPatchOp[],
+  acceptedNodeIds: ReadonlySet<string>,
+  tweaks: Readonly<Record<string, Record<string, unknown>>>,
+): DerivedPermissionsSummary {
+  const effectiveSpec = applyAcceptedOpsToSpec(baseSpec, ops, acceptedNodeIds, tweaks);
+  return deriveWorkflowPermissions(effectiveSpec);
 }
 
 function diffPermissions(
@@ -495,6 +739,7 @@ function validateDependencyClosure(
   ops: readonly AiGraphPatchOp[],
   acceptedIds: ReadonlySet<string>,
   rejectedIds: ReadonlySet<string>,
+  baseNodeIds: ReadonlySet<string>,
 ): UnresolvedDependency[] {
   const opById = new Map<string, AiGraphPatchOp>();
   const opByNodeId = new Map<string, AiGraphPatchOp[]>();
@@ -543,7 +788,10 @@ function validateDependencyClosure(
             missingDependencyId: depId,
           });
         }
-      } else if (rejectedIds.has(depId)) {
+        continue;
+      }
+      // Not in proposal ops: must exist in the base workflow and NOT be explicitly rejected.
+      if (rejectedIds.has(depId) || !baseNodeIds.has(depId)) {
         unresolved.push({
           opId: op.opId,
           targetNodeId: op.targetNodeId,
@@ -608,6 +856,7 @@ interface CreateProposalBody {
   baseDocumentHash?: string;
   sourceRevision?: string;
   proposedBy?: string;
+  createNew?: boolean;
   ops?: unknown[];
   operations?: unknown[];
   rawYaml?: string;
@@ -617,10 +866,13 @@ interface ReviewProposalBody {
   acceptNodeIds?: string[];
   rejectNodeIds?: string[];
   tweaks?: Record<string, Record<string, unknown>>;
+  expectedRevision?: number;
+  expectedDigest?: string;
 }
 
 interface ApproveProposalBody {
   expectedDigest?: string;
+  expectedRevision?: number;
   approverId?: string;
 }
 
@@ -633,7 +885,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
   // POST /api/v1/workflows/:id/ai-proposals
   server.post<{ Params: WorkflowParams; Body: CreateProposalBody }>(
-    '/api/v1/workflows/:id/ai-proposals',
+    `/api/v1${AUTHORING_ROUTES.AI_PROPOSALS}`,
     {
       schema: {
         tags: ['Workflow AI Proposals'],
@@ -663,6 +915,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
       }
 
       const parsedOps: AiGraphPatchOp[] = [];
+      const seenOpIds = new Set<string>();
       for (const candidate of rawOps) {
         const parsed = AiGraphPatchOpSchema.safeParse(candidate);
         if (!parsed.success) {
@@ -673,23 +926,72 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
             `Invalid patch operation: ${parsed.error.issues[0]?.message ?? 'schema validation failed'}.`,
           );
         }
+        if (seenOpIds.has(parsed.data.opId)) {
+          return sendProposalError(
+            reply,
+            400,
+            'DUPLICATE_PROPOSAL_OP_ID',
+            `Duplicate operation ID "${parsed.data.opId}" in AI proposal.`,
+          );
+        }
+        seenOpIds.add(parsed.data.opId);
         parsedOps.push(parsed.data);
       }
 
+      const createNew = body.createNew === true;
       const disk = await readWorkflowDiskSource(workflowsDir, workflowId);
-      const baseYaml = typeof body.rawYaml === 'string' ? body.rawYaml : disk?.rawYaml;
-      const baseDocumentHash =
-        typeof body.baseDocumentHash === 'string' && body.baseDocumentHash.trim().length > 0
-          ? body.baseDocumentHash.trim()
-          : disk?.documentHash ?? (baseYaml !== undefined ? sha256Hex(baseYaml) : undefined);
 
-      if (!baseDocumentHash) {
-        return sendProposalError(
-          reply,
-          404,
-          'KB_RUNTIME_WORKFLOW_NOT_FOUND',
-          `Workflow "${workflowId}" not found and no baseDocumentHash supplied.`,
-        );
+      let baseYaml: string;
+      let baseDocumentHash: string;
+
+      if (createNew) {
+        if (disk) {
+          return sendProposalError(
+            reply,
+            409,
+            'PROPOSAL_CONFLICT',
+            `Workflow "${workflowId}" already exists on disk; omit createNew to propose edits against disk source.`,
+            { currentDocumentHash: disk.documentHash },
+          );
+        }
+        baseYaml = typeof body.rawYaml === 'string' ? body.rawYaml : '';
+        baseDocumentHash = sha256Hex(baseYaml);
+      } else {
+        if (!disk) {
+          return sendProposalError(
+            reply,
+            404,
+            'KB_RUNTIME_WORKFLOW_NOT_FOUND',
+            `Workflow "${workflowId}" not found on disk. Pass createNew: true for an initial draft.`,
+          );
+        }
+        if (
+          typeof body.baseDocumentHash === 'string' &&
+          body.baseDocumentHash.trim().length > 0 &&
+          body.baseDocumentHash.trim() !== disk.documentHash
+        ) {
+          return sendProposalError(
+            reply,
+            409,
+            'PROPOSAL_STALE',
+            'Supplied baseDocumentHash does not match current workflow source on disk.',
+            {
+              suppliedBaseDocumentHash: body.baseDocumentHash.trim(),
+              currentDocumentHash: disk.documentHash,
+            },
+          );
+        }
+        if (typeof body.rawYaml === 'string' && sha256Hex(body.rawYaml) !== disk.documentHash) {
+          return sendProposalError(
+            reply,
+            409,
+            'PROPOSAL_STALE',
+            'Supplied rawYaml does not match current workflow source on disk.',
+            { currentDocumentHash: disk.documentHash },
+          );
+        }
+        baseYaml = disk.rawYaml;
+        baseDocumentHash = disk.documentHash;
       }
 
       const proposedBy =
@@ -701,15 +1003,39 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
             ? body.proposedBy.trim()
             : 'agent:local';
 
-      const basePermissions = baseYaml ? parseBaseSpec(baseYaml).permissions : emptyPermissions();
+      const parsedBase = baseYaml ? parseBaseSpec(baseYaml) : { spec: null, permissions: emptyPermissions() };
+      const basePermissions = parsedBase.permissions;
+      const baseNodeIds = collectBaseWorkflowNodeIds(parsedBase.spec);
       const acceptedNodeIds = [...new Set(parsedOps.map((op) => op.targetNodeId))];
       const rejectedNodeIds: string[] = [];
       const tweaks: Record<string, Record<string, unknown>> = {};
-      const acceptedSet = new Set(acceptedNodeIds);
-      const derivedPermissions = deriveEffectivePermissionsForOps(
-        basePermissions,
+      const expandedAccepted = new Set<string>(acceptedNodeIds);
+      for (const op of parsedOps) {
+        if (expandedAccepted.has(op.targetNodeId)) {
+          expandedAccepted.add(op.opId);
+        }
+      }
+
+      const unresolvedOnCreate = validateDependencyClosure(
         parsedOps,
-        acceptedSet,
+        expandedAccepted,
+        new Set<string>(),
+        baseNodeIds,
+      );
+      if (unresolvedOnCreate.length > 0) {
+        return sendProposalError(
+          reply,
+          422,
+          'UNRESOLVED_PROPOSAL_DEPENDENCY',
+          `Operation "${unresolvedOnCreate[0]!.targetNodeId}" depends on missing node/op "${unresolvedOnCreate[0]!.missingDependencyId}".`,
+          { unresolvedDependencies: unresolvedOnCreate },
+        );
+      }
+
+      const derivedPermissions = deriveEffectivePermissionsForOps(
+        parsedBase.spec,
+        parsedOps,
+        expandedAccepted,
         tweaks,
       );
       const permissionDiff = diffPermissions(basePermissions, derivedPermissions);
@@ -734,6 +1060,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
         baseDocumentHash,
         sourceRevision: body.sourceRevision?.trim() || baseDocumentHash,
         proposedBy,
+        revision: 1,
         status: 'pending',
         ops: parsedOps,
         acceptedNodeIds,
@@ -756,7 +1083,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
   // GET /api/v1/workflows/:id/ai-proposals
   server.get<{ Params: WorkflowParams }>(
-    '/api/v1/workflows/:id/ai-proposals',
+    `/api/v1${AUTHORING_ROUTES.AI_PROPOSALS}`,
     {
       schema: {
         tags: ['Workflow AI Proposals'],
@@ -787,7 +1114,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
   // POST /api/v1/workflows/:id/ai-proposals/:proposalId/review
   server.post<{ Params: ProposalParams; Body: ReviewProposalBody }>(
-    '/api/v1/workflows/:id/ai-proposals/:proposalId/review',
+    `/api/v1${AUTHORING_ROUTES.AI_PROPOSAL_REVIEW}`,
     {
       schema: {
         tags: ['Workflow AI Proposals'],
@@ -817,6 +1144,29 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
       }
 
       const body = request.body ?? {};
+      if (body.expectedRevision !== undefined && body.expectedRevision !== existing.revision) {
+        return sendProposalError(
+          reply,
+          409,
+          'PROPOSAL_CONFLICT',
+          'Proposal revision has changed concurrently. Reload and retry review.',
+          { currentRevision: existing.revision, currentDigest: existing.proposalDigest },
+        );
+      }
+      if (body.expectedDigest !== undefined && body.expectedDigest !== existing.proposalDigest) {
+        return sendProposalError(
+          reply,
+          409,
+          'PROPOSAL_DIGEST_MISMATCH',
+          'Proposal digest has changed concurrently. Reload and retry review.',
+          { currentRevision: existing.revision, currentDigest: existing.proposalDigest },
+        );
+      }
+
+      const diskForReview = await readWorkflowDiskSource(workflowsDir, workflowId);
+      const baseSpecForReview = diskForReview ? parseBaseSpec(diskForReview.rawYaml).spec : null;
+      const baseNodeIdsForReview = collectBaseWorkflowNodeIds(baseSpecForReview);
+
       const nextAccepted = new Set(existing.acceptedNodeIds);
       const nextRejected = new Set(existing.rejectedNodeIds);
 
@@ -855,6 +1205,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
         existing.ops,
         expandedAccepted,
         expandedRejected,
+        baseNodeIdsForReview,
       );
       if (unresolved.length > 0) {
         return sendProposalError(
@@ -879,7 +1230,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
       const acceptedNodeIds = [...nextAccepted].sort();
       const rejectedNodeIds = [...nextRejected].sort();
       const derivedPermissions = deriveEffectivePermissionsForOps(
-        existing.basePermissions,
+        baseSpecForReview,
         existing.ops,
         expandedAccepted,
         nextTweaks,
@@ -903,6 +1254,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
       const updated: AiProposalRecord = {
         ...existing,
+        revision: existing.revision + 1,
         status: invalidatedPriorApproval ? 'pending' : acceptedNodeIds.length === 0 && rejectedNodeIds.length > 0 ? 'rejected' : existing.status === 'approved' ? 'approved' : 'pending',
         acceptedNodeIds,
         rejectedNodeIds,
@@ -923,7 +1275,19 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
         updatedAt: now,
       };
 
-      await store.update(updated);
+      const saved = await store.updateIfMatch(
+        existing.revision,
+        existing.proposalDigest,
+        updated,
+      );
+      if (!saved) {
+        return sendProposalError(
+          reply,
+          409,
+          'PROPOSAL_CONFLICT',
+          'Proposal was modified concurrently while applying review updates. Reload and retry.',
+        );
+      }
       return {
         ok: true,
         proposal: updated,
@@ -934,7 +1298,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
   // POST /api/v1/workflows/:id/ai-proposals/:proposalId/approve
   server.post<{ Params: ProposalParams; Body: ApproveProposalBody }>(
-    '/api/v1/workflows/:id/ai-proposals/:proposalId/approve',
+    `/api/v1${AUTHORING_ROUTES.AI_PROPOSAL_APPROVE}`,
     {
       schema: {
         tags: ['Workflow AI Proposals'],
@@ -1032,16 +1396,26 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
           { currentDigest: existing.proposalDigest },
         );
       }
+      if (body.expectedRevision !== undefined && body.expectedRevision !== existing.revision) {
+        return sendProposalError(
+          reply,
+          409,
+          'PROPOSAL_CONFLICT',
+          'Proposal revision has changed concurrently. Re-review before approving.',
+          { currentRevision: existing.revision, currentDigest: existing.proposalDigest },
+        );
+      }
 
       // Fresh disk CAS check against baseDocumentHash.
       const disk = await readWorkflowDiskSource(workflowsDir, workflowId);
       if (!disk || disk.documentHash !== existing.baseDocumentHash) {
         const staleProposal: AiProposalRecord = {
           ...existing,
+          revision: existing.revision + 1,
           status: 'stale',
           updatedAt: new Date().toISOString(),
         };
-        await store.update(staleProposal);
+        await store.updateIfMatch(existing.revision, existing.proposalDigest, staleProposal);
         return sendProposalError(
           reply,
           409,
@@ -1055,6 +1429,8 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
       }
 
       // Defense-in-depth dependency closure check.
+      const baseSpecForApprove = parseBaseSpec(disk.rawYaml).spec;
+      const baseNodeIdsForApprove = collectBaseWorkflowNodeIds(baseSpecForApprove);
       const expandedAccepted = new Set<string>(existing.acceptedNodeIds);
       const expandedRejected = new Set<string>(existing.rejectedNodeIds);
       for (const op of existing.ops) {
@@ -1067,7 +1443,12 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
           expandedRejected.add(op.targetNodeId);
         }
       }
-      const unresolved = validateDependencyClosure(existing.ops, expandedAccepted, expandedRejected);
+      const unresolved = validateDependencyClosure(
+        existing.ops,
+        expandedAccepted,
+        expandedRejected,
+        baseNodeIdsForApprove,
+      );
       if (unresolved.length > 0) {
         return sendProposalError(
           reply,
@@ -1078,7 +1459,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
         );
       }
 
-      // Write draft patch artifact atomically (never overwrites live workflow YAML).
+      // Write draft patch artifact atomically ONLY after conditional CAS wins.
       const approvedAt = new Date().toISOString();
       const draftFileName = `${workflowId}.${proposalId}.draft.json`;
       const draftAbsolutePath = join(draftsDir, draftFileName);
@@ -1089,32 +1470,26 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
       await mkdir(draftsDir, { recursive: true });
       const tmpPath = join(draftsDir, `.${draftFileName}.${randomUUID()}.tmp`);
-      try {
-        await writeFile(
-          tmpPath,
-          JSON.stringify(
-            {
-              proposalId: existing.proposalId,
-              projectId: existing.projectId,
-              workflowKey: existing.workflowKey,
-              baseDocumentHash: existing.baseDocumentHash,
-              proposalDigest: existing.proposalDigest,
-              approvedBy: approverId,
-              approvedAt,
-              derivedPermissions: existing.derivedPermissions,
-              permissionDiff: existing.permissionDiff,
-              ops: effectiveOps,
-            },
-            null,
-            2,
-          ),
-          'utf8',
-        );
-        await rename(tmpPath, draftAbsolutePath);
-      } catch (error) {
-        await unlink(tmpPath).catch(() => undefined);
-        throw error;
-      }
+      await writeFile(
+        tmpPath,
+        JSON.stringify(
+          {
+            proposalId: existing.proposalId,
+            projectId: existing.projectId,
+            workflowKey: existing.workflowKey,
+            baseDocumentHash: existing.baseDocumentHash,
+            proposalDigest: existing.proposalDigest,
+            approvedBy: approverId,
+            approvedAt,
+            derivedPermissions: existing.derivedPermissions,
+            permissionDiff: existing.permissionDiff,
+            ops: effectiveOps,
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      );
 
       const approvalReceipt: AiProposalApprovalReceipt = {
         approvedBy: approverId,
@@ -1126,6 +1501,7 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
 
       const approved: AiProposalRecord = {
         ...existing,
+        revision: existing.revision + 1,
         status: 'approved',
         approvalInvalidated: false,
         approvedBy: approverId,
@@ -1134,7 +1510,28 @@ export function registerAiProposalsAPI(options: RegisterAiProposalsAPIOptions): 
         draftPatchPath,
         updatedAt: approvedAt,
       };
-      await store.update(approved);
+
+      const committed = await store.updateIfMatch(
+        existing.revision,
+        existing.proposalDigest,
+        approved,
+      );
+      if (!committed) {
+        await unlink(tmpPath).catch(() => undefined);
+        return sendProposalError(
+          reply,
+          409,
+          'PROPOSAL_CONFLICT',
+          'Concurrent approval or review modified this proposal. Reload and re-review before approving.',
+        );
+      }
+
+      try {
+        await rename(tmpPath, draftAbsolutePath);
+      } catch (error) {
+        await unlink(tmpPath).catch(() => undefined);
+        throw error;
+      }
 
       return {
         ok: true,

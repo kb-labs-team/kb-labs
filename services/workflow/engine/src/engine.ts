@@ -1098,10 +1098,27 @@ export class WorkflowEngine {
   }
 
   private childResultEnvelope(child: WorkflowRun): Record<string, unknown> {
+    const stepIdCounts = new Map<string, number>()
+    const jobOutputs: Record<string, { outputs: Record<string, unknown> }> = {}
+    for (const job of child.jobs) {
+      if (job.status === 'success') {
+        jobOutputs[job.jobName] = { outputs: (job.outputs ?? {}) as Record<string, unknown> }
+      }
+      for (const step of job.steps) {
+        if (step.status === 'success' && step.spec.id && step.outputs) {
+          stepIdCounts.set(step.spec.id, (stepIdCounts.get(step.spec.id) ?? 0) + 1)
+        }
+      }
+    }
     const stepOutputs: Record<string, Record<string, unknown>> = {}
     for (const job of child.jobs) {
       for (const step of job.steps) {
-        if (step.status === 'success' && step.spec.id && step.outputs) {
+        if (
+          step.status === 'success' &&
+          step.spec.id &&
+          step.outputs &&
+          stepIdCounts.get(step.spec.id) === 1
+        ) {
           stepOutputs[step.spec.id] = step.outputs
         }
       }
@@ -1112,6 +1129,7 @@ export class WorkflowEngine {
       outputs: Object.keys(child.result?.outputs ?? {}).length > 0
         ? child.result?.outputs
         : stepOutputs,
+      jobs: jobOutputs,
       artifacts: child.artifacts ?? [],
     }
   }
@@ -1604,16 +1622,25 @@ export class WorkflowEngine {
       env: run?.env ?? {},
       trigger: run?.trigger ?? { type: 'manual' },
       inputs: run?.inputs ?? {},
+      ...(run?.metadata?.context ? { context: run.metadata.context } : {}),
       steps: {},
       jobs: {},
     }
     if (run) {
+      const stepIdCounts = new Map<string, number>()
       for (const j of run.jobs) {
         if (j.status === 'success' && ctx.jobs) {
           ctx.jobs[j.jobName] = { outputs: (j.outputs ?? {}) as Record<string, unknown> }
         }
         for (const s of j.steps) {
           if (s.status === 'success' && s.spec.id) {
+            stepIdCounts.set(s.spec.id, (stepIdCounts.get(s.spec.id) ?? 0) + 1)
+          }
+        }
+      }
+      for (const j of run.jobs) {
+        for (const s of j.steps) {
+          if (s.status === 'success' && s.spec.id && stepIdCounts.get(s.spec.id) === 1) {
             ctx.steps[s.spec.id] = { outputs: (s.outputs ?? {}) as Record<string, unknown> }
           }
         }
