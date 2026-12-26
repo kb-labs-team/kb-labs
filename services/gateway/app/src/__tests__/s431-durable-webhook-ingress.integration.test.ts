@@ -1,5 +1,5 @@
 /**
- * Integration tests for ADR-0069 durable webhook ingress & legacy idempotency fixes.
+ * Integration tests for ADR-0071 durable webhook ingress & legacy idempotency fixes.
  *
  * Uses a real Fastify server, ResourceBroker + InMemoryRateLimitBackend,
  * InMemoryCache, and NoOpLogger (no hand-rolled logger/cache/broker mocks).
@@ -160,7 +160,7 @@ function makeManifest(pluginId: string, handlers: WebhookHandlerDecl[]): Manifes
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connected hosts', () => {
+describe('S-440.1 — Durable webhook ingress without x-kb-namespace or connected hosts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Simulate 0 execution hosts connected.
@@ -168,7 +168,7 @@ describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connecte
     mockDispatcher.call.mockRejectedValue(new Error('should not dispatch to host'));
   });
 
-  // case: S-431.1
+  // case: S-440.1
   it('registers POST /webhooks/v1/:connectionId with empty manifests and enforces auth, bindings, replay protection, and durable 202 admission', async () => {
     const connections = new InMemoryConnectionLookup();
     connections.set(makeConnection());
@@ -292,7 +292,7 @@ describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connecte
     }
   });
 
-  // case: S-431.1
+  // case: S-440.1
   it('returns 404 for unknown or disabled connection, 413 for oversized body, and 429 when rate limited', async () => {
     const connections = new InMemoryConnectionLookup();
     connections.set(makeConnection({ connectionId: 'conn_disabled', enabled: false }));
@@ -367,13 +367,13 @@ describe('S-431.1 — Durable webhook ingress without x-kb-namespace or connecte
   });
 });
 
-describe('S-431.2 — Pre-persist failure retry, duplicate admission, and dual-secret rotation', () => {
+describe('S-440.2 — Pre-persist failure retry, duplicate admission, and dual-secret rotation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDispatcher.firstHostWithCapability.mockReturnValue(undefined);
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('returns 503 on pre-persist ingestor failure without burning delivery key, admits retry with 202, and returns 200 duplicate afterwards', async () => {
     const connections = new InMemoryConnectionLookup();
     connections.set(makeConnection());
@@ -434,7 +434,7 @@ describe('S-431.2 — Pre-persist failure retry, duplicate admission, and dual-s
     }
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('supports HMAC and static secret rotation: current and unexpired previous succeed; expired previous returns 401', async () => {
     const connections = new InMemoryConnectionLookup();
     connections.set(
@@ -561,7 +561,7 @@ describe('Legacy webhook idempotency: header keys, instanceId isolation, and non
     mockDispatcher.call.mockResolvedValue({ ok: true });
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('extracts idempotency keys from header syntax (case-insensitive) and body dot-paths', () => {
     expect(
       extractIdempotencyKey(
@@ -589,7 +589,7 @@ describe('Legacy webhook idempotency: header keys, instanceId isolation, and non
     ).toBe('body-4');
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('isolates WebhookIdempotencyStore keys by instanceId and supports release()', async () => {
     const store = new WebhookIdempotencyStore(new InMemoryCache());
 
@@ -603,7 +603,7 @@ describe('Legacy webhook idempotency: header keys, instanceId isolation, and non
     expect(await store.checkAndMark(NS, PLUGIN_ID, EVENT, 'k1', 'inst-b')).toBe(true);
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('does not burn header idempotency key on 503 offline host or 500 dispatch failure, and isolates multi-instance deliveries', async () => {
     const cache = new InMemoryCache();
     const secretStore = new WebhookSecretStore(cache);

@@ -3,7 +3,7 @@
  *
  * Bridges `@kb-labs/gateway-core` durable `ConnectionStore` and
  * `EventInboxStore` onto the structural interfaces consumed by
- * `registerWebhookRoutes` (`POST /webhooks/v1/:connectionId`, ADR-0069).
+ * `registerWebhookRoutes` (`POST /webhooks/v1/:connectionId`, ADR-0071).
  */
 
 import { randomUUID } from 'node:crypto';

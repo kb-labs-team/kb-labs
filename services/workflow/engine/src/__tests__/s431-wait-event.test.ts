@@ -14,7 +14,7 @@ const PROJECT_2 = 'prj_0000000000000002'
 const HEAD_SHA = 'deadbeef1234567890'
 const BASE_NOW_MS = 1_750_000_000_000
 
-describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
+describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
   let db: InMemoryDocumentDatabase
   let store: WaitEventStore
 
@@ -23,7 +23,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     store = new WaitEventStore(db)
   })
 
-  // case: S-431.6
+  // case: S-440.6
   it('validates builtin:wait-event step spec and input schema defaults', () => {
     const step = StepSpecSchema.parse({
       name: 'wait-for-ci',
@@ -43,7 +43,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(input.timeoutMs).toBe(60_000)
   })
 
-  // case: S-431.6
+  // case: S-440.6
   it('supports dot-path equality, primitive equality, and array membership in matchesWaitFilter', () => {
     const payload = {
       action: 'completed',
@@ -62,7 +62,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(matchesWaitFilter(payload, undefined)).toBe(true)
   })
 
-  // case: S-431.6
+  // case: S-440.6
   it('suspends at wait-event, ignores cross-project/cross-tenant/mismatched events, and resumes on exact match', async () => {
     const registered = await store.registerWait({
       tenantId: TENANT_A,
@@ -203,7 +203,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(duplicate).toEqual([])
   })
 
-  // case: S-433.4
+  // case: S-442.4
   it('registerWait always inserts waiting state even when preArrivalEvents are passed (P0-5-A)', async () => {
     const preArrival: WaitEventCandidate[] = [
       {
@@ -253,7 +253,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(await store.listWaiting({ runId: 'run_pre' })).toEqual([])
   })
 
-  // case: S-433.4
+  // case: S-442.4
   it('ignores pre-arrival events older than lookbackMs and suspends as waiting', async () => {
     const staleInbox: WaitEventCandidate[] = [
       {
@@ -288,7 +288,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(result.record.status).toBe('waiting')
   })
 
-  // case: S-433.5
+  // case: S-442.5
   it('recovers durable waiting record across WaitEventStore instances (daemon restart) and resumes cleanly', async () => {
     const registered = await store.registerWait({
       tenantId: TENANT_A,
@@ -330,7 +330,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(await restartedStore.listWaiting({ runId: 'run_restart' })).toEqual([])
   })
 
-  // case: S-433.6
+  // case: S-442.6
   it('settles concurrent deliverEvent vs sweepTimeouts race atomically exactly once', async () => {
     for (let i = 0; i < 20; i += 1) {
       const waitDb = createInMemoryDocumentDatabase()
@@ -387,7 +387,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     }
   })
 
-  // case: S-433.6
+  // case: S-442.6
   it('cancelRunWaits prevents subsequent deliverEvent from resuming a cancelled run', async () => {
     const targetWait = await store.registerWait({
       tenantId: TENANT_A,
@@ -444,7 +444,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     ).toBe(0)
   })
 
-  // case: S-433.6
+  // case: S-442.6
   it('reclaims stuck settling records after lease expiry and rejects stale confirmSettled revisions', async () => {
     const regMatch = await store.registerWait({
       tenantId: TENANT_A,

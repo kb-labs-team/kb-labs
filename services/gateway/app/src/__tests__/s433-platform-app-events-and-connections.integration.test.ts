@@ -1,7 +1,7 @@
 /**
- * Integration tests for ADR-0069 Phase 1 Track 2:
- * - Platform App `POST /api/v1/events/emit` (`S-433.1`)
- * - Connection CRUD / rotation / redaction / RBAC (`S-437.4`, `S-437.2`)
+ * Integration tests for ADR-0071 Phase 1 Track 2:
+ * - Platform App `POST /api/v1/events/emit` (`S-442.1`)
+ * - Connection CRUD / rotation / redaction / RBAC (`S-446.4`, `S-446.2`)
  *
  * Uses real Fastify, real `createInMemoryDocumentDatabase`, real
  * `PlatformAppsStore`, real `ConnectionStore`, real `EventInboxStore`, and
@@ -43,7 +43,7 @@ interface RedactedConnection {
   previousSecret?: unknown;
 }
 
-describe('ADR-0069 Phase 1 Track 2: Platform App events & Connections', () => {
+describe('ADR-0071 Phase 1 Track 2: Platform App events & Connections', () => {
   const closers: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -74,7 +74,7 @@ describe('ADR-0069 Phase 1 Track 2: Platform App events & Connections', () => {
     };
   }
 
-  // case: S-433.1
+  // case: S-442.1
   it('allows Platform App events.publish with server-assigned provenance, blocks unlisted & reserved namespaces, and rejects revoked apps', async () => {
     const nowMs = Date.UTC(2026, 11, 26, 12, 0, 0);
     const docs = createInMemoryDocumentDatabase();
@@ -322,7 +322,7 @@ describe('ADR-0069 Phase 1 Track 2: Platform App events & Connections', () => {
     expect(revokedById.statusCode).toBe(401);
   });
 
-  // case: S-437.4
+  // case: S-446.4
   it('restricts Connection CRUD/rotate/delete to browser-session and redacts secrets on read/update', async () => {
     const nowMs = Date.UTC(2026, 11, 26, 12, 0, 0);
     const docs = createInMemoryDocumentDatabase();
@@ -569,7 +569,7 @@ describe('ADR-0069 Phase 1 Track 2: Platform App events & Connections', () => {
     expect((await app.inject({ method: 'GET', url: `/api/v1/connections/${connectionId}/deliveries` })).statusCode).toBe(404);
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('soft-deletes a Connection so subsequent getById returns null and GET returns 404', async () => {
     const docs = createInMemoryDocumentDatabase();
     const connectionStore = new ConnectionStore({ docs });

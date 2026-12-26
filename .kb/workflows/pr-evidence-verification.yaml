@@ -1,6 +1,6 @@
 name: pr-evidence-verification
 version: 1.0.0
-description: Template workflow for evidence-first PR verification that rejects ghost edits and weakened tests deterministically (S-436.1, S-436.2, S-436.3). Bind the project target test command before unattended enablement.
+description: Template workflow for evidence-first PR verification that rejects ghost edits and weakened tests deterministically (S-445.1, S-445.2, S-445.3). Bind the project target test command before unattended enablement.
 
 on:
   manual: true

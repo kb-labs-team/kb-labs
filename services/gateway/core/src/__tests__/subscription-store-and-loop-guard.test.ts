@@ -163,7 +163,7 @@ describe('SubscriptionStore matching, template rendering, and dry-run', () => {
 });
 
 describe('SubscriptionStore lifecycle', () => {
-  // case: S-437.1
+  // case: S-446.1
   it('tracks pausedAt/resumedAt, suppresses missed events while paused, and resumes without backlog flood', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -252,7 +252,7 @@ describe('SubscriptionStore lifecycle', () => {
     expect(cleared.revision).toBe(5);
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('soft-deletes a subscription, excludes it from active lookups and fan-out, and preserves admitted deliveries', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -306,7 +306,7 @@ describe('SubscriptionStore lifecycle', () => {
     expect(deliveries[0]!.runId).toBe('run-inflight-1');
   });
 
-  // case: S-437.3
+  // case: S-446.3
   it('plans YAML trigger import without silently re-enabling paused triggers or widening grants, and enforces CAS revisions', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -471,7 +471,7 @@ describe('SubscriptionStore lifecycle', () => {
 });
 
 describe('TriggerLoopGuard', () => {
-  // case: S-431.7
+  // case: S-440.7
   it('stops recursive bot-triggered runs deterministically via cooldownMs and maxRunsPerWindow under controlled clock', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -527,7 +527,7 @@ describe('TriggerLoopGuard', () => {
     ).toEqual({ allowed: true });
   });
 
-  // case: S-434.2
+  // case: S-443.2
   it('suppresses direct A -> A self-loops and indirect A -> B -> A causationDepth loops with explicit reasons', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -617,7 +617,7 @@ describe('TriggerLoopGuard', () => {
     ).toEqual({ allowed: false, reason: 'causation_depth_exceeded' });
   });
 
-  // case: S-431.7
+  // case: S-440.7
   it('V3-01: enforces replica-safe optimistic CAS when two separate TriggerLoopGuard instances race on maxRunsPerWindow: 1', async () => {
     let now = 1_700_000_000_000;
     const baseDocs = createInMemoryDocumentDatabase({ now: () => now });
@@ -718,7 +718,7 @@ describe('TriggerLoopGuard', () => {
     ]);
   });
 
-  // case: S-431.7
+  // case: S-440.7
   it('V3-02: allows retries with the same deliveryId without self-suppressing or double-counting', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });

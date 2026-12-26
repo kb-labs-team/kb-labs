@@ -191,7 +191,7 @@ describe('Gateway async-automation hardening', () => {
     }
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V2-04: rejects duplicate POST /triggers with 409 before upserting grant and preserves existing grants on create failure', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -340,7 +340,7 @@ describe('Gateway async-automation hardening', () => {
     subscriptions.create = origCreate;
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V2-05: PATCH /triggers/:id restores previous grant losslessly (shell + configuredByUserId) on concurrent conflict', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -418,7 +418,7 @@ describe('Gateway async-automation hardening', () => {
     });
   });
 
-  // case: S-438.4
+  // case: S-447.4
   it('P2-1: enforces fail-closed replay audit ordering and writes compensating entry when replayDelivery fails', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -518,7 +518,7 @@ describe('Gateway async-automation hardening', () => {
     });
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('P0-5: TriggerDispatcher calls onEventReconciled even when zero subscriptions match and ignores forwarding errors', async () => {
     const docs = createInMemoryDocumentDatabase();
     const eventInbox = new EventInboxStore({ docs });
@@ -567,7 +567,7 @@ describe('Gateway async-automation hardening', () => {
     expect(reconciled).toHaveLength(1);
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('P0-5: POST /api/v1/internal/events/query enforces internal secret and returns matching recent events', async () => {
     const docs = createInMemoryDocumentDatabase();
     const broker = new ResourceBroker(new InMemoryRateLimitBackend());
@@ -665,7 +665,7 @@ describe('Gateway async-automation hardening', () => {
     }
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('P0-5-B: routes projectless webhooks strictly to projects with matching active (tenantId, source) in both live forwarding and pre-arrival query', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -841,7 +841,7 @@ describe('Gateway async-automation hardening', () => {
     }
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('P0-5-C: persists durable wait_forward_obligations when workflow daemon is down and delivers on subsequent sweep when back up', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1002,7 +1002,7 @@ describe('Gateway async-automation hardening', () => {
     }
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V3-03: concurrent POST /triggers without grantId generate distinct grantIds and roll back strictly via deleteGrantIfRevision', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1198,7 +1198,7 @@ describe('Gateway async-automation hardening', () => {
     });
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V3-04: PATCH /triggers/:id uses restoreGrantIfRevision and never overwrites a concurrent winning grant update', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1334,7 +1334,7 @@ describe('Gateway async-automation hardening', () => {
     });
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('P0-5-C (Astra v4): persists wait_forward_obligations before inbox reconciliation completes and survives crash before HTTP push', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1479,7 +1479,7 @@ describe('Gateway async-automation hardening', () => {
     }
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V3-03 (Astra v4): concurrent POST /triggers without grantId uses createGrantOnly so loser gets 409 without mutating winning grant rev 1', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1572,7 +1572,7 @@ describe('Gateway async-automation hardening', () => {
     });
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V3-04 (Astra v4): stale PATCH /triggers/:id is rejected with 409 via updateGrantIfRevision BEFORE touching subscription or winning rev 2 grant', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1673,7 +1673,7 @@ describe('Gateway async-automation hardening', () => {
     });
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V3-03 (Astra v5): explicit-ID POST /triggers with derivedGrant always uses createGrantOnly and fails closed when unavailable', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -1797,7 +1797,7 @@ describe('Gateway async-automation hardening', () => {
     }
   });
 
-  // case: S-437.2
+  // case: S-446.2
   it('V3-04 (Astra v5): PATCH /triggers/:id with missing grant snapshot uses createGrantOnly, returns 409 on race, and fails closed without createGrantOnly', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });

@@ -639,7 +639,7 @@ export async function createWorkflowWorker(
       return { allow: true, sandboxRequired: true };
     };
 
-    // Enforce autonomous `builtin:shell` deny-by-default BEFORE local-mode or missing-RBAC early return (`P0-3`, `S-431.4`).
+    // Enforce autonomous `builtin:shell` deny-by-default BEFORE local-mode or missing-RBAC early return (`P0-3`, `S-440.4`).
     const earlyTriggerType = params.currentRun.trigger?.type;
     const isNonInteractiveTrigger =
       earlyTriggerType === 'schedule' ||
@@ -694,7 +694,7 @@ export async function createWorkflowWorker(
         : { allow: true };
     }
 
-    // 1. Check persisted `executionAuthority` FIRST (ADR-0069), then legacy `initiatingPrincipal` (`S-403.7`)
+    // 1. Check persisted `executionAuthority` FIRST (ADR-0071), then legacy `initiatingPrincipal` (`S-403.7`)
     if (initiatingRef) {
       const decision = await rbac.pdp.evaluateWorkflowStepAuthority(initiatingRef, {
         projectId,
@@ -732,7 +732,7 @@ export async function createWorkflowWorker(
     }
 
     // 2. Non-interactive `executionAuthority: { kind: 'automation' }` or legacy `schedule`/`cron`/`webhook`/`event` run
-    // governed by `AutomationGrant` (`S-402.7`, `S-403.7`, `S-431.3`, `S-431.4`).
+    // governed by `AutomationGrant` (`S-402.7`, `S-403.7`, `S-440.3`, `S-440.4`).
     // `_system` NEVER grants `'*'`!
     const triggerType = params.currentRun.trigger?.type;
     const isAutomationTrigger =

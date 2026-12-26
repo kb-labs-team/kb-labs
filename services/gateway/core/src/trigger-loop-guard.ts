@@ -1,7 +1,7 @@
 /**
  * Durable TriggerLoopGuard backed by `IDocumentDatabase` to prevent direct
  * `A -> A` self-loops, indirect `A -> B -> A` causation-depth loops, and
- * runaway cooldown/window storms (ADR-0069 §3.3; `S-431.7`, `S-434.2`).
+ * runaway cooldown/window storms (ADR-0071 §3.3; `S-440.7`, `S-443.2`).
  */
 
 import type { BaseDocument, DocumentFilter, IDocumentDatabase } from '@kb-labs/core-platform/adapters';

@@ -90,7 +90,7 @@ async function waitForTerminalRun(engine: WorkflowEngine, runId: string, timeout
   throw new Error(`Timed out waiting for run ${runId} to reach terminal status`);
 }
 
-describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and automation approval continuation", () => {
+describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and automation approval continuation", () => {
   let workspaceRoot: string;
   let docs: ReturnType<typeof createInMemoryDocumentDatabase>;
   let rbac: WorkflowDaemonRbacDeps;
@@ -216,7 +216,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     await rm(workspaceRoot, { recursive: true, force: true });
   });
 
-  // case: S-431.3
+  // case: S-440.3
   it("propagates ExecutionAuthority and correlationId from webhook- and event-originated parent runs to child workflows", async () => {
     for (const trigger of ["webhook", "event"] as const) {
       executedRequests = [];
@@ -307,7 +307,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-431.4
+  // case: S-440.4
   it("enforces deny-by-default builtin:shell containment for automation runs", async () => {
     const noShellGrant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
@@ -469,7 +469,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     expect(executedRequests).toHaveLength(2);
   });
 
-  // case: S-432.5
+  // case: S-441.5
   it("revalidates live AutomationGrant for >24h approval continuation and fails closed after revocation", async () => {
     const grant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
@@ -605,7 +605,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-431.4
+  // case: S-440.4
   it("denies autonomous builtin:shell in local mode (isSecured: false, rbac: undefined) and propagates sandboxRequired when explicitly granted", async () => {
     vi.stubEnv("KB_DEPLOYMENT_MODE", "local");
     vi.stubEnv("KB_SECURED_MODE", "false");
@@ -800,7 +800,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     ).toBe("true");
   });
 
-  // case: S-431.3
+  // case: S-440.3
   it("POST /api/v1/automations/submit constructs authoritative automation ExecutionAuthority and creates a real run", async () => {
     const grant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
@@ -912,7 +912,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-431.6
+  // case: S-440.6
   it("POST /api/v1/events/wait-deliver settles a parked builtin:wait-event step and resumes the workflow run", async () => {
     const server = Fastify({ logger: false });
     registerAutomationsAPI({
@@ -1019,7 +1019,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-433.2
+  // case: S-442.2
   it("POST /api/v1/automations/submit validates eventData/causation fields and routes concurrency policies through engine.submitAutomation", async () => {
     const grant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
@@ -1159,7 +1159,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     }
   });
 
-  // case: S-433.4, P0-5-A
+  // case: S-442.4, P0-5-A
   it("worker registers builtin:wait-event in waiting state, parks job/step, then fetches pre-arrival events through deliverEvent", async () => {
     const callOrder: string[] = [];
     const origRegister = waitEventStore.registerWait.bind(waitEventStore);

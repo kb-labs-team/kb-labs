@@ -1,7 +1,7 @@
 /**
  * Focused integration test proving `createProjectRuntimeConfig()` registers a
  * fail-closed `setMcpClientFactory` seam for unattended automation calls
- * (Astra v2 P0-4, ADR-0069 / S-433.3).
+ * (Astra v2 P0-4, ADR-0071 / S-442.3).
  */
 
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -253,8 +253,8 @@ async function withStartedRuntime<T>(
   }
 }
 
-describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-433.3)", () => {
-  // case: S-433.3
+describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-442.3)", () => {
+  // case: S-442.3
   it("fails closed for unattended automation calls when no guard or context is injected", async () => {
     const stub = await startStubMcpServer();
     try {
@@ -312,7 +312,7 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
     }
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("enforces node binding, lease epoch, grant revocation, and tool allowlist when injected", async () => {
     const stub = await startStubMcpServer();
     try {

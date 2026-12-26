@@ -1,6 +1,6 @@
 name: ci-failure-auto-fix
 version: 1.0.0
-description: Template workflow to diagnose a CI failure, apply and verify a patch, safely push, wait for CI green via builtin:wait-event, and request operator review (S-431). Bind project check, agent, and push commands before unattended enablement.
+description: Template workflow to diagnose a CI failure, apply and verify a patch, safely push, wait for CI green via builtin:wait-event, and request operator review (S-440). Bind project check, agent, and push commands before unattended enablement.
 
 on:
   manual: true

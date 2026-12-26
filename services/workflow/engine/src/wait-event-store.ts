@@ -169,7 +169,7 @@ export function matchesWaitFilter(
 }
 
 /**
- * Durable store for `builtin:wait-event` suspensions (ADR-0069).
+ * Durable store for `builtin:wait-event` suspensions (ADR-0071).
  *
  * Uses per-wait in-process mutex serialization combined with a persisted
  * `revision` CAS condition on `IDocumentDatabase.updateOne` so concurrent

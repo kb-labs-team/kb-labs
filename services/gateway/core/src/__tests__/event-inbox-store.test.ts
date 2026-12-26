@@ -50,7 +50,7 @@ function makeSubscription(overrides: Partial<SubscriptionRecord> = {}): Subscrip
 }
 
 describe('ConnectionStore', () => {
-  // case: S-431.2
+  // case: S-440.2
   it('supports durable CRUD and 24h dual-secret grace rotation with constant-time verification', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -119,7 +119,7 @@ describe('ConnectionStore', () => {
 });
 
 describe('EventInboxStore', () => {
-  // case: S-431.2
+  // case: S-440.2
   it('does not burn dedupKey on pre-persist failure, deduplicates post-persist retries, and rejects spoofed body-hash replays', async () => {
     const docs = createInMemoryDocumentDatabase();
     const store = new EventInboxStore({ docs });
@@ -187,7 +187,7 @@ describe('EventInboxStore', () => {
     expect(stored?.dedupKey).toBe('conn:conn-gh-1:deliv-100');
   });
 
-  // case: S-438.1
+  // case: S-447.1
   it('prevents two concurrent dispatchers from claiming the same pending delivery and converges idempotently on admission', async () => {
     const docs = createInMemoryDocumentDatabase();
     const store = new EventInboxStore({ docs });
@@ -231,7 +231,7 @@ describe('EventInboxStore', () => {
     await expect(store.markAdmitted(deliveryId, 'run-different')).rejects.toThrow();
   });
 
-  // case: S-438.2
+  // case: S-447.2
   it('never fails durable ingestion when IEventBus wake-up hint fails and recovers via sweep', async () => {
     const docs = createInMemoryDocumentDatabase();
     const failingBus: IEventBus = {
@@ -284,7 +284,7 @@ describe('EventInboxStore', () => {
     expect(swept.claimedDeliveries.some((d) => d.deliveryId === deliveries[0]!.deliveryId)).toBe(true);
   });
 
-  // case: S-438.3
+  // case: S-447.3
   it('transitions failing delivery through retry backoff to dead_letter with retentionUntil and expires overdue deliveries', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -390,7 +390,7 @@ describe('EventInboxStore', () => {
     expect(fail3.retentionUntil).toBe(now + 7 * 24 * 60 * 60 * 1000);
   });
 
-  // case: S-438.4
+  // case: S-447.4
   it('replays only terminal deliveries (dead_letter/expired/rejected) with audit linkage without touching admitted siblings', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -447,7 +447,7 @@ describe('EventInboxStore', () => {
     expect(okDeliveries[0]!.runId).toBe('run-sibling-ok');
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('reconciles fanout_pending events idempotently after crashes before first delivery and midway between subscriptions', async () => {
     const docs = createInMemoryDocumentDatabase();
     const store = new EventInboxStore({ docs });
@@ -517,7 +517,7 @@ describe('EventInboxStore', () => {
     expect(secondFanout.existing).toHaveLength(2);
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('rejects events outside replayWindowSec and checks bodyHash on concurrent duplicate-key race', async () => {
     const now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -589,7 +589,7 @@ describe('EventInboxStore', () => {
     insertSpy.mockImplementation(originalInsert);
   });
 
-  // case: S-438.1
+  // case: S-447.1
   it('fences markAdmitted, markSuppressed, and markFailed by leaseOwner so expired workers cannot overwrite another worker', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });
@@ -627,7 +627,7 @@ describe('EventInboxStore', () => {
     expect(admitted.runId).toBe('run-winner');
   });
 
-  // case: S-431.2
+  // case: S-440.2
   it('enforces cross-instance bodyHash replay protection atomically via unique bodyHashKey without colliding unhashed events', async () => {
     const docs = createInMemoryDocumentDatabase();
     const storeA = new EventInboxStore({ docs });
@@ -718,7 +718,7 @@ describe('EventInboxStore', () => {
     }
   });
 
-  // case: S-438.5
+  // case: S-447.5
   it('queries recent events by eventType, optional tenant/project, sinceMs, and correlationId/data.correlationKey/subject', async () => {
     let now = 1_700_000_000_000;
     const docs = createInMemoryDocumentDatabase({ now: () => now });

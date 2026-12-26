@@ -2,7 +2,7 @@
  * @module @kb-labs/core-runtime/adapters/node-routed-mcp-guard
  *
  * Private node-routed MCP governance guard for unattended/automated runs
- * (ADR-0069 / S-433.3).
+ * (ADR-0071 / S-442.3).
  *
  * Security invariants enforced on EVERY `authorizeToolCall()`:
  *   1. Personal (`user`-scoped) MCP servers are hard-blocked for automation.

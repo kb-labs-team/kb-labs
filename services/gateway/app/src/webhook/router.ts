@@ -420,7 +420,7 @@ export async function registerWebhookRoutes(
     },
   );
 
-  // ── Durable connection-backed webhook ingress (ADR-0069, S-431) ───────────
+  // ── Durable connection-backed webhook ingress (ADR-0071, S-440) ───────────
   if (options.connections && options.eventIngestor) {
     const connectionLookup = options.connections;
     const eventIngestor = options.eventIngestor;

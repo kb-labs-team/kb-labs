@@ -98,7 +98,7 @@ export type {
   PlatformMcpClientOptions,
 } from "./adapters/mcp-client-adapter.js";
 
-// Private node-routed MCP governance guard (ADR-0069 / S-433.3).
+// Private node-routed MCP governance guard (ADR-0071 / S-442.3).
 export { NodeRoutedMcpGuard } from "./adapters/node-routed-mcp-guard.js";
 export type {
   NodeLeaseState,

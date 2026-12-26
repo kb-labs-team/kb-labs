@@ -1,6 +1,6 @@
 name: repro-first-bug-triage
 version: 1.0.0
-description: Template workflow for repro-first bug triage requiring a failing regression test and before/after previews before proposing a fix (S-436.4, S-436.5). Bind project repro, fix, and preview commands before unattended enablement.
+description: Template workflow for repro-first bug triage requiring a failing regression test and before/after previews before proposing a fix (S-445.4, S-445.5). Bind project repro, fix, and preview commands before unattended enablement.
 
 on:
   manual: true

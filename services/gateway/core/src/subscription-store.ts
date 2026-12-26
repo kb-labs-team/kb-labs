@@ -1,7 +1,7 @@
 /**
  * Durable event SubscriptionStore, declarative matcher/template evaluator,
  * dry-run preview, and operator-confirmed YAML import helpers backed strictly
- * by `IDocumentDatabase` (ADR-0069 §3.3; `S-437.1`, `S-437.2`, `S-437.3`).
+ * by `IDocumentDatabase` (ADR-0071 §3.3; `S-446.1`, `S-446.2`, `S-446.3`).
  */
 
 import { randomUUID } from 'node:crypto';

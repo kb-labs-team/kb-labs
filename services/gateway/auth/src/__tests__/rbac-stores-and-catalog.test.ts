@@ -518,7 +518,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
     ).toMatchObject({ grantId: grant.grantId });
   });
 
-  // case: S-431.4
+  // case: S-440.4
   it('AutomationGrantsStore supports event trigger and validates shell.allow entries', async () => {
     const grants = new AutomationGrantsStore(docs, { policyRevisions, now: () => now });
 

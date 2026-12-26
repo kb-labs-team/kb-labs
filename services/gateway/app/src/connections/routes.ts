@@ -2,7 +2,7 @@
  * @module connections/routes
  *
  * Connection CRUD, dual-secret rotation, and delivery inspection routes
- * (ADR-0069 §2, §3.1; `S-437.2`, `S-437.4`).
+ * (ADR-0071 §2, §3.1; `S-446.2`, `S-446.4`).
  *
  * Security invariants:
  * - In `securedMode`, strictly requires `auth.source === 'browser-session'`

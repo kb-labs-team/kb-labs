@@ -1,5 +1,5 @@
 /**
- * ADR-0069 workflow trigger and delivery CLI command manifest.
+ * ADR-0071 workflow trigger and delivery CLI command manifest.
  *
  * NOTE: Canonical runtime command registration lives in
  * `services/workflow/contracts/src/service-commands.ts` (`workflowServiceCommands`)

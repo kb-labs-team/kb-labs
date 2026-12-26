@@ -3,8 +3,8 @@ import type { OpsAnomaly, OpsIncident } from '../src/contracts/models.js';
 import { reconcileIncidentsAndNotify, type NotificationSink } from '../src/core/diagnostics.js';
 import { createInMemoryOpsDb } from './helpers/in-memory-db.js';
 
-describe('ops incident event enrichment (S-434.1, S-434.2, S-433.2)', () => {
-  // case: S-433.2, S-434.1
+describe('ops incident event enrichment (S-443.1, S-443.2, S-442.2)', () => {
+  // case: S-442.2, S-443.1
   it('emits enriched ops.incident.opened once with deterministic requestKey and suppresses duplicate open ticks', async () => {
     const db = createInMemoryOpsDb();
     const publishEvent = vi.fn<NonNullable<NotificationSink['publishEvent']>>().mockResolvedValue(undefined);
@@ -45,7 +45,7 @@ describe('ops incident event enrichment (S-434.1, S-434.2, S-433.2)', () => {
     expect(publishEvent).toHaveBeenCalledTimes(1);
   });
 
-  // case: S-434.1, S-434.2
+  // case: S-443.1, S-443.2
   it('emits enriched ops.incident.escalated and ops.incident.resolved carrying incidentId', async () => {
     const db = createInMemoryOpsDb();
     const publishEvent = vi.fn<NonNullable<NotificationSink['publishEvent']>>().mockResolvedValue(undefined);
@@ -102,7 +102,7 @@ describe('ops incident event enrichment (S-434.1, S-434.2, S-433.2)', () => {
     });
   });
 
-  // case: S-433.2
+  // case: S-442.2
   it('produces identical requestKey when invoked deterministically with the same timestamp and entity', async () => {
     const t = new Date('2026-12-26T02:00:00.000Z');
     const anomaly: OpsAnomaly = {

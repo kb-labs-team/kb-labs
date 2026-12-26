@@ -60,8 +60,8 @@ function makeGuard(options: {
   });
 }
 
-describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
-  // case: S-433.3
+describe("NodeRoutedMcpGuard (ADR-0071 / S-442.3)", () => {
+  // case: S-442.3
   it("allows a valid project-scoped node-routed call and emits an audit entry", async () => {
     const audit: NodeRoutedMcpAuditEntry[] = [];
     const guard = makeGuard({ audit });
@@ -79,7 +79,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
     ]);
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("hard-blocks personal user-scoped MCP servers for automation runs", async () => {
     const audit: NodeRoutedMcpAuditEntry[] = [];
     const guard = makeGuard({ audit });
@@ -107,7 +107,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
     });
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("rejects cross-project and wrong-node server bindings", async () => {
     const guard = makeGuard();
 
@@ -128,7 +128,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
     });
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("rejects missing, inactive, cross-project, and stale-epoch node leases", async () => {
     const cases: Array<NodeLeaseState | null> = [
       null,
@@ -147,7 +147,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
     }
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("enforces mid-run grant revocation and server disable on the very next call", async () => {
     let revoked = false;
     const guard = makeGuard({ revoked: () => revoked });
@@ -171,7 +171,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
     });
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("rejects tools outside either manifest or grant allowlist and rejects bare wildcard in grants", async () => {
     const guard = makeGuard();
     const base = makeBaseRequest();
@@ -219,7 +219,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
     ).toEqual({ allowed: true });
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("blocks cloud metadata hosts, link-local ranges, invalid schemes, and control-plane hosts", async () => {
     const guard = makeGuard({
       controlPlaneHosts: ["control.internal", "Gateway.KB.Local"],
@@ -253,7 +253,7 @@ describe("NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
   });
 });
 
-describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
+describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0071 / S-442.3)", () => {
   async function startStubMcpServer() {
     let calls = 0;
     const server = http.createServer((req, res) => {
@@ -290,7 +290,7 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433
     };
   }
 
-  // case: S-433.3
+  // case: S-442.3
   it("blocks revoked, disallowed, personal, and SSRF tool calls on the actual client path", async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "kb-mcp-guard-"));
     const projectStateDir = path.join(tmpRoot, "state");
@@ -413,7 +413,7 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433
     }
   });
 
-  // case: S-433.3
+  // case: S-442.3
   it("fails closed with NODE_ROUTE_BINDING_MISMATCH when resolveServerBinding is absent or unbound", async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "kb-mcp-unbound-"));
     const projectStateDir = path.join(tmpRoot, "state");
@@ -463,7 +463,7 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433
   });
 });
 
-describe("PlatformMcpClient.searchTools() with NodeRoutedMcpGuard (ADR-0069 / S-433.3)", () => {
+describe("PlatformMcpClient.searchTools() with NodeRoutedMcpGuard (ADR-0071 / S-442.3)", () => {
   async function startDiscoveryStubServer() {
     let requests = 0;
     const methods: string[] = [];
@@ -516,7 +516,7 @@ describe("PlatformMcpClient.searchTools() with NodeRoutedMcpGuard (ADR-0069 / S-
     };
   }
 
-  // case: S-433.3
+  // case: S-442.3
   it("blocks searchTools() before opening any HTTP session or spawning stdio for unauthorized callers", async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "kb-mcp-search-guard-"));
     const projectStateDir = path.join(tmpRoot, "state");
