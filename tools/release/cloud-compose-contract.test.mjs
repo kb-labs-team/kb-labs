@@ -198,6 +198,10 @@ test('secured-mode defaults, fail-closed env pass-through, and zero hardcoded se
     gatewayEnv.includes('KB_GATEWAY_AUTH_MODE=${KB_GATEWAY_AUTH_MODE:-secured}'),
     'kb-gateway must default KB_GATEWAY_AUTH_MODE to secured',
   );
+  assert.ok(
+    gatewayEnv.includes('GATEWAY_PROJECT_SCOPE=${GATEWAY_PROJECT_SCOPE:-platform}'),
+    'kb-gateway must default GATEWAY_PROJECT_SCOPE to platform',
+  );
 
   const registryEnv = extractEnvLines(services.get('kb-marketplace-registry'));
   assert.ok(
