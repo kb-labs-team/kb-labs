@@ -14,8 +14,16 @@ describe('unified release workflow orchestration (S-408.5)', () => {
     expect(content).toContain('phases:');
     expect(content).toContain('jobs:');
     expect(content).toContain('uses: builtin:approval');
-    expect(content).toContain('pnpm kb release train plan');
-    expect(content).toContain('pnpm kb release train changelog');
+    expect(content).toContain('node ./cli/bin/dist/bin.js release train plan');
+    expect(content).toContain('node ./cli/bin/dist/bin.js release train changelog show');
+    expect(content).toContain("if: ${{ inputs.channel == 'stable' }}");
+    expect(content).toContain('::kb-output::');
+    expect(content).toContain('owner: "${{ steps.plan.outputs.owner }}"');
+    expect(content).toContain('repo: "${{ steps.plan.outputs.repo }}"');
+    expect(content).toContain('deliver_canary:');
+    expect(content).toContain('breaking_changes:');
+    expect(content).toContain('workflow: release-train.yml');
+    expect(content).not.toMatch(/^ {10}repository:/m);
 
     for (const action of [
       'plugin:@kb-labs/github/create-branch',

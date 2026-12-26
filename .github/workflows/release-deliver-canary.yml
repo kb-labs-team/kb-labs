@@ -1,0 +1,247 @@
+name: Release — deliver immutable canary
+
+# Delivers an already-built immutable canary candidate bundle (produced by
+# release-build-candidate.yml) to the protected canary endpoints:
+# https://npm.kblabs.ru and https://releases.kblabs.ru/binaries-canary.
+# Reuses scripts/deliver-canary-ci.sh so verification, candidate tagging,
+# Marketplace binding, retention, and atomic pointer swap stay identical.
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: GitHub Actions run ID that produced the candidate bundle
+        required: true
+        type: string
+      candidate_id:
+        description: Candidate identifier to verify against provenance
+        required: true
+        type: string
+      expected_digest:
+        description: Trusted bundle digest shown in the hosted build run summary
+        required: true
+        type: string
+      commit_sha:
+        description: Expected full source commit SHA in the candidate bundle
+        required: true
+        type: string
+      flow:
+        description: Release flow in the bundle
+        required: true
+        type: choice
+        options: [platform]
+      version:
+        description: Exact canary prerelease version in the bundle
+        required: true
+        type: string
+      channel:
+        description: Candidate release channel (must be canary)
+        required: true
+        type: choice
+        options: [canary]
+        default: canary
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-candidate-canary-delivery
+  cancel-in-progress: false
+
+jobs:
+  deliver-canary:
+    name: Deliver canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate canary delivery inputs
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          FLOW: ${{ inputs.flow }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          if [[ "$CANDIDATE_ID" =~ ^platform-[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
+            echo "RC candidates require a verified isolated release receipt." >&2
+            exit 1
+          fi
+          if [[ "$FLOW" != "platform" ]]; then
+            echo "deliver-canary supports only flow=platform (got $FLOW)." >&2
+            exit 1
+          fi
+          if [[ "$CHANNEL" != "canary" ]]; then
+            echo "deliver-canary supports only channel=canary (got $CHANNEL)." >&2
+            exit 1
+          fi
+
+      - name: Checkout trusted delivery workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Verify producing candidate build run (fail closed)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$WORKFLOW_REF" != "refs/heads/master" ]]; then
+            echo "canary delivery requires refs/heads/master (got $WORKFLOW_REF)" >&2
+            exit 1
+          fi
+          if [[ ! "$COMMIT_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "invalid commit_sha: $COMMIT_SHA" >&2
+            exit 1
+          fi
+          verify_dir="$(mktemp -d "${RUNNER_TEMP}/verify-candidate.XXXXXXXX")"
+          trap 'rm -rf "$verify_dir"' EXIT
+          gh api "repos/${REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}" \
+            --jq '{path,event,status,conclusion,head_branch,head_sha,display_title}' > "$verify_dir/run.json"
+          gh api --paginate --slurp "repos/${REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}/jobs?per_page=100" \
+            --jq '[.[] | .jobs[] | {name,status,conclusion}]' > "$verify_dir/jobs.json"
+          node - "$verify_dir/run.json" "$verify_dir/jobs.json" "$CANDIDATE_ID" <<'NODE'
+          const fs = require('node:fs');
+          const [runPath, jobsPath, candidateId] = process.argv.slice(2);
+          const run = JSON.parse(fs.readFileSync(runPath, 'utf8'));
+          const jobs = JSON.parse(fs.readFileSync(jobsPath, 'utf8'));
+          if (run.path !== '.github/workflows/release-build-candidate.yml') {
+            throw new Error(`unexpected producing workflow: ${run.path}`);
+          }
+          if (run.event !== 'workflow_dispatch') {
+            throw new Error(`unexpected producing event: ${run.event}`);
+          }
+          if (run.status !== 'completed' || run.conclusion !== 'success') {
+            throw new Error(`producing candidate run is not green: status=${run.status} conclusion=${run.conclusion}`);
+          }
+          if (run.head_branch !== 'master') {
+            throw new Error(`producing candidate run must come from master (got ${run.head_branch})`);
+          }
+          if (run.display_title && !run.display_title.includes(candidateId)) {
+            throw new Error(`producing run display_title (${run.display_title}) does not match candidateId ${candidateId}`);
+          }
+          const buildJob = jobs.find((job) => job.name === `Build candidate ${candidateId}`);
+          if (!buildJob || buildJob.status !== 'completed' || buildJob.conclusion !== 'success') {
+            throw new Error(`job "Build candidate ${candidateId}" did not succeed`);
+          }
+          const policyJob = jobs.find((job) => job.name === 'Resolve declared release gate policy');
+          if (!policyJob || policyJob.status !== 'completed' || policyJob.conclusion !== 'success') {
+            throw new Error('job "Resolve declared release gate policy" did not succeed');
+          }
+          const hasUnitSuccess = jobs.some((job) => job.name.startsWith('Workspace unit verification') && job.status === 'completed' && job.conclusion === 'success');
+          if (!hasUnitSuccess) {
+            throw new Error('missing passing Workspace unit verification job');
+          }
+          const hasE2ESuccess = jobs.some((job) => job.name.startsWith('Platform end-to-end verification') && job.status === 'completed' && job.conclusion === 'success');
+          if (!hasE2ESuccess) {
+            throw new Error('missing passing Platform end-to-end verification job');
+          }
+          const allowedConclusions = new Set(['success', 'skipped', 'neutral']);
+          for (const job of jobs) {
+            if (job.status !== 'completed' || !allowedConclusions.has(job.conclusion)) {
+              throw new Error(`producing run job "${job.name}" did not pass: status=${job.status} conclusion=${job.conclusion}`);
+            }
+          }
+          NODE
+          producing_head="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).head_sha ?? ""' "$verify_dir/run.json")"
+          if [[ ! "$producing_head" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "invalid producing head_sha: $producing_head" >&2
+            exit 1
+          fi
+          head_cmp="$(gh api "repos/${REPOSITORY}/compare/${producing_head}...${GITHUB_SHA}" --jq '.status')"
+          if [[ "$head_cmp" != "ahead" && "$head_cmp" != "identical" ]]; then
+            echo "producing run head_sha is not an ancestor of trusted master ($head_cmp)" >&2
+            exit 1
+          fi
+          src_cmp="$(gh api "repos/${REPOSITORY}/compare/${COMMIT_SHA}...${GITHUB_SHA}" --jq '.status')"
+          if [[ "$src_cmp" != "ahead" && "$src_cmp" != "identical" ]]; then
+            echo "candidate source commit_sha is not an ancestor of trusted master ($src_cmp)" >&2
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install workspace dependencies for canary delivery
+        run: pnpm install --frozen-lockfile
+
+      - name: Build CLI and release packages for canary delivery
+        run: pnpm --filter @kb-labs/cli-bin... --filter @kb-labs/release... build
+
+      - name: Download immutable candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: release-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/bundle
+
+      - name: Download same-run Marketplace candidate artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/marketplace-artifacts
+
+      - name: Verify bundle digest and run provenance (fail closed)
+        env:
+          EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const prov = JSON.parse(fs.readFileSync('.kb/release/bundle/provenance.json', 'utf8'));
+          if (prov.bundleDigest !== process.env.EXPECTED_DIGEST) {
+            throw new Error(`bundleDigest mismatch: expected ${process.env.EXPECTED_DIGEST}, got ${prov.bundleDigest}`);
+          }
+          if (String(prov.workflowRunId) !== String(process.env.CANDIDATE_RUN_ID)) {
+            throw new Error(`workflowRunId mismatch: expected ${process.env.CANDIDATE_RUN_ID}, got ${prov.workflowRunId}`);
+          }
+          if (prov.candidateId !== process.env.CANDIDATE_ID) {
+            throw new Error(`candidateId mismatch: expected ${process.env.CANDIDATE_ID}, got ${prov.candidateId}`);
+          }
+          if (prov.commit !== process.env.COMMIT_SHA) {
+            throw new Error(`commit mismatch: expected ${process.env.COMMIT_SHA}, got ${prov.commit}`);
+          }
+          if (prov.version !== process.env.VERSION) {
+            throw new Error(`version mismatch: expected ${process.env.VERSION}, got ${prov.version}`);
+          }
+          if (prov.channel !== 'canary') {
+            throw new Error(`channel mismatch: expected canary, got ${prov.channel}`);
+          }
+          if (prov.flow !== 'platform') {
+            throw new Error(`flow mismatch: expected platform, got ${prov.flow}`);
+          }
+          NODE
+
+      - name: Deliver canary
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Publishes an already-built immutable canary candidate to protected canary endpoints using hosted secrets.
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
+          NPM_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
+          CANARY_RELEASES_SSH_KEY: ${{ secrets.CANARY_RELEASES_SSH_KEY }}
+          CANARY_RELEASES_KNOWN_HOSTS: ${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          RUN_ID: ${{ inputs.candidate_run_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          FLOW: ${{ inputs.flow }}
+          CHANNEL: canary
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/deliver-canary-ci.sh
