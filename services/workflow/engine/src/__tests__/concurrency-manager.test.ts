@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ConcurrencyManager } from '../concurrency-manager.js';
 import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache, createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { mockLogger } from '@kb-labs/shared-testing';
 
 class MockCache implements ICache {
@@ -88,5 +90,90 @@ describe('ConcurrencyManager', () => {
     await mgr.release('release-test', 'run-2');
     const final = await mgr.acquire('release-test', 'run-3');
     expect(final).toBe(true);
+  });
+});
+
+describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
+  // case: V2-01-C (Astra v6 P0 #3 cross-replica existing-owner refresh probe)
+  it('refresh returns false and never overwrites when replica B replaces expired owner A before A refreshes', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const logger = new NoOpLogger();
+    // Separate InMemoryCache instances — NO shared cache lock between replicas.
+    const mgrA = new ConcurrencyManager(new InMemoryCache(), logger, { docs });
+    const mgrB = new ConcurrencyManager(new InMemoryCache(), logger, { docs });
+
+    expect(await mgrA.acquire('deploy', 'run-A', { ttlMs: 500 })).toBe(true);
+    expect(await mgrA.getActiveRun('deploy')).toBe('run-A');
+
+    // Inject expiry of A's lease + replacement acquisition by B right before A's refresh updateOne commits.
+    const originalUpdateOne = docs.updateOne.bind(docs);
+    let injected = false;
+    docs.updateOne = async (collection, filter, update, options) => {
+      if (
+        !injected
+        && collection === 'workflow_concurrency_leases'
+        && (filter as { owner?: unknown }).owner === 'run-A'
+      ) {
+        injected = true;
+        // Simulate A's lease expiring
+        await originalUpdateOne(
+          collection,
+          { group: 'deploy', owner: 'run-A' },
+          { $set: { expiresAtMs: Date.now() - 10 } },
+        );
+        // Replica B takes over the expired lease
+        expect(await mgrB.acquire('deploy', 'run-B', { ttlMs: 5_000 })).toBe(true);
+      }
+      return originalUpdateOne(collection, filter, update, options);
+    };
+
+    try {
+      const refreshed = await mgrA.refresh('deploy', 'run-A', { ttlMs: 5_000 });
+      expect(injected).toBe(true);
+      expect(refreshed).toBe(false);
+      expect(await mgrA.getActiveRun('deploy')).toBe('run-B');
+      expect(await mgrB.getActiveRun('deploy')).toBe('run-B');
+    } finally {
+      docs.updateOne = originalUpdateOne;
+    }
+  });
+
+  it('supports atomic acquire, refresh, replace, release, expiry, and scope isolation across separate managers', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const logger = new NoOpLogger();
+    const mgrA = new ConcurrencyManager(new InMemoryCache(), logger, { docs, scope: 'proj-1' });
+    const mgrB = new ConcurrencyManager(new InMemoryCache(), logger, { docs, scope: 'proj-1' });
+    const mgrOtherScope = new ConcurrencyManager(new InMemoryCache(), logger, { docs, scope: 'proj-2' });
+
+    expect(await mgrA.acquire('grp', 'run-1', { ttlMs: 5_000 })).toBe(true);
+    expect(await mgrB.acquire('grp', 'run-2', { ttlMs: 5_000 })).toBe(false);
+    // Different scope is independent even on the same docs instance
+    expect(await mgrOtherScope.acquire('grp', 'run-other', { ttlMs: 5_000 })).toBe(true);
+
+    // Owner refresh succeeds
+    expect(await mgrA.refresh('grp', 'run-1', { ttlMs: 5_000 })).toBe(true);
+    // Non-owner refresh fails
+    expect(await mgrB.refresh('grp', 'run-2', { ttlMs: 5_000 })).toBe(false);
+
+    // Non-matching replace fails
+    expect(await mgrB.replace('grp', 'wrong-owner', 'run-2')).toEqual({
+      replaced: false,
+      previousRunId: 'run-1',
+    });
+    // Matching replace succeeds
+    expect(await mgrB.replace('grp', 'run-1', 'run-2')).toEqual({
+      replaced: true,
+      previousRunId: 'run-1',
+    });
+    expect(await mgrA.getActiveRun('grp')).toBe('run-2');
+
+    // Wrong owner cannot release
+    await mgrA.release('grp', 'run-1');
+    expect(await mgrB.getActiveRun('grp')).toBe('run-2');
+
+    // Owner release clears lease
+    await mgrB.release('grp', 'run-2');
+    expect(await mgrA.getActiveRun('grp')).toBeNull();
+    expect(await mgrOtherScope.getActiveRun('grp')).toBe('run-other');
   });
 });

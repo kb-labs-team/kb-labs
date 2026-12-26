@@ -1079,4 +1079,257 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engine.cancelRun(runBId)
     await engine.dispose()
   })
+
+  // case: V2-01-A (Astra v6 P0 #1 commit-gap probe)
+  it('cancel-in-progress waits through the saveRun commit gap instead of cancelling an unreadable owner', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engineA = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineB = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+
+    const admissionKey = `admission:${PROJECT_ID}:${SUBSCRIPTION_ID}:commit-gap-race`
+    const input = makeInput({
+      idempotencyKey: 'commit-gap-race',
+      concurrencyGroup: 'v201a-commit-gap-grp',
+      concurrencyPolicy: 'cancel-in-progress',
+    })
+
+    const engineAConcurrency = (engineA as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const originalAcquireA = engineAConcurrency.acquire.bind(engineAConcurrency)
+    let interceptedA = false
+    let markWriterAStalled!: () => void
+    const writerAStalled = new Promise<void>((resolve) => {
+      markWriterAStalled = resolve
+    })
+    let releaseWriterA!: () => void
+    const writerAResume = new Promise<void>((resolve) => {
+      releaseWriterA = resolve
+    })
+    const acquireSpyA = vi.spyOn(engineAConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      if (!interceptedA && group === 'v201a-commit-gap-grp') {
+        interceptedA = true
+        markWriterAStalled()
+        await writerAResume
+      }
+      return originalAcquireA(group, runId, opts)
+    })
+
+    const stateStoreB = engineB.getStateStore()
+    const originalSaveRunB = stateStoreB.saveRun.bind(stateStoreB)
+    let runBId = ''
+    let markWriterBStalledAtSave!: () => void
+    const writerBStalledAtSave = new Promise<void>((resolve) => {
+      markWriterBStalledAtSave = resolve
+    })
+    let releaseWriterB!: () => void
+    const writerBResume = new Promise<void>((resolve) => {
+      releaseWriterB = resolve
+    })
+    stateStoreB.saveRun = async (run) => {
+      if (run.metadata?.admissionKey === admissionKey) {
+        runBId = run.id
+        markWriterBStalledAtSave()
+        await writerBResume
+      }
+      return originalSaveRunB(run)
+    }
+
+    const stateStoreA = engineA.getStateStore()
+    const originalGetRunA = stateStoreA.getRun.bind(stateStoreA)
+    let writerAReadNull = false
+    let markWriterAReadNull!: () => void
+    const writerADidReadNull = new Promise<void>((resolve) => {
+      markWriterAReadNull = resolve
+    })
+    stateStoreA.getRun = async (id) => {
+      const found = await originalGetRunA(id)
+      if (!found && id === runBId && !writerAReadNull) {
+        writerAReadNull = true
+        markWriterAReadNull()
+      }
+      return found
+    }
+
+    const cancelSpy = vi.spyOn(engineA, 'cancelRun')
+
+    // 1. Writer A claims reservation and stalls before acquire()
+    const writerAPromise = engineA.submitAutomation(input)
+    await writerAStalled
+
+    // 2. Reservation TTL expires in cache
+    const scopedAdmissionKey = workflowProjectCacheKey(
+      PROJECT_ID,
+      workflowProjectCacheKey('run-documents-v1', admissionKey),
+    )
+    await cache.delete(scopedAdmissionKey)
+
+    // 3. Writer B acquires group lock and stalls BEFORE saveRun() completes
+    const writerBPromise = engineB.submitAutomation(input)
+    await writerBStalledAtSave
+    expect(runBId).toBeTruthy()
+    expect(await engineAConcurrency.getActiveRun('v201a-commit-gap-grp')).toBe(runBId)
+
+    // 4. Writer A resumes, sees Run B holds the lock, reads null for Run B, and enters bounded wait
+    releaseWriterA()
+    await writerADidReadNull
+    expect(writerAReadNull).toBe(true)
+
+    // 5. Writer B completes saveRun() while Writer A is polling
+    releaseWriterB()
+    const resultB = await writerBPromise
+    expect(resultB.status).toBe('admitted')
+    const runB = resultB.run!
+
+    // 6. Writer A resolves Run B and reuses it with 0 cancellations
+    const resultA = await writerAPromise
+    expect(resultA.status).toBe('reused')
+    expect(resultA.run?.id).toBe(runB.id)
+    expect(cancelSpy).not.toHaveBeenCalled()
+    expect((await engineA.getRun(runB.id))?.status).not.toBe('cancelled')
+    expect(await engineAConcurrency.getActiveRun('v201a-commit-gap-grp')).toBe(runB.id)
+
+    acquireSpyA.mockRestore()
+    cancelSpy.mockRestore()
+    stateStoreA.getRun = originalGetRunA
+    stateStoreB.saveRun = originalSaveRunB
+    await engineA.cancelRun(runB.id)
+    await engineA.dispose()
+    await engineB.dispose()
+  })
+
+  // case: V2-01-A (Astra v6 P0 #1 unresolved owner refuses destructive cancel)
+  it('cancel-in-progress throws retryable error without cancelling when owner stays unreadable past bounded retries', async () => {
+    const unresolvedId = 'unreadable-owner-run'
+    await concurrencyManager.acquire('unresolved-grp', unresolvedId)
+
+    const cancelled: string[] = []
+    await expect(
+      coordinator.submitAutomation(
+        makeInput({
+          idempotencyKey: 'unresolved-test',
+          concurrencyGroup: 'unresolved-grp',
+          concurrencyPolicy: 'cancel-in-progress',
+        }),
+        {
+          onCancelRun: async (id) => {
+            cancelled.push(id)
+          },
+        },
+      ),
+    ).rejects.toThrow(`Concurrency owner ${unresolvedId} is unresolved; refusing destructive cancel-in-progress`)
+
+    expect(cancelled).toEqual([])
+    expect(await concurrencyManager.getActiveRun('unresolved-grp')).toBe(unresolvedId)
+  })
+
+  // case: V2-01-B (Astra v6 P0 #2 ambiguous acquire failure probe)
+  it('reconcileAbandonedRuns schedules a queued successor whose acquire() wrote the lease before throwing', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const store = engine.getStateStore()
+    const scheduler = engine.getScheduler()
+    const originalSaveRun = store.saveRun.bind(store)
+    const originalAcquire = engineConcurrency.acquire.bind(engineConcurrency)
+    const originalScheduleRun = scheduler.scheduleRun.bind(scheduler)
+
+    let releaseRunA!: () => void
+    const runAStalled = new Promise<void>((resolve) => {
+      releaseRunA = resolve
+    })
+    let markRunAAtSave!: () => void
+    const runAAtSave = new Promise<void>((resolve) => {
+      markRunAAtSave = resolve
+    })
+    store.saveRun = async (run) => {
+      if (run.metadata?.idempotencyKey === 'ambig-acq-a') {
+        markRunAAtSave()
+        await runAStalled
+        throw new Error('simulated storage write failure')
+      }
+      return originalSaveRun(run)
+    }
+
+    const runAPromise = engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'ambig-acq-a',
+        concurrencyGroup: 'ambig-acq-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    await runAAtSave
+
+    const runBResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'ambig-acq-b',
+        concurrencyGroup: 'ambig-acq-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runBResult.status).toBe('queued')
+    const runBId = runBResult.run!.id
+
+    let injectedThrow = false
+    const acquireSpy = vi.spyOn(engineConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      const result = await originalAcquire(group, runId, opts)
+      if (!injectedThrow && group === 'ambig-acq-grp' && runId === runBId) {
+        injectedThrow = true
+        throw new Error('lost acquire acknowledgement')
+      }
+      return result
+    })
+
+    let scheduledCount = 0
+    const scheduleSpy = vi.spyOn(scheduler, 'scheduleRun').mockImplementation(async (run) => {
+      if (run.id === runBId) {
+        scheduledCount += 1
+      }
+      return originalScheduleRun(run)
+    })
+
+    // Run A fails persistence -> releases lock -> handoff calls acquire(group, B),
+    // which writes the lease and then throws a lost acknowledgement.
+    releaseRunA()
+    await expect(runAPromise).rejects.toThrow('simulated storage write failure')
+    expect(injectedThrow).toBe(true)
+    expect(await engineConcurrency.getActiveRun('ambig-acq-grp')).toBe(runBId)
+    expect(await engineConcurrency.peekQueue('ambig-acq-grp')).toEqual([])
+    expect(scheduledCount).toBe(0)
+
+    // Reconciliation must discover that B owns the lease while still queued and schedule it once.
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun('ambig-acq-grp')).toBe(runBId)
+    expect(await engineConcurrency.peekQueue('ambig-acq-grp')).toEqual([])
+    expect(scheduledCount).toBe(1)
+    const scheduled = await engine.nextJob(AbortSignal.timeout(500))
+    expect(scheduled?.runId).toBe(runBId)
+
+    acquireSpy.mockRestore()
+    scheduleSpy.mockRestore()
+    await engine.cancelRun(runBId)
+    await engine.dispose()
+  })
 })

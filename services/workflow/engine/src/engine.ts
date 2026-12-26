@@ -142,10 +142,16 @@ export class WorkflowEngine {
     const schedulingCache = options.projectAdmission
       ? new ProjectScopedCache(stateCache, options.projectAdmission.registrationId)
       : stateCache
+    const concurrencyScope = options.projectAdmission
+      ? `${options.projectId}:${options.projectAdmission.registrationId}`
+      : options.projectId
     this.concurrency = new ConcurrencyManager(
       schedulingCache,
       this.logger,
-      options.concurrency,
+      {
+        ...options.concurrency,
+        ...(options.documentDatabase ? { docs: options.documentDatabase, scope: concurrencyScope } : {}),
+      },
     )
     this.runCoordinator = new RunCoordinator(
       schedulingCache,
@@ -451,6 +457,9 @@ export class WorkflowEngine {
         } catch {
           activeOwner = null
         }
+        // If acquire committed the lease before throwing a lost acknowledgement,
+        // keep ownership on nextRun and let reconcileStrandedConcurrencyGroups
+        // dispatch its queued jobs without losing FIFO position or double-scheduling.
         if (activeOwner !== nextRun.id) {
           await this.reenqueueSafely(group, nextRun.id)
         }
@@ -2269,6 +2278,7 @@ export class WorkflowEngine {
       }
     }
     const runIds = recoverDispatch ? await this.stateStore.getAllRunIds() : await this.stateStore.getStartedRetryRunIds()
+    const scheduledInPass = new Set<string>()
     for (const runId of runIds) {
       const run = await this.stateStore.getRun(runId)
       if (!run || !this.ownsRun(run)) { continue }
@@ -2343,10 +2353,15 @@ export class WorkflowEngine {
           for (const job of queuedJobs) {
             await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
           }
+          scheduledInPass.add(ready.id)
         } else if (activeRunIdForGroup === ready.id) {
+          if (ready.status === 'queued') {
+            await this.concurrency.removeFromQueue(concurrencyGroup, ready.id)
+          }
           for (const job of queuedJobs) {
             await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
           }
+          scheduledInPass.add(ready.id)
         } else if (activeRunIdForGroup) {
           await this.concurrency.enqueue(concurrencyGroup, ready.id)
         }
@@ -2356,10 +2371,13 @@ export class WorkflowEngine {
       await this.checkRunCompletion(runId, run.jobs[0]?.id ?? '')
     }
     const allRunIds = recoverDispatch ? runIds : await this.stateStore.getAllRunIds()
-    await this.reconcileStrandedConcurrencyGroups(allRunIds)
+    await this.reconcileStrandedConcurrencyGroups(allRunIds, scheduledInPass)
   }
 
-  private async reconcileStrandedConcurrencyGroups(allRunIds: readonly string[]): Promise<void> {
+  private async reconcileStrandedConcurrencyGroups(
+    allRunIds: readonly string[],
+    alreadyScheduled: ReadonlySet<string> = new Set(),
+  ): Promise<void> {
     const groups = new Map<string, WorkflowRun[]>()
     for (const runId of allRunIds) {
       const candidate = await this.stateStore.getRun(runId)
@@ -2391,6 +2409,22 @@ export class WorkflowEngine {
 
       const activeRunId = await this.concurrency.getActiveRun(group)
       if (activeRunId !== null) {
+        // Recover a run that acquired the lease before throwing a lost acknowledgement
+        // and was therefore never removed from the queue or dispatched.
+        const ownedQueuedRun = queuedCandidates.find(
+          (candidate) =>
+            candidate.id === activeRunId
+            && candidate.status === 'queued'
+            && !this.isRunActiveOrParked(candidate),
+        )
+        if (ownedQueuedRun && !alreadyScheduled.has(ownedQueuedRun.id)) {
+          await this.concurrency.removeFromQueue(group, ownedQueuedRun.id)
+          const queuedJobs = ownedQueuedRun.jobs.filter((job) => job.status === 'queued' && !job.blocked)
+          const runToSchedule = queuedJobs.length === ownedQueuedRun.jobs.length
+            ? ownedQueuedRun
+            : { ...ownedQueuedRun, jobs: queuedJobs }
+          await this.scheduler.scheduleRun(runToSchedule)
+        }
         continue
       }
 
