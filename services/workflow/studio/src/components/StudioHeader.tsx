@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   Code2,
-  GitBranch,
   Layers,
   ListTree,
+  MoreHorizontal,
   Package,
+  PanelRight,
   Play,
   Plus,
   Redo2,
@@ -31,6 +32,7 @@ export interface StudioHeaderProps {
   canRedo: boolean;
   splitYamlOpen: boolean;
   outlineOpen: boolean;
+  inspectorOpen?: boolean;
   isVisualReadOnly: boolean;
   pendingAiProposalCount?: number;
   isStartingRun?: boolean;
@@ -41,6 +43,7 @@ export interface StudioHeaderProps {
   onRedo: () => void;
   onToggleSplitYaml: () => void;
   onToggleOutline: () => void;
+  onToggleInspector?: () => void;
   onOpenPalette: () => void;
   onOpenSaveDrawer: () => void;
   onOpenAiReview?: () => void;
@@ -60,7 +63,6 @@ const MODES: readonly { id: StudioMode; labelKey: string }[] = [
 export const StudioHeader: React.FC<StudioHeaderProps> = ({
   workflowId,
   filePath,
-  revision,
   documentHash,
   liveRunSourceHash,
   mode,
@@ -71,6 +73,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   canRedo,
   splitYamlOpen,
   outlineOpen,
+  inspectorOpen = true,
   isVisualReadOnly,
   pendingAiProposalCount = 0,
   isStartingRun = false,
@@ -81,6 +84,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onRedo,
   onToggleSplitYaml,
   onToggleOutline,
+  onToggleInspector,
   onOpenPalette,
   onOpenSaveDrawer,
   onOpenAiReview,
@@ -91,9 +95,38 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onCompareWithRun,
 }) => {
   const [layersOpen, setLayersOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const layersAnchorRef = useRef<HTMLDivElement>(null);
+  const moreAnchorRef = useRef<HTMLDivElement>(null);
 
-  const shortHash = documentHash ? documentHash.slice(0, 7) : 'draft';
-  const displayFile = filePath ?? `${workflowId}.yaml`;
+  useEffect(() => {
+    if (!layersOpen && !moreOpen) {
+      return;
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (layersOpen && layersAnchorRef.current && !layersAnchorRef.current.contains(target)) {
+        setLayersOpen(false);
+      }
+      if (moreOpen && moreAnchorRef.current && !moreAnchorRef.current.contains(target)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLayersOpen(false);
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [layersOpen, moreOpen]);
+
+  const displayFile = filePath ? filePath.replace(/^\.kb\/workflows\//, '') : `${workflowId}.yaml`;
   const draftLabel = isDirty
     ? changeCount === 1
       ? t('header.draftOneChange')
@@ -122,7 +155,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               <ChevronLeft size={16} aria-hidden="true" />
             </button>
           )}
-          <span className={styles.fileName} title={displayFile}>
+          <span className={styles.fileName} title={filePath ?? displayFile}>
             {displayFile}
           </span>
         </nav>
@@ -153,14 +186,6 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           })}
         </div>
 
-        <span className={styles.provenancePill} data-testid="source-provenance-pill">
-          <GitBranch size={12} aria-hidden="true" />
-          {t('header.sourceProvenance', {
-            revision: revision ?? 'local',
-            hash: shortHash,
-          })}
-        </span>
-
         {draftDivergedFromRun && (
           <button
             type="button"
@@ -174,26 +199,30 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
       </div>
 
       <div className={styles.headerRight}>
-        <button
-          type="button"
-          className={styles.toolBtn}
-          aria-label={t('header.undo')}
-          title={`${t('header.undo')} (⌘Z)`}
-          disabled={!canUndo}
-          onClick={onUndo}
-        >
-          <Undo2 size={14} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className={styles.toolBtn}
-          aria-label={t('header.redo')}
-          title={`${t('header.redo')} (⌘⇧Z)`}
-          disabled={!canRedo}
-          onClick={onRedo}
-        >
-          <Redo2 size={14} aria-hidden="true" />
-        </button>
+        {mode === 'edit' && (
+          <>
+            <button
+              type="button"
+              className={styles.toolBtn}
+              aria-label={t('header.undo')}
+              title={`${t('header.undo')} (⌘Z)`}
+              disabled={!canUndo}
+              onClick={onUndo}
+            >
+              <Undo2 size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={styles.toolBtn}
+              aria-label={t('header.redo')}
+              title={`${t('header.redo')} (⌘⇧Z)`}
+              disabled={!canRedo}
+              onClick={onRedo}
+            >
+              <Redo2 size={14} aria-hidden="true" />
+            </button>
+          </>
+        )}
 
         {onOpenAiReview && pendingAiProposalCount > 0 && (
           <button
@@ -222,87 +251,141 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           data-testid="toggle-outline-btn"
         >
           <ListTree size={14} aria-hidden="true" />
-          <span className={styles.btnLabelDesktop}>{t('canvas.outlineToggle')}</span>
         </button>
 
-        <button
-          type="button"
-          className={`${styles.toolBtn} ${splitYamlOpen ? styles.toolBtnActive : ''}`}
-          aria-pressed={splitYamlOpen}
-          aria-label={t('header.splitYaml')}
-          title={`${t('header.splitYaml')} (⌘\\)`}
-          onClick={onToggleSplitYaml}
-          data-testid="toggle-yaml-btn"
-        >
-          <Code2 size={14} aria-hidden="true" />
-          <span className={styles.btnLabelDesktop}>{t('header.splitYaml')}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`${styles.toolBtn} ${layersOpen ? styles.toolBtnActive : ''}`}
-          aria-expanded={layersOpen}
-          aria-label={t('header.layers')}
-          title={t('header.layers')}
-          onClick={() => setLayersOpen((prev) => !prev)}
-          data-testid="layers-popover-btn"
-        >
-          <Layers size={14} aria-hidden="true" />
-          <span className={styles.btnLabelDesktop}>{t('header.layers')}</span>
-        </button>
-
-        {layersOpen && (
-          <div className={styles.layersPopover} role="dialog" aria-label={t('layers.title')}>
-            <div className={styles.layerRow}>
-              <span>{t('layers.controlFlow')}</span>
-              <span>{t('layers.controlFlowHint')}</span>
-            </div>
-            {(
-              [
-                ['dataFlow', 'layers.dataFlow'],
-                ['artifacts', 'layers.artifacts'],
-                ['trustBoundaries', 'layers.trustBoundaries'],
-                ['heatmap', 'layers.heatmap'],
-              ] as const
-            ).map(([key, labelKey]) => (
-              <label key={key} className={styles.layerRow}>
-                <span>{t(labelKey)}</span>
-                <input
-                  type="checkbox"
-                  checked={layers[key]}
-                  onChange={() => onToggleLayer(key)}
-                />
-              </label>
-            ))}
-          </div>
-        )}
-
-        {onOpenPublishReview && (
+        {mode !== 'live-run' && (
           <button
             type="button"
-            className={styles.toolBtn}
-            aria-label={t('header.publish')}
-            title={t('header.publish')}
-            onClick={onOpenPublishReview}
-            data-testid="open-publish-btn"
+            className={`${styles.toolBtn} ${splitYamlOpen ? styles.toolBtnActive : ''}`}
+            aria-pressed={splitYamlOpen}
+            aria-label={t('header.splitYaml')}
+            title={`${t('header.splitYaml')} (⌘\\)`}
+            onClick={onToggleSplitYaml}
+            data-testid="toggle-yaml-btn"
           >
-            <Package size={14} aria-hidden="true" />
-            <span className={styles.btnLabelDesktop}>{t('header.publish')}</span>
+            <Code2 size={14} aria-hidden="true" />
           </button>
         )}
 
-        <button
-          type="button"
-          className={styles.toolBtn}
-          aria-label={t('header.addStep')}
-          title={`${t('header.addStep')} (⌘K)`}
-          disabled={isVisualReadOnly || mode !== 'edit'}
-          onClick={onOpenPalette}
-          data-testid="open-step-palette-btn"
-        >
-          <Plus size={14} aria-hidden="true" />
-          <span className={styles.btnLabelDesktop}>{t('header.addStep')}</span>
-        </button>
+        <div ref={layersAnchorRef} className={styles.popoverAnchor}>
+          <button
+            type="button"
+            className={`${styles.toolBtn} ${layersOpen ? styles.toolBtnActive : ''}`}
+            aria-expanded={layersOpen}
+            aria-label={t('header.layers')}
+            title={t('header.layers')}
+            onClick={() => {
+              setMoreOpen(false);
+              setLayersOpen((prev) => !prev);
+            }}
+            data-testid="layers-popover-btn"
+          >
+            <Layers size={14} aria-hidden="true" />
+          </button>
+
+          {layersOpen && (
+            <div
+              className={styles.layersPopover}
+              role="dialog"
+              aria-label={t('layers.title')}
+              data-testid="layers-popover"
+            >
+              <div className={styles.popoverTitle}>{t('layers.title')}</div>
+              <div className={styles.layerRow}>
+                <span>{t('layers.controlFlow')}</span>
+                <span className={styles.layerStaticHint}>{t('layers.controlFlowHint')}</span>
+              </div>
+              {(
+                [
+                  ['dataFlow', 'layers.dataFlow'],
+                  ['artifacts', 'layers.artifacts'],
+                  ['trustBoundaries', 'layers.trustBoundaries'],
+                  ['heatmap', 'layers.heatmap'],
+                ] as const
+              ).map(([key, labelKey]) => (
+                <label key={key} className={styles.layerRowToggle}>
+                  <span>{t(labelKey)}</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={layers[key]}
+                    className={`${styles.switchTrack} ${layers[key] ? styles.switchTrackOn : ''}`}
+                    onClick={() => onToggleLayer(key)}
+                    data-testid={`layer-switch-${key}`}
+                  >
+                    <span className={styles.switchThumb} />
+                  </button>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {onOpenPublishReview && mode === 'edit' && (
+          <div ref={moreAnchorRef} className={styles.popoverAnchor}>
+            <button
+              type="button"
+              className={`${styles.toolBtn} ${moreOpen ? styles.toolBtnActive : ''}`}
+              aria-expanded={moreOpen}
+              aria-label={t('header.moreActions')}
+              title={t('header.moreActions')}
+              onClick={() => {
+                setLayersOpen(false);
+                setMoreOpen((prev) => !prev);
+              }}
+              data-testid="header-more-btn"
+            >
+              <MoreHorizontal size={14} aria-hidden="true" />
+            </button>
+
+            {moreOpen && (
+              <div className={styles.morePopover} role="menu" aria-label={t('header.moreActions')}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.moreMenuItem}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenPublishReview();
+                  }}
+                  data-testid="open-publish-btn"
+                >
+                  <Package size={14} aria-hidden="true" />
+                  <span>{t('header.publish')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {onToggleInspector && (
+          <button
+            type="button"
+            className={`${styles.toolBtn} ${inspectorOpen ? styles.toolBtnActive : ''}`}
+            aria-pressed={inspectorOpen}
+            aria-label={t('inspector.toggle')}
+            title={t('inspector.toggle')}
+            onClick={onToggleInspector}
+            data-testid="toggle-inspector-btn"
+          >
+            <PanelRight size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        {mode === 'edit' && (
+          <button
+            type="button"
+            className={styles.toolBtn}
+            aria-label={t('header.addStep')}
+            title={`${t('header.addStep')} (⌘K)`}
+            disabled={isVisualReadOnly}
+            onClick={onOpenPalette}
+            data-testid="open-step-palette-btn"
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span className={styles.btnLabelDesktop}>{t('header.addStep')}</span>
+          </button>
+        )}
 
         {mode === 'dry-run' && onRunDryRun ? (
           <button

@@ -11,16 +11,6 @@ const UNIFIED_WORKFLOW_ITEMS = [
   { id: 'workflow.studio', labelKey: 'nav.studio', fallback: 'Studio', icon: 'ApartmentOutlined', path: '/p/workflows/studio' },
 ] as const;
 
-const SECTION_LABEL_STYLE: React.CSSProperties = {
-  padding: '4px 10px',
-  fontSize: 11,
-  fontWeight: 500,
-  lineHeight: '18px',
-  letterSpacing: '0.04em',
-  textTransform: 'uppercase',
-  color: 'var(--text-tertiary)',
-};
-
 export default function NavigationPanel({
   pathname,
 }: StudioPanelProps) {
@@ -41,7 +31,6 @@ export default function NavigationPanel({
         paddingTop: 2,
       }}
     >
-      <div style={SECTION_LABEL_STYLE}>{t('nav.section.workflows')}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
         {UNIFIED_WORKFLOW_ITEMS.map((item) => {
           const isActive =

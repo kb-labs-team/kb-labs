@@ -13,19 +13,27 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CheckCircle2,
+  Circle,
+  Clock,
   Copy,
+  ExternalLink,
   FlaskConical,
+  Info,
   Lock,
   Pin,
   Play,
   Plus,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   isRedactedSentinel,
   type CatalogWorkflowEntry,
   type PinDataRecordWire,
+  type ProjectCronRecord,
+  type ProjectTriggerRecord,
   type TestStepResponse,
   type WorkflowSourcePatch,
 } from '../api/authoring-client';
@@ -44,6 +52,8 @@ export interface NodeInspectorProps {
   validationIssues: readonly GraphValidationIssue[];
   derivedPermissions: DerivedPermissionsSummary;
   externalTriggerCount: number;
+  workflowTriggers?: readonly ProjectTriggerRecord[];
+  workflowCrons?: readonly ProjectCronRecord[];
   isVisualReadOnly: boolean;
   catalogItems?: readonly CatalogWorkflowEntry[];
   pinsByNodeKey?: Readonly<Record<string, PinDataRecordWire>>;
@@ -51,9 +61,12 @@ export interface NodeInspectorProps {
   testErrorsByNodeId?: Readonly<Record<string, string>>;
   testingNodeId?: string | null;
   sourceProvenance?: string;
+  inspectorOpen?: boolean;
   mobileOpen?: boolean;
   t: TranslateFn;
   onCloseMobile?: () => void;
+  onSelectNode?: (nodeId: string | null) => void;
+  onNavigateTriggers?: () => void;
   onApplyPatches: (
     patches: readonly WorkflowSourcePatch[],
     options?: { coalesce?: boolean; immediateValidate?: boolean },
@@ -160,6 +173,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   validationIssues,
   derivedPermissions,
   externalTriggerCount,
+  workflowTriggers = [],
+  workflowCrons = [],
   isVisualReadOnly,
   catalogItems = [],
   pinsByNodeKey = {},
@@ -167,9 +182,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   testErrorsByNodeId = {},
   testingNodeId = null,
   sourceProvenance,
+  inspectorOpen = true,
   mobileOpen = false,
   t,
   onCloseMobile,
+  onSelectNode,
+  onNavigateTriggers,
   onApplyPatches,
   onRemoveJob,
   onSavePin,
@@ -177,6 +195,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onTestStep,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>('config');
+  const [outputFormOpen, setOutputFormOpen] = useState(false);
+  const [paramFormOpen, setParamFormOpen] = useState(false);
   const [newOutputKey, setNewOutputKey] = useState('');
   const [newOutputSource, setNewOutputSource] = useState('');
   const [newWithKey, setNewWithKey] = useState('');
@@ -328,6 +348,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
     return (
       <div className={styles.inspectorBody} data-testid="pin-data-tab">
+        {!activePin && (
+          <div className={styles.calloutInfo}>
+            <Info size={13} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{t('pin.introHint')}</span>
+          </div>
+        )}
         {activePin?.stale && (
           <div className={styles.noticeBox} role="status" data-testid="pin-drift-warning">
             <AlertTriangle size={13} aria-hidden="true" />
@@ -495,6 +521,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
     return (
       <div className={styles.inspectorBody} data-testid="test-step-tab">
+        <div className={styles.calloutInfo}>
+          <Info size={13} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>{t('test.introHint')}</span>
+        </div>
         <div className={styles.testHeaderRow}>
           <span
             className={styles.containmentBadge}
@@ -570,13 +600,34 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <span>{t('test.outputTitle')}</span>
               <span className={styles.stepKindLabel}>{result.durationMs}ms</span>
             </div>
-            <pre className={styles.diffPre}>
-              {JSON.stringify(result.output, null, 2)}
-            </pre>
-            {result.message && (
-              <div className={styles.noticeBox}>{result.message}</div>
+            {result.status === 'sandbox_required' ? (
+              <div className={styles.calloutInfo} data-testid="test-sandbox-guidance">
+                <Info size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <strong>{t('test.sandboxGuidanceTitle')}</strong>
+                  <span>{t('test.sandboxGuidanceBody')}</span>
+                  <button
+                    type="button"
+                    className={styles.toolBtn}
+                    style={{ alignSelf: 'flex-start' }}
+                    onClick={() => setActiveTab('pin')}
+                  >
+                    <Pin size={12} aria-hidden="true" />
+                    {t('test.goToPinData')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <pre className={styles.diffPre}>
+                  {JSON.stringify(result.output, null, 2)}
+                </pre>
+                {result.message && (
+                  <div className={styles.noticeBox}>{result.message}</div>
+                )}
+              </>
             )}
-            {result.logs.length > 0 && (
+            {result.status !== 'sandbox_required' && result.logs.length > 0 && (
               <div className={styles.noticeBox}>
                 {result.logs.map((line, idx) => (
                   <div key={idx}>{line}</div>
@@ -620,7 +671,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     </div>
   );
 
-  const asideClass = `${styles.inspector} ${mobileOpen ? styles.inspectorMobileOpen : ''}`;
+  const asideClass = `${styles.inspector} ${!inspectorOpen ? styles.inspectorCollapsed : ''} ${mobileOpen ? styles.inspectorMobileOpen : ''}`;
 
   const renderHeader = (title: string, subtitle?: string) => (
     <div className={styles.inspectorHeader}>
@@ -666,7 +717,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
     return (
       <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
-        {renderHeader(t('inspector.triggerConfig'), 'on.manual')}
+        {renderHeader(t('inspector.triggerConfig'), t('inspector.triggerSubtitle'))}
         {renderInspectorTabs(false)}
         {activeTab === 'pin' ? (
           renderPinDataTab('trigger', 'trigger.data')
@@ -674,24 +725,84 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className={styles.inspectorBody}>
             {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
 
-            <label className={styles.layerRow} style={{ color: 'var(--text-primary, #f4f4f5)' }}>
-              <span>{t('inspector.field.manualTrigger')}</span>
-              <input
-                type="checkbox"
-                checked={manualEnabled}
-                disabled={isVisualReadOnly}
-                data-testid="trigger-manual-toggle"
-                onChange={(e) =>
-                  onApplyPatches([{ op: 'set_on_manual', enabled: e.target.checked }])
-                }
-              />
-            </label>
+            <div className={styles.fieldGroup}>
+              <label className={styles.layerRow} style={{ color: 'var(--text-primary, #f4f4f5)' }}>
+                <span>{t('inspector.field.manualTrigger')}</span>
+                <input
+                  type="checkbox"
+                  className={styles.monoCheckbox}
+                  checked={manualEnabled}
+                  disabled={isVisualReadOnly}
+                  data-testid="trigger-manual-toggle"
+                  onChange={(e) =>
+                    onApplyPatches([{ op: 'set_on_manual', enabled: e.target.checked }])
+                  }
+                />
+              </label>
+              <span className={styles.fieldHint}>{t('inspector.hint.manualTrigger')}</span>
+            </div>
 
             {noActiveTriggers && (
               <div className={styles.noticeBox} role="status" data-testid="no-active-triggers-notice">
                 {t('inspector.noActiveTriggersNotice')}
               </div>
             )}
+
+            <div className={styles.fieldGroup}>
+              <div className={styles.fieldLabel}>{t('inspector.connectedTriggersTitle')}</div>
+              {workflowTriggers.length === 0 && workflowCrons.length === 0 ? (
+                <div className={styles.calloutInfo} data-testid="trigger-empty-guidance">
+                  <Zap size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span>{t('inspector.connectedTriggersEmpty')}</span>
+                    {onNavigateTriggers && (
+                      <button
+                        type="button"
+                        className={styles.toolBtn}
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={onNavigateTriggers}
+                        data-testid="open-triggers-page-btn"
+                      >
+                        <ExternalLink size={12} aria-hidden="true" />
+                        {t('inspector.openTriggersPage')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {workflowTriggers.map((tr, i) => (
+                    <div key={tr.id ?? i} className={styles.connectedRow}>
+                      <Zap size={12} aria-hidden="true" />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className={styles.connectedRowTitle}>{tr.name ?? tr.event ?? 'Trigger'}</div>
+                        <div className={styles.fieldHint}>{tr.event ?? tr.source ?? ''}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {workflowCrons.map((cr) => (
+                    <div key={cr.id} className={styles.connectedRow}>
+                      <Clock size={12} aria-hidden="true" />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className={styles.connectedRowTitle}>{cr.schedule}</div>
+                        <div className={styles.fieldHint}>{cr.timezone ?? 'UTC'}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {onNavigateTriggers && (
+                    <button
+                      type="button"
+                      className={styles.toolBtn}
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={onNavigateTriggers}
+                    >
+                      <ExternalLink size={12} aria-hidden="true" />
+                      {t('inspector.manageTriggers')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             {spec.inputs && Object.keys(spec.inputs).length > 0 && (
               <div className={styles.fieldGroup}>
@@ -753,7 +864,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
         {renderHeader(
           t('inspector.jobConfig'),
-          `job:${selectedJobKey} · runsOn: ${job.runsOn}`,
+          t('inspector.jobSubtitle', { job: selectedJobKey }),
         )}
 
         <div className={styles.inspectorBody}>
@@ -779,13 +890,17 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 )
               }
             >
-              <option value="sandbox">sandbox</option>
-              <option value="local">local</option>
+              <option value="sandbox">{t('env.sandboxOption')}</option>
+              <option value="local">{t('env.localOption')}</option>
             </select>
+            <span className={styles.fieldHint}>
+              {job.runsOn === 'sandbox' ? t('env.sandboxHint') : t('env.localHint')}
+            </span>
           </label>
 
           <div className={styles.fieldGroup}>
             <div className={styles.fieldLabel}>{t('inspector.field.needs')}</div>
+            <span className={styles.fieldHint}>{t('inspector.hint.needs')}</span>
             {otherJobKeys.length === 0 ? (
               <div className={styles.stepSublabel}>—</div>
             ) : (
@@ -794,6 +909,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <span className={styles.inputMono}>{depKey}</span>
                   <input
                     type="checkbox"
+                    className={styles.monoCheckbox}
                     checked={currentNeeds.includes(depKey)}
                     disabled={isVisualReadOnly}
                     data-testid={`job-need-checkbox-${depKey}`}
@@ -805,7 +921,21 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           </div>
 
           <div className={styles.fieldGroup}>
-            <div className={styles.fieldLabel}>{t('inspector.field.outputs')}</div>
+            <div className={styles.fieldLabel}>
+              <span>{t('inspector.field.outputs')}</span>
+              <button
+                type="button"
+                className={styles.inlineLinkBtn}
+                disabled={isVisualReadOnly}
+                onClick={() => setOutputFormOpen((prev) => !prev)}
+                data-testid="toggle-add-output-btn"
+              >
+                {outputFormOpen ? t('save.close') : `+ ${t('inspector.field.addOutput')}`}
+              </button>
+            </div>
+            {Object.keys(currentOutputs).length === 0 && !outputFormOpen && (
+              <span className={styles.fieldHint}>{t('inspector.hint.outputsEmpty')}</span>
+            )}
             {Object.entries(currentOutputs).map(([key, value]) => {
               const source = typeof value === 'string' ? value : value.source;
               return (
@@ -840,36 +970,41 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               );
             })}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-              <input
-                type="text"
-                className={`${styles.input} ${styles.inputMono}`}
-                placeholder={t('inspector.field.outputKey')}
-                value={newOutputKey}
-                disabled={isVisualReadOnly}
-                onChange={(e) => setNewOutputKey(e.target.value)}
-                data-testid="job-output-key-input"
-              />
-              <input
-                type="text"
-                className={`${styles.input} ${styles.inputMono}`}
-                placeholder="${{ steps.compile.outputs.version }}"
-                value={newOutputSource}
-                disabled={isVisualReadOnly}
-                onChange={(e) => setNewOutputSource(e.target.value)}
-                data-testid="job-output-source-input"
-              />
-              <button
-                type="button"
-                className={styles.toolBtn}
-                disabled={isVisualReadOnly || !newOutputKey.trim() || !newOutputSource.trim()}
-                onClick={handleAddOutput}
-                data-testid="job-output-add-btn"
-              >
-                <Plus size={12} aria-hidden="true" />
-                {t('inspector.field.addOutput')}
-              </button>
-            </div>
+            {outputFormOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                <input
+                  type="text"
+                  className={`${styles.input} ${styles.inputMono}`}
+                  placeholder={t('inspector.field.outputKey')}
+                  value={newOutputKey}
+                  disabled={isVisualReadOnly}
+                  onChange={(e) => setNewOutputKey(e.target.value)}
+                  data-testid="job-output-key-input"
+                />
+                <input
+                  type="text"
+                  className={`${styles.input} ${styles.inputMono}`}
+                  placeholder={t('inspector.hint.outputSourcePlaceholder')}
+                  value={newOutputSource}
+                  disabled={isVisualReadOnly}
+                  onChange={(e) => setNewOutputSource(e.target.value)}
+                  data-testid="job-output-source-input"
+                />
+                <button
+                  type="button"
+                  className={styles.toolBtn}
+                  disabled={isVisualReadOnly || !newOutputKey.trim() || !newOutputSource.trim()}
+                  onClick={() => {
+                    handleAddOutput();
+                    setOutputFormOpen(false);
+                  }}
+                  data-testid="job-output-add-btn"
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  {t('inspector.field.addOutput')}
+                </button>
+              </div>
+            )}
           </div>
 
           {nodeIssues.length > 0 && (
@@ -1025,6 +1160,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 data-testid="step-id-input"
                 onChange={(e) => updateStepField('id', e.target.value)}
               />
+              <span className={styles.fieldHint}>{t('inspector.hint.stepId')}</span>
             </label>
 
             <label className={styles.fieldGroup}>
@@ -1050,6 +1186,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 data-testid="step-if-input"
                 onChange={(e) => updateStepField('if', e.target.value)}
               />
+              <span className={styles.fieldHint}>{t('inspector.hint.condition')}</span>
             </label>
 
             {hasRunShorthand && (
@@ -1069,7 +1206,17 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
             {builtinSchema && builtinSchema.inputs.length > 0 && (
               <div className={styles.fieldGroup}>
-                <div className={styles.fieldLabel}>{t('inspector.tabs.parameters')}</div>
+                <div className={styles.fieldLabel}>
+                  <span>{t('inspector.tabs.parameters')}</span>
+                  <button
+                    type="button"
+                    className={styles.inlineLinkBtn}
+                    disabled={isVisualReadOnly}
+                    onClick={() => setParamFormOpen((prev) => !prev)}
+                  >
+                    {paramFormOpen ? t('save.close') : `+ ${t('inspector.field.addParam')}`}
+                  </button>
+                </div>
                 {builtinSchema.inputs.map((field) => {
                   // Avoid rendering duplicate `with.command` when step uses `run: |` shorthand.
                   if (hasRunShorthand && builtinSchema.uses === 'builtin:shell' && field.name === 'command') {
@@ -1187,7 +1334,17 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
             {!builtinSchema && (
               <div className={styles.fieldGroup}>
-                <div className={styles.fieldLabel}>{t('inspector.tabs.parameters')}</div>
+                <div className={styles.fieldLabel}>
+                  <span>{t('inspector.tabs.parameters')}</span>
+                  <button
+                    type="button"
+                    className={styles.inlineLinkBtn}
+                    disabled={isVisualReadOnly}
+                    onClick={() => setParamFormOpen((prev) => !prev)}
+                  >
+                    {paramFormOpen ? t('save.close') : `+ ${t('inspector.field.addParam')}`}
+                  </button>
+                </div>
                 {catalogMatch?.inputs &&
                   Object.entries(catalogMatch.inputs).map(([inputKey, inputSpec]) => {
                     const rawVal = step.with?.[inputKey];
@@ -1247,37 +1404,42 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </div>
                   ))}
 
-                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                  <input
-                    type="text"
-                    className={`${styles.input} ${styles.inputMono}`}
-                    placeholder={t('inspector.field.paramKey')}
-                    value={newWithKey}
-                    disabled={isVisualReadOnly}
-                    onChange={(e) => setNewWithKey(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className={`${styles.input} ${styles.inputMono}`}
-                    placeholder={t('inspector.field.paramValue')}
-                    value={newWithValue}
-                    disabled={isVisualReadOnly}
-                    onChange={(e) => setNewWithValue(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className={styles.toolBtn}
-                  disabled={isVisualReadOnly || !newWithKey.trim()}
-                  onClick={() => {
-                    updateWithField(newWithKey.trim(), newWithValue, false);
-                    setNewWithKey('');
-                    setNewWithValue('');
-                  }}
-                >
-                  <Plus size={12} aria-hidden="true" />
-                  {t('inspector.field.addParam')}
-                </button>
+                {paramFormOpen && (
+                  <>
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                      <input
+                        type="text"
+                        className={`${styles.input} ${styles.inputMono}`}
+                        placeholder={t('inspector.field.paramKey')}
+                        value={newWithKey}
+                        disabled={isVisualReadOnly}
+                        onChange={(e) => setNewWithKey(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        className={`${styles.input} ${styles.inputMono}`}
+                        placeholder={t('inspector.field.paramValue')}
+                        value={newWithValue}
+                        disabled={isVisualReadOnly}
+                        onChange={(e) => setNewWithValue(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.toolBtn}
+                      disabled={isVisualReadOnly || !newWithKey.trim()}
+                      onClick={() => {
+                        updateWithField(newWithKey.trim(), newWithValue, false);
+                        setNewWithKey('');
+                        setNewWithValue('');
+                        setParamFormOpen(false);
+                      }}
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      {t('inspector.field.addParam')}
+                    </button>
+                  </>
+                )}
               </div>
             )}
 
@@ -1364,16 +1526,72 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   }
 
   // ── 4. Default Workflow Summary Inspector ────────────────────────────
+  const hasTriggerReady = spec.on.manual === true || externalTriggerCount > 0;
+  const totalJobs = Object.keys(spec.jobs).length;
+  const totalSteps = Object.values(spec.jobs).reduce((sum, j) => sum + j.steps.length, 0);
+  const errorIssueCount = validationIssues.filter((i) => i.severity === 'error').length;
+  const hasStepsReady = totalJobs > 0 && totalSteps > 0;
+  const hasValidationReady = errorIssueCount === 0;
+
   return (
     <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
       {renderHeader(t('inspector.workflowSummary'), `${spec.name} · v${spec.version}`)}
 
       <div className={styles.inspectorBody}>
-        {sourceProvenance && (
-          <div className={styles.provenancePill} data-testid="inspector-source-provenance">
-            {sourceProvenance}
+        <section className={styles.readinessCard} aria-label={t('readiness.title')} data-testid="workflow-readiness-checklist">
+          <div className={styles.readinessTitle}>{t('readiness.title')}</div>
+          <button
+            type="button"
+            className={styles.readinessItem}
+            onClick={() => onSelectNode?.('trigger')}
+          >
+            {hasTriggerReady ? (
+              <CheckCircle2 size={14} aria-hidden="true" className={styles.textSuccess} />
+            ) : (
+              <Circle size={14} aria-hidden="true" className={styles.textWarning} />
+            )}
+            <div className={styles.readinessItemText}>
+              <span className={styles.readinessItemLabel}>{t('readiness.trigger')}</span>
+              <span className={styles.fieldHint}>
+                {hasTriggerReady
+                  ? t('readiness.triggerReady')
+                  : t('readiness.triggerMissing')}
+              </span>
+            </div>
+          </button>
+
+          <div className={styles.readinessItem}>
+            {hasStepsReady ? (
+              <CheckCircle2 size={14} aria-hidden="true" className={styles.textSuccess} />
+            ) : (
+              <Circle size={14} aria-hidden="true" className={styles.textWarning} />
+            )}
+            <div className={styles.readinessItemText}>
+              <span className={styles.readinessItemLabel}>{t('readiness.structure')}</span>
+              <span className={styles.fieldHint}>
+                {t('readiness.structureDetail', { jobs: totalJobs, steps: totalSteps })}
+              </span>
+            </div>
           </div>
-        )}
+
+          <div className={styles.readinessItem}>
+            {hasValidationReady ? (
+              <CheckCircle2 size={14} aria-hidden="true" className={styles.textSuccess} />
+            ) : (
+              <AlertCircle size={14} aria-hidden="true" style={{ color: 'var(--error, #ef4444)' }} />
+            )}
+            <div className={styles.readinessItemText}>
+              <span className={styles.readinessItemLabel}>{t('readiness.validation')}</span>
+              <span className={styles.fieldHint}>
+                {hasValidationReady
+                  ? t('readiness.validationClean')
+                  : t('readiness.validationErrors', { count: errorIssueCount })}
+              </span>
+            </div>
+          </div>
+
+          <div className={styles.readinessNextHint}>{t('readiness.nextStep')}</div>
+        </section>
 
         <label className={styles.fieldGroup}>
           <span className={styles.fieldLabel}>{t('inspector.field.workflowName')}</span>
@@ -1460,6 +1678,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             {validationIssues.map((issue, idx) => (
               <div key={`${issue.code}-${idx}`}>{issue.message}</div>
             ))}
+          </div>
+        )}
+
+        {sourceProvenance && (
+          <div className={styles.provenanceFooter} data-testid="inspector-source-provenance">
+            {sourceProvenance}
           </div>
         )}
       </div>

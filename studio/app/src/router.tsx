@@ -246,6 +246,12 @@ function LayoutContent() {
 
     return pluginNavModel.flatMap((model) => {
       if (model.routes.length === 0) { return []; }
+      if (
+        model.pluginId === '@kb-labs/workflow-studio' &&
+        studioComponentEnabled(getStudioEnv(), 'workflow')
+      ) {
+        return [];
+      }
       const itemKey = `plugin-${model.pluginId}`;
       const isPinned = pinnedSet.has(itemKey);
       const declaredLabel = t(
@@ -556,20 +562,24 @@ function LayoutContent() {
           width: 261,
           collapsedWidth: 50,
           contextKey: marketplaceActive ? pluginsNavigation.key
+            : location.pathname.startsWith('/p/workflows') && studioComponentEnabled(getStudioEnv(), 'workflow') ? 'workflows'
             : location.pathname.startsWith('/account/') ? 'settings'
             : location.pathname.startsWith('/admin/') && access.canAdminister ? 'admin'
             : activePlugin ? `plugin-${activePlugin.pluginId}` : undefined,
           renderContextPanel: (closeOverlay) => marketplaceActive
             ? <MarketplacePanel key={projectId} onAfterNavigate={closeOverlay} />
-            : activePlugin && activeContribution?.panel && !auth.isProjectPermissionsLoading &&
-              canMountPluginPanel(activeContribution, auth.permissions, { enforcePluginAccess: auth.enforcePluginAccess })
-              ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
-                  plugin={activeContribution} model={activePlugin} projectId={projectId}
-                  onAfterNavigate={closeOverlay} />
-              : undefined,
+            : location.pathname.startsWith('/p/workflows') && studioComponentEnabled(getStudioEnv(), 'workflow')
+              ? undefined
+              : activePlugin && activeContribution?.panel && !auth.isProjectPermissionsLoading &&
+                canMountPluginPanel(activeContribution, auth.permissions, { enforcePluginAccess: auth.enforcePluginAccess })
+                ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
+                    plugin={activeContribution} model={activePlugin} projectId={projectId}
+                    onAfterNavigate={closeOverlay} />
+                : undefined,
           hasContextPanel: Boolean(
             marketplaceActive ||
-              (activePlugin &&
+              (!(location.pathname.startsWith('/p/workflows') && studioComponentEnabled(getStudioEnv(), 'workflow')) &&
+                activePlugin &&
                 activeContribution?.panel &&
                 !auth.isProjectPermissionsLoading &&
                 canMountPluginPanel(activeContribution, auth.permissions, {

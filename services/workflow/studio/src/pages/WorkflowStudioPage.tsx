@@ -14,6 +14,8 @@ import {
   type AuthoringWorkflowSummaryWire,
   type CatalogWorkflowEntry,
   type PinDataRecordWire,
+  type ProjectCronRecord,
+  type ProjectTriggerRecord,
   type PublishPreviewResponse,
   type RerunCompatibilityResponse,
   type TestStepResponse,
@@ -22,6 +24,11 @@ import {
   type WorkflowSourcePatch,
   type WorkflowSourceResponse,
 } from '../api/authoring-client';
+import {
+  getStarterTemplateById,
+  NewWorkflowModal,
+  type StarterTemplateId,
+} from '../components/NewWorkflowModal';
 import {
   AiProposalDrawer,
   classifyOpDiffKind,
@@ -77,8 +84,13 @@ jobs:
 `;
 }
 
-function buildNewDraftSourceResponse(workflowId: string): WorkflowSourceResponse {
-  const rawYaml = makeNewWorkflowDraftYaml(workflowId);
+function buildNewDraftSourceResponse(
+  workflowId: string,
+  templateId?: string | null,
+  customName?: string,
+): WorkflowSourceResponse {
+  const tpl = getStarterTemplateById(templateId);
+  const rawYaml = tpl.buildYaml(customName || workflowId);
   return {
     ok: true,
     workflowId,
@@ -325,6 +337,15 @@ export default function WorkflowStudioPage({
   const [catalogItems, setCatalogItems] = useState<CatalogWorkflowEntry[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
 
+  // Connected platform triggers & cron schedules for this workflow
+  const [workflowTriggers, setWorkflowTriggers] = useState<ProjectTriggerRecord[]>([]);
+  const [workflowCrons, setWorkflowCrons] = useState<ProjectCronRecord[]>([]);
+
+  // Guided starter template modal & collapsible desktop inspector
+  const [newModalOpen, setNewModalOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const activeTemplateIdFromUrl = searchParams.get('tpl');
+
   // Real Live-Run history state (when no initialLiveRunOverlay prop is injected)
   const [runsList, setRunsList] = useState<WorkflowRunSummary[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
@@ -465,7 +486,10 @@ export default function WorkflowStudioPage({
         loadedWorkflowIdRef.current = activeWorkflowId;
         if (treatAsNew) {
           setIsNewWorkflow(true);
-          dispatch({ type: 'LOAD_SOURCE', payload: buildNewDraftSourceResponse(activeWorkflowId) });
+          dispatch({
+            type: 'LOAD_SOURCE',
+            payload: buildNewDraftSourceResponse(activeWorkflowId, activeTemplateIdFromUrl),
+          });
         }
       }
       if (justSavedNewIdRef.current === activeWorkflowId && !isNewFromUrl && !windowHasNew) {
@@ -672,19 +696,68 @@ export default function WorkflowStudioPage({
     [navigate, workflowIdProp],
   );
 
-  const handleCreateWorkflow = useCallback(() => {
-    const newId = `workflow-${Date.now().toString(36)}`;
-    loadedWorkflowIdRef.current = newId;
-    setIsNewWorkflow(true);
-    setGallerySelectedId(newId);
-    dispatch({
-      type: 'LOAD_SOURCE',
-      payload: buildNewDraftSourceResponse(newId),
-    });
-    if (!workflowIdProp) {
-      navigate(`/p/workflows/studio/${encodeURIComponent(newId)}?new=1`);
+  // Load connected platform triggers & cron schedules matching this workflow
+  useEffect(() => {
+    if (showGallery) {
+      return;
     }
-  }, [dispatch, navigate, workflowIdProp]);
+    let cancelled = false;
+    if (client.listProjectTriggers) {
+      void client
+        .listProjectTriggers()
+        .then((res) => {
+          if (cancelled || !Array.isArray(res?.triggers)) return;
+          const matching = res.triggers.filter(
+            (tr) =>
+              tr.workflowId === activeWorkflowId || tr.targetWorkflowId === activeWorkflowId,
+          );
+          setWorkflowTriggers(matching);
+        })
+        .catch(() => {
+          // Non-fatal offline
+        });
+    }
+    if (client.listProjectCrons) {
+      void client
+        .listProjectCrons()
+        .then((res) => {
+          if (cancelled || !Array.isArray(res?.crons)) return;
+          const matching = res.crons.filter(
+            (cr) => cr.target?.workflowId === activeWorkflowId,
+          );
+          setWorkflowCrons(matching);
+        })
+        .catch(() => {
+          // Non-fatal offline
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [showGallery, client, activeWorkflowId]);
+
+  const handleConfirmCreateWorkflow = useCallback(
+    (payload: { workflowId: string; name: string; templateId: StarterTemplateId }) => {
+      setNewModalOpen(false);
+      loadedWorkflowIdRef.current = payload.workflowId;
+      setIsNewWorkflow(true);
+      setGallerySelectedId(payload.workflowId);
+      dispatch({
+        type: 'LOAD_SOURCE',
+        payload: buildNewDraftSourceResponse(payload.workflowId, payload.templateId, payload.name),
+      });
+      if (!workflowIdProp) {
+        navigate(
+          `/p/workflows/studio/${encodeURIComponent(payload.workflowId)}?new=1&tpl=${encodeURIComponent(payload.templateId)}`,
+        );
+      }
+    },
+    [dispatch, navigate, workflowIdProp],
+  );
+
+  const handleCreateWorkflow = useCallback(() => {
+    setNewModalOpen(true);
+  }, []);
 
   const handleBackToGallery = useCallback(() => {
     loadedWorkflowIdRef.current = null;
@@ -1427,6 +1500,12 @@ export default function WorkflowStudioPage({
           onOpenWorkflow={handleOpenWorkflow}
           onCreateWorkflow={handleCreateWorkflow}
         />
+        <NewWorkflowModal
+          open={newModalOpen}
+          t={t}
+          onClose={() => setNewModalOpen(false)}
+          onConfirm={handleConfirmCreateWorkflow}
+        />
       </div>
     );
   }
@@ -1457,6 +1536,7 @@ export default function WorkflowStudioPage({
         canRedo={canRedo}
         splitYamlOpen={state.splitYamlOpen}
         outlineOpen={state.outlineOpen}
+        inspectorOpen={inspectorOpen}
         isVisualReadOnly={isVisualReadOnly}
         pendingAiProposalCount={pendingAiProposalCount}
         t={t}
@@ -1470,6 +1550,7 @@ export default function WorkflowStudioPage({
         onToggleOutline={() =>
           dispatch({ type: 'SET_OUTLINE', open: !state.outlineOpen })
         }
+        onToggleInspector={() => setInspectorOpen((prev) => !prev)}
         onOpenPalette={() =>
           dispatch({ type: 'OPEN_PALETTE', target: { jobKey: targetJobKey } })
         }
@@ -1496,7 +1577,7 @@ export default function WorkflowStudioPage({
             selectedNodeId={state.selectedNodeId}
             outlineOpen={state.outlineOpen}
             splitYamlOpen={state.splitYamlOpen}
-            externalTriggerCount={state.externalTriggerCount}
+            externalTriggerCount={workflowTriggers.length + workflowCrons.length || state.externalTriggerCount}
             dryRunResult={state.dryRunResult}
             liveRunOverlay={state.liveRunOverlay}
             runsList={runsList}
@@ -1554,7 +1635,9 @@ export default function WorkflowStudioPage({
           selectedNodeId={state.selectedNodeId}
           validationIssues={state.validationIssues}
           derivedPermissions={state.derivedPermissions}
-          externalTriggerCount={state.externalTriggerCount}
+          externalTriggerCount={workflowTriggers.length + workflowCrons.length || state.externalTriggerCount}
+          workflowTriggers={workflowTriggers}
+          workflowCrons={workflowCrons}
           isVisualReadOnly={isVisualReadOnly}
           catalogItems={catalogItems}
           pinsByNodeKey={pinsByNodeKey}
@@ -1565,9 +1648,12 @@ export default function WorkflowStudioPage({
             revision: state.revision ?? 'local',
             hash: state.documentHash ? state.documentHash.slice(0, 7) : 'draft',
           })}
+          inspectorOpen={inspectorOpen}
           mobileOpen={mobileInspectorOpen}
           t={t}
           onCloseMobile={() => setMobileInspectorOpen(false)}
+          onSelectNode={selectNode}
+          onNavigateTriggers={() => navigate('/p/workflows/triggers')}
           onApplyPatches={(patches, opts) => applyPatches(patches, opts)}
           onRemoveJob={handleRemoveJob}
           onSavePin={handleSavePin}

@@ -152,6 +152,33 @@ export interface WorkflowRunDetailResponse {
   run: WorkflowRunSummary;
 }
 
+export interface ProjectTriggerRecord {
+  id?: string;
+  name?: string;
+  event?: string;
+  workflowId?: string;
+  targetWorkflowId?: string;
+  enabled?: boolean;
+  source?: string;
+}
+
+export interface ProjectCronRecord {
+  id: string;
+  schedule: string;
+  target?: { workflowId?: string; handler?: string };
+  enabled?: boolean;
+  timezone?: string;
+  nextFireAt?: string;
+}
+
+export interface ProjectTriggersResponse {
+  triggers: ProjectTriggerRecord[];
+}
+
+export interface ProjectCronsResponse {
+  crons: ProjectCronRecord[];
+}
+
 export interface SaveConflictDetails {
   currentDocumentHash: string;
   currentRawYaml: string;
@@ -231,6 +258,8 @@ export interface WorkflowAuthoringClient {
     workflowId: string,
     inputs?: Record<string, unknown>,
   ): Promise<RunDispatchResponse>;
+  listProjectTriggers?(): Promise<ProjectTriggersResponse>;
+  listProjectCrons?(): Promise<ProjectCronsResponse>;
 }
 
 export interface CreateAuthoringClientOptions {
@@ -750,6 +779,22 @@ export function createWorkflowAuthoringClient(
         method: 'POST',
         headers: jsonPostHeaders,
         body: JSON.stringify({ inputs }),
+      });
+    },
+
+    listProjectTriggers(): Promise<ProjectTriggersResponse> {
+      const url = buildRouteUrl(options, '/triggers');
+      return requestJson<ProjectTriggersResponse>(fetchImpl, url, {
+        method: 'GET',
+        headers: baseHeaders,
+      });
+    },
+
+    listProjectCrons(): Promise<ProjectCronsResponse> {
+      const url = buildRouteUrl(options, '/crons');
+      return requestJson<ProjectCronsResponse>(fetchImpl, url, {
+        method: 'GET',
+        headers: baseHeaders,
       });
     },
   };

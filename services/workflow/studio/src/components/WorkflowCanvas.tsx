@@ -9,14 +9,18 @@ import {
   AlertTriangle,
   Clock,
   Code2,
+  FileDiff,
   GitCompare,
+  GitFork,
   Maximize2,
   Minus,
-  Play,
   Plus,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Shield,
+  Terminal,
+  UserCheck,
   X,
   Zap,
 } from 'lucide-react';
@@ -80,32 +84,55 @@ interface OutlineEntry {
   meta?: string;
 }
 
-function resolveStepKindLabel(uses?: string): string {
+function resolveStepKindMeta(uses: string | undefined, t: TranslateFn): {
+  label: string;
+  icon: React.ReactNode;
+} {
   if (!uses) {
-    return 'STEP';
+    return { label: t('stepKind.step'), icon: <Terminal size={11} aria-hidden="true" /> };
   }
   if (uses === 'builtin:shell') {
-    return 'SHELL';
+    return { label: t('stepKind.shell'), icon: <Terminal size={11} aria-hidden="true" /> };
   }
   if (uses === 'builtin:approval') {
-    return 'APPROVAL';
+    return { label: t('stepKind.approval'), icon: <UserCheck size={11} aria-hidden="true" /> };
   }
   if (uses === 'builtin:gate') {
-    return 'GATE';
+    return { label: t('stepKind.gate'), icon: <GitFork size={11} aria-hidden="true" /> };
   }
   if (uses === 'builtin:wait-event') {
-    return 'WAIT';
+    return { label: t('stepKind.waitEvent'), icon: <Clock size={11} aria-hidden="true" /> };
   }
   if (uses === 'builtin:workspace-patch') {
-    return 'PATCH';
+    return { label: t('stepKind.patch'), icon: <FileDiff size={11} aria-hidden="true" /> };
   }
   if (uses.startsWith('workflow:')) {
-    return 'WORKFLOW';
+    return { label: t('stepKind.workflow'), icon: <GitFork size={11} aria-hidden="true" /> };
   }
   if (uses.startsWith('command:')) {
-    return 'COMMAND';
+    return { label: t('stepKind.command'), icon: <Terminal size={11} aria-hidden="true" /> };
   }
-  return 'PLUGIN';
+  return { label: t('stepKind.plugin'), icon: <Puzzle size={11} aria-hidden="true" /> };
+}
+
+function resolveDryRunStatusMeta(status: string, t: TranslateFn): { label: string; hint: string } {
+  const key = status.toLowerCase();
+  if (key === 'sandbox_required') {
+    return { label: t('dryRun.status.sandboxRequired'), hint: t('dryRun.hint.sandboxRequired') };
+  }
+  if (key === 'synthetic_decision') {
+    return { label: t('dryRun.status.syntheticDecision'), hint: t('dryRun.hint.syntheticDecision') };
+  }
+  if (key === 'skipped') {
+    return { label: t('dryRun.status.skipped'), hint: t('dryRun.hint.skipped') };
+  }
+  if (key === 'pure') {
+    return { label: t('dryRun.status.pure'), hint: t('dryRun.hint.pure') };
+  }
+  if (key === 'simulated') {
+    return { label: t('dryRun.status.simulated'), hint: t('dryRun.hint.simulated') };
+  }
+  return { label: t('dryRun.status.unknown'), hint: t('dryRun.hint.unknown') };
 }
 
 function formatMs(value?: number): string {
@@ -242,6 +269,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   );
   const [connectingFromJob, setConnectingFromJob] = useState<string | null>(null);
   const [connectPointer, setConnectPointer] = useState<{ x: number; y: number } | null>(null);
+  const dragConnectRef = useRef(false);
   const autoFittedKeyRef = useRef<string | null>(null);
 
   const isStale = parseStatus === 'invalid';
@@ -389,8 +417,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         indent: 0,
         meta:
           projection.manualEnabled || externalTriggerCount > 0
-            ? 'manual'
-            : t('canvas.triggerNoActive'),
+            ? t('canvas.badgeManual')
+            : t('canvas.badgeInactive'),
       },
     ];
     for (const job of projection.jobs) {
@@ -400,7 +428,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         kind: 'job',
         jobKey: job.jobKey,
         indent: 1,
-        meta: job.runsOn,
+        meta: job.runsOn === 'sandbox' ? t('env.sandboxShort') : t('env.localShort'),
       });
       for (const step of projection.steps.filter((s) => s.jobKey === job.jobKey)) {
         entries.push({
@@ -409,7 +437,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           kind: 'step',
           jobKey: job.jobKey,
           indent: 2,
-          meta: step.uses ?? 'step',
+          meta: resolveStepKindMeta(step.uses, t).label,
         });
       }
     }
@@ -432,7 +460,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   const fitToView = useCallback(() => {
     const el = stageRef.current;
     if (!el || !projection || projection.jobs.length === 0) {
-      setViewport({ x: 24, y: 56, zoom: 1 });
+      setViewport({ x: 32, y: 64, zoom: 1 });
       return;
     }
     const cw = el.clientWidth;
@@ -441,15 +469,16 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
       return;
     }
     const padX = 48;
-    const padTop = 64;
+    const padTop = 72;
     const padBottom = 64;
     const availW = Math.max(120, cw - padX * 2);
     const availH = Math.max(120, ch - padTop - padBottom);
-    const nextZoom = Math.min(
-      1,
-      Math.max(0.35, Math.min(availW / boardBounds.width, availH / boardBounds.height)),
-    );
-    const x = Math.max(20, Math.round((cw - boardBounds.width * nextZoom) / 2));
+    const rawFit = Math.min(availW / boardBounds.width, availH / boardBounds.height);
+    // Keep desktop graph text crisp & readable (min 0.72) rather than shrinking to ants.
+    const minZoom = cw >= 600 ? 0.72 : 0.42;
+    const nextZoom = Math.min(1, Math.max(minZoom, rawFit));
+    const renderedW = boardBounds.width * nextZoom;
+    const x = Math.max(24, Math.round((cw - renderedW) / 2));
     setViewport({ x, y: padTop, zoom: Number(nextZoom.toFixed(3)) });
   }, [projection, boardBounds.width, boardBounds.height]);
 
@@ -549,6 +578,18 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   };
 
   const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragConnectRef.current && connectingFromJob) {
+      dragConnectRef.current = false;
+      const targetEl = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const dropJobEl = targetEl?.closest('[data-job-key]') as HTMLElement | null;
+      const targetJobKey = dropJobEl?.getAttribute('data-job-key');
+      if (targetJobKey && targetJobKey !== connectingFromJob) {
+        onToggleJobEdge?.(connectingFromJob, targetJobKey);
+        setConnectingFromJob(null);
+        setConnectPointer(null);
+      }
+      return;
+    }
     if (isPanning) {
       setIsPanning(false);
       panStartRef.current = null;
@@ -717,42 +758,42 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
 
   return (
     <div className={styles.canvasSplitRow}>
-      {outlineOpen && (
-        <aside
-          className={styles.outlinePanel}
-          aria-label={t('canvas.outlineTitle')}
-          data-testid="structured-outline"
-        >
-          <div className={styles.outlineHeader}>{t('canvas.outlineTitle')}</div>
-          <ul role="listbox" aria-label={t('canvas.outlineTitle')} className={styles.outlineList}>
-            {outlineEntries.map((entry, idx) => {
-              const selected = selectedNodeId === entry.id;
-              return (
-                <li key={entry.id} role="option" aria-selected={selected}>
-                  <button
-                    ref={(el) => {
-                      outlineRefs.current[idx] = el;
-                    }}
-                    type="button"
-                    className={`${styles.outlineItemBtn} ${
-                      selected ? styles.outlineItemBtnSelected : ''
-                    }`}
-                    style={{ paddingLeft: 8 + entry.indent * 12 }}
-                    onClick={() => onSelectNode(entry.id)}
-                    onKeyDown={(e) => handleOutlineKeyDown(e, idx)}
-                    data-testid={`outline-item-${entry.id}`}
-                  >
-                    <span>{entry.label}</span>
-                    <span className={styles.stepKindLabel}>{entry.meta}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </aside>
-      )}
-
       <div className={styles.canvasMainCol}>
+        {outlineOpen && (
+          <aside
+            className={styles.outlinePanelFloating}
+            aria-label={t('canvas.outlineTitle')}
+            data-testid="structured-outline"
+          >
+            <div className={styles.outlineHeader}>{t('canvas.outlineTitle')}</div>
+            <ul role="listbox" aria-label={t('canvas.outlineTitle')} className={styles.outlineList}>
+              {outlineEntries.map((entry, idx) => {
+                const selected = selectedNodeId === entry.id;
+                return (
+                  <li key={entry.id} role="option" aria-selected={selected}>
+                    <button
+                      ref={(el) => {
+                        outlineRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      className={`${styles.outlineItemBtn} ${
+                        selected ? styles.outlineItemBtnSelected : ''
+                      }`}
+                      style={{ paddingLeft: 8 + entry.indent * 12 }}
+                      onClick={() => onSelectNode(entry.id)}
+                      onKeyDown={(e) => handleOutlineKeyDown(e, idx)}
+                      data-testid={`outline-item-${entry.id}`}
+                    >
+                      <span className={styles.outlineItemLabel}>{entry.label}</span>
+                      <span className={styles.outlineItemMeta}>{entry.meta}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+        )}
+
         {mode === 'live-run' && (
           <div className={styles.liveRunBanner} data-testid="live-run-banner">
             <div className={styles.liveRunBannerInfo}>
@@ -769,7 +810,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 </span>
               ) : (
                 <span>
-                  {runsLoading ? t('liveRun.loadingRuns') : t('liveRun.noRuns')}
+                  {runsLoading ? t('liveRun.loadingRuns') : t('liveRun.noRunsGuided')}
                 </span>
               )}
               {runsList.length > 0 && onSelectRun && (
@@ -806,18 +847,6 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                   data-testid="live-run-refresh-btn"
                 >
                   <RefreshCw size={12} aria-hidden="true" />
-                </button>
-              )}
-              {onStartLiveRun && (
-                <button
-                  type="button"
-                  className={styles.toolBtn}
-                  onClick={onStartLiveRun}
-                  disabled={startingRun || isNewWorkflow}
-                  data-testid="live-run-start-btn"
-                >
-                  <Play size={12} aria-hidden="true" />
-                  {startingRun ? t('liveRun.starting') : t('liveRun.runNow')}
                 </button>
               )}
               {liveRunOverlay && onToggleCompareWithRun && (
@@ -1127,6 +1156,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                   aria-label={t('canvas.jobAriaLabel', { job: job.jobKey })}
                   data-testid={`job-node-${job.id}`}
                   data-node-id={job.id}
+                  data-job-key={job.jobKey}
                   data-level={job.level}
                   className={`${styles.jobGroup} ${jobSelected ? styles.jobGroupSelected : ''} ${
                     jobDimmed ? styles.nodeDimmed : ''
@@ -1193,10 +1223,28 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                         </span>
                       )}
                       {layers.trustBoundaries && (
-                        <span className={styles.trustBadge}>
+                        <span
+                          className={styles.trustBadge}
+                          title={job.runsOn === 'sandbox' ? t('env.sandboxHint') : t('env.localHint')}
+                        >
                           <Shield size={10} aria-hidden="true" />
-                          {job.runsOn}
+                          {job.runsOn === 'sandbox' ? t('env.sandboxShort') : t('env.localShort')}
                         </span>
+                      )}
+                      {mode === 'edit' && !isReadOnly && (
+                        <button
+                          type="button"
+                          className={styles.jobHeaderAddBtn}
+                          aria-label={t('canvas.addStepToJob', { job: job.jobKey })}
+                          title={t('canvas.addStepToJob', { job: job.jobKey })}
+                          data-testid={`job-add-step-${job.jobKey}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRequestInsertStep(job.jobKey, jobSteps.length);
+                          }}
+                        >
+                          <Plus size={12} aria-hidden="true" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -1271,8 +1319,9 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                             }}
                           />
                           <div className={styles.stepTopRow}>
-                            <span className={styles.stepKindLabel}>
-                              {resolveStepKindLabel(step.uses)}
+                            <span className={styles.stepKindBadge}>
+                              {resolveStepKindMeta(step.uses, t).icon}
+                              <span>{resolveStepKindMeta(step.uses, t).label}</span>
                             </span>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                               {stepDiff && (
@@ -1313,11 +1362,14 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                                     : ''}
                                 </span>
                               )}
-                              {!presentation && dryRunStep && (
-                                <span className={styles.statusPill}>
-                                  {dryRunStep.status.toUpperCase()}
-                                </span>
-                              )}
+                              {!presentation && dryRunStep && (() => {
+                                const meta = resolveDryRunStatusMeta(dryRunStep.status, t);
+                                return (
+                                  <span className={styles.statusPill} title={meta.hint}>
+                                    {meta.label}
+                                  </span>
+                                );
+                              })()}
                               {!presentation && hasStepError && (
                                 <span
                                   className={styles.statusPill}
@@ -1367,9 +1419,22 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                         connectingFromJob === job.jobKey ? styles.jobPortConnecting : ''
                       }`}
                       aria-label={t('canvas.connectOutAria', { job: job.jobKey })}
-                      title={t('canvas.connectOutAria', { job: job.jobKey })}
+                      title={t('canvas.connectPortTooltip')}
                       data-testid={`job-out-port-${job.jobKey}`}
-                      onClick={(e) => handleStartConnect(job.jobKey, e)}
+                      onPointerDown={(e) => {
+                        if (e.button === 0) {
+                          dragConnectRef.current = true;
+                          setConnectingFromJob(job.jobKey);
+                          setConnectPointer(toWorldPoint(e.clientX, e.clientY));
+                        }
+                      }}
+                      onClick={(e) => {
+                        if (dragConnectRef.current) {
+                          dragConnectRef.current = false;
+                          return;
+                        }
+                        handleStartConnect(job.jobKey, e);
+                      }}
                     />
                   )}
                 </section>

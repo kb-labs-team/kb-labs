@@ -792,6 +792,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
 
     expect(screen.getByTestId('gallery-card-release-pipeline').textContent).toContain('4 jobs · 4 steps');
     fireEvent.click(screen.getByTestId('new-workflow-btn'));
+    fireEvent.click(screen.getByTestId('create-workflow-confirm-btn'));
 
     await waitFor(() => {
       expect(screen.getByTestId('workflow-canvas')).toBeTruthy();
@@ -802,7 +803,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
 
     await waitFor(() => {
       expect(client.savePlan).toHaveBeenCalledWith(
-        expect.stringMatching(/^workflow-/),
+        expect.stringMatching(/^(workflow|blank)-/),
         expect.objectContaining({ createNew: true }),
       );
     });
@@ -1188,6 +1189,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
       authoringClient: blockedClient,
     });
 
+    fireEvent.click(screen.getByTestId('header-more-btn'));
     fireEvent.click(screen.getByTestId('open-publish-btn'));
 
     await waitFor(() => {
@@ -1208,6 +1210,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
       authoringClient: cleanClient,
     });
 
+    fireEvent.click(screen.getByTestId('header-more-btn'));
     fireEvent.click(screen.getByTestId('open-publish-btn'));
     await waitFor(() => {
       expect((screen.getByTestId('publish-candidate-btn') as HTMLButtonElement).disabled).toBe(false);
@@ -1255,9 +1258,36 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     });
 
     expect(screen.getByTestId('open-ai-review-btn').textContent).toContain('Ревью изменений ИИ');
-    expect(screen.getByTestId('open-publish-btn').textContent).toContain('Публикация в маркетплейс');
     expect(screen.getByTestId('heatmap-total-cost').textContent).toContain('Нет данных');
     expect(screen.getByTestId('heatmap-total-cost').textContent).not.toContain('$0.00');
+  });
+
+  it('26. shows workflow readiness checklist, localized outline labels, and anchored layers switches', () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      locale: 'ru',
+      authoringClient: client,
+    });
+
+    expect(screen.getByTestId('workflow-readiness-checklist')).toBeTruthy();
+    expect(screen.getByTestId('workflow-readiness-checklist').textContent).toContain('Готовность сценария');
+
+    fireEvent.click(screen.getByTestId('layers-popover-btn'));
+    expect(screen.getByTestId('layers-popover')).toBeTruthy();
+    const hmSwitch = screen.getByTestId('layer-switch-heatmap');
+    expect(hmSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(hmSwitch);
+    expect(hmSwitch.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('toggle-inspector-btn'));
+    expect(screen.getByTestId('toggle-inspector-btn').getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(screen.getByTestId('toggle-outline-btn'));
+    const outlineText = screen.getByTestId('structured-outline').textContent ?? '';
+    expect(outlineText).not.toContain('BUILTIN:SHELL');
+    expect(outlineText).not.toContain('SANDBOX');
   });
 
   it('16. pins baseDocumentHash to the last known disk hash across consecutive visual edits', async () => {
