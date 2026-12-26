@@ -518,30 +518,98 @@ export function registerTriggerRoutes(
   );
   const now = options.now ?? Date.now;
 
-  // ── GET /api/v1/projects/:projectId/triggers ──────────────────────────────
+  const routePrefixes = [
+    '/api/v1/projects/:projectId',
+    '/api/v1/projects/:projectId/workflow',
+  ] as const;
 
-  app.get<{
-    Params: { projectId: string };
-    Querystring: { includeDeleted?: string };
-  }>('/api/v1/projects/:projectId/triggers', async (request, reply) => {
-    const { projectId } = request.params;
-    const auth = requireAuth(request, reply, projectId);
-    if (!auth) {
-      return;
-    }
-    const includeDeleted = request.query.includeDeleted === 'true';
-    const triggers = await subscriptions.list({
-      tenantId: auth.namespaceId,
-      projectId,
-      includeDeleted,
+  const setTriggerEnabled =
+    (enabled: boolean) =>
+    async (
+      request: FastifyRequest<{ Params: { projectId: string; subscriptionId: string } }>,
+      reply: FastifyReply,
+    ) => {
+      const { projectId, subscriptionId } = request.params;
+      const action = enabled ? 'enable triggers' : 'disable triggers';
+      const auth = requireOperatorMutation(request, reply, projectId, securedMode, action);
+      if (!auth) {
+        return;
+      }
+
+      const existing = await subscriptions.getById(subscriptionId);
+      if (
+        !existing ||
+        existing.deletedAt !== undefined ||
+        existing.tenantId !== auth.namespaceId ||
+        existing.projectId !== projectId
+      ) {
+        return sendNotFound(reply, `Trigger "${subscriptionId}" not found.`);
+      }
+
+      const ts = now();
+      let pausedAt = existing.pausedAt;
+      let resumedAt = existing.resumedAt;
+      if (!enabled && existing.enabled) {
+        pausedAt = ts;
+      } else if (enabled && !existing.enabled) {
+        resumedAt = ts;
+        if (pausedAt === undefined || pausedAt === null) {
+          pausedAt = existing.updatedAt ?? ts;
+        }
+      }
+
+      const updated = await subscriptions.update(subscriptionId, {
+        enabled,
+        ...(pausedAt !== undefined ? { pausedAt } : {}),
+        ...(resumedAt !== undefined ? { resumedAt } : {}),
+        updatedAt: ts,
+        updatedBy: auth.userId,
+      });
+
+      return reply.code(200).send({
+        ok: true,
+        trigger: updated,
+        id: updated.subscriptionId,
+        enabled: updated.enabled,
+      });
+    };
+
+  for (const prefix of routePrefixes) {
+    // ── GET .../triggers ────────────────────────────────────────────────────
+
+    app.get<{
+      Params: { projectId: string };
+      Querystring: { includeDeleted?: string };
+    }>(`${prefix}/triggers`, async (request, reply) => {
+      const { projectId } = request.params;
+      const auth = requireAuth(request, reply, projectId);
+      if (!auth) {
+        return;
+      }
+      const includeDeleted = request.query.includeDeleted === 'true';
+      const triggers = await subscriptions.list({
+        tenantId: auth.namespaceId,
+        projectId,
+        includeDeleted,
+      });
+      return reply.code(200).send({ ok: true, triggers });
     });
-    return reply.code(200).send({ ok: true, triggers });
-  });
 
-  // ── POST /api/v1/projects/:projectId/triggers ─────────────────────────────
+    // ── POST .../triggers/:subscriptionId/enable|disable ───────────────────
 
-  app.post<{ Params: { projectId: string } }>(
-    '/api/v1/projects/:projectId/triggers',
+    app.post<{ Params: { projectId: string; subscriptionId: string } }>(
+      `${prefix}/triggers/:subscriptionId/enable`,
+      setTriggerEnabled(true),
+    );
+    app.post<{ Params: { projectId: string; subscriptionId: string } }>(
+      `${prefix}/triggers/:subscriptionId/disable`,
+      setTriggerEnabled(false),
+    );
+
+    // ── POST .../triggers ──────────────────────────────────────────────────
+
+    app.post<{ Params: { projectId: string } }>(
+      `${prefix}/triggers`,
     async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'create triggers');
@@ -652,7 +720,7 @@ export function registerTriggerRoutes(
   // ── PATCH /api/v1/projects/:projectId/triggers/:subscriptionId ────────────
 
   app.patch<{ Params: { projectId: string; subscriptionId: string } }>(
-    '/api/v1/projects/:projectId/triggers/:subscriptionId',
+    `${prefix}/triggers/:subscriptionId`,
     async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'update triggers');
@@ -764,7 +832,7 @@ export function registerTriggerRoutes(
   // ── POST /api/v1/projects/:projectId/triggers/:subscriptionId/pause-admission
 
   app.post<{ Params: { projectId: string; subscriptionId: string } }>(
-    '/api/v1/projects/:projectId/triggers/:subscriptionId/pause-admission',
+    `${prefix}/triggers/:subscriptionId/pause-admission`,
     async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const caller = requirePauseAdmission(request, reply, projectId, securedMode);
@@ -818,7 +886,7 @@ export function registerTriggerRoutes(
   // ── DELETE /api/v1/projects/:projectId/triggers/:subscriptionId ───────────
 
   app.delete<{ Params: { projectId: string; subscriptionId: string } }>(
-    '/api/v1/projects/:projectId/triggers/:subscriptionId',
+    `${prefix}/triggers/:subscriptionId`,
     async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'delete triggers');
@@ -860,7 +928,7 @@ export function registerTriggerRoutes(
   // ── POST /api/v1/projects/:projectId/triggers/:subscriptionId/test ────────
 
   app.post<{ Params: { projectId: string; subscriptionId: string } }>(
-    '/api/v1/projects/:projectId/triggers/:subscriptionId/test',
+    `${prefix}/triggers/:subscriptionId/test`,
     async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'test triggers');
@@ -992,7 +1060,7 @@ export function registerTriggerRoutes(
   }
 
   app.post<{ Params: { projectId: string } }>(
-    '/api/v1/projects/:projectId/triggers/import/preview',
+    `${prefix}/triggers/import/preview`,
     async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireOperatorMutation(
@@ -1050,7 +1118,7 @@ export function registerTriggerRoutes(
   // ── POST /api/v1/projects/:projectId/triggers/import/apply ────────────────
 
   app.post<{ Params: { projectId: string } }>(
-    '/api/v1/projects/:projectId/triggers/import/apply',
+    `${prefix}/triggers/import/apply`,
     async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireOperatorMutation(
@@ -1253,7 +1321,7 @@ export function registerTriggerRoutes(
       status?: string;
       limit?: string;
     };
-  }>('/api/v1/projects/:projectId/deliveries', async (request, reply) => {
+  }>(`${prefix}/deliveries`, async (request, reply) => {
     const { projectId } = request.params;
     const auth = requireAuth(request, reply, projectId);
     if (!auth) {
@@ -1293,7 +1361,7 @@ export function registerTriggerRoutes(
   // ── POST /api/v1/projects/:projectId/deliveries/:deliveryId/replay ────────
 
   app.post<{ Params: { projectId: string; deliveryId: string } }>(
-    '/api/v1/projects/:projectId/deliveries/:deliveryId/replay',
+    `${prefix}/deliveries/:deliveryId/replay`,
     async (request, reply) => {
       const { projectId, deliveryId } = request.params;
       const auth = requireOperatorMutation(
@@ -1353,4 +1421,5 @@ export function registerTriggerRoutes(
       return reply.code(202).send({ ok: true, delivery: replayed });
     },
   );
+  }
 }

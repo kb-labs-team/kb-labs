@@ -2,6 +2,13 @@ export type {
   PackageAuthor,
   PackageRepository,
   PackageMeta,
+  TriggerTemplateSourcePreset,
+  TriggerTemplate,
+  TriggerTemplateValidationResult,
+  TriggerTemplatePermissionDiff,
+  MarketplaceOutboxEventType,
+  MarketplaceOutboxStatus,
+  MarketplaceOutboxRecord,
   RegistryVisibility,
   RegistryTrust,
   RegistryChannel,
@@ -18,4 +25,10 @@ export type {
   PackageStats,
   RegistryErrorCode,
   RegistryIdentityResolution,
+} from './types.js';
+
+export {
+  validateTriggerTemplate,
+  validateTriggerTemplates,
+  diffTriggerTemplatePermissions,
 } from './types.js';

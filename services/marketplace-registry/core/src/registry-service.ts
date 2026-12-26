@@ -6,22 +6,25 @@
 import { createHash, randomBytes, sign as cryptoSign } from 'node:crypto';
 import semver from 'semver';
 import type { IStorage, ICache, ILogger } from '@kb-labs/core-platform';
-import type {
-  RegistryEntry,
-  RegistryVersionEntry,
-  RegistryChannel,
-  RegistryChannelPointer,
-  PromoteChannelRequest,
-  PromoteChannelResponse,
-  PackageMeta,
-  PublishRequest,
-  PublishResponse,
-  RegistryPackageSummary,
-  PackageStats,
-  ShareToken,
-  RegistryIdentityResolution,
+import {
+  validateTriggerTemplates,
+  type RegistryEntry,
+  type RegistryVersionEntry,
+  type RegistryChannel,
+  type RegistryChannelPointer,
+  type PromoteChannelRequest,
+  type PromoteChannelResponse,
+  type PackageMeta,
+  type PublishRequest,
+  type PublishResponse,
+  type RegistryPackageSummary,
+  type PackageStats,
+  type ShareToken,
+  type RegistryIdentityResolution,
+  type MarketplaceOutboxRecord,
 } from '@kb-labs/marketplace-registry-contracts';
 import type { EntitySignature } from '@kb-labs/plugin-contracts';
+import { MarketplaceOutboxStore, type OutboxDrainResult } from './outbox-store.js';
 
 const STORAGE_PREFIX = 'marketplace-registry';
 const CACHE_TTL_META = 5 * 60 * 1000;
@@ -172,6 +175,12 @@ function validatePublishRequest(req: unknown): asserts req is PublishRequest {
     rejectInvalidMetadata('Metadata field identity must be a string');
   }
   validateMetaFieldValues(req.meta);
+  if (req.meta.triggerTemplates !== undefined) {
+    const templateValidation = validateTriggerTemplates(req.meta.triggerTemplates);
+    if (!templateValidation.ok) {
+      rejectInvalidMetadata(templateValidation.error);
+    }
+  }
 }
 
 function isSafeLegacyHandle(handle: string): boolean {
@@ -254,6 +263,7 @@ export class RegistryService {
   private readonly siteUrl?: string;
   private readonly publishTails = new Map<string, Promise<void>>();
   private readonly packageCacheKeys = new Map<string, string>();
+  private readonly outbox: MarketplaceOutboxStore;
 
   constructor(opts: RegistryServiceOptions) {
     this.storage = opts.storage;
@@ -268,6 +278,11 @@ export class RegistryService {
       (opts.officialPublisherNamespaces ?? []).map(ns => ns.trim()).filter(Boolean),
     );
     this.siteUrl = opts.siteUrl;
+    this.outbox = new MarketplaceOutboxStore({
+      storage: this.storage,
+      storagePrefix: STORAGE_PREFIX,
+      logger: this.log,
+    });
   }
 
   private isReservedOfficialTarget(authorHandle: string, name: string, identity?: string): boolean {
@@ -465,6 +480,25 @@ export class RegistryService {
         };
 
     await this.saveEntry(authorHandle, name, entry);
+    const packageId = `${authorHandle}/${name}`;
+    const channelRevision = channels[channel]!.revision;
+    await this.outbox.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: `publish:${packageId}@${version}:${channel}`,
+      createdAt: now,
+      payload: {
+        packageId,
+        handle: authorHandle,
+        name,
+        version,
+        integrity,
+        channel,
+        visibility,
+        primaryKind,
+        authorNamespaceId,
+        channelRevision,
+      },
+    });
     await this.invalidateCaches(existing?.authorHandle ?? authorHandle, existing?.name ?? name);
 
     if (visibility === 'public' && channel === 'stable') {
@@ -526,6 +560,12 @@ export class RegistryService {
     ) {
       rejectInvalidChannel('expectedRevision must be a non-negative integer.');
     }
+    if (
+      req.expectedIntegrity !== undefined &&
+      (typeof req.expectedIntegrity !== 'string' || req.expectedIntegrity.trim().length === 0)
+    ) {
+      rejectInvalidChannel('expectedIntegrity must be a non-empty string.');
+    }
 
     return this.withHandleLock(authorHandle, async () => {
       const entry = await this.requireEntry(authorHandle, name);
@@ -552,6 +592,18 @@ export class RegistryService {
             code: 'CHANNEL_REVISION_CONFLICT',
             statusCode: 409,
             hint: `Re-read the current ${channel} channel pointer and retry with expectedRevision ${currentRevision}.`,
+          },
+        );
+      }
+      if (req.expectedIntegrity !== undefined && targetVersion.integrity !== req.expectedIntegrity) {
+        throw Object.assign(
+          new Error(
+            `Integrity mismatch for ${entry.authorHandle}/${entry.name}@${req.version}: expected ${req.expectedIntegrity}, actual ${targetVersion.integrity}`,
+          ),
+          {
+            code: 'INTEGRITY_MISMATCH',
+            statusCode: 409,
+            hint: 'Verify the exact tarball integrity from the release event before promoting.',
           },
         );
       }
@@ -585,6 +637,23 @@ export class RegistryService {
           };
 
       await this.saveEntry(authorHandle, name, updatedEntry);
+      const packageId = `${entry.authorHandle}/${entry.name}`;
+      await this.outbox.enqueue({
+        eventType: 'marketplace.channel.promoted',
+        idempotencyKey: `promote:${packageId}@${req.version}:${channel}:rev${nextRevision}`,
+        createdAt: now,
+        payload: {
+          packageId,
+          handle: entry.authorHandle,
+          name: entry.name,
+          version: req.version,
+          integrity: targetVersion.integrity,
+          channel,
+          ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
+          revision: nextRevision,
+          updatedBy: nextPointer.updatedBy,
+        },
+      });
       await this.invalidateCaches(entry.authorHandle, entry.name);
       if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
         await this.rebuildIndex();
@@ -600,6 +669,18 @@ export class RegistryService {
         updatedAt: now,
       };
     });
+  }
+
+  // ── Outbox ─────────────────────────────────────────────────────────────────
+
+  async listPendingOutbox(): Promise<MarketplaceOutboxRecord[]> {
+    return this.outbox.listPending();
+  }
+
+  async drainOutbox(
+    dispatcher: (record: MarketplaceOutboxRecord) => Promise<void>,
+  ): Promise<OutboxDrainResult> {
+    return this.outbox.drain(dispatcher);
   }
 
   // ── Update metadata only ───────────────────────────────────────────────────

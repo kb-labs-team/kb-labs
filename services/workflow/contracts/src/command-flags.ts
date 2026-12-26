@@ -452,3 +452,87 @@ export interface JobListFlags { json?: boolean; status?: string; }
 export interface LogShowFlags { json?: boolean; }
 export interface CronsListFlags { json?: boolean; }
 export interface CronsToggleFlags { json?: boolean; }
+
+/**
+ * Flags for workflow:triggers-list command
+ */
+export const triggersListFlags = {
+  json: { type: 'boolean', description: OUTPUT_JSON_DESCRIPTION, default: false },
+  enabled: { type: 'boolean', description: 'Filter triggers by enabled state' },
+} as const;
+
+export interface TriggersListFlags {
+  json?: boolean;
+  enabled?: boolean;
+}
+
+/**
+ * Flags for workflow:triggers-enable and workflow:triggers-disable commands
+ */
+export const triggersToggleFlags = {
+  json: { type: 'boolean', description: OUTPUT_JSON_DESCRIPTION, default: false },
+} as const;
+
+export interface TriggersToggleFlags {
+  json?: boolean;
+}
+
+/**
+ * Flags for workflow:triggers-test command
+ */
+export const triggersTestFlags = {
+  payload: { type: 'string', description: 'Event payload as inline JSON or path to a JSON file' },
+  json: { type: 'boolean', description: OUTPUT_JSON_DESCRIPTION, default: false },
+} as const;
+
+export interface TriggersTestFlags {
+  payload?: string;
+  json?: boolean;
+}
+
+/**
+ * Flags for workflow:triggers-import command
+ */
+export const triggersImportFlags = {
+  file: { type: 'string', description: 'Path to a trigger YAML file' },
+  ref: { type: 'string', description: 'Trusted Git ref/branch for trigger import' },
+  apply: { type: 'boolean', description: 'Apply changes with CAS expected revision (preview by default)' },
+  'expected-revision': { type: 'string', description: 'Explicit CAS revision to send with --apply' },
+  json: { type: 'boolean', description: OUTPUT_JSON_DESCRIPTION, default: false },
+} as const;
+
+export interface TriggersImportFlags {
+  file?: string;
+  ref?: string;
+  apply?: boolean;
+  'expected-revision'?: string;
+  json?: boolean;
+}
+
+/**
+ * Flags for workflow:deliveries-list command
+ */
+export const deliveriesListFlags = {
+  trigger: { type: 'string', description: 'Filter deliveries by trigger ID' },
+  status: { type: 'string', description: 'Filter deliveries by status' },
+  limit: { type: 'number', description: 'Maximum number of deliveries to return' },
+  json: { type: 'boolean', description: OUTPUT_JSON_DESCRIPTION, default: false },
+} as const;
+
+export interface DeliveriesListFlags {
+  trigger?: string;
+  status?: string;
+  limit?: number;
+  json?: boolean;
+}
+
+/**
+ * Flags for workflow:deliveries-replay command
+ */
+export const deliveriesReplayFlags = {
+  json: { type: 'boolean', description: OUTPUT_JSON_DESCRIPTION, default: false },
+} as const;
+
+export interface DeliveriesReplayFlags {
+  json?: boolean;
+}
