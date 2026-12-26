@@ -822,6 +822,7 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
     correlationKey?: string;
     eventId?: string;
     payload?: Record<string, unknown>;
+    receivedAtMs?: number;
   }
 
   if (waitEventStore) {
@@ -880,6 +881,20 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
             }),
           });
         }
+        if (
+          body.receivedAtMs !== undefined
+          && (typeof body.receivedAtMs !== 'number'
+            || !Number.isFinite(body.receivedAtMs)
+            || body.receivedAtMs < 0)
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'receivedAtMs' },
+              message: 'receivedAtMs must be a finite non-negative number.',
+            }),
+          });
+        }
 
         const matched = await waitEventStore.deliverEvent({
           tenantId,
@@ -888,6 +903,7 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
           correlationKey,
           eventId,
           ...(body.payload !== undefined ? { payload: body.payload } : {}),
+          ...(body.receivedAtMs !== undefined ? { receivedAtMs: body.receivedAtMs } : {}),
         });
         if (onWaitMatched) {
           for (const item of matched) {

@@ -286,7 +286,10 @@ export async function settleWaitEventStep(input: WaitEventSettlementInput): Prom
     }
     if (alreadySettled.job.status === 'queued') {
       try {
-        await engine.ensureConcurrencyLease(runId);
+        const leaseOk = await engine.ensureConcurrencyLease(runId);
+        if (leaseOk === false) {
+          return false;
+        }
         await engine.getScheduler().enqueueJob(
           runId,
           alreadySettled.job,
@@ -314,7 +317,10 @@ export async function settleWaitEventStep(input: WaitEventSettlementInput): Prom
 
   if (jobToEnqueue) {
     try {
-      await engine.ensureConcurrencyLease(runId);
+      const leaseOk = await engine.ensureConcurrencyLease(runId);
+      if (leaseOk === false) {
+        return false;
+      }
       await engine.getScheduler().enqueueJob(runId, jobToEnqueue, jobToEnqueue.priority ?? 'normal');
     } catch {
       return false;

@@ -397,6 +397,30 @@ export class WorkflowEngine {
     await this.scheduleNextQueuedRun(group)
   }
 
+  private async reenqueueSafely(group: string, runId: string): Promise<void> {
+    try {
+      await this.concurrency.enqueue(group, runId)
+    } catch (reenqueueError) {
+      this.logger.warn('Failed to re-enqueue run after concurrency handoff failure', {
+        concurrencyGroup: group,
+        runId,
+        error: reenqueueError instanceof Error ? reenqueueError.message : String(reenqueueError),
+      })
+    }
+  }
+
+  private async releaseSafely(group: string, runId: string): Promise<void> {
+    try {
+      await this.concurrency.release(group, runId)
+    } catch (releaseError) {
+      this.logger.warn('Failed to release concurrency lock after handoff failure', {
+        concurrencyGroup: group,
+        runId,
+        error: releaseError instanceof Error ? releaseError.message : String(releaseError),
+      })
+    }
+  }
+
   private async scheduleNextQueuedRun(group: string): Promise<void> {
     const activeAfter = await this.concurrency.getActiveRun(group)
     if (activeAfter !== null) {
@@ -407,22 +431,42 @@ export class WorkflowEngine {
       if (!nextRunId) {
         return
       }
-      const nextRun = await this.stateStore.getRun(nextRunId)
+      let nextRun: WorkflowRun | null
+      try {
+        nextRun = await this.stateStore.getRun(nextRunId)
+      } catch (error) {
+        await this.reenqueueSafely(group, nextRunId)
+        throw error
+      }
       if (!nextRun || isTerminal(nextRun.status, 'run') || !this.ownsRun(nextRun)) {
         continue
       }
-      const acquired = await this.concurrency.acquire(group, nextRun.id)
+      let acquired = false
+      try {
+        acquired = await this.concurrency.acquire(group, nextRun.id)
+      } catch (error) {
+        let activeOwner: string | null = null
+        try {
+          activeOwner = await this.concurrency.getActiveRun(group)
+        } catch {
+          activeOwner = null
+        }
+        if (activeOwner !== nextRun.id) {
+          await this.reenqueueSafely(group, nextRun.id)
+        }
+        throw error
+      }
       if (!acquired) {
         if ((await this.concurrency.getActiveRun(group)) !== nextRun.id) {
-          await this.concurrency.enqueue(group, nextRun.id)
+          await this.reenqueueSafely(group, nextRun.id)
         }
         return
       }
       try {
         await this.scheduler.scheduleRun(nextRun)
       } catch (error) {
-        await this.concurrency.enqueue(group, nextRun.id)
-        await this.concurrency.release(group, nextRun.id)
+        await this.reenqueueSafely(group, nextRun.id)
+        await this.releaseSafely(group, nextRun.id)
         throw error
       }
       return
@@ -2279,10 +2323,15 @@ export class WorkflowEngine {
       // Restore expired concurrency group ownership for active or parked runs
       // even when they currently have no queued jobs to dispatch (`V2-01-C`).
       const concurrencyGroup = ready.metadata?.concurrencyGroup
-      if (concurrencyGroup && this.isRunActiveOrParked(ready)) {
-        const activeRunId = await this.concurrency.getActiveRun(concurrencyGroup)
-        if (!activeRunId) {
-          await this.concurrency.acquire(concurrencyGroup, ready.id)
+      let activeRunIdForGroup: string | null = null
+      if (concurrencyGroup) {
+        activeRunIdForGroup = await this.concurrency.getActiveRun(concurrencyGroup)
+        if (!activeRunIdForGroup && this.isRunActiveOrParked(ready)) {
+          if (await this.concurrency.acquire(concurrencyGroup, ready.id)) {
+            activeRunIdForGroup = ready.id
+          } else {
+            activeRunIdForGroup = await this.concurrency.getActiveRun(concurrencyGroup)
+          }
         }
       }
       // Re-delivery is safe: document-backed starts require a queued job and
@@ -2290,34 +2339,121 @@ export class WorkflowEngine {
       // Respect concurrency group ownership before re-enqueueing queued jobs (`V2-01-C`).
       const queuedJobs = ready.jobs.filter((job) => job.status === 'queued' && !job.blocked)
       if (queuedJobs.length > 0) {
-        let canDispatch = true
-        if (concurrencyGroup) {
-          const activeRunId = await this.concurrency.getActiveRun(concurrencyGroup)
-          if (activeRunId && activeRunId !== ready.id) {
-            await this.concurrency.enqueue(concurrencyGroup, ready.id)
-            canDispatch = false
-          } else if (!activeRunId) {
-            const activeOrParked = await this.findActiveOrParkedRunInGroup(concurrencyGroup, ready.id, runIds)
-            if (activeOrParked) {
-              await this.concurrency.acquire(concurrencyGroup, activeOrParked.id)
-              await this.concurrency.enqueue(concurrencyGroup, ready.id)
-              canDispatch = false
-            } else {
-              const acquired = await this.concurrency.acquire(concurrencyGroup, ready.id)
-              if (!acquired) {
-                await this.concurrency.enqueue(concurrencyGroup, ready.id)
-                canDispatch = false
-              }
-            }
-          }
-        }
-        if (canDispatch) {
+        if (!concurrencyGroup) {
           for (const job of queuedJobs) {
             await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
           }
+        } else if (activeRunIdForGroup === ready.id) {
+          for (const job of queuedJobs) {
+            await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
+          }
+        } else if (activeRunIdForGroup) {
+          await this.concurrency.enqueue(concurrencyGroup, ready.id)
         }
+        // If no active owner exists yet, defer to reconcileStrandedConcurrencyGroups
+        // so queue order (`peekQueue`) and active/parked ownership are resolved globally.
       }
       await this.checkRunCompletion(runId, run.jobs[0]?.id ?? '')
+    }
+    const allRunIds = recoverDispatch ? runIds : await this.stateStore.getAllRunIds()
+    await this.reconcileStrandedConcurrencyGroups(allRunIds)
+  }
+
+  private async reconcileStrandedConcurrencyGroups(allRunIds: readonly string[]): Promise<void> {
+    const groups = new Map<string, WorkflowRun[]>()
+    for (const runId of allRunIds) {
+      const candidate = await this.stateStore.getRun(runId)
+      if (!candidate || !this.ownsRun(candidate) || isTerminal(candidate.status, 'run')) {
+        continue
+      }
+      if (candidate.activityControlState) {
+        continue
+      }
+      const group = candidate.metadata?.concurrencyGroup
+      if (!group) {
+        continue
+      }
+      const list = groups.get(group)
+      if (list) {
+        list.push(candidate)
+      } else {
+        groups.set(group, [candidate])
+      }
+    }
+
+    for (const [group, groupRuns] of groups) {
+      const queuedCandidates = groupRuns.filter((candidate) =>
+        candidate.jobs.some((job) => job.status === 'queued' && !job.blocked),
+      )
+      if (queuedCandidates.length === 0) {
+        continue
+      }
+
+      const activeRunId = await this.concurrency.getActiveRun(group)
+      if (activeRunId !== null) {
+        continue
+      }
+
+      const activeOrParked = groupRuns.find((candidate) => this.isRunActiveOrParked(candidate))
+      if (activeOrParked) {
+        await this.concurrency.acquire(group, activeOrParked.id)
+        for (const candidate of queuedCandidates) {
+          if (candidate.id !== activeOrParked.id) {
+            await this.concurrency.enqueue(group, candidate.id)
+          }
+        }
+        continue
+      }
+
+      const queuedOrder = await this.concurrency.peekQueue(group)
+      const byId = new Map(queuedCandidates.map((candidate) => [candidate.id, candidate]))
+      let winner: WorkflowRun | undefined
+      for (const queuedId of queuedOrder) {
+        const match = byId.get(queuedId)
+        if (match) {
+          winner = match
+          break
+        }
+      }
+      const sortedCandidates = [...queuedCandidates].sort((a, b) => {
+        const aTime = Date.parse(a.queuedAt ?? a.createdAt ?? '')
+        const bTime = Date.parse(b.queuedAt ?? b.createdAt ?? '')
+        const aMs = Number.isFinite(aTime) ? aTime : 0
+        const bMs = Number.isFinite(bTime) ? bTime : 0
+        if (aMs !== bMs) {
+          return aMs - bMs
+        }
+        return a.id.localeCompare(b.id)
+      })
+      if (!winner) {
+        winner = sortedCandidates[0]
+      }
+      if (!winner) {
+        continue
+      }
+
+      const acquired = await this.concurrency.acquire(group, winner.id)
+      if (!acquired) {
+        continue
+      }
+      await this.concurrency.removeFromQueue(group, winner.id)
+      const queuedSet = new Set(queuedOrder)
+      for (const candidate of sortedCandidates) {
+        if (candidate.id !== winner.id && !queuedSet.has(candidate.id)) {
+          await this.concurrency.enqueue(group, candidate.id)
+        }
+      }
+      const queuedJobs = winner.jobs.filter((job) => job.status === 'queued' && !job.blocked)
+      const runToSchedule = queuedJobs.length === winner.jobs.length
+        ? winner
+        : { ...winner, jobs: queuedJobs }
+      try {
+        await this.scheduler.scheduleRun(runToSchedule)
+      } catch (error) {
+        await this.reenqueueSafely(group, winner.id)
+        await this.releaseSafely(group, winner.id)
+        throw error
+      }
     }
   }
 
@@ -2337,29 +2473,6 @@ export class WorkflowEngine {
         || job.status === 'interrupted'
         || hasPendingWorkflowRetry(job),
     )
-  }
-
-  private async findActiveOrParkedRunInGroup(
-    group: string,
-    excludeRunId: string,
-    candidateRunIds: readonly string[],
-  ): Promise<WorkflowRun | null> {
-    for (const candidateId of candidateRunIds) {
-      if (candidateId === excludeRunId) {
-        continue
-      }
-      const candidate = await this.stateStore.getRun(candidateId)
-      if (!candidate || !this.ownsRun(candidate)) {
-        continue
-      }
-      if (candidate.metadata?.concurrencyGroup !== group) {
-        continue
-      }
-      if (this.isRunActiveOrParked(candidate)) {
-        return candidate
-      }
-    }
-    return null
   }
 
   /**

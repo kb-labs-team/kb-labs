@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { WorkflowSpec } from '@kb-labs/workflow-contracts'
 import {
   InMemoryCache,
@@ -757,5 +757,326 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engine2.cancelRun(owner.run!.id)
     await engine2.cancelRun(waiter.run!.id)
     await engine2.dispose()
+  })
+
+  // case: V2-01-A
+  it('cancel-in-progress duplicate admission never cancels its own winning run after reservation TTL expiry', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engineA = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineB = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+
+    const admissionKey = `admission:${PROJECT_ID}:${SUBSCRIPTION_ID}:cancel-dup-race`
+    const input = makeInput({
+      idempotencyKey: 'cancel-dup-race',
+      concurrencyGroup: 'v201a-cancel-grp',
+      concurrencyPolicy: 'cancel-in-progress',
+    })
+
+    const engineAConcurrency = (engineA as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const originalAcquire = engineAConcurrency.acquire.bind(engineAConcurrency)
+    let intercepted = false
+    let markWriterAStalled!: () => void
+    const writerAStalled = new Promise<void>((resolve) => {
+      markWriterAStalled = resolve
+    })
+    let releaseWriterA!: () => void
+    const writerAResume = new Promise<void>((resolve) => {
+      releaseWriterA = resolve
+    })
+    const acquireSpy = vi.spyOn(engineAConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      if (!intercepted && group === 'v201a-cancel-grp') {
+        intercepted = true
+        markWriterAStalled()
+        await writerAResume
+      }
+      return originalAcquire(group, runId, opts)
+    })
+    const cancelSpy = vi.spyOn(engineA, 'cancelRun')
+
+    // 1. Writer A claims admission reservation, passes initial DB check, and stalls before acquiring lock
+    const writerAPromise = engineA.submitAutomation(input)
+    await writerAStalled
+
+    // 2. Simulate reservation TTL expiration in shared cache
+    const scopedAdmissionKey = workflowProjectCacheKey(
+      PROJECT_ID,
+      workflowProjectCacheKey('run-documents-v1', admissionKey),
+    )
+    await cache.delete(scopedAdmissionKey)
+
+    // 3. Writer B admits the exact same delivery (persists Run B and holds concurrency lock)
+    const resultB = await engineB.submitAutomation(input)
+    expect(resultB.status).toBe('admitted')
+    const runB = resultB.run!
+
+    // 4. Writer A resumes, sees Run B holds the lock with the same admissionKey, and MUST reuse Run B without cancelling it
+    releaseWriterA()
+    const resultA = await writerAPromise
+    expect(resultA.status).toBe('reused')
+    expect(resultA.run?.id).toBe(runB.id)
+    expect(cancelSpy).not.toHaveBeenCalledWith(runB.id)
+    expect((await engineA.getRun(runB.id))?.status).not.toBe('cancelled')
+    expect(await engineAConcurrency.getActiveRun('v201a-cancel-grp')).toBe(runB.id)
+    expect(await cache.get<string>(scopedAdmissionKey)).toBe(runB.id)
+
+    acquireSpy.mockRestore()
+    cancelSpy.mockRestore()
+    await engineA.cancelRun(runB.id)
+    await engineA.dispose()
+    await engineB.dispose()
+  })
+
+  // case: V2-01-A
+  it('cancel-in-progress retry loop avoids cancelling same-admission winner when contention swaps active owner', async () => {
+    const coordinator = new RunCoordinator(cache, stateStore, concurrencyManager, logger)
+    const input = makeInput({
+      idempotencyKey: 'cancel-retry-race',
+      concurrencyGroup: 'v201a-retry-grp',
+      concurrencyPolicy: 'cancel-in-progress',
+    })
+    const admissionKey = `admission:${PROJECT_ID}:${SUBSCRIPTION_ID}:cancel-retry-race`
+
+    // Seed unrelated active Run X holding the group lock
+    const runX = await coordinator.submitAutomation(
+      makeInput({
+        idempotencyKey: 'unrelated-x',
+        concurrencyGroup: 'v201a-retry-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runX.status).toBe('admitted')
+    const runXId = runX.run!.id
+
+    // Seed Run B with the SAME admissionKey (created by a racing writer that swaps Run X out during cancel)
+    const runB = await coordinator.submitAutomation(
+      makeInput({
+        idempotencyKey: 'cancel-retry-race',
+        concurrencyGroup: 'other-grp-tmp',
+        concurrencyPolicy: 'error',
+      }),
+    )
+    expect(runB.status).toBe('admitted')
+    const runBId = runB.run!.id
+    // Drop cache admission entry so Writer A enters the race path as after TTL expiry
+    await cache.delete(admissionKey)
+    const origFind = stateStore.findRunByAdmissionKey.bind(stateStore)
+    let findCount = 0
+    vi.spyOn(stateStore, 'findRunByAdmissionKey').mockImplementation(async (key) => {
+      findCount += 1
+      if (findCount === 1) {
+        return null
+      }
+      return origFind(key)
+    })
+
+    const origReplace = concurrencyManager.replace.bind(concurrencyManager)
+    let replacedOnce = false
+    vi.spyOn(concurrencyManager, 'replace').mockImplementation(async (group, expectedRunId, nextRunId, opts) => {
+      if (!replacedOnce && expectedRunId === runXId) {
+        replacedOnce = true
+        // Racing writer B takes the lock from Run X right before Writer A's replace commits
+        await origReplace(group, runXId, runBId, opts)
+      }
+      return origReplace(group, expectedRunId, nextRunId, opts)
+    })
+
+    const cancelled: string[] = []
+    const resultA = await coordinator.submitAutomation(input, {
+      onCancelRun: async (id) => {
+        cancelled.push(id)
+      },
+    })
+
+    expect(resultA.status).toBe('reused')
+    expect(resultA.run?.id).toBe(runBId)
+    expect(cancelled).toEqual([runXId])
+    expect(cancelled).not.toContain(runBId)
+    expect(await concurrencyManager.getActiveRun('v201a-retry-grp')).toBe(runBId)
+    expect(await cache.get<string>(admissionKey)).toBe(runBId)
+    vi.restoreAllMocks()
+  })
+
+  // case: V2-01-B
+  it('recovers stranded queued successor via reconcileAbandonedRuns after combined persistence and scheduling failure', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const store = engine.getStateStore()
+    const scheduler = engine.getScheduler()
+    const originalSaveRun = store.saveRun.bind(store)
+    const originalScheduleRun = scheduler.scheduleRun.bind(scheduler)
+
+    let releaseRunA!: () => void
+    const runAStalled = new Promise<void>((resolve) => {
+      releaseRunA = resolve
+    })
+    let markRunAAtSave!: () => void
+    const runAAtSave = new Promise<void>((resolve) => {
+      markRunAAtSave = resolve
+    })
+    store.saveRun = async (run) => {
+      if (run.metadata?.idempotencyKey === 'combined-fail-a') {
+        markRunAAtSave()
+        await runAStalled
+        throw new Error('simulated storage write failure')
+      }
+      return originalSaveRun(run)
+    }
+
+    const runAPromise = engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'combined-fail-a',
+        concurrencyGroup: 'combined-fail-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    await runAAtSave
+
+    const runBResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'combined-fail-b',
+        concurrencyGroup: 'combined-fail-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runBResult.status).toBe('queued')
+    const runBId = runBResult.run!.id
+
+    let scheduleFailed = false
+    const scheduleSpy = vi.spyOn(scheduler, 'scheduleRun').mockImplementation(async (run) => {
+      if (!scheduleFailed && run.id === runBId) {
+        scheduleFailed = true
+        throw new Error('simulated scheduleRun failure')
+      }
+      return originalScheduleRun(run)
+    })
+
+    // Run A fails persistence; handoff to Run B ALSO fails scheduleRun
+    releaseRunA()
+    await expect(runAPromise).rejects.toThrow('simulated storage write failure')
+    expect(scheduleFailed).toBe(true)
+
+    // Run B must stay queued with no active lock owner
+    expect(await engineConcurrency.getActiveRun('combined-fail-grp')).toBeNull()
+    expect(await engineConcurrency.peekQueue('combined-fail-grp')).toEqual([runBId])
+    expect(await engine.nextJob(AbortSignal.timeout(50))).toBeNull()
+
+    // Next reconciliation tick recovers and schedules Run B automatically
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun('combined-fail-grp')).toBe(runBId)
+    expect(await engineConcurrency.peekQueue('combined-fail-grp')).toEqual([])
+    const scheduled = await engine.nextJob(AbortSignal.timeout(500))
+    expect(scheduled?.runId).toBe(runBId)
+
+    scheduleSpy.mockRestore()
+    await engine.cancelRun(runBId)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B
+  it('restores queued successor on transient getRun failure right after dequeue and recovers on next reconcileAbandonedRuns tick', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const store = engine.getStateStore()
+    const originalSaveRun = store.saveRun.bind(store)
+    const originalGetRun = store.getRun.bind(store)
+
+    let releaseRunA!: () => void
+    const runAStalled = new Promise<void>((resolve) => {
+      releaseRunA = resolve
+    })
+    let markRunAAtSave!: () => void
+    const runAAtSave = new Promise<void>((resolve) => {
+      markRunAAtSave = resolve
+    })
+    store.saveRun = async (run) => {
+      if (run.metadata?.idempotencyKey === 'getrun-fail-a') {
+        markRunAAtSave()
+        await runAStalled
+        throw new Error('simulated storage write failure')
+      }
+      return originalSaveRun(run)
+    }
+
+    const runAPromise = engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'getrun-fail-a',
+        concurrencyGroup: 'getrun-fail-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    await runAAtSave
+
+    const runBResult = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'getrun-fail-b',
+        concurrencyGroup: 'getrun-fail-grp',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    expect(runBResult.status).toBe('queued')
+    const runBId = runBResult.run!.id
+
+    let getRunFailed = false
+    store.getRun = async (id) => {
+      if (!getRunFailed && id === runBId) {
+        getRunFailed = true
+        throw new Error('transient getRun failure')
+      }
+      return originalGetRun(id)
+    }
+
+    releaseRunA()
+    await expect(runAPromise).rejects.toThrow('simulated storage write failure')
+    expect(getRunFailed).toBe(true)
+
+    // Restore getRun; Run B must NOT have been lost from the queue
+    store.getRun = originalGetRun
+    expect(await engineConcurrency.getActiveRun('getrun-fail-grp')).toBeNull()
+    expect(await engineConcurrency.peekQueue('getrun-fail-grp')).toEqual([runBId])
+    expect(await engine.nextJob(AbortSignal.timeout(50))).toBeNull()
+
+    // Reconciliation tick acquires lock and schedules Run B
+    await engine.reconcileAbandonedRuns()
+    expect(await engineConcurrency.getActiveRun('getrun-fail-grp')).toBe(runBId)
+    expect(await engineConcurrency.peekQueue('getrun-fail-grp')).toEqual([])
+    const scheduled = await engine.nextJob(AbortSignal.timeout(500))
+    expect(scheduled?.runId).toBe(runBId)
+
+    await engine.cancelRun(runBId)
+    await engine.dispose()
   })
 })

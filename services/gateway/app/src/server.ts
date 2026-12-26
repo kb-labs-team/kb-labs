@@ -3544,6 +3544,9 @@ export async function createServer(
             correlationKey: obligation.correlationKey,
             eventId: obligation.eventId,
             ...(obligation.payload !== undefined ? { payload: obligation.payload } : {}),
+            ...(obligation.receivedAtMs !== undefined
+              ? { receivedAtMs: obligation.receivedAtMs }
+              : {}),
           },
         );
         if (statusCode < 200 || statusCode >= 300) {
@@ -3609,7 +3612,7 @@ export async function createServer(
       logger,
       now: asyncNow,
       onPersistWaitObligations: waitForwardStore
-        ? async (event, eventId) => {
+        ? async (event, eventId, receivedAtMs) => {
             const correlationKey = extractEventCorrelationKey(event);
             if (!event.tenantId || !event.type || !correlationKey) {
               return;
@@ -3624,6 +3627,7 @@ export async function createServer(
                 eventType: event.type,
                 correlationKey,
                 ...(event.data !== undefined ? { payload: event.data } : {}),
+                ...(receivedAtMs !== undefined ? { receivedAtMs } : {}),
                 now: ts,
               });
             }

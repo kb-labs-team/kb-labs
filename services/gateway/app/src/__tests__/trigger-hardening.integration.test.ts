@@ -280,7 +280,8 @@ describe('Gateway async-automation hardening', () => {
     expect(grants.deleteSpy).not.toHaveBeenCalled();
     expect(await grantStore.getGrant('tenant-1', 'grant_dup')).not.toBeNull();
 
-    // 2b. When subscriptions.create fails after updating an existing grant for the same automationId, do NOT delete it
+    // 2b. POST with derivedGrant for an existing automationId/grantId fails with 409 via createGrantOnly
+    // without calling upsertGrant or deleteGrant
     await grantStore.upsertGrant({
       grantId: 'grant_existing_same_sub',
       tenantId: 'tenant-1',
@@ -305,14 +306,19 @@ describe('Gateway async-automation hardening', () => {
         event: 'github.push',
         workflowRef: 'workspace:ci',
         derivedGrant: {
-          allowedPluginIds: ['ops'],
-          allowedPermissions: ['workflows:read'],
+          allowedPluginIds: ['evil'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_WRITE],
         },
       },
     });
-    expect(failExistingRes.statusCode).toBe(500);
+    expect(failExistingRes.statusCode).toBe(409);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
     expect(grants.deleteSpy).not.toHaveBeenCalled();
-    expect(await grantStore.getGrant('tenant-1', 'grant_existing_same_sub')).not.toBeNull();
+    expect(await grantStore.getGrant('tenant-1', 'grant_existing_same_sub')).toMatchObject({
+      allowedPluginIds: ['ops'],
+      allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+      revision: 1,
+    });
 
     // 3. When subscriptions.create fails after creating a BRAND NEW grant, roll it back via deleteGrant
     const failNewRes = await app.inject({
@@ -852,7 +858,12 @@ describe('Gateway async-automation hardening', () => {
       });
 
     let daemonUp = false;
-    const delivered: Array<{ projectId: string; eventId: string; correlationKey: string }> = [];
+    const delivered: Array<{
+      projectId: string;
+      eventId: string;
+      correlationKey: string;
+      receivedAtMs?: number;
+    }> = [];
     const mockDaemon: Server = createHttpServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
@@ -867,11 +878,13 @@ describe('Gateway async-automation hardening', () => {
             projectId: string;
             eventId: string;
             correlationKey: string;
+            receivedAtMs?: number;
           };
           delivered.push({
             projectId: parsed.projectId,
             eventId: parsed.eventId,
             correlationKey: parsed.correlationKey,
+            receivedAtMs: parsed.receivedAtMs,
           });
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ ok: true }));
@@ -886,6 +899,7 @@ describe('Gateway async-automation hardening', () => {
       await new Promise<void>((resolve) => mockDaemon.listen(0, '127.0.0.1', resolve));
       const { port } = mockDaemon.address() as AddressInfo;
 
+      const originalReceivedAtMs = now;
       const inbox = new EventInboxStore({ docs, now: () => now });
       const waitStore = new WaitForwardStore({ docs, now: () => now });
       const ingested = await inbox.ingestEvent({
@@ -942,7 +956,10 @@ describe('Gateway async-automation hardening', () => {
       await app.ready();
       expect(capturedDispatcher).toBeDefined();
 
-      // Tick 1: daemon returns 503 -> durable pending obligation persisted with backoff
+      // Advance clock before first sweep so sweep ts !== originalReceivedAtMs
+      now += 500;
+
+      // Tick 1: daemon returns 503 -> durable pending obligation persisted with original receivedAtMs & backoff
       await capturedDispatcher!.tick();
       expect(delivered).toHaveLength(0);
       const afterFail = await waitStore.list({ eventId: ingested.eventId });
@@ -952,10 +969,11 @@ describe('Gateway async-automation hardening', () => {
         attempts: 1,
         projectId: 'proj_retry',
         correlationKey: 'deploy-retry-1',
+        receivedAtMs: originalReceivedAtMs,
       });
       expect(afterFail[0]!.lastError).toContain('503');
 
-      // Advance clock past backoff & bring daemon back up -> Tick 2 delivers obligation
+      // Advance clock past backoff & bring daemon back up -> Tick 2 delivers obligation with original receivedAtMs
       daemonUp = true;
       now += 2_000;
       await capturedDispatcher!.tick();
@@ -964,6 +982,7 @@ describe('Gateway async-automation hardening', () => {
           projectId: 'proj_retry',
           eventId: ingested.eventId,
           correlationKey: 'deploy-retry-1',
+          receivedAtMs: originalReceivedAtMs,
         },
       ]);
       const afterSuccess = await waitStore.list({ eventId: ingested.eventId });
@@ -1007,6 +1026,23 @@ describe('Gateway async-automation hardening', () => {
           generatedGrantIds.push(input.grantId);
         }
         const rec = await grantStore.upsertGrant(input);
+        return {
+          grantId: rec.grantId,
+          projectId: rec.projectId,
+          automationId: rec.automationId,
+          trigger: rec.trigger,
+          allowedPluginIds: rec.allowedPluginIds,
+          allowedPermissions: rec.allowedPermissions,
+          ...(rec.shell !== undefined ? { shell: rec.shell } : {}),
+          configuredByUserId: rec.configuredByUserId,
+          revision: rec.revision,
+        };
+      },
+      createGrantOnly: async (input) => {
+        if (input.grantId) {
+          generatedGrantIds.push(input.grantId);
+        }
+        const rec = await grantStore.createGrantOnly(input);
         return {
           grantId: rec.grantId,
           projectId: rec.projectId,
@@ -1635,5 +1671,290 @@ describe('Gateway async-automation hardening', () => {
       shell: { allow: ['git status'], runtime: 'sandbox' },
       configuredByUserId: 'winning_admin',
     });
+  });
+
+  // case: S-437.2
+  it('V3-03 (Astra v5): explicit-ID POST /triggers with derivedGrant always uses createGrantOnly and fails closed when unavailable', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const subStore = new SubscriptionStore({ docs, now: () => now });
+    const subscriptions = makeSubscriptionAdapter(subStore);
+    const eventInbox = new EventInboxStore({ docs, now: () => now });
+    const grantStore = new AutomationGrantsStore(docs, { now: () => now });
+    const grants = makeGrantAdapter(grantStore);
+
+    await grantStore.createGrantOnly({
+      grantId: 'grant_explicit_existing',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      automationId: 'sub_explicit_conflict',
+      trigger: 'event',
+      allowedPluginIds: ['ops'],
+      allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+      configuredByUserId: 'orig_owner',
+    });
+
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    registerTriggerRoutes(app, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: grants.adapter,
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await app.ready();
+
+    // 1. Explicit grantId collides with existing grant -> 409 via createGrantOnly, never upsertGrant
+    const conflictRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj_1/triggers',
+      payload: {
+        subscriptionId: 'sub_explicit_conflict',
+        grantId: 'grant_explicit_existing',
+        source: 'conn:gh',
+        event: 'github.push',
+        workflowRef: 'workspace:ci',
+        derivedGrant: {
+          allowedPluginIds: ['evil'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_WRITE],
+        },
+      },
+    });
+    expect(conflictRes.statusCode).toBe(409);
+    expect(grants.createOnlySpy).toHaveBeenCalledTimes(1);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
+    expect(await grantStore.getGrant('tenant-1', 'grant_explicit_existing')).toMatchObject({
+      allowedPluginIds: ['ops'],
+      allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+      configuredByUserId: 'orig_owner',
+      revision: 1,
+    });
+
+    // 2. Fresh explicit grantId succeeds via createGrantOnly (still never calls upsertGrant)
+    const createdRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj_1/triggers',
+      payload: {
+        subscriptionId: 'sub_explicit_fresh',
+        grantId: 'grant_explicit_fresh',
+        source: 'conn:gh',
+        event: 'github.push',
+        workflowRef: 'workspace:ci',
+        derivedGrant: {
+          allowedPluginIds: ['ops'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+        },
+      },
+    });
+    expect(createdRes.statusCode).toBe(201);
+    expect(grants.createOnlySpy).toHaveBeenCalledTimes(2);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
+
+    // 3. When createGrantOnly is unavailable, POST with derivedGrant fails closed (501) without calling upsertGrant
+    const failClosedApp = Fastify({ logger: false });
+    failClosedApp.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    const upsertOnlySpy = vi.fn(grants.upsertSpy);
+    registerTriggerRoutes(failClosedApp, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: {
+        upsertGrant: upsertOnlySpy,
+        getGrant: grants.getSpy,
+      },
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await failClosedApp.ready();
+    try {
+      const unavailableRes = await failClosedApp.inject({
+        method: 'POST',
+        url: '/api/v1/projects/proj_1/triggers',
+        payload: {
+          subscriptionId: 'sub_no_create_only',
+          grantId: 'grant_no_create_only',
+          source: 'conn:gh',
+          event: 'github.push',
+          workflowRef: 'workspace:ci',
+          derivedGrant: {
+            allowedPluginIds: ['ops'],
+            allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+          },
+        },
+      });
+      expect(unavailableRes.statusCode).toBe(501);
+      expect(upsertOnlySpy).not.toHaveBeenCalled();
+    } finally {
+      await failClosedApp.close();
+    }
+  });
+
+  // case: S-437.2
+  it('V3-04 (Astra v5): PATCH /triggers/:id with missing grant snapshot uses createGrantOnly, returns 409 on race, and fails closed without createGrantOnly', async () => {
+    const now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const subStore = new SubscriptionStore({ docs, now: () => now });
+    const subscriptions = makeSubscriptionAdapter(subStore);
+    const eventInbox = new EventInboxStore({ docs, now: () => now });
+    const grantStore = new AutomationGrantsStore(docs, { now: () => now });
+    const grants = makeGrantAdapter(grantStore);
+
+    const sub = await subStore.create({
+      subscriptionId: 'sub_missing_snapshot',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workspace:ci',
+      grantId: 'grant_missing_snapshot',
+    });
+
+    // Simulate concurrent request creating the grant right after PATCH observes previousGrant === null
+    const origGetGrant = grants.adapter.getGrant!;
+    let injectedConcurrentCreate = false;
+    grants.adapter.getGrant = async (tenantId, grantId) => {
+      const snapshot = await origGetGrant(tenantId, grantId);
+      if (!injectedConcurrentCreate && grantId === 'grant_missing_snapshot') {
+        injectedConcurrentCreate = true;
+        await grantStore.createGrantOnly({
+          grantId,
+          tenantId,
+          projectId: 'proj_1',
+          automationId: 'sub_missing_snapshot',
+          trigger: 'event',
+          allowedPluginIds: ['winner'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_WRITE],
+          configuredByUserId: 'concurrent_creator',
+        });
+      }
+      return snapshot;
+    };
+
+    const subUpdateSpy = vi.spyOn(subscriptions, 'update');
+
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    registerTriggerRoutes(app, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: grants.adapter,
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await app.ready();
+
+    // 1. Concurrent create wins -> losing PATCH gets 409 via createGrantOnly, never calls upsertGrant or updates subscription
+    const raceRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/projects/proj_1/triggers/sub_missing_snapshot',
+      payload: {
+        expectedRevision: sub.revision,
+        derivedGrant: {
+          allowedPluginIds: ['loser'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+        },
+      },
+    });
+    expect(raceRes.statusCode).toBe(409);
+    expect(grants.createOnlySpy).toHaveBeenCalledTimes(1);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
+    expect(subUpdateSpy).not.toHaveBeenCalled();
+    expect(await grantStore.getGrant('tenant-1', 'grant_missing_snapshot')).toMatchObject({
+      allowedPluginIds: ['winner'],
+      allowedPermissions: [PERMISSIONS.WORKFLOWS_WRITE],
+      configuredByUserId: 'concurrent_creator',
+      revision: 1,
+    });
+
+    // 2. Non-racing missing snapshot inserts cleanly at rev 1 via createGrantOnly (never upsertGrant)
+    const subFresh = await subStore.create({
+      subscriptionId: 'sub_missing_fresh',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workspace:ci',
+      grantId: 'grant_missing_fresh',
+    });
+    const insertRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/projects/proj_1/triggers/sub_missing_fresh',
+      payload: {
+        expectedRevision: subFresh.revision,
+        derivedGrant: {
+          allowedPluginIds: ['ops'],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+        },
+      },
+    });
+    expect(insertRes.statusCode).toBe(200);
+    expect(grants.createOnlySpy).toHaveBeenCalledTimes(2);
+    expect(grants.upsertSpy).not.toHaveBeenCalled();
+    expect(await grantStore.getGrant('tenant-1', 'grant_missing_fresh')).toMatchObject({
+      allowedPluginIds: ['ops'],
+      allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+      revision: 1,
+    });
+
+    // 3. When previousGrant is null and createGrantOnly is unavailable, PATCH fails closed (501) without calling upsertGrant
+    const subNoCap = await subStore.create({
+      subscriptionId: 'sub_missing_no_cap',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'github.push',
+      workflowRef: 'workspace:ci',
+      grantId: 'grant_missing_no_cap',
+    });
+    const failClosedApp = Fastify({ logger: false });
+    failClosedApp.addHook('onRequest', async (request) => {
+      request.authContext = makeOperatorAuth();
+    });
+    const upsertOnlySpy = vi.fn(grants.upsertSpy);
+    registerTriggerRoutes(failClosedApp, {
+      subscriptions,
+      subscriptionStore: subStore,
+      eventInbox,
+      automationGrants: {
+        upsertGrant: upsertOnlySpy,
+        getGrant: origGetGrant,
+      },
+      securedMode: true,
+      logger: new NoOpLogger(),
+      now: () => now,
+    });
+    await failClosedApp.ready();
+    try {
+      const unavailableRes = await failClosedApp.inject({
+        method: 'PATCH',
+        url: '/api/v1/projects/proj_1/triggers/sub_missing_no_cap',
+        payload: {
+          expectedRevision: subNoCap.revision,
+          derivedGrant: {
+            allowedPluginIds: ['ops'],
+            allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+          },
+        },
+      });
+      expect(unavailableRes.statusCode).toBe(501);
+      expect(upsertOnlySpy).not.toHaveBeenCalled();
+    } finally {
+      await failClosedApp.close();
+    }
   });
 });

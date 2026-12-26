@@ -56,6 +56,19 @@ interface CommittedChannelPromotion {
   integrity: string;
 }
 
+interface PromotionMarker {
+  channel: RegistryChannel;
+  revision: number;
+  version: string;
+  integrity: string;
+  updatedAt: string;
+  updatedBy: string;
+  writeFenceToken?: number;
+  writerOwner?: string;
+}
+
+const PROMOTION_MARKER_PATH_RE = /\/promotions\/(stable|canary|candidate)\/rev-(\d+)\.json$/;
+
 type StoredRegistryEntry = RegistryEntry & {
   committedPromotions?: CommittedChannelPromotion[];
   _writeFenceToken?: number;
@@ -1314,11 +1327,17 @@ export class RegistryService {
     const cached = await this.cache.get<RegistryEntry[]>(cacheKey);
     if (cached) { return cached; }
 
-    const paths = (await this.storage.list(`${STORAGE_PREFIX}/packages/`)).filter(path => path.endsWith('/meta.json'));
+    const allPaths = await this.storage.list(`${STORAGE_PREFIX}/packages/`);
+    const metaPaths = allPaths.filter(path => path.endsWith('/meta.json'));
+    const markersByPkg = groupPromotionMarkersByPackage(allPaths);
     const entries: RegistryEntry[] = [];
-    for (const path of paths) {
+    for (const path of metaPaths) {
       const raw = await this.storage.read(path);
-      if (raw) { entries.push(JSON.parse(raw.toString()) as RegistryEntry); }
+      if (raw) {
+        const parsed = JSON.parse(raw.toString()) as StoredRegistryEntry;
+        const pkgMarkers = markersByPkg.get(this.promotionsDir(parsed.authorHandle, parsed.name)) ?? [];
+        entries.push(await this.reconcileEntryWithPromotionMarkers(parsed, parsed.authorHandle, parsed.name, pkgMarkers));
+      }
     }
     await this.cache.set(cacheKey, entries, CACHE_TTL_SEARCH);
     return entries;
@@ -1490,12 +1509,16 @@ export class RegistryService {
 
   async listByAuthor(authorNamespaceId: string): Promise<RegistryEntry[]> {
     const paths = await this.storage.list(`${STORAGE_PREFIX}/packages/`);
+    const markersByPkg = groupPromotionMarkersByPackage(paths);
     const results: RegistryEntry[] = [];
     for (const path of paths.filter(p => p.endsWith('/meta.json'))) {
       const raw = await this.storage.read(path);
       if (!raw) { continue; }
-      const entry = JSON.parse(raw.toString()) as RegistryEntry;
-      if (entry.authorNamespaceId === authorNamespaceId) { results.push(entry); }
+      const entry = JSON.parse(raw.toString()) as StoredRegistryEntry;
+      if (entry.authorNamespaceId === authorNamespaceId) {
+        const pkgMarkers = markersByPkg.get(this.promotionsDir(entry.authorHandle, entry.name)) ?? [];
+        results.push(await this.reconcileEntryWithPromotionMarkers(entry, entry.authorHandle, entry.name, pkgMarkers));
+      }
     }
     return results;
   }
@@ -1527,13 +1550,17 @@ export class RegistryService {
     return `${STORAGE_PREFIX}/packages/${handle}/${name}/meta.json`;
   }
 
+  private promotionsDir(handle: string, name: string): string {
+    return `${STORAGE_PREFIX}/packages/${handle}/${name}/promotions/`;
+  }
+
   private promotionMarkerPath(
     handle: string,
     name: string,
     channel: RegistryChannel,
     revision: number,
   ): string {
-    return `${STORAGE_PREFIX}/packages/${handle}/${name}/promotions/${channel}/rev-${revision}.json`;
+    return `${this.promotionsDir(handle, name)}${channel}/rev-${revision}.json`;
   }
 
   private versionStorageSegment(version: string): string {
@@ -1571,7 +1598,193 @@ export class RegistryService {
   private async loadEntry(handle: string, name: string): Promise<StoredRegistryEntry | null> {
     const raw = await this.storage.read(this.metaPath(handle, name));
     if (!raw) { return null; }
-    return JSON.parse(raw.toString()) as StoredRegistryEntry;
+    const parsed = JSON.parse(raw.toString()) as StoredRegistryEntry;
+    return this.reconcileEntryWithPromotionMarkers(parsed, handle, name);
+  }
+
+  /**
+   * Reconcile `meta.json` against immutable per-revision promotion markers
+   * (`promotions/<channel>/rev-<N>.json`). Because `IStorage` exposes no
+   * conditional write / CAS primitive, a stalled writer can finish overwriting
+   * `meta.json` after its lease expires; treating committed markers as
+   * authoritative ensures reads and recovery never observe a stale promotion
+   * pointer or conflicting `committedPromotions` record.
+   */
+  private async reconcileEntryWithPromotionMarkers(
+    entry: StoredRegistryEntry,
+    handle: string = entry.authorHandle,
+    name: string = entry.name,
+    prelistedMarkerPaths?: readonly string[],
+  ): Promise<StoredRegistryEntry> {
+    const highestByChannel = new Map<RegistryChannel, PromotionMarker>();
+    const markersByKey = new Map<string, PromotionMarker>();
+
+    const recordMarker = (marker: PromotionMarker): void => {
+      if (
+        !VALID_CHANNELS.has(marker.channel) ||
+        typeof marker.revision !== 'number' ||
+        !Number.isInteger(marker.revision) ||
+        marker.revision < 1 ||
+        typeof marker.version !== 'string' ||
+        typeof marker.integrity !== 'string'
+      ) {
+        return;
+      }
+      markersByKey.set(`${marker.channel}:${marker.revision}`, marker);
+      const prev = highestByChannel.get(marker.channel);
+      if (!prev || marker.revision > prev.revision) {
+        highestByChannel.set(marker.channel, marker);
+      }
+    };
+
+    if (prelistedMarkerPaths) {
+      if (prelistedMarkerPaths.length === 0) {
+        return entry;
+      }
+      for (const markerPath of prelistedMarkerPaths) {
+        const match = PROMOTION_MARKER_PATH_RE.exec(markerPath);
+        if (!match) { continue; }
+        const raw = await this.storage.read(markerPath);
+        if (!raw) { continue; }
+        recordMarker(JSON.parse(raw.toString('utf8')) as PromotionMarker);
+      }
+    } else {
+      // Probe contiguous promotion markers via O(1) point reads so loadEntry()
+      // avoids directory listings on hot paths while still detecting committed
+      // markers at or ahead of the revision recorded in meta.json.
+      const readMarker = async (channel: RegistryChannel, revision: number): Promise<PromotionMarker | null> => {
+        if (revision < 1) { return null; }
+        const key = `${channel}:${revision}`;
+        const cached = markersByKey.get(key);
+        if (cached) { return cached; }
+        const raw = await this.storage.read(this.promotionMarkerPath(handle, name, channel, revision));
+        if (!raw) { return null; }
+        const marker = JSON.parse(raw.toString('utf8')) as PromotionMarker;
+        recordMarker(marker);
+        return marker;
+      };
+
+      for (const channel of VALID_CHANNELS) {
+        const baseRev = entry.channels?.[channel]?.revision ?? 0;
+        if (baseRev >= 1) {
+          await readMarker(channel, baseRev);
+        }
+        let nextRev = baseRev + 1;
+        while (await readMarker(channel, nextRev)) {
+          nextRev += 1;
+        }
+      }
+
+      if (entry.committedPromotions) {
+        for (const item of entry.committedPromotions) {
+          await readMarker(item.channel, item.revision);
+        }
+      }
+    }
+
+    if (highestByChannel.size === 0) {
+      return entry;
+    }
+
+    let changed = false;
+    let nextChannels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
+      ...(entry.channels ?? {}),
+    };
+    let nextMeta = entry.meta;
+    let nextVisibility = entry.visibility;
+    let nextPrimaryKind = entry.primaryKind;
+    let nextWriteFenceToken = entry._writeFenceToken ?? 0;
+
+    for (const [channel, marker] of highestByChannel) {
+      const currentPointer = nextChannels[channel];
+      const pointerBehindOrConflicting =
+        !currentPointer ||
+        marker.revision > currentPointer.revision ||
+        (marker.revision === currentPointer.revision &&
+          (currentPointer.version !== marker.version ||
+            currentPointer.updatedAt !== marker.updatedAt ||
+            currentPointer.updatedBy !== marker.updatedBy));
+
+      if (pointerBehindOrConflicting) {
+        nextChannels[channel] = {
+          channel: marker.channel,
+          version: marker.version,
+          revision: marker.revision,
+          updatedAt: marker.updatedAt,
+          updatedBy: marker.updatedBy,
+        };
+        if (channel === 'stable') {
+          const targetVersion = entry.versions.find(v => v.version === marker.version);
+          if (targetVersion) {
+            nextMeta = targetVersion.meta ?? nextMeta;
+            nextVisibility = targetVersion.visibility ?? nextVisibility;
+            nextPrimaryKind = targetVersion.primaryKind ?? nextPrimaryKind;
+          }
+        }
+        changed = true;
+      }
+
+      if ((marker.writeFenceToken ?? 0) > nextWriteFenceToken) {
+        nextWriteFenceToken = marker.writeFenceToken!;
+        changed = true;
+      }
+    }
+
+    // Replace any conflicting committedPromotions entries with the authoritative
+    // immutable marker for the same (channel, revision), and ensure each highest
+    // committed marker is represented for outbox reconciliation.
+    let nextCommitted = entry.committedPromotions ? [...entry.committedPromotions] : undefined;
+    if (nextCommitted) {
+      for (let i = 0; i < nextCommitted.length; i += 1) {
+        const item = nextCommitted[i]!;
+        const marker = markersByKey.get(`${item.channel}:${item.revision}`);
+        if (
+          marker &&
+          (item.version !== marker.version || item.integrity !== marker.integrity)
+        ) {
+          nextCommitted[i] = {
+            channel: marker.channel,
+            revision: marker.revision,
+            version: marker.version,
+            integrity: marker.integrity,
+          };
+          changed = true;
+        }
+      }
+    }
+
+    for (const marker of highestByChannel.values()) {
+      const hasMatch = nextCommitted?.some(
+        item =>
+          item.channel === marker.channel &&
+          item.revision === marker.revision &&
+          item.version === marker.version &&
+          item.integrity === marker.integrity,
+      );
+      if (!hasMatch) {
+        nextCommitted = appendCommittedPromotion(nextCommitted, {
+          channel: marker.channel,
+          revision: marker.revision,
+          version: marker.version,
+          integrity: marker.integrity,
+        });
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      return entry;
+    }
+
+    return {
+      ...entry,
+      channels: nextChannels,
+      meta: nextMeta,
+      visibility: nextVisibility,
+      primaryKind: nextPrimaryKind,
+      ...(nextCommitted !== undefined ? { committedPromotions: nextCommitted } : {}),
+      _writeFenceToken: nextWriteFenceToken,
+    };
   }
 
   private async saveEntry(
@@ -1655,24 +1868,38 @@ export class RegistryService {
           fence.promotionMarker.channel,
           fence.promotionMarker.nextRevision,
         );
+        // Never overwrite an immutable marker committed by a different writer
+        // (e.g. when a stalled writer finishes meta.json under split cache).
+        const existingMarkerRaw = await this.storage.read(markerPath);
+        if (existingMarkerRaw) {
+          const existingMarker = JSON.parse(existingMarkerRaw.toString('utf8')) as Partial<PromotionMarker>;
+          if (existingMarker.writerOwner !== fence.writeLock.owner) {
+            throw Object.assign(
+              new Error(
+                `Channel ${fence.promotionMarker.channel} revision ${fence.promotionMarker.nextRevision} already committed by another writer`,
+              ),
+              {
+                code: 'CHANNEL_REVISION_CONFLICT',
+                statusCode: 409,
+                hint: `Re-read the current ${fence.promotionMarker.channel} channel pointer and retry with the latest expectedRevision.`,
+              },
+            );
+          }
+        }
+        await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
+        const marker: PromotionMarker = {
+          channel: fence.promotionMarker.channel,
+          revision: fence.promotionMarker.nextRevision,
+          version: fence.promotionMarker.version,
+          integrity: fence.promotionMarker.integrity,
+          updatedAt: fence.promotionMarker.updatedAt,
+          updatedBy: fence.promotionMarker.updatedBy,
+          writeFenceToken: entry._writeFenceToken,
+          writerOwner: fence.writeLock.owner,
+        };
         await this.storage.write(
           markerPath,
-          Buffer.from(
-            JSON.stringify(
-              {
-                channel: fence.promotionMarker.channel,
-                revision: fence.promotionMarker.nextRevision,
-                version: fence.promotionMarker.version,
-                integrity: fence.promotionMarker.integrity,
-                updatedAt: fence.promotionMarker.updatedAt,
-                updatedBy: fence.promotionMarker.updatedBy,
-                writeFenceToken: entry._writeFenceToken,
-              },
-              null,
-              2,
-            ),
-            'utf8',
-          ),
+          Buffer.from(JSON.stringify(marker, null, 2), 'utf8'),
         );
       }
     }
@@ -1697,12 +1924,15 @@ export class RegistryService {
   private async rebuildIndex(generation?: string): Promise<RegistryPackageSummary[]> {
     const cacheGeneration = generation ?? (await this.cache.get<string>('registry:search:generation')) ?? '0';
     const paths = await this.storage.list(`${STORAGE_PREFIX}/packages/`);
+    const markersByPkg = groupPromotionMarkersByPackage(paths);
     const summaries: RegistryPackageSummary[] = [];
 
     for (const path of paths.filter(p => p.endsWith('/meta.json'))) {
       const raw = await this.storage.read(path);
       if (!raw) { continue; }
-      const entry = JSON.parse(raw.toString()) as RegistryEntry;
+      const parsed = JSON.parse(raw.toString()) as StoredRegistryEntry;
+      const pkgMarkers = markersByPkg.get(this.promotionsDir(parsed.authorHandle, parsed.name)) ?? [];
+      const entry = await this.reconcileEntryWithPromotionMarkers(parsed, parsed.authorHandle, parsed.name, pkgMarkers);
       if (entry.deprecated) { continue; }
 
       const publicVersions = entry.versions.filter(v => !v.yanked && (v.visibility ?? 'private') === 'public');
@@ -1757,6 +1987,23 @@ export class RegistryService {
       verifiedChecks: ['integrity'],
     };
   }
+}
+
+function groupPromotionMarkersByPackage(paths: readonly string[]): Map<string, string[]> {
+  const byPkg = new Map<string, string[]>();
+  for (const path of paths) {
+    const idx = path.indexOf('/promotions/');
+    if (idx === -1) { continue; }
+    if (!PROMOTION_MARKER_PATH_RE.test(path)) { continue; }
+    const dir = path.slice(0, idx + '/promotions/'.length);
+    let list = byPkg.get(dir);
+    if (!list) {
+      list = [];
+      byPkg.set(dir, list);
+    }
+    list.push(path);
+  }
+  return byPkg;
 }
 
 function shareTokenCacheKey(token: string): string {

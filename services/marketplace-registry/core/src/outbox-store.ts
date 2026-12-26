@@ -386,7 +386,6 @@ export class MarketplaceOutboxStore {
       const parsedNowMs = nowIso !== undefined ? Date.parse(nowIso) : Number.NaN;
       const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
       await this.writeRecord(updated);
-      await this.releaseCacheLease(id, workerId ?? record.claimedBy, record.claimToken, nowMs);
       return updated;
     });
   }
@@ -425,7 +424,6 @@ export class MarketplaceOutboxStore {
             ).toISOString(),
           };
       await this.writeRecord(updated);
-      await this.releaseCacheLease(id, workerId ?? record.claimedBy, record.claimToken, nowMs);
       return updated;
     });
   }
@@ -556,7 +554,11 @@ export class MarketplaceOutboxStore {
         return claimed;
       }
 
-      const leaseKey = this.leaseCacheKey(id);
+      // ICache lacks atomic compare-and-delete, so any get -> check -> delete
+      // sequence can wipe a replacement lease acquired in between. Instead,
+      // scope cache leases by record `attempts` and rely on TTL expiration plus
+      // durable record status/attempt transitions — never call cache.delete.
+      const leaseKey = this.leaseCacheKey(id, initial.attempts);
       const claimToken = randomUUID();
       const leaseEntry: OutboxLeaseEntry = {
         owner: workerId,
@@ -566,7 +568,7 @@ export class MarketplaceOutboxStore {
 
       const acquired = await this.cache.setIfNotExists(leaseKey, leaseEntry, leaseMs);
       if (acquired) {
-        return this.commitClaimWithLease(id, workerId, claimedUntilMs, claimToken, nowMs);
+        return this.commitClaimWithLease(id, workerId, initial.attempts, claimedUntilMs, claimToken, nowMs);
       }
 
       const existingLease = await this.cache.get<OutboxLeaseEntry>(leaseKey);
@@ -574,7 +576,10 @@ export class MarketplaceOutboxStore {
         return null;
       }
 
-      const reclaimKey = `${leaseKey}:reclaim`;
+      // Key reclaim locks by the expired claim's unique token so concurrent
+      // reclaimers contend on the same key while later reclaims of a newer
+      // claim use a fresh key without needing cache.delete.
+      const reclaimKey = `${leaseKey}:reclaim:${initial.claimToken ?? 'none'}`;
       const reclaimToken = randomUUID();
       const reclaimEntry = { token: reclaimToken, expiresAtMs: nowMs + RECLAIM_LOCK_TTL_MS };
       const reclaiming = await this.cache.setIfNotExists(
@@ -586,113 +591,80 @@ export class MarketplaceOutboxStore {
         return null;
       }
 
-      try {
-        const current = await this.readRecord(id);
-        if (!current || !isClaimable(current, nowMs)) {
-          return null;
-        }
-        const currentLease = await this.cache.get<OutboxLeaseEntry>(leaseKey);
-        if (currentLease && currentLease.expiresAtMs > nowMs) {
-          return null;
-        }
-        if (!currentLease) {
-          const reacquired = await this.cache.setIfNotExists(leaseKey, leaseEntry, leaseMs);
-          if (!reacquired) {
-            return null;
-          }
-        } else {
-          await this.cache.set(leaseKey, leaseEntry, leaseMs);
-        }
-        return await this.commitClaimWithLease(id, workerId, claimedUntilMs, claimToken, nowMs);
-      } finally {
-        try {
-          const heldReclaim = await this.cache.get<{ token: string; expiresAtMs: number }>(reclaimKey);
-          if (
-            heldReclaim &&
-            heldReclaim.token === reclaimToken &&
-            heldReclaim.expiresAtMs - nowMs > LEASE_RELEASE_SAFETY_MARGIN_MS
-          ) {
-            await this.cache.delete(reclaimKey);
-          }
-        } catch (err) {
-          this.log?.warn('Failed to release outbox reclaim lock', {
-            outboxId: id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+      const current = await this.readRecord(id);
+      if (
+        !current ||
+        !isClaimable(current, nowMs) ||
+        current.attempts !== initial.attempts ||
+        current.claimToken !== initial.claimToken
+      ) {
+        return null;
       }
+      const currentLease = await this.cache.get<OutboxLeaseEntry>(leaseKey);
+      if (currentLease && currentLease.expiresAtMs > nowMs) {
+        return null;
+      }
+      const heldReclaim = await this.cache.get<{ token: string; expiresAtMs: number }>(reclaimKey);
+      if (
+        !heldReclaim ||
+        heldReclaim.token !== reclaimToken ||
+        heldReclaim.expiresAtMs - nowMs <= LEASE_RELEASE_SAFETY_MARGIN_MS
+      ) {
+        return null;
+      }
+      if (!currentLease) {
+        const reacquired = await this.cache.setIfNotExists(leaseKey, leaseEntry, leaseMs);
+        if (!reacquired) {
+          return null;
+        }
+      } else {
+        await this.cache.set(leaseKey, leaseEntry, leaseMs);
+      }
+      return this.commitClaimWithLease(id, workerId, initial.attempts, claimedUntilMs, claimToken, nowMs, {
+        reclaimKey,
+        reclaimToken,
+      });
     });
   }
 
   private async commitClaimWithLease(
     id: string,
     workerId: string,
+    expectedAttempts: number,
     claimedUntilMs: number,
     claimToken: string,
     nowMs: number,
+    reclaimGuard?: { reclaimKey: string; reclaimToken: string },
   ): Promise<OutboxRecordWithRetry | null> {
-    try {
-      const current = await this.readRecord(id);
-      if (!current || !isClaimable(current, nowMs)) {
-        await this.releaseCacheLeaseByToken(id, workerId, claimToken, nowMs);
+    const current = await this.readRecord(id);
+    if (!current || !isClaimable(current, nowMs) || current.attempts !== expectedAttempts) {
+      return null;
+    }
+    if (reclaimGuard && this.cache) {
+      const heldReclaim = await this.cache.get<{ token: string; expiresAtMs: number }>(
+        reclaimGuard.reclaimKey,
+      );
+      if (
+        !heldReclaim ||
+        heldReclaim.token !== reclaimGuard.reclaimToken ||
+        heldReclaim.expiresAtMs - nowMs <= LEASE_RELEASE_SAFETY_MARGIN_MS
+      ) {
         return null;
       }
-      const claimed: OutboxRecordWithRetry = {
-        ...current,
-        status: 'processing',
-        claimedBy: workerId,
-        claimedUntilMs,
-        claimToken,
-      };
-      await this.writeRecord(claimed);
-      return claimed;
-    } catch (err) {
-      await this.releaseCacheLeaseByToken(id, workerId, claimToken, nowMs);
-      throw err;
     }
+    const claimed: OutboxRecordWithRetry = {
+      ...current,
+      status: 'processing',
+      claimedBy: workerId,
+      claimedUntilMs,
+      claimToken,
+    };
+    await this.writeRecord(claimed);
+    return claimed;
   }
 
-  private async releaseCacheLease(
-    id: string,
-    expectedOwner: string | undefined,
-    expectedToken: string | undefined,
-    nowMs: number = Date.now(),
-  ): Promise<void> {
-    if (!this.cache || expectedOwner === undefined || expectedToken === undefined) { return; }
-    // ICache lacks atomic compare-and-delete; only delete when token, owner, and
-    // remaining TTL (> 1s safety margin) all match. Near-expiry or expired leases
-    // are left to TTL expiration so a replacement lease can never be deleted.
-    try {
-      const leaseKey = this.leaseCacheKey(id);
-      const currentLease = await this.cache.get<OutboxLeaseEntry>(leaseKey);
-      if (
-        !currentLease ||
-        currentLease.token !== expectedToken ||
-        currentLease.owner !== expectedOwner ||
-        currentLease.expiresAtMs - nowMs <= LEASE_RELEASE_SAFETY_MARGIN_MS
-      ) {
-        return;
-      }
-      await this.cache.delete(leaseKey);
-    } catch (err) {
-      this.log?.warn('Failed to release outbox cache lease', {
-        outboxId: id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  private async releaseCacheLeaseByToken(
-    id: string,
-    expectedOwner: string,
-    token: string,
-    nowMs: number = Date.now(),
-  ): Promise<void> {
-    await this.releaseCacheLease(id, expectedOwner, token, nowMs);
-  }
-
-  private leaseCacheKey(id: string): string {
-    return `${this.outboxPrefix}:lease:${id}`;
+  private leaseCacheKey(id: string, attempts: number): string {
+    return `${this.outboxPrefix}:lease:${id}:attempt-${attempts}`;
   }
 
   private idFromKey(idempotencyKey: string): string {

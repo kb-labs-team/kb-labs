@@ -109,7 +109,10 @@ export class ConcurrencyManager {
     const key = this.lockKey(group)
     const refreshed = await withCacheKeyLock(this.cache, key, async () => {
       const current = await this.cache.get<string>(key)
-      if (current === null || current === runId) {
+      if (current === null) {
+        return this.cache.setIfNotExists(key, runId, ttl)
+      }
+      if (current === runId) {
         await this.cache.set(key, runId, ttl)
         return true
       }
