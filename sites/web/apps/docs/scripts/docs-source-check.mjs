@@ -2,19 +2,26 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import path from 'node:path';
 import { writeCheckResult } from '../../../../../scripts/checks/lib/check-result.mjs';
 
-import { syncDocSources } from '../lib/expand-doc-sources.mjs';
-import { collectGeneratedSources, getDocsDir } from './docs-source-sync.mjs';
+import { extractSourceDirectives, syncDocSources } from '../lib/expand-doc-sources.mjs';
+import {
+  collectCliReference,
+  collectErrorsCatalog,
+  collectGeneratedSources,
+  collectSdkExports,
+  getDocsDir,
+} from './docs-source-sync.mjs';
 
 const docsDir = getDocsDir();
 const repoRoot = path.resolve(docsDir, '../../../..');
 const contentRoot = path.join(docsDir, 'content');
 const workflowRunSource = path.join(repoRoot, 'services/workflow/entry/src/commands/workflow-run.ts');
-const generatedSourcesPath = path.join(docsDir, 'generated/doc-source-snippets.json');
+const generatedDir = path.join(docsDir, 'generated');
 const failures = [];
 const sourceReferences = [];
 
 function walk(dir) {
   const files = [];
+  if (!existsSync(dir)) return files;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) files.push(...walk(fullPath));
@@ -32,19 +39,44 @@ function deprecatedCommandRules() {
 
 function main() {
   if (!existsSync(contentRoot)) throw new Error(`Docs content directory not found: ${contentRoot}`);
-  const expectedGenerated = `${JSON.stringify(collectGeneratedSources(), null, 2)}\n`;
+
+  const generatedSourcesData = collectGeneratedSources();
+  const errorsCatalogData = collectErrorsCatalog();
+  const cliReferenceData = collectCliReference();
+  const sdkExportsData = collectSdkExports();
+
+  const artifacts = [
+    { name: 'doc-source-snippets.json', data: generatedSourcesData },
+    { name: 'errors-catalog.json', data: errorsCatalogData },
+    { name: 'cli-reference.json', data: cliReferenceData },
+    { name: 'sdk-exports.json', data: sdkExportsData },
+  ];
+
   if (process.argv.includes('--write')) {
-    mkdirSync(path.dirname(generatedSourcesPath), { recursive: true });
-    writeFileSync(generatedSourcesPath, expectedGenerated);
-    process.stdout.write(`Updated ${path.relative(repoRoot, generatedSourcesPath)}\n`);
+    mkdirSync(generatedDir, { recursive: true });
+    for (const artifact of artifacts) {
+      const target = path.join(generatedDir, artifact.name);
+      writeFileSync(target, `${JSON.stringify(artifact.data, null, 2)}\n`);
+      process.stdout.write(`Updated ${path.relative(repoRoot, target)}\n`);
+    }
     return;
   }
-  if (!existsSync(generatedSourcesPath)) {
-    failures.push(`Generated docs source file is missing; run "pnpm --filter @kb-labs/docs-site docs:source-sync"`);
-  } else if (readFileSync(generatedSourcesPath, 'utf8') !== expectedGenerated) {
-    failures.push(`Generated docs sources are stale; run "pnpm --filter @kb-labs/docs-site docs:source-sync" and commit the updated JSON`);
+
+  for (const artifact of artifacts) {
+    const target = path.join(generatedDir, artifact.name);
+    const expected = `${JSON.stringify(artifact.data, null, 2)}\n`;
+    if (!existsSync(target)) {
+      failures.push(`Generated docs file ${artifact.name} is missing; run "pnpm --filter @kb-labs/docs-site docs:source-sync"`);
+    } else if (readFileSync(target, 'utf8') !== expected) {
+      failures.push(`Generated docs file ${artifact.name} is stale; run "pnpm --filter @kb-labs/docs-site docs:source-sync" and commit the updated JSON`);
+    }
   }
-  const generatedSources = JSON.parse(expectedGenerated);
+
+  const snapshots = {
+    errorsCatalog: errorsCatalogData,
+    cliReference: cliReferenceData,
+    sdkExports: sdkExportsData,
+  };
   const mdxFiles = walk(contentRoot);
   const rules = deprecatedCommandRules();
 
@@ -52,17 +84,13 @@ function main() {
     const relativeDoc = path.relative(repoRoot, filePath).split(path.sep).join('/');
     const content = readFileSync(filePath, 'utf8');
     try {
-      syncDocSources(content, relativeDoc, generatedSources);
+      syncDocSources(content, relativeDoc, generatedSourcesData, snapshots);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
 
-    const directivePattern = /<CommandExamples\s+command="([^"]+)"(?:\s+match="([^"]+)")?\s*\/>/g;
-    for (const match of content.matchAll(directivePattern)) {
-      sourceReferences.push({ doc: relativeDoc, reference: match[1], ...(match[2] ? { exampleMatch: match[2] } : {}) });
-    }
-    if (content.includes('<NodePolicy />')) {
-      sourceReferences.push({ doc: relativeDoc, reference: 'NodePolicy' });
+    for (const directive of extractSourceDirectives(content)) {
+      sourceReferences.push({ doc: relativeDoc, reference: directive });
     }
 
     const lines = content.split('\n');
@@ -83,11 +111,12 @@ function main() {
   const summary = [
     '### Documentation source sync',
     '',
-    `Checked ${mdxFiles.length} MDX files.`,
+    `Checked ${mdxFiles.length} MDX file(s) and ${artifacts.length} generated snapshot(s).`,
+    `Errors catalog: ${errorsCatalogData.totalCodes} codes · CLI reference: ${cliReferenceData.totalCommands} commands · SDK packages: ${sdkExportsData.packages.length}.`,
     sourceReferences.length
-      ? `Resolved ${sourceReferences.length} generated source reference(s): ${sourceReferences.map((ref) => `\`${ref.doc}\` → \`${ref.reference}${ref.exampleMatch ? ` (${ref.exampleMatch})` : ''}\``).join(', ')}.`
+      ? `Resolved ${sourceReferences.length} generated source directive(s).`
       : 'No generated source references found.',
-    failures.length ? `Found ${failures.length} issue(s).` : 'No stale command examples or broken source references found.',
+    failures.length ? `Found ${failures.length} issue(s).` : 'All generated snapshots and source directives are up to date.',
     '',
   ].join('\n');
 

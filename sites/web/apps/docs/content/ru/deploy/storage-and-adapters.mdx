@@ -1,0 +1,90 @@
+---
+title: "Внешние хранилища и адаптеры"
+description: "Замена SQLite, StateBroker и локального диска на MongoDB, Redis, Qdrant, S3/MinIO и DuckDB прямо из Studio или через конфиг."
+updatedAt: "2026-12-26"
+sourceHash: "668a6a5c25a7"
+order: 4
+caseRefs: ["S-183", "S-346", "S-419", "S-426", "S-427"]
+keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adapters", "адаптеры"]
+---
+
+Из коробки KB Labs не требует внешних баз: документы, векторы, кэш, аналитика и файлы живут на локальной SQLite, `StateBroker` и диске. Когда проект вырастает до командного сервера, любой слот меняется без правок в коде плагинов.
+
+<StudioScreen
+  id="admin-adapters"
+  route="/admin/platform/adapters"
+  title="Редактор адаптеров платформы"
+  layout="drawer"
+  highlights="3 спокойные группы: AI и модели, Данные и хранилище, Наблюдаемость|Боковая панель с индикаторами Set / Not set (без открытых секретов)|Плашка Pending Restart — черновик с автооткатом при сбое старта"
+  caption="Настройка LLM, векторной БД, кэша, файлов и аналитики: Администрирование → Платформа → Адаптеры."
+/>
+
+## Заменить адаптер хранилища
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    <Steps>
+      <Step title="Откройте Адаптеры">
+        Перейдите в **Администрирование → Платформа → Адаптеры** (`/admin/platform/adapters`).
+      </Step>
+      <Step title="Выберите слот">
+        Нажмите на нужную строку в группах **AI & Models**, **Data & Storage** или **Observability & Notifications** (например **Cache** или **File Storage**).
+      </Step>
+      <Step title="Укажите провайдера и переменные окружения">
+        Выберите `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant`, `@kb-labs/adapters-s3` или `@kb-labs/adapters-analytics-duckdb`. Секреты вводите только ссылками `${ENV_VAR}` — старые параметры при смене провайдера очищаются сами.
+      </Step>
+      <Step title="Примените через безопасный рестарт">
+        Правки попадают в черновик. Нажмите **Restart** на нижней плашке — если новый хост не пройдёт проверку готовности, KB Labs сам откатится к рабочему конфигу.
+      </Step>
+    </Steps>
+
+    <Callout type="info">
+    В Docker со смонтированным `/app/.kb/kb.config.override.json:ro` этот экран автоматически становится read-only — правьте override-файл и перекатывайте контейнер.
+    </Callout>
+  </Tab>
+  <Tab label="Конфиг-файл">
+    Используйте `kb.config.jsonc` (или `kb.config.override.json`). Замена `documentDatabase` на MongoDB всегда делается здесь:
+
+    ```jsonc
+    {
+      "platform": {
+        "adapters": {
+          "documentDatabase": "@kb-labs/adapters-mongodb",
+          "cache": "@kb-labs/adapters-redis",
+          "vectorStore": "@kb-labs/adapters-qdrant",
+          "storage": "@kb-labs/adapters-s3",
+          "analytics": "@kb-labs/adapters-analytics-duckdb"
+        },
+        "adapterOptions": {
+          "documentDatabase": { "uri": "${KB_MONGODB_DSN}", "database": "kblabs" },
+          "cache": { "url": "${KB_REDIS_URL}", "password": "${REDIS_PASSWORD}" },
+          "vectorStore": { "url": "${QDRANT_URL}", "apiKey": "${QDRANT_API_KEY}" },
+          "storage": {
+            "endpoint": "http://kb-minio:9000",
+            "bucket": "kblabs-artifacts",
+            "forcePathStyle": true,
+            "accessKeyId": "${KB_S3_ACCESS_KEY}",
+            "secretAccessKey": "${S3_SECRET_ACCESS_KEY}"
+          }
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Внешние адаптеры: шпаргалка
+
+| Слот | По умолчанию | Внешний пакет | Из Studio? | Что учесть |
+| --- | --- | --- | --- | --- |
+| `documentDatabase` | SQLite | `@kb-labs/adapters-mongodb` | Нет | **Нужен replica set** для транзакций |
+| `cache` | `StateBroker` | `@kb-labs/adapters-redis` | Да | `url` перекрывает `host`/`port` |
+| `vectorStore` | SQLite | `@kb-labs/adapters-qdrant` | Да | Берёт fallback из `QDRANT_URL` / `QDRANT_API_KEY` |
+| `storage` | Диск (FS) | `@kb-labs/adapters-s3` | Да | Для MinIO задайте `endpoint` + `forcePathStyle: true` |
+| `analytics` | SQLite | `@kb-labs/adapters-analytics-duckdb` | Да | Встроенный файл DuckDB внутри `KB_HOME` |
+
+## Гигиена секретов
+
+Не вставляйте ключи и пароли открытым текстом. Используйте ссылки `${ENV_VAR}` с префиксом `KB_*` или суффиксом `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, `_DSN`. Системные переменные (`HOME`, `PATH`, `GATEWAY_JWT_SECRET` и т. п.) заблокированы.
+
+Схему двухфазного рестарта и автоотката см. на странице [Рантайм, контейнеры и шлюз](/ru/architecture/runtime-and-gateway).

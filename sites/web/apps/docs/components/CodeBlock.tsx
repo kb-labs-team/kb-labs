@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState, type ComponentPropsWithoutRef } from 'react';
+import { useTranslations } from 'next-intl';
 import s from './CodeBlock.module.css';
 
 type PreProps = ComponentPropsWithoutRef<'pre'> & {
@@ -40,6 +41,7 @@ export function CodeBlock(props: PreProps) {
   const lang = props['data-language'];
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
+  const t = useTranslations('actions');
 
   // Inline code (single backticks) is wrapped in <code> directly, not <pre>.
   // Only style/extend block-level <pre>.
@@ -64,10 +66,10 @@ export function CodeBlock(props: PreProps) {
           type="button"
           className={s.copyBtn}
           onClick={onCopy}
-          aria-label="Copy code"
+          aria-label={copied ? t('copiedCode') : t('copyCode')}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          <span>{copied ? t('copiedCode') : t('copyCode')}</span>
         </button>
       </div>
       <pre ref={ref} className={`${s.pre} ${className ?? ''}`} {...rest}>

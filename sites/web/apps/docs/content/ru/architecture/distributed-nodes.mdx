@@ -1,0 +1,54 @@
+---
+title: "Распределённое исполнение и флот нод"
+description: "C3 разделение Control Plane (kb-gateway) и исходящих нод kb-host-agent, а также C4 последовательность регистрации, pull-lease, Docker-капсул и epoch fencing."
+updatedAt: "2026-12-26"
+sourceHash: "ed85f6fcb9db"
+order: 3
+caseRefs: ["S-420", "S-421", "S-422", "S-424", "S-425"]
+keywords: ["kb-host-agent", "kb-node", "pull-lease", "epoch fencing", "docker капсула", "c3 схема", "c4 последовательность"]
+---
+
+В KB Labs **Control Plane** (`kb-gateway`) отделён от **Execution Plane** (`kb-host-agent`, в архитектурной модели также `kb-node`). И для solo-установки на VPS с отдельной GPU-машиной, и для командного кластера воркеры держат только исходящие соединения — открывать входящие порты или SSH на нодах не нужно.
+
+В стандартном локальном режиме (`local`) распределённая очередь pull-leases выключена (`KB_DISTRIBUTED_EXECUTION` не задана), поэтому на ноутбуке нет фонового поллинга и лишнего расхода ресурсов.
+
+## C3 — Флот нод и разделение контуров
+
+<C4Diagram id="c3-node-fleet" />
+
+### Control Plane и Execution Plane
+
+Каждый обработчик плагина объявляет режим работы с файлами (`'none' | 'read' | 'write'`):
+
+- **`workspace: 'none'`** выполняется прямо в изолированном подпроцессе `kb-gateway` поверх пустого каталога `0o500` — удалённые ноды не пробуждаются.
+- **`workspace: 'read' | 'write'`** маршрутизируется напрямую по WSS (`HostCallDispatcher`) либо, при `KB_DISTRIBUTED_EXECUTION=true`, через персистентную очередь `ExecutionLeaseQueue` в четырёх коллекциях `IDocumentDatabase` (`execution_lease_tasks`, `execution_lease_project_state`, `execution_lease_draining_hosts`, `execution_lease_history`).
+
+## C4 — Регистрация ноды, pull-lease и фейловер
+
+<C4Diagram id="c4-node-lease-sequence" />
+
+## Проверка целостности и изоляция капсул
+
+Облачные ноды (`hostType: 'cloud'`) применяют жёсткую fail-closed верификацию до запуска любого кода плагина:
+
+- **Режим исполнения:** допускается только `container`; режимы `in-process` и `subprocess` отклоняются.
+- **Происхождение образа и рантайма:** образ должен быть закреплён по дайджесту `@sha256:<64-hex>`, вместе с проверкой подписи Ed25519 (`kb.runner-provenance/1`), `runtimeBootstrapIntegrity` и `marketplace.lock` (`kb.marketplace/3`).
+- **Усиленные Docker-ячейки:** `DockerEnvironmentAdapter` монтирует `/kb-runtime` и `/kb-plugin` только на чтение (`0o444`/`0o555`, без симлинков), отклоняет wildcard-паттерны в начале пути и `..`, накладывает read-only оверлеи на `.git`, `.git/config`, `.git/hooks` и `.kb` и запускает контейнер с `--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --user=10001:10001 --pids-limit=256 --memory=512m --cpus=1`.
+
+## Честные границы текущей реализации
+
+| Возможность | Что работает сейчас | В планах |
+|---|---|---|
+| Бинарник воркера | `kb-host-agent` (`@kb-labs/host-agent-app`) | Единая упаковка в установщик |
+| Среда изоляции | Одноразовые Docker-ячейки `--rm` (`DockerEnvironmentAdapter`) | Движки Sysbox, Firecracker и Kata (пока только в схеме) и постоянная изменяемая среда команд проекта |
+| Снапшоты проекта | Детерминированные манифесты `rev_<sha256>` (лимит 50 МиБ) через коллекцию Gateway `execution_workspace_snapshots` | Прямой бэкенд S3 / объектного хранилища |
+| Очередь pull-leases | Включается флагом `KB_DISTRIBUTED_EXECUTION=true` с персистентной `IDocumentDatabase` | Включение по умолчанию в облачных пресетах |
+
+## Ограничения резидентности
+
+Политика резидентности (`local-only`, `prefer-local`, `prefer-cloud`) проверяется с обеих сторон:
+
+- **`local-only`** блокирует удалённое исполнение, загрузку снапшотов (`PUT/GET /hosts/:hostId/snapshots/...`) и отправку логов ноды с кодом HTTP `409`, а также отказывается сохранять удалённые снапшоты в `persistWorkspaceSnapshot()`.
+- **`prefer-cloud`** никогда не падает молча на локальное исполнение при недоступности нод — возвращается HTTP `409` с запросом явного подтверждения (`localFallbackConfirmed: true`).
+
+Пошаговое подключение нод, выпуск токенов и назначение проектам разобраны в руководстве [Флот нод (kb-host-agent)](/ru/deploy/node-fleet).

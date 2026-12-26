@@ -1,0 +1,25 @@
+---
+title: "Architecture"
+description: "C1–C4 architecture blueprint of KB Labs: system context, container topology, execution & MCP components, and critical runtime sequences."
+updatedAt: "2026-12-26"
+order: 1
+caseRefs: ["S-054", "S-193"]
+keywords: ["kb labs architecture", "c4 model", "capability gateway", "self-hosted", "technical evaluation"]
+---
+
+KB Labs is self-hosted infrastructure for AI agents and developer automation, licensed under Apache-2.0. This section documents the real runtime architecture using interactive **C1–C4 diagrams** traced directly from the codebase.
+
+## C1 — System Context
+
+<C4Diagram id="c1-context" />
+
+## Explore C2–C4 diagrams
+
+- [Runtime, Containers & Gateway](/en/architecture/runtime-and-gateway) — **C2** container topology (`kb-host`, lazy `kb-project-runtime` behind the FD-3 guard, local SQLite/FS defaults, and `kb-host-agent` / `kb-node` remote execution plane) plus the **C4** staged adapter config & two-phase async host restart sequence.
+- [Distributed Execution & Node Fleet](/en/architecture/distributed-nodes) — **C3** Control Plane vs Execution Plane split (`workspace: "none"` vs pull-leases) and **C4** node enrollment, Docker capsule execution, and epoch-fenced failover sequence.
+- [Security & Isolation](/en/architecture/security-and-isolation) — **C3** plugin execution & 3-axis trust boundary, **C3** platform MCP governance & approvals, and the **C4** inbound/outbound MCP call sequence.
+- [License & Roadmap](/en/architecture/licensing-and-roadmap) — Apache-2.0 licensing, `TRADEMARK.md`, and availability across Local, Team, and Enterprise deployments.
+
+## When you do not need KB Labs
+
+For a quick solo prototype, using Claude Code or Cursor directly is simpler. KB Labs fits when multiple agents, repositories, or teammates need shared tools, scoped credentials, approvals, and repeatable workflows.

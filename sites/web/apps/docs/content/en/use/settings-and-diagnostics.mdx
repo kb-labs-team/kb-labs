@@ -1,0 +1,53 @@
+---
+title: "Settings & Diagnostics"
+description: "Understand layered plugin settings, edit staged adapter configs with safe host restarts, run kb-create doctor, and query redacted logs."
+updatedAt: "2026-12-25"
+order: 9
+caseRefs: ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-426", "S-427"]
+keywords: ["plugin settings", "adapter restart", "kb-create doctor", "kb logs query", "analytics"]
+---
+
+Use this guide when configuring installed plugins and adapters or diagnosing an installation or command failure.
+
+## Layered plugin settings (`/marketplace/settings`)
+
+Installed plugins that declare `manifest.settings` appear on `/marketplace/settings` (or on their own reserved Studio settings route). Effective values resolve through one deterministic chain:
+
+`manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`
+
+Users can override only scalar fields explicitly listed in `userOverridable`. Theme, language, and navigation preferences stay in global Studio `UserSettings`.
+
+## Adapter configuration and safe restart (`/admin/platform/adapters`)
+
+Manage installed adapters and their options from `/admin/platform/adapters`:
+
+- Saving creates a **staged candidate revision** without mutating the active `kb.config.jsonc` until restart succeeds.
+- Fields marked as secrets accept **only** `${ENV_VAR}` references; raw secret values are never stored or echoed back.
+- Under launcher supervision, restart executes in two phases (`prepare` → `202` → `commit` → verify `bootId`, `activeConfigRevision`, and `/ready` → `finalize`). In-flight work blocks restart with `409 KB_RESTART_WORK_IN_FLIGHT`, and failures roll back automatically to `last-known-good`.
+- `authProvider` and `gateway.auth.*` stay protected outside the general adapter editor so owner access cannot be locked out.
+
+## Check installation health
+
+```bash
+kb-create doctor --json
+```
+
+Pass `--platform-root ~/kb-platform` if your installation lives in a custom directory. If `.kb/v2/receipt.json` is missing or unreadable, `doctor` fails with `KB_INSTALL_RECEIPT_UNAVAILABLE`, a recovery hint, and a correlation ID while leaving your project files untouched.
+
+Installer operations append secret-redacted JSON lines to `<dataDir>/logs/kb-create.jsonl` (mode `0600`). Look up any installer code in [kb-create Error Codes](/en/errors).
+
+## Query redacted logs and analytics
+
+```bash
+kb logs query --json
+kb logs query --plugin-id <plugin-id> --execution-id <execution-id> --level error --json
+kb logs query --plugin-id <plugin-id> --run-id <workflow-run-id> --level error --json
+```
+
+Filter by the error envelope's `correlationId` in CLI or Studio's Logs view. Secret values are stripped before storage and display.
+
+When Studio is installed, `/p/analytics/overview` displays recorded product events and model usage across restarts (excluding internal cache, storage, and vector telemetry). Browse all 314 platform error codes in [Error Catalog](/en/reference/errors).
+
+<AgentTask title="Diagnose a failing install or command" verify="kb logs query --level error --json">
+Run `kb-create doctor --json` and `kb logs query --level error --json`. Match any error code against `/en/errors` or `/en/reference/errors.md`, leave project files untouched, and propose the smallest fix.
+</AgentTask>

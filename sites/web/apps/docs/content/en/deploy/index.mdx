@@ -1,0 +1,36 @@
+---
+title: "Deploy & Scale"
+description: "Scale KB Labs across three orthogonal axes—Access, Execution, and Storage—from a solo laptop to a VPS with kb-host-agent nodes and Team secured mode."
+updatedAt: "2026-12-26"
+order: 0
+caseRefs: ["S-362", "S-380", "S-420"]
+keywords: ["deploy kb labs", "self-hosted", "solo cloud", "team mode", "kb-host-agent", "secured mode"]
+---
+
+KB Labs does not split solo, cloud, and team setups into separate products. Plugins, workflows, MCP tools, and agents stay identical everywhere—you scale along **three independent axes** as your needs grow.
+
+## Three Orthogonal Axes
+
+| Axis | Default (Local Solo) | Scaled (Cloud / Team) |
+|---|---|---|
+| **Access (Identity)** | `local` — loopback auto-owner (`local-admin`), scoped `kbl_pat_*` tokens for agents | `secured` — logins, sessions, invites, RBAC roles, OIDC/SAML/Proxy IdP, project memberships |
+| **Execution (Compute)** | Local `kb-project-runtime` (`in-process` / `worker-pool` / `container`) | Fleet of outbound-only `kb-host-agent` nodes (`kb-node`) running hardened Docker cells |
+| **Storage (Data)** | Zero-dependency SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`), FS, `StateBroker` | MongoDB (replica set), Redis, Qdrant, S3/MinIO, DuckDB |
+
+Because these axes are independent, **Solo Cloud + Node Fleet** is a first-class topology: one owner behind `secured` HTTPS on a small VPS, paired with one or more `kb-host-agent` worker boxes for parallel agents and builds, while keeping lightweight SQLite defaults until you actually need external databases.
+
+## Common Topologies
+
+| Topology | Access | Execution | Storage | Guide |
+|---|---|---|---|---|
+| **Solo Local** | `local` | Local runtime | SQLite / FS | [Quick Start](/en/use/quick-start) |
+| **Solo Cloud + Nodes** | `secured` (1 owner) | VPS + `kb-host-agent` fleet | SQLite / FS (or S3/MinIO) | [Cloud & VPS](/en/deploy/cloud-and-vps) + [Node Fleet](/en/deploy/node-fleet) |
+| **Team Mode** | `secured` (RBAC + IdP) | VPS + shared project nodes | MongoDB / Redis / Qdrant / S3 | [Team Mode & Access](/en/deploy/team-access) + [External Storage](/en/deploy/storage-and-adapters) |
+| **Enterprise Path** | `secured` + SSO/SAML/Proxy | Multi-node isolated pools | External HA stores + private Registry | See [License & Roadmap](/en/architecture/licensing-and-roadmap) |
+
+## Guides in This Section
+
+- [Cloud & VPS (Self-Host)](/en/deploy/cloud-and-vps) — deploy via `kb-create --preset team-gateway` or Docker Compose behind nginx with SSE/WebSocket proxying, health probes, backups, and upgrades.
+- [Node Fleet (kb-host-agent)](/en/deploy/node-fleet) — attach remote VPS or GPU workers with zero inbound ports, assign nodes to projects, drain safely, and configure execution residency.
+- [Team Mode & Access (secured)](/en/deploy/team-access) — enable `secured` authentication, plug in OIDC or external `IAuthAdapter` providers, manage built-in roles, and enforce MCP/plugin policies.
+- [External Storage & Adapters](/en/deploy/storage-and-adapters) — swap SQLite/FS for MongoDB, Redis, Qdrant, S3/MinIO, and DuckDB using allowlisted `${ENV_VAR}` references.

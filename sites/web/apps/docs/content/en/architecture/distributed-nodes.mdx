@@ -1,0 +1,55 @@
+---
+title: "Distributed Execution & Node Fleet"
+description: "C3 component split between Control Plane (kb-gateway) and outbound-only kb-host-agent nodes, plus the C4 enrollment, pull-lease, Docker capsule, and epoch-fencing failover sequence."
+updatedAt: "2026-12-26"
+order: 3
+caseRefs: ["S-420", "S-421", "S-422", "S-424", "S-425"]
+keywords: ["kb-host-agent", "kb-node", "pull-lease", "epoch fencing", "docker capsule", "c3 diagram", "c4 sequence"]
+---
+
+KB Labs separates the **Control Plane** (`kb-gateway`) from the **Execution Plane** (`kb-host-agent`, referred to conceptually as `kb-node`). Whether you run a solo cloud gateway with one GPU box or a team cluster with many workers, nodes only open outbound connections—no inbound SSH or exposed worker ports are required.
+
+In default single-machine `local` mode, the distributed pull-lease queue stays disabled (`KB_DISTRIBUTED_EXECUTION` is unset), so local setups carry zero background polling or queue overhead.
+
+## C3 — Node Fleet & Pull-Lease Split
+
+<C4Diagram id="c3-node-fleet" />
+
+### Control Plane vs Execution Plane
+
+Every plugin handler declares a workspace mode (`'none' | 'read' | 'write'`):
+
+- **`workspace: 'none'`** handlers execute directly inside `kb-gateway`'s isolated subprocess over an empty `0o500` temp directory—never waking a remote node.
+- **`workspace: 'read' | 'write'`** handlers route either over direct WSS (`HostCallDispatcher`) or, when `KB_DISTRIBUTED_EXECUTION=true`, through the durable `ExecutionLeaseQueue` backed by four `IDocumentDatabase` collections (`execution_lease_tasks`, `execution_lease_project_state`, `execution_lease_draining_hosts`, `execution_lease_history`).
+
+## C4 — Node Enrollment, Lease Execution & Failover
+
+<C4Diagram id="c4-node-lease-sequence" />
+
+## Provenance & Capsule Containment
+
+Cloud execution nodes (`hostType: 'cloud'`) enforce strict fail-closed verification before starting any plugin cell:
+
+- **Execution mode:** `container` is mandatory; `in-process` and `subprocess` are refused.
+- **Image & runtime provenance:** container images must be pinned by `@sha256:<64-hex>` digest, verified alongside an Ed25519 signature (`kb.runner-provenance/1`), `runtimeBootstrapIntegrity`, and a verified `marketplace.lock` (`kb.marketplace/3`).
+- **Hardened Docker cells:** `DockerEnvironmentAdapter` mounts `/kb-runtime` and `/kb-plugin` read-only (`0o444`/`0o555`, zero symlinks), blocks leading-wildcard globs and traversal in mount projections, applies read-only overlays on `.git`, `.git/config`, `.git/hooks`, and `.kb`, and runs with `--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --user=10001:10001 --pids-limit=256 --memory=512m --cpus=1`.
+
+## Honest Current-State Boundaries
+
+To keep architecture decisions grounded in the code that ships today:
+
+| Capability | Current Implementation | Roadmap |
+|---|---|---|
+| Worker binary | `kb-host-agent` (`@kb-labs/host-agent-app`) | Unified installer packaging |
+| Capsule runtime | Per-invocation `--rm` Docker cells (`DockerEnvironmentAdapter`) | Sysbox, Firecracker, and Kata engines (schema literals exist today) and persistent writable Project Command Runtime |
+| Workspace snapshots | Deterministic `rev_<sha256>` manifests (50 MiB limit) synced via Gateway `execution_workspace_snapshots` collection | Direct S3 / object-storage bucket backend |
+| Pull-lease queue | Opt-in via `KB_DISTRIBUTED_EXECUTION=true` with persistent `IDocumentDatabase` | Enabled by default in managed cloud presets |
+
+## Residency Guards
+
+Execution residency (`local-only`, `prefer-local`, `prefer-cloud`) is enforced on both sides of the wire:
+
+- **`local-only`** blocks remote execution, snapshot uploads (`PUT/GET /hosts/:hostId/snapshots/...`), and host log shipping with HTTP `409`, and fails closed inside `persistWorkspaceSnapshot()`.
+- **`prefer-cloud`** never silently falls back to local execution when nodes are unreachable—it returns HTTP `409` asking for explicit operator confirmation (`localFallbackConfirmed: true`).
+
+For operational setup, token issuance, and project assignments, see [Node Fleet (kb-host-agent)](/en/deploy/node-fleet).

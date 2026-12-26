@@ -1,9 +1,20 @@
 {
+  "site": {
+    "title": "Документация KB Labs",
+    "description": "Self-hosted инфраструктура для AI-агентов, плагинов и автоматизации разработки. Руководства, SDK, архитектура и справочники API.",
+    "ogBadge": "Документация"
+  },
   "header": {
-    "search": "Поиск по документации…",
+    "search": "Поиск…",
     "searchKbd": "⌘ K",
-    "changelog": "Changelog",
-    "waitlist": "Присоединиться",
+    "changelog": "Список изменений",
+    "tabs": {
+      "use": "Использование",
+      "deploy": "Развёртывание и масштаб",
+      "build": "Разработка",
+      "architecture": "Архитектура",
+      "reference": "Справочник"
+    },
     "theme": {
       "light": "Светлая",
       "dark": "Тёмная",
@@ -12,28 +23,92 @@
       "switchTo": "Переключить на тему «{mode}»"
     }
   },
+  "home": {
+    "title": "Документация KB Labs",
+    "subtitle": "Self-hosted платформа для AI-агентов, плагинов и автоматизации разработки. Поставьте её локально на macOS или Linux, подключите свои репозитории через MCP и управляйте правами доступа.",
+    "primaryCta": "Быстрый старт",
+    "onboardAgent": "Промпт для агента",
+    "onboardCopied": "Промпт скопирован",
+    "onboardPromptLine1": "Изучи документацию KB Labs: {origin}/llms.txt",
+    "onboardPromptLine2": "Начни с быстрого старта: {origin}/ru/use/quick-start.md",
+    "onboardPromptBody": "Помоги установить KB Labs локально через kb-create, подключить текущий Git-репозиторий и вывести конфигурацию MCP-сервера для этого клиента.",
+    "rolesLabel": "Сценарии входа",
+    "roles": {
+      "use": {
+        "eyebrow": "Старт",
+        "title": "Запустить локально",
+        "desc": "Поставьте хост без Docker и обязательных ключей API, подключите репозиторий и работайте через Studio или MCP.",
+        "cta": "Открыть быстрый старт"
+      },
+      "build": {
+        "eyebrow": "Разработка",
+        "title": "Плагины и адаптеры",
+        "desc": "Соберите свой плагин с useConfig и useMcp, подмените провайдера LLM или напишите YAML-воркфлоу.",
+        "cta": "Создать первый плагин"
+      },
+      "evaluate": {
+        "eyebrow": "Архитектура",
+        "title": "Оценить платформу",
+        "desc": "Единый шлюз возможностей, режимы изоляции, политика секретов, лицензия Apache-2.0 и планы развития.",
+        "cta": "Изучить архитектуру"
+      }
+    },
+    "workflowsHeading": "Частые команды",
+    "workflows": {
+      "projectAdd": "Подключить готовый Git-репозиторий без создания папки .kb/",
+      "mcpConfig": "Сгенерировать конфиг MCP для Claude Code, Cursor, Codex или Gemini CLI",
+      "mindIndex": "Собрать локальный векторный индекс по коду и подготовить поиск",
+      "scaffoldPlugin": "Создать шаблон standalone-плагина и подключить его локально",
+      "deployTeam": "Развернуть защищённый VPS или командный шлюз со Studio, MCP и Workflows"
+    },
+    "endpointsLabel": "Эндпоинты для AI-агентов",
+    "endpoints": {
+      "mcp": "Read-only Docs MCP сервер (search_docs, get_doc, lookup_error)",
+      "llms": "Полный индекс документации в Markdown для LLM-агентов",
+      "markdown": "Чистый Markdown для любой страницы документации"
+    }
+  },
   "sidebar": {
     "untranslated": "EN"
   },
   "banner": {
-    "text": "Эта страница ещё не переведена на русский.",
-    "cta": "Помочь с переводом на GitHub →"
+    "text": "Эта страница пока доступна только на английском.",
+    "cta": "Помочь с адаптацией на GitHub →",
+    "outdatedText": "Английская версия обновилась, русская может отставать.",
+    "outdatedCta": "Открыть английскую версию →"
+  },
+  "actions": {
+    "copyPageMarkdown": "Копировать страницу в Markdown",
+    "copyMarkdown": "Копировать Markdown",
+    "copiedMarkdown": "Скопировано",
+    "viewMarkdown": ".md",
+    "copyCode": "Копировать",
+    "copiedCode": "Скопировано",
+    "copyPrompt": "Копировать промпт",
+    "copiedPrompt": "Скопировано",
+    "agentLabel": "Задание для агента",
+    "verifyLabel": "Проверка"
   },
   "feedback": {
-    "helpful": "Было ли это полезно?",
+    "helpful": "Страница помогла?",
     "yes": "Да",
     "no": "Нет",
-    "thanks": "Спасибо за отзыв!"
+    "thanks": "Спасибо за отзыв."
   },
   "page": {
-    "editOnGithub": "Редактировать на GitHub →",
-    "lastUpdated": "Обновлено"
+    "editOnGithub": "Править на GitHub",
+    "viewMarkdown": "Открыть в Markdown",
+    "docsMcp": "Docs MCP",
+    "lastUpdated": "Обновлено",
+    "previous": "Назад",
+    "next": "Дальше",
+    "onThisPage": "На этой странице"
   },
   "notFound": {
     "code": "404",
     "heading": "Страница не найдена",
-    "sub": "Такой страницы не существует или она ещё не написана.",
-    "back": "Вернуться к документации"
+    "sub": "Такого адреса нет или раздел ещё не опубликован.",
+    "back": "На главную документации"
   },
   "errors": {
     "metaTitle": "Коды ошибок kb-create",
@@ -65,5 +140,84 @@
     "detailLogBody": "Найдите эту ошибку в локальном журнале <code>{logPath}</code> (права <code>0600</code>, секреты скрыты) и проверьте состояние установки командой <code>kb-create doctor</code>.",
     "detailDossierBody": "Если в записи журнала есть поле <code>diagnosticPath</code>, откройте этот JSON-файл (права <code>0600</code>, секреты заменены на <code>[REDACTED]</code>) перед тем, как прикладывать <code>correlationId</code> к отчёту.",
     "backToAll": "← Все коды ошибок kb-create"
+  },
+  "search": {
+    "ariaLabel": "Поиск по документации",
+    "placeholder": "Поиск по документации…",
+    "loading": "Загрузка индекса…",
+    "error": "Поиск временно недоступен. Попробуйте ещё раз.",
+    "noResults": "По запросу «{query}» ничего не найдено.",
+    "emptyHint": "Начните вводить запрос для поиска по всей документации.",
+    "footerNav": "выбор",
+    "footerOpen": "открыть",
+    "footerClose": "закрыть"
+  },
+  "referenceCatalog": {
+    "cliSummary": "{commands} команд в {groups} группах.",
+    "cliHelpHint": "Запустите <code>kb --help</code> или <code>{groupHelp}</code>, чтобы увидеть команды установленных плагинов.",
+    "cliSearchPlaceholder": "Фильтр по команде, группе, описанию или флагу…",
+    "cliCount": "Показано {shown} из {total}",
+    "filterByGroup": "Фильтр по группе команд",
+    "allGroups": "Все",
+    "copyCommand": "Скопировать {cmd}",
+    "examplesLabel": "Примеры использования",
+    "copyExamples": "Скопировать примеры",
+    "errorsSummary": "{codes} кодов ошибок платформы в {areas} областях.",
+    "errorsSearchPlaceholder": "Фильтр по коду, области, HTTP-статусу или тексту…",
+    "errorsCount": "Показано {shown} из {total}",
+    "filterByArea": "Фильтр по области ошибок",
+    "allAreas": "Все",
+    "retryableYes": "можно повторить",
+    "retryableNo": "не повторять",
+    "hintLabel": "Подсказка",
+    "copyCode": "Скопировать {code}",
+    "sdkSummary": "{exports} публичных экспортов в {entrypoints} точках входа.",
+    "sdkSearchPlaceholder": "Фильтр по символу, пакету или типу…",
+    "sdkCount": "Показано {shown} из {total}",
+    "filterByKind": "Фильтр по виду экспорта",
+    "filterByPackage": "Фильтр по пакету",
+    "allPackages": "Все",
+    "kind_all": "Все",
+    "kind_value": "Значения",
+    "kind_type": "Типы",
+    "copyImport": "Скопировать import для {symbol}",
+    "clearFilter": "Сбросить фильтр",
+    "noMatches": "По этому запросу ничего не найдено."
+  },
+  "uiKit": {
+    "viewAria": "Режим превью компонента",
+    "preview": "Превью",
+    "code": "Код",
+    "props": "Пропсы",
+    "propsHint": "Изменения сразу обновляют превью и код",
+    "dark": "Тёмная",
+    "light": "Светлая",
+    "switchToLight": "Переключить на светлую тему",
+    "switchToDark": "Переключить на тёмную тему",
+    "copyCode": "Копировать код",
+    "copied": "Скопировано"
+  },
+  "studioScreen": {
+    "close": "Закрыть",
+    "expand": "Открыть",
+    "expandAria": "Увеличить скриншот",
+    "todoBadge": "TODO · скриншот",
+    "openFullscreenAria": "Открыть {title} на весь экран"
+  },
+  "c4Diagram": {
+    "copyMermaid": "Mermaid",
+    "copiedMermaid": "Скопировано",
+    "expand": "На весь экран",
+    "closeModal": "Закрыть",
+    "zoomIn": "Увеличить",
+    "zoomOut": "Уменьшить",
+    "resetZoom": "Сбросить масштаб",
+    "hintGraph": "Нажмите на любой узел, чтобы посмотреть пути и контракты.",
+    "hintSeq": "Нажмите на любой шаг, чтобы увидеть файлы, символы и гарантии.",
+    "hintFullscreenGraph": "Колесо — масштаб · Перетаскивание — панорама · Клик по узлу — детали · Esc — закрыть",
+    "hintFullscreenSeq": "Нажмите на шаг для деталей · Esc — закрыть",
+    "paths": "Пути",
+    "symbols": "Символы",
+    "close": "Сбросить выбор"
   }
 }

@@ -1,0 +1,46 @@
+---
+title: "Controlled Studio Agent"
+description: "Run project-scoped agent chats in Studio with isolated worktrees, explicit approvals, Skills, command allowlists, and layered AGENTS.md context."
+updatedAt: "2026-12-26"
+order: 7
+caseRefs: ["S-364", "S-369", "S-374"]
+keywords: ["studio agent", "worktree chat", "skills", "AGENTS.md", "mcp allowlist"]
+---
+
+`@kb-labs/agents` adds project-scoped agent chats inside Studio. Every conversation belongs to a single registered project, shows which files changed after each turn, and lets you review instructions, skills, and command permissions before a run begins.
+
+<StudioScreen
+  id="studio-agent-activity"
+  route="/activity"
+  title="Studio Agent & Activity Center"
+  layout="chat"
+  highlights="Project-scoped conversation stream with live diff summary|Isolated worktree vs project-checkout mode toggle|Human-only confirmation cards synced in Activity Center"
+  caption="Review edits, steer active runs, and approve sensitive actions inside Studio."
+/>
+
+## Choose the right chat mode
+
+| Mode | Where edits happen | Project MCP tools | Best for |
+| --- | --- | --- | --- |
+| **Isolated worktree** | Separate Git worktree branch | Omitted by design | Safe code changes you want to review before touching your main branch |
+| **Project checkout** | Your active repository checkout | Enabled | Tasks that need connected project MCP tools |
+
+## Manage agent context
+
+Open **Agent settings** in the project sidebar to control what the agent sees and can run:
+
+1. **Skills:** preview descriptions, toggle individual skills on or off, and insert them into prompts with `$`.
+2. **Instructions (`AGENTS.md`):** edit root and nested `AGENTS.md` files with live preview and token estimates.
+3. **Command permissions:** review and restrict allowed commands before execution starts.
+
+For shared MCP servers and snippets for external coding agents (Claude Code, Codex CLI, Cursor, Gemini CLI, AGY), open **`/admin/platform/mcp`** in Studio (see [Plugins & MCP](/en/use/plugins-and-mcp)).
+
+## Working with conversations
+
+- Conversations keep dedicated URLs, drafts, and attachments, and can be pinned, renamed, searched, or archived without losing history.
+- While a run is streaming, you can steer the agent immediately or queue a follow-up message.
+- Switching projects closes the previous event stream cleanly so chats from different repositories never mix.
+
+<AgentTask title="Audit project agent context" verify="kb marketplace plugins list --scope project --json">
+Confirm `@kb-labs/agents` is installed in this project. List root and nested `AGENTS.md` files, summarize enabled skills, and recommend whether the next edit should run in an isolated worktree chat or a project-checkout chat.
+</AgentTask>

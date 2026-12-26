@@ -19,7 +19,7 @@ only gate.
 It runs the installer and user-scenario Journey when that policy requires it; a
 required Journey must cover the declared scenarios and pass before the candidate
 can build. The contract and current gaps are listed in the [release journey
-coverage page](/guides/release-journey-coverage). Workspace unit verification and
+coverage page](qa/release-journey-coverage.md). Workspace unit verification and
 platform E2E also run against the exact candidate SHA.
 
 The workflow engine creates a release intent and dispatches the candidate
