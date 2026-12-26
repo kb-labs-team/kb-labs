@@ -24,13 +24,16 @@ interface GraphViewProps {
 
 export function GraphView({ run, events, onApprove }: GraphViewProps) {
   const { t } = useWorkflowStudioI18n();
-  const [selectedJobId, setSelectedJobId] = useState(run.jobs?.[0]?.id ?? '');
-  const jobIndex = Math.max(0, run.jobs?.findIndex((job) => job.id === selectedJobId) ?? 0);
-  const job = run.jobs?.[jobIndex];
+  const hasMultipleJobs = (run.jobs?.length ?? 0) > 1;
+  const [selectedJobId, setSelectedJobId] = useState(hasMultipleJobs ? '__all__' : (run.jobs?.[0]?.id ?? ''));
+  const showAllJobs = hasMultipleJobs && selectedJobId === '__all__';
+  const jobIndex = showAllJobs ? 'all' : Math.max(0, run.jobs?.findIndex((job) => job.id === selectedJobId) ?? 0);
+  const job = showAllJobs ? undefined : run.jobs?.[jobIndex as number];
   const { nodes, edges } = useWorkflowGraph(run, jobIndex);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
-  const selected = job?.steps.find((step) => step.id === selectedStepId) ?? null;
+  const allSteps = useMemo(() => run.jobs?.flatMap((item) => item.steps) ?? [], [run.jobs]);
+  const selected = (showAllJobs ? allSteps : (job?.steps ?? [])).find((step) => step.id === selectedStepId) ?? null;
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const visibleEdges = useMemo(
@@ -51,7 +54,8 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
     [edges, focusNodeId, selectedStepId],
   );
 
-  if (!job?.steps.length) {
+  const totalSteps = showAllJobs ? allSteps.length : (job?.steps.length ?? 0);
+  if (totalSteps === 0) {
     return (
       <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>
         {t('workflow.runDetail.noExecutionData', undefined, 'No execution data yet.')}
@@ -63,12 +67,17 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
 
   const activateNode = (nodeId: string) => {
     const stepId = stepIdFromNode(nodeId);
-    const step = job.steps.find((s) => s.id === stepId);
+    const pool = showAllJobs ? allSteps : (job?.steps ?? []);
+    const step = pool.find((s) => s.id === stepId);
     if (step) {
       setSelectedStepId(step.id);
       setDetailsOpen(true);
     }
   };
+
+  const regionJobName = showAllJobs ? run.name : (job?.jobName ?? run.name);
+  const fitKey = showAllJobs ? `all:${run.id}:${nodes.length}` : (job?.id ?? run.id);
+  const isCompactSingle = !showAllJobs && totalSteps === 1;
 
   const stepEvents = events.filter(
     (e) => e.stepId === selected?.id && (!e.jobId || e.jobId === selected?.jobId),
@@ -79,10 +88,12 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
 
   return (
     <div style={{ position: 'relative', marginTop: 14 }}>
-      {run.jobs?.length > 1 && (
+      {hasMultipleJobs && (
         <JobSelector
           jobs={run.jobs}
-          selectedJobId={job?.id ?? ''}
+          runStatus={run.status}
+          showAllOption
+          selectedJobId={selectedJobId}
           onSelect={(id) => {
             setSelectedJobId(id);
             setSelectedStepId(null);
@@ -116,27 +127,15 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
         </div>
       )}
       <div
-        key={job.id}
-        className={styles.canvas}
+        key={fitKey}
+        className={`${styles.canvas} ${isCompactSingle ? styles.canvasCompact : ''}`}
         role="region"
         aria-label={t(
           'workflow.graph.regionAria',
-          { jobName: job.jobName },
-          `Execution graph for ${job.jobName}`,
+          { jobName: regionJobName },
+          `Execution graph for ${regionJobName}`,
         )}
         tabIndex={0}
-        onKeyDownCapture={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') {
-            return;
-          }
-          const node = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node');
-          if (!node?.dataset.id) {
-            return;
-          }
-          event.preventDefault();
-          event.stopPropagation();
-          activateNode(node.dataset.id);
-        }}
         style={{
           border: '1px solid var(--border-primary)',
           borderRadius: 8,
@@ -145,6 +144,7 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
         }}
       >
         <UIGraphCanvas
+          className={styles.graphInner}
           nodes={nodes}
           edges={visibleEdges}
           nodeTypes={RUN_NODE_TYPES}
@@ -158,7 +158,7 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
           }}
           connectable={false}
           draggable={false}
-          fitKey={job.id}
+          fitKey={fitKey}
           labels={{
             zoomOut: t('canvas.zoomOut'),
             zoomIn: t('canvas.zoomIn'),
@@ -170,8 +170,8 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
             minimapToggle: t('canvas.minimapToggle'),
             ariaLabel: t(
               'workflow.graph.regionAria',
-              { jobName: job.jobName },
-              `Execution graph for ${job.jobName}`,
+              { jobName: regionJobName },
+              `Execution graph for ${regionJobName}`,
             ),
           }}
         />

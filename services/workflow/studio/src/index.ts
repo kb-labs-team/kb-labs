@@ -7,7 +7,6 @@ export {
   AuthoringApiError,
   createWorkflowAuthoringClient,
   isRedactedSentinel,
-  readCsrfTokenFromCookie,
   type AiProposalListResponse,
   type AiProposalSingleResponse,
   type AiProposalWire,

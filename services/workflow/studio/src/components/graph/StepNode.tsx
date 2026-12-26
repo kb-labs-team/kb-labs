@@ -17,6 +17,7 @@ import {
   type WorkflowGraphNodeData,
 } from '../../hooks/use-workflow-graph';
 import { formatWorkflowDuration } from '../shared/format-duration';
+import { translateWorkflowStatus } from '../shared/workflow-presentation';
 
 function formatDuration(ms?: number, locale?: string): string | null {
   return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null;
@@ -26,7 +27,7 @@ export function StepNode({ data, selected }: NodeProps) {
   const { locale, t } = useWorkflowStudioI18n();
   const nodeData = data as WorkflowGraphNodeData;
   const direction = (nodeData.__direction as UIGraphDirection | undefined) ?? 'TB';
-  const { stepRun, nodeType, iterations, maxIterations, branchCount } = nodeData;
+  const { stepRun, nodeType, jobName, iterations, maxIterations, branchCount } = nodeData;
   const metadata = stepRun.metadata as Record<string, unknown> | undefined;
   const presentation = getWorkflowStatusPresentation(stepRun.status, metadata);
   const { status, color, cssVar, icon } = presentation;
@@ -43,7 +44,9 @@ export function StepNode({ data, selected }: NodeProps) {
   const isWaitingEvent = status === 'waiting_event';
   const isWaitingChild = status === 'waiting_child';
   const hasBranches = isGate && (branchCount ?? 0) > 0;
-  const statusLabel = t(presentation.labelKey, undefined, presentation.fallbackLabel);
+  const statusLabel = status === 'success'
+    ? translateWorkflowStatus(status, t)
+    : t(presentation.labelKey, undefined, presentation.fallbackLabel);
 
   return (
     <div
@@ -82,6 +85,23 @@ export function StepNode({ data, selected }: NodeProps) {
     >
       <UIGraphHandle type="target" direction={direction} disabled />
       <UIGraphHandle type="source" direction={direction} disabled />
+
+      {jobName && (
+        <div
+          style={{
+            fontSize: 10,
+            fontWeight: 600,
+            letterSpacing: '0.02em',
+            color: 'var(--text-tertiary)',
+            marginBottom: 4,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {jobName}
+        </div>
+      )}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
         <span
@@ -135,7 +155,7 @@ export function StepNode({ data, selected }: NodeProps) {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-        <span style={{ fontSize: 12, color, textTransform: 'capitalize' }}>{statusLabel}</span>
+        <span style={{ fontSize: 12, color }}>{statusLabel}</span>
         {formatDuration(stepRun.durationMs, locale) && (
           <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
             {formatDuration(stepRun.durationMs, locale)}

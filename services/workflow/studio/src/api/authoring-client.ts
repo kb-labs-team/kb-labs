@@ -1,3 +1,4 @@
+import { StudioApiError, studioFetch } from '@kb-labs/sdk/studio';
 import {
   AUTHORING_ROUTES,
   AiProposalListResponseSchema,
@@ -47,6 +48,8 @@ import {
   type WorkflowSourcePatch,
   type WorkflowSourceResponse,
 } from '@kb-labs/workflow-contracts/authoring';
+import type { WorkflowStatusMetadata } from '@kb-labs/workflow-contracts/authoring';
+import type { CronInfo } from '@kb-labs/workflow-contracts/rest-api';
 import { projectWorkflowRoute } from '@kb-labs/workflow-contracts/routes';
 
 export type {
@@ -116,6 +119,8 @@ export interface WorkflowRunStepRecord {
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
+  metadata?: WorkflowStatusMetadata | null;
+  spec?: { id?: string };
   error?: unknown;
 }
 
@@ -126,6 +131,7 @@ export interface WorkflowRunJobRecord {
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
+  metadata?: WorkflowStatusMetadata | null;
   steps?: WorkflowRunStepRecord[];
 }
 
@@ -152,24 +158,27 @@ export interface WorkflowRunDetailResponse {
   run: WorkflowRunSummary;
 }
 
+/**
+ * Project event-inbox subscription DTO aligned with gateway `SubscriptionRecord`
+ * (`services/gateway/contracts/src/event-inbox.ts`). Kept local to avoid
+ * adding a cross-service dependency from `@kb-labs/workflow-studio` onto
+ * `@kb-labs/gateway-contracts`.
+ */
 export interface ProjectTriggerRecord {
-  id?: string;
+  subscriptionId: string;
   name?: string;
-  event?: string;
-  workflowId?: string;
-  targetWorkflowId?: string;
-  enabled?: boolean;
-  source?: string;
+  description?: string;
+  enabled: boolean;
+  source: string;
+  event: string;
+  workflowRef: string;
 }
 
-export interface ProjectCronRecord {
-  id: string;
-  schedule: string;
-  target?: { workflowId?: string; handler?: string };
-  enabled?: boolean;
-  timezone?: string;
-  nextFireAt?: string;
-}
+/**
+ * Project cron schedule DTO aligned with workflow `CronInfo`
+ * (`services/workflow/contracts/src/rest-api.ts`).
+ */
+export type ProjectCronRecord = CronInfo;
 
 export interface ProjectTriggersResponse {
   triggers: ProjectTriggerRecord[];
@@ -252,8 +261,15 @@ export interface WorkflowAuthoringClient {
     body?: { fromStepId?: string; env?: Record<string, string> },
   ): Promise<RunDispatchResponse>;
   listCatalogWorkflows(): Promise<CatalogWorkflowListResponse>;
-  listWorkflowRuns(workflowId: string, limit?: number): Promise<WorkflowRunListResponse>;
-  getRunDetail(runId: string): Promise<WorkflowRunDetailResponse>;
+  listWorkflowRuns(
+    workflowId: string,
+    limit?: number,
+    options?: { signal?: AbortSignal },
+  ): Promise<WorkflowRunListResponse>;
+  getRunDetail(
+    runId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<WorkflowRunDetailResponse>;
   startWorkflowRun(
     workflowId: string,
     inputs?: Record<string, unknown>,
@@ -269,43 +285,6 @@ export interface CreateAuthoringClientOptions {
   headers?: Record<string, string>;
 }
 
-const CSRF_COOKIE_NAMES = ['kb_csrf', 'csrf-token'] as const;
-
-export function readCsrfTokenFromCookie(cookieString?: string): string | null {
-  const source =
-    cookieString ?? (typeof document !== 'undefined' ? document.cookie : '');
-  if (!source) {
-    return null;
-  }
-  const pairs = source.split(';');
-  for (const name of CSRF_COOKIE_NAMES) {
-    for (const pair of pairs) {
-      const idx = pair.indexOf('=');
-      if (idx === -1) {
-        continue;
-      }
-      const key = pair.slice(0, idx).trim();
-      if (key === name) {
-        const rawVal = pair.slice(idx + 1).trim();
-        if (!rawVal) {
-          continue;
-        }
-        try {
-          return decodeURIComponent(rawVal);
-        } catch {
-          return rawVal;
-        }
-      }
-    }
-  }
-  return null;
-}
-
-function isMutatingMethod(method?: string): boolean {
-  const upper = (method ?? 'GET').toUpperCase();
-  return upper === 'POST' || upper === 'PUT' || upper === 'DELETE' || upper === 'PATCH';
-}
-
 function fillRouteTemplate(
   template: string,
   params: Record<string, string>,
@@ -319,14 +298,10 @@ function fillRouteTemplate(
   });
 }
 
-function buildRouteUrl(options: CreateAuthoringClientOptions, relPath: string): string {
-  const path = options.projectId
+function buildRoutePath(options: CreateAuthoringClientOptions, relPath: string): string {
+  return options.projectId
     ? projectWorkflowRoute(options.projectId, relPath)
     : `/api/v1${relPath}`;
-  if (!options.baseUrl) {
-    return path;
-  }
-  return `${options.baseUrl.replace(/\/+$/, '')}${path}`;
 }
 
 interface RawEnvelope<T> {
@@ -371,98 +346,107 @@ function extractConflict(body: RawEnvelope<unknown>): SaveConflictDetails | unde
   };
 }
 
-function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string): boolean {
-  const lower = name.toLowerCase();
-  return Object.keys(headers).some((k) => k.toLowerCase() === lower);
-}
-
 interface ResponseSchema<T> {
   safeParse(input: unknown): { success: true; data: T } | { success: false; error: { message: string } };
 }
 
+/**
+ * Runtime contract check for run-dispatch responses (`startWorkflowRun`,
+ * `rerunRun`, `restartRun`) ensuring a nonempty `runId` while keeping any
+ * extra server fields intact (passthrough semantics).
+ * Uses `ResponseSchema<T>` directly because `zod` is not a direct dependency
+ * of `@kb-labs/workflow-studio`.
+ */
+const RunDispatchResponseSchema: ResponseSchema<RunDispatchResponse> = {
+  safeParse(input: unknown) {
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      return {
+        success: false,
+        error: { message: 'Expected an object with a nonempty runId string.' },
+      };
+    }
+    const candidate = input as Record<string, unknown>;
+    if (typeof candidate.runId !== 'string' || candidate.runId.trim().length === 0) {
+      return {
+        success: false,
+        error: { message: 'runId must be a nonempty string.' },
+      };
+    }
+    return {
+      success: true,
+      data: input as RunDispatchResponse,
+    };
+  },
+};
+
 async function requestJson<T>(
-  fetchImpl: typeof fetch,
-  url: string,
+  options: CreateAuthoringClientOptions,
+  path: string,
   init: RequestInit,
   schema?: ResponseSchema<T>,
 ): Promise<T> {
-  const mergedHeaders: Record<string, string> = {};
-  if (init.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)) {
-    Object.assign(mergedHeaders, init.headers);
-  }
-  if (isMutatingMethod(init.method) && !hasHeaderCaseInsensitive(mergedHeaders, 'x-csrf-token')) {
-    const csrfToken = readCsrfTokenFromCookie();
-    if (csrfToken) {
-      mergedHeaders['x-csrf-token'] = csrfToken;
-    }
-  }
+  let payload: T;
 
-  const response = await fetchImpl(url, {
-    ...init,
-    credentials: 'include',
-    headers: mergedHeaders,
-  });
-
-  let parsed: RawEnvelope<T> | null = null;
   try {
-    parsed = (await response.json()) as RawEnvelope<T>;
-  } catch {
-    parsed = null;
-  }
-
-  if (!response.ok || parsed?.ok === false) {
-    const code =
-      parsed?.code ??
-      parsed?.error?.code ??
-      (response.status === 409
-        ? 'CONFLICT'
-        : response.status === 422
-          ? 'UNPROCESSABLE_ENTITY'
-          : `HTTP_${response.status}`);
-    const message =
-      parsed?.error?.message ??
-      (response.status === 409
-        ? 'Workflow source has changed externally.'
-        : `Request failed with HTTP ${response.status}`);
-
-    const details = parsed?.error?.details;
-    const validationIssues =
-      parsed?.validationIssues ??
-      (Array.isArray(details?.validationIssues)
-        ? (details.validationIssues as GraphValidationIssue[])
-        : undefined);
-    const unsupportedConstructs =
-      parsed?.unsupportedConstructs ??
-      (Array.isArray(details?.unsupportedConstructs)
-        ? (details.unsupportedConstructs as UnsupportedYamlConstruct[])
-        : undefined);
-    const plan =
-      parsed?.plan ??
-      (details?.plan && typeof details.plan === 'object'
-        ? (details.plan as StagedSavePlan)
-        : undefined);
-
-    throw new AuthoringApiError({
-      status: response.status,
-      code,
-      message,
-      conflict: response.status === 409 && parsed ? extractConflict(parsed) : undefined,
-      validationIssues,
-      unsupportedConstructs,
-      plan,
+    payload = await studioFetch<T>(path, {
+      ...init,
+      baseUrl: options.baseUrl,
+      fetchImpl: options.fetchImpl,
     });
-  }
+  } catch (err) {
+    if (err instanceof StudioApiError) {
+      const status = err.status;
+      const body =
+        err.payload && typeof err.payload === 'object'
+          ? (err.payload as RawEnvelope<T>)
+          : undefined;
+      const details = body?.error?.details;
+      const code =
+        body?.code ??
+        body?.error?.code ??
+        err.code ??
+        (status === 409
+          ? 'CONFLICT'
+          : status === 422
+            ? 'UNPROCESSABLE_ENTITY'
+            : `HTTP_${status}`);
+      const message =
+        body?.error?.message ??
+        (status === 409 ? 'Workflow source has changed externally.' : err.message);
+      const validationIssues =
+        body?.validationIssues ??
+        (Array.isArray(details?.validationIssues)
+          ? (details.validationIssues as GraphValidationIssue[])
+          : undefined);
+      const unsupportedConstructs =
+        body?.unsupportedConstructs ??
+        (Array.isArray(details?.unsupportedConstructs)
+          ? (details.unsupportedConstructs as UnsupportedYamlConstruct[])
+          : undefined);
+      const plan =
+        body?.plan ??
+        (details?.plan && typeof details.plan === 'object'
+          ? (details.plan as StagedSavePlan)
+          : undefined);
 
-  const payload =
-    parsed && typeof parsed === 'object' && 'data' in parsed && parsed.data !== undefined
-      ? parsed.data
-      : parsed;
+      throw new AuthoringApiError({
+        status,
+        code,
+        message,
+        conflict: status === 409 && body ? extractConflict(body) : undefined,
+        validationIssues,
+        unsupportedConstructs,
+        plan,
+      });
+    }
+    throw err;
+  }
 
   if (schema) {
     const validated = schema.safeParse(payload);
     if (!validated.success) {
       throw new AuthoringApiError({
-        status: response.status,
+        status: 200,
         code: 'WIRE_CONTRACT_MISMATCH',
         message: `Response failed canonical wire contract validation: ${validated.error.message}`,
       });
@@ -470,7 +454,7 @@ async function requestJson<T>(
     return validated.data;
   }
 
-  return payload as T;
+  return payload;
 }
 
 export function isRedactedSentinel(value: unknown): value is RedactedSentinel {
@@ -487,7 +471,6 @@ export function isRedactedSentinel(value: unknown): value is RedactedSentinel {
 export function createWorkflowAuthoringClient(
   options: CreateAuthoringClientOptions = {},
 ): WorkflowAuthoringClient {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const baseHeaders: Record<string, string> = {
     Accept: 'application/json',
     ...options.headers,
@@ -500,9 +483,9 @@ export function createWorkflowAuthoringClient(
 
   return {
     listWorkflows(): Promise<WorkflowAuthoringListResponse> {
-      const url = buildRouteUrl(options, AUTHORING_ROUTES.LIST);
+      const url = buildRoutePath(options, AUTHORING_ROUTES.LIST);
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'GET', headers: baseHeaders },
         WorkflowAuthoringListResponseSchema,
@@ -510,12 +493,12 @@ export function createWorkflowAuthoringClient(
     },
 
     getSource(workflowId: string): Promise<WorkflowSourceResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.SOURCE, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'GET', headers: baseHeaders },
         WorkflowSourceResponseSchema,
@@ -526,12 +509,12 @@ export function createWorkflowAuthoringClient(
       workflowId: string,
       request: PatchPreviewRequest,
     ): Promise<PatchPreviewResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.PATCH_PREVIEW, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(request) },
         PatchPreviewResponseSchema,
@@ -539,12 +522,12 @@ export function createWorkflowAuthoringClient(
     },
 
     savePlan(workflowId: string, request: SavePlanRequest): Promise<SavePlanResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.SAVE_PLAN, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(request) },
         SavePlanResponseSchema,
@@ -552,12 +535,12 @@ export function createWorkflowAuthoringClient(
     },
 
     dryRun(workflowId: string, request: DryRunRequest): Promise<DryRunResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.DRY_RUN, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(request) },
         DryRunResponseSchema,
@@ -565,12 +548,12 @@ export function createWorkflowAuthoringClient(
     },
 
     getPins(workflowId: string): Promise<PinListResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.PINS, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'GET', headers: baseHeaders },
         PinListResponseSchema,
@@ -582,12 +565,12 @@ export function createWorkflowAuthoringClient(
       nodeKey: string,
       body: PutPinRequest,
     ): Promise<PinSingleResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.PIN_DETAIL, { id: workflowId, nodeKey }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'PUT', headers: jsonPostHeaders, body: JSON.stringify(body) },
         PinSingleResponseSchema,
@@ -595,12 +578,12 @@ export function createWorkflowAuthoringClient(
     },
 
     deletePin(workflowId: string, nodeKey: string): Promise<PinDeleteResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.PIN_DETAIL, { id: workflowId, nodeKey }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'DELETE', headers: baseHeaders },
         PinDeleteResponseSchema,
@@ -608,12 +591,12 @@ export function createWorkflowAuthoringClient(
     },
 
     testStep(workflowId: string, body: TestStepRequest): Promise<TestStepResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.TEST_STEP, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
         TestStepResponseSchema,
@@ -621,12 +604,12 @@ export function createWorkflowAuthoringClient(
     },
 
     listAiProposals(workflowId: string): Promise<AiProposalListResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSALS, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'GET', headers: baseHeaders },
         AiProposalListResponseSchema,
@@ -637,12 +620,12 @@ export function createWorkflowAuthoringClient(
       workflowId: string,
       body: CreateAiProposalRequest,
     ): Promise<AiProposalSingleResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSALS, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
         AiProposalSingleResponseSchema,
@@ -654,12 +637,12 @@ export function createWorkflowAuthoringClient(
       proposalId: string,
       body: ReviewAiProposalRequest,
     ): Promise<AiProposalSingleResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSAL_REVIEW, { id: workflowId, proposalId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
         AiProposalSingleResponseSchema,
@@ -671,12 +654,12 @@ export function createWorkflowAuthoringClient(
       proposalId: string,
       body: ApproveAiProposalRequest,
     ): Promise<AiProposalSingleResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.AI_PROPOSAL_APPROVE, { id: workflowId, proposalId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
         AiProposalSingleResponseSchema,
@@ -687,12 +670,12 @@ export function createWorkflowAuthoringClient(
       workflowId: string,
       body: RerunCompatibilityRequest,
     ): Promise<RerunCompatibilityResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.RERUN_COMPATIBILITY, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
         RerunCompatibilityResponseSchema,
@@ -703,12 +686,12 @@ export function createWorkflowAuthoringClient(
       workflowId: string,
       body: PublishPreviewRequest,
     ): Promise<PublishPreviewResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         fillRouteTemplate(AUTHORING_ROUTES.PUBLISH_PREVIEW, { id: workflowId }),
       );
       return requestJson(
-        fetchImpl,
+        options,
         url,
         { method: 'POST', headers: jsonPostHeaders, body: JSON.stringify(body) },
         PublishPreviewResponseSchema,
@@ -719,51 +702,70 @@ export function createWorkflowAuthoringClient(
       runId: string,
       body: { failedOnly?: boolean } = {},
     ): Promise<RunDispatchResponse> {
-      const url = buildRouteUrl(options, `/runs/${encodeURIComponent(runId)}/rerun`);
-      return requestJson<RunDispatchResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: jsonPostHeaders,
-        body: JSON.stringify(body),
-      });
+      const url = buildRoutePath(options, `/runs/${encodeURIComponent(runId)}/rerun`);
+      return requestJson<RunDispatchResponse>(
+        options,
+        url,
+        {
+          method: 'POST',
+          headers: jsonPostHeaders,
+          body: JSON.stringify(body),
+        },
+        RunDispatchResponseSchema,
+      );
     },
 
     restartRun(
       runId: string,
       body: { fromStepId?: string; env?: Record<string, string> } = {},
     ): Promise<RunDispatchResponse> {
-      const url = buildRouteUrl(options, `/runs/${encodeURIComponent(runId)}/restart`);
-      return requestJson<RunDispatchResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: jsonPostHeaders,
-        body: JSON.stringify(body),
-      });
+      const url = buildRoutePath(options, `/runs/${encodeURIComponent(runId)}/restart`);
+      return requestJson<RunDispatchResponse>(
+        options,
+        url,
+        {
+          method: 'POST',
+          headers: jsonPostHeaders,
+          body: JSON.stringify(body),
+        },
+        RunDispatchResponseSchema,
+      );
     },
 
     listCatalogWorkflows(): Promise<CatalogWorkflowListResponse> {
-      const url = buildRouteUrl(options, '/workflows');
-      return requestJson<CatalogWorkflowListResponse>(fetchImpl, url, {
+      const url = buildRoutePath(options, '/workflows');
+      return requestJson<CatalogWorkflowListResponse>(options, url, {
         method: 'GET',
         headers: baseHeaders,
       });
     },
 
-    listWorkflowRuns(workflowId: string, limit = 20): Promise<WorkflowRunListResponse> {
+    listWorkflowRuns(
+      workflowId: string,
+      limit = 20,
+      callOptions?: { signal?: AbortSignal },
+    ): Promise<WorkflowRunListResponse> {
       const qs = `?limit=${encodeURIComponent(String(limit))}`;
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         `/workflows/${encodeURIComponent(workflowId)}/runs${qs}`,
       );
-      return requestJson<WorkflowRunListResponse>(fetchImpl, url, {
+      return requestJson<WorkflowRunListResponse>(options, url, {
         method: 'GET',
         headers: baseHeaders,
+        signal: callOptions?.signal,
       });
     },
 
-    getRunDetail(runId: string): Promise<WorkflowRunDetailResponse> {
-      const url = buildRouteUrl(options, `/runs/${encodeURIComponent(runId)}`);
-      return requestJson<WorkflowRunDetailResponse>(fetchImpl, url, {
+    getRunDetail(
+      runId: string,
+      callOptions?: { signal?: AbortSignal },
+    ): Promise<WorkflowRunDetailResponse> {
+      const url = buildRoutePath(options, `/runs/${encodeURIComponent(runId)}`);
+      return requestJson<WorkflowRunDetailResponse>(options, url, {
         method: 'GET',
         headers: baseHeaders,
+        signal: callOptions?.signal,
       });
     },
 
@@ -771,28 +773,33 @@ export function createWorkflowAuthoringClient(
       workflowId: string,
       inputs: Record<string, unknown> = {},
     ): Promise<RunDispatchResponse> {
-      const url = buildRouteUrl(
+      const url = buildRoutePath(
         options,
         `/workflows/${encodeURIComponent(workflowId)}/runs`,
       );
-      return requestJson<RunDispatchResponse>(fetchImpl, url, {
-        method: 'POST',
-        headers: jsonPostHeaders,
-        body: JSON.stringify({ inputs }),
-      });
+      return requestJson<RunDispatchResponse>(
+        options,
+        url,
+        {
+          method: 'POST',
+          headers: jsonPostHeaders,
+          body: JSON.stringify({ inputs }),
+        },
+        RunDispatchResponseSchema,
+      );
     },
 
     listProjectTriggers(): Promise<ProjectTriggersResponse> {
-      const url = buildRouteUrl(options, '/triggers');
-      return requestJson<ProjectTriggersResponse>(fetchImpl, url, {
+      const url = buildRoutePath(options, '/triggers');
+      return requestJson<ProjectTriggersResponse>(options, url, {
         method: 'GET',
         headers: baseHeaders,
       });
     },
 
     listProjectCrons(): Promise<ProjectCronsResponse> {
-      const url = buildRouteUrl(options, '/crons');
-      return requestJson<ProjectCronsResponse>(fetchImpl, url, {
+      const url = buildRoutePath(options, '/crons');
+      return requestJson<ProjectCronsResponse>(options, url, {
         method: 'GET',
         headers: baseHeaders,
       });

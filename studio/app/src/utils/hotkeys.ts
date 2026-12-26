@@ -26,7 +26,6 @@ export interface StudioShortcutSpec {
     | 'goDashboard'
     | 'goActivity'
     | 'goProjects'
-    | 'goWorkflows'
     | 'goMarketplace'
     | 'goLogs'
     | 'goSettings';
@@ -141,17 +140,6 @@ export const STUDIO_SHORTCUTS: readonly StudioShortcutSpec[] = [
     macDisplay: 'G P',
     otherDisplay: 'G P',
     path: '/projects',
-  },
-  {
-    id: 'goWorkflows',
-    label: 'Workflows',
-    group: 'go-to',
-    scope: 'shell-core-only',
-    sequencePrefix: 'KeyG',
-    code: 'KeyW',
-    macDisplay: 'G W',
-    otherDisplay: 'G W',
-    path: '/p/workflows/runs',
   },
   {
     id: 'goMarketplace',

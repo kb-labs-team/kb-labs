@@ -77,6 +77,11 @@
       "unavailableDescription": "Studio could not load registered projects. Retry to try again.",
       "preparing": "Preparing your project…"
     },
+    "registry": {
+      "unavailableTitle": "Could not load Studio registry",
+      "unavailableDescription": "Studio could not load plugin routes. Retry to try again.",
+      "retry": "Retry"
+    },
     "statusBar": {
       "connected": "Connected",
       "disconnected": "Disconnected",
@@ -199,7 +204,6 @@
         "goDashboard": "Dashboard",
         "goActivity": "Activity",
         "goProjects": "Projects",
-        "goWorkflows": "Workflows",
         "goMarketplace": "Marketplace",
         "goLogs": "Logs",
         "goSettings": "Settings"
@@ -262,14 +266,6 @@
       "sessions": "Sessions",
       "changePassword": "Change password",
       "projectAccess": "Project access"
-    },
-    "workflowTabs": {
-      "runs": "Runs",
-      "definitions": "Definitions",
-      "jobs": "Jobs",
-      "triggers": "Triggers",
-      "crons": "Crons",
-      "studio": "Studio"
     },
     "observabilityTabs": {
       "metrics": "Metrics",

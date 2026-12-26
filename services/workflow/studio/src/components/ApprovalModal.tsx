@@ -62,7 +62,7 @@ export function ApprovalModal({
         </Paragraph>
       )}
 
-      {contextData && Object.keys(contextData).length > 0 && (
+      {contextData && Object.keys(contextData).length > 0 ? (
         <div style={{ marginBottom: 16 }}>
           <Title level={5} style={{ marginBottom: 8 }}>{t('workflow.approval.context', undefined, 'Context')}</Title>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -75,6 +75,13 @@ export function ApprovalModal({
               </div>
             ))}
           </div>
+        </div>
+      ) : step && (
+        <div style={{ marginBottom: 16, padding: '10px 12px', borderRadius: 6, background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 2 }}>
+            {t('workflow.approval.stepLabel', undefined, 'Approval step')}
+          </Text>
+          <Text strong>{step.spec?.summary ?? step.name}</Text>
         </div>
       )}
 

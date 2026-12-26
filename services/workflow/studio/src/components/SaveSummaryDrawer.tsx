@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import {
   UIAlert,
   UIButton,
+  UICodeBlock,
   UIDrawer,
   UITag,
 } from '@kb-labs/sdk/studio';
@@ -216,23 +217,18 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
           {diffLines.length === 0 ? (
             <div className={styles.stepSublabel}>{t('save.noChanges')}</div>
           ) : (
-            <pre className={styles.diffPre}>
-              {diffLines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={
-                    line.kind === 'add'
-                      ? styles.diffLineAdd
-                      : line.kind === 'remove'
-                        ? styles.diffLineRemove
-                        : undefined
-                  }
-                >
-                  {line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}
-                  {line.text}
-                </div>
-              ))}
-            </pre>
+            <UICodeBlock
+              code={diffLines
+                .map(
+                  (line) =>
+                    `${line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}${line.text}`,
+                )
+                .join('\n')}
+              copyable
+              wrappable
+              defaultWrap
+              maxHeight={260}
+            />
           )}
         </section>
 

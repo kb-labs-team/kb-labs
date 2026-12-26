@@ -83,6 +83,25 @@ function reorderKeys(
   return next;
 }
 
+function findMatchingItem(
+  items: NavigationItem[],
+  predicate: (item: NavigationItem) => boolean,
+): NavigationItem | undefined {
+  for (const item of items) {
+    if (predicate(item)) {
+      return item;
+    }
+    const child = findMatchingItem(item.children ?? [], predicate);
+    if (child) {
+      return child;
+    }
+  }
+}
+
+function isFederatedPluginItem(item: NavigationItem): boolean {
+  return item.key.startsWith('plugin-') && Boolean(firstPath(item));
+}
+
 export interface KBMobileChromeProps {
   sidebarProps: Omit<KBSidebarProps, 'collapsed' | 'onCollapse'>;
 }
@@ -478,7 +497,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   // ── Pinned-first Bottom Tab Bar (5 slots) ───────────────────────────
   const homeItem = findItem(items, 'home');
   const activityItem = findItem(items, 'activity');
-  const workflowsItem = findItem(items, 'workflows');
+  const primaryPluginItem = findMatchingItem(items, isFederatedPluginItem);
   const observabilityItem = findItem(items, 'observability');
   const appsItem = findItem(items, 'apps');
 
@@ -534,14 +553,15 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   }
 
   if (tabs.length < 3) {
-    const fallback = workflowsItem ?? observabilityItem;
+    const fallback = primaryPluginItem ?? observabilityItem;
     if (fallback) {
-      const isActive = activeRailKey === fallback.key && !appsOpen && !menuOpen;
+      const isActive = containsItem(fallback, activeRailKey) && !appsOpen && !menuOpen;
       tabs.push({
         key: fallback.key,
-        label: fallback.label,
+        label: t(`nav.short.${fallback.key}`, undefined, fallback.label),
         icon: <RailIcon item={fallback} />,
         active: isActive,
+        attention: fallback.attentionLabel,
         onPress: () => {
           if (isActive && hasContextDrawer) {
             setContextOpen(true);

@@ -106,15 +106,23 @@ export function UIGraphEdge({
     labelY = ly;
   }
 
-  const showActions = isHovered && (Boolean(edgeData.onInsert) || Boolean(edgeData.onRemove));
+  const hasActions = Boolean(edgeData.onInsert) || Boolean(edgeData.onRemove);
+  const showActions = isHovered && hasActions;
   const showPill = Boolean(edgeData.label) || showActions;
+  const isInteractive = hasActions;
 
   const handleEnter = () => {
+    if (!isInteractive) {
+      return;
+    }
     setSelfHovered(true);
     edgeData.onHoverChange?.(id);
   };
 
   const handleLeave = () => {
+    if (!isInteractive) {
+      return;
+    }
     setSelfHovered(false);
     edgeData.onHoverChange?.(null);
   };
@@ -123,9 +131,13 @@ export function UIGraphEdge({
 
   return (
     <g
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
-      style={{ opacity, transition: 'opacity 140ms ease-out' }}
+      onMouseEnter={isInteractive ? handleEnter : undefined}
+      onMouseLeave={isInteractive ? handleLeave : undefined}
+      style={{
+        opacity,
+        transition: 'opacity 140ms ease-out',
+        pointerEvents: isInteractive ? undefined : 'none',
+      }}
       data-testid={`edge-${id}`}
       data-edge-variant={variant}
     >
@@ -143,18 +155,21 @@ export function UIGraphEdge({
         </marker>
       </defs>
 
-      {/* Wide transparent hit area so hovering/clicking edges is effortless */}
-      <path
-        d={path}
-        fill="none"
-        stroke="transparent"
-        strokeWidth={18}
-        className={styles.edgeHitPath}
-      />
+      {/* Wide transparent hit area only on interactive edges so read-only overlays never occlude node clicks */}
+      {isInteractive && (
+        <path
+          d={path}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={18}
+          className={styles.edgeHitPath}
+        />
+      )}
 
       <BaseEdge
         id={id}
         path={path}
+        interactionWidth={0}
         markerEnd={markerEnd ?? `url(#${markerId})`}
         className={edgeData.animated ? styles.edgeAnimated : undefined}
         style={{

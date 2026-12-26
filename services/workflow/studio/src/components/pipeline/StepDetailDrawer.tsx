@@ -7,32 +7,15 @@ import { useWorkflowStudioI18n } from '../../i18n/messages';
 import { useMemo, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useFormatters } from '@kb-labs/sdk/studio';
-import { UIDrawer, UIButton, UITabs, UIJsonViewer, UITypographyText } from '@kb-labs/sdk/studio';
+import { UIAccordion, UIButton, UICopyButton, UIDrawer, UIJsonViewer, UITabs, UITypographyText } from '@kb-labs/sdk/studio';
 import type { UITabItem } from '@kb-labs/sdk/studio';
 import type { StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { formatWorkflowDate } from '../shared/format-date'
 import { formatWorkflowDuration } from '../shared/format-duration'
+import { translateWorkflowStatus } from '../shared/workflow-presentation'
 
 const Text = UITypographyText
-
-const STATUS_LABEL_KEY: Record<string, string> = {
-  queued:           'workflow.status.queued',
-  running:          'workflow.status.runningEllipsis',
-  success:          'workflow.status.completed',
-  failed:           'workflow.status.failed',
-  cancelled:        'workflow.status.cancelled',
-  skipped:          'workflow.status.skipped',
-  waiting_approval: 'workflow.status.waitingApprovalDecision' }
-
-const STATUS_LABEL: Record<string, string> = {
-  queued:           'Queued',
-  running:          'Running...',
-  success:          'Completed',
-  failed:           'Failed',
-  cancelled:        'Cancelled',
-  skipped:          'Skipped',
-  waiting_approval: 'Waiting for your decision' }
 
 const STATUS_COLOR: Record<string, string> = {
   queued:           'var(--text-tertiary)',
@@ -137,44 +120,55 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
   const hasData = dataOutputs !== null
 
   const logContent = (
-    <details open style={{ fontFamily: 'monospace', fontSize: 12 }}>
-      <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontFamily: 'var(--font-body)', fontSize: 13, marginBottom: 8 }}>
-        {lines.length > 0
-          ? t(
-              'workflow.runDetail.stepPanel.capturedOutputLines',
-              { count: lines.length },
-              `Captured output (${lines.length} lines)`,
-            )
-          : t('workflow.runDetail.stepPanel.capturedOutput', undefined, 'Captured output')}
-      </summary>
-      {lines.length > 0 ? (
-        <pre ref={logRef} style={{
-          margin: 0,
-          padding: '8px 12px',
-          background: 'var(--bg-secondary)',
-          color: 'var(--text-primary)',
-          borderRadius: 4,
-          overflow: 'auto',
-          maxHeight: 500,
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-          lineHeight: 1.6 }}>
-          {lines.map((l, i) => (
-            <span key={i}>
-              {l.time && <span style={{ color: 'var(--text-tertiary)', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
-              <span style={l.stream === 'stderr' ? { color: 'var(--error-text)' } : undefined}>{l.text}</span>{'\n'}
-            </span>
-          ))}
-        </pre>
-      ) : (
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          {step?.status === 'running' ? t('workflow.runDetail.stepPanel.waitingForOutput', undefined, 'Waiting for output...') :
-           step?.status === 'queued' ? t('workflow.runDetail.stepPanel.notStartedYet', undefined, 'Not started yet') :
-           step?.status === 'waiting_approval' ? t('workflow.status.waitingForApproval', undefined, 'Waiting for approval') :
-           t('workflow.runDetail.stepPanel.noOutput', undefined, 'No output')}
-        </Text>
-      )}
-    </details>
+    <UIAccordion
+      ghost
+      size="small"
+      defaultActiveKey={['logs']}
+      items={[
+        {
+          key: 'logs',
+          label: lines.length > 0
+            ? t(
+                'workflow.runDetail.stepPanel.capturedOutputLines',
+                { count: lines.length },
+                `Captured output (${lines.length} lines)`,
+              )
+            : t('workflow.runDetail.stepPanel.capturedOutput', undefined, 'Captured output'),
+          extra: lines.length > 0 ? (
+            <UICopyButton value={() => lines.map(l => l.text).join('\n')} size="small" />
+          ) : undefined,
+          children: lines.length > 0 ? (
+            <pre ref={logRef} style={{
+              margin: 0,
+              padding: '8px 12px',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              borderRadius: 4,
+              overflow: 'auto',
+              maxHeight: 500,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              fontFamily: 'monospace',
+              fontSize: 12,
+              lineHeight: 1.6 }}>
+              {lines.map((l, i) => (
+                <span key={i}>
+                  {l.time && <span style={{ color: 'var(--text-tertiary)', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
+                  <span style={l.stream === 'stderr' ? { color: 'var(--error-text)' } : undefined}>{l.text}</span>{'\n'}
+                </span>
+              ))}
+            </pre>
+          ) : (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {step?.status === 'running' ? t('workflow.runDetail.stepPanel.waitingForOutput', undefined, 'Waiting for output...') :
+               step?.status === 'queued' ? t('workflow.runDetail.stepPanel.notStartedYet', undefined, 'Not started yet') :
+               step?.status === 'waiting_approval' ? t('workflow.status.waitingForApproval', undefined, 'Waiting for approval') :
+               t('workflow.runDetail.stepPanel.noOutput', undefined, 'No output')}
+            </Text>
+          ),
+        },
+      ]}
+    />
   )
 
   const tabItems: UITabItem[] = [
@@ -186,9 +180,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
 
   const statusKey = step?.status ?? 'queued'
   const statusColor = STATUS_COLOR[statusKey]
-  const statusLabel = STATUS_LABEL_KEY[statusKey]
-    ? t(STATUS_LABEL_KEY[statusKey], undefined, STATUS_LABEL[statusKey] ?? statusKey)
-    : statusKey
+  const statusLabel = translateWorkflowStatus(statusKey, t)
   const duration = formatDuration(step?.durationMs, locale)
   const command = step?.resolvedInputs?.command ?? step?.spec?.with?.command
 

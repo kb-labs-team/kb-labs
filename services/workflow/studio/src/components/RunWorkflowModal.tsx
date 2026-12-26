@@ -10,6 +10,7 @@ import { useWorkflowStudioI18n } from '../i18n/messages';
 import * as React from 'react';
 import { UIModal, UIButton, UISpace, UITypographyText, UIInput, UIInputTextArea, UIInputNumber, UISwitch, UISelect, UIIcon } from '@kb-labs/sdk/studio';
 import type { WorkflowInfo } from '@kb-labs/workflow-contracts';
+import { presentWorkflowIdentity } from './shared/workflow-presentation';
 
 type InputField = NonNullable<WorkflowInfo['inputs']>[string];
 
@@ -316,10 +317,26 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
             value={selectedId}
             onChange={(val) => setSelectedId(val as string)}
             showSearch
-            options={workflowList.map((w) => ({
-              label: w.name,
-              value: w.id,
-              description: w.description }))}
+            filterOption={(input, option) => {
+              const q = input.toLowerCase();
+              const hay = `${String(option?.label ?? '')} ${String(option?.value ?? '')} ${String((option as { description?: string } | undefined)?.description ?? '')}`.toLowerCase();
+              return hay.includes(q);
+            }}
+            options={workflowList.map((w) => {
+              const identity = presentWorkflowIdentity({
+                id: w.id,
+                name: w.name,
+                description: w.description,
+                source: w.source,
+                pluginId: w.pluginId,
+              });
+              const meta = [identity.sourceBadge, identity.subtitle].filter(Boolean).join(' · ');
+              return {
+                label: identity.title,
+                value: w.id,
+                description: meta || undefined,
+              };
+            })}
           />
         </div>
       )}

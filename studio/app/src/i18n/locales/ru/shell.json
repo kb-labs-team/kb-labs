@@ -77,6 +77,11 @@
       "unavailableDescription": "Studio не удалось загрузить зарегистрированные проекты. Нажмите «Повторить», чтобы попробовать снова.",
       "preparing": "Подготовка проекта…"
     },
+    "registry": {
+      "unavailableTitle": "Не удалось загрузить реестр Studio",
+      "unavailableDescription": "Studio не удалось загрузить маршруты плагинов. Нажмите «Повторить», чтобы попробовать снова.",
+      "retry": "Повторить"
+    },
     "statusBar": {
       "connected": "Подключено",
       "disconnected": "Отключено",
@@ -199,7 +204,6 @@
         "goDashboard": "Дашборд",
         "goActivity": "Активность",
         "goProjects": "Проекты",
-        "goWorkflows": "Сценарии",
         "goMarketplace": "Маркетплейс",
         "goLogs": "Логи",
         "goSettings": "Настройки"
@@ -230,9 +234,9 @@
     "settings": "Настройки",
     "short": {
       "home": "Главная",
-      "apps": "Прил.",
+      "apps": "Сервисы",
       "activity": "Лента",
-      "workflows": "Потоки",
+      "workflows": "Сценарии",
       "observability": "Метрики",
       "marketplace": "Каталог",
       "settings": "Настр.",
@@ -262,14 +266,6 @@
       "sessions": "Сессии",
       "changePassword": "Сменить пароль",
       "projectAccess": "Доступ к проекту"
-    },
-    "workflowTabs": {
-      "runs": "Запуски",
-      "definitions": "Каталог",
-      "jobs": "Задачи",
-      "triggers": "Триггеры",
-      "crons": "Расписания",
-      "studio": "Конструктор"
     },
     "observabilityTabs": {
       "metrics": "Метрики",

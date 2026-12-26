@@ -1,44 +1,64 @@
-.stepRow:focus-visible,
-.phaseHeader:focus-visible {
+.stepRow:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
 
-.phaseHeader { width: 100%; }
+.phaseSection {
+  margin-bottom: 12px;
+}
+
+.phaseSection :global(.ant-collapse-header) {
+  padding: 6px 4px !important;
+  align-items: center !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.phaseSection :global(.ant-collapse-content-box) {
+  padding: 4px 0 0 !important;
+}
+
+.phaseExtra {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.phaseDuration {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 
 .inlineDetail {
-  margin: 0 0 6px 38px;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--border-primary);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  margin: 4px 0 8px 34px;
   max-width: 860px;
+}
+
+.inlineDetail :global(.ant-card-body) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.inlineHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .inlineMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
-  margin-bottom: 8px;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  line-height: 16px;
-}
-
-.inlineMeta span:first-child { color: var(--text-primary); font-weight: 500; text-transform: capitalize; }
-.inlineError { margin: 0 0 8px; color: var(--error); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-
-.inlineLog {
-  max-height: 220px;
-  overflow: auto;
-  margin: 0;
-  padding: 9px 11px;
-  border-radius: 5px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  gap: 4px 14px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 .noOutput { color: var(--text-tertiary); font-size: 12px; }

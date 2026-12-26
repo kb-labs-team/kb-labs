@@ -9,10 +9,13 @@ import type { WorkflowRun, JobRun, StepRun } from '@kb-labs/workflow-contracts';
 
 export type WorkflowGraphNodeType = 'shell' | 'approval' | 'gate' | 'fail';
 
+import { deriveEffectiveStepStatus } from '../components/shared/workflow-presentation';
+
 export interface WorkflowGraphNodeData extends Record<string, unknown> {
   stepRun: StepRun;
   nodeType: WorkflowGraphNodeType;
   blockId: string | null;
+  jobName?: string;
   iterations?: number;
   maxIterations?: number;
   branchCount?: number;
@@ -75,8 +78,7 @@ function getMaxIterations(step: StepRun): number | undefined {
 }
 
 function getIterations(step: StepRun): number | undefined {
-  const meta = step.metadata as Record<string, unknown> | undefined;
-  const value = meta?.iterations;
+  const value = step.metadata?.iterations;
   return typeof value === 'number' ? value : undefined;
 }
 
@@ -249,16 +251,124 @@ export function buildStepGraph(job: JobRun): WorkflowGraphModel {
   return { nodes, edges };
 }
 
+export function buildRunGraph(run: WorkflowRun): WorkflowGraphModel {
+  const jobs = run.jobs ?? [];
+  if (jobs.length === 0) {
+    return { nodes: [], edges: [] };
+  }
+  if (jobs.length === 1) {
+    const only = jobs[0]!;
+    return buildStepGraph({
+      ...only,
+      steps: only.steps.map((step) => ({
+        ...step,
+        status: deriveEffectiveStepStatus(step, run.status),
+      })),
+    });
+  }
+
+  const nodes: UIGraphNodeInput<WorkflowGraphNodeData>[] = [];
+  const edges: UIGraphEdgeInput<WorkflowGraphEdgeData>[] = [];
+  let seq = 0;
+  const nextEdgeId = () => `run-e${seq++}`;
+
+  const firstNodeByJob = new Map<string, string>();
+  const lastNodeByJob = new Map<string, string>();
+  const jobByName = new Map<string, JobRun>();
+  const jobById = new Map<string, JobRun>();
+
+  for (const job of jobs) {
+    jobById.set(job.id, job);
+    jobByName.set(job.jobName, job);
+    const steps = job.steps ?? [];
+    if (steps.length === 0) {
+      continue;
+    }
+    firstNodeByJob.set(job.id, `step:${steps[0]!.id}`);
+    lastNodeByJob.set(job.id, `step:${steps[steps.length - 1]!.id}`);
+
+    const blockIds = computeBlocks(steps);
+    steps.forEach((step, idx) => {
+      const effectiveStep: StepRun = {
+        ...step,
+        status: deriveEffectiveStepStatus(step, run.status),
+      };
+      const maxIterations = isGateStep(effectiveStep) ? getMaxIterations(effectiveStep) : undefined;
+      nodes.push({
+        id: `step:${step.id}`,
+        type: 'workflowStep',
+        width: RUN_STEP_NODE_WIDTH,
+        height: estimateStepHeight(effectiveStep, maxIterations) + 18,
+        draggable: false,
+        data: {
+          stepRun: effectiveStep,
+          nodeType: nodeTypeFor(effectiveStep),
+          blockId: blockIds[idx] ?? null,
+          jobName: job.jobName,
+          iterations: isGateStep(effectiveStep) ? getIterations(effectiveStep) : undefined,
+          maxIterations,
+        },
+      });
+      if (idx > 0) {
+        edges.push({
+          id: nextEdgeId(),
+          source: `step:${steps[idx - 1]!.id}`,
+          target: `step:${step.id}`,
+          variant: 'default',
+          data: { kind: 'next' },
+        });
+      }
+    });
+  }
+
+  // Connect jobs across declared DAG dependencies only; independent jobs stay
+  // disconnected so ELK lays them out honestly in parallel.
+  for (const job of jobs) {
+    const needs = job.needs;
+    const targetNode = firstNodeByJob.get(job.id);
+    if (!targetNode || !Array.isArray(needs) || needs.length === 0) {
+      continue;
+    }
+    for (const depRef of needs) {
+      const depJob = jobById.get(depRef) ?? jobByName.get(depRef);
+      const sourceNode = depJob ? lastNodeByJob.get(depJob.id) : undefined;
+      if (sourceNode && sourceNode !== targetNode) {
+        edges.push({
+          id: nextEdgeId(),
+          source: sourceNode,
+          target: targetNode,
+          variant: 'default',
+          data: { kind: 'next' },
+        });
+      }
+    }
+  }
+
+  return { nodes, edges };
+}
+
 export function useWorkflowGraph(
   run: WorkflowRun | null | undefined,
-  jobIndex = 0,
+  jobIndex: number | 'all' = 0,
 ): WorkflowGraphModel {
   return useMemo(() => {
     const empty: WorkflowGraphModel = { nodes: [], edges: [] };
-    const job = run?.jobs?.[jobIndex];
+    if (!run?.jobs?.length) {
+      return empty;
+    }
+    if (jobIndex === 'all') {
+      return buildRunGraph(run);
+    }
+    const job = run.jobs[jobIndex];
     if (!job?.steps.length) {
       return empty;
     }
-    return buildStepGraph(job);
+    return buildStepGraph({
+      ...job,
+      steps: job.steps.map((step) => ({
+        ...step,
+        status: deriveEffectiveStepStatus(step, run.status),
+      })),
+    });
   }, [run, jobIndex]);
 }

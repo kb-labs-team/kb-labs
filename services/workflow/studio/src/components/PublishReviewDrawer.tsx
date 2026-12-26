@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   UIAlert,
   UIButton,
+  UICodeBlock,
   UIDrawer,
   UITag,
 } from '@kb-labs/sdk/studio';
@@ -224,7 +225,13 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
                         </div>
                         <div className={styles.findingMessage}>{finding.message}</div>
                         {finding.snippet && (
-                          <pre className={styles.diffPre}>{finding.snippet}</pre>
+                          <UICodeBlock
+                            code={finding.snippet}
+                            copyable
+                            wrappable
+                            defaultWrap
+                            maxHeight={260}
+                          />
                         )}
                       </div>
                     );

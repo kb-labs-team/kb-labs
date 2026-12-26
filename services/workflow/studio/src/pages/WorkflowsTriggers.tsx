@@ -1,15 +1,18 @@
-import { useWorkflowStudioI18n } from '../i18n/messages';
+import { useWorkflowStudioI18n, type TranslateFn } from '../i18n/messages';
 import * as React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, FlaskConical, Pause, Play, Plus, RefreshCw, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
+  UIAccordion,
   UIAlert,
   UIButton,
+  UICard,
   UIDrawer,
   UIEmptyState,
   UIField,
   UIInput,
   UIInputTextArea,
+  UIKeyValueList,
   UIPage,
   UIPageHeader,
   UISelect,
@@ -17,12 +20,12 @@ import {
   UIStatusMark,
   UITabs,
   UITag } from '@kb-labs/sdk/studio';
-import { useData, useFormatters } from '@kb-labs/sdk/studio';
+import { studioFetch, useData, useFormatters } from '@kb-labs/sdk/studio';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
-import { workflowApiClient as authClient } from '../api/workflow-fetch';
 import { useProjectScope } from '@kb-labs/sdk/studio';
 import { describeSchedule, type CronInfo } from './WorkflowsCrons';
+import { presentWorkflowIdentity, translateWorkflowStatus } from '../components/shared/workflow-presentation';
 import styles from './WorkflowsTriggers.module.css';
 
 export interface TriggerItem {
@@ -116,10 +119,10 @@ function isTriggerTabKey(value: string | null): value is TriggerTabKey {
 
 interface StarterRecipe {
   id: string;
-  titleEn: string;
-  titleRu: string;
-  descEn: string;
-  descRu: string;
+  titleKey: string;
+  titleFallback: string;
+  descKey: string;
+  descFallback: string;
   provider?: 'github' | 'argocd' | 'sentry';
   source: string;
   event: string;
@@ -127,10 +130,9 @@ interface StarterRecipe {
   match?: Record<string, unknown>;
   inputMap: Record<string, string>;
   allowedPermissions: string[];
-  permissionLabels: {
-    en: string[];
-    ru: string[];
-  };
+  permissionLabels: ReadonlyArray<{ key: string; fallback: string }>;
+  sourceLabelKey?: string;
+  sourceLabelFallback?: string;
   isSchedule?: boolean;
 }
 
@@ -143,10 +145,10 @@ const DEFAULT_ALLOWED_PERMISSIONS: readonly string[] = [
 const STARTER_RECIPES: readonly StarterRecipe[] = [
   {
     id: 'github-ci-fix',
-    titleEn: 'GitHub CI failure → Auto-fix PR',
-    titleRu: 'Сбой CI в GitHub → Автоисправление PR',
-    descEn: 'Diagnose failed checks and open a targeted fix pull request.',
-    descRu: 'Разбирает упавшие проверки и готовит pull request с исправлением.',
+    titleKey: 'workflow.triggers.recipes.githubCiFix.title',
+    titleFallback: 'GitHub CI failure → Auto-fix PR',
+    descKey: 'workflow.triggers.recipes.githubCiFix.desc',
+    descFallback: 'Diagnose failed checks and open a targeted fix pull request.',
     provider: 'github',
     source: 'conn:github',
     event: 'workflow_run.completed',
@@ -154,15 +156,17 @@ const STARTER_RECIPES: readonly StarterRecipe[] = [
     match: { conclusion: 'failure' },
     inputMap: { repository: '{{event.data.repository.full_name}}', branch: '{{event.data.head_branch}}', sha: '{{event.data.head_sha}}' },
     allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECTS_READ],
-    permissionLabels: {
-      en: ['Read repository metadata and checks', 'Run sandboxed test and lint commands', 'Open draft pull requests'],
-      ru: ['Чтение метаданных репозитория и проверок', 'Запуск тестов и линтера в песочнице', 'Создание черновиков pull request'] } },
+    permissionLabels: [
+      { key: 'workflow.triggers.recipes.githubCiFix.perm1', fallback: 'Read repository metadata and checks' },
+      { key: 'workflow.triggers.recipes.githubCiFix.perm2', fallback: 'Run sandboxed test and lint commands' },
+      { key: 'workflow.triggers.recipes.githubCiFix.perm3', fallback: 'Open draft pull requests' },
+    ] },
   {
     id: 'argocd-triage',
-    titleEn: 'ArgoCD sync failed → Incident triage',
-    titleRu: 'Сбой синхронизации ArgoCD → Разбор инцидента',
-    descEn: 'Collect diff and pod status whenever a rollout stalls.',
-    descRu: 'Собирает diff и состояние подов при сбое выкладки.',
+    titleKey: 'workflow.triggers.recipes.argocdTriage.title',
+    titleFallback: 'ArgoCD sync failed → Incident triage',
+    descKey: 'workflow.triggers.recipes.argocdTriage.desc',
+    descFallback: 'Collect diff and pod status whenever a rollout stalls.',
     provider: 'argocd',
     source: 'conn:argocd',
     event: 'argocd.sync.failed',
@@ -170,15 +174,16 @@ const STARTER_RECIPES: readonly StarterRecipe[] = [
     match: { health: 'Degraded' },
     inputMap: { app: '{{event.data.app}}', revision: '{{event.data.revision}}' },
     allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECTS_READ],
-    permissionLabels: {
-      en: ['Read deployment events and diagnostics', 'Access incident summary notes'],
-      ru: ['Чтение событий выкладки и диагностики', 'Доступ к сводкам инцидентов'] } },
+    permissionLabels: [
+      { key: 'workflow.triggers.recipes.argocdTriage.perm1', fallback: 'Read deployment events and diagnostics' },
+      { key: 'workflow.triggers.recipes.argocdTriage.perm2', fallback: 'Access incident summary notes' },
+    ] },
   {
     id: 'sentry-repro',
-    titleEn: 'Sentry error spike → Repro PR',
-    titleRu: 'Всплеск ошибок Sentry → PR с воспроизведением',
-    descEn: 'Reproduce production errors with a failing regression test first.',
-    descRu: 'Сначала воспроизводит ошибку регрессионным тестом.',
+    titleKey: 'workflow.triggers.recipes.sentryRepro.title',
+    titleFallback: 'Sentry error spike → Repro PR',
+    descKey: 'workflow.triggers.recipes.sentryRepro.desc',
+    descFallback: 'Reproduce production errors with a failing regression test first.',
     provider: 'sentry',
     source: 'conn:sentry',
     event: 'issue.created',
@@ -186,48 +191,74 @@ const STARTER_RECIPES: readonly StarterRecipe[] = [
     match: { level: 'error' },
     inputMap: { issueId: '{{event.data.id}}', title: '{{event.data.title}}' },
     allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECTS_READ],
-    permissionLabels: {
-      en: ['Read issue stack traces', 'Run tests in isolated sandbox', 'Create draft pull requests'],
-      ru: ['Чтение стектрейсов ошибок', 'Запуск тестов в изолированной песочнице', 'Создание черновиков pull request'] } },
+    permissionLabels: [
+      { key: 'workflow.triggers.recipes.sentryRepro.perm1', fallback: 'Read issue stack traces' },
+      { key: 'workflow.triggers.recipes.sentryRepro.perm2', fallback: 'Run tests in isolated sandbox' },
+      { key: 'workflow.triggers.recipes.sentryRepro.perm3', fallback: 'Create draft pull requests' },
+    ] },
   {
     id: 'marketplace-review',
-    titleEn: 'Marketplace candidate → Review & promote',
-    titleRu: 'Кандидат Marketplace → Проверка и публикация',
-    descEn: 'Validate newly published plugin candidates before promotion.',
-    descRu: 'Проверяет новые кандидаты плагинов перед продвижением.',
+    titleKey: 'workflow.triggers.recipes.marketplaceReview.title',
+    titleFallback: 'Marketplace candidate → Review & promote',
+    descKey: 'workflow.triggers.recipes.marketplaceReview.desc',
+    descFallback: 'Validate newly published plugin candidates before promotion.',
     source: 'marketplace',
     event: 'marketplace.package.published',
     workflowRef: 'marketplace-candidate-review',
     match: { channel: 'candidate' },
     inputMap: { packageId: '{{event.data.packageId}}', version: '{{event.data.version}}' },
     allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PLUGINS_READ],
-    permissionLabels: {
-      en: ['Inspect package manifest and signature', 'Run smoke verification in sandbox'],
-      ru: ['Проверка манифеста и подписи пакета', 'Запуск дымовой проверки в песочнице'] } },
+    permissionLabels: [
+      { key: 'workflow.triggers.recipes.marketplaceReview.perm1', fallback: 'Inspect package manifest and signature' },
+      { key: 'workflow.triggers.recipes.marketplaceReview.perm2', fallback: 'Run smoke verification in sandbox' },
+    ] },
   {
     id: 'weekly-cve',
-    titleEn: 'Weekly CVE reachability scan',
-    titleRu: 'Еженедельная проверка достижимости CVE',
-    descEn: 'Run a scheduled dependency audit every Monday morning.',
-    descRu: 'Запускает проверку зависимостей каждый понедельник утром.',
+    titleKey: 'workflow.triggers.recipes.weeklyCve.title',
+    titleFallback: 'Weekly CVE reachability scan',
+    descKey: 'workflow.triggers.recipes.weeklyCve.desc',
+    descFallback: 'Run a scheduled dependency audit every Monday morning.',
     source: 'schedule',
     event: 'schedule.weekly',
     workflowRef: 'cve-reachability-remediation',
     inputMap: { schedule: '0 8 * * 1' },
     allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECTS_READ],
-    permissionLabels: {
-      en: ['Read dependency manifests', 'Generate security summary report'],
-      ru: ['Чтение манифестов зависимостей', 'Формирование отчёта по безопасности'] },
+    permissionLabels: [
+      { key: 'workflow.triggers.recipes.weeklyCve.perm1', fallback: 'Read dependency manifests' },
+      { key: 'workflow.triggers.recipes.weeklyCve.perm2', fallback: 'Generate security summary report' },
+    ],
+    sourceLabelKey: 'workflow.triggers.recipes.weeklyCve.source',
+    sourceLabelFallback: 'Weekly schedule',
     isSchedule: true },
+  {
+    id: 'github-pr-verify',
+    titleKey: 'workflow.triggers.recipes.githubPrVerify.title',
+    titleFallback: 'Pull request ready → Evidence check',
+    descKey: 'workflow.triggers.recipes.githubPrVerify.desc',
+    descFallback: 'Verify checks, build artifacts, and attach summary evidence to ready PRs.',
+    provider: 'github',
+    source: 'conn:github',
+    event: 'pull_request.ready_for_review',
+    workflowRef: 'pr-evidence-verification',
+    match: { draft: false },
+    inputMap: { repository: '{{event.data.repository.full_name}}', prNumber: '{{event.data.number}}' },
+    allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECTS_READ],
+    permissionLabels: [
+      { key: 'workflow.triggers.recipes.githubPrVerify.perm1', fallback: 'Read pull request metadata' },
+      { key: 'workflow.triggers.recipes.githubPrVerify.perm2', fallback: 'Run checks in sandbox' },
+      { key: 'workflow.triggers.recipes.githubPrVerify.perm3', fallback: 'Post verification summary comment' },
+    ],
+    sourceLabelKey: 'workflow.triggers.recipes.githubPrVerify.source',
+    sourceLabelFallback: 'GitHub PR' },
 ];
 
 const INTERNAL_SOURCE_OPTIONS = [
-  { value: 'ops', event: 'ops.incident.opened', labelEn: 'Operations · Incident opened', labelRu: 'Операции · Открыт инцидент' },
-  { value: 'marketplace', event: 'marketplace.package.published', labelEn: 'Marketplace · Package published', labelRu: 'Marketplace · Опубликован пакет' },
-  { value: 'workflow', event: 'workflow.run.failed', labelEn: 'Workflows · Run failed', labelRu: 'Сценарии · Сбой запуска' },
-  { value: 'workflow', event: 'workflow.run.completed', labelEn: 'Workflows · Run completed', labelRu: 'Сценарии · Запуск завершён' },
-  { value: 'workflow', event: 'workflow.approval.requested', labelEn: 'Workflows · Approval requested', labelRu: 'Сценарии · Запрос одобрения' },
-  { value: 'metering', event: 'metering.budget.threshold_reached', labelEn: 'Budget · Threshold reached', labelRu: 'Бюджет · Достигнут лимит' },
+  { value: 'ops', event: 'ops.incident.opened', labelKey: 'workflow.triggers.source.opsIncident', labelFallback: 'Operations · Incident opened' },
+  { value: 'marketplace', event: 'marketplace.package.published', labelKey: 'workflow.triggers.source.marketplacePublished', labelFallback: 'Marketplace · Package published' },
+  { value: 'workflow', event: 'workflow.run.failed', labelKey: 'workflow.triggers.source.workflowFailed', labelFallback: 'Workflows · Run failed' },
+  { value: 'workflow', event: 'workflow.run.completed', labelKey: 'workflow.triggers.source.workflowCompleted', labelFallback: 'Workflows · Run completed' },
+  { value: 'workflow', event: 'workflow.approval.requested', labelKey: 'workflow.triggers.source.workflowApproval', labelFallback: 'Workflows · Approval requested' },
+  { value: 'metering', event: 'metering.budget.threshold_reached', labelKey: 'workflow.triggers.source.budgetThreshold', labelFallback: 'Budget · Threshold reached' },
 ];
 
 const PROVIDER_DEFAULT_EVENTS: Record<string, string> = {
@@ -259,7 +290,7 @@ function resolveRecipeSource(
   if (match) {
     return { source: `conn:${match.connectionId}`, missingProvider: null };
   }
-  return { source: recipe.source, missingProvider: recipe.provider };
+  return { source: '', missingProvider: recipe.provider };
 }
 
 const SAMPLE_PAYLOADS: Record<string, { label: string; json: Record<string, unknown> }> = {
@@ -289,25 +320,67 @@ const SAMPLE_PAYLOADS: Record<string, { label: string; json: Record<string, unkn
       version: '1.2.0-rc.1',
       channel: 'candidate' } } };
 
-function sanitizeErrorMessage(raw: string, ru: boolean): string {
+function recipeSourceLabel(recipe: StarterRecipe, t: TranslateFn): string {
+  if (recipe.sourceLabelKey && recipe.sourceLabelFallback) {
+    return t(recipe.sourceLabelKey, undefined, recipe.sourceLabelFallback);
+  }
+  if (recipe.provider === 'github') { return 'GitHub CI'; }
+  if (recipe.provider === 'argocd') { return 'ArgoCD'; }
+  if (recipe.provider === 'sentry') { return 'Sentry'; }
+  if (recipe.source === 'marketplace') { return 'Marketplace'; }
+  if (recipe.isSchedule) { return t('workflow.triggers.recipes.sourceSchedule', undefined, 'Schedule'); }
+  return recipe.event;
+}
+
+function parseJsonConditions(raw: string): Array<{ field: string; value: string }> | null {
+  if (!raw.trim()) { return []; }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return null; }
+    return Object.entries(parsed as Record<string, unknown>).map(([field, val]) => ({
+      field,
+      value: typeof val === 'string' ? val : JSON.stringify(val),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+function serializeConditions(rows: Array<{ field: string; value: string }>): string {
+  const obj: Record<string, unknown> = {};
+  for (const row of rows) {
+    const key = row.field.trim();
+    if (!key) { continue; }
+    const v = row.value.trim();
+    if (v === 'true') { obj[key] = true; }
+    else if (v === 'false') { obj[key] = false; }
+    else if (v !== '' && !Number.isNaN(Number(v)) && /^-?\d+(\.\d+)?$/.test(v)) { obj[key] = Number(v); }
+    else { obj[key] = row.value; }
+  }
+  return Object.keys(obj).length > 0 ? JSON.stringify(obj, null, 2) : '';
+}
+
+function sanitizeErrorMessage(raw: string, t: TranslateFn): string {
   if (/AutomationGrant/i.test(raw)) {
-    return ru
-      ? 'Некорректные настройки прав триггера. Проверьте выбранные права и повторите попытку.'
-      : 'Invalid trigger permission configuration. Please review the selected permissions and try again.';
+    return t(
+      'workflow.triggers.errors.invalidPermissions',
+      undefined,
+      'Invalid trigger permission configuration. Please review the selected permissions and try again.',
+    );
   }
   return raw;
 }
 
-function readApiError(err: unknown, fallback: string, ru = false): string {
+function readApiError(err: unknown, fallback: string, t: TranslateFn): string {
   const body = (err as { body?: { error?: string | { message?: string } } } | undefined)?.body;
   if (typeof body?.error === 'string' && body.error.trim()) {
-    return sanitizeErrorMessage(body.error, ru);
+    return sanitizeErrorMessage(body.error, t);
   }
   if (body?.error && typeof body.error === 'object' && typeof body.error.message === 'string' && body.error.message.trim()) {
-    return sanitizeErrorMessage(body.error.message, ru);
+    return sanitizeErrorMessage(body.error.message, t);
   }
   if (err instanceof Error && err.message.trim()) {
-    return sanitizeErrorMessage(err.message, ru);
+    return sanitizeErrorMessage(err.message, t);
   }
   return fallback;
 }
@@ -327,55 +400,60 @@ function deriveAllowedPermissions(workflowRef: string, event: string): string[] 
   return [...perms];
 }
 
-function derivePermissions(workflowRef: string, source: string, event: string, ru: boolean): string[] {
+function isAbortError(err: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') ||
+    (typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError')
+  );
+}
+
+type ResourceKey = 'triggers' | 'deliveries' | 'proposals' | 'connections';
+
+function derivePermissions(workflowRef: string, source: string, event: string, t: TranslateFn): string[] {
   const recipe = STARTER_RECIPES.find((item) => item.workflowRef === workflowRef);
   if (recipe) {
-    return ru ? recipe.permissionLabels.ru : recipe.permissionLabels.en;
+    return recipe.permissionLabels.map((entry) => t(entry.key, undefined, entry.fallback));
   }
   const trimmedRef = workflowRef.trim();
   const perms: string[] = [
     trimmedRef
-      ? ru
-        ? `Запускать сценарий «${trimmedRef}»`
-        : `Start workflow “${trimmedRef}”`
-      : ru
-        ? 'Запустить выбранный сценарий'
-        : 'Start the selected workflow',
+      ? t('workflow.triggers.permissions.startNamed', { workflowRef: trimmedRef }, `Start workflow “${trimmedRef}”`)
+      : t('workflow.triggers.permissions.startSelected', undefined, 'Start the selected workflow'),
   ];
   if (source.startsWith('conn:')) {
-    perms.push(ru ? 'Получать проверенные входящие события от подключения' : 'Receive verified events from the selected connection');
+    perms.push(t('workflow.triggers.permissions.receiveEvents', undefined, 'Receive verified events from the selected connection'));
   }
   if (event.includes('failed') || event.includes('incident')) {
-    perms.push(ru ? 'Читать диагностику и детали сбоя' : 'Read diagnostics and failure details');
+    perms.push(t('workflow.triggers.permissions.readDiagnostics', undefined, 'Read diagnostics and failure details'));
   }
   if (event.includes('budget')) {
-    perms.push(ru ? 'Ставить на паузу запуск триггера при превышении бюджета' : 'Pause trigger admission when a budget limit is reached');
+    perms.push(t('workflow.triggers.permissions.pauseOnBudget', undefined, 'Pause trigger admission when a budget limit is reached'));
   }
   if (trimmedRef.includes('fix') || trimmedRef.includes('repro') || trimmedRef.includes('pr')) {
-    perms.push(ru ? 'Запускать проверки в песочнице и открывать черновик PR' : 'Run checks in sandbox and open a draft pull request');
+    perms.push(t('workflow.triggers.permissions.sandboxAndDraftPr', undefined, 'Run checks in sandbox and open a draft pull request'));
   }
   return perms;
 }
 
 function triggerStatusDisplay(
   trigger: TriggerItem,
-  ru: boolean,
+  t: TranslateFn,
 ): { tone: 'success' | 'warning' | 'error' | 'info' | 'default'; label: string } {
   if (trigger.permissionsUpdated) {
-    return { tone: 'warning', label: ru ? 'Права обновлены' : 'Permissions updated' };
+    return { tone: 'warning', label: t('workflow.triggers.status.permissionsUpdated', undefined, 'Permissions updated') };
   }
   if (trigger.admissionPausedBy === 'finops') {
-    return { tone: 'warning', label: ru ? 'На паузе (лимит бюджета)' : 'Paused by budget guard' };
+    return { tone: 'warning', label: t('workflow.triggers.status.pausedByBudget', undefined, 'Paused by budget guard') };
   }
   if (!trigger.enabled) {
-    return { tone: 'default', label: ru ? 'На паузе' : 'Paused' };
+    return { tone: 'default', label: t('workflow.triggers.status.paused', undefined, 'Paused') };
   }
-  return { tone: 'success', label: ru ? 'Активен' : 'Active' };
+  return { tone: 'success', label: t('workflow.triggers.status.active', undefined, 'Active') };
 }
 
 function formatDeliveryReason(
   delivery: TriggerDeliveryItem,
-  ru: boolean,
+  t: TranslateFn,
 ): { variant: 'success' | 'warning' | 'error' | 'info' | 'default'; label: string; reason: string } {
   const status = delivery.status.toLowerCase();
   const reason = (delivery.reason ?? delivery.lastError ?? '').toLowerCase();
@@ -383,72 +461,73 @@ function formatDeliveryReason(
   if (reason.includes('loop') || reason.includes('causation')) {
     return {
       variant: 'warning',
-      label: ru ? 'Остановлено' : 'Stopped',
-      reason: ru ? 'Остановлено для предотвращения цикла триггеров.' : 'Stopped to prevent a trigger loop.' };
+      label: t('workflow.triggers.delivery.label.stopped', undefined, 'Stopped'),
+      reason: t('workflow.triggers.delivery.reason.loop', undefined, 'Stopped to prevent a trigger loop.') };
   }
   if (reason.includes('finops') || reason.includes('budget')) {
     return {
       variant: 'warning',
-      label: ru ? 'Пауза по бюджету' : 'Paused by budget',
-      reason: ru ? 'Приостановлено защитой бюджета.' : 'Held while paused by budget guard.' };
+      label: t('workflow.triggers.delivery.label.pausedByBudget', undefined, 'Paused by budget'),
+      reason: t('workflow.triggers.delivery.reason.budget', undefined, 'Held while paused by budget guard.') };
   }
   if (reason.includes('paused') || reason.includes('disabled')) {
     return {
       variant: 'default',
-      label: ru ? 'Пропущено' : 'Skipped',
-      reason: ru ? 'Пропущено, пока триггер был на паузе.' : 'Skipped while the trigger was paused.' };
+      label: t('workflow.triggers.delivery.label.skipped', undefined, 'Skipped'),
+      reason: t('workflow.triggers.delivery.reason.paused', undefined, 'Skipped while the trigger was paused.') };
   }
   if (reason.includes('cooldown') || reason.includes('rate')) {
     return {
       variant: 'default',
-      label: ru ? 'Пропущено' : 'Skipped',
-      reason: ru ? 'Пропущено из-за паузы между запусками.' : 'Skipped during the cooldown window.' };
+      label: t('workflow.triggers.delivery.label.skipped', undefined, 'Skipped'),
+      reason: t('workflow.triggers.delivery.reason.cooldown', undefined, 'Skipped during the cooldown window.') };
   }
   if (reason.includes('filter') || reason.includes('mismatch')) {
     return {
       variant: 'default',
-      label: ru ? 'Отфильтровано' : 'Filtered',
-      reason: ru ? 'Событие не подошло под фильтр триггера.' : 'Event did not match the trigger filter.' };
+      label: t('workflow.triggers.delivery.label.filtered', undefined, 'Filtered'),
+      reason: t('workflow.triggers.delivery.reason.filter', undefined, 'Event did not match the trigger filter.') };
   }
   if (status === 'admitted' || status === 'delivered') {
     return {
       variant: 'success',
-      label: ru ? 'Запущено' : 'Delivered',
-      reason: ru ? 'Запуск успешно поставлен в очередь.' : 'Run queued successfully.' };
+      label: t('workflow.triggers.delivery.label.delivered', undefined, 'Delivered'),
+      reason: t('workflow.triggers.delivery.reason.delivered', undefined, 'Run queued successfully.') };
   }
   if (status === 'suppressed') {
     return {
       variant: 'default',
-      label: ru ? 'Отфильтровано' : 'Filtered',
-      reason: ru ? 'Событие пропущено по правилам триггера.' : 'Event was skipped by trigger rules.' };
+      label: t('workflow.triggers.delivery.label.filtered', undefined, 'Filtered'),
+      reason: t('workflow.triggers.delivery.reason.suppressed', undefined, 'Event was skipped by trigger rules.') };
   }
   if (status === 'rejected') {
     return {
       variant: 'error',
-      label: ru ? 'Отклонено' : 'Rejected',
-      reason: ru ? 'Проверка безопасности или формата события не пройдена.' : 'Security or payload validation failed.' };
+      label: t('workflow.triggers.delivery.label.rejected', undefined, 'Rejected'),
+      reason: t('workflow.triggers.delivery.reason.rejected', undefined, 'Security or payload validation failed.') };
   }
   if (status === 'retry') {
     return {
       variant: 'warning',
-      label: ru ? 'Повтор' : 'Retrying',
-      reason: ru ? 'Повторная попытка запуска запланирована автоматически.' : 'An automatic retry is scheduled.' };
+      label: t('workflow.triggers.delivery.label.retrying', undefined, 'Retrying'),
+      reason: t('workflow.triggers.delivery.reason.retry', undefined, 'An automatic retry is scheduled.') };
   }
   if (status === 'dead_letter' || status === 'expired') {
     return {
       variant: 'error',
-      label: ru ? 'Ошибка' : 'Failed',
-      reason: ru ? 'Не удалось запустить сценарий. Можно повторить вручную.' : 'Could not start the workflow. You can replay it manually.' };
+      label: t('workflow.triggers.delivery.label.failed', undefined, 'Failed'),
+      reason: t('workflow.triggers.delivery.reason.failed', undefined, 'Could not start the workflow. You can replay it manually.') };
   }
   return {
     variant: 'info',
-    label: ru ? 'В очереди' : 'Queued',
-    reason: ru ? 'Ожидает обработки.' : 'Waiting to run.' };
+    label: t('workflow.triggers.delivery.label.queued', undefined, 'Queued'),
+    reason: t('workflow.triggers.delivery.reason.queued', undefined, 'Waiting to run.') };
 }
 
 export default function WorkflowsTriggers() {
-  const { locale, t } = useWorkflowStudioI18n();
-  const ru = locale === 'ru';
+  const { t } = useWorkflowStudioI18n();
+  const tRef = React.useRef(t);
+  tRef.current = t;
   const { formatDate } = useFormatters();
   const selectedProjectId = useProjectScope();
   const projectId = selectedProjectId ?? '';
@@ -472,7 +551,16 @@ export default function WorkflowsTriggers() {
   const [deliveries, setDeliveries] = React.useState<TriggerDeliveryItem[]>([]);
   const [proposals, setProposals] = React.useState<TriggerProposalItem[]>([]);
   const [connections, setConnections] = React.useState<ConnectionOption[]>([]);
-  const [loading, setLoading] = React.useState(true);
+  const [loadingByResource, setLoadingByResource] = React.useState<Record<ResourceKey, boolean>>({
+    triggers: true,
+    deliveries: true,
+    proposals: true,
+    connections: true,
+  });
+  const [triggersError, setTriggersError] = React.useState<string | null>(null);
+  const [deliveriesError, setDeliveriesError] = React.useState<string | null>(null);
+  const [proposalsError, setProposalsError] = React.useState<string | null>(null);
+  const [connectionsError, setConnectionsError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
@@ -500,54 +588,274 @@ export default function WorkflowsTriggers() {
   const cronsQuery = useData<{ crons: CronInfo[] }>(projectWorkflowEndpoint(projectId, 'crons'), {
     enabled: hasProject });
   const crons = cronsQuery.data?.crons ?? [];
+  const cronsError = cronsQuery.isError
+    ? readApiError(
+        cronsQuery.error,
+        t('workflow.triggers.errors.loadSchedules', undefined, 'Could not load schedules.'),
+        t,
+      )
+    : null;
 
-  const loadAll = React.useCallback(async () => {
-    if (!projectId) {
+  const applyTriggersResult = React.useCallback(
+    (result: PromiseSettledResult<{ triggers?: TriggerItem[] }>) => {
+      if (result.status === 'fulfilled') {
+        setTriggers(result.value.triggers ?? []);
+        setTriggersError(null);
+      } else {
+        setTriggersError(
+          readApiError(
+            result.reason,
+            tRef.current('workflow.triggers.errors.loadTriggers', undefined, 'Could not load triggers.'),
+            tRef.current,
+          ),
+        );
+      }
+    },
+    [],
+  );
+
+  const applyDeliveriesResult = React.useCallback(
+    (result: PromiseSettledResult<{ deliveries?: TriggerDeliveryItem[] }>) => {
+      if (result.status === 'fulfilled') {
+        setDeliveries(result.value.deliveries ?? []);
+        setDeliveriesError(null);
+      } else {
+        setDeliveriesError(
+          readApiError(
+            result.reason,
+            tRef.current('workflow.triggers.errors.loadDeliveries', undefined, 'Could not load deliveries.'),
+            tRef.current,
+          ),
+        );
+      }
+    },
+    [],
+  );
+
+  const applyProposalsResult = React.useCallback(
+    (result: PromiseSettledResult<{ proposals?: TriggerProposalItem[] }>) => {
+      if (result.status === 'fulfilled') {
+        setProposals((result.value.proposals ?? []).filter((p) => !p.status || p.status === 'pending'));
+        setProposalsError(null);
+      } else {
+        setProposalsError(
+          readApiError(
+            result.reason,
+            tRef.current('workflow.triggers.errors.loadProposals', undefined, 'Could not load proposals.'),
+            tRef.current,
+          ),
+        );
+      }
+    },
+    [],
+  );
+
+  const applyConnectionsResult = React.useCallback(
+    (result: PromiseSettledResult<{ connections?: ConnectionOption[] }>) => {
+      if (result.status === 'fulfilled') {
+        setConnections(result.value.connections ?? []);
+        setConnectionsError(null);
+      } else {
+        setConnectionsError(
+          readApiError(
+            result.reason,
+            tRef.current('workflow.triggers.errors.loadConnections', undefined, 'Could not load connections.'),
+            tRef.current,
+          ),
+        );
+      }
+    },
+    [],
+  );
+
+  const resourceSeqRef = React.useRef<Record<ResourceKey, number>>({
+    triggers: 0,
+    deliveries: 0,
+    proposals: 0,
+    connections: 0,
+  });
+  const resourceControllersRef = React.useRef<Record<ResourceKey, AbortController | null>>({
+    triggers: null,
+    deliveries: null,
+    proposals: null,
+    connections: null,
+  });
+  const activeProjectIdRef = React.useRef(projectId);
+  const projectEpochRef = React.useRef(0);
+  if (activeProjectIdRef.current !== projectId) {
+    activeProjectIdRef.current = projectId;
+    projectEpochRef.current += 1;
+  }
+
+  const isCurrentProject = React.useCallback(
+    (expectedProjectId: string, expectedEpoch: number): boolean =>
+      activeProjectIdRef.current === expectedProjectId &&
+      projectEpochRef.current === expectedEpoch,
+    [],
+  );
+
+  const abortAllResources = React.useCallback(() => {
+    (Object.keys(resourceControllersRef.current) as ResourceKey[]).forEach((key) => {
+      resourceSeqRef.current[key] += 1;
+      resourceControllersRef.current[key]?.abort();
+      resourceControllersRef.current[key] = null;
+    });
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      abortAllResources();
+    };
+  }, [abortAllResources]);
+
+  const startResourceFetch = React.useCallback(
+    (resource: ResourceKey): { seq: number; signal: AbortSignal } => {
+      resourceControllersRef.current[resource]?.abort();
+      const controller = new AbortController();
+      resourceControllersRef.current[resource] = controller;
+      const seq = ++resourceSeqRef.current[resource];
+      return { seq, signal: controller.signal };
+    },
+    [],
+  );
+
+  const isCurrentResource = React.useCallback(
+    (
+      resource: ResourceKey,
+      seq: number,
+      requestProjectId: string,
+      requestEpoch: number,
+      signal: AbortSignal,
+    ): boolean => {
+      return (
+        !signal.aborted &&
+        resourceSeqRef.current[resource] === seq &&
+        isCurrentProject(requestProjectId, requestEpoch)
+      );
+    },
+    [isCurrentProject],
+  );
+
+  const retryResource = React.useCallback(
+    async (resource: ResourceKey) => {
+      const requestProjectId = projectId;
+      const requestEpoch = projectEpochRef.current;
+      if (!requestProjectId || !isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      const { seq, signal } = startResourceFetch(resource);
+      setLoadingByResource((prev) => ({ ...prev, [resource]: true }));
+      try {
+        if (resource === 'triggers') {
+          const res = await studioFetch<{ triggers?: TriggerItem[] }>(
+            `/v1/projects/${encodeURIComponent(requestProjectId)}/triggers`,
+            { signal },
+          );
+          if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
+          applyTriggersResult({ status: 'fulfilled', value: res });
+        } else if (resource === 'deliveries') {
+          const res = await studioFetch<{ deliveries?: TriggerDeliveryItem[] }>(
+            `/v1/projects/${encodeURIComponent(requestProjectId)}/deliveries?limit=50`,
+            { signal },
+          );
+          if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
+          applyDeliveriesResult({ status: 'fulfilled', value: res });
+        } else if (resource === 'proposals') {
+          const res = await studioFetch<{ proposals?: TriggerProposalItem[] }>(
+            `/v1/projects/${encodeURIComponent(requestProjectId)}/trigger-proposals`,
+            { signal },
+          );
+          if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
+          applyProposalsResult({ status: 'fulfilled', value: res });
+        } else {
+          const res = await studioFetch<{ connections?: ConnectionOption[] }>('/v1/connections', { signal });
+          if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
+          applyConnectionsResult({ status: 'fulfilled', value: res });
+        }
+      } catch (err) {
+        if (isAbortError(err) || !isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
+        if (resource === 'triggers') {
+          applyTriggersResult({ status: 'rejected', reason: err });
+        } else if (resource === 'deliveries') {
+          applyDeliveriesResult({ status: 'rejected', reason: err });
+        } else if (resource === 'proposals') {
+          applyProposalsResult({ status: 'rejected', reason: err });
+        } else {
+          applyConnectionsResult({ status: 'rejected', reason: err });
+        }
+      } finally {
+        if (resourceSeqRef.current[resource] === seq) {
+          resourceControllersRef.current[resource] = null;
+          if (isCurrentProject(requestProjectId, requestEpoch)) {
+            setLoadingByResource((prev) => ({ ...prev, [resource]: false }));
+          }
+        }
+      }
+    },
+    [projectId, isCurrentProject, startResourceFetch, isCurrentResource, applyTriggersResult, applyDeliveriesResult, applyProposalsResult, applyConnectionsResult],
+  );
+
+  const loadAll = React.useCallback(async (expectedEpoch?: number) => {
+    const requestProjectId = projectId;
+    const requestEpoch = expectedEpoch ?? projectEpochRef.current;
+    if (!isCurrentProject(requestProjectId, requestEpoch)) {
+      return;
+    }
+    abortAllResources();
+    if (!requestProjectId) {
       setTriggers([]);
       setDeliveries([]);
       setProposals([]);
-      setLoading(false);
+      setConnections([]);
+      setTriggersError(null);
+      setDeliveriesError(null);
+      setProposalsError(null);
+      setConnectionsError(null);
+      setLoadingByResource({ triggers: false, deliveries: false, proposals: false, connections: false });
       return;
     }
-    setLoading(true);
-    setError(null);
-    try {
-      const [triggersRes, deliveriesRes, proposalsRes, connectionsRes] = await Promise.allSettled([
-        authClient.fetch<{ triggers?: TriggerItem[] }>(`/v1/projects/${encodeURIComponent(projectId)}/triggers`),
-        authClient.fetch<{ deliveries?: TriggerDeliveryItem[] }>(`/v1/projects/${encodeURIComponent(projectId)}/deliveries?limit=50`),
-        authClient.fetch<{ proposals?: TriggerProposalItem[] }>(`/v1/projects/${encodeURIComponent(projectId)}/trigger-proposals`),
-        authClient.fetch<{ connections?: ConnectionOption[] }>('/v1/connections'),
-      ]);
-
-      if (triggersRes.status === 'fulfilled') {
-        setTriggers(triggersRes.value.triggers ?? []);
-      } else {
-        setError(readApiError(triggersRes.reason, ru ? 'Не удалось загрузить триггеры.' : 'Could not load triggers.', ru));
-      }
-      if (deliveriesRes.status === 'fulfilled') {
-        setDeliveries(deliveriesRes.value.deliveries ?? []);
-      }
-      if (proposalsRes.status === 'fulfilled') {
-        setProposals((proposalsRes.value.proposals ?? []).filter((p) => !p.status || p.status === 'pending'));
-      } else {
-        setProposals([]);
-      }
-      if (connectionsRes.status === 'fulfilled') {
-        setConnections(connectionsRes.value.connections ?? []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId, ru]);
+    setLoadingByResource({ triggers: true, deliveries: true, proposals: true, connections: true });
+    await Promise.allSettled([
+      retryResource('triggers'),
+      retryResource('deliveries'),
+      retryResource('proposals'),
+      retryResource('connections'),
+    ]);
+  }, [projectId, isCurrentProject, abortAllResources, retryResource]);
 
   React.useEffect(() => {
+    setTriggers([]);
+    setDeliveries([]);
+    setProposals([]);
+    setConnections([]);
+    setTriggersError(null);
+    setDeliveriesError(null);
+    setProposalsError(null);
+    setConnectionsError(null);
+    setError(null);
+    setNotice(null);
+    setBusyId(null);
+    setSaving(false);
+    setDrawerError(null);
+    setDrawerOpen(false);
+    setDryRunTrigger(null);
+    setDryRunLoading(false);
+    setDryRunError(null);
+    setDryRunResult(null);
     void loadAll();
-  }, [loadAll]);
+  }, [projectId, loadAll]);
+
+  const usableConnections = connectionsError ? [] : connections;
 
   const sourceOptions = React.useMemo(() => {
-    const connOpts = connections.map((conn) => ({
+    const connOpts = usableConnections.map((conn) => ({
       value: `conn:${conn.connectionId}`,
-      label: ru ? `Подключение · ${conn.provider} (${conn.connectionId})` : `Connection · ${conn.provider} (${conn.connectionId})` }));
+      label: t(
+        'workflow.triggers.source.connectionOption',
+        { provider: conn.provider, id: conn.connectionId },
+        `Connection · ${conn.provider} (${conn.connectionId})`,
+      ),
+    }));
     const seen = new Set<string>();
     const internalOpts = INTERNAL_SOURCE_OPTIONS.filter((opt) => {
       if (seen.has(opt.value)) {
@@ -557,14 +865,9 @@ export default function WorkflowsTriggers() {
       return true;
     }).map((opt) => ({
       value: opt.value,
-      label: ru ? opt.labelRu : opt.labelEn }));
-    const defaults = connOpts.length > 0 ? connOpts : [
-      { value: 'conn:github', label: ru ? 'Подключение · GitHub' : 'Connection · GitHub' },
-      { value: 'conn:argocd', label: ru ? 'Подключение · ArgoCD' : 'Connection · ArgoCD' },
-      { value: 'conn:sentry', label: ru ? 'Подключение · Sentry' : 'Connection · Sentry' },
-    ];
-    return [...defaults, ...internalOpts];
-  }, [connections, ru]);
+      label: t(opt.labelKey, undefined, opt.labelFallback) }));
+    return [...connOpts, ...internalOpts];
+  }, [usableConnections, t]);
 
   const openCreateDrawer = (recipe?: StarterRecipe) => {
     setEditingId(null);
@@ -574,8 +877,8 @@ export default function WorkflowsTriggers() {
         selectTab('schedules');
         return;
       }
-      const resolved = resolveRecipeSource(recipe, connections);
-      setNameInput(ru ? recipe.titleRu : recipe.titleEn);
+      const resolved = resolveRecipeSource(recipe, usableConnections);
+      setNameInput(t(recipe.titleKey, undefined, recipe.titleFallback));
       setSourceInput(resolved.source);
       setMissingProvider(resolved.missingProvider);
       setEventInput(recipe.event);
@@ -587,7 +890,7 @@ export default function WorkflowsTriggers() {
       setNameInput('');
       setSourceInput(initialSource);
       setMissingProvider(null);
-      setEventInput(defaultEventForSource(initialSource, connections));
+      setEventInput(defaultEventForSource(initialSource, usableConnections));
       setWorkflowRefInput('');
       setFilterInput('');
       setInputMapState({ eventId: '{{event.id}}', source: '{{event.source}}' });
@@ -610,7 +913,9 @@ export default function WorkflowsTriggers() {
 
   const handleSaveTrigger = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!projectId) {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!requestProjectId) {
       return;
     }
     let parsedMatch: Record<string, unknown> | undefined;
@@ -618,17 +923,17 @@ export default function WorkflowsTriggers() {
       try {
         const value = JSON.parse(filterInput);
         if (!value || typeof value !== 'object' || Array.isArray(value)) {
-          setDrawerError(ru ? 'Фильтр должен быть JSON-объектом.' : 'Filter must be a JSON object.');
+          setDrawerError(t('workflow.triggers.validation.filterObject', undefined, 'Filter must be a JSON object.'));
           return;
         }
         parsedMatch = value as Record<string, unknown>;
       } catch {
-        setDrawerError(ru ? 'Проверьте синтаксис JSON в фильтре.' : 'Invalid JSON in filter field.');
+        setDrawerError(t('workflow.triggers.validation.filterJson', undefined, 'Invalid JSON in filter field.'));
         return;
       }
     }
     if (!workflowRefInput.trim() || !eventInput.trim() || !sourceInput.trim()) {
-      setDrawerError(ru ? 'Укажите источник, событие и целевой сценарий.' : 'Source, event, and target workflow are required.');
+      setDrawerError(t('workflow.triggers.validation.requiredFields', undefined, 'Source, event, and target workflow are required.'));
       return;
     }
 
@@ -648,34 +953,50 @@ export default function WorkflowsTriggers() {
           allowedPluginIds: [],
           allowedPermissions } };
       if (editingId) {
-        await authClient.fetch(`/v1/projects/${encodeURIComponent(projectId)}/triggers/${encodeURIComponent(editingId)}`, {
+        await studioFetch(`/v1/projects/${encodeURIComponent(requestProjectId)}/triggers/${encodeURIComponent(editingId)}`, {
           method: 'PATCH',
           body: JSON.stringify(body) });
       } else {
-        await authClient.fetch(`/v1/projects/${encodeURIComponent(projectId)}/triggers`, {
+        await studioFetch(`/v1/projects/${encodeURIComponent(requestProjectId)}/triggers`, {
           method: 'POST',
           body: JSON.stringify(body) });
       }
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
       setDrawerOpen(false);
-      setNotice(ru ? 'Триггер сохранён и включён.' : 'Trigger saved and enabled.');
-      await loadAll();
+      setNotice(t('workflow.triggers.notice.saved', undefined, 'Trigger saved and enabled.'));
+      await loadAll(requestEpoch);
     } catch (err) {
-      setDrawerError(readApiError(err, ru ? 'Не удалось сохранить триггер.' : 'Could not save trigger.', ru));
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setDrawerError(readApiError(err, t('workflow.triggers.errors.saveTrigger', undefined, 'Could not save trigger.'), t));
     } finally {
-      setSaving(false);
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setSaving(false);
+      }
     }
   };
 
   const handleToggleTrigger = async (trigger: TriggerItem) => {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!requestProjectId) {
+      return;
+    }
     setBusyId(trigger.subscriptionId);
     setError(null);
     setNotice(null);
     const action = trigger.enabled ? 'disable' : 'enable';
     try {
-      await authClient.fetch(
-        `/v1/projects/${encodeURIComponent(projectId)}/triggers/${encodeURIComponent(trigger.subscriptionId)}/${action}`,
+      await studioFetch(
+        `/v1/projects/${encodeURIComponent(requestProjectId)}/triggers/${encodeURIComponent(trigger.subscriptionId)}/${action}`,
         { method: 'POST', body: JSON.stringify({}) },
       );
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
       setTriggers((prev) =>
         prev.map((item) =>
           item.subscriptionId === trigger.subscriptionId
@@ -685,70 +1006,93 @@ export default function WorkflowsTriggers() {
       );
       setNotice(
         trigger.enabled
-          ? ru
-            ? 'Триггер поставлен на паузу. Пропущенные события не запускаются автоматически; при необходимости повторите их во вкладке «Доставки».'
-            : 'Trigger paused. Missed events while paused are skipped; replay individually if needed.'
-          : ru
-            ? 'Триггер возобновлён.'
-            : 'Trigger resumed.',
+          ? t('workflow.triggers.notice.paused', undefined, 'Trigger paused. Missed events while paused are skipped; replay individually if needed.')
+          : t('workflow.triggers.notice.resumed', undefined, 'Trigger resumed.'),
       );
     } catch (err) {
-      setError(readApiError(err, ru ? 'Не удалось обновить статус триггера.' : 'Could not update trigger status.', ru));
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setError(readApiError(err, t('workflow.triggers.errors.updateStatus', undefined, 'Could not update trigger status.'), t));
     } finally {
-      setBusyId(null);
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setBusyId(null);
+      }
     }
   };
 
   const handleReplayDelivery = async (delivery: TriggerDeliveryItem) => {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!requestProjectId) {
+      return;
+    }
     setBusyId(delivery.deliveryId);
     setError(null);
     setNotice(null);
     try {
-      await authClient.fetch(
-        `/v1/projects/${encodeURIComponent(projectId)}/deliveries/${encodeURIComponent(delivery.deliveryId)}/replay`,
+      await studioFetch(
+        `/v1/projects/${encodeURIComponent(requestProjectId)}/deliveries/${encodeURIComponent(delivery.deliveryId)}/replay`,
         { method: 'POST', body: JSON.stringify({}) },
       );
-      setNotice(ru ? 'Повторный запуск поставлен в очередь.' : 'Replay queued.');
-      await loadAll();
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setNotice(t('workflow.triggers.notice.replayQueued', undefined, 'Replay queued.'));
+      await loadAll(requestEpoch);
     } catch (err) {
-      setError(readApiError(err, ru ? 'Не удалось повторить доставку.' : 'Could not replay delivery.', ru));
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setError(readApiError(err, t('workflow.triggers.errors.replayDelivery', undefined, 'Could not replay delivery.'), t));
     } finally {
-      setBusyId(null);
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setBusyId(null);
+      }
     }
   };
 
   const handleProposalDecision = async (proposal: TriggerProposalItem, decision: 'approve' | 'reject') => {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!requestProjectId) {
+      return;
+    }
     setBusyId(proposal.proposalId);
     setError(null);
     setNotice(null);
     try {
-      await authClient.fetch(
-        `/v1/projects/${encodeURIComponent(projectId)}/trigger-proposals/${encodeURIComponent(proposal.proposalId)}/${decision}`,
+      await studioFetch(
+        `/v1/projects/${encodeURIComponent(requestProjectId)}/trigger-proposals/${encodeURIComponent(proposal.proposalId)}/${decision}`,
         { method: 'POST', body: JSON.stringify({}) },
       );
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
       setProposals((prev) => prev.filter((item) => item.proposalId !== proposal.proposalId));
       setNotice(
         decision === 'approve'
-          ? ru
-            ? 'Предложение одобрено, триггер включён.'
-            : 'Proposal approved and trigger enabled.'
-          : ru
-            ? 'Предложение отклонено.'
-            : 'Proposal rejected.',
+          ? t('workflow.triggers.notice.proposalApproved', undefined, 'Proposal approved and trigger enabled.')
+          : t('workflow.triggers.notice.proposalRejected', undefined, 'Proposal rejected.'),
       );
       if (decision === 'approve') {
-        await loadAll();
+        await loadAll(requestEpoch);
       }
     } catch (err) {
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
       setError(
         readApiError(
           err,
-          ru ? 'Не удалось обработать предложение.' : 'Could not process proposal.',
-          ru,
+          t('workflow.triggers.errors.processProposal', undefined, 'Could not process proposal.'),
+          t,
         ),
       );
     } finally {
-      setBusyId(null);
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setBusyId(null);
+      }
     }
   };
 
@@ -767,26 +1111,28 @@ export default function WorkflowsTriggers() {
   };
 
   const handleRunDryRun = async () => {
-    if (!dryRunTrigger || !projectId) {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!dryRunTrigger || !requestProjectId) {
       return;
     }
     let parsedPayload: Record<string, unknown>;
     try {
       const value = JSON.parse(sampleJson);
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        setDryRunError(ru ? 'Тестовое событие должно быть JSON-объектом.' : 'Sample payload must be a JSON object.');
+        setDryRunError(t('workflow.triggers.validation.sampleObject', undefined, 'Sample payload must be a JSON object.'));
         return;
       }
       parsedPayload = value as Record<string, unknown>;
     } catch {
-      setDryRunError(ru ? 'Проверьте синтаксис JSON.' : 'Invalid JSON syntax.');
+      setDryRunError(t('workflow.triggers.validation.invalidJson', undefined, 'Invalid JSON syntax.'));
       return;
     }
     setDryRunLoading(true);
     setDryRunError(null);
     try {
-      const response = await authClient.fetch<DryRunResult>(
-        `/v1/projects/${encodeURIComponent(projectId)}/triggers/${encodeURIComponent(dryRunTrigger.subscriptionId)}/test`,
+      const response = await studioFetch<DryRunResult>(
+        `/v1/projects/${encodeURIComponent(requestProjectId)}/triggers/${encodeURIComponent(dryRunTrigger.subscriptionId)}/test`,
         {
           method: 'POST',
           body: JSON.stringify({
@@ -797,11 +1143,19 @@ export default function WorkflowsTriggers() {
               source: dryRunTrigger.source,
               data: parsedPayload } }) },
       );
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
       setDryRunResult(response);
     } catch (err) {
-      setDryRunError(readApiError(err, ru ? 'Не удалось выполнить пробный запуск.' : 'Could not run test event.', ru));
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setDryRunError(readApiError(err, t('workflow.triggers.errors.dryRun', undefined, 'Could not run test event.'), t));
     } finally {
-      setDryRunLoading(false);
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setDryRunLoading(false);
+      }
     }
   };
 
@@ -812,60 +1166,108 @@ export default function WorkflowsTriggers() {
     return formatDate(new Date(value).toISOString(), { dateStyle: 'short', timeStyle: 'short' });
   };
 
-  const derivedPermissions = derivePermissions(workflowRefInput.trim(), sourceInput, eventInput, ru);
+  const derivedPermissions = derivePermissions(workflowRefInput.trim(), sourceInput, eventInput, t);
 
   const eventsTab = (
     <div className={styles.tabBody}>
       <p className={styles.pauseNote}>
-        {ru
-          ? 'Пропущенные во время паузы события не запускаются задним числом — их можно повторить по одному во вкладке «Доставки».'
-          : 'Missed events while paused are skipped; replay individually if needed.'}
+        {t(
+          'workflow.triggers.events.pauseNote',
+          undefined,
+          'Missed events while paused are skipped; replay individually if needed.',
+        )}
       </p>
 
-      {loading ? (
+      {triggersError && (
+        <div className={styles.notice}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={triggersError}
+            action={
+              <UIButton size="small" onClick={() => void retryResource('triggers')}>
+                {t('workflow.triggers.actions.retry', undefined, 'Retry')}
+              </UIButton>
+            }
+          />
+        </div>
+      )}
+
+      {connectionsError && (
+        <div className={styles.notice}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={connectionsError}
+            action={
+              <UIButton size="small" onClick={() => void retryResource('connections')}>
+                {t('workflow.triggers.actions.retry', undefined, 'Retry')}
+              </UIButton>
+            }
+          />
+        </div>
+      )}
+
+      {loadingByResource.triggers ? (
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
             <UISkeleton active lines={3} />
           </div>
         </div>
       ) : triggers.length === 0 ? (
+        triggersError ? null : (
         <>
           <div className={styles.emptyIntro}>
             <UIEmptyState
               icon={<Zap size={24} />}
-              title={ru ? 'Автоматизаций пока нет' : 'No triggers yet'}
-              description={
-                ru
-                  ? 'Выберите готовый сценарий ниже, чтобы запустить первый сценарий по событию.'
-                  : 'Pick a starter recipe below to launch your first event-driven workflow in one click.'
-              }
+              title={t('workflow.triggers.events.emptyTitle', undefined, 'No triggers yet')}
+              description={t(
+                'workflow.triggers.events.emptyDescription',
+                undefined,
+                'Pick a starter recipe below to launch your first event-driven workflow in one click.',
+              )}
             />
           </div>
-          <section className={styles.recipeSection} aria-label={ru ? 'Готовые сценарии' : 'Starter recipes'}>
-            <h2 className={styles.sectionHeading}>{ru ? 'Готовые сценарии' : 'Starter recipes'}</h2>
+          <section
+            className={styles.recipeSection}
+            aria-label={t('workflow.triggers.recipes.heading', undefined, 'Starter recipes')}
+          >
+            <h2 className={styles.sectionHeading}>
+              {t('workflow.triggers.recipes.heading', undefined, 'Starter recipes')}
+            </h2>
             <div className={styles.recipeGrid}>
               {STARTER_RECIPES.map((recipe) => (
-                <button
+                <UICard
                   key={recipe.id}
-                  type="button"
+                  hoverable
+                  size="sm"
+                  role="button"
+                  tabIndex={0}
                   className={styles.recipeCard}
                   onClick={() => openCreateDrawer(recipe)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openCreateDrawer(recipe);
+                    }
+                  }}
                 >
-                  <span className={styles.recipeTitle}>{ru ? recipe.titleRu : recipe.titleEn}</span>
-                  <span className={styles.recipeDesc}>{ru ? recipe.descRu : recipe.descEn}</span>
+                  <span className={styles.recipeTitle}>{t(recipe.titleKey, undefined, recipe.titleFallback)}</span>
+                  <span className={styles.recipeDesc}>{t(recipe.descKey, undefined, recipe.descFallback)}</span>
                   <span className={styles.recipeMeta}>
-                    {recipe.isSchedule ? (ru ? 'Расписание' : 'Schedule') : recipe.event}
+                    {recipeSourceLabel(recipe, t)}
                   </span>
-                </button>
+                </UICard>
               ))}
             </div>
           </section>
         </>
+        )
       ) : (
         <div className={styles.panel}>
           <ul className={styles.list}>
             {triggers.map((trigger) => {
-              const status = triggerStatusDisplay(trigger, ru);
+              const status = triggerStatusDisplay(trigger, t);
               const isBusy = busyId === trigger.subscriptionId;
               return (
                 <li key={trigger.subscriptionId} className={styles.row}>
@@ -886,7 +1288,7 @@ export default function WorkflowsTriggers() {
                       icon={<FlaskConical size={14} />}
                       onClick={() => openDryRun(trigger)}
                     >
-                      {ru ? 'Тестовое событие' : 'Test event'}
+                      {t('workflow.triggers.actions.testEvent', undefined, 'Test event')}
                     </UIButton>
                     <UIButton
                       size="small"
@@ -894,10 +1296,12 @@ export default function WorkflowsTriggers() {
                       icon={trigger.enabled ? <Pause size={14} /> : <Play size={14} />}
                       onClick={() => void handleToggleTrigger(trigger)}
                     >
-                      {trigger.enabled ? (ru ? 'Пауза' : 'Pause') : (ru ? 'Возобновить' : 'Resume')}
+                      {trigger.enabled
+                        ? t('workflow.triggers.actions.pause', undefined, 'Pause')
+                        : t('workflow.triggers.actions.resume', undefined, 'Resume')}
                     </UIButton>
                     <UIButton size="small" variant="text" onClick={() => openEditDrawer(trigger)}>
-                      {ru ? 'Изменить' : 'Edit'}
+                      {t('workflow.triggers.actions.edit', undefined, 'Edit')}
                     </UIButton>
                   </div>
                 </li>
@@ -911,6 +1315,21 @@ export default function WorkflowsTriggers() {
 
   const schedulesTab = (
     <div className={styles.tabBody}>
+      {cronsError && (
+        <div className={styles.notice}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={cronsError}
+            action={
+              <UIButton size="small" onClick={() => void cronsQuery.refetch()}>
+                {t('workflow.triggers.actions.retry', undefined, 'Retry')}
+              </UIButton>
+            }
+          />
+        </div>
+      )}
+
       {cronsQuery.isLoading ? (
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
@@ -918,81 +1337,66 @@ export default function WorkflowsTriggers() {
           </div>
         </div>
       ) : crons.length === 0 ? (
-        <div className={styles.panel}>
-          <div className={styles.emptyWrap}>
-            <UIEmptyState
-              title={ru ? 'Расписаний пока нет' : 'No schedules yet'}
-              description={
-                ru
-                  ? 'Запланированные запуски проекта появятся здесь и на странице Crons.'
-                  : 'Project schedules appear here and on the Crons page.'
-              }
-              action={
-                <Link to="/p/workflows/crons" className={styles.scheduleLink}>
-                  {ru ? 'Открыть Crons →' : 'Open Crons →'}
-                </Link>
-              }
-            />
+        cronsError ? null : (
+          <div className={styles.panel}>
+            <div className={styles.emptyWrap}>
+              <UIEmptyState
+                title={t('workflow.triggers.schedules.emptyTitle', undefined, 'No schedules yet')}
+                description={t(
+                  'workflow.triggers.schedules.emptyDescription',
+                  undefined,
+                  'Project schedules will appear here automatically once registered.',
+                )}
+              />
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <div className={styles.panel}>
           <ul className={styles.list}>
             {crons.map((cron) => {
-              const lastFailed = cron.lastRun?.status?.toLowerCase() === 'failed';
+              const lastStatus = cron.lastRun?.status?.toLowerCase();
+              const lastFailed = lastStatus === 'failed' || lastStatus === 'dlq';
               const statusTone = !cron.enabled
                 ? 'default'
                 : lastFailed
                   ? 'error'
                   : 'success';
               const statusLabel = !cron.enabled
-                ? ru
-                  ? 'На паузе'
-                  : 'Paused'
+                ? t('workflow.triggers.status.paused', undefined, 'Paused')
                 : lastFailed
-                  ? ru
-                    ? 'Сбой последнего запуска'
-                    : 'Last run failed'
-                  : ru
-                    ? 'Активно'
-                    : 'Active';
+                  ? t('workflow.triggers.schedules.lastRunFailed', undefined, 'Last run failed')
+                  : t('workflow.triggers.status.active', undefined, 'Active');
               const tz = cron.timezone || 'UTC';
-              const isPluginOwned = cron.source === 'plugin';
+              const targetRaw = 'workflow' in cron.target ? cron.target.workflow : cron.target.handler;
+              const identity = presentWorkflowIdentity({ name: cron.id, id: targetRaw });
+              const lastStatusLabel = lastStatus ? translateWorkflowStatus(lastStatus, t) : null;
               return (
                 <li key={cron.id} className={styles.row}>
                   <div className={styles.rowMain}>
                     <div className={styles.rowTitleLine}>
-                      <span className={styles.rowName}>{cron.id}</span>
+                      <span className={styles.rowName}>{identity.title}</span>
                       <UIStatusMark tone={statusTone} label={statusLabel} />
-                      <UITag variant="neutral">{tz}</UITag>
+                      {identity.sourceBadge && <UITag variant="neutral">{identity.sourceBadge}</UITag>}
                     </div>
                     <div className={styles.rowMeta}>
                       <span>{describeSchedule(cron.schedule, t)}</span>
-                      <span className={styles.mono}>{cron.schedule}</span>
-                      <span>
-                        {'workflow' in cron.target ? cron.target.workflow : cron.target.handler}
-                      </span>
-                      {cron.lastRun ? (
-                        <span className={lastFailed ? styles.lastRunFailed : undefined}>
-                          {ru
-                            ? `Последний: ${cron.lastRun.status.toLowerCase()}`
-                            : `Last: ${cron.lastRun.status.toLowerCase()}`}
-                        </span>
+                      <span className={styles.mono}>{cron.schedule} {tz}</span>
+                      {cron.lastRun && lastStatusLabel ? (
+                        <Link
+                          to={`/p/workflows/runs/${encodeURIComponent(cron.lastRun.id)}`}
+                          className={lastFailed ? styles.lastRunFailed : styles.scheduleLink}
+                        >
+                          {t(
+                            'workflow.triggers.schedules.lastRun',
+                            { status: lastStatusLabel },
+                            `Last: ${lastStatusLabel}`,
+                          )}
+                        </Link>
                       ) : (
-                        <span>{ru ? 'Запусков ещё не было' : 'No run yet'}</span>
+                        <span>{t('workflow.triggers.schedules.noRunYet', undefined, 'No run yet')}</span>
                       )}
                     </div>
-                  </div>
-                  <div className={styles.rowActions}>
-                    <Link to="/p/workflows/crons" className={styles.scheduleLink}>
-                      {isPluginOwned
-                        ? ru
-                          ? 'Открыть расписание'
-                          : 'View schedule'
-                        : ru
-                          ? 'Управлять'
-                          : 'Manage'}
-                    </Link>
                   </div>
                 </li>
               );
@@ -1005,20 +1409,43 @@ export default function WorkflowsTriggers() {
 
   const proposalsTab = (
     <div className={styles.tabBody}>
-      {proposals.length === 0 ? (
+      {proposalsError && (
+        <div className={styles.notice}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={proposalsError}
+            action={
+              <UIButton size="small" onClick={() => void retryResource('proposals')}>
+                {t('workflow.triggers.actions.retry', undefined, 'Retry')}
+              </UIButton>
+            }
+          />
+        </div>
+      )}
+
+      {loadingByResource.proposals ? (
+        <div className={styles.panel}>
+          <div className={styles.emptyWrap}>
+            <UISkeleton active lines={3} />
+          </div>
+        </div>
+      ) : proposals.length === 0 ? (
+        proposalsError ? null : (
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
             <UIEmptyState
               icon={<Sparkles size={24} />}
-              title={ru ? 'Новых предложений нет' : 'No pending proposals'}
-              description={
-                ru
-                  ? 'Когда агент предложит новый триггер, он появится здесь для вашего подтверждения.'
-                  : 'When an agent proposes a new trigger, it will appear here for your approval.'
-              }
+              title={t('workflow.triggers.proposals.emptyTitle', undefined, 'No pending proposals')}
+              description={t(
+                'workflow.triggers.proposals.emptyDescription',
+                undefined,
+                'When an agent proposes a new trigger, it will appear here for your approval.',
+              )}
             />
           </div>
         </div>
+        )
       ) : (
         <div className={styles.panel}>
           {proposals.map((proposal) => {
@@ -1038,7 +1465,7 @@ export default function WorkflowsTriggers() {
                 {permissions.length > 0 && (
                   <div className={styles.permissionRow}>
                     <span className={styles.permissionLabel}>
-                      {ru ? 'Права:' : 'Permissions:'}
+                      {t('workflow.triggers.proposals.permissionsLabel', undefined, 'Permissions:')}
                     </span>
                     <div className={styles.permissionChips}>
                       {permissions.map((perm) => (
@@ -1055,13 +1482,13 @@ export default function WorkflowsTriggers() {
                     loading={isBusy}
                     onClick={() => void handleProposalDecision(proposal, 'approve')}
                   >
-                    {ru ? 'Одобрить и включить' : 'Approve & enable'}
+                    {t('workflow.triggers.proposals.approve', undefined, 'Approve & enable')}
                   </UIButton>
                   <UIButton
                     disabled={isBusy}
                     onClick={() => void handleProposalDecision(proposal, 'reject')}
                   >
-                    {ru ? 'Отклонить' : 'Reject'}
+                    {t('workflow.triggers.proposals.reject', undefined, 'Reject')}
                   </UIButton>
                 </div>
               </article>
@@ -1074,24 +1501,47 @@ export default function WorkflowsTriggers() {
 
   const deliveriesTab = (
     <div className={styles.tabBody}>
-      {deliveries.length === 0 ? (
+      {deliveriesError && (
+        <div className={styles.notice}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={deliveriesError}
+            action={
+              <UIButton size="small" onClick={() => void retryResource('deliveries')}>
+                {t('workflow.triggers.actions.retry', undefined, 'Retry')}
+              </UIButton>
+            }
+          />
+        </div>
+      )}
+
+      {loadingByResource.deliveries ? (
+        <div className={styles.panel}>
+          <div className={styles.emptyWrap}>
+            <UISkeleton active lines={3} />
+          </div>
+        </div>
+      ) : deliveries.length === 0 ? (
+        deliveriesError ? null : (
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
             <UIEmptyState
-              title={ru ? 'Доставок пока нет' : 'No deliveries yet'}
-              description={
-                ru
-                  ? 'Здесь отображаются запущенные, отфильтрованные и пропущенные события.'
-                  : 'Delivered, filtered, and skipped trigger events will appear here.'
-              }
+              title={t('workflow.triggers.deliveries.emptyTitle', undefined, 'No deliveries yet')}
+              description={t(
+                'workflow.triggers.deliveries.emptyDescription',
+                undefined,
+                'Delivered, filtered, and skipped trigger events will appear here.',
+              )}
             />
           </div>
         </div>
+        )
       ) : (
         <div className={styles.panel}>
           <ul className={styles.list}>
             {deliveries.map((delivery) => {
-              const info = formatDeliveryReason(delivery, ru);
+              const info = formatDeliveryReason(delivery, t);
               const isBusy = busyId === delivery.deliveryId;
               return (
                 <li key={delivery.deliveryId} className={styles.row}>
@@ -1105,7 +1555,7 @@ export default function WorkflowsTriggers() {
                       <span className={styles.mono}>{delivery.subscriptionId}</span>
                       {delivery.runId && (
                         <Link to={`/p/workflows/runs/${encodeURIComponent(delivery.runId)}`} className={styles.scheduleLink}>
-                          {ru ? 'Открыть запуск' : 'View run'}
+                          {t('workflow.triggers.deliveries.viewRun', undefined, 'View run')}
                         </Link>
                       )}
                     </div>
@@ -1117,7 +1567,7 @@ export default function WorkflowsTriggers() {
                       icon={<RotateCcw size={14} />}
                       onClick={() => void handleReplayDelivery(delivery)}
                     >
-                      {ru ? 'Повторить' : 'Replay'}
+                      {t('workflow.triggers.actions.replay', undefined, 'Replay')}
                     </UIButton>
                   </div>
                 </li>
@@ -1130,30 +1580,31 @@ export default function WorkflowsTriggers() {
   );
 
   const proposalsLabel = proposals.length > 0
-    ? `${ru ? 'Предложения' : 'Proposals'} (${proposals.length})`
-    : ru
-      ? 'Предложения'
-      : 'Proposals';
+    ? t('workflow.triggers.tabs.proposalsCount', { count: proposals.length }, `Proposals (${proposals.length})`)
+    : t('workflow.triggers.tabs.proposals', undefined, 'Proposals');
 
   return (
     <UIPage>
       <div className={styles.pageHeader}>
         <UIPageHeader
-          title={ru ? 'Триггеры' : 'Triggers'}
-          description={
-            ru
-              ? 'Запуск сценариев по событиям, расписаниям и одобренным предложениям.'
-              : 'Event triggers, schedules, proposed automations, and recent deliveries.'
-          }
+          title={t('workflow.triggers.page.title', undefined, 'Triggers')}
+          description={t(
+            'workflow.triggers.page.description',
+            undefined,
+            'Event triggers, schedules, proposed automations, and recent deliveries.',
+          )}
           actions={
             <div className={styles.headerActions}>
               <UIButton
-                aria-label={ru ? 'Обновить' : 'Refresh'}
+                aria-label={t('workflow.triggers.actions.refresh', undefined, 'Refresh')}
                 icon={<RefreshCw size={15} />}
-                onClick={() => void loadAll()}
+                onClick={() => {
+                  void loadAll();
+                  void cronsQuery.refetch();
+                }}
               />
               <UIButton variant="primary" icon={<Plus size={16} />} onClick={() => openCreateDrawer()}>
-                {ru ? 'Новый триггер' : 'New trigger'}
+                {t('workflow.triggers.actions.newTrigger', undefined, 'New trigger')}
               </UIButton>
             </div>
           }
@@ -1181,10 +1632,10 @@ export default function WorkflowsTriggers() {
             }
           }}
           items={[
-            { key: 'events', label: ru ? 'События' : 'Events', children: eventsTab },
-            { key: 'schedules', label: ru ? 'Расписания' : 'Schedules', children: schedulesTab },
+            { key: 'events', label: t('workflow.triggers.tabs.events', undefined, 'Events'), children: eventsTab },
+            { key: 'schedules', label: t('workflow.triggers.tabs.schedules', undefined, 'Schedules'), children: schedulesTab },
             { key: 'proposals', label: proposalsLabel, children: proposalsTab },
-            { key: 'deliveries', label: ru ? 'Доставки' : 'Deliveries', children: deliveriesTab },
+            { key: 'deliveries', label: t('workflow.triggers.tabs.deliveries', undefined, 'Deliveries'), children: deliveriesTab },
           ]}
         />
       </div>
@@ -1194,20 +1645,18 @@ export default function WorkflowsTriggers() {
         onClose={() => setDrawerOpen(false)}
         title={
           editingId
-            ? ru
-              ? 'Настроить триггер'
-              : 'Edit trigger'
-            : ru
-              ? 'Новый триггер'
-              : 'Create trigger'
+            ? t('workflow.triggers.drawer.editTitle', undefined, 'Edit trigger')
+            : t('workflow.triggers.drawer.createTitle', undefined, 'Create trigger')
         }
         width={480}
         mobileBottomSheet
         footer={
           <div className={styles.drawerFooter}>
-            <UIButton onClick={() => setDrawerOpen(false)}>{ru ? 'Отмена' : 'Cancel'}</UIButton>
+            <UIButton onClick={() => setDrawerOpen(false)}>
+              {t('workflow.triggers.actions.cancel', undefined, 'Cancel')}
+            </UIButton>
             <UIButton variant="primary" htmlType="submit" form="trigger-editor-form" loading={saving}>
-              {ru ? 'Включить триггер' : 'Enable trigger'}
+              {t('workflow.triggers.drawer.submit', undefined, 'Enable trigger')}
             </UIButton>
           </div>
         }
@@ -1215,33 +1664,65 @@ export default function WorkflowsTriggers() {
         <form id="trigger-editor-form" className={styles.formStack} onSubmit={(event) => void handleSaveTrigger(event)}>
           {drawerError && <UIAlert variant="error" showIcon message={drawerError} />}
 
-          {missingProvider && (
+          {connectionsError && (
+            <UIAlert
+              variant="error"
+              showIcon
+              message={connectionsError}
+              action={
+                <UIButton size="small" onClick={() => void retryResource('connections')}>
+                  {t('workflow.triggers.actions.retry', undefined, 'Retry')}
+                </UIButton>
+              }
+            />
+          )}
+
+          {missingProvider ? (
             <UIAlert
               variant="warning"
               showIcon
               message={
                 <span>
-                  {ru
-                    ? `Подключение для ${missingProvider} не найдено. `
-                    : `No ${missingProvider} connection found yet. `}
+                  {t(
+                    'workflow.triggers.connections.missingProvider',
+                    { provider: missingProvider },
+                    `No ${missingProvider} connection found yet.`,
+                  )}{' '}
                   <Link to="/admin/platform/connections" className={styles.scheduleLink}>
-                    {ru ? 'Настроить подключения →' : 'Configure connections →'}
+                    {t('workflow.triggers.connections.configureLink', undefined, 'Configure connections →')}
                   </Link>
                 </span>
               }
             />
-          )}
+          ) : !connectionsError && usableConnections.length === 0 ? (
+            <UIAlert
+              variant="info"
+              showIcon
+              message={
+                <span>
+                  {t(
+                    'workflow.triggers.connections.emptyHint',
+                    undefined,
+                    'No external connections configured yet.',
+                  )}{' '}
+                  <Link to="/admin/platform/connections" className={styles.scheduleLink}>
+                    {t('workflow.triggers.connections.configureLink', undefined, 'Configure connections →')}
+                  </Link>
+                </span>
+              }
+            />
+          ) : null}
 
-          <UIField label={ru ? 'Название' : 'Name'} htmlFor="trigger-name-input">
+          <UIField label={t('workflow.triggers.fields.name', undefined, 'Name')} htmlFor="trigger-name-input">
             <UIInput
               id="trigger-name-input"
               value={nameInput}
-              placeholder={ru ? 'например, Автоисправление CI' : 'e.g. CI auto-fix'}
+              placeholder={t('workflow.triggers.fields.namePlaceholder', undefined, 'e.g. CI auto-fix')}
               onChange={setNameInput}
             />
           </UIField>
 
-          <UIField label={ru ? 'Источник' : 'Source'} htmlFor="trigger-source-select" required>
+          <UIField label={t('workflow.triggers.fields.source', undefined, 'Source')} htmlFor="trigger-source-select" required>
             <UISelect
               id="trigger-source-select"
               fullWidth
@@ -1251,12 +1732,12 @@ export default function WorkflowsTriggers() {
                 const next = String(value);
                 setSourceInput(next);
                 setMissingProvider(null);
-                setEventInput(defaultEventForSource(next, connections));
+                setEventInput(defaultEventForSource(next, usableConnections));
               }}
             />
           </UIField>
 
-          <UIField label={ru ? 'Событие' : 'Event name'} htmlFor="trigger-event-input" required>
+          <UIField label={t('workflow.triggers.fields.eventName', undefined, 'Event name')} htmlFor="trigger-event-input" required>
             <UIInput
               id="trigger-event-input"
               value={eventInput}
@@ -1265,7 +1746,7 @@ export default function WorkflowsTriggers() {
             />
           </UIField>
 
-          <UIField label={ru ? 'Целевой сценарий' : 'Target workflow'} htmlFor="trigger-workflow-input" required>
+          <UIField label={t('workflow.triggers.fields.targetWorkflow', undefined, 'Target workflow')} htmlFor="trigger-workflow-input" required>
             <UIInput
               id="trigger-workflow-input"
               value={workflowRefInput}
@@ -1274,44 +1755,41 @@ export default function WorkflowsTriggers() {
             />
           </UIField>
 
-          <UIField
-            label={ru ? 'Фильтр (JSON, необязательно)' : 'Filter (JSON, optional)'}
-            htmlFor="trigger-filter-input"
-            hint={
-              ru
-                ? 'Например: {"conclusion": "failure"}'
-                : 'Example: {"conclusion": "failure"}'
-            }
-          >
-            <UIInputTextArea
-              id="trigger-filter-input"
-              className={styles.monoTextArea}
-              rows={3}
-              value={filterInput}
-              onChange={(e) => setFilterInput(e.target.value)}
-            />
-          </UIField>
+          <TriggerConditionField
+            t={t}
+            filterInput={filterInput}
+            onChange={setFilterInput}
+          />
 
           {Object.keys(inputMapState).length > 0 && (
-            <div className={styles.previewBox}>
-              <div className={styles.previewTitle}>
-                {ru ? 'Автоподстановка параметров' : 'Auto-mapped inputs'}
-              </div>
-              <dl className={styles.kvList}>
-                {Object.entries(inputMapState).map(([key, value]) => (
-                  <React.Fragment key={key}>
-                    <dt>{key}</dt>
-                    <dd>{value}</dd>
-                  </React.Fragment>
-                ))}
-              </dl>
-            </div>
+            <UIAccordion
+              ghost
+              size="small"
+              items={[
+                {
+                  key: 'inputs',
+                  label: t('workflow.triggers.drawer.autoMappedInputs', undefined, 'Auto-mapped inputs'),
+                  children: (
+                    <UIKeyValueList
+                      columns={1}
+                      layout="horizontal"
+                      items={Object.entries(inputMapState).map(([key, value]) => ({
+                        key,
+                        label: key,
+                        value,
+                        mono: true,
+                      }))}
+                    />
+                  ),
+                },
+              ]}
+            />
           )}
 
-          <div className={styles.previewBox}>
-            <div className={styles.previewTitle}>
-              {ru ? 'Требуемые права' : 'Permissions required'}
-            </div>
+          <UICard
+            size="sm"
+            title={t('workflow.triggers.drawer.permissionsRequired', undefined, 'Permissions required')}
+          >
             <ul className={styles.bulletList}>
               {derivedPermissions.map((perm) => (
                 <li key={perm}>
@@ -1320,14 +1798,14 @@ export default function WorkflowsTriggers() {
                 </li>
               ))}
             </ul>
-          </div>
+          </UICard>
         </form>
       </UIDrawer>
 
       <UIDrawer
         open={Boolean(dryRunTrigger)}
         onClose={() => setDryRunTrigger(null)}
-        title={ru ? 'Пробный запуск события' : 'Test event (Dry run)'}
+        title={t('workflow.triggers.dryRun.title', undefined, 'Test event (Dry run)')}
         width={480}
         mobileBottomSheet
       >
@@ -1344,7 +1822,7 @@ export default function WorkflowsTriggers() {
             ))}
           </div>
 
-          <UIField label={ru ? 'Данные события (JSON)' : 'Sample payload (JSON)'}>
+          <UIField label={t('workflow.triggers.dryRun.samplePayload', undefined, 'Sample payload (JSON)')}>
             <UIInputTextArea
               className={styles.monoTextArea}
               rows={7}
@@ -1356,7 +1834,7 @@ export default function WorkflowsTriggers() {
           {dryRunError && <UIAlert variant="error" showIcon message={dryRunError} />}
 
           <UIButton variant="primary" loading={dryRunLoading} onClick={() => void handleRunDryRun()}>
-            {ru ? 'Отправить тестовое событие' : 'Send test event'}
+            {t('workflow.triggers.dryRun.sendButton', undefined, 'Send test event')}
           </UIButton>
 
           {dryRunResult && (
@@ -1364,39 +1842,129 @@ export default function WorkflowsTriggers() {
               <UIAlert
                 variant="info"
                 showIcon
-                title={ru ? 'Пробная проверка завершена' : 'Dry run complete'}
-                message={ru ? 'Запуск сценария не создавался.' : 'No workflow run was created.'}
+                title={t('workflow.triggers.dryRun.completeTitle', undefined, 'Dry run complete')}
+                message={t('workflow.triggers.dryRun.noRunCreated', undefined, 'No workflow run was created.')}
               />
               <div className={styles.rowTitleLine}>
                 <UITag variant={dryRunResult.matched ? 'success' : 'default'}>
                   {dryRunResult.matched
-                    ? ru
-                      ? 'Совпадает'
-                      : 'Matched'
-                    : ru
-                      ? 'Пропущено'
-                      : 'Ignored'}
+                    ? t('workflow.triggers.dryRun.matched', undefined, 'Matched')
+                    : t('workflow.triggers.dryRun.ignored', undefined, 'Ignored')}
                 </UITag>
               </div>
               {dryRunResult.matched && Object.keys(dryRunResult.inputs ?? {}).length > 0 && (
-                <div className={styles.previewBox}>
-                  <div className={styles.previewTitle}>
-                    {ru ? 'Подставленные параметры' : 'Resolved inputs'}
-                  </div>
-                  <dl className={styles.kvList}>
-                    {Object.entries(dryRunResult.inputs).map(([key, value]) => (
-                      <React.Fragment key={key}>
-                        <dt>{key}</dt>
-                        <dd>{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
-                      </React.Fragment>
-                    ))}
-                  </dl>
-                </div>
+                <UICard
+                  size="sm"
+                  title={t('workflow.triggers.dryRun.resolvedInputs', undefined, 'Resolved inputs')}
+                >
+                  <UIKeyValueList
+                    columns={1}
+                    layout="horizontal"
+                    items={Object.entries(dryRunResult.inputs).map(([key, value]) => ({
+                      key,
+                      label: key,
+                      value: typeof value === 'string' ? value : JSON.stringify(value),
+                      mono: true,
+                    }))}
+                  />
+                </UICard>
               )}
             </div>
           )}
         </div>
       </UIDrawer>
     </UIPage>
+  );
+}
+
+function TriggerConditionField({
+  t,
+  filterInput,
+  onChange,
+}: {
+  t: TranslateFn;
+  filterInput: string;
+  onChange: (next: string) => void;
+}) {
+  const [jsonMode, setJsonMode] = React.useState(false);
+  const parsedRows = React.useMemo(() => parseJsonConditions(filterInput), [filterInput]);
+  const [rows, setRows] = React.useState<Array<{ field: string; value: string }>>(
+    () => parsedRows ?? [],
+  );
+
+  React.useEffect(() => {
+    if (parsedRows !== null) {
+      setRows(parsedRows);
+    }
+  }, [filterInput, parsedRows]);
+
+  const effectiveJsonMode = jsonMode || parsedRows === null;
+
+  const updateRows = (nextRows: Array<{ field: string; value: string }>) => {
+    setRows(nextRows);
+    onChange(serializeConditions(nextRows));
+  };
+
+  return (
+    <div>
+      <div className={styles.conditionToggle}>
+        <label className="typo-label" htmlFor="trigger-filter-input">
+          {t('workflow.triggers.conditions.label', undefined, 'Conditions (optional)')}
+        </label>
+        {parsedRows !== null && (
+          <UIButton size="small" variant="text" onClick={() => setJsonMode((prev) => !prev)}>
+            {effectiveJsonMode
+              ? t('workflow.triggers.conditions.simpleBuilder', undefined, 'Simple builder')
+              : 'JSON'}
+          </UIButton>
+        )}
+      </div>
+      {effectiveJsonMode ? (
+        <UIInputTextArea
+          id="trigger-filter-input"
+          className={styles.monoTextArea}
+          rows={3}
+          placeholder='{"conclusion": "failure"}'
+          value={filterInput}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : (
+        <div className={styles.conditionBuilder}>
+          {rows.map((row, idx) => (
+            <div key={idx} className={styles.conditionRow}>
+              <UIInput
+                aria-label={t('workflow.triggers.conditions.fieldAria', undefined, 'Event field')}
+                placeholder={t('workflow.triggers.conditions.fieldPlaceholder', undefined, 'Field (e.g. conclusion)')}
+                value={row.field}
+                onChange={(val) => updateRows(rows.map((r, i) => (i === idx ? { ...r, field: val } : r)))}
+              />
+              <UIInput
+                aria-label={t('workflow.triggers.conditions.valueAria', undefined, 'Value')}
+                placeholder={t('workflow.triggers.conditions.valuePlaceholder', undefined, 'Value (e.g. failure)')}
+                value={row.value}
+                onChange={(val) => updateRows(rows.map((r, i) => (i === idx ? { ...r, value: val } : r)))}
+              />
+              <UIButton
+                size="small"
+                variant="text"
+                aria-label={t('workflow.triggers.conditions.removeAria', undefined, 'Remove condition')}
+                onClick={() => updateRows(rows.filter((_, i) => i !== idx))}
+              >
+                ×
+              </UIButton>
+            </div>
+          ))}
+          <div>
+            <UIButton
+              size="small"
+              icon={<Plus size={12} />}
+              onClick={() => updateRows([...rows, { field: '', value: '' }])}
+            >
+              {t('workflow.triggers.conditions.add', undefined, 'Add condition')}
+            </UIButton>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

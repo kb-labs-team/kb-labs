@@ -14,13 +14,17 @@ import { WorkflowStatusBadge } from '../shared/WorkflowStatusBadge';
 import { formatWorkflowDate } from '../shared/format-date';
 import { formatWorkflowDuration } from '../shared/format-duration';
 import { resolveRunTrigger } from '../shared/run-trigger';
+import {
+  computeRunDurationMs,
+  deriveEffectiveRunStatus,
+  formatShortRunId,
+  presentWorkflowIdentity,
+} from '../shared/workflow-presentation';
 import styles from '../../pages/workflow-collections.module.css';
 
 function formatDuration(run: WorkflowRun, locale: string) {
-  if (!run.startedAt) { return '-'; }
-  const start = new Date(run.startedAt).getTime();
-  const end = run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now();
-  return formatWorkflowDuration(end - start, locale) ?? '-';
+  const ms = computeRunDurationMs(run);
+  return ms != null ? (formatWorkflowDuration(ms, locale, { decimals: true }) ?? '—') : '—';
 }
 
 interface TableViewProps {
@@ -35,37 +39,38 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
   const columns = useMemo<UITableColumn<WorkflowRun>[]>(
     () => [
       {
-        title: t('workflow.runs.columns.runId', undefined, 'Run ID'),
-        dataIndex: 'id',
-        key: 'id',
-        width: 148,
-        ellipsis: true,
-        render: (value: string) => (
-          <UITypographyText className="typo-caption" code ellipsis={{ tooltip: value }}>
-            {value.slice(0, 14)}…
-          </UITypographyText>
-        ) },
-      {
         title: t('workflow.runs.columns.workflow', undefined, 'Workflow'),
         dataIndex: 'name',
         key: 'name',
-        width: 180,
         ellipsis: true,
-        render: (_value: unknown, record: WorkflowRun) => (
-          <UITypographyText className="typo-body" strong ellipsis={{ tooltip: `${record.name}@${record.version}` }}>
-            {record.name}@{record.version}
-          </UITypographyText>
-        ) },
+        render: (_value: unknown, record: WorkflowRun) => {
+          const identity = presentWorkflowIdentity({ name: record.name, id: record.name });
+          const shortId = formatShortRunId(record.id);
+          return (
+            <div style={{ minWidth: 0 }}>
+              <UITypographyText className="typo-body" strong ellipsis={{ tooltip: identity.technicalId ?? identity.title }}>
+                {identity.title}
+              </UITypographyText>
+              <div className={styles.cellMonoMuted} title={record.id}>
+                {shortId}
+                {identity.sourceBadge ? ` · ${identity.sourceBadge}` : record.version ? ` · v${record.version}` : ''}
+              </div>
+            </div>
+          );
+        } },
       {
         title: t('workflow.runs.columns.status', undefined, 'Status'),
         dataIndex: 'status',
         key: 'status',
-        width: 116,
-        render: (status: WorkflowRun['status']) => <WorkflowStatusBadge status={status} /> },
+        width: 196,
+        render: (_status: WorkflowRun['status'], record: WorkflowRun) => (
+          <WorkflowStatusBadge status={deriveEffectiveRunStatus(record)} />
+        ) },
       {
         title: t('workflow.runs.columns.triggeredBy', undefined, 'Triggered By'),
         key: 'actor',
-        width: 120,
+        width: 180,
+        responsive: ['lg'],
         ellipsis: true,
         render: (_value: unknown, record: WorkflowRun) => {
           const trigger = resolveRunTrigger(record, t);
@@ -79,26 +84,17 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         title: t('workflow.runs.columns.startedAt', undefined, 'Started At'),
         dataIndex: 'startedAt',
         key: 'startedAt',
-        width: 156,
+        width: 152,
         render: (val: string) => (
-          <UITypographyText className="typo-caption" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {val ? formatWorkflowDate(formatDate, val) : '-'}
-          </UITypographyText>
-        ) },
-      {
-        title: t('workflow.runs.columns.finishedAt', undefined, 'Finished At'),
-        dataIndex: 'finishedAt',
-        key: 'finishedAt',
-        width: 156,
-        render: (value?: string) => (
-          <UITypographyText className="typo-caption" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {value ? <time dateTime={value}>{formatWorkflowDate(formatDate, value)}</time> : '-'}
+          <UITypographyText className="typo-caption" style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            {val ? formatWorkflowDate(formatDate, val) : '—'}
           </UITypographyText>
         ) },
       {
         title: t('workflow.runs.columns.duration', undefined, 'Duration'),
         key: 'duration',
-        width: 84,
+        width: 100,
+        align: 'right' as const,
         render: (_value: unknown, record: WorkflowRun) => (
           <UITypographyText className="typo-caption" style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             {formatDuration(record, locale)}
@@ -114,16 +110,16 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
       columns={columns}
       dataSource={runs}
       loading={loading}
-      scroll={{ x: 'max-content' }}
       pagination={{ pageSize: 20 }}
       mobileCardRender={(record) => {
         const trigger = resolveRunTrigger(record, t);
+        const identity = presentWorkflowIdentity({ name: record.name, id: record.name });
+        const effectiveStatus = deriveEffectiveRunStatus(record);
         return (
           <div
-            className={`${styles.mobileCard} ${styles.mobileCardClickable}`}
+            className={styles.mobileCard}
             role="button"
             tabIndex={0}
-            onClick={() => onRunClick(record.id)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -133,11 +129,11 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
           >
             <div className={styles.mobileCardHeader}>
               <span className={styles.mobileCardTitle}>
-                {record.name}@{record.version}
+                {identity.title}
               </span>
-              <WorkflowStatusBadge status={record.status} />
+              <WorkflowStatusBadge status={effectiveStatus} />
             </div>
-            <div className={styles.mobileCardCode}>{record.id.slice(0, 16)}…</div>
+            <div className={styles.mobileCardCode}>{formatShortRunId(record.id)}</div>
             <div className={styles.mobileCardMeta}>
               <span>{trigger.triggeredByLabel}</span>
               <span>·</span>

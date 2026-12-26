@@ -29,7 +29,18 @@ export {
 // Hooks
 export { usePage } from './use-page.js';
 export { useEventBus, type UseEventBusReturn } from './use-event-bus.js';
-export { useData, useMutateData, fetchStudioPluginData, type UseDataOptions, type UseDataReturn, type UseMutateDataReturn, type MutateDataOptions } from './use-data.js';
+export {
+  useData,
+  useMutateData,
+  fetchStudioPluginData,
+  studioFetch,
+  StudioApiError,
+  type UseDataOptions,
+  type UseDataReturn,
+  type UseMutateDataReturn,
+  type MutateDataOptions,
+  type StudioFetchInit,
+} from './use-data.js';
 export { useSSE, type UseSSEOptions, type UseSSEReturn, type SSEConnectionStatus } from './use-sse.js';
 export { useElapsedTimer } from './use-elapsed-timer.js';
 export { useInfiniteData, type UseInfiniteDataOptions, type UseInfiniteDataReturn } from './use-infinite-data.js';

@@ -17,9 +17,9 @@ describe('JobSelector', () => {
     render(<JobSelector jobs={jobs} selectedJobId="build" onSelect={onSelect} />)
     const user = userEvent.setup()
 
-    const build = screen.getByRole('button', { name: 'Build, success, 2 steps' })
+    const build = screen.getByRole('button', { name: 'Build, Success, 2 steps' })
     expect(build.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Verify, failed, 1 steps' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Verify, Failed, 1 steps' })).toBeTruthy()
 
     await user.tab()
     await user.tab()

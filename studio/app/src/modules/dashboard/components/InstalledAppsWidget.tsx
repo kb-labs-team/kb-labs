@@ -110,7 +110,7 @@ export function InstalledAppsWidget() {
           description={t('dashboard.apps.errorDescription', undefined, 'Installed Studio apps could not be loaded.')}
           showRetry
           retryText={t('dashboard.common.retry', undefined, 'Retry')}
-          onRetry={() => { void refreshRegistry(); }}
+          onRetry={() => { void refreshRegistry().catch(() => undefined); }}
         />
       ) : apps.length === 0 ? (
         <UIEmptyState

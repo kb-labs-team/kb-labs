@@ -8,15 +8,17 @@
 .stepMarker { width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--border-primary); border-radius: 50%; font-size: 11px; flex: 0 0 auto; }
 .stepCopy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .stepName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.stepMeta { font-size: 11px; color: var(--text-tertiary); text-transform: capitalize; }
-.result { min-width: 0; padding: 16px; background: var(--bg-secondary); border-radius: 8px; }
+.stepMeta { font-size: 11px; color: var(--text-tertiary); }
+.result { min-width: 0; }
 .resultFailed { border-left: 3px solid var(--error); }
 .resultWaiting { border-left: 3px solid var(--warning); }
 .resultHeader { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
 .resultHeader h2 { margin: 3px 0 0; font-size: 16px; font-weight: 600; }
-.failureMessage { margin: 8px 0 16px; color: var(--error); white-space: pre-wrap; overflow-wrap: anywhere; }
+.actionRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 12px; }
+.activityLink { font-size: 13px; color: var(--link); text-decoration: none; }
+.activityLink:hover { text-decoration: underline; }
+.exitChip { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .outputBlock { margin-top: 16px; }
-.outputText { margin: 8px 0 0; padding: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--bg-primary); font: 12px/1.6 var(--font-mono, monospace); }
 @media (max-width: 720px) { .overview { grid-template-columns: minmax(0, 1fr); gap: 16px; } .timeline { max-height: 240px; overflow-y: auto; } }
 .stepResult + .stepResult { border-top: 1px solid var(--border-primary); margin-top: 18px; padding-top: 18px; }
-.timelineHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.timelineHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-bottom: 4px; flex-wrap: wrap; }

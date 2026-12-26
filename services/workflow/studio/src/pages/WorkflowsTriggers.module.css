@@ -139,35 +139,55 @@
 
 .recipeGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: stretch;
   gap: 12px;
 }
 
+@media (max-width: 1099px) {
+  .recipeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .recipeGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.conditionBuilder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conditionRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.conditionToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .recipeCard {
+  height: 100%;
+  cursor: pointer;
+}
+
+.recipeCard :global(.ant-card-body) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   height: 100%;
   gap: 6px;
-  padding: 14px;
-  border: 1px solid var(--border-primary);
-  border-radius: 10px;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease;
-}
-
-.recipeCard:hover {
-  border-color: var(--border-hover, var(--text-tertiary));
-  background: var(--bg-tertiary, var(--bg-hover));
-}
-
-.recipeCard:focus-visible {
-  outline: 2px solid var(--accent-primary, var(--link));
-  outline-offset: 2px;
 }
 
 .recipeTitle {
@@ -195,40 +215,6 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.previewBox {
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  padding: 12px;
-  background: var(--bg-primary);
-}
-
-.previewTitle {
-  margin: 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.kvList {
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 12px;
-  font-size: 12.5px;
-}
-
-.kvList dt {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  color: var(--text-secondary);
-}
-
-.kvList dd {
-  margin: 0;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
 }
 
 .bulletList {

@@ -10,3 +10,5 @@ export * from './UIGrid';
 export * from './UIDivider';
 export * from './UISplitLayout';
 export * from './UIFullscreenContainer';
+export * from './UIInspectorPanel';
+export * from './UIInspectorSection';

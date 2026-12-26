@@ -94,7 +94,7 @@ export const manifest = {
       {
         id: 'workflow.studio',
         title: 'Studio',
-        icon: 'ApartmentOutlined',
+        icon: 'BranchesOutlined',
         route: '/p/workflows/studio',
         entry: './WorkflowStudioPage',
         queryKeys: ['mode', 'run', 'yaml'],
@@ -103,7 +103,7 @@ export const manifest = {
       {
         id: 'workflow.studio.detail',
         title: 'Workflow Studio',
-        icon: 'ApartmentOutlined',
+        icon: 'BranchesOutlined',
         route: '/p/workflows/studio/:workflowId',
         entry: './WorkflowStudioPage',
         queryKeys: ['mode', 'run', 'yaml'],
@@ -114,7 +114,7 @@ export const manifest = {
       {
         id: 'workflows',
         label: 'Workflows',
-        icon: 'ApartmentOutlined',
+        icon: 'workflow',
         target: 'workflows.runs',
         order: 25,
       },

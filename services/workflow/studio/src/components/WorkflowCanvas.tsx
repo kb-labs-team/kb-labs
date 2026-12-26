@@ -2,10 +2,14 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import {
   UIAlert,
   UIButton,
+  UIInspectorPanel,
+  UISelect,
   UITag,
+  useMediaQuery,
   type UIActionBarGroup,
 } from '@kb-labs/sdk/studio';
 import {
+  Position,
   UIGraphCanvas,
   UIGraphHandle,
   type Connection,
@@ -22,21 +26,25 @@ import {
 } from '@kb-labs/workflow-contracts/authoring';
 import {
   AlertTriangle,
+  ChevronRight,
   Clock,
   Code2,
   FileDiff,
   GitCompare,
   GitFork,
+  Layers,
   Plus,
   Puzzle,
   RefreshCw,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
   Terminal,
   UserCheck,
   X,
   Zap,
 } from 'lucide-react';
+import { formatShortRunId, translateWorkflowStatus } from './shared/workflow-presentation';
 import type { DryRunResponse, WorkflowRunSummary } from '../api/authoring-client';
 import {
   ROW_GAP,
@@ -59,13 +67,18 @@ export interface WorkflowCanvasProps {
   layers: StudioLayers;
   selectedNodeId: string | null;
   outlineOpen: boolean;
+  mobileOutlineOpen?: boolean;
   splitYamlOpen?: boolean;
+  inspectorOpen?: boolean;
   externalTriggerCount: number;
   dryRunResult: DryRunResponse | null;
+  dryRunError?: string | null;
+  sourceLoadError?: string | null;
   liveRunOverlay: LiveRunOverlay | null;
   runsList?: readonly WorkflowRunSummary[];
   runsLoading?: boolean;
   runsError?: string | null;
+  runDetailError?: string | null;
   selectedRunId?: string | null;
   startingRun?: boolean;
   isNewWorkflow?: boolean;
@@ -75,6 +88,8 @@ export interface WorkflowCanvasProps {
   locale?: StudioLocale;
   t: TranslateFn;
   onSelectNode: (nodeId: string | null) => void;
+  onCloseOutline?: () => void;
+  onOpenMobileInspector?: () => void;
   onRequestInsertStep: (jobKey: string, insertIndex?: number) => void;
   onAddJob?: (afterJobKey?: string) => void;
   onToggleJobEdge?: (sourceJobKey: string, targetJobKey: string) => void;
@@ -84,6 +99,8 @@ export interface WorkflowCanvasProps {
   onSelectRun?: (runId: string) => void;
   onStartLiveRun?: () => void;
   onRefreshRuns?: () => void;
+  onRetryRunDetail?: () => void;
+  onRetryLoadSource?: () => void;
   onDismissNotice?: () => void;
 }
 
@@ -92,8 +109,9 @@ interface OutlineEntry {
   label: string;
   kind: 'trigger' | 'job' | 'step';
   jobKey?: string;
+  uses?: string;
   indent: number;
-  meta?: string;
+  hasError?: boolean;
 }
 
 interface TriggerNodeData extends Record<string, unknown> {
@@ -122,12 +140,166 @@ interface WorkflowCanvasContextValue {
   naLabel: string;
   t: TranslateFn;
   onSelectNode: (nodeId: string | null) => void;
+  onCloseOutline?: () => void;
+  onOpenMobileInspector?: () => void;
   onRequestInsertStep: (jobKey: string, insertIndex?: number) => void;
   onStartConnect: (jobKey: string, e: React.MouseEvent) => void;
   onFinishConnect: (targetJobKey: string, e: React.MouseEvent) => void;
 }
 
 const WorkflowCanvasCtx = createContext<WorkflowCanvasContextValue | null>(null);
+
+function parseStepNodeId(nodeId: string): { jobKey: string; stepKey: string } | null {
+  if (!nodeId.startsWith('step:')) {
+    return null;
+  }
+  const rest = nodeId.slice('step:'.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0 || sep === rest.length - 1) {
+    return null;
+  }
+  return {
+    jobKey: rest.slice(0, sep),
+    stepKey: rest.slice(sep + 1),
+  };
+}
+
+export interface BuildWorkflowGraphEdgesParams {
+  projection: ClientGraphProjection;
+  mode: StudioMode;
+  layers: StudioLayers;
+  selectedNodeId: string | null;
+  hoveredNodeId: string | null;
+  isReadOnly: boolean;
+  animatePulse: boolean;
+  disconnectLabel: string;
+  onToggleJobEdge?: (sourceJobKey: string, targetJobKey: string) => void;
+}
+
+export function buildWorkflowGraphEdges({
+  projection,
+  mode,
+  layers,
+  selectedNodeId,
+  hoveredNodeId,
+  isReadOnly,
+  animatePulse,
+  disconnectLabel,
+  onToggleJobEdge,
+}: BuildWorkflowGraphEdgesParams): UIGraphEdgeInput[] {
+  const out: UIGraphEdgeInput[] = [];
+
+  // Connect first-class Trigger node cleanly to every root job.
+  for (const job of projection.jobs) {
+    if (job.needs.length === 0) {
+      out.push({
+        id: `edge:trigger->${job.jobKey}`,
+        source: 'trigger',
+        target: job.id,
+        targetHandle: 'job-in',
+        variant: 'trigger',
+        animated: animatePulse,
+      });
+    }
+  }
+
+  for (const edge of projection.edges) {
+    if (edge.kind === 'needs') {
+      const srcKey = edge.sourceJobKey;
+      const tgtKey = edge.targetJobKey;
+      out.push({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: 'job-out',
+        targetHandle: 'job-in',
+        variant: 'primary',
+        animated: animatePulse,
+        removeLabel: disconnectLabel,
+        onRemove:
+          mode === 'edit' && !isReadOnly && srcKey && tgtKey && onToggleJobEdge
+            ? () => onToggleJobEdge(srcKey, tgtKey)
+            : undefined,
+      });
+    } else if (edge.kind === 'artifact' && layers.artifacts) {
+      const srcIsJob = edge.source.startsWith('job:');
+      const tgtIsJob = edge.target.startsWith('job:');
+      out.push({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        ...(srcIsJob ? { sourceHandle: 'job-out' } : {}),
+        ...(tgtIsJob ? { targetHandle: 'job-in' } : {}),
+        variant: 'artifact',
+        label: edge.label,
+        layoutIgnore: true,
+      });
+    } else if (edge.kind === 'data' && layers.dataFlow) {
+      const focusId = selectedNodeId ?? hoveredNodeId;
+      if (
+        focusId &&
+        (edge.source === focusId ||
+          edge.target === focusId ||
+          (edge.targetJobKey ? `job:${edge.targetJobKey}` === focusId : false))
+      ) {
+        const srcStep = parseStepNodeId(edge.source);
+        const tgtStep = parseStepNodeId(edge.target);
+        const srcJobId = srcStep
+          ? `job:${srcStep.jobKey}`
+          : edge.source.startsWith('job:')
+            ? edge.source
+            : `job:${edge.sourceJobKey ?? ''}`;
+        const tgtJobId = tgtStep
+          ? `job:${tgtStep.jobKey}`
+          : edge.target.startsWith('job:')
+            ? edge.target
+            : `job:${edge.targetJobKey ?? ''}`;
+        out.push({
+          id: edge.id,
+          source: srcJobId,
+          target: tgtJobId,
+          sourceHandle: srcStep ? `step-out:${srcStep.stepKey}` : 'job-out',
+          targetHandle: tgtStep ? `step-in:${tgtStep.stepKey}` : 'job-in',
+          variant: 'data',
+          label: edge.label,
+          layoutIgnore: true,
+        });
+      }
+    } else if (edge.kind === 'gate_restart' || edge.kind === 'gate_skip') {
+      const srcStep = parseStepNodeId(edge.source);
+      const tgtStep = parseStepNodeId(edge.target);
+      const srcJobId = srcStep
+        ? `job:${srcStep.jobKey}`
+        : edge.source.startsWith('job:')
+          ? edge.source
+          : edge.sourceJobKey
+            ? `job:${edge.sourceJobKey}`
+            : null;
+      const tgtJobId = tgtStep
+        ? `job:${tgtStep.jobKey}`
+        : edge.target.startsWith('job:')
+          ? edge.target
+          : edge.targetJobKey
+            ? `job:${edge.targetJobKey}`
+            : null;
+      if (srcJobId && tgtJobId) {
+        out.push({
+          id: edge.id,
+          source: srcJobId,
+          target: tgtJobId,
+          sourceHandle: srcStep ? `step-out:${srcStep.stepKey}` : 'job-out',
+          targetHandle: tgtStep ? `step-in:${tgtStep.stepKey}` : 'job-in',
+          variant: edge.kind === 'gate_restart' ? 'loop' : 'skip',
+          label: edge.label,
+          isBackEdge: edge.kind === 'gate_restart',
+          layoutIgnore: srcJobId === tgtJobId,
+        });
+      }
+    }
+  }
+
+  return out;
+}
 
 const TRIGGER_NODE_WIDTH = 248;
 const TRIGGER_NODE_HEIGHT = 64;
@@ -283,6 +455,7 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
     >
       <UIGraphHandle
         type="target"
+        id="job-in"
         direction={dir}
         active={isConnectingOther}
         disabled={ctx.isReadOnly || ctx.mode !== 'edit'}
@@ -292,6 +465,22 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
         onClick={(e) => {
           e.stopPropagation();
           ctx.onFinishConnect(job.jobKey, e);
+        }}
+      />
+
+      <UIGraphHandle
+        type="source"
+        id="job-out"
+        direction={dir}
+        showPlus
+        active={ctx.connectingFromJob === job.jobKey}
+        disabled={ctx.isReadOnly || ctx.mode !== 'edit'}
+        testId={`job-out-port-${job.jobKey}`}
+        ariaLabel={ctx.t('canvas.connectOutAria', { job: job.jobKey })}
+        title={ctx.t('canvas.connectPortTooltip')}
+        onClick={(e) => {
+          e.stopPropagation();
+          ctx.onStartConnect(job.jobKey, e);
         }}
       />
 
@@ -493,6 +682,45 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
               </div>
             </button>
 
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: step.relativeY + step.height / 2,
+                width: 0,
+                height: 0,
+                opacity: 0,
+                pointerEvents: 'none',
+              }}
+            >
+              <UIGraphHandle
+                type="target"
+                id={`step-in:${step.stepKey}`}
+                position={Position.Left}
+                disabled
+              />
+            </div>
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: step.relativeY + step.height / 2,
+                width: 0,
+                height: 0,
+                opacity: 0,
+                pointerEvents: 'none',
+              }}
+            >
+              <UIGraphHandle
+                type="source"
+                id={`step-out:${step.stepKey}`}
+                position={Position.Right}
+                disabled
+              />
+            </div>
+
             {ctx.mode === 'edit' && step.index < jobSteps.length - 1 && (
               <button
                 type="button"
@@ -520,21 +748,6 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
           </React.Fragment>
         );
       })}
-
-      <UIGraphHandle
-        type="source"
-        direction={dir}
-        showPlus
-        active={ctx.connectingFromJob === job.jobKey}
-        disabled={ctx.isReadOnly || ctx.mode !== 'edit'}
-        testId={`job-out-port-${job.jobKey}`}
-        ariaLabel={ctx.t('canvas.connectOutAria', { job: job.jobKey })}
-        title={ctx.t('canvas.connectPortTooltip')}
-        onClick={(e) => {
-          e.stopPropagation();
-          ctx.onStartConnect(job.jobKey, e);
-        }}
-      />
     </section>
   );
 };
@@ -556,13 +769,18 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   layers,
   selectedNodeId,
   outlineOpen,
+  mobileOutlineOpen = false,
   splitYamlOpen = false,
+  inspectorOpen = false,
   externalTriggerCount,
   dryRunResult,
+  dryRunError = null,
+  sourceLoadError = null,
   liveRunOverlay,
   runsList = [],
   runsLoading = false,
   runsError = null,
+  runDetailError = null,
   selectedRunId = null,
   canvasNotice = null,
   compareWithRunOpen = false,
@@ -570,6 +788,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   locale = 'en',
   t,
   onSelectNode,
+  onCloseOutline,
+  onOpenMobileInspector,
   onRequestInsertStep,
   onAddJob,
   onToggleJobEdge,
@@ -578,11 +798,14 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   onOpenRerun,
   onSelectRun,
   onRefreshRuns,
+  onRetryRunDetail,
+  onRetryLoadSource,
   onDismissNotice,
 }) => {
   const [direction, setDirection] = useState<UIGraphDirection>('TB');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [connectingFromJob, setConnectingFromJob] = useState<string | null>(null);
+  const [collapsedOutlineJobs, setCollapsedOutlineJobs] = useState<Set<string>>(() => new Set());
   const outlineRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const isStale = parseStatus === 'invalid';
@@ -673,10 +896,6 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         label: t('canvas.triggerTitle'),
         kind: 'trigger',
         indent: 0,
-        meta:
-          projection.manualEnabled || externalTriggerCount > 0
-            ? t('canvas.badgeManual')
-            : t('canvas.badgeInactive'),
       },
     ];
     for (const job of projection.jobs) {
@@ -685,22 +904,25 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         label: job.jobKey,
         kind: 'job',
         jobKey: job.jobKey,
-        indent: 1,
-        meta: job.runsOn === 'sandbox' ? t('env.sandboxShort') : t('env.localShort'),
+        indent: 0,
+        hasError: (issuesByNode.get(job.id) ?? []).some((i) => i.severity === 'error'),
       });
-      for (const step of projection.steps.filter((s) => s.jobKey === job.jobKey)) {
-        entries.push({
-          id: step.id,
-          label: step.label,
-          kind: 'step',
-          jobKey: job.jobKey,
-          indent: 2,
-          meta: resolveStepKindMeta(step.uses, t).label,
-        });
+      if (!collapsedOutlineJobs.has(job.jobKey)) {
+        for (const step of projection.steps.filter((s) => s.jobKey === job.jobKey)) {
+          entries.push({
+            id: step.id,
+            label: step.label,
+            kind: 'step',
+            jobKey: job.jobKey,
+            uses: step.uses,
+            indent: 1,
+            hasError: (issuesByNode.get(step.id) ?? []).some((i) => i.severity === 'error'),
+          });
+        }
       }
     }
     return entries;
-  }, [projection, externalTriggerCount, t]);
+  }, [projection, collapsedOutlineJobs, issuesByNode, t]);
 
   const handleOutlineKeyDown = (event: React.KeyboardEvent, index: number) => {
     if (event.key === 'ArrowDown') {
@@ -765,93 +987,26 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
     if (!projection) {
       return [];
     }
-    const out: UIGraphEdgeInput[] = [];
     const animatePulse =
       (mode === 'dry-run' && Boolean(dryRunResult)) ||
       (mode === 'live-run' && Boolean(liveRunOverlay));
 
-    // Connect first-class Trigger node cleanly to every root job.
-    for (const job of projection.jobs) {
-      if (job.needs.length === 0) {
-        out.push({
-          id: `edge:trigger->${job.jobKey}`,
-          source: 'trigger',
-          target: job.id,
-          variant: 'trigger',
-          animated: animatePulse,
-        });
-      }
-    }
-
-    for (const edge of projection.edges) {
-      if (edge.kind === 'needs') {
-        const srcKey = edge.sourceJobKey;
-        const tgtKey = edge.targetJobKey;
-        out.push({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          variant: 'primary',
-          animated: animatePulse,
-          removeLabel: t('canvas.disconnectEdge'),
-          onRemove:
-            mode === 'edit' && !isReadOnly && srcKey && tgtKey && onToggleJobEdge
-              ? () => onToggleJobEdge(srcKey, tgtKey)
-              : undefined,
-        });
-      } else if (edge.kind === 'artifact' && layers.artifacts) {
-        out.push({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          variant: 'artifact',
-          label: edge.label,
-          layoutIgnore: true,
-        });
-      } else if (edge.kind === 'data' && layers.dataFlow) {
-        const focusId = selectedNodeId ?? hoveredNodeId;
-        if (
-          focusId &&
-          (edge.source === focusId ||
-            edge.target === focusId ||
-            (edge.targetJobKey ? `job:${edge.targetJobKey}` === focusId : false))
-        ) {
-          out.push({
-            id: edge.id,
-            source: edge.source.startsWith('job:')
-              ? edge.source
-              : `job:${edge.sourceJobKey ?? ''}`,
-            target: edge.target.startsWith('job:')
-              ? edge.target
-              : `job:${edge.targetJobKey ?? ''}`,
-            variant: 'data',
-            label: edge.label,
-            layoutIgnore: true,
-          });
-        }
-      } else if (edge.kind === 'gate_restart' || edge.kind === 'gate_skip') {
-        const srcJobId = edge.sourceJobKey ? `job:${edge.sourceJobKey}` : null;
-        const tgtJobId = edge.targetJobKey ? `job:${edge.targetJobKey}` : null;
-        if (srcJobId && tgtJobId && srcJobId !== tgtJobId) {
-          out.push({
-            id: edge.id,
-            source: srcJobId,
-            target: tgtJobId,
-            variant: edge.kind === 'gate_restart' ? 'loop' : 'skip',
-            label: edge.label,
-            isBackEdge: edge.kind === 'gate_restart',
-          });
-        }
-      }
-    }
-
-    return out;
+    return buildWorkflowGraphEdges({
+      projection,
+      mode,
+      layers,
+      selectedNodeId,
+      hoveredNodeId,
+      isReadOnly,
+      animatePulse,
+      disconnectLabel: t('canvas.disconnectEdge'),
+      onToggleJobEdge,
+    });
   }, [
     dryRunResult,
     hoveredNodeId,
     isReadOnly,
-    layers.artifacts,
-    layers.dataFlow,
+    layers,
     liveRunOverlay,
     mode,
     onToggleJobEdge,
@@ -860,12 +1015,12 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
     t,
   ]);
 
+  const isMobileViewport = useMediaQuery('(max-width: 767.98px)');
+
   const toolbarExtra = useMemo<UIActionBarGroup[]>(() => {
-    if (mode !== 'edit' || isReadOnly || !onAddJob) {
-      return [];
-    }
-    return [
-      {
+    const groups: UIActionBarGroup[] = [];
+    if (mode === 'edit' && !isReadOnly && onAddJob) {
+      groups.push({
         id: 'author',
         items: [
           {
@@ -878,9 +1033,26 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
             onClick: () => onAddJob(),
           },
         ],
-      },
-    ];
-  }, [isReadOnly, mode, onAddJob, t]);
+      });
+    }
+    if (onOpenMobileInspector && isMobileViewport) {
+      groups.push({
+        id: 'mobile-inspector',
+        items: [
+          {
+            id: 'open-inspector',
+            label: t('inspector.title'),
+            icon: <SlidersHorizontal size={12} aria-hidden="true" />,
+            variant: 'default',
+            pin: true,
+            testId: 'mobile-inspector-toggle',
+            onClick: onOpenMobileInspector,
+          },
+        ],
+      });
+    }
+    return groups;
+  }, [isMobileViewport, isReadOnly, mode, onAddJob, onOpenMobileInspector, t]);
 
   const contextValue = useMemo<WorkflowCanvasContextValue>(
     () => ({
@@ -1010,48 +1182,191 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
 
     return (
       <div className={styles.canvasStage} data-testid="workflow-canvas-empty">
-        <p>{t('canvas.emptyState')}</p>
+        {sourceLoadError ? (
+          <UIAlert
+            variant="error"
+            showIcon
+            title={t('source.loadErrorTitle', undefined, 'Failed to load workflow source')}
+            message={
+              <div className={styles.stackSm}>
+                <span>{sourceLoadError}</span>
+                {onRetryLoadSource && (
+                  <UIButton
+                    size="sm"
+                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    onClick={onRetryLoadSource}
+                    data-testid="retry-load-source-btn"
+                  >
+                    {t('source.retry', undefined, 'Retry')}
+                  </UIButton>
+                )}
+              </div>
+            }
+            testId="source-load-error-banner"
+          />
+        ) : (
+          <p>{t('canvas.emptyState')}</p>
+        )}
       </div>
     );
   }
 
   return (
     <div className={styles.canvasSplitRow}>
-      <div className={styles.canvasMainCol}>
-        {outlineOpen && (
-          <aside
-            className={styles.outlinePanelFloating}
-            aria-label={t('canvas.outlineTitle')}
-            data-testid="structured-outline"
-          >
-            <div className={styles.outlineHeader}>{t('canvas.outlineTitle')}</div>
-            <ul role="listbox" aria-label={t('canvas.outlineTitle')} className={styles.outlineList}>
-              {outlineEntries.map((entry, idx) => {
-                const selected = selectedNodeId === entry.id;
-                return (
-                  <li key={entry.id} role="option" aria-selected={selected}>
-                    <button
-                      ref={(el) => {
-                        outlineRefs.current[idx] = el;
+      <UIInspectorPanel
+        open={outlineOpen}
+        mobileOpen={mobileOutlineOpen}
+        side="left"
+        defaultWidth={248}
+        minWidth={200}
+        maxWidth={340}
+        storageKey="kb-wf-outline-width"
+        title={t('canvas.outlineTitle')}
+        onClose={onCloseOutline}
+        closeLabel={t('save.close')}
+        resizeHandleLabel={t('inspector.resizeHandle', undefined, 'Resize panel')}
+        ariaLabel={t('canvas.outlineTitle')}
+        testId="structured-outline"
+      >
+        <nav aria-label={t('canvas.outlineTitle')}>
+        <ul className={styles.outlineListDocked}>
+          {outlineEntries.map((entry, idx) => {
+            const selected = selectedNodeId === entry.id;
+            const isJob = entry.kind === 'job' && entry.jobKey;
+            const isJobCollapsed = isJob ? collapsedOutlineJobs.has(entry.jobKey!) : false;
+            return (
+              <li key={entry.id} className={styles.outlineRow}>
+                {isJob && (
+                  <button
+                    type="button"
+                    className={styles.outlineChevronBtn}
+                    aria-label={entry.label}
+                    aria-expanded={!isJobCollapsed}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCollapsedOutlineJobs((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(entry.jobKey!)) {
+                          next.delete(entry.jobKey!);
+                        } else {
+                          next.add(entry.jobKey!);
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    <ChevronRight
+                      size={11}
+                      aria-hidden="true"
+                      style={{
+                        transform: isJobCollapsed ? 'rotate(0deg)' : 'rotate(90deg)',
+                        transition: 'transform 140ms ease-out',
                       }}
-                      type="button"
-                      className={`${styles.outlineItemBtn} ${
-                        selected ? styles.outlineItemBtnSelected : ''
-                      }`}
-                      style={{ paddingLeft: 8 + entry.indent * 12 }}
-                      onClick={() => onSelectNode(entry.id)}
-                      onKeyDown={(e) => handleOutlineKeyDown(e, idx)}
-                      data-testid={`outline-item-${entry.id}`}
-                    >
-                      <span className={styles.outlineItemLabel}>{entry.label}</span>
-                      <span className={styles.outlineItemMeta}>{entry.meta}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
+                    />
+                  </button>
+                )}
+                <button
+                  ref={(el) => {
+                    outlineRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  aria-current={selected ? 'true' : undefined}
+                  className={`${styles.outlineItemBtn} ${
+                    selected ? styles.outlineItemBtnSelected : ''
+                  } ${entry.kind === 'job' ? styles.outlineItemJob : ''}`}
+                  style={{
+                    paddingLeft: isJob ? 2 : entry.kind === 'trigger' ? 10 : 28,
+                  }}
+                  onClick={() => onSelectNode(entry.id)}
+                  onKeyDown={(e) => handleOutlineKeyDown(e, idx)}
+                  data-testid={`outline-item-${entry.id}`}
+                >
+                  <span className={styles.outlineItemIcon}>
+                    {entry.kind === 'trigger' ? (
+                      <Zap size={12} aria-hidden="true" />
+                    ) : entry.kind === 'job' ? (
+                      <Layers size={12} aria-hidden="true" />
+                    ) : (
+                      resolveStepKindMeta(entry.uses, t).icon
+                    )}
+                  </span>
+                  <span className={styles.outlineItemLabel}>{entry.label}</span>
+                  {entry.hasError && <span className={styles.outlineErrorDot} aria-hidden="true" />}
+                </button>
+                {isJob && mode === 'edit' && !isReadOnly && (
+                  <button
+                    type="button"
+                    className={styles.outlineAddStepBtn}
+                    aria-label={t('canvas.addStepToJob', { job: entry.jobKey! })}
+                    title={t('canvas.addStepToJob', { job: entry.jobKey! })}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const count = projection.steps.filter((s) => s.jobKey === entry.jobKey).length;
+                      onRequestInsertStep(entry.jobKey!, count);
+                    }}
+                  >
+                    <Plus size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        </nav>
+      </UIInspectorPanel>
+
+      <div className={styles.canvasMainCol}>
+
+        {sourceLoadError && (
+          <UIAlert
+            variant="error"
+            showIcon
+            title={t('source.loadErrorTitle', undefined, 'Failed to load workflow source')}
+            message={
+              <div className={styles.stackSm}>
+                <span>{sourceLoadError}</span>
+                {onRetryLoadSource && (
+                  <UIButton
+                    size="sm"
+                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    onClick={onRetryLoadSource}
+                    data-testid="retry-load-source-btn"
+                  >
+                    {t('source.retry', undefined, 'Retry')}
+                  </UIButton>
+                )}
+              </div>
+            }
+            testId="source-load-error-banner"
+          />
         )}
+
+        {mode === 'dry-run' && dryRunError && (
+          <UIAlert
+            variant="error"
+            showIcon
+            title={t('dryRun.errorTitle', undefined, 'Dry-run failed')}
+            message={dryRunError}
+            testId="dry-run-error-banner"
+          />
+        )}
+
+        {mode === 'dry-run' && dryRunResult && (() => {
+          const counts = new Map<string, number>();
+          for (const step of dryRunResult.steps) {
+            const label = resolveDryRunStatusMeta(step.status, t).label;
+            counts.set(label, (counts.get(label) ?? 0) + 1);
+          }
+          const summaryParts = Array.from(counts.entries()).map(
+            ([label, count]) => `${label}: ${count}`,
+          );
+          return (
+            <div className={styles.dryRunSummaryBanner} data-testid="dry-run-summary-banner">
+              <strong>{t('dryRun.summaryTitle', undefined, 'Dry-run complete')}</strong>
+              <span>{summaryParts.join(' · ')}</span>
+            </div>
+          );
+        })()}
 
         {mode === 'live-run' && (
           <div className={styles.liveRunBanner} data-testid="live-run-banner">
@@ -1060,8 +1375,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               {liveRunOverlay ? (
                 <span>
                   {t('liveRun.viewingBanner', {
-                    runId: liveRunOverlay.runId.slice(0, 12),
-                    rev: (liveRunOverlay.revision ?? liveRunOverlay.sourceHash ?? 'unknown').slice(
+                    runId: formatShortRunId(liveRunOverlay.runId),
+                    rev: (liveRunOverlay.revision ?? liveRunOverlay.sourceHash ?? '—').slice(
                       0,
                       7,
                     ),
@@ -1073,20 +1388,23 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 </span>
               )}
               {runsList.length > 0 && onSelectRun && (
-                <select
-                  className={styles.liveRunSelect}
-                  value={selectedRunId ?? liveRunOverlay?.runId ?? ''}
-                  onChange={(e) => onSelectRun(e.target.value)}
+                <UISelect
+                  size="small"
+                  value={selectedRunId ?? liveRunOverlay?.runId ?? undefined}
+                  onChange={(val) => {
+                    if (typeof val === 'string') {
+                      onSelectRun(val);
+                    }
+                  }}
+                  options={runsList.map((run) => ({
+                    value: run.id,
+                    label: `${formatShortRunId(run.id)} · ${translateWorkflowStatus(run.status, t)}${
+                      run.createdAt ? ` · ${new Date(run.createdAt).toLocaleTimeString()}` : ''
+                    }`,
+                  }))}
                   aria-label={t('liveRun.selectRun')}
                   data-testid="live-run-select"
-                >
-                  {runsList.map((run) => (
-                    <option key={run.id} value={run.id}>
-                      {run.id.slice(0, 8)} · {run.status}
-                      {run.createdAt ? ` · ${new Date(run.createdAt).toLocaleTimeString()}` : ''}
-                    </option>
-                  ))}
-                </select>
+                />
               )}
             </div>
             <div className={styles.liveRunBannerActions}>
@@ -1128,6 +1446,30 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               )}
             </div>
           </div>
+        )}
+
+        {mode === 'live-run' && runDetailError && (
+          <UIAlert
+            variant="error"
+            showIcon
+            title={t('liveRun.detailErrorTitle', undefined, 'Failed to load run details')}
+            message={
+              <div className={styles.stackSm}>
+                <span>{runDetailError}</span>
+                {onRetryRunDetail && (
+                  <UIButton
+                    size="sm"
+                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    onClick={onRetryRunDetail}
+                    data-testid="retry-run-detail-btn"
+                  >
+                    {t('liveRun.retryDetail', undefined, 'Retry')}
+                  </UIButton>
+                )}
+              </div>
+            }
+            testId="run-detail-error-banner"
+          />
         )}
 
         {layers.heatmap && (
@@ -1266,7 +1608,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               onConnect={handleConnect}
               connectable={mode === 'edit' && !isReadOnly}
               draggable={mode === 'edit' && !isReadOnly}
-              fitKey={`${projection.workflowId}:${projection.jobs.length}`}
+              fitKey={`${projection.workflowId}:${projection.jobs.length}:${outlineOpen ? 1 : 0}:${inspectorOpen ? 1 : 0}:${splitYamlOpen ? 1 : 0}`}
               minFitZoom={0.3}
               toolbarExtra={toolbarExtra}
               labels={{

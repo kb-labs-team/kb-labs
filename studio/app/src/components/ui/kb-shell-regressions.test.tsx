@@ -185,4 +185,54 @@ describe('Studio shell regressions', () => {
     );
     expect(screen.getByTestId('mobile-project-pill')).toBeTruthy();
   });
+
+  it('resolves first federated plugin item for the mobile dock slot and falls back to Observability', () => {
+    const onNavigate = vi.fn();
+    const withoutPlugins: NavigationItem[] = BASE_ITEMS.map((item) =>
+      item.key === 'apps'
+        ? { ...item, children: [] }
+        : item,
+    );
+
+    const { rerender } = render(
+      <KBMobileChrome
+        sidebarProps={{
+          items: BASE_ITEMS,
+          currentPath: '/p/demo',
+          contextKey: 'plugin-demo',
+          onNavigate,
+        }}
+      />,
+    );
+
+    const pluginTab = screen.getByRole('button', { name: 'Demo' });
+    expect(pluginTab.getAttribute('aria-current')).toBe('page');
+    fireEvent.click(pluginTab);
+    expect(onNavigate).toHaveBeenCalledWith('/p/demo');
+    onNavigate.mockClear();
+
+    rerender(
+      <KBMobileChrome
+        sidebarProps={{
+          items: BASE_ITEMS,
+          currentPath: '/',
+          onNavigate,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Demo' }));
+    expect(onNavigate).toHaveBeenCalledWith('/p/demo');
+
+    rerender(
+      <KBMobileChrome
+        sidebarProps={{
+          items: withoutPlugins,
+          currentPath: '/',
+          onNavigate,
+        }}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Observability' })).toBeTruthy();
+  });
 });

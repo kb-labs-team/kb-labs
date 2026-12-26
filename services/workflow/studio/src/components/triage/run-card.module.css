@@ -7,7 +7,7 @@
   row-gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 11px 12px;
+  padding: 14px 16px;
   border: 0;
   border-bottom: 1px solid var(--border-primary);
   border-radius: 0;
@@ -16,10 +16,27 @@
   text-align: left;
   cursor: pointer;
   font: inherit;
+  transition: background-color 140ms ease;
 }
 
 .runRow:hover {
   background: var(--bg-secondary);
+}
+
+.groupCard {
+  overflow: hidden;
+}
+
+.groupCard :global(.ant-card-body) {
+  padding: 0;
+}
+
+.groupCard > :global(.ant-card-body) > :last-child {
+  border-bottom: 0;
+}
+
+.groupCard > :global(.ant-card-body) > .cluster:last-child {
+  border-bottom: 0;
 }
 
 .runRow:focus-visible {
@@ -123,10 +140,80 @@
 
 .runError {
   grid-column: 1 / -1;
-  color: var(--error);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.runDuration {
+  font-variant-numeric: tabular-nums;
+}
+
+.cluster {
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.clusterHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  transition: background-color 140ms ease;
+}
+
+.clusterHeader:hover {
+  background: var(--bg-secondary);
+}
+
+.clusterSummaryBtn {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.clusterCount {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clusterError {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.clusterActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.clusterItems {
+  margin: 0 16px 12px 24px;
+  border-left: 2px solid var(--border-primary);
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.clusterItems > :last-child {
+  border-bottom: 0;
 }
 
 @media (max-width: 760px) {

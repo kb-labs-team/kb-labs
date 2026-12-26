@@ -113,6 +113,8 @@ export interface UIGraphCanvasProps<
   /** Currently hovered/focused node ID override */
   hoveredNodeId?: string | null;
   onNodeClick?: (nodeId: string, event: React.MouseEvent) => void;
+  /** Called when a focused node is activated with Enter or Space (falls back to onNodeClick) */
+  onNodeActivate?: (nodeId: string, event: React.KeyboardEvent) => void;
   onNodeHover?: (nodeId: string | null) => void;
   onPaneClick?: () => void;
   onConnect?: (connection: Connection) => void;

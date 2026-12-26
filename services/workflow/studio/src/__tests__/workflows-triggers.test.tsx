@@ -3,30 +3,54 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { _setWorkflowFetchForTesting as _setAuthClientForTesting } from '../api/workflow-fetch';
 import WorkflowsTriggers from '../pages/WorkflowsTriggers';
 
 const state = vi.hoisted(() => ({
   locale: 'en' as 'en' | 'ru',
+  projectId: 'prj_demo',
   crons: [] as Array<{ id: string; source: 'user' | 'plugin'; schedule: string; target: { workflow: string }; enabled: boolean }>,
+  cronsError: null as Error | null,
+  cronsRefetch: vi.fn(),
+  fetchMock: vi.fn(),
 }));
 
+const RU_TEST_TRANSLATIONS: Record<string, string> = {
+  'workflow.triggers.events.emptyTitle': 'Автоматизаций пока нет',
+  'workflow.triggers.tabs.events': 'События',
+  'workflow.triggers.tabs.schedules': 'Расписания',
+  'workflow.triggers.tabs.proposals': 'Предложения',
+  'workflow.triggers.tabs.deliveries': 'Доставки',
+};
 
+function mockTranslate(key: string, params?: Record<string, string | number>, fallback?: string): string {
+  const template = (state.locale === 'ru' ? RU_TEST_TRANSLATIONS[key] : undefined) ?? fallback ?? key;
+  return Object.entries(params ?? {}).reduce(
+    (acc, [paramKey, val]) => acc.replaceAll(`{${paramKey}}`, String(val)),
+    template,
+  );
+}
 
 vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk/studio')>();
   return {
     ...actual,
-    useProjectScope: () => 'prj_demo',
-    useData: () => ({ data: { crons: state.crons }, isLoading: false, refetch: vi.fn() }),
+    studioFetch: (...args: unknown[]) => state.fetchMock(...args),
+    useProjectScope: () => state.projectId,
+    useData: () => ({
+      data: state.cronsError ? undefined : { crons: state.crons },
+      isLoading: false,
+      isError: Boolean(state.cronsError),
+      error: state.cronsError,
+      refetch: state.cronsRefetch,
+    }),
     useMutateData: () => ({ mutateAsync: vi.fn(), isLoading: false }),
     usePluginI18n: () => ({
       locale: state.locale,
-      t: (_key: string, _params?: Record<string, string | number>, fallback?: string) => fallback ?? _key,
+      t: mockTranslate,
     }),
     useLocale: () => ({
       locale: state.locale,
-      t: (_key: string, _params?: Record<string, string | number>, fallback?: string) => fallback ?? _key,
+      t: mockTranslate,
     }),
     useFormatters: () => ({
       locale: state.locale,
@@ -50,18 +74,19 @@ function renderPage() {
 }
 
 describe('WorkflowsTriggers', () => {
-  const fetchMock = vi.fn();
+  const fetchMock = state.fetchMock;
 
   beforeEach(() => {
     state.locale = 'en';
+    state.projectId = 'prj_demo';
     state.crons = [];
+    state.cronsError = null;
+    state.cronsRefetch.mockReset();
     fetchMock.mockReset();
-    _setAuthClientForTesting({ fetch: fetchMock });
   });
 
   afterEach(() => {
     cleanup();
-    _setAuthClientForTesting(null);
   });
 
   it('shows 5 starter recipes in empty state and opens create drawer with derived permissions', async () => {
@@ -303,9 +328,10 @@ describe('WorkflowsTriggers', () => {
     );
 
     expect(await screen.findByText('Last run failed')).toBeTruthy();
-    expect(screen.getByText('UTC')).toBeTruthy();
-    expect(screen.getByText('Last: failed')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'View schedule' })).toBeTruthy();
+    expect(screen.getByText('Ops Fast Collect')).toBeTruthy();
+    expect(screen.getByText(/\*\/5 \* \* \* \* UTC/)).toBeTruthy();
+    const lastRunLink = screen.getByRole('link', { name: 'Last: Failed' });
+    expect(lastRunLink.getAttribute('href')).toBe('/p/workflows/runs/run_fail');
   });
 
   it('sanitizes internal AutomationGrant error text and avoids “selected” placeholder in blank drawer', async () => {
@@ -419,7 +445,9 @@ describe('WorkflowsTriggers', () => {
     expect(screen.getByLabelText('Source')).toBeTruthy();
     expect(screen.getByLabelText('Event name')).toBeTruthy();
     expect(screen.getByLabelText('Target workflow')).toBeTruthy();
-    expect(screen.getByLabelText('Filter (JSON, optional)')).toBeTruthy();
+    expect(screen.getByText('Conditions (optional)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByLabelText('Conditions (optional)')).toBeTruthy();
   });
 
   it('switches cleanly across all tabs and back to Events without URL/tab desync', async () => {
@@ -450,5 +478,322 @@ describe('WorkflowsTriggers', () => {
     expect(getTab(/^Events$/).getAttribute('aria-selected')).toBe('true');
     expect(getTab(/^Deliveries$/).getAttribute('aria-selected')).toBe('false');
     expect(await screen.findByText('Starter recipes')).toBeTruthy();
+  });
+
+  it('surfaces inline error state with Retry on partial proposal failure without hiding healthy triggers', async () => {
+    let failProposals = true;
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) {
+        return {
+          triggers: [
+            {
+              subscriptionId: 'sub_ok',
+              name: 'Healthy Trigger',
+              enabled: true,
+              source: 'ops',
+              event: 'ops.incident.opened',
+              workflowRef: 'incident-triage',
+            },
+          ],
+        };
+      }
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) {
+        if (failProposals) {
+          throw new Error('Proposals service unavailable');
+        }
+        return {
+          proposals: [
+            {
+              proposalId: 'prop_retry',
+              title: 'Recovered proposal',
+              source: 'ops',
+              event: 'ops.incident.opened',
+              workflowRef: 'incident-triage',
+              reason: 'Retry succeeded.',
+            },
+          ],
+        };
+      }
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Healthy Trigger')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /^Proposals/ }));
+    expect(await screen.findByText('Proposals service unavailable')).toBeTruthy();
+    expect(screen.queryByText('No pending proposals')).toBeNull();
+
+    failProposals = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Recovered proposal')).toBeTruthy();
+    expect(screen.queryByText('Proposals service unavailable')).toBeNull();
+  });
+
+  it('surfaces inline error state with Retry when schedules fail instead of showing No schedules yet', async () => {
+    state.cronsError = new Error('Scheduler unavailable');
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/p/workflows/triggers?tab=schedules']}>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Scheduler unavailable')).toBeTruthy();
+    expect(screen.queryByText('No schedules yet')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(state.cronsRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fabricate conn:github, conn:argocd, or conn:sentry options when connections are empty', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /New trigger/i }));
+
+    expect(await screen.findByText(/No external connections configured yet/i)).toBeTruthy();
+    const configureLink = screen.getByRole('link', { name: /Configure connections/i });
+    expect(configureLink.getAttribute('href')).toBe('/admin/platform/connections');
+
+    const sourceSelect = screen.getByLabelText('Source');
+    fireEvent.mouseDown(sourceSelect);
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('Operations · Incident opened');
+    });
+    expect(document.body.textContent).not.toContain('Connection · GitHub');
+    expect(document.body.textContent).not.toContain('Connection · ArgoCD');
+    expect(document.body.textContent).not.toContain('Connection · Sentry');
+    expect(document.body.innerHTML).not.toContain('conn:github');
+    expect(document.body.innerHTML).not.toContain('conn:argocd');
+    expect(document.body.innerHTML).not.toContain('conn:sentry');
+  });
+
+  it('prevents a stale loadAll response from overwriting a newer project after switching projectId', async () => {
+    let resolveProjectATriggers!: (value: { triggers: Array<{ subscriptionId: string; name: string; enabled: boolean; source: string; event: string; workflowRef: string }> }) => void;
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/prj_a/triggers') {
+        return new Promise((resolve) => {
+          resolveProjectATriggers = resolve;
+        });
+      }
+      if (path === '/v1/projects/prj_b/triggers') {
+        return {
+          triggers: [
+            {
+              subscriptionId: 'sub_b',
+              name: 'Project B Trigger',
+              enabled: true,
+              source: 'ops',
+              event: 'ops.incident.opened',
+              workflowRef: 'wf-b',
+            },
+          ],
+        };
+      }
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    state.projectId = 'prj_a';
+    const { rerender } = renderPage();
+
+    state.projectId = 'prj_b';
+    rerender(
+      <MemoryRouter>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Project B Trigger')).toBeTruthy();
+
+    // Even if project A resolves after project B (ignoring AbortSignal), it must be ignored
+    resolveProjectATriggers({
+      triggers: [
+        {
+          subscriptionId: 'sub_a',
+          name: 'Stale Project A Trigger',
+          enabled: true,
+          source: 'ops',
+          event: 'ops.incident.opened',
+          workflowRef: 'wf-a',
+        },
+      ],
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Project B Trigger')).toBeTruthy();
+      expect(screen.queryByText('Stale Project A Trigger')).toBeNull();
+    });
+  });
+
+  it('prevents a slow earlier loadAll from overwriting a newer single-resource retry', async () => {
+    let proposalsCallCount = 0;
+    let resolveSlowFirstProposals!: (value: { proposals: Array<{ proposalId: string; title: string; source: string; event: string; workflowRef: string; reason: string }> }) => void;
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) {
+        proposalsCallCount += 1;
+        if (proposalsCallCount === 1) {
+          throw new Error('Temporary proposals error');
+        }
+        if (proposalsCallCount === 2) {
+          // Slow refresh loadAll()
+          return new Promise((resolve) => {
+            resolveSlowFirstProposals = resolve;
+          });
+        }
+        // Newer single-resource retry
+        return {
+          proposals: [
+            {
+              proposalId: 'prop_fresh',
+              title: 'Fresh Retry Proposal',
+              source: 'ops',
+              event: 'ops.incident.opened',
+              workflowRef: 'wf-fresh',
+              reason: 'Newest response.',
+            },
+          ],
+        };
+      }
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: /^Proposals/ }));
+    expect(await screen.findByText('Temporary proposals error')).toBeTruthy();
+
+    // Trigger a slow loadAll via Refresh button
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    // Then trigger a newer single-resource retry via Retry button
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Fresh Retry Proposal')).toBeTruthy();
+
+    // Resolve the slower earlier loadAll proposals request — must NOT overwrite Fresh Retry Proposal
+    resolveSlowFirstProposals({
+      proposals: [
+        {
+          proposalId: 'prop_stale',
+          title: 'Stale LoadAll Proposal',
+          source: 'ops',
+          event: 'ops.incident.opened',
+          workflowRef: 'wf-stale',
+          reason: 'Old response.',
+        },
+      ],
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Fresh Retry Proposal')).toBeTruthy();
+      expect(screen.queryByText('Stale LoadAll Proposal')).toBeNull();
+    });
+  });
+
+  it('prevents a late mutation completion after switching projects from cancelling the new project requests', async () => {
+    let resolveReplay!: (value: { ok: boolean }) => void;
+    let projectBTriggersSignal: AbortSignal | undefined;
+    let resolveProjectBTriggers!: (value: {
+      triggers: Array<{ subscriptionId: string; name: string; enabled: boolean; source: string; event: string; workflowRef: string }>;
+    }) => void;
+
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/v1/projects/prj_a/deliveries?limit=50') {
+        return {
+          deliveries: [
+            {
+              deliveryId: 'dlv_a',
+              eventId: 'evt_a',
+              subscriptionId: 'sub_a',
+              status: 'dead_letter',
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      }
+      if (path === '/v1/projects/prj_a/deliveries/dlv_a/replay' && init?.method === 'POST') {
+        return new Promise((resolve) => {
+          resolveReplay = resolve;
+        });
+      }
+      if (path === '/v1/projects/prj_b/triggers') {
+        projectBTriggersSignal = init?.signal ?? undefined;
+        return new Promise((resolve) => {
+          resolveProjectBTriggers = resolve;
+        });
+      }
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    state.projectId = 'prj_a';
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/p/workflows/triggers?tab=deliveries']}>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    await waitFor(() => {
+      expect(resolveReplay).toBeDefined();
+    });
+
+    // Switch to project B while project A's replay mutation is still in flight
+    state.projectId = 'prj_b';
+    rerender(
+      <MemoryRouter initialEntries={['/p/workflows/triggers?tab=deliveries']}>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(projectBTriggersSignal).toBeDefined();
+    });
+
+    // Project A's mutation finishes late — must NOT abort project B's loading requests or show project A's notice
+    resolveReplay({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(projectBTriggersSignal?.aborted).toBe(false);
+    expect(screen.queryByText('Replay queued.')).toBeNull();
+
+    // Now finish project B's triggers request and verify it renders normally
+    resolveProjectBTriggers({
+      triggers: [
+        {
+          subscriptionId: 'sub_b',
+          name: 'Project B Loaded Trigger',
+          enabled: true,
+          source: 'ops',
+          event: 'ops.incident.opened',
+          workflowRef: 'wf-b',
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /^Events$/ }));
+    expect(await screen.findByText('Project B Loaded Trigger')).toBeTruthy();
   });
 });

@@ -166,6 +166,7 @@ function UIGraphCanvasInner<
   selectedNodeId,
   hoveredNodeId: controlledHoveredNodeId,
   onNodeClick,
+  onNodeActivate,
   onNodeHover,
   onPaneClick,
   onConnect,
@@ -203,9 +204,22 @@ function UIGraphCanvasInner<
 
   const activeHoveredNodeId = controlledHoveredNodeId ?? internalHoveredNodeId;
   const draggedNodesRef = React.useRef<Set<string>>(new Set());
+  const layoutDraggedNodesRef = React.useRef<Set<string>>(new Set());
+  const layoutGenerationRef = React.useRef(0);
+  const userInteractionSeqRef = React.useRef(0);
+  const fitTimerRef = React.useRef<number | null>(null);
   const autoFittedSignatureRef = React.useRef<string | null>(null);
 
-  // Topology signature drives ELK recomputation only when graph structure or direction changes.
+  const cancelPendingFit = React.useCallback(() => {
+    if (fitTimerRef.current !== null) {
+      window.clearTimeout(fitTimerRef.current);
+      fitTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => cancelPendingFit, [cancelPendingFit]);
+
+  // Topology signature drives ELK recomputation when graph structure, direction, or spacing changes.
   const topologySignature = React.useMemo(() => {
     const nodeSig = inputNodes
       .map((n) => `${n.id}:${Math.round(n.width)}x${Math.round(n.height)}:${n.layerConstraint ?? ''}`)
@@ -214,8 +228,17 @@ function UIGraphCanvasInner<
       .filter((e) => !e.layoutIgnore)
       .map((e) => `${e.id}:${e.source}->${e.target}:${e.isBackEdge ? 1 : 0}`)
       .join('|');
-    return `${direction}::${layoutNonce}::${nodeSig}::${edgeSig}`;
-  }, [direction, inputEdges, inputNodes, layoutNonce]);
+    const gapSig = `${layoutOptions?.nodeGap ?? ''}:${layoutOptions?.layerGap ?? ''}:${layoutOptions?.edgeGap ?? ''}`;
+    return `${direction}::${layoutNonce}::${gapSig}::${nodeSig}::${edgeSig}`;
+  }, [
+    direction,
+    inputEdges,
+    inputNodes,
+    layoutNonce,
+    layoutOptions?.edgeGap,
+    layoutOptions?.layerGap,
+    layoutOptions?.nodeGap,
+  ]);
 
   // Synchronous fallback positions for instant first frame & jsdom tests.
   const fallbackLayout = React.useMemo(
@@ -282,11 +305,15 @@ function UIGraphCanvasInner<
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [direction, nodeIdsSignature, updateNodeInternals]);
 
-  // Run ELK.js asynchronously on topology/direction changes or explicit Auto-Layout click.
+  // Run ELK.js asynchronously on topology/direction/spacing changes or explicit Auto-Layout click.
   React.useEffect(() => {
     let cancelled = false;
+    const generation = layoutGenerationRef.current + 1;
+    layoutGenerationRef.current = generation;
+    const layoutStartInteractionSeq = userInteractionSeqRef.current;
+    const draggedDuringLayout = new Set<string>();
+    layoutDraggedNodesRef.current = draggedDuringLayout;
     setIsLayouting(true);
-    draggedNodesRef.current.clear();
 
     void computeElkGraphLayout(inputNodes, inputEdges, {
       direction,
@@ -295,28 +322,49 @@ function UIGraphCanvasInner<
       edgeGap: layoutOptions?.edgeGap,
     })
       .then((layout) => {
-        if (cancelled) {
+        if (cancelled || generation !== layoutGenerationRef.current) {
           return;
         }
-        positionsRef.current = { ...layout.positions };
+        const preservedAny = draggedDuringLayout.size > 0;
+        const nextPositions: Record<string, UIGraphLayoutPoint> = {};
+        for (const item of inputNodes) {
+          const currentPos = positionsRef.current[item.id];
+          const layoutPos = layout.positions[item.id];
+          if (draggedDuringLayout.has(item.id) && currentPos) {
+            nextPositions[item.id] = currentPos;
+          } else if (layoutPos) {
+            nextPositions[item.id] = layoutPos;
+          } else if (currentPos) {
+            nextPositions[item.id] = currentPos;
+          }
+        }
+        positionsRef.current = nextPositions;
         setEdgeRoutes(layout.edgeRoutes);
-        setUseElkRoutes(true);
+        setUseElkRoutes(!preservedAny);
         setRfNodes((prev) =>
-          prev.map((node) => ({
-            ...node,
-            position: layout.positions[node.id] ?? node.position,
-          })),
+          prev.map((node) => {
+            if (draggedDuringLayout.has(node.id)) {
+              return node;
+            }
+            return {
+              ...node,
+              position: layout.positions[node.id] ?? node.position,
+            };
+          }),
         );
 
         const ids = inputNodes.map((n) => n.id);
         const nextFitSig = `${fitKey ?? ''}:${direction}:${layoutNonce}`;
-        const shouldFit = autoFittedSignatureRef.current !== nextFitSig;
+        const userMovedDuringLayout =
+          userInteractionSeqRef.current !== layoutStartInteractionSeq;
+        const shouldFit =
+          autoFittedSignatureRef.current !== nextFitSig && !userMovedDuringLayout;
         if (shouldFit) {
           autoFittedSignatureRef.current = nextFitSig;
         }
 
         window.requestAnimationFrame(() => {
-          if (cancelled) {
+          if (cancelled || generation !== layoutGenerationRef.current) {
             return;
           }
           if (ids.length > 0) {
@@ -324,7 +372,11 @@ function UIGraphCanvasInner<
           }
           if (shouldFit) {
             window.requestAnimationFrame(() => {
-              if (!cancelled) {
+              if (
+                !cancelled &&
+                generation === layoutGenerationRef.current &&
+                userInteractionSeqRef.current === layoutStartInteractionSeq
+              ) {
                 void reactFlow.fitView({
                   padding: 0.14,
                   minZoom: minFitZoom,
@@ -337,12 +389,12 @@ function UIGraphCanvasInner<
         });
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && generation === layoutGenerationRef.current) {
           setUseElkRoutes(false);
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!cancelled && generation === layoutGenerationRef.current) {
           setIsLayouting(false);
         }
       });
@@ -353,14 +405,45 @@ function UIGraphCanvasInner<
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topologySignature]);
 
+  // Gently re-center viewport when host panels toggle via `fitKey`,
+  // unless the user manually interacts with the viewport or drags a node before it fires.
+  const prevFitKeyRef = React.useRef(fitKey);
+  React.useEffect(() => {
+    if (prevFitKeyRef.current === fitKey) {
+      return;
+    }
+    prevFitKeyRef.current = fitKey;
+    cancelPendingFit();
+    if (fitKey === undefined) {
+      return;
+    }
+    const scheduledSeq = userInteractionSeqRef.current;
+    fitTimerRef.current = window.setTimeout(() => {
+      fitTimerRef.current = null;
+      if (userInteractionSeqRef.current !== scheduledSeq) {
+        return;
+      }
+      void reactFlow.fitView({
+        padding: 0.14,
+        minZoom: minFitZoom,
+        maxZoom: 1,
+        duration: 180,
+      });
+    }, 180);
+    return cancelPendingFit;
+  }, [cancelPendingFit, fitKey, minFitZoom, reactFlow]);
+
   const handleNodesChange = React.useCallback(
     (changes: NodeChange<Node>[]) => {
       let moved = false;
       for (const ch of changes) {
         if (ch.type === 'position' && ch.position) {
           positionsRef.current[ch.id] = ch.position;
-          draggedNodesRef.current.add(ch.id);
-          moved = true;
+          if (ch.dragging) {
+            draggedNodesRef.current.add(ch.id);
+            layoutDraggedNodesRef.current.add(ch.id);
+            moved = true;
+          }
         }
       }
       if (moved) {
@@ -371,6 +454,23 @@ function UIGraphCanvasInner<
     },
     [onNodesChangeInternal],
   );
+
+  const handleNodeDragStart = React.useCallback<OnNodeDrag<Node>>(
+    (_event, node) => {
+      draggedNodesRef.current.add(node.id);
+      layoutDraggedNodesRef.current.add(node.id);
+      userInteractionSeqRef.current += 1;
+      cancelPendingFit();
+      setUseElkRoutes(false);
+    },
+    [cancelPendingFit],
+  );
+
+  const handleNodeDrag = React.useCallback<OnNodeDrag<Node>>((_event, node) => {
+    positionsRef.current[node.id] = { x: node.position.x, y: node.position.y };
+    draggedNodesRef.current.add(node.id);
+    layoutDraggedNodesRef.current.add(node.id);
+  }, []);
 
   const handleNodeDragStop = React.useCallback<OnNodeDrag<Node>>(
     (_event, node) => {
@@ -463,10 +563,12 @@ function UIGraphCanvasInner<
   }, [controlledDirection, direction, onDirectionChange]);
 
   const handleAutoLayout = React.useCallback(() => {
+    cancelPendingFit();
     draggedNodesRef.current.clear();
+    layoutDraggedNodesRef.current.clear();
     autoFittedSignatureRef.current = null;
     setLayoutNonce((n) => n + 1);
-  }, []);
+  }, [cancelPendingFit]);
 
   const toolbarGroups = React.useMemo<UIActionBarGroup[]>(() => {
     const base: UIActionBarGroup[] = [
@@ -480,7 +582,11 @@ function UIGraphCanvasInner<
             iconOnly: true,
             pin: true,
             testId: 'canvas-zoom-out',
-            onClick: () => void reactFlow.zoomOut({ duration: 150 }),
+            onClick: () => {
+              userInteractionSeqRef.current += 1;
+              cancelPendingFit();
+              void reactFlow.zoomOut({ duration: 150 });
+            },
           },
           {
             id: 'zoom-reset',
@@ -488,7 +594,11 @@ function UIGraphCanvasInner<
             tooltip: labels?.resetZoom ?? 'Reset zoom',
             pin: true,
             testId: 'canvas-zoom-reset',
-            onClick: () => void reactFlow.zoomTo(1, { duration: 180 }),
+            onClick: () => {
+              userInteractionSeqRef.current += 1;
+              cancelPendingFit();
+              void reactFlow.zoomTo(1, { duration: 180 });
+            },
           },
           {
             id: 'zoom-in',
@@ -497,7 +607,11 @@ function UIGraphCanvasInner<
             iconOnly: true,
             pin: true,
             testId: 'canvas-zoom-in',
-            onClick: () => void reactFlow.zoomIn({ duration: 150 }),
+            onClick: () => {
+              userInteractionSeqRef.current += 1;
+              cancelPendingFit();
+              void reactFlow.zoomIn({ duration: 150 });
+            },
           },
         ],
       },
@@ -511,8 +625,10 @@ function UIGraphCanvasInner<
             iconOnly: true,
             priority: 40,
             testId: 'canvas-fit-btn',
-            onClick: () =>
-              void reactFlow.fitView({ padding: 0.14, minZoom: minFitZoom, maxZoom: 1, duration: 220 }),
+            onClick: () => {
+              cancelPendingFit();
+              void reactFlow.fitView({ padding: 0.14, minZoom: minFitZoom, maxZoom: 1, duration: 220 });
+            },
           },
           {
             id: 'auto-layout',
@@ -553,6 +669,7 @@ function UIGraphCanvasInner<
     }
     return base;
   }, [
+    cancelPendingFit,
     direction,
     handleAutoLayout,
     handleToggleDirection,
@@ -573,6 +690,47 @@ function UIGraphCanvasInner<
     [onConnect],
   );
 
+  const handleMoveStart = React.useCallback(
+    (event: MouseEvent | TouchEvent | WheelEvent | null) => {
+      if (event) {
+        userInteractionSeqRef.current += 1;
+        cancelPendingFit();
+      }
+    },
+    [cancelPendingFit],
+  );
+
+  const handleCanvasKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (!target) {
+        return;
+      }
+      const nodeEl = target.closest<HTMLElement>('.react-flow__node');
+      if (!nodeEl || target !== nodeEl) {
+        return;
+      }
+      const nodeId = nodeEl.dataset.id;
+      if (!nodeId || (!onNodeActivate && !onNodeClick)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (onNodeActivate) {
+        onNodeActivate(nodeId, event);
+      } else {
+        nodeEl.click();
+      }
+    },
+    [onNodeActivate, onNodeClick],
+  );
+
   return (
     <div
       className={clsx(styles.root, className)}
@@ -580,6 +738,7 @@ function UIGraphCanvasInner<
       data-direction={direction}
       data-zoom={Number(zoom.toFixed(3))}
       aria-label={labels?.ariaLabel}
+      onKeyDown={handleCanvasKeyDown}
     >
       <ReactFlow
         nodes={rfNodes}
@@ -587,7 +746,10 @@ function UIGraphCanvasInner<
         nodeTypes={nodeTypes}
         edgeTypes={mergedEdgeTypes}
         onNodesChange={handleNodesChange}
+        onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
+        onMoveStart={handleMoveStart}
         onConnect={handleConnect}
         onNodeClick={(event, node) => onNodeClick?.(node.id, event)}
         onNodeMouseEnter={(_event, node) => {

@@ -12,6 +12,13 @@ import { formatWorkflowDuration } from '../shared/format-duration';
 import { PhaseProgressBar } from '../shared/PhaseProgressBar';
 import { usePipelineModel } from '../../hooks/use-pipeline-graph';
 import type { PhaseStatus } from '../shared/PhaseProgressBar';
+import {
+  computeRunDurationMs,
+  deriveEffectiveRunStatus,
+  formatShortRunId,
+  presentWorkflowIdentity,
+  translateWorkflowStatus,
+} from '../shared/workflow-presentation';
 import styles from './run-card.module.css';
 
 function timeAgo(iso: string, t: (key: string, params?: Record<string, string | number>, fallback?: string) => string): string {
@@ -25,18 +32,6 @@ function timeAgo(iso: string, t: (key: string, params?: Record<string, string | 
   const days = Math.floor(hours / 24);
   return t('workflow.runs.timeAgo.daysAgo', { count: days }, `${days}d ago`);
 }
-
-const STATUS_TAG: Record<string, { color: string; labelKey: string; label: string }> = {
-  failed: { color: 'error', labelKey: 'workflow.status.failed', label: 'Failed' },
-  dlq: { color: 'error', labelKey: 'workflow.status.dlqSentence', label: 'Dead letter' },
-  waiting_approval: { color: 'warning', labelKey: 'workflow.status.waitingForApproval', label: 'Waiting for approval' },
-  waiting_child: { color: 'warning', labelKey: 'workflow.status.waitingChild', label: 'Waiting for child' },
-  running: { color: 'processing', labelKey: 'workflow.status.running', label: 'Running' },
-  queued: { color: 'default', labelKey: 'workflow.status.queued', label: 'Queued' },
-  success: { color: 'success', labelKey: 'workflow.status.success', label: 'Success' },
-  cancelled: { color: 'default', labelKey: 'workflow.status.cancelled', label: 'Cancelled' },
-  skipped: { color: 'default', labelKey: 'workflow.status.skipped', label: 'Skipped' },
-  interrupted: { color: 'warning', labelKey: 'workflow.status.interrupted', label: 'Interrupted' } };
 
 function getCurrentStepInfo(run: WorkflowRun): { name: string; summary?: string; status: string } | null {
   for (const job of run.jobs) {
@@ -65,6 +60,9 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
   const { locale, t } = useWorkflowStudioI18n();
   const { formatDate } = useFormatters();
   const model = usePipelineModel(run);
+  const effectiveStatus = deriveEffectiveRunStatus(run);
+  const identity = presentWorkflowIdentity({ name: run.name, id: run.name });
+  const shortId = formatShortRunId(run.id);
   const phases: PhaseStatus[] = model.phases.map((phase) => {
     const allDone = phase.steps.every((step) => step.stepRun.status === 'success');
     const anyActive = phase.steps.some((step) => step.stepRun.status === 'running' || step.stepRun.status === 'waiting_approval');
@@ -73,34 +71,37 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
   const currentStep = getCurrentStepInfo(run);
   const task = getTaskDescription(run);
   const startedAt = run.startedAt ?? run.jobs[0]?.startedAt ?? run.queuedAt ?? null;
-  const finishedAt = run.finishedAt ?? run.jobs[0]?.finishedAt ?? null;
-  const duration = startedAt ? formatWorkflowDuration((finishedAt ? new Date(finishedAt).getTime() : Date.now()) - new Date(startedAt).getTime(), locale, { decimals: true }) : null;
-  const rawStatusTag = STATUS_TAG[run.status];
-  const statusTag = rawStatusTag
-    ? { color: rawStatusTag.color, label: t(rawStatusTag.labelKey, undefined, rawStatusTag.label) }
-    : { color: 'default', label: run.status };
-  const error = run.status === 'failed' ? run.result?.error?.message : undefined;
+  const durationMs = computeRunDurationMs(run);
+  const duration = durationMs != null ? formatWorkflowDuration(durationMs, locale, { decimals: true }) : null;
+  const statusLabel = translateWorkflowStatus(effectiveStatus, t);
+  const showStatusText = showStatus && effectiveStatus !== 'failed';
+  const error = effectiveStatus === 'failed' ? run.result?.error?.message : undefined;
 
   return (
     <button type="button" className={`${styles.runRow} ${variant === 'board' ? styles.boardCard : ''}`}
-      aria-label={t('workflow.runs.cardAria', { name: run.name, status: statusTag.label, id: run.id }, `Open ${run.name}, ${statusTag.label}, run ${run.id}`)} onClick={onClick}>
+      aria-label={t('workflow.runs.cardAria', { name: identity.title, status: statusLabel, id: run.id }, `Open ${identity.title}, ${statusLabel}, run ${run.id}`)} onClick={onClick}>
       <span className={styles.runSummary}>
         <span className={styles.runNameRow}>
-          <StatusDot status={run.status} />
-          <span className={styles.runName}>{run.name}</span>
+          <StatusDot status={effectiveStatus} />
+          <span className={styles.runName}>{identity.title}</span>
+          {identity.sourceBadge && <UITag variant="neutral">{identity.sourceBadge}</UITag>}
         </span>
-        {variant === 'triage' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
+        {variant === 'triage' && <span className={styles.runId} title={run.id}>{shortId}</span>}
         {task && <span className={styles.runTask}>{task}</span>}
       </span>
       <span className={styles.runProgress}>
-        {showStatus && <UITag color={statusTag.color}>{statusTag.label}</UITag>}
+        {showStatusText && (
+          <UITag color={effectiveStatus === 'waiting_approval' ? 'warning' : effectiveStatus === 'running' ? 'processing' : effectiveStatus === 'success' ? 'success' : 'default'}>
+            {statusLabel}
+          </UITag>
+        )}
         {currentStep && <span className={styles.runStep}>{currentStep.summary ?? currentStep.name}</span>}
         {phases.length > 1 && <span className={styles.progressBar}><PhaseProgressBar phases={phases} compact /></span>}
       </span>
       <span className={styles.runTiming}>
-        {variant === 'board' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
+        {variant === 'board' && <span className={styles.runId} title={run.id}>{shortId}</span>}
         {startedAt && <time dateTime={startedAt} title={formatWorkflowDate(formatDate, startedAt)}>{timeAgo(startedAt, t)}</time>}
-        {duration && <span>{duration}</span>}
+        {duration && <span className={styles.runDuration}>{duration}</span>}
       </span>
       {error && <span className={styles.runError}>{error}</span>}
     </button>

@@ -20,6 +20,15 @@ export interface YamlEditorPaneProps {
   onCursorLineChange?: (line: number) => void;
 }
 
+const MIN_PANE_HEIGHT = 160;
+const MAX_PANE_HEIGHT = 480;
+const DEFAULT_PANE_HEIGHT = 240;
+const KEYBOARD_STEP = 24;
+
+function clampPaneHeight(height: number): number {
+  return Math.max(MIN_PANE_HEIGHT, Math.min(MAX_PANE_HEIGHT, Math.round(height)));
+}
+
 export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
   open,
   rawYaml,
@@ -34,6 +43,60 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
 }) => {
   const lines = useMemo(() => rawYaml.split('\n'), [rawYaml]);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const resizeStartRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const [paneHeight, setPaneHeight] = React.useState<number | null>(null);
+  const [resizing, setResizing] = React.useState(false);
+
+  const stopResizing = React.useCallback(() => {
+    activePointerIdRef.current = null;
+    resizeStartRef.current = null;
+    setResizing(false);
+  }, []);
+
+  React.useEffect(() => {
+    if (!open || expanded) {
+      stopResizing();
+    }
+  }, [open, expanded, stopResizing]);
+
+  React.useEffect(() => {
+    if (!resizing) {
+      return;
+    }
+    const handleMove = (event: PointerEvent) => {
+      if (
+        activePointerIdRef.current !== null &&
+        event.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      const start = resizeStartRef.current;
+      if (!start) {
+        return;
+      }
+      const deltaY = start.startY - event.clientY;
+      setPaneHeight(clampPaneHeight(start.startHeight + deltaY));
+    };
+    const handleEnd = (event: PointerEvent) => {
+      if (
+        activePointerIdRef.current !== null &&
+        event.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      stopResizing();
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleEnd);
+      window.removeEventListener('pointercancel', handleEnd);
+    };
+  }, [resizing, stopResizing]);
 
   const errorLines = useMemo(() => {
     const set = new Set<number>();
@@ -49,6 +112,25 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
     return null;
   }
 
+  const currentHeight = paneHeight ?? DEFAULT_PANE_HEIGHT;
+
+  const handleResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? KEYBOARD_STEP * 2 : KEYBOARD_STEP;
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setPaneHeight((prev) => clampPaneHeight((prev ?? currentHeight) + step));
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setPaneHeight((prev) => clampPaneHeight((prev ?? currentHeight) - step));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setPaneHeight(MIN_PANE_HEIGHT);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setPaneHeight(MAX_PANE_HEIGHT);
+    }
+  };
+
   const handleCursor = (target: HTMLTextAreaElement) => {
     if (!onCursorLineChange) {
       return;
@@ -60,10 +142,39 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
 
   return (
     <section
+      ref={sectionRef}
       className={`${styles.yamlPane} ${expanded ? styles.yamlPaneExpanded : ''}`}
+      style={!expanded && paneHeight !== null ? { height: paneHeight, flexBasis: paneHeight } : undefined}
       aria-label={t('yaml.title')}
       data-testid="yaml-editor-pane"
     >
+      {!expanded && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="horizontal"
+          aria-label={t('yaml.resizeHandle', undefined, 'Resize YAML editor')}
+          aria-valuemin={MIN_PANE_HEIGHT}
+          aria-valuemax={MAX_PANE_HEIGHT}
+          aria-valuenow={currentHeight}
+          data-testid="yaml-resize-handle"
+          className={`${styles.yamlResizeHandle} ${resizing ? styles.yamlResizeHandleActive : ''}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            const rectHeight = sectionRef.current?.getBoundingClientRect().height;
+            const startHeight =
+              rectHeight && rectHeight > 0 ? rectHeight : currentHeight;
+            activePointerIdRef.current = e.pointerId;
+            resizeStartRef.current = { startY: e.clientY, startHeight };
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            setResizing(true);
+          }}
+          onLostPointerCapture={() => {
+            stopResizing();
+          }}
+          onKeyDown={handleResizeKeyDown}
+        />
+      )}
       <div className={styles.yamlPaneHeader}>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
           <strong>{t('yaml.title')}</strong>

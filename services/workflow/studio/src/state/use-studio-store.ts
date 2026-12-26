@@ -191,7 +191,13 @@ export type StudioAction =
   | { type: 'CLOSE_PALETTE' }
   | { type: 'SET_SAVE_DRAWER'; open: boolean }
   | { type: 'SAVE_START' }
-  | { type: 'SAVE_COMMITTED'; documentHash: string; revision?: string; plan: StagedSavePlan }
+  | {
+      type: 'SAVE_COMMITTED';
+      savedRawYaml: string;
+      documentHash: string;
+      revision?: string;
+      plan: StagedSavePlan;
+    }
   | { type: 'SAVE_PARTIAL_ERROR'; plan: StagedSavePlan; errorMessage: string }
   | { type: 'SAVE_CONFLICT'; conflict: SaveConflictDetails; plan?: StagedSavePlan }
   | { type: 'SAVE_ERROR'; errorMessage: string }
@@ -399,6 +405,7 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
         lastEditAt: 0,
         changeCount: 0,
         selectedNodeId: null,
+        saveDrawerOpen: false,
         conflict: null,
         saveState: { status: 'idle' },
         dryRunResult: null,
@@ -548,17 +555,19 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
     case 'SAVE_START':
       return { ...state, saveState: { status: 'saving' } };
 
-    case 'SAVE_COMMITTED':
+    case 'SAVE_COMMITTED': {
+      const matchesCurrentDraft = state.rawYaml === action.savedRawYaml;
       return {
         ...state,
-        savedRawYaml: state.rawYaml,
+        savedRawYaml: action.savedRawYaml,
         baseDocumentHash: action.documentHash,
-        documentHash: action.documentHash,
+        documentHash: matchesCurrentDraft ? action.documentHash : state.documentHash,
         revision: action.revision ?? state.revision,
-        changeCount: 0,
+        changeCount: matchesCurrentDraft ? 0 : Math.max(1, state.changeCount),
         conflict: null,
         saveState: { status: 'committed', plan: action.plan },
       };
+    }
 
     case 'SAVE_PARTIAL_ERROR':
       return {

@@ -8,7 +8,7 @@ const UNIFIED_WORKFLOW_ITEMS = [
   { id: 'workflows.definitions', labelKey: 'nav.catalog', fallback: 'Definitions', icon: 'AppstoreOutlined', path: '/p/workflows/definitions' },
   { id: 'workflows.jobs', labelKey: 'nav.jobs', fallback: 'Jobs', icon: 'UnorderedListOutlined', path: '/p/workflows/jobs' },
   { id: 'workflows.triggers', labelKey: 'nav.triggers', fallback: 'Triggers', icon: 'ThunderboltOutlined', path: '/p/workflows/triggers' },
-  { id: 'workflow.studio', labelKey: 'nav.studio', fallback: 'Studio', icon: 'ApartmentOutlined', path: '/p/workflows/studio' },
+  { id: 'workflow.studio', labelKey: 'nav.studio', fallback: 'Studio', icon: 'BranchesOutlined', path: '/p/workflows/studio' },
 ] as const;
 
 export default function NavigationPanel({

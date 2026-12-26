@@ -24,5 +24,8 @@
 .detailsList dd { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
 .detailsList code { overflow-wrap: anywhere; }
 .detailsActions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-@media (max-width: 600px) { .headerActions { width: 100%; } }
+.headerActionLink { font-size: 13px; color: var(--link); text-decoration: none; white-space: nowrap; }
+.headerActionLink:hover { text-decoration: underline; }
+.approvalBannerBody { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+@media (max-width: 600px) { .headerActions { width: 100%; } .approvalBannerBody > button { width: 100%; } }
 @media (max-width: 640px) { .detailsList { grid-template-columns: minmax(0, 1fr); gap: 6px; } }

@@ -18,39 +18,56 @@
   color: var(--color-link);
 }
 
-.errorDisclosure {
-  min-width: 180px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.cellTitleButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
 }
 
-.errorDisclosure summary {
-  cursor: pointer;
+.cellTitleButton:hover {
+  color: var(--link, var(--color-link));
+}
+
+.cellTitleButton:focus-visible {
+  outline: 2px solid var(--link, var(--accent-primary));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.cellErrorPreview {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 520px;
+}
+
+.mobileCardError {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  line-height: 1.45;
-}
-
-.errorDisclosure summary:focus-visible {
-  outline: 2px solid var(--accent-primary);
-  outline-offset: 2px;
-}
-
-.errorDisclosure pre {
-  max-width: min(460px, 60vw);
-  max-height: 260px;
-  overflow: auto;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border-primary);
-  border-radius: 6px;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  font: 12px/1.5 var(--font-mono, monospace);
+}
+
+.jobDrawerError {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .definitionMeta {
@@ -192,7 +209,7 @@
 
 .inputRow {
   display: grid;
-  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  grid-template-columns: minmax(180px, 280px) minmax(0, 1fr);
   gap: 12px;
   padding: 8px 0;
   border-bottom: 1px solid var(--border-primary);
@@ -207,6 +224,11 @@
   .toolbar > * {
     flex: 1 1 140px;
     min-width: 0;
+  }
+
+  .toolbarSelect {
+    flex: 1 1 140px;
+    max-width: none;
   }
 }
 
@@ -280,6 +302,7 @@
 }
 
 .toolbarSelect {
-  flex: 1 1 140px;
-  min-width: 120px;
+  flex: 0 1 200px;
+  min-width: 140px;
+  max-width: 220px;
 }

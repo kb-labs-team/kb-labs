@@ -5,7 +5,7 @@
   width: 100%;
   height: 100%;
   min-width: 0;
-  min-height: 360px;
+  min-height: 220px;
   background: var(--bg-primary, #09090b);
   overflow: hidden;
 }
@@ -24,7 +24,47 @@
 }
 
 .root :global(.react-flow__node:focus-visible) {
-  outline: none;
+  outline: 2px solid var(--link, #3b82f6);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+
+.root :global(.react-flow__node.selected) {
+  outline: 1px solid var(--border-secondary, #52525b);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+
+.root :global(.react-flow__controls) {
+  overflow: hidden;
+  border: 1px solid var(--border-primary, #27272a);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary, #f4f4f5) 10%, transparent);
+}
+
+.root :global(.react-flow__controls-button) {
+  width: 30px;
+  height: 30px;
+  border-bottom-color: var(--border-primary, #27272a);
+  background: var(--bg-secondary, #0f1014);
+  color: var(--text-secondary, #a1a1aa);
+  fill: currentColor;
+}
+
+.root :global(.react-flow__controls-button:hover) {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--text-primary, #f4f4f5);
+}
+
+.root :global(.react-flow__controls-button:focus-visible) {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--link, #3b82f6);
+  outline-offset: -2px;
+}
+
+.root :global(.react-flow__controls-button svg) {
+  fill: currentColor;
 }
 
 .root :global(.react-flow__connection-path) {
