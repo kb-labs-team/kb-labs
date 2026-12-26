@@ -13,6 +13,11 @@ function createMemoryStorage(): IStorage {
   return {
     read: async (path) => store.get(path) ?? null,
     write: async (path, data) => { store.set(path, Buffer.isBuffer(data) ? data : Buffer.from(data)); },
+    writeIfNotExists: async (path, data) => {
+      if (store.has(path)) { return false; }
+      store.set(path, Buffer.isBuffer(data) ? Buffer.from(data) : Buffer.from(data));
+      return true;
+    },
     delete: async (path) => { store.delete(path); },
     list: async (prefix) => [...store.keys()].filter(k => k.startsWith(prefix)),
     exists: async (path) => store.has(path),
@@ -554,6 +559,11 @@ describe('RegistryService.publish', () => {
       write: vi.fn(async (path, data) => {
         storageValues.set(path, Buffer.isBuffer(data) ? Buffer.from(data) : Buffer.from(data));
       }),
+      writeIfNotExists: async (path, data) => {
+        if (storageValues.has(path)) { return false; }
+        storageValues.set(path, Buffer.isBuffer(data) ? Buffer.from(data) : Buffer.from(data));
+        return true;
+      },
       delete: vi.fn(async (path) => { storageValues.delete(path); }),
       list: async (prefix) => [...storageValues.keys()].filter(path => path.startsWith(prefix)),
       exists: async (path) => storageValues.has(path),
@@ -602,6 +612,11 @@ describe('RegistryService.publish', () => {
     const storage: IStorage = {
       read: async (path) => values.get(path) ?? null,
       write: vi.fn(async (path, data) => { values.set(path, Buffer.from(data)); }),
+      writeIfNotExists: async (path, data) => {
+        if (values.has(path)) { return false; }
+        values.set(path, Buffer.from(data));
+        return true;
+      },
       delete: vi.fn(async (path) => { values.delete(path); }),
       list: async (prefix) => [...values.keys()].filter(path => path.startsWith(prefix)),
       exists: async (path) => values.has(path),
@@ -643,6 +658,12 @@ describe('RegistryService.publish', () => {
     const storage: IStorage = {
       read: async (path) => values.get(path.toLowerCase()) ?? null,
       write: async (path, data) => { values.set(path.toLowerCase(), Buffer.from(data)); },
+      writeIfNotExists: async (path, data) => {
+        const key = path.toLowerCase();
+        if (values.has(key)) { return false; }
+        values.set(key, Buffer.from(data));
+        return true;
+      },
       delete: async (path) => { values.delete(path.toLowerCase()); },
       list: async (prefix) => [...values.keys()].filter(path => path.startsWith(prefix.toLowerCase())),
       exists: async (path) => values.has(path.toLowerCase()),
@@ -680,6 +701,13 @@ describe('RegistryService.publish', () => {
         const component = path.slice(path.lastIndexOf('/') + 1);
         if (Buffer.byteLength(component, 'utf8') > 255) { throw new Error('Filesystem component too long'); }
         values.set(path, Buffer.from(data));
+      },
+      writeIfNotExists: async (path, data) => {
+        const component = path.slice(path.lastIndexOf('/') + 1);
+        if (Buffer.byteLength(component, 'utf8') > 255) { throw new Error('Filesystem component too long'); }
+        if (values.has(path)) { return false; }
+        values.set(path, Buffer.from(data));
+        return true;
       },
       delete: async (path) => { values.delete(path); },
       list: async (prefix) => [...values.keys()].filter(path => path.startsWith(prefix)),
@@ -817,6 +845,12 @@ describe('RegistryService.publish', () => {
     const storage: IStorage = {
       read: async (path) => values.get(path.toLowerCase()) ?? null,
       write: async (path, data) => { values.set(path.toLowerCase(), Buffer.from(data)); },
+      writeIfNotExists: async (path, data) => {
+        const key = path.toLowerCase();
+        if (values.has(key)) { return false; }
+        values.set(key, Buffer.from(data));
+        return true;
+      },
       delete: async (path) => { values.delete(path.toLowerCase()); },
       list: async (prefix) => [...values.keys()].filter(path => path.startsWith(prefix.toLowerCase())),
       exists: async (path) => values.has(path.toLowerCase()),

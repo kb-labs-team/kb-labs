@@ -1508,7 +1508,10 @@ export class WorkflowEngine {
       }
     }
     let startedJob: JobRun | null = null
+    let runTransitionedFromQueued = false
     const persistStart = () => this.stateStore.updateRunIfRetrying(runId, (run) => {
+      startedJob = null
+      runTransitionedFromQueued = false
       if (!this.ownsRun(run) || run.activityControlState || isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find((candidate) => candidate.id === jobId)
       // Gate skip re-enqueues the current running job so its loop can continue
@@ -1565,6 +1568,7 @@ export class WorkflowEngine {
         assertTransition('run', run.status, 'running')
         run.status = 'running'
         run.startedAt ??= startedAt
+        runTransitionedFromQueued = true
       }
       return true
     })
@@ -1580,6 +1584,45 @@ export class WorkflowEngine {
       throw error
     }
     if (!startedJob) { return false }
+    if (this.options.documentDatabase && concurrencyGroup) {
+      // Fence against ownership loss between the preliminary getActiveRun check
+      // and durable persistence of job.status = 'running'.
+      const stillOwnsLease = await this.concurrency.refreshExisting(concurrencyGroup, runId)
+      if (!stillOwnsLease) {
+        await this.stateStore.updateRunIfRetrying(runId, (run) => {
+          const candidateJob = run.jobs.find((candidate) => candidate.id === jobId)
+          if (
+            !candidateJob
+            || candidateJob.status !== 'running'
+            || candidateJob.executionOwnerId !== this.instanceId
+            || !candidateJob.steps.every((step) => step.status === 'queued')
+          ) {
+            return false
+          }
+          assertTransition('job', candidateJob.status, 'queued')
+          candidateJob.status = 'queued'
+          candidateJob.executionOwnerId = undefined
+          candidateJob.startedAt = undefined
+          candidateJob.eventSequence = run.eventSequence
+          if (
+            runTransitionedFromQueued
+            && run.status === 'running'
+            && run.jobs.every((candidate) =>
+              candidate.status === 'queued'
+              || candidate.status === 'cancelled'
+              || candidate.status === 'skipped',
+            )
+          ) {
+            assertTransition('run', run.status, 'queued', { allowReset: true })
+            run.status = 'queued'
+            run.startedAt = undefined
+          }
+          return true
+        })
+        this.activeConcurrencyRuns.delete(runId)
+        return false
+      }
+    }
     if (concurrencyGroup) {
       this.activeConcurrencyRuns.set(runId, concurrencyGroup)
     }
@@ -2358,7 +2401,7 @@ export class WorkflowEngine {
         if (!this.shouldRenewConcurrencyForRun(run)) {
           continue
         }
-        const refreshed = await this.concurrency.refresh(group, run.id)
+        const refreshed = await this.concurrency.refreshExisting(group, run.id)
         if (!refreshed) {
           this.activeConcurrencyRuns.delete(runId)
           this.logger.warn('Active run lost concurrency group lease during renewal', {
@@ -2555,8 +2598,12 @@ export class WorkflowEngine {
       if (activeRunId !== null) {
         const ownedActive = activeOrParkedRuns.find((candidate) => candidate.id === activeRunId)
         if (ownedActive) {
-          this.activeConcurrencyRuns.set(ownedActive.id, group)
-          await this.concurrency.refresh(group, ownedActive.id)
+          const refreshed = await this.concurrency.refreshExisting(group, ownedActive.id)
+          if (refreshed) {
+            this.activeConcurrencyRuns.set(ownedActive.id, group)
+          } else {
+            this.activeConcurrencyRuns.delete(ownedActive.id)
+          }
         }
       }
 
@@ -2643,9 +2690,13 @@ export class WorkflowEngine {
         }
       }
       const queuedJobs = winner.jobs.filter((job) => job.status === 'queued' && !job.blocked)
-      const runToSchedule = queuedJobs.length === winner.jobs.length
+      const missingJobs = await this.filterUnscheduledJobs(queuedJobs)
+      if (missingJobs.length === 0) {
+        continue
+      }
+      const runToSchedule = missingJobs.length === winner.jobs.length
         ? winner
-        : { ...winner, jobs: queuedJobs }
+        : { ...winner, jobs: missingJobs }
       try {
         await this.scheduler.scheduleRun(runToSchedule)
       } catch (error) {

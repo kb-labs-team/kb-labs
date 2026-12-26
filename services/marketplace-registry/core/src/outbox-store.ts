@@ -22,6 +22,7 @@ const RECLAIM_LOCK_TTL_MS = 5_000;
 const LEASE_RELEASE_SAFETY_MARGIN_MS = 1_000;
 
 export const OUTBOX_LEASE_LOST_CODE = 'OUTBOX_LEASE_LOST';
+export const OUTBOX_ATOMIC_WRITE_UNSUPPORTED_CODE = 'OUTBOX_ATOMIC_WRITE_UNSUPPORTED';
 
 export type OutboxRecordStatus = MarketplaceOutboxStatus | 'staged' | 'processing';
 
@@ -88,6 +89,7 @@ export interface StagedOutboxReconcileResult {
 }
 
 export interface ActivateStagedOptions {
+  eventType?: MarketplaceOutboxEventType;
   payload?: Record<string, unknown>;
   createdAt?: string;
 }
@@ -161,6 +163,51 @@ function createLeaseLostError(
   );
 }
 
+function createRecordNotFoundError(id: string): Error {
+  return Object.assign(new Error(`Outbox record ${id} not found`), {
+    code: 'OUTBOX_RECORD_NOT_FOUND',
+    statusCode: 404,
+  });
+}
+
+function requireWriteIfNotExists(
+  storage: IStorage,
+): (path: string, data: Buffer | string) => Promise<boolean> {
+  if (typeof storage.writeIfNotExists !== 'function') {
+    throw Object.assign(
+      new Error(
+        'Storage adapter does not support atomic writeIfNotExists required for monotonic outbox transitions.',
+      ),
+      {
+        code: OUTBOX_ATOMIC_WRITE_UNSUPPORTED_CODE,
+        statusCode: 501,
+        hint: 'Configure a storage adapter that implements atomic writeIfNotExists (e.g. @kb-labs/adapters-fs, @kb-labs/adapters-s3, or InMemoryStorage).',
+      },
+    );
+  }
+  return storage.writeIfNotExists.bind(storage);
+}
+
+function deriveEventId(idempotencyKey: string): string {
+  return `evt_${createHash('sha256').update(idempotencyKey, 'utf8').digest('hex').slice(0, 32)}`;
+}
+
+function idFromPath(path: string): string | null {
+  const slash = path.lastIndexOf('/');
+  const base = slash >= 0 ? path.slice(slash + 1) : path;
+  return base.endsWith('.json') ? base.slice(0, -5) : null;
+}
+
+function sortRecords(records: OutboxRecordWithRetry[]): OutboxRecordWithRetry[] {
+  records.sort((a, b) => {
+    if (a.createdAt !== b.createdAt) {
+      return a.createdAt < b.createdAt ? -1 : 1;
+    }
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  return records;
+}
+
 function toPendingRecord(record: OutboxRecordWithRetry): PendingOutboxRecord {
   return {
     id: record.id,
@@ -197,6 +244,9 @@ export class MarketplaceOutboxStore {
   private readonly storage: IStorage;
   private readonly cache?: ICache;
   private readonly outboxPrefix: string;
+  private readonly stagedPrefix: string;
+  private readonly pendingPrefix: string;
+  private readonly dispatchedPrefix: string;
   private readonly log?: ILogger;
   private readonly maxAttempts: number;
   private readonly baseBackoffMs: number;
@@ -209,6 +259,9 @@ export class MarketplaceOutboxStore {
     this.cache = opts.cache;
     const storagePrefix = (opts.storagePrefix ?? DEFAULT_STORAGE_PREFIX).replace(/\/+$/, '');
     this.outboxPrefix = `${storagePrefix}/outbox`;
+    this.stagedPrefix = `${this.outboxPrefix}/staged`;
+    this.pendingPrefix = `${this.outboxPrefix}/pending`;
+    this.dispatchedPrefix = `${this.outboxPrefix}/dispatched`;
     this.log = opts.logger;
     this.maxAttempts = opts.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     this.baseBackoffMs = opts.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
@@ -236,74 +289,53 @@ export class MarketplaceOutboxStore {
   }
 
   /**
-   * Atomically promote a `'staged'` outbox record to `'pending'`.
-   * Idempotent if the record has already progressed beyond `'staged'`.
-   * When `authoritative` is provided, binds the activated record's payload and
-   * timestamp strictly to the winning committed state.
+   * Atomically promote a `'staged'` outbox record to `'pending'` using
+   * insert-only `writeIfNotExists` against `pending/<id>.json`.
+   * Idempotent if the record has already progressed to `'pending'` or `'dispatched'`.
+   * When `authoritative` includes `eventType` and `payload`, reconstructs the
+   * pending record even if orphan cleanup already removed `staged/<id>.json`.
    */
   async activateStaged(
     idempotencyKey: string,
     authoritative?: ActivateStagedOptions,
   ): Promise<OutboxRecordWithRetry> {
-    const id = this.idFromKey(idempotencyKey);
-    return withStorageRecordLock(this.storage, id, async () => {
-      const record = await this.requireRecord(id);
-      if (record.status !== 'staged') {
-        return record;
-      }
-      const activated: OutboxRecordWithRetry = {
-        id: record.id,
-        eventType: record.eventType,
-        eventId: record.eventId,
-        idempotencyKey: record.idempotencyKey,
-        payload: authoritative?.payload ?? record.payload,
-        status: 'pending',
-        attempts: record.attempts,
-        ...(record.lastError !== undefined ? { lastError: record.lastError } : {}),
-        createdAt: authoritative?.createdAt ?? record.createdAt,
-      };
-      await this.writeRecord(activated);
-      return activated;
-    });
+    const result = await this.activateStagedInternal(idempotencyKey, authoritative);
+    return result.record;
   }
 
   /**
    * Reconcile `'staged'` intents against durable state.
-   * Confirmed intents are promoted to `'pending'` (overwriting payload/createdAt
-   * when `confirmCommitted` returns authoritative committed metadata). Unconfirmed
-   * intents older than `stagedOrphanTtlMs` are pruned as orphaned pre-commit records.
+   * Confirmed intents are promoted to `'pending'` via insert-only creation
+   * (binding payload/createdAt to authoritative committed metadata when returned).
+   * Unconfirmed intents older than `stagedOrphanTtlMs` prune ONLY `staged/<id>.json`.
    */
   async reconcileStaged(
     confirmCommitted: (record: OutboxRecordWithRetry) => Promise<StagedOutboxConfirmation>,
     nowMs: number = Date.now(),
   ): Promise<StagedOutboxReconcileResult> {
     const staged = await this.listStaged();
+    const dispatchedIds = await this.listIds(this.dispatchedPrefix);
+    const pendingIds = await this.listIds(this.pendingPrefix);
     let activated = 0;
     let expired = 0;
     let pending = 0;
 
     for (const record of staged) {
+      if (dispatchedIds.has(record.id) || pendingIds.has(record.id)) {
+        await this.deleteStagedBestEffort(record.id);
+        continue;
+      }
+
       const confirmation = await confirmCommitted(record);
       const isCommitted = typeof confirmation === 'boolean' ? confirmation : confirmation.committed;
       if (isCommitted) {
         const authoritative = typeof confirmation === 'boolean' ? undefined : confirmation;
-        const promoted = await withStorageRecordLock(this.storage, record.id, async () => {
-          const current = await this.readRecord(record.id);
-          if (!current || current.status !== 'staged') { return false; }
-          await this.writeRecord({
-            id: current.id,
-            eventType: current.eventType,
-            eventId: current.eventId,
-            idempotencyKey: current.idempotencyKey,
-            payload: authoritative?.payload ?? current.payload,
-            status: 'pending',
-            attempts: current.attempts,
-            ...(current.lastError !== undefined ? { lastError: current.lastError } : {}),
-            createdAt: authoritative?.createdAt ?? current.createdAt,
-          });
-          return true;
+        const result = await this.activateStagedInternal(record.idempotencyKey, {
+          eventType: record.eventType,
+          payload: authoritative?.payload,
+          createdAt: authoritative?.createdAt,
         });
-        if (promoted) {
+        if (result.created) {
           activated += 1;
         }
         continue;
@@ -314,9 +346,17 @@ export class MarketplaceOutboxStore {
         Number.isFinite(createdAtMs) && nowMs - createdAtMs >= this.stagedOrphanTtlMs;
       if (isOrphanExpired) {
         const removed = await withStorageRecordLock(this.storage, record.id, async () => {
-          const current = await this.readRecord(record.id);
-          if (!current || current.status !== 'staged') { return false; }
-          await this.storage.delete(this.recordPath(current.id));
+          if (await this.readDispatchedRecord(record.id)) {
+            await this.deleteStagedBestEffort(record.id);
+            return false;
+          }
+          if (await this.readPendingRecord(record.id)) {
+            await this.deleteStagedBestEffort(record.id);
+            return false;
+          }
+          const current = await this.readStagedRecord(record.id);
+          if (!current) { return false; }
+          await this.storage.delete(this.stagedPath(current.id));
           return true;
         });
         if (removed) {
@@ -332,15 +372,24 @@ export class MarketplaceOutboxStore {
   }
 
   async listStaged(): Promise<OutboxRecordWithRetry[]> {
-    const records = await this.listAll();
+    const records = await this.listPrefix(this.stagedPrefix);
     return records.filter((record) => record.status === 'staged');
   }
 
   async listPending(nowMs: number = Date.now()): Promise<PendingOutboxRecord[]> {
-    const records = await this.listAll();
-    return records
-      .filter((record) => record.status === 'pending' && isRetryDue(record, nowMs))
-      .map(toPendingRecord);
+    const dispatchedIds = await this.listIds(this.dispatchedPrefix);
+    const records = await this.listPrefix(this.pendingPrefix);
+    const active: PendingOutboxRecord[] = [];
+    for (const record of records) {
+      if (dispatchedIds.has(record.id)) {
+        await this.deletePendingBestEffort(record.id);
+        continue;
+      }
+      if (record.status === 'pending' && isRetryDue(record, nowMs)) {
+        active.push(toPendingRecord(record));
+      }
+    }
+    return active;
   }
 
   /**
@@ -369,7 +418,18 @@ export class MarketplaceOutboxStore {
       return [];
     }
 
-    const candidates = (await this.listAll()).filter((record) => isClaimable(record, nowMs));
+    const dispatchedIds = await this.listIds(this.dispatchedPrefix);
+    const pendingRecords = await this.listPrefix(this.pendingPrefix);
+    const candidates: OutboxRecordWithRetry[] = [];
+    for (const record of pendingRecords) {
+      if (dispatchedIds.has(record.id)) {
+        await this.deletePendingBestEffort(record.id);
+        continue;
+      }
+      if (isClaimable(record, nowMs)) {
+        candidates.push(record);
+      }
+    }
     const claimed: OutboxRecordWithRetry[] = [];
 
     for (const candidate of candidates) {
@@ -388,8 +448,21 @@ export class MarketplaceOutboxStore {
     workerId?: string,
     nowIso?: string,
   ): Promise<OutboxRecordWithRetry> {
+    const writeIfNotExists = requireWriteIfNotExists(this.storage);
     return withStorageRecordLock(this.storage, id, async () => {
-      const record = await this.requireRecord(id);
+      const existingDispatched = await this.readDispatchedRecord(id);
+      if (existingDispatched) {
+        await this.deletePendingBestEffort(id);
+        await this.deleteStagedBestEffort(id);
+        if (workerId !== undefined) {
+          throw createLeaseLostError(id, workerId, undefined, 'dispatched');
+        }
+        return existingDispatched;
+      }
+      const record = await this.readPendingRecord(id);
+      if (!record) {
+        throw createRecordNotFoundError(id);
+      }
       if (workerId !== undefined && (record.status !== 'processing' || record.claimedBy !== workerId)) {
         throw createLeaseLostError(id, workerId, record.claimedBy, record.status);
       }
@@ -404,9 +477,25 @@ export class MarketplaceOutboxStore {
         createdAt: record.createdAt,
         dispatchedAt: nowIso ?? new Date().toISOString(),
       };
-      const parsedNowMs = nowIso !== undefined ? Date.parse(nowIso) : Number.NaN;
-      const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
-      await this.writeRecord(updated);
+      // Create the permanent tombstone BEFORE deleting pending/ so a crash or
+      // concurrent stale writer can never cause a second dispatch.
+      const created = await writeIfNotExists(
+        this.dispatchedPath(id),
+        Buffer.from(JSON.stringify(updated, null, 2), 'utf8'),
+      );
+      if (!created) {
+        const winner = await this.readDispatchedRecord(id);
+        await this.deletePendingBestEffort(id);
+        await this.deleteStagedBestEffort(id);
+        if (workerId !== undefined) {
+          throw createLeaseLostError(id, workerId, undefined, 'dispatched');
+        }
+        if (winner) {
+          return winner;
+        }
+      }
+      await this.deletePendingBestEffort(id);
+      await this.deleteStagedBestEffort(id);
       return updated;
     });
   }
@@ -419,7 +508,19 @@ export class MarketplaceOutboxStore {
   ): Promise<OutboxRecordWithRetry> {
     const error = err instanceof Error ? err.message : String(err);
     return withStorageRecordLock(this.storage, id, async () => {
-      const record = await this.requireRecord(id);
+      const existingDispatched = await this.readDispatchedRecord(id);
+      if (existingDispatched) {
+        await this.deletePendingBestEffort(id);
+        await this.deleteStagedBestEffort(id);
+        if (workerId !== undefined) {
+          throw createLeaseLostError(id, workerId, undefined, 'dispatched');
+        }
+        return existingDispatched;
+      }
+      const record = await this.readPendingRecord(id);
+      if (!record) {
+        throw createRecordNotFoundError(id);
+      }
       if (workerId !== undefined && (record.status !== 'processing' || record.claimedBy !== workerId)) {
         throw createLeaseLostError(id, workerId, record.claimedBy, record.status);
       }
@@ -444,7 +545,7 @@ export class MarketplaceOutboxStore {
               nowMs + Math.min(this.baseBackoffMs * 2 ** (attempts - 1), this.maxBackoffMs),
             ).toISOString(),
           };
-      await this.writeRecord(updated);
+      await this.writePendingRecord(updated);
       return updated;
     });
   }
@@ -525,28 +626,128 @@ export class MarketplaceOutboxStore {
     return { dispatched, failed, errors };
   }
 
+  private async activateStagedInternal(
+    idempotencyKey: string,
+    authoritative?: ActivateStagedOptions,
+  ): Promise<{ record: OutboxRecordWithRetry; created: boolean }> {
+    const writeIfNotExists = requireWriteIfNotExists(this.storage);
+    const id = this.idFromKey(idempotencyKey);
+    return withStorageRecordLock(this.storage, id, async () => {
+      const dispatched = await this.readDispatchedRecord(id);
+      if (dispatched) {
+        await this.deleteStagedBestEffort(id);
+        return { record: dispatched, created: false };
+      }
+      const existingPending = await this.readPendingRecord(id);
+      if (existingPending) {
+        await this.deleteStagedBestEffort(id);
+        return { record: existingPending, created: false };
+      }
+
+      const staged = await this.readStagedRecord(id);
+      const eventType = staged?.eventType ?? authoritative?.eventType;
+      const payload = authoritative?.payload ?? staged?.payload;
+      if (!eventType || !payload) {
+        throw createRecordNotFoundError(id);
+      }
+
+      const activated: OutboxRecordWithRetry = {
+        id,
+        eventType,
+        eventId: staged?.eventId ?? deriveEventId(idempotencyKey),
+        idempotencyKey: staged?.idempotencyKey ?? idempotencyKey,
+        payload,
+        status: 'pending',
+        attempts: staged?.attempts ?? 0,
+        ...(staged?.lastError !== undefined ? { lastError: staged.lastError } : {}),
+        createdAt: authoritative?.createdAt ?? staged?.createdAt ?? new Date().toISOString(),
+      };
+
+      const created = await writeIfNotExists(
+        this.pendingPath(id),
+        Buffer.from(JSON.stringify(activated, null, 2), 'utf8'),
+      );
+      await this.deleteStagedBestEffort(id);
+      if (created) {
+        return { record: activated, created: true };
+      }
+
+      const winningDispatched = await this.readDispatchedRecord(id);
+      if (winningDispatched) {
+        return { record: winningDispatched, created: false };
+      }
+      const winningPending = await this.readPendingRecord(id);
+      if (winningPending) {
+        return { record: winningPending, created: false };
+      }
+      return { record: activated, created: false };
+    });
+  }
+
   private async enqueueWithStatus(
     input: EnqueueOutboxInput,
     status: 'staged' | 'pending',
   ): Promise<OutboxRecordWithRetry> {
+    const writeIfNotExists = requireWriteIfNotExists(this.storage);
     const id = this.idFromKey(input.idempotencyKey);
     return withStorageRecordLock(this.storage, id, async () => {
-      const existing = await this.readRecord(id);
-      if (existing) {
-        return existing;
+      const dispatched = await this.readDispatchedRecord(id);
+      if (dispatched) {
+        return dispatched;
+      }
+      const existingPending = await this.readPendingRecord(id);
+      if (existingPending) {
+        return existingPending;
+      }
+      if (status === 'staged') {
+        const existingStaged = await this.readStagedRecord(id);
+        if (existingStaged) {
+          return existingStaged;
+        }
       }
 
       const record: OutboxRecordWithRetry = {
         id,
         eventType: input.eventType,
-        eventId: input.eventId ?? randomUUID(),
+        eventId: input.eventId ?? deriveEventId(input.idempotencyKey),
         idempotencyKey: input.idempotencyKey,
         payload: input.payload,
         status,
         attempts: 0,
         createdAt: input.createdAt ?? new Date().toISOString(),
       };
-      await this.writeRecord(record);
+      const targetPath = status === 'staged' ? this.stagedPath(id) : this.pendingPath(id);
+      const created = await writeIfNotExists(
+        targetPath,
+        Buffer.from(JSON.stringify(record, null, 2), 'utf8'),
+      );
+      if (created) {
+        if (status === 'pending') {
+          await this.deleteStagedBestEffort(id);
+        }
+        return record;
+      }
+
+      const winningDispatched = await this.readDispatchedRecord(id);
+      if (winningDispatched) {
+        if (status === 'pending') {
+          await this.deleteStagedBestEffort(id);
+        }
+        return winningDispatched;
+      }
+      const winningPending = await this.readPendingRecord(id);
+      if (winningPending) {
+        if (status === 'pending') {
+          await this.deleteStagedBestEffort(id);
+        }
+        return winningPending;
+      }
+      if (status === 'staged') {
+        const winningStaged = await this.readStagedRecord(id);
+        if (winningStaged) {
+          return winningStaged;
+        }
+      }
       return record;
     });
   }
@@ -558,7 +759,11 @@ export class MarketplaceOutboxStore {
     nowMs: number,
   ): Promise<OutboxRecordWithRetry | null> {
     return withStorageRecordLock(this.storage, id, async () => {
-      const initial = await this.readRecord(id);
+      if (await this.readDispatchedRecord(id)) {
+        await this.deletePendingBestEffort(id);
+        return null;
+      }
+      const initial = await this.readPendingRecord(id);
       if (!initial || !isClaimable(initial, nowMs)) {
         return null;
       }
@@ -571,7 +776,7 @@ export class MarketplaceOutboxStore {
           claimedBy: workerId,
           claimedUntilMs,
         };
-        await this.writeRecord(claimed);
+        await this.writePendingRecord(claimed);
         return claimed;
       }
 
@@ -612,7 +817,11 @@ export class MarketplaceOutboxStore {
         return null;
       }
 
-      const current = await this.readRecord(id);
+      if (await this.readDispatchedRecord(id)) {
+        await this.deletePendingBestEffort(id);
+        return null;
+      }
+      const current = await this.readPendingRecord(id);
       if (
         !current ||
         !isClaimable(current, nowMs) ||
@@ -657,7 +866,11 @@ export class MarketplaceOutboxStore {
     nowMs: number,
     reclaimGuard?: { reclaimKey: string; reclaimToken: string },
   ): Promise<OutboxRecordWithRetry | null> {
-    const current = await this.readRecord(id);
+    if (await this.readDispatchedRecord(id)) {
+      await this.deletePendingBestEffort(id);
+      return null;
+    }
+    const current = await this.readPendingRecord(id);
     if (!current || !isClaimable(current, nowMs) || current.attempts !== expectedAttempts) {
       return null;
     }
@@ -680,7 +893,7 @@ export class MarketplaceOutboxStore {
       claimedUntilMs,
       claimToken,
     };
-    await this.writeRecord(claimed);
+    await this.writePendingRecord(claimed);
     return claimed;
   }
 
@@ -692,36 +905,79 @@ export class MarketplaceOutboxStore {
     return `obx-${createHash('sha256').update(idempotencyKey, 'utf8').digest('hex')}`;
   }
 
-  private recordPath(id: string): string {
-    return `${this.outboxPrefix}/${id}.json`;
+  private stagedPath(id: string): string {
+    return `${this.stagedPrefix}/${id}.json`;
   }
 
-  private async readRecord(id: string): Promise<OutboxRecordWithRetry | null> {
-    const raw = await this.storage.read(this.recordPath(id));
+  private pendingPath(id: string): string {
+    return `${this.pendingPrefix}/${id}.json`;
+  }
+
+  private dispatchedPath(id: string): string {
+    return `${this.dispatchedPrefix}/${id}.json`;
+  }
+
+  private async readJsonRecord(path: string): Promise<OutboxRecordWithRetry | null> {
+    const raw = await this.storage.read(path);
     if (!raw) { return null; }
     return JSON.parse(raw.toString('utf8')) as OutboxRecordWithRetry;
   }
 
-  private async requireRecord(id: string): Promise<OutboxRecordWithRetry> {
-    const record = await this.readRecord(id);
-    if (!record) {
-      throw Object.assign(new Error(`Outbox record ${id} not found`), {
-        code: 'OUTBOX_RECORD_NOT_FOUND',
-        statusCode: 404,
-      });
-    }
-    return record;
+  private async readStagedRecord(id: string): Promise<OutboxRecordWithRetry | null> {
+    return this.readJsonRecord(this.stagedPath(id));
   }
 
-  private async writeRecord(record: OutboxRecordWithRetry): Promise<void> {
+  private async readPendingRecord(id: string): Promise<OutboxRecordWithRetry | null> {
+    return this.readJsonRecord(this.pendingPath(id));
+  }
+
+  private async readDispatchedRecord(id: string): Promise<OutboxRecordWithRetry | null> {
+    return this.readJsonRecord(this.dispatchedPath(id));
+  }
+
+  private async writePendingRecord(record: OutboxRecordWithRetry): Promise<void> {
     await this.storage.write(
-      this.recordPath(record.id),
+      this.pendingPath(record.id),
       Buffer.from(JSON.stringify(record, null, 2), 'utf8'),
     );
   }
 
-  private async listAll(): Promise<OutboxRecordWithRetry[]> {
-    const paths = await this.storage.list(`${this.outboxPrefix}/`);
+  private async deleteStagedBestEffort(id: string): Promise<void> {
+    try {
+      await this.storage.delete(this.stagedPath(id));
+    } catch (err) {
+      this.log?.warn('Failed to clean up staged outbox record', {
+        outboxId: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private async deletePendingBestEffort(id: string): Promise<void> {
+    try {
+      await this.storage.delete(this.pendingPath(id));
+    } catch (err) {
+      this.log?.warn('Failed to clean up pending outbox record', {
+        outboxId: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private async listIds(prefix: string): Promise<Set<string>> {
+    const paths = await this.storage.list(`${prefix}/`);
+    const ids = new Set<string>();
+    for (const path of paths) {
+      const id = idFromPath(path);
+      if (id) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }
+
+  private async listPrefix(prefix: string): Promise<OutboxRecordWithRetry[]> {
+    const paths = await this.storage.list(`${prefix}/`);
     const records: OutboxRecordWithRetry[] = [];
     for (const path of paths) {
       if (!path.endsWith('.json')) { continue; }
@@ -729,12 +985,6 @@ export class MarketplaceOutboxStore {
       if (!raw) { continue; }
       records.push(JSON.parse(raw.toString('utf8')) as OutboxRecordWithRetry);
     }
-    records.sort((a, b) => {
-      if (a.createdAt !== b.createdAt) {
-        return a.createdAt < b.createdAt ? -1 : 1;
-      }
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
-    return records;
+    return sortRecords(records);
   }
 }

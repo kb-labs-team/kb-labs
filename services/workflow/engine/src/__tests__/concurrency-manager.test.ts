@@ -209,4 +209,62 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     expect(await mgr.acquire('grp', 'run-B', { ttlMs: 5_000 })).toBe(true);
     expect(await mgr.getActiveRun('grp')).toBe('run-B');
   });
+
+  // case: V2-01-C (Astra v8 P1-1 renew-only must never resurrect missing lease)
+  it('refreshExisting returns false when lease is missing or owned by another run', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const logger = new NoOpLogger();
+    const mgr = new ConcurrencyManager(new InMemoryCache(), logger, { docs });
+
+    // Missing lease must never be created by refreshExisting
+    expect(await mgr.refreshExisting('grp', 'run-A', { ttlMs: 5_000 })).toBe(false);
+    expect(await mgr.getActiveRun('grp')).toBeNull();
+
+    // Active owner refreshes successfully
+    expect(await mgr.acquire('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
+    expect(await mgr.refreshExisting('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
+    // Foreign owner is rejected
+    expect(await mgr.refreshExisting('grp', 'run-B', { ttlMs: 5_000 })).toBe(false);
+
+    // Released lease must stay absent after refreshExisting
+    await mgr.release('grp', 'run-A');
+    expect(await mgr.refreshExisting('grp', 'run-A', { ttlMs: 5_000 })).toBe(false);
+    expect(await mgr.getActiveRun('grp')).toBeNull();
+  });
+
+  // case: V2-01-C (Astra v8 §4 cache-only managers over shared store via distinct facades)
+  it('prevents stale refresh from overwriting new owner across separate ICache facade objects', async () => {
+    const shared = new InMemoryCache();
+    const logger = new NoOpLogger();
+    const makeFacade = (target: ICache): ICache => ({
+      get: (key) => target.get(key),
+      set: (key, value, ttl) => target.set(key, value, ttl),
+      delete: (key) => target.delete(key),
+      clear: (pattern) => target.clear(pattern),
+      zadd: (key, score, member) => target.zadd(key, score, member),
+      zrangebyscore: (key, min, max) => target.zrangebyscore(key, min, max),
+      zrem: (key, member) => target.zrem(key, member),
+      setIfNotExists: (key, value, ttl) => target.setIfNotExists(key, value, ttl),
+      refreshIfEquals: (key, expected, ttl) => target.refreshIfEquals!(key, expected, ttl),
+    });
+
+    const mgrA = new ConcurrencyManager(makeFacade(shared), logger);
+    const mgrB = new ConcurrencyManager(makeFacade(shared), logger);
+
+    expect(await mgrA.acquire('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
+
+    // Simulate B taking over ownership after A's lease expired / was replaced
+    await shared.set('kb:concurrency:grp', 'run-B', 5_000);
+
+    // Separate facade A must NOT overwrite B during either refresh or refreshExisting
+    expect(await mgrA.refresh('grp', 'run-A', { ttlMs: 5_000 })).toBe(false);
+    expect(await mgrA.refreshExisting('grp', 'run-A', { ttlMs: 5_000 })).toBe(false);
+    expect(await mgrA.getActiveRun('grp')).toBe('run-B');
+    expect(await mgrB.getActiveRun('grp')).toBe('run-B');
+
+    // Released key must NOT be resurrected by refreshExisting in cache mode
+    await mgrB.release('grp', 'run-B');
+    expect(await mgrB.refreshExisting('grp', 'run-B', { ttlMs: 5_000 })).toBe(false);
+    expect(await mgrB.getActiveRun('grp')).toBeNull();
+  });
 });
