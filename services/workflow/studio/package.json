@@ -31,8 +31,10 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@kb-labs/core-contracts": "workspace:*",
     "@kb-labs/workflow-constants": "workspace:*",
     "@kb-labs/workflow-contracts": "workspace:*",
+    "dompurify": "^3.4.17",
     "yaml": "^2.8.0"
   },
   "devDependencies": {
@@ -44,6 +46,8 @@
     "@rspack/core": "^2.2.8",
     "@tanstack/react-query": "^5.62.23",
     "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/dompurify": "^3.2.0",
     "@types/node": "^24.3.3",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -53,7 +57,6 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.15.0",
-    "reactflow": "^11.11.4",
     "rimraf": "^6.0.1",
     "tsup": "^8.5.0",
     "typescript": "^5.6.3",
@@ -66,8 +69,7 @@
     "lucide-react": "^0.474.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.0.0",
-    "reactflow": "^11.11.4"
+    "react-router-dom": "^7.0.0"
   },
   "peerDependenciesMeta": {
     "@kb-labs/studio-ui-kit": {
@@ -86,9 +88,6 @@
       "optional": true
     },
     "react-router-dom": {
-      "optional": true
-    },
-    "reactflow": {
       "optional": true
     }
   },

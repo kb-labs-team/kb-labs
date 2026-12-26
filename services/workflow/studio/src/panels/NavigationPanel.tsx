@@ -35,7 +35,10 @@ export default function NavigationPanel({
         {UNIFIED_WORKFLOW_ITEMS.map((item) => {
           const isActive =
             pathname === item.path ||
-            pathname.startsWith(`${item.path}/`);
+            pathname.startsWith(`${item.path}/`) ||
+            (item.id === 'workflows.runs' && pathname === '/p/workflows') ||
+            (item.id === 'workflows.triggers' &&
+              (pathname === '/p/workflows/crons' || pathname.startsWith('/p/workflows/crons/')));
           const isHovered = hoveredId === item.id;
 
           return (

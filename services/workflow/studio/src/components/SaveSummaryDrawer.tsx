@@ -247,7 +247,7 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
                     variant={
                       step.status === 'failed'
                         ? 'error'
-                        : step.status === 'done'
+                        : step.status === 'succeeded'
                           ? 'success'
                           : 'neutral'
                     }

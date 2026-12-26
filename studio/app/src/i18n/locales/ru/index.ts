@@ -7,7 +7,6 @@ import activity from "./activity.json";
 import projects from "./projects.json";
 import plugins from "./plugins.json";
 import observability from "./observability.json";
-import workflow from "./workflow.json";
 import admin from "./admin.json";
 import errors from "./errors.json";
 
@@ -21,7 +20,6 @@ const messages = {
   projects,
   plugins,
   observability,
-  workflow,
   admin,
   errors,
 };

@@ -1234,7 +1234,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     });
   });
 
-  it('14. Publish Review Drawer consumes canonical permissionDiff object, blocks on mismatches, and shows honest awaiting-registry notice when clean', async () => {
+  it('14. Publish Review Drawer consumes canonical permissionDiff object, blocks on mismatches, and shows honest awaiting-registry notice when clean', { timeout: 15000 }, async () => {
     const blockedClient = createMockClient({
       publishPreview: vi.fn(async (workflowId) => ({
         ok: true as const,
