@@ -97,4 +97,22 @@ export interface ICache {
    * @returns true if the matching live entry was deleted, false otherwise
    */
   deleteIfEquals?(key: string, expectedValue: unknown): Promise<boolean>;
+
+  /**
+   * Replace a key's value (and optionally its TTL) only if its current
+   * non-expired value strictly equals `expectedValue` (atomic compare-and-swap
+   * operation).
+   * Must never create a missing/expired key or overwrite a different value.
+   * @param key - Cache key
+   * @param expectedValue - Value that must currently be stored at `key`
+   * @param nextValue - Replacement value to store when `expectedValue` matches
+   * @param ttl - Time to live in milliseconds (optional; preserves existing expiry when omitted)
+   * @returns true if the matching live entry was replaced, false otherwise
+   */
+  replaceIfEquals?(
+    key: string,
+    expectedValue: unknown,
+    nextValue: unknown,
+    ttl?: number,
+  ): Promise<boolean>;
 }

@@ -319,10 +319,80 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
   });
 
   // case: V2-01-C (Astra v9 §4 ProjectScopedCache leaves optional atomic methods undefined when absent)
-  it('ProjectScopedCache leaves refreshIfEquals and deleteIfEquals undefined when underlying cache lacks them', () => {
+  it('ProjectScopedCache leaves refreshIfEquals, deleteIfEquals, and replaceIfEquals undefined when underlying cache lacks them', () => {
     const basicCache = new MockCache();
     const scoped = new ProjectScopedCache(basicCache, 'proj-basic');
     expect(scoped.refreshIfEquals).toBeUndefined();
     expect(scoped.deleteIfEquals).toBeUndefined();
+    expect(scoped.replaceIfEquals).toBeUndefined();
+  });
+
+  // case: V2-01-C (Astra v10 §4 stale cache replace must preserve B's replacement lease via replaceIfEquals)
+  it('preserves replacement lease when stale replace(A -> C) runs after B acquires via replaceIfEquals', async () => {
+    const shared = new InMemoryCache();
+    const logger = new NoOpLogger();
+    const scopedA = new ProjectScopedCache(shared, 'proj-shared');
+    const scopedB = new ProjectScopedCache(shared, 'proj-shared');
+
+    expect(typeof scopedA.replaceIfEquals).toBe('function');
+
+    const mgrA = new ConcurrencyManager(scopedA, logger);
+    const mgrB = new ConcurrencyManager(scopedB, logger);
+
+    expect(await mgrA.acquire('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
+
+    // Pause A's replace right before replaceIfEquals executes so B acquires first.
+    let markPaused!: () => void;
+    const replacePaused = new Promise<void>((resolve) => {
+      markPaused = resolve;
+    });
+    let resumeReplace!: () => void;
+    const replaceGate = new Promise<void>((resolve) => {
+      resumeReplace = resolve;
+    });
+    const origReplaceIfEquals = shared.replaceIfEquals.bind(shared);
+    let intercepted = false;
+    shared.replaceIfEquals = async (key, expected, next, ttl) => {
+      if (!intercepted && expected === 'run-A' && next === 'run-C') {
+        intercepted = true;
+        markPaused();
+        await replaceGate;
+      }
+      return origReplaceIfEquals(key, expected, next, ttl);
+    };
+
+    const replacePromise = mgrA.replace('grp', 'run-A', 'run-C', { ttlMs: 5_000 });
+    await replacePaused;
+
+    await mgrA.release('grp', 'run-A');
+    expect(await mgrB.acquire('grp', 'run-B', { ttlMs: 5_000 })).toBe(true);
+
+    resumeReplace();
+    const result = await replacePromise;
+    expect(intercepted).toBe(true);
+    expect(result).toEqual({ replaced: false, previousRunId: 'run-B' });
+    expect(await mgrB.getActiveRun('grp')).toBe('run-B');
+    expect(await mgrA.getActiveRun('grp')).toBe('run-B');
+  });
+
+  // case: V2-01-C (Astra v10 §4 cache-mode replace(null -> run) acquires cleanly via setIfNotExists)
+  it('supports replace(null -> run) and matching replace(A -> C) when replaceIfEquals is present', async () => {
+    const shared = new InMemoryCache();
+    const scoped = new ProjectScopedCache(shared, 'proj-replace');
+    const mgr = new ConcurrencyManager(scoped, new NoOpLogger());
+
+    expect(await mgr.replace('grp', null, 'run-A', { ttlMs: 5_000 })).toEqual({
+      replaced: true,
+      previousRunId: null,
+    });
+    expect(await mgr.replace('grp', null, 'run-B', { ttlMs: 5_000 })).toEqual({
+      replaced: false,
+      previousRunId: 'run-A',
+    });
+    expect(await mgr.replace('grp', 'run-A', 'run-C', { ttlMs: 5_000 })).toEqual({
+      replaced: true,
+      previousRunId: 'run-A',
+    });
+    expect(await mgr.getActiveRun('grp')).toBe('run-C');
   });
 });

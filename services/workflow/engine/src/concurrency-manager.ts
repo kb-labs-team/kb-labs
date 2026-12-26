@@ -87,9 +87,9 @@ export interface ConcurrencyManagerOptions extends AcquireOptions {
   /**
    * Optional authoritative document database for atomic cross-replica leases.
    * When omitted, lease operations fall back to ICache. Cache-only mode is
-   * single-process unless the ICache adapter implements atomic `refreshIfEquals`
-   * and `deleteIfEquals` alongside `setIfNotExists`; multi-replica automation
-   * requires `docs`.
+   * single-process unless the ICache adapter implements atomic `refreshIfEquals`,
+   * `deleteIfEquals`, and `replaceIfEquals` alongside `setIfNotExists`; multi-replica
+   * automation requires `docs`.
    */
   docs?: IDocumentDatabase
   /** Optional namespace prefix for lease group keys when multiple engines share `docs`. */
@@ -437,6 +437,30 @@ export class ConcurrencyManager {
 
     // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
+    if (typeof this.cache.replaceIfEquals === 'function') {
+      if (expectedRunId === null) {
+        const acquired = await withCacheKeyLock(this.cache, key, () =>
+          this.cache.setIfNotExists(key, nextRunId, ttl),
+        )
+        if (!acquired) {
+          return { replaced: false, previousRunId: await this.cache.get<string>(key) }
+        }
+        this.logger.debug('Concurrency lock acquired via replace', { group, nextRunId })
+        return { replaced: true, previousRunId: null }
+      }
+
+      const replaced = await this.cache.replaceIfEquals(key, expectedRunId, nextRunId, ttl)
+      if (!replaced) {
+        return { replaced: false, previousRunId: await this.cache.get<string>(key) }
+      }
+      this.logger.debug('Concurrency lock replaced', {
+        group,
+        previousRunId: expectedRunId,
+        nextRunId,
+      })
+      return { replaced: true, previousRunId: expectedRunId }
+    }
+
     const guardKey = `kb:concurrency:lock:${group}`
 
     return withCacheKeyLock(this.cache, guardKey, () =>

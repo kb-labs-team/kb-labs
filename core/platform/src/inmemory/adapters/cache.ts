@@ -203,6 +203,31 @@ export class InMemoryCache implements ICache {
     return true;
   }
 
+  async replaceIfEquals(
+    key: string,
+    expectedValue: unknown,
+    nextValue: unknown,
+    ttl?: number,
+  ): Promise<boolean> {
+    // Synchronous check-and-replace with no await so concurrent callers sharing
+    // this cache instance (even through distinct facade objects) cannot
+    // resurrect a missing/expired key or overwrite another owner's value.
+    const entry = this.store.get(key);
+    if (!entry) {
+      return false;
+    }
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return false;
+    }
+    if (entry.value !== expectedValue) {
+      return false;
+    }
+    const expiresAt = ttl !== undefined ? (ttl > 0 ? Date.now() + ttl : null) : entry.expiresAt;
+    this.store.set(key, { value: nextValue, expiresAt });
+    return true;
+  }
+
   /**
    * Get the current number of entries (for testing).
    */

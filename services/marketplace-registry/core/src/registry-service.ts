@@ -1026,60 +1026,94 @@ export class RegistryService {
     for (const markerPath of markerPaths) {
       const parsedPath = parsePromotionMarkerPath(markerPath);
       if (!parsedPath) { continue; }
-      const raw = await this.storage.read(markerPath);
-      if (!raw) { continue; }
-      const marker = JSON.parse(raw.toString('utf8')) as PromotionMarker;
-      if (
-        marker.channel !== parsedPath.channel ||
-        marker.revision !== parsedPath.revision ||
-        typeof marker.version !== 'string' ||
-        typeof marker.integrity !== 'string'
-      ) {
-        continue;
-      }
+      try {
+        const raw = await this.storage.read(markerPath);
+        if (!raw) { continue; }
+        const parsed: unknown = JSON.parse(raw.toString('utf8'));
+        if (!isPlainObject(parsed)) {
+          this.log.warn('Skipping malformed historical promotion marker: expected JSON object', {
+            markerPath,
+          });
+          continue;
+        }
+        const marker = parsed as Partial<PromotionMarker>;
+        if (
+          marker.channel !== parsedPath.channel ||
+          marker.revision !== parsedPath.revision ||
+          typeof marker.version !== 'string' ||
+          typeof marker.integrity !== 'string' ||
+          (marker.updatedAt !== undefined && typeof marker.updatedAt !== 'string') ||
+          (marker.updatedBy !== undefined && typeof marker.updatedBy !== 'string')
+        ) {
+          this.log.warn('Skipping malformed historical promotion marker: invalid fields', {
+            markerPath,
+            expectedChannel: parsedPath.channel,
+            expectedRevision: parsedPath.revision,
+          });
+          continue;
+        }
 
-      const idempotencyKey = promotionIdempotencyKey(
-        parsedPath.packageId,
-        marker.version,
-        marker.channel,
-        marker.revision,
-      );
-      const recordId = this.outbox.recordIdForKey(idempotencyKey);
-      if (knownIds.has(recordId)) {
-        continue;
-      }
-
-      let previousVersion: string | undefined;
-      if (marker.revision > 1) {
-        const prevRaw = await this.storage.read(
-          this.promotionMarkerPath(parsedPath.handle, parsedPath.name, marker.channel, marker.revision - 1),
+        const idempotencyKey = promotionIdempotencyKey(
+          parsedPath.packageId,
+          marker.version,
+          marker.channel,
+          marker.revision,
         );
-        if (prevRaw) {
-          const prevMarker = JSON.parse(prevRaw.toString('utf8')) as Partial<PromotionMarker>;
-          if (typeof prevMarker.version === 'string') {
-            previousVersion = prevMarker.version;
+        const recordId = this.outbox.recordIdForKey(idempotencyKey);
+        if (knownIds.has(recordId)) {
+          continue;
+        }
+
+        let previousVersion: string | undefined;
+        if (marker.revision > 1) {
+          const prevMarkerPath = this.promotionMarkerPath(
+            parsedPath.handle,
+            parsedPath.name,
+            marker.channel,
+            marker.revision - 1,
+          );
+          try {
+            const prevRaw = await this.storage.read(prevMarkerPath);
+            if (prevRaw) {
+              const prevParsed: unknown = JSON.parse(prevRaw.toString('utf8'));
+              if (isPlainObject(prevParsed) && typeof prevParsed.version === 'string') {
+                previousVersion = prevParsed.version;
+              }
+            }
+          } catch (err) {
+            this.log.warn('Failed to read previous promotion marker while reconstructing outbox event', {
+              markerPath,
+              prevMarkerPath,
+              error: err instanceof Error ? err.message : String(err),
+            });
           }
         }
-      }
 
-      const { created } = await this.outbox.activateStagedWithStatus(idempotencyKey, {
-        eventType: 'marketplace.channel.promoted',
-        createdAt: marker.updatedAt,
-        payload: {
-          packageId: parsedPath.packageId,
-          handle: parsedPath.handle,
-          name: parsedPath.name,
-          version: marker.version,
-          integrity: marker.integrity,
-          channel: marker.channel,
-          ...(previousVersion !== undefined ? { previousVersion } : {}),
-          revision: marker.revision,
-          ...(marker.updatedBy !== undefined ? { updatedBy: marker.updatedBy } : {}),
-        },
-      });
-      knownIds.add(recordId);
-      if (created) {
-        activated += 1;
+        const { created } = await this.outbox.activateStagedWithStatus(idempotencyKey, {
+          eventType: 'marketplace.channel.promoted',
+          createdAt: marker.updatedAt,
+          payload: {
+            packageId: parsedPath.packageId,
+            handle: parsedPath.handle,
+            name: parsedPath.name,
+            version: marker.version,
+            integrity: marker.integrity,
+            channel: marker.channel,
+            ...(previousVersion !== undefined ? { previousVersion } : {}),
+            revision: marker.revision,
+            ...(marker.updatedBy !== undefined ? { updatedBy: marker.updatedBy } : {}),
+          },
+        });
+        knownIds.add(recordId);
+        if (created) {
+          activated += 1;
+        }
+      } catch (err) {
+        this.log.warn('Skipping unreadable or malformed historical promotion marker', {
+          markerPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        continue;
       }
     }
 

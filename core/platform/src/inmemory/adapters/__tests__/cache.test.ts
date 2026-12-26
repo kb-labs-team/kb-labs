@@ -234,6 +234,62 @@ describe('InMemoryCache', () => {
     });
   });
 
+  describe('replaceIfEquals', () => {
+    it('returns false and does not create a missing key', async () => {
+      expect(await cache.replaceIfEquals('missing', 'owner-a', 'owner-c', 1000)).toBe(false);
+      expect(await cache.get('missing')).toBeNull();
+    });
+
+    it('returns false and leaves value untouched when current value differs', async () => {
+      await cache.set('k', 'owner-b', 1000);
+      expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c', 5000)).toBe(false);
+      expect(await cache.get('k')).toBe('owner-b');
+    });
+
+    it('atomically replaces value and updates TTL when current live value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(600);
+        expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c', 2000)).toBe(true);
+        expect(await cache.get('k')).toBe('owner-c');
+        vi.advanceTimersByTime(1000);
+        expect(await cache.get('k')).toBe('owner-c');
+        vi.advanceTimersByTime(1100);
+        expect(await cache.get('k')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('preserves existing expiry when ttl is omitted', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(400);
+        expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c')).toBe(true);
+        expect(await cache.get('k')).toBe('owner-c');
+        vi.advanceTimersByTime(601);
+        expect(await cache.get('k')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('returns false and evicts expired entry even when value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(1001);
+        expect(await cache.replaceIfEquals('k', 'owner-a', 'owner-c', 5000)).toBe(false);
+        expect(await cache.get('k')).toBeNull();
+        expect(cache.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('size', () => {
     it('reflects current entry count', async () => {
       expect(cache.size).toBe(0);
