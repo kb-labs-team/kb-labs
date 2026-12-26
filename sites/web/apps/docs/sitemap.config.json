@@ -268,7 +268,7 @@
           "priority": 0.9,
           "owners": [
             "sdk/sdk/src/**",
-            "cli/commands/src/commands/system/plugins/**",
+            "cli/commands/src/commands/system/marketplace/**",
             "core/plugin-contracts/**",
             "docs/adr/0065-execution-scoped-plugin-settings-and-user-preferences.md",
             "docs/adr/0068-governed-outbound-mcp-capabilities-and-proposals.md"
@@ -282,7 +282,7 @@
           "priority": 0.85,
           "owners": [
             "sdk/sdk/src/adapters/index.ts",
-            "cli/commands/src/commands/system/adapter/**",
+            "cli/commands/src/commands/system/marketplace/**",
             "docs/adr/0066-staged-adapter-config-and-async-host-restart.md"
           ],
           "caseRefs": ["S-346", "S-048", "S-292", "S-419"]
