@@ -326,6 +326,30 @@ export async function createWorkflowWorker(
     return false;
   };
 
+  const SHELL_META_RE = /[;&|`$<>()\r\n]/;
+  const isCommandAllowedByShellGrant = (
+    command: string,
+    allowList: readonly string[],
+  ): boolean => {
+    const trimmed = command.trim();
+    if (!trimmed) {
+      return false;
+    }
+    for (const rawPattern of allowList) {
+      const pattern = rawPattern.trim();
+      if (!pattern || pattern === '*') {
+        continue;
+      }
+      if (trimmed === pattern) {
+        return true;
+      }
+      if (trimmed.startsWith(`${pattern} `) && !SHELL_META_RE.test(trimmed)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const evaluateRunStepAuthority = async (params: {
     currentRun: WorkflowRun;
     spec?: StepSpec;
@@ -336,17 +360,35 @@ export async function createWorkflowWorker(
   > => {
     const isSecured = isWorkflowSecuredMode();
     const runMeta = (params.currentRun.metadata ?? {}) as Record<string, unknown>;
-    const initiatingRef = runMeta.initiatingPrincipal as InitiatingPrincipalRef | undefined;
+    const rawExecutionAuthority = runMeta.executionAuthority as
+      | (
+          | { readonly kind: 'interactive'; readonly principal: InitiatingPrincipalRef }
+          | {
+              readonly kind: 'automation';
+              readonly grantId: string;
+              readonly automationId: string;
+              readonly trigger: 'cron' | 'webhook' | 'event';
+            }
+        )
+      | undefined;
+    const initiatingRef =
+      rawExecutionAuthority?.kind === 'interactive'
+        ? rawExecutionAuthority.principal
+        : (runMeta.initiatingPrincipal as InitiatingPrincipalRef | undefined);
     if (!rbac || (!isSecured && initiatingRef?.principalKind !== 'pat')) {
       return { allow: true };
     }
 
     const stepTarget = params.spec ? runner.inspectStepRbacTarget(params.spec) : { kind: 'unresolved' as const };
+    const isShellStep =
+      params.spec?.uses === 'builtin:shell' ||
+      (typeof params.spec?.run === 'string' && !params.spec?.uses) ||
+      (stepTarget.kind === 'builtin' && stepTarget.builtinId === 'builtin:shell');
     const parentExecutionAuthority = Array.isArray(runMeta.parentExecutionAuthority)
       ? (runMeta.parentExecutionAuthority as string[])
       : undefined;
 
-    // 1. Interactive / child run carrying `InitiatingPrincipalRef` (`S-403.7`)
+    // 1. Check persisted `executionAuthority` FIRST (ADR-0069), then legacy `initiatingPrincipal` (`S-403.7`)
     if (initiatingRef) {
       const decision = await rbac.pdp.evaluateWorkflowStepAuthority(initiatingRef, {
         projectId,
@@ -383,29 +425,44 @@ export async function createWorkflowWorker(
       };
     }
 
-    // 2. Non-interactive `schedule`/`cron`/`webhook` run governed by `AutomationGrant` (`S-402.7`, `S-403.7`)
+    // 2. Non-interactive `executionAuthority: { kind: 'automation' }` or legacy `schedule`/`cron`/`webhook`/`event` run
+    // governed by `AutomationGrant` (`S-402.7`, `S-403.7`, `S-431.3`, `S-431.4`).
     // `_system` NEVER grants `'*'`!
     const triggerType = params.currentRun.trigger?.type;
     const isAutomationTrigger =
+      rawExecutionAuthority?.kind === 'automation' ||
       triggerType === 'schedule' ||
       triggerType === 'webhook' ||
+      triggerType === 'event' ||
       runMeta.scheduledBy === 'cron' ||
       typeof runMeta.cronId === 'string' ||
       typeof runMeta.cronJobId === 'string';
 
     if (isAutomationTrigger) {
-      const triggerKind: 'cron' | 'webhook' = triggerType === 'webhook' ? 'webhook' : 'cron';
+      const triggerKind: 'cron' | 'webhook' | 'event' =
+        rawExecutionAuthority?.kind === 'automation'
+          ? rawExecutionAuthority.trigger
+          : triggerType === 'webhook'
+            ? 'webhook'
+            : triggerType === 'event'
+              ? 'event'
+              : 'cron';
       const rawAutomationId =
-        runMeta.automationId ??
-        runMeta.cronId ??
-        runMeta.cronJobId ??
-        runMeta.workflowId ??
-        params.currentRun.name;
+        rawExecutionAuthority?.kind === 'automation'
+          ? rawExecutionAuthority.automationId
+          : (runMeta.automationId ??
+            runMeta.cronId ??
+            runMeta.cronJobId ??
+            runMeta.workflowId ??
+            params.currentRun.name);
       const automationId = String(rawAutomationId ?? 'unknown');
+      const grantId =
+        rawExecutionAuthority?.kind === 'automation' ? rawExecutionAuthority.grantId : undefined;
       const tenantId = params.effectiveTenantId ?? rbac.defaultTenantId ?? 'default';
 
       const automationPrincipal: AuthenticatedPrincipal = {
         kind: 'automation',
+        ...(grantId ? { grantId } : {}),
         automationId,
         tenantId,
         projectId,
@@ -417,6 +474,40 @@ export async function createWorkflowWorker(
       if (parentExecutionAuthority) {
         const parentSet = new Set(parentExecutionAuthority);
         effective = effective.filter((p) => parentSet.has(p));
+      }
+
+      if (isShellStep) {
+        const liveGrant = rbac.automationGrants
+          ? grantId
+            ? await rbac.automationGrants.getGrant(tenantId, grantId)
+            : await rbac.automationGrants.findByAutomation(tenantId, projectId, automationId, triggerKind)
+          : null;
+        if (
+          !liveGrant ||
+          liveGrant.projectId !== projectId ||
+          liveGrant.automationId !== automationId ||
+          liveGrant.trigger !== triggerKind
+        ) {
+          return {
+            allow: false,
+            code: 'KB_AUTH_FORBIDDEN',
+            message: `Automation "${automationId}" shell step denied: live AutomationGrant is missing or revoked on project "${projectId}".`,
+          };
+        }
+        const withBlock = (params.spec?.with ?? {}) as Record<string, unknown>;
+        const rawCommand = withBlock.command ?? withBlock.run ?? withBlock.script ?? params.spec?.run;
+        const command = typeof rawCommand === 'string' ? rawCommand : '';
+        if (
+          !liveGrant.shell ||
+          liveGrant.shell.allow.length === 0 ||
+          !isCommandAllowedByShellGrant(command, liveGrant.shell.allow)
+        ) {
+          return {
+            allow: false,
+            code: 'KB_AUTH_FORBIDDEN',
+            message: `Automation "${automationId}" shell step denied: command is not permitted by AutomationGrant.shell.allow.`,
+          };
+        }
       }
 
       if (stepTarget.kind === 'plugin') {
@@ -533,6 +624,10 @@ export async function createWorkflowWorker(
         rootRunId: (input.parentRun.metadata?.rootRunId as string | undefined) ?? input.parentRun.id,
         workflowAncestors: [...ancestors, workflowId],
         ...(parentMeta.initiatingPrincipal ? { initiatingPrincipal: parentMeta.initiatingPrincipal } : {}),
+        ...(parentMeta.executionAuthority ? { executionAuthority: parentMeta.executionAuthority } : {}),
+        ...(parentMeta.correlationId ? { correlationId: parentMeta.correlationId } : {}),
+        ...(parentMeta.eventId ? { eventId: parentMeta.eventId } : {}),
+        ...(parentMeta.deliveryId ? { deliveryId: parentMeta.deliveryId } : {}),
         ...(parentMeta.automationId ? { automationId: parentMeta.automationId } : {}),
         ...(parentMeta.cronId ? { cronId: parentMeta.cronId } : {}),
         ...(parentMeta.cronJobId ? { cronJobId: parentMeta.cronJobId } : {}),
@@ -622,6 +717,8 @@ export async function createWorkflowWorker(
       return true;
     }
     registerProcessSensitiveValues(Object.values(jobSecrets));
+    const effectiveTraceId =
+      (run.metadata?.correlationId as string | undefined) ?? run.id;
     const jobLogger = createContextLogger(logger, {
       applicationId: "workflow-daemon",
       serviceId: "workflow",
@@ -631,7 +728,7 @@ export async function createWorkflowWorker(
       .forComponent("workflow-worker")
       .forOperation("workflow.job", {
         requestId: run.id,
-        traceId: run.id,
+        traceId: effectiveTraceId,
       })
       .with({
         "workflow.id": run.id,
@@ -1471,7 +1568,7 @@ export async function createWorkflowWorker(
                     safeStepLogger.error(message, undefined, meta),
                 },
                 trace: {
-                  traceId: run.id,
+                  traceId: ((activityRun ?? freshRun ?? run).metadata?.correlationId as string | undefined) ?? effectiveTraceId,
                   spanId: stepExecutionId,
                   parentSpanId: job.id,
                 },

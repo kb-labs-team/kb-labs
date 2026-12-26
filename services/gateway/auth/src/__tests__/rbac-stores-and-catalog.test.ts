@@ -517,4 +517,65 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       await grants.findByAutomation(TENANT, 'project-alpha', 'nightly-sync', 'cron'),
     ).toMatchObject({ grantId: grant.grantId });
   });
+
+  // case: S-431.4
+  it('AutomationGrantsStore supports event trigger and validates shell.allow entries', async () => {
+    const grants = new AutomationGrantsStore(docs, { policyRevisions, now: () => now });
+
+    await expect(
+      grants.upsertGrant({
+        tenantId: TENANT,
+        projectId: 'project-alpha',
+        automationId: 'ci-repair',
+        trigger: 'event',
+        allowedPluginIds: [],
+        allowedPermissions: [],
+        shell: { allow: ['*'], runtime: 'sandbox' },
+        configuredByUserId: 'u-admin',
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID', httpStatus: 400 });
+
+    await expect(
+      grants.upsertGrant({
+        tenantId: TENANT,
+        projectId: 'project-alpha',
+        automationId: 'ci-repair',
+        trigger: 'event',
+        allowedPluginIds: [],
+        allowedPermissions: [],
+        shell: { allow: ['   '] },
+        configuredByUserId: 'u-admin',
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID', httpStatus: 400 });
+
+    const created = await grants.upsertGrant({
+      tenantId: TENANT,
+      projectId: 'project-alpha',
+      automationId: 'ci-repair',
+      trigger: 'event',
+      allowedPluginIds: ['@kb-labs/demo-plain'],
+      allowedPermissions: ['workflows:write'],
+      shell: { allow: ['pnpm test'], runtime: 'sandbox' },
+      configuredByUserId: 'u-admin',
+    });
+    expect(created.trigger).toBe('event');
+    expect(created.shell).toEqual({ allow: ['pnpm test'], runtime: 'sandbox' });
+    expect(
+      await grants.findByAutomation(TENANT, 'project-alpha', 'ci-repair', 'event'),
+    ).toMatchObject({
+      grantId: created.grantId,
+      shell: { allow: ['pnpm test'], runtime: 'sandbox' },
+    });
+
+    const cleared = await grants.upsertGrant({
+      tenantId: TENANT,
+      projectId: 'project-alpha',
+      automationId: 'ci-repair',
+      trigger: 'event',
+      allowedPluginIds: ['@kb-labs/demo-plain'],
+      allowedPermissions: ['workflows:write'],
+      configuredByUserId: 'u-admin',
+    });
+    expect(cleared.shell).toBeUndefined();
+  });
 });

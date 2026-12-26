@@ -6,3 +6,5 @@ export * from './metering-journal.js';
 export * from './transport/gateway-dispatch-transport.js';
 export * from './stores/host-store.js';
 export * from './resolver/gateway-host-resolver.js';
+export * from './connection-store.js';
+export * from './event-inbox-store.js';

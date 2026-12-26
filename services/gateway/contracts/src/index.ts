@@ -13,3 +13,4 @@ export * from './webhook-history.js';
 
 export * from './activity-identity.js';
 export * from './activity-schema.js';
+export * from './event-inbox.js';
