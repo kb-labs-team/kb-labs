@@ -730,12 +730,22 @@ export default function WorkflowStudioPage({
     fetchedDetailKeysRef.current.clear();
     invalidateValidation();
     if (initialYaml === undefined) {
-      rawYamlRef.current = '';
-      loadedSourceIdentityRef.current = null;
-      loadedSourceRouteModeRef.current = null;
-      setLoadedSourceIdentity(null);
-      setIsNewWorkflow(isNewRoute);
-      dispatch({ type: 'RESET_FOR_SWITCH', workflowId: activeWorkflowId });
+      const justSavedThisIdentity =
+        !identityChanged &&
+        routeModeChanged &&
+        !isNewRoute &&
+        justSavedNewIdentityRef.current === activeIdentityKey;
+      if (justSavedThisIdentity) {
+        loadedSourceRouteModeRef.current = 'existing';
+        setIsNewWorkflow(false);
+      } else {
+        rawYamlRef.current = '';
+        loadedSourceIdentityRef.current = null;
+        loadedSourceRouteModeRef.current = null;
+        setLoadedSourceIdentity(null);
+        setIsNewWorkflow(isNewRoute);
+        dispatch({ type: 'RESET_FOR_SWITCH', workflowId: activeWorkflowId });
+      }
     }
     setRunsList([]);
     setRunDetailsByKey({});
