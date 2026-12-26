@@ -18,10 +18,18 @@
 }
 
 .surface {
+  pointer-events: none;
+}
+
+.surface > .track {
+  pointer-events: auto;
   padding: 3px;
   border-radius: 8px;
   border: 1px solid var(--border-primary, #27272a);
-  background: var(--bg-secondary, #0f1014);
+  background: var(--kb-actionbar-surface-bg, var(--bg-secondary, #0f1014));
+  backdrop-filter: var(--kb-actionbar-surface-backdrop, none);
+  -webkit-backdrop-filter: var(--kb-actionbar-surface-backdrop, none);
+  box-shadow: var(--kb-actionbar-surface-shadow, none);
 }
 
 .track {

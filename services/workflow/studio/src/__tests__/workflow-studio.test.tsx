@@ -19,6 +19,90 @@ beforeAll(() => {
       })),
     });
   }
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        this.cb(
+          [
+            {
+              target,
+              contentRect: { x: 0, y: 0, top: 0, left: 0, bottom: 800, right: 1200, width: 1200, height: 800, toJSON: () => ({}) } as DOMRectReadOnly,
+              borderBoxSize: [{ blockSize: 800, inlineSize: 1200 }],
+              contentBoxSize: [{ blockSize: 800, inlineSize: 1200 }],
+              devicePixelContentBoxSize: [{ blockSize: 800, inlineSize: 1200 }],
+            },
+          ],
+          this as unknown as ResizeObserver,
+        );
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+  if (typeof globalThis.DOMMatrixReadOnly === 'undefined') {
+    globalThis.DOMMatrixReadOnly = class {
+      m22 = 1;
+      constructor() {}
+    } as unknown as typeof DOMMatrixReadOnly;
+  }
+  // Standard @xyflow/react jsdom geometry stub so handleBounds computes and SVG edges render
+  if (typeof HTMLElement !== 'undefined') {
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')?.get;
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')?.get;
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')?.get;
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')?.get;
+    Object.defineProperties(HTMLElement.prototype, {
+      offsetHeight: {
+        configurable: true,
+        get() {
+          if (this.classList?.contains('react-flow')) return 800;
+          if (this.classList?.contains('react-flow__node')) return 160;
+          if (this.classList?.contains('react-flow__handle')) return 28;
+          return origOffsetHeight?.call(this) ?? 0;
+        },
+      },
+      offsetWidth: {
+        configurable: true,
+        get() {
+          if (this.classList?.contains('react-flow')) return 1200;
+          if (this.classList?.contains('react-flow__node')) return 292;
+          if (this.classList?.contains('react-flow__handle')) return 28;
+          return origOffsetWidth?.call(this) ?? 0;
+        },
+      },
+      clientWidth: {
+        configurable: true,
+        get() {
+          if (this.classList?.contains('react-flow')) return 1200;
+          return origClientWidth?.call(this) ?? 0;
+        },
+      },
+      clientHeight: {
+        configurable: true,
+        get() {
+          if (this.classList?.contains('react-flow')) return 800;
+          return origClientHeight?.call(this) ?? 0;
+        },
+      },
+    });
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      if (this.classList?.contains('react-flow')) {
+        return { x: 0, y: 0, top: 0, left: 0, bottom: 800, right: 1200, width: 1200, height: 800, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList?.contains('react-flow__node')) {
+        return { x: 0, y: 0, top: 0, left: 0, bottom: 160, right: 292, width: 292, height: 160, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList?.contains('react-flow__handle')) {
+        return { x: 140, y: 0, top: 0, left: 140, bottom: 28, right: 168, width: 28, height: 28, toJSON: () => ({}) } as DOMRect;
+      }
+      return origGetRect.call(this);
+    };
+  }
 });
 import {
   listBuiltinSchemas,
@@ -1643,5 +1727,22 @@ jobs:
     fireEvent.keyDown(window, { key: 'F', shiftKey: true });
     expect(page.getAttribute('data-fullscreen')).toBe('false');
     expect(document.body.style.overflow).toBe('');
+  });
+
+  it('28. UIGraphCanvas renders trigger edge and toggles TB/LR layout direction', async () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      authoringClient: client,
+    });
+
+    await waitFor(() => expect(screen.getByTestId('trigger-node')).toBeTruthy());
+    const dirBtn = screen.getByTestId('canvas-direction-btn');
+    const canvasRoot = screen.getByTestId('workflow-canvas').querySelector('[data-direction]');
+    expect(canvasRoot?.getAttribute('data-direction')).toBe('TB');
+
+    fireEvent.click(dirBtn);
+    await waitFor(() => expect(canvasRoot?.getAttribute('data-direction')).toBe('LR'));
   });
 });

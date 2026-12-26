@@ -116,7 +116,10 @@ export default defineConfig({
       dts: isDev ? { consumeTypes: true } : false,
       remotes: {},
       shared: Object.fromEntries(
-        Object.entries(STUDIO_SHARED_DEPS).map(([key, val]) => [key, { ...val, eager: true }]),
+        Object.entries(STUDIO_SHARED_DEPS).map(([key, val]) => [
+          key,
+          { ...val, eager: key !== '@kb-labs/studio-ui-kit/canvas' },
+        ]),
       ),
     }),
     isDev && new RefreshPlugin(),

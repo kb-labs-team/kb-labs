@@ -6,6 +6,7 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     catalog: 'src/catalog.generated.ts',
+    canvas: 'src/canvas/index.ts',
   },
   tsconfig: "tsconfig.build.json",
 });

@@ -1,4 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  UIAlert,
+  UIButton,
+  UITag,
+  type UIActionBarGroup,
+} from '@kb-labs/sdk/studio';
+import {
+  UIGraphCanvas,
+  UIGraphHandle,
+  type Connection,
+  type NodeProps,
+  type UIGraphDirection,
+  type UIGraphEdgeInput,
+  type UIGraphNodeInput,
+} from '@kb-labs/sdk/studio-canvas';
 import {
   getWorkflowStatusPresentation,
   type GraphValidationIssue,
@@ -12,8 +27,6 @@ import {
   FileDiff,
   GitCompare,
   GitFork,
-  Maximize2,
-  Minus,
   Plus,
   Puzzle,
   RefreshCw,
@@ -27,7 +40,6 @@ import {
 import type { DryRunResponse, WorkflowRunSummary } from '../api/authoring-client';
 import {
   ROW_GAP,
-  type ClientGraphEdge,
   type ClientGraphProjection,
   type ClientJobNode,
   type ClientStepNode,
@@ -83,6 +95,42 @@ interface OutlineEntry {
   indent: number;
   meta?: string;
 }
+
+interface TriggerNodeData extends Record<string, unknown> {
+  hasActiveTrigger: boolean;
+  externalTriggerCount: number;
+}
+
+interface JobGroupNodeData extends Record<string, unknown> {
+  job: ClientJobNode;
+  steps: readonly ClientStepNode[];
+}
+
+interface WorkflowCanvasContextValue {
+  mode: StudioMode;
+  layers: StudioLayers;
+  selectedNodeId: string | null;
+  hoveredNodeId: string | null;
+  isReadOnly: boolean;
+  connectingFromJob: string | null;
+  issuesByNode: ReadonlyMap<string, GraphValidationIssue[]>;
+  dryRunByNode: ReadonlyMap<string, DryRunResponse['steps'][number]>;
+  liveRunOverlay: LiveRunOverlay | null;
+  aiDiffByNodeId: Readonly<Record<string, AiDiffBadgeKind>>;
+  direction: UIGraphDirection;
+  locale: StudioLocale;
+  naLabel: string;
+  t: TranslateFn;
+  onSelectNode: (nodeId: string | null) => void;
+  onRequestInsertStep: (jobKey: string, insertIndex?: number) => void;
+  onStartConnect: (jobKey: string, e: React.MouseEvent) => void;
+  onFinishConnect: (targetJobKey: string, e: React.MouseEvent) => void;
+}
+
+const WorkflowCanvasCtx = createContext<WorkflowCanvasContextValue | null>(null);
+
+const TRIGGER_NODE_WIDTH = 248;
+const TRIGGER_NODE_HEIGHT = 64;
 
 function resolveStepKindMeta(uses: string | undefined, t: TranslateFn): {
   label: string;
@@ -152,71 +200,351 @@ function formatCost(value: number | null | undefined, naLabel: string): string {
   return `$${value.toFixed(4)}`;
 }
 
-function computeEdgePath(
-  edge: ClientGraphEdge,
-  jobsById: ReadonlyMap<string, ClientJobNode>,
-  stepsById: ReadonlyMap<string, ClientStepNode>,
-): string | null {
-  const srcJob = jobsById.get(edge.source);
-  const tgtJob = jobsById.get(edge.target);
-  const srcStep = stepsById.get(edge.source);
-  const tgtStep = stepsById.get(edge.target);
+// ── Custom ReactFlow Node Renderers (module-scope for zero remounts) ────────
 
-  if (edge.kind === 'needs' || edge.kind === 'artifact') {
-    if (!srcJob || !tgtJob) {
-      return null;
-    }
-    const sx = srcJob.x + srcJob.width / 2;
-    const sy = srcJob.y + srcJob.height;
-    const tx = tgtJob.x + tgtJob.width / 2;
-    const ty = tgtJob.y;
-    const midY = (sy + ty) / 2;
-    return `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
+const TriggerNodeRenderer: React.FC<NodeProps> = ({ data }) => {
+  const ctx = useContext(WorkflowCanvasCtx);
+  if (!ctx) {
+    return null;
   }
+  const nodeData = data as TriggerNodeData;
+  const dir = (data.__direction as UIGraphDirection | undefined) ?? ctx.direction;
+  const isSelected = ctx.selectedNodeId === 'trigger';
 
-  if (edge.kind === 'step') {
-    if (!srcStep || !tgtStep) {
-      return null;
-    }
-    const sx = srcStep.x + srcStep.width / 2;
-    const sy = srcStep.y + srcStep.height;
-    const tx = tgtStep.x + tgtStep.width / 2;
-    const ty = tgtStep.y;
-    return `M ${sx} ${sy} L ${tx} ${ty}`;
+  return (
+    <div
+      className={`${styles.triggerCardRf} ${isSelected ? styles.triggerCardRfSelected : ''}`}
+      style={{ width: TRIGGER_NODE_WIDTH, minHeight: TRIGGER_NODE_HEIGHT }}
+    >
+      <button
+        type="button"
+        className={`${styles.triggerCardBtn} nodrag`}
+        onClick={(e) => {
+          e.stopPropagation();
+          ctx.onSelectNode('trigger');
+        }}
+        title={ctx.t('canvas.triggerConnectHint')}
+        data-testid="trigger-node"
+      >
+        <span className={styles.triggerIconWrap}>
+          <Zap size={14} aria-hidden="true" />
+        </span>
+        <div className={styles.triggerCardText}>
+          <span className={styles.triggerTitle}>{ctx.t('canvas.triggerTitle')}</span>
+          <span className={styles.triggerStatusLabel}>
+            {nodeData.hasActiveTrigger
+              ? ctx.t('canvas.triggerManualEnabled')
+              : ctx.t('canvas.triggerNoActive')}
+          </span>
+        </div>
+        {nodeData.externalTriggerCount > 0 && (
+          <UITag variant="info" className={styles.compactTag}>
+            +{nodeData.externalTriggerCount}
+          </UITag>
+        )}
+      </button>
+      <UIGraphHandle
+        type="source"
+        direction={dir}
+        disabled={ctx.isReadOnly || ctx.mode !== 'edit'}
+        ariaLabel={ctx.t('canvas.triggerTitle')}
+      />
+    </div>
+  );
+};
+
+const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
+  const ctx = useContext(WorkflowCanvasCtx);
+  if (!ctx) {
+    return null;
   }
+  const nodeData = data as JobGroupNodeData;
+  const { job, steps: jobSteps } = nodeData;
+  const dir = (data.__direction as UIGraphDirection | undefined) ?? ctx.direction;
+  const jobSelected = ctx.selectedNodeId === job.id;
+  const jobDiff = ctx.aiDiffByNodeId[job.id];
+  const isConnectingOther =
+    ctx.connectingFromJob !== null && ctx.connectingFromJob !== job.jobKey;
 
-  if (edge.kind === 'gate_restart' || edge.kind === 'gate_skip') {
-    if (!srcStep) {
-      return null;
-    }
-    const sx = srcStep.x + srcStep.width;
-    const sy = srcStep.y + srcStep.height / 2;
-    const targetBox = tgtStep ?? tgtJob;
-    if (!targetBox) {
-      return null;
-    }
-    const tx = targetBox.x + targetBox.width;
-    const ty = targetBox.y + targetBox.height / 2;
-    const gutterX = Math.max(sx, tx) + 34;
-    return `M ${sx} ${sy} C ${gutterX} ${sy}, ${gutterX} ${ty}, ${tx} ${ty}`;
-  }
+  return (
+    <section
+      aria-label={ctx.t('canvas.jobAriaLabel', { job: job.jobKey })}
+      data-testid={`job-node-${job.id}`}
+      data-node-id={job.id}
+      data-job-key={job.jobKey}
+      data-level={job.level}
+      className={`${styles.jobGroupRf} ${jobSelected ? styles.jobGroupSelected : ''} ${
+        isConnectingOther ? styles.jobGroupDropReady : ''
+      }`}
+      style={{
+        width: job.width,
+        height: job.height,
+      }}
+    >
+      <UIGraphHandle
+        type="target"
+        direction={dir}
+        active={isConnectingOther}
+        disabled={ctx.isReadOnly || ctx.mode !== 'edit'}
+        testId={`job-in-port-${job.jobKey}`}
+        ariaLabel={ctx.t('canvas.connectInAria', { job: job.jobKey })}
+        title={ctx.t('canvas.connectInAria', { job: job.jobKey })}
+        onClick={(e) => {
+          e.stopPropagation();
+          ctx.onFinishConnect(job.jobKey, e);
+        }}
+      />
 
-  if (edge.kind === 'data') {
-    const srcBox = srcJob ?? srcStep;
-    const tgtBox = tgtStep ?? tgtJob;
-    if (!srcBox || !tgtBox) {
-      return null;
-    }
-    const sx = srcBox.x + srcBox.width / 2;
-    const sy = srcBox.y + srcBox.height;
-    const tx = tgtBox.x + tgtBox.width / 2;
-    const ty = tgtBox.y;
-    const midY = (sy + ty) / 2;
-    return `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
-  }
+      <div
+        role="button"
+        tabIndex={0}
+        className={styles.jobHeader}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (isConnectingOther) {
+            ctx.onFinishConnect(job.jobKey, e);
+            return;
+          }
+          ctx.onSelectNode(job.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            ctx.onSelectNode(job.id);
+          }
+        }}
+      >
+        <span className={styles.jobTitle}>{job.jobKey}</span>
+        <div className={styles.jobHeaderBadges}>
+          {jobDiff && (
+            <UITag
+              variant={
+                jobDiff === 'added' ? 'success' : jobDiff === 'removed' ? 'error' : 'warning'
+              }
+              className={styles.compactTag}
+            >
+              {jobDiff === 'added' ? '+' : jobDiff === 'removed' ? '−' : '~'}
+            </UITag>
+          )}
+          {job.outputs.length > 0 && (
+            <UITag variant="neutral" className={styles.compactTag}>
+              {formatPlural(ctx.t, ctx.locale, 'canvas.jobOutputs', job.outputs.length)}
+            </UITag>
+          )}
+          {ctx.layers.trustBoundaries && (
+            <UITag
+              variant="neutral"
+              icon={<Shield size={10} aria-hidden="true" />}
+              className={styles.compactTag}
+              title={
+                job.runsOn === 'sandbox' ? ctx.t('env.sandboxHint') : ctx.t('env.localHint')
+              }
+            >
+              {job.runsOn === 'sandbox' ? ctx.t('env.sandboxShort') : ctx.t('env.localShort')}
+            </UITag>
+          )}
+          {ctx.mode === 'edit' && !ctx.isReadOnly && (
+            <button
+              type="button"
+              className={`${styles.jobHeaderAddBtn} nodrag`}
+              aria-label={ctx.t('canvas.addStepToJob', { job: job.jobKey })}
+              title={ctx.t('canvas.addStepToJob', { job: job.jobKey })}
+              data-testid={`job-add-step-${job.jobKey}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onRequestInsertStep(job.jobKey, jobSteps.length);
+              }}
+            >
+              <Plus size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
 
-  return null;
-}
+      {jobSteps.map((step) => {
+        const stepSelected = ctx.selectedNodeId === step.id;
+        const stepIssues = ctx.issuesByNode.get(step.id) ?? [];
+        const hasStepError = stepIssues.some((i) => i.severity === 'error');
+        const liveStatus = ctx.liveRunOverlay?.nodeStatuses[step.id];
+        const presentation = liveStatus
+          ? getWorkflowStatusPresentation(liveStatus.status, liveStatus.metadata)
+          : null;
+        const dryRunStep = ctx.mode === 'dry-run' ? ctx.dryRunByNode.get(step.id) : undefined;
+        const stepDiff = ctx.aiDiffByNodeId[step.id];
+        const isBeaming =
+          presentation !== null &&
+          (presentation.status === 'running' ||
+            presentation.status === 'waiting_approval' ||
+            presentation.status === 'waiting_event');
+        const beamColor = presentation?.color ?? 'var(--link)';
+        const beamDuration = presentation?.status === 'running' ? '4s' : '6s';
+        const isSkipped =
+          presentation?.status === 'skipped' ||
+          presentation?.status === 'cancelled' ||
+          dryRunStep?.status === 'skipped';
+
+        return (
+          <React.Fragment key={step.id}>
+            <button
+              type="button"
+              data-testid={`step-node-${step.id}`}
+              data-node-id={step.id}
+              data-status={presentation?.status ?? dryRunStep?.status ?? 'idle'}
+              data-status-css-var={presentation?.cssVar ?? ''}
+              data-critical-path={liveStatus?.criticalPath ? 'true' : undefined}
+              className={`${styles.stepCard} nodrag ${stepSelected ? styles.stepCardSelected : ''} ${
+                hasStepError ? styles.stepCardInvalid : ''
+              } ${isSkipped ? styles.stepCardSkipped : ''} ${
+                isBeaming ? styles.borderBeamActive : ''
+              }`}
+              style={
+                {
+                  left: step.relativeX,
+                  top: step.relativeY,
+                  width: step.width,
+                  height: step.height,
+                  '--beam-color': beamColor,
+                  '--beam-duration': beamDuration,
+                } as React.CSSProperties
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onSelectNode(step.id);
+              }}
+            >
+              <span
+                className={styles.nodeAccentBar}
+                style={{
+                  background: hasStepError
+                    ? 'var(--error, #ef4444)'
+                    : ctx.layers.heatmap && liveStatus?.criticalPath
+                      ? 'var(--warning, #f59e0b)'
+                      : presentation
+                        ? presentation.color
+                        : undefined,
+                }}
+              />
+              <div className={styles.stepTopRow}>
+                <span className={styles.stepKindBadge}>
+                  {resolveStepKindMeta(step.uses, ctx.t).icon}
+                  <span>{resolveStepKindMeta(step.uses, ctx.t).label}</span>
+                </span>
+                <div className={styles.stepBadgesRow}>
+                  {stepDiff && (
+                    <UITag
+                      variant={
+                        stepDiff === 'added'
+                          ? 'success'
+                          : stepDiff === 'removed'
+                            ? 'error'
+                            : 'warning'
+                      }
+                      className={styles.compactTag}
+                      data-testid={`ai-canvas-badge-${step.id}`}
+                    >
+                      {stepDiff === 'added'
+                        ? `+ ${ctx.t('ai.badge.added')}`
+                        : stepDiff === 'removed'
+                          ? `− ${ctx.t('ai.badge.removed')}`
+                          : `~ ${ctx.t('ai.badge.modified')}`}
+                    </UITag>
+                  )}
+                  {ctx.layers.heatmap && liveStatus?.criticalPath && (
+                    <span
+                      className={styles.criticalPathBadge}
+                      data-testid={`critical-path-${step.id}`}
+                    >
+                      {ctx.t('heatmap.criticalPath')}
+                    </span>
+                  )}
+                  {presentation && (
+                    <span
+                      className={styles.statusPill}
+                      style={{ color: presentation.color }}
+                      data-testid={`step-status-${step.id}`}
+                    >
+                      {ctx.t(presentation.labelKey, undefined, presentation.fallbackLabel)}
+                      {liveStatus?.durationMs !== undefined ? ` · ${liveStatus.durationMs}ms` : ''}
+                    </span>
+                  )}
+                  {!presentation && dryRunStep && (() => {
+                    const meta = resolveDryRunStatusMeta(dryRunStep.status, ctx.t);
+                    return (
+                      <span className={styles.statusPill} title={meta.hint}>
+                        {meta.label}
+                      </span>
+                    );
+                  })()}
+                  {!presentation && hasStepError && (
+                    <span
+                      className={styles.statusPill}
+                      style={{ color: 'var(--error, #ef4444)' }}
+                    >
+                      {stepIssues.length} !
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className={styles.stepTitle}>{step.label}</div>
+              <div className={styles.stepSublabel}>
+                {ctx.layers.heatmap && liveStatus
+                  ? `${formatMs(liveStatus.durationMs)} · ${formatCost(liveStatus.costUsd, ctx.naLabel)}`
+                  : step.uses ?? step.stepKey}
+              </div>
+            </button>
+
+            {ctx.mode === 'edit' && step.index < jobSteps.length - 1 && (
+              <button
+                type="button"
+                className={`${styles.insertEdgeHitArea} nodrag`}
+                style={{
+                  left: step.relativeX + step.width / 2,
+                  top: step.relativeY + step.height + ROW_GAP / 2,
+                }}
+                disabled={ctx.isReadOnly}
+                aria-label={ctx.t('canvas.insertStepAria', {
+                  job: job.jobKey,
+                  index: step.index + 1,
+                })}
+                data-testid={`insert-after-${step.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  ctx.onRequestInsertStep(job.jobKey, step.index + 1);
+                }}
+              >
+                <span className={styles.insertEdgeVisualDot}>
+                  <Plus size={12} aria-hidden="true" />
+                </span>
+              </button>
+            )}
+          </React.Fragment>
+        );
+      })}
+
+      <UIGraphHandle
+        type="source"
+        direction={dir}
+        showPlus
+        active={ctx.connectingFromJob === job.jobKey}
+        disabled={ctx.isReadOnly || ctx.mode !== 'edit'}
+        testId={`job-out-port-${job.jobKey}`}
+        ariaLabel={ctx.t('canvas.connectOutAria', { job: job.jobKey })}
+        title={ctx.t('canvas.connectPortTooltip')}
+        onClick={(e) => {
+          e.stopPropagation();
+          ctx.onStartConnect(job.jobKey, e);
+        }}
+      />
+    </section>
+  );
+};
+
+const WORKFLOW_NODE_TYPES = {
+  triggerNode: TriggerNodeRenderer,
+  jobGroup: JobGroupNodeRenderer,
+};
+
+// ── Main WorkflowCanvas Component ──────────────────────────────────────────
 
 export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   projection,
@@ -236,8 +564,6 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   runsLoading = false,
   runsError = null,
   selectedRunId = null,
-  startingRun = false,
-  isNewWorkflow = false,
   canvasNotice = null,
   compareWithRunOpen = false,
   aiDiffByNodeId = {},
@@ -251,46 +577,30 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   onToggleCompareWithRun,
   onOpenRerun,
   onSelectRun,
-  onStartLiveRun,
   onRefreshRuns,
   onDismissNotice,
 }) => {
+  const [direction, setDirection] = useState<UIGraphDirection>('TB');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const outlineRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [viewport, setViewport] = useState<{ x: number; y: number; zoom: number }>({
-    x: 24,
-    y: 56,
-    zoom: 1,
-  });
-  const [isPanning, setIsPanning] = useState(false);
-  const panStartRef = useRef<{ clientX: number; clientY: number; x: number; y: number } | null>(
-    null,
-  );
   const [connectingFromJob, setConnectingFromJob] = useState<string | null>(null);
-  const [connectPointer, setConnectPointer] = useState<{ x: number; y: number } | null>(null);
-  const dragConnectRef = useRef(false);
-  const autoFittedKeyRef = useRef<string | null>(null);
+  const outlineRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const isStale = parseStatus === 'invalid';
   const hasUnsupported = unsupportedConstructs.length > 0;
   const isReadOnly = isStale || hasUnsupported;
 
-  const jobsById = useMemo(() => {
-    const map = new Map<string, ClientJobNode>();
-    for (const job of projection?.jobs ?? []) {
-      map.set(job.id, job);
+  useEffect(() => {
+    if (!connectingFromJob) {
+      return;
     }
-    return map;
-  }, [projection]);
-
-  const stepsById = useMemo(() => {
-    const map = new Map<string, ClientStepNode>();
-    for (const step of projection?.steps ?? []) {
-      map.set(step.id, step);
-    }
-    return map;
-  }, [projection]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConnectingFromJob(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [connectingFromJob]);
 
   const issuesByNode = useMemo(() => {
     const map = new Map<string, GraphValidationIssue[]>();
@@ -353,58 +663,6 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
     };
   }, [liveRunOverlay]);
 
-  const visibleEdges = useMemo(() => {
-    if (!projection) {
-      return [];
-    }
-    return projection.edges.filter((edge) => {
-      if (
-        edge.kind === 'needs' ||
-        edge.kind === 'step' ||
-        edge.kind === 'gate_restart' ||
-        edge.kind === 'gate_skip'
-      ) {
-        return true;
-      }
-      if (edge.kind === 'artifact') {
-        return layers.artifacts;
-      }
-      if (edge.kind === 'data') {
-        if (!layers.dataFlow) {
-          return false;
-        }
-        const focusId = selectedNodeId ?? hoveredNodeId;
-        if (!focusId) {
-          return false;
-        }
-        return (
-          edge.source === focusId ||
-          edge.target === focusId ||
-          (edge.targetJobKey ? `job:${edge.targetJobKey}` === focusId : false)
-        );
-      }
-      return false;
-    });
-  }, [projection, layers.artifacts, layers.dataFlow, selectedNodeId, hoveredNodeId]);
-
-  const connectedToHovered = useMemo(() => {
-    if (!hoveredNodeId) {
-      return null;
-    }
-    const set = new Set<string>([hoveredNodeId]);
-    for (const edge of visibleEdges) {
-      if (edge.source === hoveredNodeId || edge.target === hoveredNodeId) {
-        set.add(edge.source);
-        set.add(edge.target);
-      }
-    }
-    const hoveredStep = stepsById.get(hoveredNodeId);
-    if (hoveredStep) {
-      set.add(hoveredStep.parentId);
-    }
-    return set;
-  }, [hoveredNodeId, visibleEdges, stepsById]);
-
   const outlineEntries = useMemo<OutlineEntry[]>(() => {
     if (!projection) {
       return [];
@@ -444,224 +702,6 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
     return entries;
   }, [projection, externalTriggerCount, t]);
 
-  const boardBounds = useMemo(() => {
-    if (!projection || projection.jobs.length === 0) {
-      return { width: 320, height: 240 };
-    }
-    let maxRight = 320;
-    let maxBottom = 240;
-    for (const job of projection.jobs) {
-      maxRight = Math.max(maxRight, job.x + job.width + 48);
-      maxBottom = Math.max(maxBottom, job.y + job.height + 48);
-    }
-    return { width: maxRight, height: maxBottom };
-  }, [projection]);
-
-  const fitToView = useCallback(() => {
-    const el = stageRef.current;
-    if (!el || !projection || projection.jobs.length === 0) {
-      setViewport({ x: 32, y: 64, zoom: 1 });
-      return;
-    }
-    const cw = el.clientWidth;
-    const ch = el.clientHeight;
-    if (cw <= 0 || ch <= 0) {
-      return;
-    }
-    const padX = 48;
-    const padTop = 72;
-    const padBottom = 64;
-    const availW = Math.max(120, cw - padX * 2);
-    const availH = Math.max(120, ch - padTop - padBottom);
-    const rawFit = Math.min(availW / boardBounds.width, availH / boardBounds.height);
-    // Keep desktop graph text crisp & readable (min 0.72) rather than shrinking to ants.
-    const minZoom = cw >= 600 ? 0.72 : 0.42;
-    const nextZoom = Math.min(1, Math.max(minZoom, rawFit));
-    const renderedW = boardBounds.width * nextZoom;
-    const x = Math.max(24, Math.round((cw - renderedW) / 2));
-    setViewport({ x, y: padTop, zoom: Number(nextZoom.toFixed(3)) });
-  }, [projection, boardBounds.width, boardBounds.height]);
-
-  useEffect(() => {
-    if (!projection) {
-      return;
-    }
-    const fitKey = `${projection.workflowId}:${projection.jobs.length}`;
-    if (autoFittedKeyRef.current === fitKey) {
-      return;
-    }
-    autoFittedKeyRef.current = fitKey;
-    const raf = window.requestAnimationFrame(() => fitToView());
-    return () => window.cancelAnimationFrame(raf);
-  }, [projection, fitToView]);
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') {
-      return;
-    }
-    let lastWidth = el.clientWidth;
-    const observer = new ResizeObserver((entries) => {
-      const nextWidth = entries[0]?.contentRect.width ?? el.clientWidth;
-      if (Math.abs(nextWidth - lastWidth) > 80) {
-        lastWidth = nextWidth;
-        fitToView();
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [fitToView]);
-
-  useEffect(() => {
-    if (!connectingFromJob) {
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setConnectingFromJob(null);
-        setConnectPointer(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [connectingFromJob]);
-
-  const toWorldPoint = (clientX: number, clientY: number): { x: number; y: number } => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) {
-      return { x: 0, y: 0 };
-    }
-    return {
-      x: (clientX - rect.left - viewport.x) / viewport.zoom,
-      y: (clientY - rect.top - viewport.y) / viewport.zoom,
-    };
-  };
-
-  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) {
-      return;
-    }
-    const target = e.target as HTMLElement;
-    if (target.closest('button, select, input, [role="button"], [data-canvas-ui="true"]')) {
-      return;
-    }
-    if (connectingFromJob) {
-      setConnectingFromJob(null);
-      setConnectPointer(null);
-      return;
-    }
-    setIsPanning(true);
-    panStartRef.current = {
-      clientX: e.clientX,
-      clientY: e.clientY,
-      x: viewport.x,
-      y: viewport.y,
-    };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-
-  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (connectingFromJob) {
-      setConnectPointer(toWorldPoint(e.clientX, e.clientY));
-      return;
-    }
-    if (!isPanning || !panStartRef.current) {
-      return;
-    }
-    const dx = e.clientX - panStartRef.current.clientX;
-    const dy = e.clientY - panStartRef.current.clientY;
-    setViewport((prev) => ({
-      ...prev,
-      x: panStartRef.current!.x + dx,
-      y: panStartRef.current!.y + dy,
-    }));
-  };
-
-  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragConnectRef.current && connectingFromJob) {
-      dragConnectRef.current = false;
-      const targetEl = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-      const dropJobEl = targetEl?.closest('[data-job-key]') as HTMLElement | null;
-      const targetJobKey = dropJobEl?.getAttribute('data-job-key');
-      if (targetJobKey && targetJobKey !== connectingFromJob) {
-        onToggleJobEdge?.(connectingFromJob, targetJobKey);
-        setConnectingFromJob(null);
-        setConnectPointer(null);
-      }
-      return;
-    }
-    if (isPanning) {
-      setIsPanning(false);
-      panStartRef.current = null;
-      e.currentTarget.releasePointerCapture?.(e.pointerId);
-    }
-  };
-
-  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const rect = stageRef.current?.getBoundingClientRect();
-      const delta = e.deltaY < 0 ? 0.08 : -0.08;
-      setViewport((prev) => {
-        const nextZoom = Math.min(1.75, Math.max(0.35, Number((prev.zoom + delta).toFixed(3))));
-        if (!rect || nextZoom === prev.zoom) {
-          return { ...prev, zoom: nextZoom };
-        }
-        const px = e.clientX - rect.left;
-        const py = e.clientY - rect.top;
-        const worldX = (px - prev.x) / prev.zoom;
-        const worldY = (py - prev.y) / prev.zoom;
-        return {
-          x: px - worldX * nextZoom,
-          y: py - worldY * nextZoom,
-          zoom: nextZoom,
-        };
-      });
-      return;
-    }
-    setViewport((prev) => ({
-      ...prev,
-      x: prev.x - e.deltaX,
-      y: prev.y - e.deltaY,
-    }));
-  };
-
-  const adjustZoom = (factor: number) => {
-    setViewport((prev) => ({
-      ...prev,
-      zoom: Math.min(1.75, Math.max(0.35, Number((prev.zoom * factor).toFixed(3)))),
-    }));
-  };
-
-  const handleStartConnect = (jobKey: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isReadOnly || mode !== 'edit') {
-      return;
-    }
-    if (connectingFromJob === jobKey) {
-      setConnectingFromJob(null);
-      setConnectPointer(null);
-      return;
-    }
-    setConnectingFromJob(jobKey);
-    const job = jobsById.get(`job:${jobKey}`);
-    if (job) {
-      setConnectPointer({ x: job.x + job.width / 2, y: job.y + job.height + 24 });
-    }
-  };
-
-  const handleFinishConnect = (targetJobKey: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!connectingFromJob) {
-      return;
-    }
-    if (connectingFromJob !== targetJobKey) {
-      onToggleJobEdge?.(connectingFromJob, targetJobKey);
-    }
-    setConnectingFromJob(null);
-    setConnectPointer(null);
-  };
-
   const handleOutlineKeyDown = (event: React.KeyboardEvent, index: number) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -685,6 +725,229 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
       if (entry) {
         onSelectNode(entry.id);
       }
+    }
+  };
+
+  const hasActiveTrigger = Boolean(projection?.manualEnabled) || externalTriggerCount > 0;
+  const naLabel = t('heatmap.costUnavailable');
+
+  const graphNodes = useMemo<UIGraphNodeInput[]>(() => {
+    if (!projection) {
+      return [];
+    }
+    const items: UIGraphNodeInput[] = [
+      {
+        id: 'trigger',
+        type: 'triggerNode',
+        width: TRIGGER_NODE_WIDTH,
+        height: TRIGGER_NODE_HEIGHT,
+        layerConstraint: 'FIRST',
+        data: {
+          hasActiveTrigger,
+          externalTriggerCount,
+        },
+      },
+    ];
+    for (const job of projection.jobs) {
+      const jobSteps = projection.steps.filter((s) => s.jobKey === job.jobKey);
+      items.push({
+        id: job.id,
+        type: 'jobGroup',
+        width: job.width,
+        height: job.height,
+        data: { job, steps: jobSteps },
+      });
+    }
+    return items;
+  }, [externalTriggerCount, hasActiveTrigger, projection]);
+
+  const graphEdges = useMemo<UIGraphEdgeInput[]>(() => {
+    if (!projection) {
+      return [];
+    }
+    const out: UIGraphEdgeInput[] = [];
+    const animatePulse =
+      (mode === 'dry-run' && Boolean(dryRunResult)) ||
+      (mode === 'live-run' && Boolean(liveRunOverlay));
+
+    // Connect first-class Trigger node cleanly to every root job.
+    for (const job of projection.jobs) {
+      if (job.needs.length === 0) {
+        out.push({
+          id: `edge:trigger->${job.jobKey}`,
+          source: 'trigger',
+          target: job.id,
+          variant: 'trigger',
+          animated: animatePulse,
+        });
+      }
+    }
+
+    for (const edge of projection.edges) {
+      if (edge.kind === 'needs') {
+        const srcKey = edge.sourceJobKey;
+        const tgtKey = edge.targetJobKey;
+        out.push({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          variant: 'primary',
+          animated: animatePulse,
+          removeLabel: t('canvas.disconnectEdge'),
+          onRemove:
+            mode === 'edit' && !isReadOnly && srcKey && tgtKey && onToggleJobEdge
+              ? () => onToggleJobEdge(srcKey, tgtKey)
+              : undefined,
+        });
+      } else if (edge.kind === 'artifact' && layers.artifacts) {
+        out.push({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          variant: 'artifact',
+          label: edge.label,
+          layoutIgnore: true,
+        });
+      } else if (edge.kind === 'data' && layers.dataFlow) {
+        const focusId = selectedNodeId ?? hoveredNodeId;
+        if (
+          focusId &&
+          (edge.source === focusId ||
+            edge.target === focusId ||
+            (edge.targetJobKey ? `job:${edge.targetJobKey}` === focusId : false))
+        ) {
+          out.push({
+            id: edge.id,
+            source: edge.source.startsWith('job:')
+              ? edge.source
+              : `job:${edge.sourceJobKey ?? ''}`,
+            target: edge.target.startsWith('job:')
+              ? edge.target
+              : `job:${edge.targetJobKey ?? ''}`,
+            variant: 'data',
+            label: edge.label,
+            layoutIgnore: true,
+          });
+        }
+      } else if (edge.kind === 'gate_restart' || edge.kind === 'gate_skip') {
+        const srcJobId = edge.sourceJobKey ? `job:${edge.sourceJobKey}` : null;
+        const tgtJobId = edge.targetJobKey ? `job:${edge.targetJobKey}` : null;
+        if (srcJobId && tgtJobId && srcJobId !== tgtJobId) {
+          out.push({
+            id: edge.id,
+            source: srcJobId,
+            target: tgtJobId,
+            variant: edge.kind === 'gate_restart' ? 'loop' : 'skip',
+            label: edge.label,
+            isBackEdge: edge.kind === 'gate_restart',
+          });
+        }
+      }
+    }
+
+    return out;
+  }, [
+    dryRunResult,
+    hoveredNodeId,
+    isReadOnly,
+    layers.artifacts,
+    layers.dataFlow,
+    liveRunOverlay,
+    mode,
+    onToggleJobEdge,
+    projection,
+    selectedNodeId,
+    t,
+  ]);
+
+  const toolbarExtra = useMemo<UIActionBarGroup[]>(() => {
+    if (mode !== 'edit' || isReadOnly || !onAddJob) {
+      return [];
+    }
+    return [
+      {
+        id: 'author',
+        items: [
+          {
+            id: 'add-job',
+            label: t('canvas.addJob'),
+            icon: <Plus size={12} aria-hidden="true" />,
+            variant: 'default',
+            pin: true,
+            testId: 'canvas-add-job-btn',
+            onClick: () => onAddJob(),
+          },
+        ],
+      },
+    ];
+  }, [isReadOnly, mode, onAddJob, t]);
+
+  const contextValue = useMemo<WorkflowCanvasContextValue>(
+    () => ({
+      mode,
+      layers,
+      selectedNodeId,
+      hoveredNodeId,
+      isReadOnly,
+      connectingFromJob,
+      issuesByNode,
+      dryRunByNode,
+      liveRunOverlay,
+      aiDiffByNodeId,
+      direction,
+      locale,
+      naLabel,
+      t,
+      onSelectNode,
+      onRequestInsertStep,
+      onStartConnect: (jobKey) => {
+        if (isReadOnly || mode !== 'edit') {
+          return;
+        }
+        setConnectingFromJob((prev) => (prev === jobKey ? null : jobKey));
+      },
+      onFinishConnect: (targetJobKey) => {
+        if (!connectingFromJob) {
+          return;
+        }
+        if (connectingFromJob !== targetJobKey) {
+          onToggleJobEdge?.(connectingFromJob, targetJobKey);
+        }
+        setConnectingFromJob(null);
+      },
+    }),
+    [
+      aiDiffByNodeId,
+      connectingFromJob,
+      direction,
+      dryRunByNode,
+      hoveredNodeId,
+      isReadOnly,
+      issuesByNode,
+      layers,
+      liveRunOverlay,
+      locale,
+      mode,
+      naLabel,
+      onRequestInsertStep,
+      onSelectNode,
+      onToggleJobEdge,
+      selectedNodeId,
+      t,
+    ],
+  );
+
+  const handleConnect = (connection: Connection) => {
+    if (isReadOnly || mode !== 'edit') {
+      return;
+    }
+    const src = connection.source;
+    const tgt = connection.target;
+    if (!src || !tgt || src === tgt) {
+      return;
+    }
+    if (src.startsWith('job:') && tgt.startsWith('job:')) {
+      onToggleJobEdge?.(src.slice(4), tgt.slice(4));
     }
   };
 
@@ -730,15 +993,14 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
 
             {!splitYamlOpen && onOpenYamlEditor && (
               <div>
-                <button
-                  type="button"
-                  className={styles.primaryCta}
+                <UIButton
+                  variant="primary"
+                  icon={<Code2 size={13} aria-hidden="true" />}
                   onClick={onOpenYamlEditor}
                   data-testid="open-yaml-from-empty-btn"
                 >
-                  <Code2 size={13} aria-hidden="true" />
                   {t('canvas.openYamlEditor')}
-                </button>
+                </UIButton>
               </div>
             )}
           </div>
@@ -752,9 +1014,6 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
       </div>
     );
   }
-
-  const hasActiveTrigger = projection.manualEnabled || externalTriggerCount > 0;
-  const naLabel = t('heatmap.costUnavailable');
 
   return (
     <div className={styles.canvasSplitRow}>
@@ -837,40 +1096,35 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 </span>
               )}
               {onRefreshRuns && (
-                <button
-                  type="button"
-                  className={styles.toolBtn}
+                <UIButton
+                  size="sm"
+                  icon={<RefreshCw size={12} aria-hidden="true" />}
                   onClick={onRefreshRuns}
                   disabled={runsLoading}
                   aria-label={t('liveRun.refresh')}
-                  title={t('liveRun.refresh')}
                   data-testid="live-run-refresh-btn"
-                >
-                  <RefreshCw size={12} aria-hidden="true" />
-                </button>
+                />
               )}
               {liveRunOverlay && onToggleCompareWithRun && (
-                <button
-                  type="button"
-                  className={`${styles.toolBtn} ${compareWithRunOpen ? styles.toolBtnActive : ''}`}
+                <UIButton
+                  size="sm"
+                  icon={<GitCompare size={12} aria-hidden="true" />}
                   aria-pressed={compareWithRunOpen}
                   onClick={onToggleCompareWithRun}
                   data-testid="live-run-compare-toggle"
                 >
-                  <GitCompare size={12} aria-hidden="true" />
                   {t('header.compareWithRun')}
-                </button>
+                </UIButton>
               )}
               {liveRunOverlay && onOpenRerun && (
-                <button
-                  type="button"
-                  className={styles.toolBtn}
+                <UIButton
+                  size="sm"
+                  icon={<RotateCcw size={12} aria-hidden="true" />}
                   onClick={onOpenRerun}
                   data-testid="open-rerun-btn"
                 >
-                  <RotateCcw size={12} aria-hidden="true" />
                   {t('rerun.triggerButton')}
-                </button>
+                </UIButton>
               )}
             </div>
           </div>
@@ -880,10 +1134,10 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           <div className={styles.heatmapPanel} data-testid="heatmap-overlay">
             <div className={styles.heatmapTitleRow}>
               <strong className={styles.heatmapTitle}>{t('heatmap.title')}</strong>
-              <span className={styles.metaBadge} data-testid="heatmap-total-cost">
+              <UITag variant="neutral" className={styles.compactTag} data-testid="heatmap-total-cost">
                 {t('heatmap.costLabel')}:{' '}
                 {heatmapSummary ? formatCost(heatmapSummary.totalCostUsd, naLabel) : naLabel}
-              </span>
+              </UITag>
             </div>
             {heatmapSummary ? (
               <>
@@ -945,565 +1199,89 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         )}
 
         {isStale && (
-          <div
-            role="alert"
-            className={styles.staleBanner}
-            data-testid="stale-graph-banner"
-          >
-            <AlertTriangle size={16} aria-hidden="true" />
-            <div>
-              <div className={styles.staleBannerTitle}>{t('canvas.staleBannerTitle')}</div>
-              <div>{t('canvas.staleBannerBody')}</div>
-            </div>
-          </div>
+          <UIAlert
+            variant="warning"
+            showIcon
+            title={t('canvas.staleBannerTitle')}
+            message={t('canvas.staleBannerBody')}
+            testId="stale-graph-banner"
+          />
         )}
 
         {!isStale && hasUnsupported && (
-          <div
-            role="alert"
-            className={styles.staleBanner}
-            data-testid="unsupported-construct-banner"
-          >
-            <AlertTriangle size={16} aria-hidden="true" />
-            <div>
-              <div className={styles.staleBannerTitle}>{t('canvas.unsupportedBannerTitle')}</div>
-              <div>{t('canvas.unsupportedBannerBody')}</div>
-            </div>
-          </div>
+          <UIAlert
+            variant="warning"
+            showIcon
+            title={t('canvas.unsupportedBannerTitle')}
+            message={t('canvas.unsupportedBannerBody')}
+            testId="unsupported-construct-banner"
+          />
         )}
 
         {canvasNotice && (
-          <div role="status" className={styles.staleBanner} data-testid="canvas-notice-banner">
-            <AlertTriangle size={14} aria-hidden="true" />
-            <span style={{ flex: 1 }}>{canvasNotice}</span>
-            {onDismissNotice && (
-              <button
-                type="button"
-                className={styles.toolBtn}
-                onClick={onDismissNotice}
-                aria-label={t('save.close')}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            )}
-          </div>
+          <UIAlert
+            variant="warning"
+            showIcon
+            message={canvasNotice}
+            testId="canvas-notice-banner"
+            closable={Boolean(onDismissNotice)}
+            onClose={onDismissNotice}
+          />
         )}
 
         {connectingFromJob && (
           <div role="status" className={styles.connectBanner} data-testid="connect-mode-banner">
             <span>{t('canvas.connectingHint', { from: connectingFromJob })}</span>
-            <button
-              type="button"
-              className={styles.toolBtn}
-              onClick={() => {
-                setConnectingFromJob(null);
-                setConnectPointer(null);
-              }}
+            <UIButton
+              size="sm"
+              icon={<X size={12} aria-hidden="true" />}
+              onClick={() => setConnectingFromJob(null)}
             >
               {t('canvas.cancelConnection')}
-            </button>
+            </UIButton>
           </div>
         )}
 
         <div
-          ref={stageRef}
-          className={`${styles.canvasStage} ${isPanning ? styles.canvasStagePanning : ''} ${
-            isStale ? styles.canvasStale : ''
-          }`}
+          className={`${styles.canvasStageRf} ${isStale ? styles.canvasStale : ''}`}
           role="region"
           aria-label={t('canvas.ariaLabel')}
           data-testid="workflow-canvas"
           data-stale={isStale ? 'true' : 'false'}
           data-readonly={isReadOnly ? 'true' : 'false'}
-          data-zoom={viewport.zoom}
-          onPointerDown={handleStagePointerDown}
-          onPointerMove={handleStagePointerMove}
-          onPointerUp={handleStagePointerUp}
-          onPointerCancel={handleStagePointerUp}
-          onWheel={handleStageWheel}
         >
-          <div
-            className={styles.canvasViewport}
-            style={{
-              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
-              transformOrigin: '0 0',
-            }}
-          >
-            <button
-              type="button"
-              className={`${styles.triggerNode} ${styles.triggerNodeFloating} ${
-                selectedNodeId === 'trigger' ? styles.triggerNodeSelected : ''
-              }`}
-              onClick={() => onSelectNode('trigger')}
-              data-testid="trigger-node"
-            >
-              <Zap size={13} aria-hidden="true" />
-              <span className={styles.triggerTitle}>{t('canvas.triggerTitle')}</span>
-              <span className={styles.triggerStatusLabel}>
-                {hasActiveTrigger ? t('canvas.triggerManualEnabled') : t('canvas.triggerNoActive')}
-              </span>
-            </button>
-
-            <div
-              className={styles.dagBoard}
-              style={{ width: boardBounds.width, height: boardBounds.height }}
-            >
-              <svg
-                className={styles.edgeSvgLayer}
-                width={boardBounds.width}
-                height={boardBounds.height}
-                aria-hidden="true"
-              >
-                <defs>
-                  <marker
-                    id="wf-arrow-needs"
-                    viewBox="0 0 10 10"
-                    refX="9"
-                    refY="5"
-                    markerWidth="6"
-                    markerHeight="6"
-                    orient="auto-start-reverse"
-                  >
-                    <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--link, #3b82f6)" />
-                  </marker>
-                  <marker
-                    id="wf-arrow-step"
-                    viewBox="0 0 10 10"
-                    refX="9"
-                    refY="5"
-                    markerWidth="5"
-                    markerHeight="5"
-                    orient="auto-start-reverse"
-                  >
-                    <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--border-secondary, #52525b)" />
-                  </marker>
-                </defs>
-                {visibleEdges.map((edge) => {
-                  const pathD = computeEdgePath(edge, jobsById, stepsById);
-                  if (!pathD) {
-                    return null;
-                  }
-                  const isData = edge.kind === 'data';
-                  const isRestart = edge.kind === 'gate_restart';
-                  const stroke = isData
-                    ? 'var(--info, #06b6d4)'
-                    : isRestart
-                      ? 'var(--warning, #f59e0b)'
-                      : edge.kind === 'needs'
-                        ? 'var(--link, #3b82f6)'
-                        : 'var(--border-secondary, #52525b)';
-                  const animatePulse = mode === 'live-run' || mode === 'dry-run';
-
-                  return (
-                    <g key={edge.id} data-testid={`edge-${edge.id}`} data-edge-kind={edge.kind}>
-                      <path
-                        id={`path-${edge.id}`}
-                        d={pathD}
-                        fill="none"
-                        stroke={stroke}
-                        strokeWidth={isData || edge.kind === 'needs' ? 1.75 : 1.25}
-                        strokeDasharray={isData || edge.kind === 'artifact' ? '4 4' : undefined}
-                        markerEnd={
-                          edge.kind === 'needs'
-                            ? 'url(#wf-arrow-needs)'
-                            : edge.kind === 'step'
-                              ? 'url(#wf-arrow-step)'
-                              : undefined
-                        }
-                      />
-                      {animatePulse && (
-                        <circle
-                          r={3.5}
-                          fill={isRestart ? 'var(--warning, #f59e0b)' : 'var(--link, #3b82f6)'}
-                        >
-                          <animateMotion
-                            dur={mode === 'dry-run' ? '0.6s' : '1.8s'}
-                            repeatCount={mode === 'dry-run' ? '1' : 'indefinite'}
-                            path={pathD}
-                          />
-                        </circle>
-                      )}
-                    </g>
-                  );
-                })}
-                {connectingFromJob && connectPointer && (() => {
-                  const srcJob = jobsById.get(`job:${connectingFromJob}`);
-                  if (!srcJob) return null;
-                  const sx = srcJob.x + srcJob.width / 2;
-                  const sy = srcJob.y + srcJob.height;
-                  const midY = (sy + connectPointer.y) / 2;
-                  return (
-                    <path
-                      d={`M ${sx} ${sy} C ${sx} ${midY}, ${connectPointer.x} ${midY}, ${connectPointer.x} ${connectPointer.y}`}
-                      fill="none"
-                      stroke="var(--link, #3b82f6)"
-                      strokeWidth={2}
-                      strokeDasharray="6 4"
-                    />
-                  );
-                })()}
-              </svg>
-
-            {projection.jobs.map((job) => {
-              const jobSelected = selectedNodeId === job.id;
-              const jobDimmed = connectedToHovered !== null && !connectedToHovered.has(job.id);
-              const jobSteps = projection.steps.filter((s) => s.jobKey === job.jobKey);
-              const jobDiff = aiDiffByNodeId[job.id];
-
-              return (
-                <section
-                  key={job.id}
-                  aria-label={t('canvas.jobAriaLabel', { job: job.jobKey })}
-                  data-testid={`job-node-${job.id}`}
-                  data-node-id={job.id}
-                  data-job-key={job.jobKey}
-                  data-level={job.level}
-                  className={`${styles.jobGroup} ${jobSelected ? styles.jobGroupSelected : ''} ${
-                    jobDimmed ? styles.nodeDimmed : ''
-                  }`}
-                  style={{
-                    left: job.x,
-                    top: job.y,
-                    width: job.width,
-                    height: job.height,
-                  }}
-                >
-                  {mode === 'edit' && !isReadOnly && (
-                    <button
-                      type="button"
-                      className={`${styles.jobPortIn} ${
-                        connectingFromJob && connectingFromJob !== job.jobKey
-                          ? styles.jobPortReady
-                          : ''
-                      }`}
-                      aria-label={t('canvas.connectInAria', { job: job.jobKey })}
-                      title={t('canvas.connectInAria', { job: job.jobKey })}
-                      data-testid={`job-in-port-${job.jobKey}`}
-                      onClick={(e) => handleFinishConnect(job.jobKey, e)}
-                    />
-                  )}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    className={styles.jobHeader}
-                    onClick={(e) => {
-                      if (connectingFromJob && connectingFromJob !== job.jobKey) {
-                        handleFinishConnect(job.jobKey, e);
-                        return;
-                      }
-                      onSelectNode(job.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onSelectNode(job.id);
-                      }
-                    }}
-                    onMouseEnter={() => setHoveredNodeId(job.id)}
-                    onMouseLeave={() => setHoveredNodeId(null)}
-                  >
-                    <span className={styles.jobTitle}>{job.jobKey}</span>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {jobDiff && (
-                        <span
-                          className={
-                            jobDiff === 'added'
-                              ? styles.diffBadgeAdd
-                              : jobDiff === 'removed'
-                                ? styles.diffBadgeRem
-                                : styles.diffBadgeMod
-                          }
-                        >
-                          {jobDiff === 'added' ? '+' : jobDiff === 'removed' ? '−' : '~'}
-                        </span>
-                      )}
-                      {job.outputs.length > 0 && (
-                        <span className={styles.trustBadge}>
-                          {formatPlural(t, locale, 'canvas.jobOutputs', job.outputs.length)}
-                        </span>
-                      )}
-                      {layers.trustBoundaries && (
-                        <span
-                          className={styles.trustBadge}
-                          title={job.runsOn === 'sandbox' ? t('env.sandboxHint') : t('env.localHint')}
-                        >
-                          <Shield size={10} aria-hidden="true" />
-                          {job.runsOn === 'sandbox' ? t('env.sandboxShort') : t('env.localShort')}
-                        </span>
-                      )}
-                      {mode === 'edit' && !isReadOnly && (
-                        <button
-                          type="button"
-                          className={styles.jobHeaderAddBtn}
-                          aria-label={t('canvas.addStepToJob', { job: job.jobKey })}
-                          title={t('canvas.addStepToJob', { job: job.jobKey })}
-                          data-testid={`job-add-step-${job.jobKey}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRequestInsertStep(job.jobKey, jobSteps.length);
-                          }}
-                        >
-                          <Plus size={12} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {jobSteps.map((step) => {
-                    const stepSelected = selectedNodeId === step.id;
-                    const stepIssues = issuesByNode.get(step.id) ?? [];
-                    const hasStepError = stepIssues.some((i) => i.severity === 'error');
-                    const stepDimmed =
-                      connectedToHovered !== null && !connectedToHovered.has(step.id);
-
-                    const liveStatus = liveRunOverlay?.nodeStatuses[step.id];
-                    const presentation = liveStatus
-                      ? getWorkflowStatusPresentation(liveStatus.status, liveStatus.metadata)
-                      : null;
-                    const dryRunStep = mode === 'dry-run' ? dryRunByNode.get(step.id) : undefined;
-                    const stepDiff = aiDiffByNodeId[step.id];
-
-                    const isBeaming =
-                      presentation !== null &&
-                      (presentation.status === 'running' ||
-                        presentation.status === 'waiting_approval' ||
-                        presentation.status === 'waiting_event');
-
-                    const beamColor = presentation?.color ?? 'var(--link)';
-                    const beamDuration = presentation?.status === 'running' ? '4s' : '6s';
-                    const isSkipped =
-                      presentation?.status === 'skipped' ||
-                      presentation?.status === 'cancelled' ||
-                      dryRunStep?.status === 'skipped';
-
-                    return (
-                      <React.Fragment key={step.id}>
-                        <button
-                          type="button"
-                          data-testid={`step-node-${step.id}`}
-                          data-node-id={step.id}
-                          data-status={presentation?.status ?? dryRunStep?.status ?? 'idle'}
-                          data-status-css-var={presentation?.cssVar ?? ''}
-                          data-critical-path={liveStatus?.criticalPath ? 'true' : undefined}
-                          className={`${styles.stepCard} ${
-                            stepSelected ? styles.stepCardSelected : ''
-                          } ${hasStepError ? styles.stepCardInvalid : ''} ${
-                            isSkipped ? styles.stepCardSkipped : ''
-                          } ${isBeaming ? styles.borderBeamActive : ''} ${
-                            stepDimmed ? styles.nodeDimmed : ''
-                          }`}
-                          style={
-                            {
-                              left: step.relativeX,
-                              top: step.relativeY,
-                              width: step.width,
-                              height: step.height,
-                              '--beam-color': beamColor,
-                              '--beam-duration': beamDuration,
-                            } as React.CSSProperties
-                          }
-                          onClick={() => onSelectNode(step.id)}
-                          onMouseEnter={() => setHoveredNodeId(step.id)}
-                          onMouseLeave={() => setHoveredNodeId(null)}
-                        >
-                          <span
-                            className={styles.nodeAccentBar}
-                            style={{
-                              background: hasStepError
-                                ? 'var(--error, #ef4444)'
-                                : layers.heatmap && liveStatus?.criticalPath
-                                  ? 'var(--warning, #f59e0b)'
-                                  : presentation
-                                    ? presentation.color
-                                    : undefined,
-                            }}
-                          />
-                          <div className={styles.stepTopRow}>
-                            <span className={styles.stepKindBadge}>
-                              {resolveStepKindMeta(step.uses, t).icon}
-                              <span>{resolveStepKindMeta(step.uses, t).label}</span>
-                            </span>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              {stepDiff && (
-                                <span
-                                  className={
-                                    stepDiff === 'added'
-                                      ? styles.diffBadgeAdd
-                                      : stepDiff === 'removed'
-                                        ? styles.diffBadgeRem
-                                        : styles.diffBadgeMod
-                                  }
-                                  data-testid={`ai-canvas-badge-${step.id}`}
-                                >
-                                  {stepDiff === 'added'
-                                    ? `+ ${t('ai.badge.added')}`
-                                    : stepDiff === 'removed'
-                                      ? `− ${t('ai.badge.removed')}`
-                                      : `~ ${t('ai.badge.modified')}`}
-                                </span>
-                              )}
-                              {layers.heatmap && liveStatus?.criticalPath && (
-                                <span
-                                  className={styles.criticalPathBadge}
-                                  data-testid={`critical-path-${step.id}`}
-                                >
-                                  {t('heatmap.criticalPath')}
-                                </span>
-                              )}
-                              {presentation && (
-                                <span
-                                  className={styles.statusPill}
-                                  style={{ color: presentation.color }}
-                                  data-testid={`step-status-${step.id}`}
-                                >
-                                  {t(presentation.labelKey, undefined, presentation.fallbackLabel)}
-                                  {liveStatus?.durationMs !== undefined
-                                    ? ` · ${liveStatus.durationMs}ms`
-                                    : ''}
-                                </span>
-                              )}
-                              {!presentation && dryRunStep && (() => {
-                                const meta = resolveDryRunStatusMeta(dryRunStep.status, t);
-                                return (
-                                  <span className={styles.statusPill} title={meta.hint}>
-                                    {meta.label}
-                                  </span>
-                                );
-                              })()}
-                              {!presentation && hasStepError && (
-                                <span
-                                  className={styles.statusPill}
-                                  style={{ color: 'var(--error, #ef4444)' }}
-                                >
-                                  {stepIssues.length} !
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className={styles.stepTitle}>{step.label}</div>
-                          <div className={styles.stepSublabel}>
-                            {layers.heatmap && liveStatus
-                              ? `${formatMs(liveStatus.durationMs)} · ${formatCost(liveStatus.costUsd, naLabel)}`
-                              : step.uses ?? step.stepKey}
-                          </div>
-                        </button>
-
-                        {mode === 'edit' && step.index < jobSteps.length - 1 && (
-                          <button
-                            type="button"
-                            className={styles.insertEdgeHitArea}
-                            style={{
-                              left: step.relativeX + step.width / 2,
-                              top: step.relativeY + step.height + ROW_GAP / 2,
-                            }}
-                            disabled={isReadOnly}
-                            aria-label={t('canvas.insertStepAria', {
-                              job: job.jobKey,
-                              index: step.index + 1,
-                            })}
-                            data-testid={`insert-after-${step.id}`}
-                            onClick={() => onRequestInsertStep(job.jobKey, step.index + 1)}
-                          >
-                            <span className={styles.insertEdgeVisualDot}>
-                              <Plus size={12} aria-hidden="true" />
-                            </span>
-                          </button>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                  {mode === 'edit' && !isReadOnly && (
-                    <button
-                      type="button"
-                      className={`${styles.jobPortOut} ${
-                        connectingFromJob === job.jobKey ? styles.jobPortConnecting : ''
-                      }`}
-                      aria-label={t('canvas.connectOutAria', { job: job.jobKey })}
-                      title={t('canvas.connectPortTooltip')}
-                      data-testid={`job-out-port-${job.jobKey}`}
-                      onPointerDown={(e) => {
-                        if (e.button === 0) {
-                          dragConnectRef.current = true;
-                          setConnectingFromJob(job.jobKey);
-                          setConnectPointer(toWorldPoint(e.clientX, e.clientY));
-                        }
-                      }}
-                      onClick={(e) => {
-                        if (dragConnectRef.current) {
-                          dragConnectRef.current = false;
-                          return;
-                        }
-                        handleStartConnect(job.jobKey, e);
-                      }}
-                    />
-                  )}
-                </section>
-              );
-            })}
-            </div>
-          </div>
-
-          <div
-            className={styles.canvasControlsBar}
-            data-canvas-ui="true"
-            data-testid="canvas-controls-bar"
-          >
-            <button
-              type="button"
-              className={styles.canvasCtrlBtn}
-              aria-label={t('canvas.zoomOut')}
-              title={t('canvas.zoomOut')}
-              onClick={() => adjustZoom(0.85)}
-              data-testid="canvas-zoom-out"
-            >
-              <Minus size={13} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={styles.canvasZoomReadout}
-              aria-label={t('canvas.resetZoom')}
-              title={t('canvas.resetZoom')}
-              onClick={() => setViewport((prev) => ({ ...prev, zoom: 1 }))}
-              data-testid="canvas-zoom-reset"
-            >
-              {Math.round(viewport.zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              className={styles.canvasCtrlBtn}
-              aria-label={t('canvas.zoomIn')}
-              title={t('canvas.zoomIn')}
-              onClick={() => adjustZoom(1.18)}
-              data-testid="canvas-zoom-in"
-            >
-              <Plus size={13} aria-hidden="true" />
-            </button>
-            <span className={styles.canvasCtrlSep} aria-hidden="true" />
-            <button
-              type="button"
-              className={styles.canvasCtrlBtn}
-              aria-label={t('canvas.fitToView')}
-              title={t('canvas.fitToView')}
-              onClick={fitToView}
-              data-testid="canvas-fit-btn"
-            >
-              <Maximize2 size={12} aria-hidden="true" />
-            </button>
-            {mode === 'edit' && !isReadOnly && onAddJob && (
-              <>
-                <span className={styles.canvasCtrlSep} aria-hidden="true" />
-                <button
-                  type="button"
-                  className={styles.canvasCtrlTextBtn}
-                  onClick={() => onAddJob()}
-                  data-testid="canvas-add-job-btn"
-                >
-                  <Plus size={12} aria-hidden="true" />
-                  <span>{t('canvas.addJob')}</span>
-                </button>
-              </>
-            )}
-          </div>
+          <WorkflowCanvasCtx.Provider value={contextValue}>
+            <UIGraphCanvas
+              nodes={graphNodes}
+              edges={graphEdges}
+              nodeTypes={WORKFLOW_NODE_TYPES}
+              direction={direction}
+              onDirectionChange={setDirection}
+              selectedNodeId={selectedNodeId}
+              hoveredNodeId={hoveredNodeId}
+              onNodeHover={setHoveredNodeId}
+              onPaneClick={() => {
+                setConnectingFromJob(null);
+              }}
+              onConnect={handleConnect}
+              connectable={mode === 'edit' && !isReadOnly}
+              draggable={mode === 'edit' && !isReadOnly}
+              fitKey={`${projection.workflowId}:${projection.jobs.length}`}
+              minFitZoom={0.3}
+              toolbarExtra={toolbarExtra}
+              labels={{
+                zoomOut: t('canvas.zoomOut'),
+                zoomIn: t('canvas.zoomIn'),
+                resetZoom: t('canvas.resetZoom'),
+                fitToView: t('canvas.fitToView'),
+                autoLayout: t('canvas.autoLayout'),
+                directionTB: t('canvas.directionTB'),
+                directionLR: t('canvas.directionLR'),
+                minimapToggle: t('canvas.minimapToggle'),
+                ariaLabel: t('canvas.ariaLabel'),
+              }}
+            />
+          </WorkflowCanvasCtx.Provider>
         </div>
       </div>
     </div>

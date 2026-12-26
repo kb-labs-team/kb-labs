@@ -53,6 +53,10 @@
       "types": "./dist/studio/catalog.d.ts",
       "import": "./dist/studio/catalog.js"
     },
+    "./studio-canvas": {
+      "types": "./dist/studio/canvas.d.ts",
+      "import": "./dist/studio/canvas.js"
+    },
     "./studio-build": {
       "types": "./dist/studio-build/index.d.ts",
       "import": "./dist/studio-build/index.js"

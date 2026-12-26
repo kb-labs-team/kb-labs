@@ -17,6 +17,7 @@ export default defineConfig({
     'testing/index': 'src/testing/index.ts',
     'studio/index': 'src/studio/index.ts',
     'studio/catalog': 'src/studio/catalog.ts',
+    'studio/canvas': 'src/studio/canvas.ts',
     'studio-build/index': 'src/studio-build/index.ts',
     'platform/index': 'src/platform/index.ts',
     'gateway/index': 'src/gateway/index.ts',
