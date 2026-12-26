@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,10 +12,16 @@ function runWithFakeDocker(imageName, fakeBehavior, extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'kb-smoke-test-'));
   try {
     const dockerPath = join(dir, 'docker');
+    const callsPath = join(dir, 'calls.log');
+    const statePath = join(dir, 'exec-count.txt');
+    writeFileSync(callsPath, '', 'utf8');
+    writeFileSync(statePath, '0', 'utf8');
+
     writeFileSync(
       dockerPath,
       `#!/usr/bin/env bash
 set -euo pipefail
+printf '%s\n' "$*" >> "${callsPath}"
 cmd="$1"
 shift
 case "$cmd" in
@@ -37,6 +43,12 @@ case "$cmd" in
     printf '%s\n' "${fakeBehavior.logs.replace(/"/g, '\\"')}"
     ;;
   exec)
+    count="$(cat "${statePath}")"
+    count="$((count + 1))"
+    echo "$count" > "${statePath}"
+    if [ "${fakeBehavior.failFirstExec ?? false}" = "true" ] && [ "$count" -eq 1 ]; then
+      exit 1
+    fi
     exit ${fakeBehavior.healthExit ?? 0}
     ;;
   rm)
@@ -51,28 +63,51 @@ esac
     );
     chmodSync(dockerPath, 0o755);
 
-    return spawnSync('bash', [scriptPath, imageName, `kb-smoke/${imageName}:verify`], {
+    const res = spawnSync('bash', [scriptPath, imageName, `kb-smoke/${imageName}:verify`], {
       encoding: 'utf8',
       env: {
         ...process.env,
         PATH: `${dir}:${process.env.PATH}`,
-        SMOKE_TIMEOUT_SECONDS: '1',
+        SMOKE_TIMEOUT_SECONDS: String(fakeBehavior.timeoutSeconds ?? 2),
         ...extraEnv,
       },
     });
+    const calls = readFileSync(callsPath, 'utf8');
+    return { ...res, calls };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-test('health-checked platform images pass only when running and HTTP 200', () => {
-  const pass = runWithFakeDocker('kb-state-daemon', { status: 'running', rc: 0, logs: 'listening', healthExit: 0 });
-  assert.equal(pass.status, 0, pass.stderr);
+test('health-checked platform images pass required ports, probe exact endpoints, and handle delayed startup', () => {
+  const statePass = runWithFakeDocker('kb-state-daemon', {
+    status: 'running',
+    rc: 0,
+    logs: 'listening',
+    failFirstExec: true,
+    healthExit: 0,
+    timeoutSeconds: 3,
+  });
+  assert.equal(statePass.status, 0, statePass.stderr);
+  assert.match(statePass.calls, /KB_STATE_DAEMON_PORT=7777/);
+  assert.match(statePass.calls, /KB_REGISTRY_PORT=5071/);
+  assert.match(statePass.calls, /KB_MARKETPLACE_PORT=5070/);
+  assert.match(statePass.calls, /GATEWAY_PROJECT_SCOPE=platform/);
+  assert.match(statePass.calls, /http:\/\/127\.0\.0\.1:7777\/health/);
+  assert.match(statePass.calls, /AbortSignal\.timeout\(3000\)/);
 
   const regPass = runWithFakeDocker('kb-marketplace-registry', { status: 'running', rc: 0, logs: 'listening', healthExit: 0 });
   assert.equal(regPass.status, 0, regPass.stderr);
+  assert.match(regPass.calls, /x-internal-secret/);
+  assert.match(regPass.calls, /http:\/\/127\.0\.0\.1:5071\/health/);
+  assert.match(regPass.calls, /smoke-test-internal-secret/);
 
-  const timeout = runWithFakeDocker('kb-state-daemon', { status: 'running', rc: 0, logs: 'starting', healthExit: 1 });
+  const studioPass = runWithFakeDocker('kb-studio', { status: 'running', rc: 0, logs: 'listening', healthExit: 0 });
+  assert.equal(studioPass.status, 0, studioPass.stderr);
+  assert.match(studioPass.calls, /http:\/\/127\.0\.0\.1:3000\//);
+  assert.match(studioPass.calls, /http:\/\/127\.0\.0\.1:3000\/health/);
+
+  const timeout = runWithFakeDocker('kb-state-daemon', { status: 'running', rc: 0, logs: 'starting', healthExit: 1, timeoutSeconds: 1 });
   assert.notEqual(timeout.status, 0);
   assert.match(timeout.stderr, /timed out/);
 
@@ -83,7 +118,7 @@ test('health-checked platform images pass only when running and HTTP 200', () =>
   assert.notEqual(scopeFail.status, 0);
 });
 
-test('bare kb-gateway requires serviceTransport guard and rejects scope/module/OOM failures', () => {
+test('kb-gateway enforces transport guard in bare mode and mounts :ro adapters in fixture mode', () => {
   const pass = runWithFakeDocker('kb-gateway', {
     status: 'exited',
     rc: 1,
@@ -91,12 +126,29 @@ test('bare kb-gateway requires serviceTransport guard and rejects scope/module/O
   });
   assert.equal(pass.status, 0, pass.stderr);
 
+  const adaptersDir = mkdtempSync(join(tmpdir(), 'kb-gw-fixture-'));
+  try {
+    writeFileSync(join(adaptersDir, 'gateway.override.json'), '{}', 'utf8');
+    const fixturePass = runWithFakeDocker(
+      'kb-gateway',
+      { status: 'running', rc: 0, logs: 'listening', healthExit: 0 },
+      { KB_SMOKE_ADAPTERS_DIR: adaptersDir },
+    );
+    assert.equal(fixturePass.status, 0, fixturePass.stderr);
+    assert.match(fixturePass.calls, /\/app\/\.kb\/adapters\/node_modules:ro/);
+    assert.match(fixturePass.calls, /\/app\/\.kb\/marketplace\.lock:ro/);
+    assert.match(fixturePass.calls, /\/app\/\.kb\/kb\.config\.override\.json:ro/);
+    assert.match(fixturePass.calls, /http:\/\/127\.0\.0\.1:4000\/health/);
+  } finally {
+    rmSync(adaptersDir, { recursive: true, force: true });
+  }
+
   for (const bad of [
     { status: 'exited', rc: 1, logs: 'KB_PROJECT_UNKNOWN' },
     { status: 'exited', rc: 1, logs: 'ERR_MODULE_NOT_FOUND' },
     { status: 'exited', rc: 0, logs: 'Gateway requires the serviceTransport adapter.' },
     { status: 'exited', rc: 137, logs: 'Gateway requires the serviceTransport adapter.' },
-    { status: 'running', rc: 0, logs: 'starting' },
+    { status: 'running', rc: 0, logs: 'starting', timeoutSeconds: 1 },
   ]) {
     const res = runWithFakeDocker('kb-gateway', bad);
     assert.notEqual(res.status, 0, `expected failure for ${JSON.stringify(bad)}`);
@@ -116,7 +168,7 @@ test('project-scoped images pass only on non-zero non-137 exit with KB_PROJECT_U
       { status: 'exited', rc: 1, logs: 'Error: invalid configuration' },
       { status: 'exited', rc: 137, logs: 'KB_PROJECT_UNKNOWN' },
       { status: 'exited', rc: 0, logs: '' },
-      { status: 'running', rc: 0, logs: '' },
+      { status: 'running', rc: 0, logs: '', timeoutSeconds: 1 },
     ]) {
       const res = runWithFakeDocker(img, bad);
       assert.notEqual(res.status, 0, `expected failure for ${img} ${JSON.stringify(bad)}`);

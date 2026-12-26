@@ -33,7 +33,7 @@ docker run --rm --network none --entrypoint sh "$image_ref" -eu -c '
     fi
   fi
   if [ -d /app/node_modules/.pnpm ]; then
-    broken_pnpm="$(find /app/node_modules/.pnpm -maxdepth 3 -path "*/@kb-labs/*" -type l ! -exec test -e {} \; -print)"
+    broken_pnpm="$(find /app/node_modules/.pnpm -maxdepth 5 -path "*/@kb-labs/*" -type l ! -exec test -e {} \; -print)"
     if [ -n "$broken_pnpm" ]; then
       echo "Broken symlinks found under /app/node_modules/.pnpm:" >&2
       printf "%s\n" "$broken_pnpm" >&2
@@ -59,11 +59,11 @@ probe_http_in_container() {
   local header="${3:-}"
   if [ -n "$header" ]; then
     docker exec "$target_cid" node -e \
-      "fetch(process.argv[1], { headers: { 'x-internal-secret': process.argv[2] } }).then((r) => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))" \
+      "fetch(process.argv[1], { headers: { 'x-internal-secret': process.argv[2] }, signal: AbortSignal.timeout(3000) }).then((r) => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))" \
       "$url" "$header" >/dev/null 2>&1
   else
     docker exec "$target_cid" node -e \
-      "fetch(process.argv[1]).then((r) => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))" \
+      "fetch(process.argv[1], { signal: AbortSignal.timeout(3000) }).then((r) => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))" \
       "$url" >/dev/null 2>&1
   fi
 }
@@ -88,13 +88,16 @@ cid="$(docker run -d --network none \
   -e GATEWAY_INTERNAL_SECRET=smoke-test-internal-secret \
   -e GATEWAY_BOOTSTRAP_ADMIN_PASSWORD=smoke-test-password-123 \
   -e KB_STATE_DAEMON_DATA_ROOT=/tmp/state \
+  -e KB_STATE_DAEMON_PORT=7777 \
+  -e KB_REGISTRY_PORT=5071 \
+  -e KB_MARKETPLACE_PORT=5070 \
   -e KB_REGISTRY_URL=http://127.0.0.1:5071 \
   -e KB_STATE_DAEMON_URL=http://127.0.0.1:7777 \
   -e PORT=3000 \
   "$image_ref")"
 
 mode="health"
-health_url=""
+health_urls=()
 health_secret=""
 case "$image_name" in
   kb-workflow)
@@ -106,23 +109,23 @@ case "$image_name" in
   kb-gateway)
     if [ -n "${KB_SMOKE_ADAPTERS_DIR:-}" ]; then
       mode="health"
-      health_url="http://127.0.0.1:4000/health"
+      health_urls=("http://127.0.0.1:4000/health")
     else
       mode="expect-gateway-transport-guard"
     fi
     ;;
   kb-state-daemon)
-    health_url="http://127.0.0.1:7777/health"
+    health_urls=("http://127.0.0.1:7777/health")
     ;;
   kb-marketplace-registry)
-    health_url="http://127.0.0.1:5071/health"
+    health_urls=("http://127.0.0.1:5071/health")
     health_secret="smoke-test-internal-secret"
     ;;
   kb-marketplace)
-    health_url="http://127.0.0.1:5070/health"
+    health_urls=("http://127.0.0.1:5070/health")
     ;;
   kb-studio)
-    health_url="http://127.0.0.1:3000/"
+    health_urls=("http://127.0.0.1:3000/" "http://127.0.0.1:3000/health")
     ;;
   *)
     echo "Unknown image name for smoke check: ${image_name}" >&2
@@ -130,11 +133,11 @@ case "$image_name" in
     ;;
 esac
 
-elapsed=0
+deadline="$(( $(date +%s) + timeout_seconds ))"
 status="created"
 rc="0"
 output=""
-while [ "$elapsed" -le "$timeout_seconds" ]; do
+while true; do
   status="$(docker inspect -f '{{.State.Status}}' "$cid")"
   rc="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
   output="$(docker logs "$cid" 2>&1 || true)"
@@ -191,18 +194,26 @@ while [ "$elapsed" -le "$timeout_seconds" ]; do
         printf "%s\n" "$output" >&2
         exit 1
       fi
-      if [ "$status" = "running" ] && probe_http_in_container "$cid" "$health_url" "$health_secret"; then
-        echo "Smoke check passed for ${image_name} (status=${status}, health=200)"
-        exit 0
+      if [ "$status" = "running" ]; then
+        all_ok=1
+        for url in "${health_urls[@]}"; do
+          if ! probe_http_in_container "$cid" "$url" "$health_secret"; then
+            all_ok=0
+            break
+          fi
+        done
+        if [ "$all_ok" -eq 1 ]; then
+          echo "Smoke check passed for ${image_name} (status=${status}, health=200)"
+          exit 0
+        fi
       fi
       ;;
   esac
 
-  if [ "$elapsed" -ge "$timeout_seconds" ]; then
+  if [ "$(date +%s)" -ge "$deadline" ]; then
     break
   fi
   sleep 1
-  elapsed=$((elapsed + 1))
 done
 
 echo "Smoke check timed out after ${timeout_seconds}s for ${image_name} (mode=${mode}, status=${status}, rc=${rc}):" >&2
