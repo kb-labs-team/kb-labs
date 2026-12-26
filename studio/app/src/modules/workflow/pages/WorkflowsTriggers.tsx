@@ -487,16 +487,8 @@ export default function WorkflowsTriggers() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = React.useState<TriggerTabKey>(() =>
-    isTriggerTabKey(requestedTab) ? requestedTab : 'events',
-  );
-  React.useEffect(() => {
-    if (isTriggerTabKey(requestedTab) && requestedTab !== activeTab) {
-      setActiveTab(requestedTab);
-    }
-  }, [requestedTab, activeTab]);
+  const activeTab: TriggerTabKey = isTriggerTabKey(requestedTab) ? requestedTab : 'events';
   const selectTab = React.useCallback((next: TriggerTabKey) => {
-    setActiveTab(next);
     setSearchParams((prev) => {
       const updated = new URLSearchParams(prev);
       if (next === 'events') {

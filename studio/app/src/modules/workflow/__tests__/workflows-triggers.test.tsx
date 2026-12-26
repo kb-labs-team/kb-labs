@@ -417,4 +417,34 @@ describe('WorkflowsTriggers', () => {
     expect(screen.getByLabelText('Target workflow')).toBeTruthy();
     expect(screen.getByLabelText('Filter (JSON, optional)')).toBeTruthy();
   });
+
+  it('switches cleanly across all tabs and back to Events without URL/tab desync', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    renderPage();
+
+    const getTab = (label: RegExp) => screen.getByRole('tab', { name: label });
+    await screen.findByText('Starter recipes');
+
+    fireEvent.click(getTab(/^Schedules$/));
+    expect(getTab(/^Schedules$/).getAttribute('aria-selected')).toBe('true');
+    expect(getTab(/^Events$/).getAttribute('aria-selected')).toBe('false');
+
+    fireEvent.click(getTab(/^Proposals/));
+    expect(getTab(/^Proposals/).getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.click(getTab(/^Deliveries$/));
+    expect(getTab(/^Deliveries$/).getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.click(getTab(/^Events$/));
+    expect(getTab(/^Events$/).getAttribute('aria-selected')).toBe('true');
+    expect(getTab(/^Deliveries$/).getAttribute('aria-selected')).toBe('false');
+    expect(await screen.findByText('Starter recipes')).toBeTruthy();
+  });
 });
