@@ -139,6 +139,15 @@ describe('PlatformConnectionsPage', () => {
     const rotateButtons = screen.getAllByText('Rotate secret');
     fireEvent.click(rotateButtons[1]!);
 
+    // P1-3: Confirm modal must appear before calling /rotate
+    expect(await screen.findByText('Rotate signing secret?')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/v1/connections/gh-connected/rotate',
+      expect.anything(),
+    );
+    const modalButtons = screen.getAllByRole('button', { name: 'Rotate secret' });
+    fireEvent.click(modalButtons[modalButtons.length - 1]!);
+
     await waitFor(() => {
       expect(screen.getByTestId('revealed-secret-panel').textContent).toContain('whsec_rotated_456');
     });
@@ -182,7 +191,7 @@ describe('PlatformConnectionsPage', () => {
     renderPage();
 
     expect(await screen.findByText('Подключений пока нет')).toBeTruthy();
-    expect(screen.getByText('Новое подключение')).toBeTruthy();
+    expect(screen.getAllByText('Новое подключение').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('tab', { name: 'Доставки' })).toBeTruthy();
     expect(document.body.textContent ?? '').not.toMatch(JARGON_PATTERN);
   });

@@ -1,24 +1,25 @@
 {
   "breadcrumbs": {
     "home": "Главная",
-    "workflows": "Воркфлоу",
+    "workflows": "Сценарии",
     "runs": "Запуски",
-    "definitions": "Определения",
+    "definitions": "Каталог",
     "jobs": "Задачи",
+    "triggers": "Триггеры",
     "crons": "Расписания"
   },
   "actions": {
     "cancel": "Отмена",
     "cancelRun": "Отменить запуск",
     "run": "Запустить",
-    "runWorkflow": "Запустить воркфлоу",
+    "runWorkflow": "Запустить сценарий",
     "starting": "Запуск…",
     "approve": "Согласовать",
     "reject": "Отклонить",
     "save": "Сохранить",
     "edit": "Редактировать",
     "refresh": "Обновить",
-    "refreshRuns": "Обновить запуски воркфлоу",
+    "refreshRuns": "Обновить запуски сценариев",
     "refreshSchedules": "Обновить расписания",
     "enable": "Включить",
     "disable": "Отключить",
@@ -32,7 +33,7 @@
     "openActivity": "Открыть активность",
     "openStepDetails": "Открыть детали шага",
     "reviewAndDecide": "Рассмотреть и решить",
-    "backToDefinitions": "Назад к определениям",
+    "backToDefinitions": "Назад к каталогу",
     "backToRuns": "Назад к запускам",
     "followLive": "Следить в реальном времени",
     "details": "Детали"
@@ -50,7 +51,7 @@
     "waitingApproval": "Ожидает согласования",
     "waitingForApproval": "Ожидает согласования",
     "waitingApprovalDecision": "Ожидает вашего решения",
-    "waitingChild": "Ожидает дочерний воркфлоу",
+    "waitingChild": "Ожидает дочерний сценарий",
     "interrupted": "Прервано",
     "dlq": "Dead Letter",
     "dlqSentence": "Dead letter",
@@ -109,9 +110,9 @@
     "viewMode": "Режим просмотра"
   },
   "runs": {
-    "title": "Запуски воркфлоу",
-    "description": "Выполнения воркфлоу для выбранного проекта",
-    "descriptionEmpty": "Зарегистрируйте проект, чтобы просматривать выполнения воркфлоу",
+    "title": "Запуски сценариев",
+    "description": "Выполнения сценариев для выбранного проекта",
+    "descriptionEmpty": "Зарегистрируйте проект, чтобы просматривать выполнения сценариев",
     "noRunsFound": "Запуски не найдены",
     "groups": {
       "attention": "Требует внимания",
@@ -122,7 +123,7 @@
     },
     "columns": {
       "runId": "ID запуска",
-      "workflow": "Воркфлоу",
+      "workflow": "Сценарий",
       "status": "Статус",
       "triggeredBy": "Инициатор",
       "startedAt": "Начало",
@@ -145,13 +146,13 @@
     }
   },
   "definitions": {
-    "title": "Определения воркфлоу",
-    "description": "Найдите воркфлоу, просмотрите его параметры и запустите в этом проекте.",
-    "searchLabel": "Поиск воркфлоу",
-    "searchPlaceholder": "Поиск воркфлоу",
-    "count": "{count, plural, =0 {0 воркфлоу} one {# воркфлоу} few {# воркфлоу} many {# воркфлоу} other {# воркфлоу}}",
+    "title": "Каталог сценариев",
+    "description": "Найдите сценарий, просмотрите его параметры и запустите в этом проекте.",
+    "searchLabel": "Поиск сценариев",
+    "searchPlaceholder": "Поиск сценариев",
+    "count": "{count, plural, =0 {0 сценариев} one {# сценарий} few {# сценария} many {# сценариев} other {# сценариев}}",
     "columns": {
-      "workflow": "Воркфлоу",
+      "workflow": "Сценарий",
       "source": "Источник",
       "status": "Статус",
       "runId": "ID запуска",
@@ -161,7 +162,7 @@
       "actions": "Действия"
     },
     "detail": {
-      "notFound": "Воркфлоу «{workflowId}» не найден",
+      "notFound": "Сценарий «{workflowId}» не найден",
       "inputs": "Входные параметры",
       "noDeclaredInputs": "Нет объявленных параметров",
       "requiredSuffix": " · обязательный",
@@ -169,7 +170,7 @@
       "recentRuns": "Последние запуски",
       "executionPreview": "План выполнения",
       "executionPreviewNote": "По данным последнего запуска",
-      "executionPreviewEmpty": "Шаги пока не зафиксированы. Запустите Workflow, чтобы увидеть фазы и шаги выполнения.",
+      "executionPreviewEmpty": "Шаги пока не зафиксированы. Запустите сценарий, чтобы увидеть фазы и шаги выполнения.",
       "runCancelled": "Запуск отменён",
       "cancelFailed": "Не удалось отменить запуск"
     }
@@ -195,7 +196,7 @@
     }
   },
   "crons": {
-    "title": "Расписания воркфлоу",
+    "title": "Расписания сценариев",
     "description": "Расписания, зарегистрированные для выбранного проекта",
     "columns": {
       "schedule": "Расписание",
@@ -204,7 +205,7 @@
       "owner": "Владелец",
       "actions": "Действия"
     },
-    "targetWorkflow": "Воркфлоу · {name}",
+    "targetWorkflow": "Сценарий · {name}",
     "targetJob": "Задача · {name}",
     "lastLabel": "Последний: {value}",
     "nextLabel": "Следующий: {value}",
@@ -236,13 +237,13 @@
   },
   "runDetail": {
     "headerAria": "Заголовок запуска",
-    "defaultTitle": "Запуск воркфлоу {id}",
-    "loadError": "Не удалось загрузить запуск воркфлоу",
+    "defaultTitle": "Запуск сценария {id}",
+    "loadError": "Не удалось загрузить запуск сценария",
     "approvalAlertTitle": "Ожидается ваше согласование",
     "approvalAlertDescription": "Один или несколько шагов требуют вашего решения. Раскройте шаг ниже для просмотра.",
     "preparing": "Подготовка",
-    "loadingDetails": "Загрузка данных запуска воркфлоу…",
-    "notFound": "Запуск воркфлоу не найден.",
+    "loadingDetails": "Загрузка данных запуска сценария…",
+    "notFound": "Запуск сценария не найден.",
     "noExecutionData": "Данных о выполнении пока нет.",
     "noSteps": "Нет шагов.",
     "jobFailed": "Задача завершилась ошибкой",
@@ -262,7 +263,7 @@
     "drawerTitle": "Детали запуска",
     "details": {
       "runId": "ID запуска",
-      "workflow": "Воркфлоу",
+      "workflow": "Сценарий",
       "started": "Начало",
       "finished": "Завершение",
       "origin": "Источник",
@@ -301,17 +302,17 @@
     "commentPlaceholder": "Добавьте комментарий для истории..."
   },
   "runModal": {
-    "title": "Запустить воркфлоу",
-    "titleWithName": "Запустить воркфлоу: {name}",
-    "selectWorkflow": "Выберите воркфлоу",
-    "chooseWorkflow": "Выберите воркфлоу...",
+    "title": "Запустить сценарий",
+    "titleWithName": "Запустить сценарий: {name}",
+    "selectWorkflow": "Выберите сценарий",
+    "chooseWorkflow": "Выберите сценарий...",
     "inputPayloadJson": "Входные данные (JSON)",
     "invalidJson": "Некорректный JSON",
     "emptyPayloadPrefix": "Оставьте пустым или укажите ",
     "emptyPayloadSuffix": " для запуска без параметров",
-    "launchErrorPrefix": "Не удалось запустить воркфлоу. {error}",
-    "launchErrorFallback": "Не удалось запустить воркфлоу. Попробуйте ещё раз.",
-    "startingWorkflow": "Запуск воркфлоу…",
+    "launchErrorPrefix": "Не удалось запустить сценарий. {error}",
+    "launchErrorFallback": "Не удалось запустить сценарий. Попробуйте ещё раз.",
+    "startingWorkflow": "Запуск сценария…",
     "requiredError": "Поле {name} обязательно"
   },
   "artifacts": {

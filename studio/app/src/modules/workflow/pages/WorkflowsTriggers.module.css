@@ -1,3 +1,21 @@
+.pageHeader > div {
+  border-bottom: 0;
+  padding-bottom: 8px;
+  margin-bottom: 0;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tabsWrap :global(.ant-tabs-nav) {
+  margin-bottom: 0;
+}
+
 .tabBody {
   margin-top: 16px;
 }
@@ -73,11 +91,23 @@
   overflow-wrap: anywhere;
 }
 
+.lastRunFailed {
+  color: var(--error-text, var(--color-error, #dc2626));
+  font-weight: 500;
+}
+
 .mono {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   color: var(--text-tertiary);
   overflow-wrap: anywhere;
+}
+
+.monoTextArea {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .rowActions {
@@ -92,20 +122,25 @@
   padding: 28px 20px;
 }
 
+.emptyIntro {
+  padding: 20px 0 8px;
+}
+
 .recipeSection {
-  margin-top: 20px;
+  margin-top: 16px;
 }
 
 .sectionHeading {
   margin: 0 0 12px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 .recipeGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  align-items: stretch;
   gap: 12px;
 }
 
@@ -113,11 +148,12 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  height: 100%;
   gap: 6px;
   padding: 14px;
   border: 1px solid var(--border-primary);
   border-radius: 10px;
-  background: var(--bg-primary);
+  background: var(--bg-secondary);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -148,7 +184,9 @@
 }
 
 .recipeMeta {
-  margin-top: 4px;
+  margin-top: auto;
+  padding-top: 8px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11.5px;
   color: var(--text-tertiary);
 }
@@ -194,14 +232,27 @@
 }
 
 .bulletList {
+  list-style: none;
   margin: 0;
-  padding-inline-start: 18px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: 12.5px;
   line-height: 18px;
   color: var(--text-primary);
+}
+
+.bulletList li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.bulletIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--text-tertiary);
 }
 
 .drawerFooter {
@@ -210,9 +261,6 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border-primary);
 }
 
 .proposalCard {
@@ -264,7 +312,31 @@
   color: var(--color-link);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 960px) {
+  .recipeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .pageHeader :global([class*='titleRow']) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .headerActions {
+    width: 100%;
+  }
+
+  .headerActions > button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .tabsWrap :global(.ant-tabs-tab) {
+    min-height: 44px;
+  }
+
   .recipeGrid {
     grid-template-columns: minmax(0, 1fr);
   }

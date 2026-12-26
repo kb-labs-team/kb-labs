@@ -129,19 +129,39 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
   const [expandedRollups, setExpandedRollups] = React.useState<Set<string>>(() => new Set());
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const inflightRef = React.useRef<{
+    projectId: string;
+    promise: Promise<
+      [
+        PromiseSettledResult<{ proposals?: AsyncDecisionCard[] }>,
+        PromiseSettledResult<{ rollups?: CampaignRollupItem[] }>,
+      ]
+    >;
+  } | null>(null);
 
   React.useEffect(() => {
     if (!projectId) {
+      inflightRef.current = null;
       setCards([]);
       setRollups([]);
       return;
     }
     let active = true;
     const encoded = encodeURIComponent(projectId);
-    void Promise.allSettled([
-      authClient.fetch<{ proposals?: AsyncDecisionCard[] }>(`/v1/projects/${encoded}/trigger-proposals`),
-      authClient.fetch<{ rollups?: CampaignRollupItem[] }>(`/v1/projects/${encoded}/correlations`),
-    ]).then(([proposalsRes, rollupsRes]) => {
+    if (!inflightRef.current || inflightRef.current.projectId !== projectId) {
+      const promise = Promise.allSettled([
+        authClient.fetch<{ proposals?: AsyncDecisionCard[] }>(`/v1/projects/${encoded}/trigger-proposals`),
+        authClient.fetch<{ rollups?: CampaignRollupItem[] }>(`/v1/projects/${encoded}/correlations`).catch((err: unknown) => {
+          const status = (err as { status?: number } | undefined)?.status;
+          if (status === 404) {
+            return { rollups: [] };
+          }
+          throw err;
+        }),
+      ]);
+      inflightRef.current = { projectId, promise };
+    }
+    void inflightRef.current.promise.then(([proposalsRes, rollupsRes]) => {
       if (!active) {
         return;
       }
@@ -335,6 +355,15 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                         aria-label={ru ? 'Прогресс кампании' : 'Campaign progress'}
                         percent={percent}
                         showInfo={false}
+                        status={
+                          rollup.failed > 0 && rollup.succeeded === 0
+                            ? 'exception'
+                            : rollup.failed > 0
+                              ? 'normal'
+                              : rollup.running > 0
+                                ? 'active'
+                                : 'success'
+                        }
                       />
                     </div>
                   </button>

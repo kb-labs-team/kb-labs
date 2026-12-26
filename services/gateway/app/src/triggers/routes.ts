@@ -1953,6 +1953,41 @@ export function registerTriggerRoutes(
       return reply.code(202).send({ ok: true, delivery: replayed });
     },
   );
+
+  // ── GET /api/v1/projects/:projectId/correlations ──────────────────────────
+
+  app.get<{
+    Params: { projectId: string };
+    Querystring: { limit?: string };
+  }>(`${prefix}/correlations`, async (request, reply) => {
+    const { projectId } = request.params;
+    const auth = requireAuth(request, reply, projectId);
+    if (!auth) {
+      return;
+    }
+    if (!correlationRollup) {
+      return reply.code(503).send({
+        ok: false,
+        error: {
+          code: 'KB_SERVICE_UNAVAILABLE',
+          message: 'Correlation rollup store is not configured.',
+        },
+      });
+    }
+
+    const rawLimit = request.query.limit ? Number(request.query.limit) : undefined;
+    const limit =
+      rawLimit !== undefined && Number.isInteger(rawLimit) && rawLimit > 0
+        ? Math.min(rawLimit, 100)
+        : undefined;
+
+    const correlations = await correlationRollup.listRollups({
+      tenantId: auth.namespaceId,
+      allowedProjectIds: new Set([projectId]),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    return reply.code(200).send({ ok: true, correlations });
+  });
   }
 
   // ── RBAC-filtered correlation rollup routes (ADR-0069 / S-435.5) ──────────

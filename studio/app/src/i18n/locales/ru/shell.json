@@ -136,7 +136,7 @@
         "apps": "Приложения",
         "pages": "Страницы",
         "widgets": "Виджеты",
-        "workflows": "Воркфлоу",
+        "workflows": "Сценарии",
         "actions": "Действия",
         "settings": "Настройки"
       }
@@ -199,7 +199,7 @@
         "goDashboard": "Дашборд",
         "goActivity": "Активность",
         "goProjects": "Проекты",
-        "goWorkflows": "Воркфлоу",
+        "goWorkflows": "Сценарии",
         "goMarketplace": "Маркетплейс",
         "goLogs": "Логи",
         "goSettings": "Настройки"
@@ -221,7 +221,7 @@
     "dashboard": "Дашборд",
     "activity": "Активность",
     "projects": "Проекты",
-    "workflows": "Воркфлоу",
+    "workflows": "Сценарии",
     "observability": "Наблюдаемость",
     "marketplace": "Маркетплейс",
     "apps": "Приложения",
@@ -265,8 +265,9 @@
     },
     "workflowTabs": {
       "runs": "Запуски",
-      "definitions": "Определения",
+      "definitions": "Каталог",
       "jobs": "Задачи",
+      "triggers": "Триггеры",
       "crons": "Расписания"
     },
     "observabilityTabs": {

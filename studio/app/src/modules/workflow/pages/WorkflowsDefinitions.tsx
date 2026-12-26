@@ -57,6 +57,7 @@ export default function WorkflowsDefinitions() {
       render: (name: string, workflow: WorkflowInfo) => {
         const desc = workflow.description?.trim();
         const showDesc = Boolean(desc && desc !== name.trim());
+        const showId = workflow.id.trim() !== name.trim();
         return (
           <div>
             <Link
@@ -67,7 +68,7 @@ export default function WorkflowsDefinitions() {
               {name}
             </Link>
             {showDesc && <div className={styles.cellSecondary}>{desc}</div>}
-            <div className={styles.cellMonoMuted} title={workflow.id}>{workflow.id}</div>
+            {showId && <div className={styles.cellMonoMuted} title={workflow.id}>{workflow.id}</div>}
           </div>
         );
       },
@@ -89,7 +90,7 @@ export default function WorkflowsDefinitions() {
       title: t('workflow.definitions.columns.status', undefined, 'Status'), dataIndex: 'status', key: 'status', width: 120,
       render: (status?: WorkflowInfo['status']) => status ? (
         <UIStatusMark
-          tone={status === 'active' ? 'success' : status === 'inactive' ? 'default' : 'warning'}
+          tone={String(status) === 'pending' ? 'warning' : 'default'}
           label={translateStatus(String(status))}
         />
       ) : null,
@@ -132,6 +133,7 @@ export default function WorkflowsDefinitions() {
         mobileCardRender={(workflow: WorkflowInfo) => {
           const desc = workflow.description?.trim();
           const showDesc = Boolean(desc && desc !== workflow.name.trim());
+          const showId = workflow.id.trim() !== workflow.name.trim();
           return (
             <div
               className={`${styles.mobileCard} ${styles.mobileCardClickable}`}
@@ -158,7 +160,7 @@ export default function WorkflowsDefinitions() {
                 </UIButton>
               </div>
               {showDesc && <div className={styles.mobileCardDesc}>{desc}</div>}
-              <div className={styles.mobileCardCode}>{workflow.id}</div>
+              {showId && <div className={styles.mobileCardCode}>{workflow.id}</div>}
               <div className={styles.mobileCardMeta}>
                 <span>{workflow.source === 'manifest' || workflow.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.standalone', undefined, 'Standalone')}</span>
                 {workflow.pluginId && <span>· {workflow.pluginId}</span>}

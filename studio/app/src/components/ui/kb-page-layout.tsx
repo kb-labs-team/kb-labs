@@ -15,6 +15,7 @@ import {
 } from './kb-sidebar';
 import { KBMobileChrome } from './kb-mobile-shell';
 import { resolveShellBack } from './resolve-shell-back';
+import { isGlobalScopePath } from './utils';
 import styles from './kb-page-layout.module.css';
 
 export interface KBPageLayoutProps {
@@ -23,34 +24,6 @@ export interface KBPageLayoutProps {
   onSidebarCollapse?: (collapsed: boolean) => void;
   breadcrumbTitle?: string;
   children?: React.ReactNode;
-}
-
-function normalizePath(path: string | undefined): string {
-  if (!path) {
-    return '';
-  }
-  const withoutQuery = path.split(/[?#]/, 1)[0] ?? '';
-  return withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
-}
-
-function isGlobalScopePath(currentPath: string | undefined): boolean {
-  const path = normalizePath(currentPath);
-  if (!path) {
-    return false;
-  }
-  if (path === '/settings/access' || path.startsWith('/settings/access/')) {
-    return false;
-  }
-  return (
-    path === '/admin/platform' ||
-    path.startsWith('/admin/platform/') ||
-    path === '/admin/api-routes' ||
-    path.startsWith('/admin/api-routes/') ||
-    path === '/account' ||
-    path.startsWith('/account/') ||
-    path === '/settings' ||
-    path.startsWith('/settings/')
-  );
 }
 
 export function KBPageLayout({

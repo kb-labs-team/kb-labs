@@ -5,6 +5,7 @@
     "runs": "Runs",
     "definitions": "Definitions",
     "jobs": "Jobs",
+    "triggers": "Triggers",
     "crons": "Crons"
   },
   "actions": {
