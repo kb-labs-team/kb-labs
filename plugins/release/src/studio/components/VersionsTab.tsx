@@ -63,6 +63,7 @@ export function VersionsTab() {
 
   const [channelFilter, setChannelFilter] = React.useState<VersionChannelFilter>('all');
   const [promoteTarget, setPromoteTarget] = React.useState<PublishedVersionRecord | null>(null);
+  const [promoteChannel, setPromoteChannel] = React.useState<'canary' | 'stable'>('stable');
   const [candidateRunId, setCandidateRunId] = React.useState('');
   const [candidateId, setCandidateId] = React.useState('');
   const [commitSha, setCommitSha] = React.useState('');
@@ -106,12 +107,20 @@ export function VersionsTab() {
 
   const openPromoteModal = React.useCallback((record: PublishedVersionRecord) => {
     setPromoteTarget(record);
-    setCandidateRunId(record.workflowRunId ?? '');
-    setCandidateId(record.githubReleaseTag ? `platform-${record.version}` : '');
+    setPromoteChannel(record.channel === 'candidate' ? 'canary' : 'stable');
+    const matchingCandidateRun = (runsData?.runs ?? []).find(
+      (r) =>
+        r.workflow === 'Release — build immutable candidate' &&
+        r.version === record.version &&
+        r.conclusion === 'success' &&
+        Boolean(r.candidateId),
+    );
+    setCandidateRunId(matchingCandidateRun?.runId ?? '');
+    setCandidateId(matchingCandidateRun?.candidateId ?? '');
     setCommitSha(record.commitSha && record.commitSha.length === 40 ? record.commitSha : '');
     setExpectedDigest('');
     setApprovedBy('');
-  }, []);
+  }, [runsData?.runs]);
 
   // Support deep-link from Release Reading Drawer (`?tab=versions&promote=<version>`)
   React.useEffect(() => {
@@ -173,14 +182,14 @@ export function VersionsTab() {
       }
       const digest = await computeBrowserPromoteDigest({
         version: promoteTarget.version,
-        target: 'stable',
+        target: promoteChannel,
         candidateRunId: candidateRunId.trim(),
         candidateId: candidateId.trim(),
         commit: commitSha.trim(),
         expectedDigest: expectedDigest.trim(),
       });
       const res = await promoteVersion({
-        target: 'stable',
+        target: promoteChannel,
         candidateRunId: candidateRunId.trim(),
         candidateId: candidateId.trim(),
         commit: commitSha.trim(),
@@ -191,7 +200,7 @@ export function VersionsTab() {
           approvedAt: new Date().toISOString(),
           planSha256: digest,
           commit: commitSha.trim(),
-          channel: 'stable',
+          channel: promoteChannel,
           versions: { platform: promoteTarget.version },
           digest,
         },
@@ -325,7 +334,7 @@ export function VersionsTab() {
           </UIButton>
           {canPromoteVersion(record) && (
             <UIButton size="small" onClick={() => openPromoteModal(record)}>
-              {t('versions.action.promote', undefined, 'Promote to Stable')}
+              {t('versions.action.promote', undefined, 'Promote')}
             </UIButton>
           )}
         </UISpace>
@@ -519,7 +528,7 @@ export function VersionsTab() {
                   </UIButton>
                   {canPromoteVersion(record) && (
                     <UIButton size="small" onClick={() => openPromoteModal(record)}>
-                      {t('versions.action.promote', undefined, 'Promote to Stable')}
+                      {t('versions.action.promote', undefined, 'Promote')}
                     </UIButton>
                   )}
                 </UISpace>
@@ -587,33 +596,74 @@ export function VersionsTab() {
         open={Boolean(promoteTarget)}
         title={t(
           'versions.promote.modalTitle',
-          { version: promoteTarget?.version ?? '' },
-          `Promote ${promoteTarget?.version ?? ''} to Stable?`,
+          { version: promoteTarget?.version ?? '', channel: channelLabel(promoteChannel) },
+          `Promote ${promoteTarget?.version ?? ''} to ${channelLabel(promoteChannel)}?`,
         )}
         onCancel={() => setPromoteTarget(null)}
         onOk={() => void promoteAction.run()}
         confirmLoading={promoteAction.isPending}
-        okText={t('versions.action.promote', undefined, 'Promote to Stable')}
+        okText={t(
+          'versions.promote.confirmAction',
+          { channel: channelLabel(promoteChannel) },
+          `Promote to ${channelLabel(promoteChannel)}`,
+        )}
         cancelText={t('common.cancel', undefined, 'Cancel')}
       >
         <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
           {promoteAction.error && (
             <UIAlert variant="error" showIcon message={formatErrorMessage(promoteAction.error)} />
           )}
+          <UIField
+            label={t('versions.promote.targetChannel', undefined, 'Target channel')}
+            hint={t(
+              'versions.promote.targetChannelHint',
+              undefined,
+              'Canary publishes to the prerelease channel. Stable updates production.',
+            )}
+          >
+            <UISegmented
+              value={promoteChannel}
+              onChange={(val) => setPromoteChannel(val as 'canary' | 'stable')}
+              options={[
+                { label: t('versions.channel.canary', undefined, 'Canary'), value: 'canary' },
+                { label: t('versions.channel.stable', undefined, 'Stable'), value: 'stable' },
+              ]}
+            />
+          </UIField>
           <UIField label={t('versions.promote.candidateRunId', undefined, 'Candidate build run ID')}>
-            <UIInput value={candidateRunId} onChange={setCandidateRunId} placeholder="51224047962" />
+            <UIInput
+              value={candidateRunId}
+              onChange={setCandidateRunId}
+              placeholder={t('versions.promote.candidateRunIdPlaceholder', undefined, 'e.g. 123456789')}
+            />
           </UIField>
           <UIField label={t('versions.promote.candidateId', undefined, 'Candidate ID')}>
-            <UIInput value={candidateId} onChange={setCandidateId} placeholder="platform-2.122.0-stable-..." />
+            <UIInput
+              value={candidateId}
+              onChange={setCandidateId}
+              placeholder={t('versions.promote.candidateIdPlaceholder', undefined, 'e.g. candidate-1.2.0-abc123')}
+            />
           </UIField>
           <UIField label={t('versions.promote.commit', undefined, 'Commit SHA (40 chars)')}>
-            <UIInput value={commitSha} onChange={setCommitSha} placeholder="09a93d9abd..." />
+            <UIInput
+              value={commitSha}
+              onChange={setCommitSha}
+              placeholder={t('versions.promote.commitPlaceholder', undefined, 'Full 40-character commit SHA')}
+            />
           </UIField>
           <UIField label={t('versions.promote.digest', undefined, 'Bundle SHA-256 digest')}>
-            <UIInput value={expectedDigest} onChange={setExpectedDigest} placeholder="64-char hex sha256" />
+            <UIInput
+              value={expectedDigest}
+              onChange={setExpectedDigest}
+              placeholder={t('versions.promote.digestPlaceholder', undefined, '64-character hex SHA-256')}
+            />
           </UIField>
           <UIField label={t('versions.promote.approvedBy', undefined, 'Approved by')}>
-            <UIInput value={approvedBy} onChange={setApprovedBy} placeholder="operator-name" />
+            <UIInput
+              value={approvedBy}
+              onChange={setApprovedBy}
+              placeholder={t('versions.promote.approvedByPlaceholder', undefined, 'e.g. alex@company.com')}
+            />
           </UIField>
         </UISpace>
       </UIModal>

@@ -57,6 +57,7 @@ run_stage 'Marketplace publish' timeout 20m \
     --artifacts-dir "$marketplace_artifacts" \
     --bundle-dir "$bundle" --candidate-id "$CANDIDATE_ID" --commit-sha "$COMMIT_SHA" \
     --run-id "$RUN_ID" --platform-version "$VERSION" --expected-registry "$marketplace_registry" \
+    --allow-canary-registry \
     --tag "$candidate_tag"
 run_stage 'remote listing' rsync --list-only "$remote"
 cp "$log" "$work/listing"
