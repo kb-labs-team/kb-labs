@@ -12,7 +12,7 @@ keywords: ["воркфлоу", "release manager", "commit плагин", "activi
 
 <StudioScreen
   id="workflows-runs"
-  route="/workflows"
+  route="/p/workflows/runs"
   title="Воркфлоу, запуски и подтверждения"
   layout="table"
   highlights="Шаблоны релизов (dry-run, hotfix, full-release) и свои YAML-воркфлоу|Живая лента запусков, логи шагов и фильтры по статусу|Подтверждения прямо из Activity Center, синхронизированные с CLI"
@@ -24,7 +24,7 @@ keywords: ["воркфлоу", "release manager", "commit плагин", "activi
 <Tabs syncKey="interface">
   <Tab label="Studio">
     - **План коммита:** откройте `/p/commit`, чтобы проверить сгруппированные коммиты в режиме предпросмотра перед применением.
-    - **Шаблоны релизов:** в `/p/release` (или `/workflows`) доступны `dry-run`, `hotfix` и `full-release`. Шаблон `dry-run` работает в любом обычном JS/TS-репозитории без специальной настройки.
+    - **Шаблоны релизов:** в `/p/release` (или `/p/workflows/runs`) доступны `dry-run`, `hotfix` и `full-release`. Шаблон `dry-run` работает в любом обычном JS/TS-репозитории без специальной настройки.
     - **Подтверждения:** шаги с `builtin:approval` ставят запуск на паузу и создают карточку в **Activity Center** — одно решение сразу применяется и в CLI, и в Studio.
   </Tab>
   <Tab label="CLI">

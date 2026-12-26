@@ -187,6 +187,14 @@ test('candidate preflight stages Marketplace bytes after the exact platform cand
   assert.match(source.slice(marketplaceStage), /--platform-version/);
 });
 
+test('release-candidate-post-build passes canary delivery registry to prepare-release-index', () => {
+  const postBuild = readFileSync(new URL('./release-candidate-post-build.sh', import.meta.url), 'utf8');
+  assert.match(postBuild, /if \[\[ "\$FLOW" == platform && "\$CHANNEL" == canary \]\]; then/);
+  assert.match(postBuild, /platformFlowPolicies\.platform\.deliveryTargets\.canary\.registry/);
+  assert.match(postBuild, /--registry "\$canary_registry" --marketplace-source-url "\$canary_registry"/);
+  assert.match(postBuild, /"\$\{registry_args\[@\]\}"/);
+});
+
 test('release preflight runs registry transition regressions after building release tooling', () => {
   const source = readFileSync(scriptPath, 'utf8');
   const releaseBuild = source.indexOf('run_step ./tools/kb-devkit/kb-devkit run build --packages');
