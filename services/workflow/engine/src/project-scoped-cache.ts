@@ -14,8 +14,19 @@ export function workflowProjectCacheKey(projectId: string, key: string): string 
 
 /** Restricts every workflow-engine cache operation to its registered project. */
 export class ProjectScopedCache implements ICache {
+  readonly refreshIfEquals?: (key: string, expectedValue: unknown, ttl?: number) => Promise<boolean>
+  readonly deleteIfEquals?: (key: string, expectedValue: unknown) => Promise<boolean>
+
   constructor(private readonly cache: ICache, private readonly projectId: string) {
     requireWorkflowProjectId(projectId)
+    if (typeof cache.refreshIfEquals === 'function') {
+      this.refreshIfEquals = (key, expectedValue, ttl) =>
+        this.cache.refreshIfEquals!(this.key(key), expectedValue, ttl)
+    }
+    if (typeof cache.deleteIfEquals === 'function') {
+      this.deleteIfEquals = (key, expectedValue) =>
+        this.cache.deleteIfEquals!(this.key(key), expectedValue)
+    }
   }
 
   get<T>(key: string): Promise<T | null> {

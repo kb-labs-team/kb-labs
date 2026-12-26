@@ -132,6 +132,29 @@ export class CacheProxy extends RemoteAdapter<ICache, CacheIPCOperation> impleme
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
     return (await this.callRemote('setIfNotExists', [key, value, ttl])) as boolean;
   }
+
+  /**
+   * Extend a key's TTL only if its current non-expired value equals `expectedValue`.
+   *
+   * @param key - Cache key
+   * @param expectedValue - Expected current value
+   * @param ttl - Time to live in milliseconds (optional)
+   * @returns true if refreshed, false otherwise
+   */
+  async refreshIfEquals(key: string, expectedValue: unknown, ttl?: number): Promise<boolean> {
+    return (await this.callRemote('refreshIfEquals', [key, expectedValue, ttl])) as boolean;
+  }
+
+  /**
+   * Delete a key only if its current non-expired value equals `expectedValue`.
+   *
+   * @param key - Cache key
+   * @param expectedValue - Expected current value
+   * @returns true if deleted, false otherwise
+   */
+  async deleteIfEquals(key: string, expectedValue: unknown): Promise<boolean> {
+    return (await this.callRemote('deleteIfEquals', [key, expectedValue])) as boolean;
+  }
 }
 
 /**

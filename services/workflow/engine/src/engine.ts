@@ -1508,10 +1508,22 @@ export class WorkflowEngine {
       }
     }
     let startedJob: JobRun | null = null
-    let runTransitionedFromQueued = false
+    interface JobStartRollbackSnapshot {
+      previousJobStatus: JobRun['status']
+      previousJobStartedAt: string | undefined
+      previousJobEventSequence: number
+      previousJobExecutionOwnerId: string | undefined
+      previousJobError: JobRun['error']
+      previousJobFinishedAt: string | undefined
+      previousRetryIntent: JobRun['retryIntent'] | undefined
+      previousFailedStep: StepRun | undefined
+      claimedEventSequence: number
+      runTransitionedFromQueued: boolean
+    }
+    const rollbackBox: { snapshot: JobStartRollbackSnapshot | null } = { snapshot: null }
     const persistStart = () => this.stateStore.updateRunIfRetrying(runId, (run) => {
       startedJob = null
-      runTransitionedFromQueued = false
+      rollbackBox.snapshot = null
       if (!this.ownsRun(run) || run.activityControlState || isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find((candidate) => candidate.id === jobId)
       // Gate skip re-enqueues the current running job so its loop can continue
@@ -1520,6 +1532,18 @@ export class WorkflowEngine {
       if (!job || job.blocked || job.recoveryPending || this.jobHasUnknownOutcome(job)) { return false }
       if (this.options.documentDatabase && job.status === 'queued' && queuedSequence !== undefined
           && queuedSequence !== job.eventSequence) { return false }
+      const snapshot: JobStartRollbackSnapshot = {
+        previousJobStatus: job.status,
+        previousJobStartedAt: job.startedAt,
+        previousJobEventSequence: job.eventSequence,
+        previousJobExecutionOwnerId: job.executionOwnerId,
+        previousJobError: job.error ? structuredClone(job.error) : undefined,
+        previousJobFinishedAt: job.finishedAt,
+        previousRetryIntent: job.retryIntent ? structuredClone(job.retryIntent) : undefined,
+        previousFailedStep: undefined,
+        claimedEventSequence: run.eventSequence,
+        runTransitionedFromQueued: false,
+      }
       if (retryAttempt !== undefined) {
         if (!this.options.documentDatabase || !hasPendingWorkflowRetry(job)
             || job.retryIntent.attempt !== retryAttempt || job.retryIntent.dueAt > Date.now()) { return false }
@@ -1527,6 +1551,7 @@ export class WorkflowEngine {
         if (intent.failedStepId) {
           const step = job.steps.find((candidate) => candidate.id === intent.failedStepId)
           if (!step || step.status !== 'failed') { return false }
+          snapshot.previousFailedStep = structuredClone(step)
           // Reopen only the step that failed this attempt. Earlier successes and
           // their outputs remain available to the retry.
           step.status = 'queued'
@@ -1568,8 +1593,9 @@ export class WorkflowEngine {
         assertTransition('run', run.status, 'running')
         run.status = 'running'
         run.startedAt ??= startedAt
-        runTransitionedFromQueued = true
+        snapshot.runTransitionedFromQueued = true
       }
+      rollbackBox.snapshot = snapshot
       return true
     })
     const admission = this.options.projectAdmission
@@ -1585,41 +1611,91 @@ export class WorkflowEngine {
     }
     if (!startedJob) { return false }
     if (this.options.documentDatabase && concurrencyGroup) {
+      const rollbackFailedStart = async (): Promise<void> => {
+        const snapshot = rollbackBox.snapshot
+        if (snapshot) {
+          await this.stateStore.updateRunIfRetrying(runId, (run) => {
+            const candidateJob = run.jobs.find((candidate) => candidate.id === jobId)
+            if (
+              !candidateJob
+              || candidateJob.status !== 'running'
+              || candidateJob.executionOwnerId !== this.instanceId
+              || candidateJob.eventSequence !== snapshot.claimedEventSequence
+            ) {
+              return false
+            }
+            const stepsUnmodified = snapshot.previousFailedStep
+              ? (() => {
+                  const currentStep = candidateJob.steps.find((step) => step.id === snapshot.previousFailedStep!.id)
+                  return Boolean(
+                    currentStep
+                    && currentStep.status === 'queued'
+                    && currentStep.eventSequence === snapshot.claimedEventSequence,
+                  )
+                })()
+              : snapshot.previousJobStatus === 'queued'
+                ? candidateJob.steps.every((step) => step.status === 'queued')
+                : true
+            if (!stepsUnmodified) {
+              return false
+            }
+            if (candidateJob.status !== snapshot.previousJobStatus) {
+              assertTransition('job', candidateJob.status, snapshot.previousJobStatus)
+              candidateJob.status = snapshot.previousJobStatus
+            }
+            candidateJob.executionOwnerId = snapshot.previousJobExecutionOwnerId
+            candidateJob.startedAt = snapshot.previousJobStartedAt
+            candidateJob.finishedAt = snapshot.previousJobFinishedAt
+            candidateJob.error = snapshot.previousJobError ? structuredClone(snapshot.previousJobError) : undefined
+            candidateJob.eventSequence = snapshot.previousJobEventSequence
+            candidateJob.retryIntent = snapshot.previousRetryIntent
+              ? structuredClone(snapshot.previousRetryIntent)
+              : undefined
+            if (snapshot.previousFailedStep) {
+              const stepIdx = candidateJob.steps.findIndex((step) => step.id === snapshot.previousFailedStep!.id)
+              if (stepIdx !== -1) {
+                candidateJob.steps[stepIdx] = structuredClone(snapshot.previousFailedStep)
+              }
+            }
+            if (
+              snapshot.runTransitionedFromQueued
+              && run.status === 'running'
+              && run.jobs.every((candidate) =>
+                candidate.status === 'queued'
+                || candidate.status === 'cancelled'
+                || candidate.status === 'skipped',
+              )
+            ) {
+              assertTransition('run', run.status, 'queued', { allowReset: true })
+              run.status = 'queued'
+              run.startedAt = undefined
+            }
+            return true
+          })
+        }
+        this.activeConcurrencyRuns.delete(runId)
+      }
       // Fence against ownership loss between the preliminary getActiveRun check
       // and durable persistence of job.status = 'running'.
-      const stillOwnsLease = await this.concurrency.refreshExisting(concurrencyGroup, runId)
+      let stillOwnsLease: boolean
+      try {
+        stillOwnsLease = await this.concurrency.refreshExisting(concurrencyGroup, runId)
+      } catch (error) {
+        try {
+          await rollbackFailedStart()
+        } catch (rollbackError) {
+          this.activeConcurrencyRuns.delete(runId)
+          this.logger.warn('Failed to roll back job start after concurrency lease refresh error', {
+            runId,
+            jobId,
+            concurrencyGroup,
+            error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+          })
+        }
+        throw error
+      }
       if (!stillOwnsLease) {
-        await this.stateStore.updateRunIfRetrying(runId, (run) => {
-          const candidateJob = run.jobs.find((candidate) => candidate.id === jobId)
-          if (
-            !candidateJob
-            || candidateJob.status !== 'running'
-            || candidateJob.executionOwnerId !== this.instanceId
-            || !candidateJob.steps.every((step) => step.status === 'queued')
-          ) {
-            return false
-          }
-          assertTransition('job', candidateJob.status, 'queued')
-          candidateJob.status = 'queued'
-          candidateJob.executionOwnerId = undefined
-          candidateJob.startedAt = undefined
-          candidateJob.eventSequence = run.eventSequence
-          if (
-            runTransitionedFromQueued
-            && run.status === 'running'
-            && run.jobs.every((candidate) =>
-              candidate.status === 'queued'
-              || candidate.status === 'cancelled'
-              || candidate.status === 'skipped',
-            )
-          ) {
-            assertTransition('run', run.status, 'queued', { allowReset: true })
-            run.status = 'queued'
-            run.startedAt = undefined
-          }
-          return true
-        })
-        this.activeConcurrencyRuns.delete(runId)
+        await rollbackFailedStart()
         return false
       }
     }
@@ -2520,7 +2596,7 @@ export class WorkflowEngine {
         }
       }
       const ready = await this.stateStore.getRun(runId)
-      if (!ready) { continue }
+      if (!ready || isTerminal(ready.status, 'run')) { continue }
       // Restore expired concurrency group ownership for active or parked runs
       // even when they currently have no queued jobs to dispatch (`V2-01-C`).
       const concurrencyGroup = ready.metadata?.concurrencyGroup
@@ -2528,9 +2604,14 @@ export class WorkflowEngine {
       if (concurrencyGroup) {
         activeRunIdForGroup = await this.concurrency.getActiveRun(concurrencyGroup)
         if (!activeRunIdForGroup && this.isRunActiveOrParked(ready)) {
-          if (await this.concurrency.acquire(concurrencyGroup, ready.id)) {
+          if (await this.acquireRecoveryLease(concurrencyGroup, ready.id, true)) {
             activeRunIdForGroup = ready.id
+            this.activeConcurrencyRuns.set(ready.id, concurrencyGroup)
           } else {
+            const rechecked = await this.stateStore.getRun(ready.id)
+            if (!rechecked || isTerminal(rechecked.status, 'run')) {
+              continue
+            }
             activeRunIdForGroup = await this.concurrency.getActiveRun(concurrencyGroup)
           }
         }
@@ -2638,21 +2719,35 @@ export class WorkflowEngine {
       }
 
       const activeOrParked = groupRuns.find((candidate) => this.isRunActiveOrParked(candidate))
+      let eligibleQueuedCandidates = queuedCandidates
       if (activeOrParked) {
-        const acquired = await this.concurrency.acquire(group, activeOrParked.id)
+        const acquired = await this.acquireRecoveryLease(group, activeOrParked.id, true)
         if (acquired) {
           this.activeConcurrencyRuns.set(activeOrParked.id, group)
-        }
-        for (const candidate of queuedCandidates) {
-          if (candidate.id !== activeOrParked.id) {
-            await this.concurrency.enqueue(group, candidate.id)
+          for (const candidate of queuedCandidates) {
+            if (candidate.id !== activeOrParked.id) {
+              await this.concurrency.enqueue(group, candidate.id)
+            }
           }
+          continue
         }
-        continue
+        const refreshedOwner = await this.concurrency.getActiveRun(group)
+        if (refreshedOwner !== null) {
+          for (const candidate of queuedCandidates) {
+            if (candidate.id !== refreshedOwner) {
+              await this.concurrency.enqueue(group, candidate.id)
+            }
+          }
+          continue
+        }
+        eligibleQueuedCandidates = queuedCandidates.filter((candidate) => candidate.id !== activeOrParked.id)
+        if (eligibleQueuedCandidates.length === 0) {
+          continue
+        }
       }
 
       const queuedOrder = await this.concurrency.peekQueue(group)
-      const byId = new Map(queuedCandidates.map((candidate) => [candidate.id, candidate]))
+      const byId = new Map(eligibleQueuedCandidates.map((candidate) => [candidate.id, candidate]))
       let winner: WorkflowRun | undefined
       for (const queuedId of queuedOrder) {
         const match = byId.get(queuedId)
@@ -2661,7 +2756,7 @@ export class WorkflowEngine {
           break
         }
       }
-      const sortedCandidates = [...queuedCandidates].sort((a, b) => {
+      const sortedCandidates = [...eligibleQueuedCandidates].sort((a, b) => {
         const aTime = Date.parse(a.queuedAt ?? a.createdAt ?? '')
         const bTime = Date.parse(b.queuedAt ?? b.createdAt ?? '')
         const aMs = Number.isFinite(aTime) ? aTime : 0
@@ -2678,10 +2773,11 @@ export class WorkflowEngine {
         continue
       }
 
-      const acquired = await this.concurrency.acquire(group, winner.id)
+      const acquired = await this.acquireRecoveryLease(group, winner.id)
       if (!acquired) {
         continue
       }
+      this.activeConcurrencyRuns.set(winner.id, group)
       await this.concurrency.removeFromQueue(group, winner.id)
       const queuedSet = new Set(queuedOrder)
       for (const candidate of sortedCandidates) {
@@ -2705,6 +2801,45 @@ export class WorkflowEngine {
         throw error
       }
     }
+  }
+
+  private async acquireRecoveryLease(
+    group: string,
+    runId: string,
+    requireActiveOrParked = false,
+  ): Promise<boolean> {
+    const before = await this.stateStore.getRun(runId)
+    if (
+      !before
+      || isTerminal(before.status, 'run')
+      || !this.ownsRun(before)
+      || (requireActiveOrParked && !this.isRunActiveOrParked(before))
+    ) {
+      return false
+    }
+    const acquired = await this.concurrency.acquire(group, runId)
+    if (!acquired) {
+      return false
+    }
+    let after: WorkflowRun | null
+    try {
+      after = await this.stateStore.getRun(runId)
+    } catch (error) {
+      await this.releaseSafely(group, runId)
+      this.activeConcurrencyRuns.delete(runId)
+      throw error
+    }
+    if (
+      !after
+      || isTerminal(after.status, 'run')
+      || !this.ownsRun(after)
+      || (requireActiveOrParked && !this.isRunActiveOrParked(after))
+    ) {
+      await this.releaseSafely(group, runId)
+      this.activeConcurrencyRuns.delete(runId)
+      return false
+    }
+    return true
   }
 
   private isRunActiveOrParked(run: WorkflowRun): boolean {

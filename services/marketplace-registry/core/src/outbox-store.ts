@@ -304,6 +304,40 @@ export class MarketplaceOutboxStore {
   }
 
   /**
+   * Insert-only variant of `activateStaged()` that reports whether a new
+   * `pending/` record was created.
+   */
+  async activateStagedWithStatus(
+    idempotencyKey: string,
+    authoritative?: ActivateStagedOptions,
+  ): Promise<{ record: OutboxRecordWithRetry; created: boolean }> {
+    return this.activateStagedInternal(idempotencyKey, authoritative);
+  }
+
+  /**
+   * Return the deterministic storage record ID for an `idempotencyKey`.
+   */
+  recordIdForKey(idempotencyKey: string): string {
+    return this.idFromKey(idempotencyKey);
+  }
+
+  /**
+   * Return existing outbox record IDs in `pending/` and `dispatched/` so
+   * callers reconciling external authoritative markers can skip already-known
+   * keys without per-record reads.
+   */
+  async listKnownActiveOrDispatchedIds(): Promise<Set<string>> {
+    const [dispatchedIds, pendingIds] = await Promise.all([
+      this.listIds(this.dispatchedPrefix),
+      this.listIds(this.pendingPrefix),
+    ]);
+    for (const id of pendingIds) {
+      dispatchedIds.add(id);
+    }
+    return dispatchedIds;
+  }
+
+  /**
    * Reconcile `'staged'` intents against durable state.
    * Confirmed intents are promoted to `'pending'` via insert-only creation
    * (binding payload/createdAt to authoritative committed metadata when returned).
@@ -699,11 +733,9 @@ export class MarketplaceOutboxStore {
       if (existingPending) {
         return existingPending;
       }
-      if (status === 'staged') {
-        const existingStaged = await this.readStagedRecord(id);
-        if (existingStaged) {
-          return existingStaged;
-        }
+      const existingStaged = await this.readStagedRecord(id);
+      if (existingStaged) {
+        return existingStaged;
       }
 
       const record: OutboxRecordWithRetry = {

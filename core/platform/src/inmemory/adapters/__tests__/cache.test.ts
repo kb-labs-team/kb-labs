@@ -201,6 +201,39 @@ describe('InMemoryCache', () => {
     });
   });
 
+  describe('deleteIfEquals', () => {
+    it('returns false for missing keys', async () => {
+      expect(await cache.deleteIfEquals('missing', 'owner-a')).toBe(false);
+      expect(cache.size).toBe(0);
+    });
+
+    it('returns false and leaves value untouched when current value differs', async () => {
+      await cache.set('k', 'owner-b', 1000);
+      expect(await cache.deleteIfEquals('k', 'owner-a')).toBe(false);
+      expect(await cache.get('k')).toBe('owner-b');
+    });
+
+    it('deletes key and returns true when current live value matches', async () => {
+      await cache.set('k', 'owner-a', 1000);
+      expect(await cache.deleteIfEquals('k', 'owner-a')).toBe(true);
+      expect(await cache.get('k')).toBeNull();
+      expect(cache.size).toBe(0);
+    });
+
+    it('returns false and evicts expired entry even when value matches', async () => {
+      vi.useFakeTimers();
+      try {
+        await cache.set('k', 'owner-a', 1000);
+        vi.advanceTimersByTime(1001);
+        expect(await cache.deleteIfEquals('k', 'owner-a')).toBe(false);
+        expect(await cache.get('k')).toBeNull();
+        expect(cache.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('size', () => {
     it('reflects current entry count', async () => {
       expect(cache.size).toBe(0);

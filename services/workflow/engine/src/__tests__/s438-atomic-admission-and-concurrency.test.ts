@@ -1741,4 +1741,314 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     await engine.cancelRun(runId)
     await engine.dispose()
   })
+
+  // case: V2-01-B (Astra v9 P1-1 queued run cancelled right before reconcile reads owner)
+  it('does not resurrect cancelled queued ownership across reconcileAbandonedRuns passes', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const origGetActiveRun = engineConcurrency.getActiveRun.bind(engineConcurrency)
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p11-q-a',
+        concurrencyGroup: 'v9-p11-q-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+
+    // Simulate expired/missing lease so reconciliation considers re-acquiring A.
+    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-q-grp` })
+    expect(await engineConcurrency.getActiveRun('v9-p11-q-grp')).toBeNull()
+
+    let cancelledInGap = false
+    const getActiveSpy = vi.spyOn(engineConcurrency, 'getActiveRun').mockImplementation(async (group) => {
+      if (!cancelledInGap && group === 'v9-p11-q-grp') {
+        cancelledInGap = true
+        await engine.cancelRun(runA.id)
+      }
+      return origGetActiveRun(group)
+    })
+
+    for (let i = 0; i < 3; i += 1) {
+      await engine.reconcileAbandonedRuns()
+    }
+    getActiveSpy.mockRestore()
+
+    expect(cancelledInGap).toBe(true)
+    expect((await engine.getRun(runA.id))?.status).toBe('cancelled')
+    expect(await engineConcurrency.getActiveRun('v9-p11-q-grp')).toBeNull()
+
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p11-q-b',
+        concurrencyGroup: 'v9-p11-q-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun('v9-p11-q-grp')).toBe(admittedB.run!.id)
+
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v9 P1-1 running run cancelled right before cleanupStaleRuns acquires)
+  it('does not resurrect cancelled running ownership during cleanupStaleRuns', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const origGetActiveRun = engineConcurrency.getActiveRun.bind(engineConcurrency)
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p11-r-a',
+        concurrencyGroup: 'v9-p11-r-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
+
+    // Remove lease so cleanupStaleRuns enters the active/parked reacquisition path.
+    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-r-grp` })
+    expect(await engineConcurrency.getActiveRun('v9-p11-r-grp')).toBeNull()
+
+    let cancelledInGap = false
+    const getActiveSpy = vi.spyOn(engineConcurrency, 'getActiveRun').mockImplementation(async (group) => {
+      if (!cancelledInGap && group === 'v9-p11-r-grp') {
+        cancelledInGap = true
+        await engine.cancelRun(runA.id)
+      }
+      return origGetActiveRun(group)
+    })
+
+    await engine.cleanupStaleRuns()
+    getActiveSpy.mockRestore()
+
+    expect(cancelledInGap).toBe(true)
+    expect((await engine.getRun(runA.id))?.status).toBe('cancelled')
+    expect(await engineConcurrency.getActiveRun('v9-p11-r-grp')).toBeNull()
+
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p11-r-b',
+        concurrencyGroup: 'v9-p11-r-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun('v9-p11-r-grp')).toBe(admittedB.run!.id)
+
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-B (Astra v9 P1-1 post-acquire re-read releases lease cancelled inside acquire gap)
+  it('releases recovery lease immediately when run is cancelled right before acquire finishes', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+    const engineConcurrency = (engine as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const origAcquire = engineConcurrency.acquire.bind(engineConcurrency)
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p11-gap-a',
+        concurrencyGroup: 'v9-p11-gap-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    expect(await engine.markJobStarted(runA.id, runA.jobs[0]!.id)).toBe(true)
+
+    await docs.deleteMany('workflow_concurrency_leases', { group: `${PROJECT_ID}:v9-p11-gap-grp` })
+
+    let cancelledDuringAcquire = false
+    const acquireSpy = vi.spyOn(engineConcurrency, 'acquire').mockImplementation(async (group, runId, opts) => {
+      if (!cancelledDuringAcquire && group === 'v9-p11-gap-grp' && runId === runA.id) {
+        cancelledDuringAcquire = true
+        await engine.cancelRun(runA.id)
+      }
+      return origAcquire(group, runId, opts)
+    })
+
+    await engine.cleanupStaleRuns()
+    acquireSpy.mockRestore()
+
+    expect(cancelledDuringAcquire).toBe(true)
+    expect((await engine.getRun(runA.id))?.status).toBe('cancelled')
+    expect(await engineConcurrency.getActiveRun('v9-p11-gap-grp')).toBeNull()
+
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p11-gap-b',
+        concurrencyGroup: 'v9-p11-gap-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+    expect(await engineConcurrency.getActiveRun('v9-p11-gap-grp')).toBe(admittedB.run!.id)
+
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-C (Astra v9 P1-2 transient throw at post-persistence lease refresh barrier)
+  it('rolls back markJobStarted on transient refreshExisting error so redelivery starts and completes run A', async () => {
+    const docs = createInMemoryDocumentDatabase()
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+      documentDatabase: docs,
+    })
+
+    const admittedA = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p12-a',
+        concurrencyGroup: 'v9-p12-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedA.status).toBe('admitted')
+    const runA = admittedA.run!
+    const jobA = runA.jobs[0]!
+
+    const entry = await engine.nextJob(AbortSignal.timeout(500))
+    expect(entry?.runId).toBe(runA.id)
+    expect(entry?.jobId).toBe(jobA.id)
+
+    // Inject a single transient updateOne() failure on workflow_concurrency_leases.
+    const originalUpdateOne = docs.updateOne.bind(docs)
+    let injectedThrow = false
+    docs.updateOne = async (collection, filter, update, options) => {
+      if (!injectedThrow && collection === 'workflow_concurrency_leases') {
+        injectedThrow = true
+        throw new Error('transient concurrency lease updateOne failure')
+      }
+      return originalUpdateOne(collection, filter, update, options)
+    }
+
+    await expect(
+      engine.markJobStarted(runA.id, jobA.id, undefined, undefined, entry!.queuedSequence ?? -1),
+    ).rejects.toThrow('transient concurrency lease updateOne failure')
+    expect(injectedThrow).toBe(true)
+
+    // Job and run must roll back cleanly to queued (NOT stranded running).
+    const afterFailure = await engine.getRun(runA.id)
+    expect(afterFailure?.status).toBe('queued')
+    expect(afterFailure?.startedAt).toBeUndefined()
+    expect(afterFailure?.jobs[0]?.status).toBe('queued')
+    expect(afterFailure?.jobs[0]?.executionOwnerId).toBeUndefined()
+    expect(afterFailure?.jobs[0]?.startedAt).toBeUndefined()
+    expect(afterFailure?.jobs[0]?.eventSequence).toBe(entry!.queuedSequence)
+
+    // Follow worker.ts error path: reschedule original entry and redeliver it.
+    await engine.rescheduleJob(entry!, 0)
+    const redelivered = await engine.nextJob(AbortSignal.timeout(500))
+    expect(redelivered?.runId).toBe(runA.id)
+    expect(redelivered?.queuedSequence).toBe(entry!.queuedSequence)
+
+    expect(
+      await engine.markJobStarted(runA.id, jobA.id, undefined, undefined, redelivered!.queuedSequence ?? -1),
+    ).toBe(true)
+    await engine.markJobCompleted(runA.id, jobA.id)
+    await engine.finalizeRun(runA.id, 'success')
+
+    const completedA = await engine.getRun(runA.id)
+    expect(completedA?.status).toBe('success')
+
+    // Subsequent skip run B must be admitted cleanly once A finishes.
+    const admittedB = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'v9-p12-b',
+        concurrencyGroup: 'v9-p12-grp',
+        concurrencyPolicy: 'skip',
+      }),
+    )
+    expect(admittedB.status).toBe('admitted')
+
+    docs.updateOne = originalUpdateOne
+    await engine.cancelRun(admittedB.run!.id)
+    await engine.dispose()
+  })
+
+  // case: V2-01-C (Astra v9 §4 cache-only engines share atomic refreshIfEquals and deleteIfEquals through ProjectScopedCache)
+  it('preserves atomic refreshIfEquals and deleteIfEquals across two WorkflowEngines sharing one InMemoryCache', async () => {
+    const sharedCache = new InMemoryCache()
+    const engineA = new WorkflowEngine({
+      cache: sharedCache,
+      storage: new InMemoryStorage(),
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+    })
+    const engineB = new WorkflowEngine({
+      cache: sharedCache,
+      storage: new InMemoryStorage(),
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+    })
+
+    const concurrencyA = (engineA as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const concurrencyB = (engineB as unknown as { concurrency: ConcurrencyManager }).concurrency
+    const refreshSpy = vi.spyOn(sharedCache, 'refreshIfEquals')
+    const deleteSpy = vi.spyOn(sharedCache, 'deleteIfEquals')
+
+    expect(await concurrencyA.acquire('shared-grp', 'run-A', { ttlMs: 5_000 })).toBe(true)
+
+    // Release A, acquire B, then attempt stale refreshExisting from A.
+    await concurrencyA.release('shared-grp', 'run-A')
+    expect(deleteSpy).toHaveBeenCalledTimes(1)
+    expect(await concurrencyB.acquire('shared-grp', 'run-B', { ttlMs: 5_000 })).toBe(true)
+
+    expect(await concurrencyA.refreshExisting('shared-grp', 'run-A', { ttlMs: 5_000 })).toBe(false)
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+    expect(await concurrencyB.getActiveRun('shared-grp')).toBe('run-B')
+
+    // Stale release from A must NOT delete B's lease.
+    await concurrencyA.release('shared-grp', 'run-A')
+    expect(deleteSpy).toHaveBeenCalledTimes(2)
+    expect(await concurrencyB.getActiveRun('shared-grp')).toBe('run-B')
+    expect(await concurrencyA.getActiveRun('shared-grp')).toBe('run-B')
+
+    refreshSpy.mockRestore()
+    deleteSpy.mockRestore()
+    await engineA.dispose()
+    await engineB.dispose()
+  })
 })

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ConcurrencyManager } from '../concurrency-manager.js';
+import { ProjectScopedCache } from '../project-scoped-cache.js';
 import type { ICache } from '@kb-labs/core-platform';
 import { InMemoryCache, createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -266,5 +267,62 @@ describe('ConcurrencyManager (document-backed cross-replica leases)', () => {
     await mgrB.release('grp', 'run-B');
     expect(await mgrB.refreshExisting('grp', 'run-B', { ttlMs: 5_000 })).toBe(false);
     expect(await mgrB.getActiveRun('grp')).toBeNull();
+  });
+
+  // case: V2-01-C (Astra v9 §4 stale release must preserve B's replacement lease via deleteIfEquals)
+  it('preserves replacement lease when stale release runs after B acquires via deleteIfEquals', async () => {
+    const shared = new InMemoryCache();
+    const logger = new NoOpLogger();
+    const scopedA = new ProjectScopedCache(shared, 'proj-shared');
+    const scopedB = new ProjectScopedCache(shared, 'proj-shared');
+
+    expect(typeof scopedA.refreshIfEquals).toBe('function');
+    expect(typeof scopedA.deleteIfEquals).toBe('function');
+
+    const mgrA = new ConcurrencyManager(scopedA, logger);
+    const mgrB = new ConcurrencyManager(scopedB, logger);
+
+    expect(await mgrA.acquire('grp', 'run-A', { ttlMs: 5_000 })).toBe(true);
+
+    // Pause A's release right before deleteIfEquals executes so B acquires first.
+    let markPaused!: () => void;
+    const releasePaused = new Promise<void>((resolve) => {
+      markPaused = resolve;
+    });
+    let resumeRelease!: () => void;
+    const releaseGate = new Promise<void>((resolve) => {
+      resumeRelease = resolve;
+    });
+    const origDeleteIfEquals = shared.deleteIfEquals.bind(shared);
+    let intercepted = false;
+    shared.deleteIfEquals = async (key, expected) => {
+      if (!intercepted && expected === 'run-A') {
+        intercepted = true;
+        markPaused();
+        await releaseGate;
+      }
+      return origDeleteIfEquals(key, expected);
+    };
+
+    const releasePromise = mgrA.release('grp', 'run-A');
+    await releasePaused;
+
+    // Simulate A's lease expiring and B taking ownership before A's stale delete executes.
+    await scopedB.set('kb:concurrency:grp', 'run-B', 5_000);
+    expect(await mgrB.getActiveRun('grp')).toBe('run-B');
+
+    resumeRelease();
+    await releasePromise;
+    expect(intercepted).toBe(true);
+    expect(await mgrB.getActiveRun('grp')).toBe('run-B');
+    expect(await mgrA.getActiveRun('grp')).toBe('run-B');
+  });
+
+  // case: V2-01-C (Astra v9 §4 ProjectScopedCache leaves optional atomic methods undefined when absent)
+  it('ProjectScopedCache leaves refreshIfEquals and deleteIfEquals undefined when underlying cache lacks them', () => {
+    const basicCache = new MockCache();
+    const scoped = new ProjectScopedCache(basicCache, 'proj-basic');
+    expect(scoped.refreshIfEquals).toBeUndefined();
+    expect(scoped.deleteIfEquals).toBeUndefined();
   });
 });

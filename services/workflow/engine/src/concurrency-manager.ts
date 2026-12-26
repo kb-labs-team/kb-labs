@@ -88,7 +88,8 @@ export interface ConcurrencyManagerOptions extends AcquireOptions {
    * Optional authoritative document database for atomic cross-replica leases.
    * When omitted, lease operations fall back to ICache. Cache-only mode is
    * single-process unless the ICache adapter implements atomic `refreshIfEquals`
-   * alongside `setIfNotExists`; multi-replica automation requires `docs`.
+   * and `deleteIfEquals` alongside `setIfNotExists`; multi-replica automation
+   * requires `docs`.
    */
   docs?: IDocumentDatabase
   /** Optional namespace prefix for lease group keys when multiple engines share `docs`. */
@@ -486,6 +487,13 @@ export class ConcurrencyManager {
 
     // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
+    if (typeof this.cache.deleteIfEquals === 'function') {
+      const deleted = await this.cache.deleteIfEquals(key, runId)
+      if (deleted) {
+        this.logger.debug('Concurrency lock released', { group, runId })
+      }
+      return
+    }
     await withCacheKeyLock(this.cache, key, async () => {
       const current = await this.cache.get<string>(key)
       if (current === runId) {
