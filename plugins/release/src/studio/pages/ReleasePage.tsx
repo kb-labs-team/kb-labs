@@ -131,10 +131,10 @@ function ReleasePage() {
   const scopeOptions = React.useMemo(
     () =>
       scopesData?.scopes?.map((s) => ({
-        label: s.id === 'root' ? 'Platform' : s.name,
+        label: s.id === 'root' ? (s.name || t('page.scope.workspace', undefined, 'Workspace')) : s.name,
         value: s.id,
       })) ?? [],
-    [scopesData?.scopes],
+    [scopesData?.scopes, t],
   );
 
   const tabs = (

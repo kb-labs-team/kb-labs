@@ -53,6 +53,40 @@ test('candidate workflow makes delivery opt-in after immutable upload', async ()
   assert.equal(delivery.run, 'bash scripts/deliver-canary-ci.sh');
 });
 
+// case: S-407.6
+test('deliver-canary-ci.sh passes --allow-canary-registry and release-deliver-canary.yml delivers existing immutable candidates', async () => {
+  const script = readFileSync(new URL('./deliver-canary-ci.sh', import.meta.url), 'utf8');
+  assert.match(script, /deliver-marketplace-candidate\.mjs[\s\S]*--allow-canary-registry/);
+
+  const yaml = (await import('js-yaml')).default;
+  const workflow = yaml.load(readFileSync(new URL('../.github/workflows/release-deliver-canary.yml', import.meta.url), 'utf8'));
+  assert.equal(workflow.name, 'Release — deliver immutable canary');
+  for (const input of ['candidate_run_id', 'candidate_id', 'expected_digest', 'commit_sha', 'flow', 'version', 'channel']) {
+    assert.ok(workflow.on.workflow_dispatch.inputs[input], `missing input ${input}`);
+  }
+  const job = workflow.jobs['deliver-canary'];
+  assert.ok(job, 'deliver-canary job must exist');
+  const checkoutIdx = job.steps.findIndex(step => String(step.uses ?? '').startsWith('actions/checkout@'));
+  assert.ok(checkoutIdx >= 0, 'checkout step must exist');
+  assert.equal(job.steps[checkoutIdx].with.ref, '${{ github.sha }}', 'delivery code must come from trusted workflow ref');
+  const verifyRunIdx = job.steps.findIndex(step => step.name === 'Verify producing candidate build run (fail closed)');
+  const downloadIdx = job.steps.findIndex(step => String(step.uses ?? '').startsWith('actions/download-artifact@'));
+  assert.ok(verifyRunIdx >= 0 && verifyRunIdx < downloadIdx, 'producing run verification must run before artifact download');
+  assert.match(job.steps[verifyRunIdx].run, /head_branch !== 'master'/);
+  assert.match(job.steps[verifyRunIdx].run, /\/compare\/\$\{producing_head\}\.\.\.\$\{GITHUB_SHA\}/);
+  assert.match(job.steps[verifyRunIdx].run, /\/compare\/\$\{COMMIT_SHA\}\.\.\.\$\{GITHUB_SHA\}/);
+  const verifyProvIdx = job.steps.findIndex(step => step.name === 'Verify bundle digest and run provenance (fail closed)');
+  assert.ok(verifyProvIdx > downloadIdx, 'provenance check must run after artifact download');
+  assert.match(job.steps[verifyProvIdx].run, /prov\.channel !== 'canary'/);
+  const delivery = job.steps.find(step => step.name === 'Deliver canary');
+  assert.ok(delivery, 'Deliver canary step must exist');
+  assert.equal(delivery.env.NPM_TOKEN, '${{ secrets.CANARY_NPM_TOKEN }}');
+  assert.equal(delivery.env.CANARY_RELEASES_SSH_KEY, '${{ secrets.CANARY_RELEASES_SSH_KEY }}');
+  assert.equal(delivery.env.CANARY_RELEASES_KNOWN_HOSTS, '${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}');
+  assert.equal(delivery.env.RUN_ID, '${{ inputs.candidate_run_id }}');
+  assert.equal(delivery.run, 'bash scripts/deliver-canary-ci.sh');
+});
+
 // case: S-375.10
 test('real delivery script preserves active tags and binary pointer when Marketplace delivery fails', async () => {
   const {spawnSync} = await import('node:child_process');

@@ -1,4 +1,5 @@
 name: Release train
+run-name: release-train-${{ inputs.channel }}-${{ inputs.version }}
 
 # Unified four-track release train orchestrator (`kb.release-train/1`).
 # Coordinates planning, optional Marketplace package release (skipped cleanly
