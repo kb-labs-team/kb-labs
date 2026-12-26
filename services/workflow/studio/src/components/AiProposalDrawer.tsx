@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   AiGraphPatchOp,
   AiProposalWire,
@@ -296,7 +297,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
     ),
   );
 
-  return (
+  const content = (
     <div
       ref={dialogRef}
       tabIndex={-1}
@@ -577,4 +578,6 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

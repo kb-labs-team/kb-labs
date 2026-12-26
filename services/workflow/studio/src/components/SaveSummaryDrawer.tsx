@@ -1,4 +1,5 @@
 import React, { useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   DerivedPermissionsSummary,
   GraphValidationIssue,
@@ -20,6 +21,7 @@ export interface SaveSummaryDrawerProps {
   parseStatus: 'valid' | 'invalid';
   saveState: SaveState;
   conflict: SaveConflictDetails | null;
+  isNewWorkflow?: boolean;
   t: TranslateFn;
   onClose: () => void;
   onConfirmSave: (options?: { forceOverwrite?: boolean; retryPlanId?: string }) => void;
@@ -35,6 +37,7 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
   parseStatus,
   saveState,
   conflict,
+  isNewWorkflow = false,
   t,
   onClose,
   onConfirmSave,
@@ -88,12 +91,14 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
     return null;
   }
 
+  const hasChanges = diffLines.length > 0;
   const canSubmit =
     parseStatus === 'valid' &&
     blockingErrors.length === 0 &&
-    saveState.status !== 'saving';
+    saveState.status !== 'saving' &&
+    (hasChanges || isNewWorkflow || saveState.status === 'partial_error' || Boolean(conflict));
 
-  return (
+  const content = (
     <div
       ref={dialogRef}
       tabIndex={-1}
@@ -298,4 +303,6 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

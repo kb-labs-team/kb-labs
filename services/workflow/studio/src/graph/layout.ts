@@ -23,6 +23,7 @@ import {
   isSeq,
   LineCounter,
   parseDocument,
+  Scalar,
   type Document,
   type Node,
 } from 'yaml';
@@ -779,7 +780,27 @@ export function applyClientYamlPatches(
 
   for (const patch of patches) {
     if (patch.op === 'set_scalar') {
-      doc.setIn(patch.path, patch.value);
+      const lastKey = patch.path[patch.path.length - 1];
+      if (typeof patch.value === 'string' && patch.value.includes('\n')) {
+        const scalarNode = new Scalar(patch.value);
+        scalarNode.type = Scalar.BLOCK_LITERAL;
+        doc.setIn(patch.path, scalarNode);
+      } else {
+        doc.setIn(patch.path, patch.value);
+      }
+      // Never leave a stray `with.command` alongside `run:` shorthand when editing `run`.
+      if (lastKey === 'run' && patch.path.length === 5 && patch.path[0] === 'jobs' && patch.path[2] === 'steps') {
+        const stepNode = doc.getIn(patch.path.slice(0, 4), true);
+        if (isMap(stepNode)) {
+          const withNode = stepNode.get('with', true);
+          if (isMap(withNode) && withNode.has('command')) {
+            withNode.delete('command');
+            if (withNode.items.length === 0) {
+              stepNode.delete('with');
+            }
+          }
+        }
+      }
     } else if (patch.op === 'delete_key') {
       doc.deleteIn(patch.path);
     } else if (patch.op === 'set_on_manual') {
@@ -825,6 +846,42 @@ export function applyClientYamlPatches(
         doc.deleteIn(['jobs', patch.jobId, 'outputs']);
       } else {
         doc.setIn(['jobs', patch.jobId, 'outputs'], patch.outputs);
+      }
+    } else if (patch.op === 'add_job') {
+      const jobId = patch.jobId.trim();
+      if (!jobId) {
+        return { ok: false, error: 'Job ID must be non-empty.' };
+      }
+      const jobsNode = doc.get('jobs', true);
+      if (isMap(jobsNode) && jobsNode.has(jobId)) {
+        return { ok: false, error: `Job "${jobId}" already exists.` };
+      }
+      doc.setIn(['jobs', jobId], doc.createNode(patch.job));
+    } else if (patch.op === 'remove_job') {
+      const jobId = patch.jobId.trim();
+      const jobsNode = doc.get('jobs', true);
+      if (!isMap(jobsNode) || !jobsNode.has(jobId)) {
+        return { ok: false, error: `Job "${jobId}" not found.` };
+      }
+      if (jobsNode.items.length <= 1) {
+        return { ok: false, error: 'Workflow must keep at least one job.' };
+      }
+      jobsNode.delete(jobId);
+      for (const pair of jobsNode.items) {
+        if (!isMap(pair.value)) {
+          continue;
+        }
+        const needsNode = pair.value.get('needs', true);
+        if (isSeq(needsNode)) {
+          const nextNeeds = needsNode.items
+            .map((item) => (item && typeof item === 'object' && 'value' in item ? (item as { value: unknown }).value : item))
+            .filter((dep): dep is string => typeof dep === 'string' && dep !== jobId);
+          if (nextNeeds.length === 0) {
+            pair.value.delete('needs');
+          } else {
+            pair.value.set('needs', doc.createNode(nextNeeds));
+          }
+        }
       }
     }
   }

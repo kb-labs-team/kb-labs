@@ -87,6 +87,71 @@ export interface RunDispatchResponse {
   fromStepId?: string;
 }
 
+export interface CatalogWorkflowInputSpec {
+  type?: string;
+  description?: string;
+  required?: boolean;
+  default?: unknown;
+}
+
+export interface CatalogWorkflowEntry {
+  id: string;
+  name: string;
+  description?: string;
+  source?: 'manifest' | 'standalone' | string;
+  pluginId?: string;
+  status?: string;
+  tags?: string[];
+  inputs?: Record<string, CatalogWorkflowInputSpec>;
+}
+
+export interface CatalogWorkflowListResponse {
+  workflows: CatalogWorkflowEntry[];
+}
+
+export interface WorkflowRunStepRecord {
+  id: string;
+  name?: string;
+  status: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  error?: unknown;
+}
+
+export interface WorkflowRunJobRecord {
+  id: string;
+  jobName: string;
+  status: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  steps?: WorkflowRunStepRecord[];
+}
+
+export interface WorkflowRunSummary {
+  id: string;
+  workflowId?: string;
+  name: string;
+  version?: string;
+  status: string;
+  createdAt?: string;
+  queuedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  trigger?: { type?: string };
+  jobs?: WorkflowRunJobRecord[];
+}
+
+export interface WorkflowRunListResponse {
+  runs: WorkflowRunSummary[];
+}
+
+export interface WorkflowRunDetailResponse {
+  run: WorkflowRunSummary;
+}
+
 export interface SaveConflictDetails {
   currentDocumentHash: string;
   currentRawYaml: string;
@@ -158,6 +223,13 @@ export interface WorkflowAuthoringClient {
   restartRun(
     runId: string,
     body?: { fromStepId?: string; env?: Record<string, string> },
+  ): Promise<RunDispatchResponse>;
+  listCatalogWorkflows(): Promise<CatalogWorkflowListResponse>;
+  listWorkflowRuns(workflowId: string, limit?: number): Promise<WorkflowRunListResponse>;
+  getRunDetail(runId: string): Promise<WorkflowRunDetailResponse>;
+  startWorkflowRun(
+    workflowId: string,
+    inputs?: Record<string, unknown>,
   ): Promise<RunDispatchResponse>;
 }
 
@@ -635,6 +707,49 @@ export function createWorkflowAuthoringClient(
         method: 'POST',
         headers: jsonPostHeaders,
         body: JSON.stringify(body),
+      });
+    },
+
+    listCatalogWorkflows(): Promise<CatalogWorkflowListResponse> {
+      const url = buildRouteUrl(options, '/workflows');
+      return requestJson<CatalogWorkflowListResponse>(fetchImpl, url, {
+        method: 'GET',
+        headers: baseHeaders,
+      });
+    },
+
+    listWorkflowRuns(workflowId: string, limit = 20): Promise<WorkflowRunListResponse> {
+      const qs = `?limit=${encodeURIComponent(String(limit))}`;
+      const url = buildRouteUrl(
+        options,
+        `/workflows/${encodeURIComponent(workflowId)}/runs${qs}`,
+      );
+      return requestJson<WorkflowRunListResponse>(fetchImpl, url, {
+        method: 'GET',
+        headers: baseHeaders,
+      });
+    },
+
+    getRunDetail(runId: string): Promise<WorkflowRunDetailResponse> {
+      const url = buildRouteUrl(options, `/runs/${encodeURIComponent(runId)}`);
+      return requestJson<WorkflowRunDetailResponse>(fetchImpl, url, {
+        method: 'GET',
+        headers: baseHeaders,
+      });
+    },
+
+    startWorkflowRun(
+      workflowId: string,
+      inputs: Record<string, unknown> = {},
+    ): Promise<RunDispatchResponse> {
+      const url = buildRouteUrl(
+        options,
+        `/workflows/${encodeURIComponent(workflowId)}/runs`,
+      );
+      return requestJson<RunDispatchResponse>(fetchImpl, url, {
+        method: 'POST',
+        headers: jsonPostHeaders,
+        body: JSON.stringify({ inputs }),
       });
     },
   };

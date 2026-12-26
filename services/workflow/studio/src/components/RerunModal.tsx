@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { RerunMode } from '@kb-labs/workflow-contracts/authoring';
 import {
   AlertTriangle,
@@ -84,7 +85,7 @@ export const RerunModal: React.FC<RerunModalProps> = ({
   const reusable = compatibility?.reusableNodeIds ?? [];
   const invalidated = compatibility?.invalidatedNodeIds ?? [];
 
-  return (
+  const content = (
     <div
       ref={dialogRef}
       tabIndex={-1}
@@ -252,4 +253,6 @@ export const RerunModal: React.FC<RerunModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

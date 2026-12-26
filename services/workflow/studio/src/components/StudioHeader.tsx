@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Activity,
   ChevronLeft,
   Code2,
   GitBranch,
@@ -34,6 +33,7 @@ export interface StudioHeaderProps {
   outlineOpen: boolean;
   isVisualReadOnly: boolean;
   pendingAiProposalCount?: number;
+  isStartingRun?: boolean;
   t: TranslateFn;
   onModeChange: (mode: StudioMode) => void;
   onToggleLayer: (layer: Exclude<keyof StudioLayers, 'controlFlow'>) => void;
@@ -47,6 +47,7 @@ export interface StudioHeaderProps {
   onOpenPublishReview?: () => void;
   onBackToGallery?: () => void;
   onRunDryRun?: () => void;
+  onRunLive?: () => void;
   onCompareWithRun?: () => void;
 }
 
@@ -72,6 +73,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   outlineOpen,
   isVisualReadOnly,
   pendingAiProposalCount = 0,
+  isStartingRun = false,
   t,
   onModeChange,
   onToggleLayer,
@@ -85,6 +87,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onOpenPublishReview,
   onBackToGallery,
   onRunDryRun,
+  onRunLive,
   onCompareWithRun,
 }) => {
   const [layersOpen, setLayersOpen] = useState(false);
@@ -192,43 +195,20 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           <Redo2 size={14} aria-hidden="true" />
         </button>
 
-        {onOpenAiReview && (
+        {onOpenAiReview && pendingAiProposalCount > 0 && (
           <button
             type="button"
             className={styles.toolBtn}
+            aria-label={t('header.aiReview')}
+            title={t('header.aiReview')}
             onClick={onOpenAiReview}
             data-testid="open-ai-review-btn"
           >
             <Sparkles size={14} aria-hidden="true" />
             <span className={styles.btnLabelDesktop}>{t('header.aiReview')}</span>
-            {pendingAiProposalCount > 0 && (
-              <span className={styles.countBadge} data-testid="ai-proposal-count-badge">
-                {pendingAiProposalCount}
-              </span>
-            )}
-          </button>
-        )}
-
-        <button
-          type="button"
-          className={`${styles.toolBtn} ${layers.heatmap ? styles.toolBtnActive : ''}`}
-          aria-pressed={layers.heatmap}
-          onClick={() => onToggleLayer('heatmap')}
-          data-testid="toggle-heatmap-btn"
-        >
-          <Activity size={14} aria-hidden="true" />
-          <span className={styles.btnLabelDesktop}>{t('header.heatmap')}</span>
-        </button>
-
-        {onOpenPublishReview && (
-          <button
-            type="button"
-            className={styles.toolBtn}
-            onClick={onOpenPublishReview}
-            data-testid="open-publish-btn"
-          >
-            <Package size={14} aria-hidden="true" />
-            <span className={styles.btnLabelDesktop}>{t('header.publish')}</span>
+            <span className={styles.countBadge} data-testid="ai-proposal-count-badge">
+              {pendingAiProposalCount}
+            </span>
           </button>
         )}
 
@@ -236,6 +216,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           type="button"
           className={`${styles.toolBtn} ${outlineOpen ? styles.toolBtnActive : ''}`}
           aria-pressed={outlineOpen}
+          aria-label={t('canvas.outlineToggle')}
+          title={t('canvas.outlineToggle')}
           onClick={onToggleOutline}
           data-testid="toggle-outline-btn"
         >
@@ -247,6 +229,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           type="button"
           className={`${styles.toolBtn} ${splitYamlOpen ? styles.toolBtnActive : ''}`}
           aria-pressed={splitYamlOpen}
+          aria-label={t('header.splitYaml')}
+          title={`${t('header.splitYaml')} (⌘\\)`}
           onClick={onToggleSplitYaml}
           data-testid="toggle-yaml-btn"
         >
@@ -258,6 +242,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           type="button"
           className={`${styles.toolBtn} ${layersOpen ? styles.toolBtnActive : ''}`}
           aria-expanded={layersOpen}
+          aria-label={t('header.layers')}
+          title={t('header.layers')}
           onClick={() => setLayersOpen((prev) => !prev)}
           data-testid="layers-popover-btn"
         >
@@ -291,9 +277,25 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           </div>
         )}
 
+        {onOpenPublishReview && (
+          <button
+            type="button"
+            className={styles.toolBtn}
+            aria-label={t('header.publish')}
+            title={t('header.publish')}
+            onClick={onOpenPublishReview}
+            data-testid="open-publish-btn"
+          >
+            <Package size={14} aria-hidden="true" />
+            <span className={styles.btnLabelDesktop}>{t('header.publish')}</span>
+          </button>
+        )}
+
         <button
           type="button"
           className={styles.toolBtn}
+          aria-label={t('header.addStep')}
+          title={`${t('header.addStep')} (⌘K)`}
           disabled={isVisualReadOnly || mode !== 'edit'}
           onClick={onOpenPalette}
           data-testid="open-step-palette-btn"
@@ -312,6 +314,17 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           >
             <Play size={13} aria-hidden="true" />
             {t('header.runDryRun')}
+          </button>
+        ) : mode === 'live-run' && onRunLive ? (
+          <button
+            type="button"
+            className={styles.primaryCta}
+            disabled={isStartingRun || isVisualReadOnly}
+            onClick={onRunLive}
+            data-testid="header-run-live-btn"
+          >
+            <Play size={13} aria-hidden="true" />
+            {isStartingRun ? t('liveRun.starting') : t('liveRun.runNow')}
           </button>
         ) : (
           <button

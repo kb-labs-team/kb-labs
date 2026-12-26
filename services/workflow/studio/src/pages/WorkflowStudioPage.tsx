@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useProjectScope } from '@kb-labs/sdk/studio';
 import type {
   AiProposalWire,
@@ -12,12 +12,15 @@ import {
   AuthoringApiError,
   createWorkflowAuthoringClient,
   type AuthoringWorkflowSummaryWire,
+  type CatalogWorkflowEntry,
   type PinDataRecordWire,
   type PublishPreviewResponse,
   type RerunCompatibilityResponse,
   type TestStepResponse,
   type WorkflowAuthoringClient,
+  type WorkflowRunSummary,
   type WorkflowSourcePatch,
+  type WorkflowSourceResponse,
 } from '../api/authoring-client';
 import {
   AiProposalDrawer,
@@ -57,7 +60,8 @@ export interface WorkflowStudioPageProps {
   locale?: StudioLocale;
 }
 
-const NEW_WORKFLOW_DRAFT_YAML = `name: new-workflow
+function makeNewWorkflowDraftYaml(workflowId: string): string {
+  return `name: ${workflowId}
 version: 1.0.0
 on:
   manual: true
@@ -71,6 +75,151 @@ jobs:
         with:
           command: echo "ready"
 `;
+}
+
+function buildNewDraftSourceResponse(workflowId: string): WorkflowSourceResponse {
+  const rawYaml = makeNewWorkflowDraftYaml(workflowId);
+  return {
+    ok: true,
+    workflowId,
+    filePath: `.kb/workflows/${workflowId}.yaml`,
+    rawYaml,
+    documentHash: 'new-draft',
+    parseStatus: 'valid',
+    syntaxErrors: [],
+    unsupportedConstructs: [],
+    validationIssues: [],
+    graphProjection: null,
+    derivedPermissions: {
+      secrets: [],
+      plugins: [],
+      commands: [],
+      subWorkflows: [],
+      usesShell: true,
+      usesWorkspacePatch: false,
+      usesApproval: false,
+      usesWaitEvent: false,
+      isolationProfiles: [],
+    },
+  };
+}
+
+function mapRunToLiveOverlay(
+  run: WorkflowRunSummary,
+  projection: ReturnType<typeof useStudioStore>['state']['lastValidProjection'],
+): LiveRunOverlay {
+  const nodeStatuses: Record<string, LiveRunOverlay['nodeStatuses'][string]> = {};
+  let computeMs = 0;
+
+  for (const job of run.jobs ?? []) {
+    const jobKey = job.jobName || job.id.split(':').slice(1).join(':') || 'main';
+    const projSteps = projection?.steps.filter((s) => s.jobKey === jobKey) ?? [];
+    (job.steps ?? []).forEach((step, idx) => {
+      const start = step.startedAt ? Date.parse(step.startedAt) : NaN;
+      const end = step.finishedAt ? Date.parse(step.finishedAt) : NaN;
+      const durationMs =
+        typeof step.durationMs === 'number'
+          ? step.durationMs
+          : Number.isFinite(start) && Number.isFinite(end) && end >= start
+            ? end - start
+            : undefined;
+      if (durationMs !== undefined) {
+        computeMs += durationMs;
+      }
+      const statusEntry = {
+        status: step.status,
+        durationMs,
+        computeMs: durationMs,
+        costUsd: null,
+        error:
+          typeof step.error === 'string'
+            ? step.error
+            : step.error && typeof step.error === 'object' && 'message' in step.error
+              ? String((step.error as { message: unknown }).message)
+              : undefined,
+      };
+      const tailId = step.id.split(':').pop() ?? String(idx);
+      nodeStatuses[`step:${jobKey}:${tailId}`] = statusEntry;
+      nodeStatuses[`step:${jobKey}:${idx}`] = statusEntry;
+      const matchedProj = projSteps[idx];
+      if (matchedProj) {
+        nodeStatuses[matchedProj.id] = statusEntry;
+      }
+    });
+  }
+
+  const runStart = run.startedAt ? Date.parse(run.startedAt) : NaN;
+  const runEnd = run.finishedAt ? Date.parse(run.finishedAt) : NaN;
+  const wallClockMs =
+    typeof run.durationMs === 'number'
+      ? run.durationMs
+      : Number.isFinite(runStart) && Number.isFinite(runEnd) && runEnd >= runStart
+        ? runEnd - runStart
+        : computeMs > 0
+          ? computeMs
+          : undefined;
+
+  return {
+    runId: run.id,
+    revision: run.version,
+    wallClockMs,
+    computeMs: computeMs > 0 ? computeMs : undefined,
+    totalCostUsd: null,
+    comparableSampleCount: 0,
+    minComparableSamples: 10,
+    nodeStatuses,
+  };
+}
+
+function buildDefaultStepForCatalogItem(
+  item: CatalogWorkflowEntry,
+  index: number,
+): Record<string, unknown> {
+  const shortRaw = item.id.split('/').pop() ?? item.id;
+  const safeBase = shortRaw.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'step';
+  const id = `${safeBase.slice(0, 24)}-${index + 1}`;
+  const uses = item.source === 'manifest' ? item.id : `workflow:${item.id}`;
+  const defaultWith: Record<string, unknown> = {};
+  for (const [k, spec] of Object.entries(item.inputs ?? {})) {
+    if (spec.default !== undefined) {
+      defaultWith[k] = spec.default;
+    } else if (spec.required) {
+      defaultWith[k] = '';
+    }
+  }
+  return {
+    id,
+    name: item.name || item.id,
+    uses,
+    ...(Object.keys(defaultWith).length > 0 ? { with: defaultWith } : {}),
+  };
+}
+
+function hasJobCycle(
+  jobs: Record<string, { needs?: string[] }>,
+  candidateTarget: string,
+  candidateSource: string,
+): boolean {
+  if (candidateTarget === candidateSource) {
+    return true;
+  }
+  const visited = new Set<string>();
+  const stack = [candidateSource];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current === candidateTarget) {
+      return true;
+    }
+    if (visited.has(current)) {
+      continue;
+    }
+    visited.add(current);
+    for (const dep of jobs[current]?.needs ?? []) {
+      stack.push(dep);
+    }
+  }
+  return false;
+}
 
 function isEditableEventTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -136,16 +285,17 @@ export default function WorkflowStudioPage({
   locale: localeOverride,
 }: WorkflowStudioPageProps = {}) {
   const routeParams = useParams<{ workflowId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const scopedProjectId = useProjectScope();
   const effectiveProjectId = projectId ?? scopedProjectId ?? undefined;
+  const isNewFromUrl = searchParams.get('new') === '1';
 
   const [gallerySelectedId, setGallerySelectedId] = useState<string | null>(null);
   const [galleryItems, setGalleryItems] = useState<AuthoringWorkflowSummaryWire[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
-  const [createdDraftYaml, setCreatedDraftYaml] = useState<string | undefined>(undefined);
-  const [isNewWorkflow, setIsNewWorkflow] = useState(false);
+  const [isNewWorkflow, setIsNewWorkflow] = useState(isNewFromUrl);
 
   const explicitWorkflowId = workflowIdProp ?? routeParams.workflowId ?? gallerySelectedId;
   const showGallery = !explicitWorkflowId && initialYaml === undefined;
@@ -158,6 +308,9 @@ export default function WorkflowStudioPage({
     [injectedClient, effectiveProjectId],
   );
 
+  const effectiveInitialYaml =
+    initialYaml ?? (isNewFromUrl ? makeNewWorkflowDraftYaml(activeWorkflowId) : undefined);
+
   const {
     state,
     dispatch,
@@ -166,7 +319,39 @@ export default function WorkflowStudioPage({
     canUndo,
     canRedo,
     selectNode,
-  } = useStudioStore(activeWorkflowId, initialYaml ?? createdDraftYaml, initialLiveRunOverlay);
+  } = useStudioStore(activeWorkflowId, effectiveInitialYaml, initialLiveRunOverlay);
+
+  // Real catalog items (plugins, actions, sub-workflows) from GET /workflows
+  const [catalogItems, setCatalogItems] = useState<CatalogWorkflowEntry[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+
+  // Real Live-Run history state (when no initialLiveRunOverlay prop is injected)
+  const [runsList, setRunsList] = useState<WorkflowRunSummary[]>([]);
+  const [runsLoading, setRunsLoading] = useState(false);
+  const [runsError, setRunsError] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(
+    initialLiveRunOverlay?.runId ?? null,
+  );
+  const [startingRun, setStartingRun] = useState(false);
+  const [canvasNotice, setCanvasNotice] = useState<string | null>(null);
+
+  // Refs for local-first typing & monotonic debounced server validation
+  const rawYamlRef = useRef(state.rawYaml);
+  rawYamlRef.current = state.rawYaml;
+  const validationSeqRef = useRef(0);
+  const validationTimerRef = useRef<number | null>(null);
+  const loadedWorkflowIdRef = useRef<string | null>(
+    initialYaml !== undefined ? activeWorkflowId : null,
+  );
+  const justSavedNewIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (validationTimerRef.current !== null) {
+        window.clearTimeout(validationTimerRef.current);
+      }
+    };
+  }, []);
 
   // Wave 2: Pin Data & Test Step state
   const [pinsByNodeKey, setPinsByNodeKey] = useState<Record<string, PinDataRecordWire>>(
@@ -261,16 +446,43 @@ export default function WorkflowStudioPage({
     };
   }, [showGallery, client]);
 
-  // Fetch initial source when opening a workflow without initialYaml/createdDraftYaml
+  // Fetch initial source (or initialize clean draft for ?new=1 without firing 404 GET)
   useEffect(() => {
-    if (showGallery || initialYaml !== undefined || createdDraftYaml !== undefined) {
+    if (showGallery || initialYaml !== undefined) {
       return;
     }
+    const windowHasNew =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('new') === '1';
+    if (
+      isNewFromUrl ||
+      windowHasNew ||
+      isNewWorkflow ||
+      justSavedNewIdRef.current === activeWorkflowId
+    ) {
+      const treatAsNew = isNewFromUrl || windowHasNew || isNewWorkflow;
+      if (loadedWorkflowIdRef.current !== activeWorkflowId || !state.lastValidSpec) {
+        loadedWorkflowIdRef.current = activeWorkflowId;
+        if (treatAsNew) {
+          setIsNewWorkflow(true);
+          dispatch({ type: 'LOAD_SOURCE', payload: buildNewDraftSourceResponse(activeWorkflowId) });
+        }
+      }
+      if (justSavedNewIdRef.current === activeWorkflowId && !isNewFromUrl && !windowHasNew) {
+        justSavedNewIdRef.current = null;
+      }
+      return;
+    }
+
     let cancelled = false;
+    if (loadedWorkflowIdRef.current !== activeWorkflowId) {
+      dispatch({ type: 'RESET_FOR_SWITCH', workflowId: activeWorkflowId });
+    }
     void client
       .getSource(activeWorkflowId)
       .then((source) => {
         if (!cancelled) {
+          loadedWorkflowIdRef.current = activeWorkflowId;
           setIsNewWorkflow(false);
           dispatch({ type: 'LOAD_SOURCE', payload: source });
         }
@@ -281,7 +493,120 @@ export default function WorkflowStudioPage({
     return () => {
       cancelled = true;
     };
-  }, [showGallery, client, activeWorkflowId, initialYaml, createdDraftYaml, dispatch]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showGallery, client, activeWorkflowId, initialYaml, isNewFromUrl, dispatch]);
+
+  // Load real catalog workflows (plugins & sub-workflows) for StepPalette & Inspector
+  useEffect(() => {
+    if (showGallery) {
+      return;
+    }
+    let cancelled = false;
+    setCatalogLoading(true);
+    void client
+      .listCatalogWorkflows()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.workflows)) {
+          setCatalogItems(res.workflows);
+        }
+      })
+      .catch(() => {
+        // Optional offline fallback: builtins remain available
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCatalogLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showGallery, client, activeWorkflowId]);
+
+  const loadRunsForWorkflow = useCallback(async () => {
+    if (isNewWorkflow) {
+      setRunsList([]);
+      return;
+    }
+    setRunsLoading(true);
+    setRunsError(null);
+    try {
+      const res = await client.listWorkflowRuns(state.workflowId, 20);
+      const runs = Array.isArray(res?.runs) ? res.runs : [];
+      setRunsList(runs);
+      if (runs.length > 0 && (!selectedRunId || !runs.some((r) => r.id === selectedRunId))) {
+        setSelectedRunId(runs[0]!.id);
+      }
+    } catch (err) {
+      setRunsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunsLoading(false);
+    }
+  }, [client, isNewWorkflow, state.workflowId, selectedRunId]);
+
+  // Fetch real workflow runs when entering Live Run mode (unless test injected overlay)
+  useEffect(() => {
+    if (showGallery || state.mode !== 'live-run' || initialLiveRunOverlay) {
+      return;
+    }
+    void loadRunsForWorkflow();
+  }, [showGallery, state.mode, state.workflowId, initialLiveRunOverlay, loadRunsForWorkflow]);
+
+  // Map the selected real run onto the canvas overlay
+  useEffect(() => {
+    if (initialLiveRunOverlay) {
+      return;
+    }
+    if (!selectedRunId) {
+      dispatch({ type: 'SET_LIVE_RUN_OVERLAY', overlay: null });
+      return;
+    }
+    const found = runsList.find((r) => r.id === selectedRunId);
+    if (found) {
+      dispatch({
+        type: 'SET_LIVE_RUN_OVERLAY',
+        overlay: mapRunToLiveOverlay(found, state.lastValidProjection),
+      });
+    }
+  }, [initialLiveRunOverlay, selectedRunId, runsList, state.lastValidProjection, dispatch]);
+
+  // Poll active runs in Live Run mode
+  useEffect(() => {
+    if (showGallery || state.mode !== 'live-run' || initialLiveRunOverlay) {
+      return;
+    }
+    const selectedRun = runsList.find((r) => r.id === selectedRunId);
+    const isActive =
+      selectedRun &&
+      ['queued', 'pending', 'running', 'waiting_approval', 'waiting_event', 'waiting_child'].includes(
+        selectedRun.status,
+      );
+    if (!isActive) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadRunsForWorkflow();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [showGallery, state.mode, initialLiveRunOverlay, runsList, selectedRunId, loadRunsForWorkflow]);
+
+  const handleStartLiveRun = useCallback(async () => {
+    if (isNewWorkflow) {
+      setRunsError(t('liveRun.saveFirst'));
+      return;
+    }
+    setStartingRun(true);
+    setRunsError(null);
+    try {
+      const res = await client.startWorkflowRun(state.workflowId);
+      setSelectedRunId(res.runId);
+      await loadRunsForWorkflow();
+    } catch (err) {
+      setRunsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingRun(false);
+    }
+  }, [client, isNewWorkflow, state.workflowId, loadRunsForWorkflow, t]);
 
   // Load pins & AI proposals silently when entering a workflow
   useEffect(() => {
@@ -337,7 +662,7 @@ export default function WorkflowStudioPage({
 
   const handleOpenWorkflow = useCallback(
     (id: string) => {
-      setCreatedDraftYaml(undefined);
+      loadedWorkflowIdRef.current = null;
       setIsNewWorkflow(false);
       setGallerySelectedId(id);
       if (!workflowIdProp) {
@@ -349,68 +674,51 @@ export default function WorkflowStudioPage({
 
   const handleCreateWorkflow = useCallback(() => {
     const newId = `workflow-${Date.now().toString(36)}`;
-    setCreatedDraftYaml(NEW_WORKFLOW_DRAFT_YAML);
+    loadedWorkflowIdRef.current = newId;
     setIsNewWorkflow(true);
     setGallerySelectedId(newId);
     dispatch({
       type: 'LOAD_SOURCE',
-      payload: {
-        ok: true,
-        workflowId: newId,
-        filePath: `.kb/workflows/${newId}.yaml`,
-        rawYaml: NEW_WORKFLOW_DRAFT_YAML,
-        documentHash: 'new-draft',
-        parseStatus: 'valid',
-        syntaxErrors: [],
-        unsupportedConstructs: [],
-        validationIssues: [],
-        graphProjection: null,
-        derivedPermissions: {
-          secrets: [],
-          plugins: [],
-          commands: [],
-          subWorkflows: [],
-          usesShell: true,
-          usesWorkspacePatch: false,
-          usesApproval: false,
-          usesWaitEvent: false,
-          isolationProfiles: [],
-        },
-      },
+      payload: buildNewDraftSourceResponse(newId),
     });
     if (!workflowIdProp) {
-      navigate(`/p/workflows/studio/${encodeURIComponent(newId)}`);
+      navigate(`/p/workflows/studio/${encodeURIComponent(newId)}?new=1`);
     }
   }, [dispatch, navigate, workflowIdProp]);
 
   const handleBackToGallery = useCallback(() => {
+    loadedWorkflowIdRef.current = null;
     setGallerySelectedId(null);
-    setCreatedDraftYaml(undefined);
     setIsNewWorkflow(false);
+    setSelectedRunId(null);
+    setRunsList([]);
     if (!workflowIdProp) {
       navigate('/p/workflows/studio');
     }
   }, [navigate, workflowIdProp]);
 
-  const applyPatches = useCallback(
-    async (patches: readonly WorkflowSourcePatch[]) => {
-      if (isVisualReadOnly || patches.length === 0) {
-        return;
-      }
-
+  const runServerValidation = useCallback(
+    async (
+      nextRawYaml: string,
+      patchesForServer: readonly WorkflowSourcePatch[] | null,
+      seq: number,
+      baseRawYamlForPatch: string,
+    ) => {
       try {
         const preview = await client.patchPreview(state.workflowId, {
-          rawYaml: state.rawYaml,
+          rawYaml: patchesForServer ? baseRawYamlForPatch : nextRawYaml,
           // Always pin baseDocumentHash to the last known disk hash, never the draft hash.
-          ...(!isNewWorkflow && state.baseDocumentHash
+          ...(!isNewWorkflow && state.baseDocumentHash && state.baseDocumentHash !== 'new-draft'
             ? { baseDocumentHash: state.baseDocumentHash }
             : {}),
-          patches: [...patches],
+          patches: patchesForServer ? [...patchesForServer] : [],
         });
+        // Discard stale responses if a newer edit has already occurred.
+        if (seq !== validationSeqRef.current) {
+          return;
+        }
         dispatch({
-          type: 'APPLY_DRAFT_YAML',
-          rawYaml: preview.rawYaml,
-          documentHash: preview.documentHash,
+          type: 'SYNC_SERVER_ANALYSIS',
           serverIssues: preview.validationIssues.map((i) => ({
             ...i,
             code: i.code as typeof state.validationIssues[number]['code'],
@@ -434,6 +742,9 @@ export default function WorkflowStudioPage({
           })),
         });
       } catch (err) {
+        if (seq !== validationSeqRef.current) {
+          return;
+        }
         if (err instanceof AuthoringApiError && err.status === 409) {
           dispatch({
             type: 'SAVE_CONFLICT',
@@ -450,19 +761,57 @@ export default function WorkflowStudioPage({
             type: 'SAVE_ERROR',
             errorMessage: err.message,
           });
-          return;
-        }
-        // Fallback to lossless client-side YAML Document AST patch when daemon is unreachable
-        const localPatched = applyClientYamlPatches(state.rawYaml, patches);
-        if (localPatched.ok) {
-          dispatch({
-            type: 'APPLY_DRAFT_YAML',
-            rawYaml: localPatched.rawYaml,
-          });
         }
       }
     },
-    [client, isVisualReadOnly, isNewWorkflow, state.workflowId, state.rawYaml, state.baseDocumentHash, state.savedRawYaml, dispatch],
+    [client, isNewWorkflow, state.workflowId, state.baseDocumentHash, state.savedRawYaml, dispatch],
+  );
+
+  const applyPatches = useCallback(
+    (
+      patches: readonly WorkflowSourcePatch[],
+      options?: { coalesce?: boolean; immediateValidate?: boolean },
+    ) => {
+      if (isVisualReadOnly || patches.length === 0) {
+        return;
+      }
+
+      const prevYaml = rawYamlRef.current;
+      const localPatched = applyClientYamlPatches(prevYaml, patches);
+      if (!localPatched.ok) {
+        // Fallback to server patchPreview when client AST refuses (e.g. non-standard structure)
+        const seq = validationSeqRef.current + 1;
+        validationSeqRef.current = seq;
+        void runServerValidation(prevYaml, patches, seq, prevYaml);
+        return;
+      }
+
+      // 1. Apply synchronously locally (0ms latency, zero dropped chars, zero caret jumps!)
+      rawYamlRef.current = localPatched.rawYaml;
+      dispatch({
+        type: 'APPLY_DRAFT_YAML',
+        rawYaml: localPatched.rawYaml,
+        coalesce: options?.coalesce,
+      });
+
+      // 2. Sync server analysis monotonically (never overwrites rawYaml!)
+      const seq = validationSeqRef.current + 1;
+      validationSeqRef.current = seq;
+      if (validationTimerRef.current !== null) {
+        window.clearTimeout(validationTimerRef.current);
+        validationTimerRef.current = null;
+      }
+
+      if (options?.immediateValidate) {
+        void runServerValidation(localPatched.rawYaml, patches, seq, prevYaml);
+      } else {
+        validationTimerRef.current = window.setTimeout(() => {
+          validationTimerRef.current = null;
+          void runServerValidation(localPatched.rawYaml, null, seq, localPatched.rawYaml);
+        }, 450);
+      }
+    },
+    [isVisualReadOnly, dispatch, runServerValidation],
   );
 
   const handleSelectBuiltin = useCallback(
@@ -476,16 +825,128 @@ export default function WorkflowStudioPage({
       const step = buildDefaultStepForBuiltin(schema, targetJobSteps.length);
 
       dispatch({ type: 'CLOSE_PALETTE' });
-      void applyPatches([
-        {
-          op: 'upsert_step',
-          jobId: targetJobKey,
-          step,
-          index: insertIndex,
-        },
-      ]);
+      applyPatches(
+        [
+          {
+            op: 'upsert_step',
+            jobId: targetJobKey,
+            step,
+            index: insertIndex,
+          },
+        ],
+        { immediateValidate: true },
+      );
     },
     [state.paletteTarget, state.lastValidProjection, state.lastValidSpec, dispatch, applyPatches],
+  );
+
+  const handleSelectCatalogItem = useCallback(
+    (item: CatalogWorkflowEntry) => {
+      const targetJobKey =
+        state.paletteTarget?.jobKey ??
+        state.lastValidProjection?.jobs[0]?.jobKey ??
+        'main';
+      const targetJobSteps = state.lastValidSpec?.jobs[targetJobKey]?.steps ?? [];
+      const insertIndex = state.paletteTarget?.insertIndex ?? targetJobSteps.length;
+      const step = buildDefaultStepForCatalogItem(item, targetJobSteps.length);
+
+      dispatch({ type: 'CLOSE_PALETTE' });
+      applyPatches(
+        [
+          {
+            op: 'upsert_step',
+            jobId: targetJobKey,
+            step,
+            index: insertIndex,
+          },
+        ],
+        { immediateValidate: true },
+      );
+    },
+    [state.paletteTarget, state.lastValidProjection, state.lastValidSpec, dispatch, applyPatches],
+  );
+
+  const handleAddJob = useCallback(
+    (afterJobKey?: string) => {
+      if (isVisualReadOnly) {
+        return;
+      }
+      const existingKeys = new Set(Object.keys(state.lastValidSpec?.jobs ?? {}));
+      let idx = existingKeys.size + 1;
+      let jobId = `job-${idx}`;
+      while (existingKeys.has(jobId)) {
+        idx += 1;
+        jobId = `job-${idx}`;
+      }
+      const job: Record<string, unknown> = {
+        runsOn: 'sandbox',
+        ...(afterJobKey && existingKeys.has(afterJobKey) ? { needs: [afterJobKey] } : {}),
+        steps: [
+          {
+            id: `step-${idx}`,
+            name: 'New step',
+            uses: 'builtin:shell',
+            with: {
+              command: 'echo "hello"',
+            },
+          },
+        ],
+      };
+      applyPatches([{ op: 'add_job', jobId, job }], { immediateValidate: true });
+      selectNode(`job:${jobId}`);
+    },
+    [isVisualReadOnly, state.lastValidSpec, applyPatches, selectNode],
+  );
+
+  const handleRemoveJob = useCallback(
+    (jobKey: string) => {
+      if (isVisualReadOnly) {
+        return;
+      }
+      const jobs = Object.keys(state.lastValidSpec?.jobs ?? {});
+      if (jobs.length <= 1) {
+        setCanvasNotice(t('canvas.cannotRemoveLastJob'));
+        return;
+      }
+      applyPatches([{ op: 'remove_job', jobId: jobKey }], { immediateValidate: true });
+      if (state.selectedNodeId === `job:${jobKey}` || state.selectedNodeId?.startsWith(`step:${jobKey}:`)) {
+        selectNode(null);
+      }
+    },
+    [isVisualReadOnly, state.lastValidSpec, state.selectedNodeId, applyPatches, selectNode, t],
+  );
+
+  const handleToggleJobEdge = useCallback(
+    (sourceJobKey: string, targetJobKey: string) => {
+      if (isVisualReadOnly || !state.lastValidSpec) {
+        return;
+      }
+      const targetJob = state.lastValidSpec.jobs[targetJobKey];
+      if (!targetJob || sourceJobKey === targetJobKey) {
+        return;
+      }
+      const currentNeeds = targetJob.needs ?? [];
+      if (currentNeeds.includes(sourceJobKey)) {
+        const nextNeeds = currentNeeds.filter((dep) => dep !== sourceJobKey);
+        setCanvasNotice(null);
+        applyPatches(
+          [{ op: 'set_job_needs', jobId: targetJobKey, needs: nextNeeds }],
+          { immediateValidate: true },
+        );
+        return;
+      }
+      if (hasJobCycle(state.lastValidSpec.jobs, targetJobKey, sourceJobKey)) {
+        setCanvasNotice(t('canvas.cycleBlocked', { from: sourceJobKey, to: targetJobKey }));
+        window.setTimeout(() => setCanvasNotice(null), 3500);
+        return;
+      }
+      setCanvasNotice(null);
+      applyPatches(
+        [{ op: 'set_job_needs', jobId: targetJobKey, needs: [...currentNeeds, sourceJobKey] }],
+        { immediateValidate: true },
+      );
+    },
+    [isVisualReadOnly, state.lastValidSpec, applyPatches, t],
   );
 
   const handleConfirmSave = useCallback(
@@ -512,12 +973,16 @@ export default function WorkflowStudioPage({
           return;
         }
         setIsNewWorkflow(false);
+        justSavedNewIdRef.current = state.workflowId;
         dispatch({
           type: 'SAVE_COMMITTED',
           documentHash: result.documentHash,
           revision: result.plan.trustedRevision,
           plan: result.plan,
         });
+        if (isNewFromUrl && !workflowIdProp) {
+          navigate(`/p/workflows/studio/${encodeURIComponent(state.workflowId)}`, { replace: true });
+        }
       } catch (err) {
         if (err instanceof AuthoringApiError) {
           if (err.status === 409) {
@@ -549,7 +1014,7 @@ export default function WorkflowStudioPage({
         });
       }
     },
-    [client, isNewWorkflow, state.workflowId, state.rawYaml, state.baseDocumentHash, state.savedRawYaml, dispatch],
+    [client, isNewWorkflow, isNewFromUrl, workflowIdProp, navigate, state.workflowId, state.rawYaml, state.baseDocumentHash, state.savedRawYaml, dispatch],
   );
 
   const handleReloadFromConflict = useCallback(async () => {
@@ -790,7 +1255,7 @@ export default function WorkflowStudioPage({
           // Non-fatal offline keep-local behavior
         });
     },
-    [client, state.workflowId, t, refreshAiProposals],
+    [client, isNewWorkflow, state.workflowId, t, refreshAiProposals, dispatch],
   );
 
   const handleApproveAiProposal = useCallback(
@@ -810,6 +1275,14 @@ export default function WorkflowStudioPage({
           prev.map((p) => (p.proposalId === res.proposal.proposalId ? res.proposal : p)),
         );
         setAiDrawerOpen(false);
+        if (!isNewWorkflow) {
+          try {
+            const refreshed = await client.getSource(state.workflowId);
+            dispatch({ type: 'LOAD_SOURCE', payload: refreshed });
+          } catch {
+            // Keep existing draft if refresh fails
+          }
+        }
       } catch (err) {
         if (
           err instanceof AuthoringApiError &&
@@ -824,7 +1297,7 @@ export default function WorkflowStudioPage({
         setAiSubmitting(false);
       }
     },
-    [client, state.workflowId, t, refreshAiProposals],
+    [client, isNewWorkflow, state.workflowId, t, refreshAiProposals, dispatch],
   );
 
   const handleCursorLineChange = useCallback(
@@ -1005,7 +1478,9 @@ export default function WorkflowStudioPage({
         onOpenPublishReview={() => void handleOpenPublishReview()}
         onBackToGallery={!workflowIdProp ? handleBackToGallery : undefined}
         onRunDryRun={() => void handleRunDryRun()}
+        onRunLive={() => void handleStartLiveRun()}
         onCompareWithRun={() => setCompareWithRunOpen((prev) => !prev)}
+        isStartingRun={startingRun}
       />
 
       <div className={styles.workspace}>
@@ -1024,6 +1499,13 @@ export default function WorkflowStudioPage({
             externalTriggerCount={state.externalTriggerCount}
             dryRunResult={state.dryRunResult}
             liveRunOverlay={state.liveRunOverlay}
+            runsList={runsList}
+            runsLoading={runsLoading}
+            runsError={runsError}
+            selectedRunId={selectedRunId}
+            startingRun={startingRun}
+            isNewWorkflow={isNewWorkflow}
+            canvasNotice={canvasNotice}
             compareWithRunOpen={compareWithRunOpen}
             aiDiffByNodeId={aiDiffByNodeId}
             locale={locale}
@@ -1037,9 +1519,15 @@ export default function WorkflowStudioPage({
             onRequestInsertStep={(jobKey, insertIndex) =>
               dispatch({ type: 'OPEN_PALETTE', target: { jobKey, insertIndex } })
             }
+            onAddJob={handleAddJob}
+            onToggleJobEdge={handleToggleJobEdge}
             onOpenYamlEditor={() => dispatch({ type: 'SET_SPLIT_YAML', open: true })}
             onToggleCompareWithRun={() => setCompareWithRunOpen((prev) => !prev)}
             onOpenRerun={() => setRerunModalOpen(true)}
+            onSelectRun={(runId) => setSelectedRunId(runId)}
+            onStartLiveRun={() => void handleStartLiveRun()}
+            onRefreshRuns={() => void loadRunsForWorkflow()}
+            onDismissNotice={() => setCanvasNotice(null)}
           />
 
           <YamlEditorPane
@@ -1051,21 +1539,24 @@ export default function WorkflowStudioPage({
             selectedRange={selectedRange}
             expanded={!state.lastValidProjection && state.parseStatus === 'invalid'}
             t={t}
-            onChangeYaml={(nextYaml) =>
-              dispatch({ type: 'APPLY_DRAFT_YAML', rawYaml: nextYaml })
-            }
+            onChangeYaml={(nextYaml) => {
+              rawYamlRef.current = nextYaml;
+              dispatch({ type: 'APPLY_DRAFT_YAML', rawYaml: nextYaml, coalesce: true });
+            }}
             onCursorLineChange={handleCursorLineChange}
           />
         </div>
 
         <NodeInspector
           spec={state.lastValidSpec}
+          rawYaml={state.rawYaml}
           projection={state.lastValidProjection}
           selectedNodeId={state.selectedNodeId}
           validationIssues={state.validationIssues}
           derivedPermissions={state.derivedPermissions}
           externalTriggerCount={state.externalTriggerCount}
           isVisualReadOnly={isVisualReadOnly}
+          catalogItems={catalogItems}
           pinsByNodeKey={pinsByNodeKey}
           testResultsByNodeId={testResultsByNodeId}
           testErrorsByNodeId={testErrorsByNodeId}
@@ -1077,7 +1568,8 @@ export default function WorkflowStudioPage({
           mobileOpen={mobileInspectorOpen}
           t={t}
           onCloseMobile={() => setMobileInspectorOpen(false)}
-          onApplyPatches={(patches) => void applyPatches(patches)}
+          onApplyPatches={(patches, opts) => applyPatches(patches, opts)}
+          onRemoveJob={handleRemoveJob}
           onSavePin={handleSavePin}
           onDeletePin={handleDeletePin}
           onTestStep={handleTestStep}
@@ -1097,8 +1589,11 @@ export default function WorkflowStudioPage({
       <StepPalette
         open={state.paletteOpen}
         targetJobKey={targetJobKey}
+        catalogItems={catalogItems}
+        catalogLoading={catalogLoading}
         t={t}
         onSelectBuiltin={handleSelectBuiltin}
+        onSelectCatalogItem={handleSelectCatalogItem}
         onClose={() => dispatch({ type: 'CLOSE_PALETTE' })}
       />
 
@@ -1111,6 +1606,7 @@ export default function WorkflowStudioPage({
         parseStatus={state.parseStatus}
         saveState={state.saveState}
         conflict={state.conflict}
+        isNewWorkflow={isNewWorkflow}
         t={t}
         onClose={() => dispatch({ type: 'SET_SAVE_DRAWER', open: false })}
         onConfirmSave={(opts) => void handleConfirmSave(opts)}

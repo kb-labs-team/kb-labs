@@ -552,15 +552,7 @@ function formatYamlValueLines(
     }
     const lines: string[] = []
     for (const item of value) {
-      const rendered = formatYamlValueLines(item, `${indent}  `)
-      if (rendered.length === 1) {
-        lines.push(`${indent}- ${rendered[0]}`)
-      } else {
-        lines.push(`${indent}- ${rendered[0]}`)
-        for (let i = 1; i < rendered.length; i += 1) {
-          lines.push(rendered[i]!)
-        }
-      }
+      lines.push(...formatSeqItem(item, indent).split('\n'))
     }
     return lines
   }
@@ -1640,6 +1632,139 @@ function applySinglePatch(
         jobParentIndent,
       )
       return { ok: true, next, edit }
+    }
+
+    case 'add_job': {
+      const jobId = patch.jobId.trim()
+      if (!jobId) {
+        return {
+          ok: false,
+          code: 'PATCH_INVALID_OPERATION',
+          message: 'Job ID must be non-empty',
+        }
+      }
+      const blocked = guardPath(['jobs', jobId])
+      if (blocked) {
+        return blocked
+      }
+      const jobsPair = getPairFromMap(root, 'jobs')
+      if (!jobsPair || !isMap(jobsPair.value)) {
+        const { next, edit } = insertIntoMap(
+          src,
+          lineCounter,
+          root,
+          null,
+          'jobs',
+          { [jobId]: patch.job },
+          '',
+        )
+        return { ok: true, next, edit }
+      }
+      if (getPairFromMap(jobsPair.value, jobId)) {
+        return {
+          ok: false,
+          code: 'PATCH_INVALID_OPERATION',
+          message: `Job "${jobId}" already exists`,
+        }
+      }
+      const { next, edit } = insertIntoMap(
+        src,
+        lineCounter,
+        jobsPair.value,
+        jobsPair,
+        jobId,
+        patch.job,
+        '',
+      )
+      return { ok: true, next, edit }
+    }
+
+    case 'remove_job': {
+      const jobId = patch.jobId.trim()
+      if (!jobId) {
+        return {
+          ok: false,
+          code: 'PATCH_INVALID_OPERATION',
+          message: 'Job ID must be non-empty',
+        }
+      }
+      const blocked = guardPath(['jobs', jobId])
+      if (blocked) {
+        return blocked
+      }
+      const jobsPair = getPairFromMap(root, 'jobs')
+      if (!jobsPair || !isMap(jobsPair.value)) {
+        return {
+          ok: false,
+          code: 'PATCH_TARGET_NOT_FOUND',
+          message: `Job "${jobId}" not found`,
+        }
+      }
+      if (jobsPair.value.items.length <= 1) {
+        return {
+          ok: false,
+          code: 'PATCH_INVALID_OPERATION',
+          message: 'Workflow must keep at least one job',
+        }
+      }
+      const targetPair = getPairFromMap(jobsPair.value, jobId)
+      if (!targetPair) {
+        return {
+          ok: false,
+          code: 'PATCH_TARGET_NOT_FOUND',
+          message: `Job "${jobId}" not found`,
+        }
+      }
+
+      // Remove the target job first, then strip dangling `needs` references sequentially.
+      const removedRes = removePairFromMap(
+        src,
+        lineCounter,
+        jobsPair.value,
+        jobsPair,
+        targetPair,
+      )
+      let currentSrc = removedRes.next
+      let lastEdit = removedRes.edit
+
+      const siblingJobKeys: string[] = []
+      for (const item of jobsPair.value.items) {
+        const keyStr = isScalar(item.key) ? String(item.key.value) : String(item.key ?? '')
+        if (keyStr && keyStr !== jobId && isMap(item.value)) {
+          const needsPair = getPairFromMap(item.value, 'needs')
+          if (needsPair && isSeq(needsPair.value)) {
+            const arr = needsPair.value.toJSON() as unknown[]
+            if (Array.isArray(arr) && arr.includes(jobId)) {
+              siblingJobKeys.push(keyStr)
+            }
+          }
+        }
+      }
+
+      for (const siblingKey of siblingJobKeys) {
+        const parsedSibling = parseInternal(currentSrc)
+        const siblingRoot = isNode(parsedSibling.doc.contents) ? parsedSibling.doc.contents : null
+        const siblingJob = siblingRoot ? getNodeAtPath(siblingRoot, ['jobs', siblingKey]) : null
+        const needsPair = siblingJob && isMap(siblingJob) ? getPairFromMap(siblingJob, 'needs') : null
+        if (siblingJob && isMap(siblingJob) && needsPair && isSeq(needsPair.value)) {
+          const nextNeeds = (needsPair.value.toJSON() as unknown[]).filter(
+            (dep): dep is string => typeof dep === 'string' && dep !== jobId,
+          )
+          const cleanRes = applySinglePatch(currentSrc, {
+            op: 'set_job_needs',
+            jobId: siblingKey,
+            needs: nextNeeds,
+          })
+          if (cleanRes.ok) {
+            currentSrc = cleanRes.next
+            if (cleanRes.edit) {
+              lastEdit = cleanRes.edit
+            }
+          }
+        }
+      }
+
+      return { ok: true, next: currentSrc, edit: lastEdit }
     }
   }
 }

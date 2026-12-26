@@ -441,6 +441,31 @@ function createMockClient(overrides: Partial<WorkflowAuthoringClient> = {}): Wor
       status: 'queued',
       ...(body?.fromStepId ? { fromStepId: body.fromStepId } : {}),
     })),
+    listCatalogWorkflows: vi.fn(async () => ({
+      workflows: [
+        {
+          id: '@kb-labs/github/create-pr',
+          name: 'Create a pull request',
+          description: 'Opens a pull request on GitHub.',
+          source: 'manifest',
+          pluginId: '@kb-labs/github',
+          inputs: {
+            title: { type: 'string', required: true, description: 'PR title' },
+          },
+        },
+        {
+          id: 'nightly-audit',
+          name: 'Nightly audit workflow',
+          description: 'Runs repository audit.',
+          source: 'standalone',
+        },
+      ],
+    })),
+    listWorkflowRuns: vi.fn(async () => ({ runs: [] })),
+    getRunDetail: vi.fn(async (runId: string) => ({
+      run: { id: runId, name: 'release-pipeline', status: 'success', jobs: [] },
+    })),
+    startWorkflowRun: vi.fn(async () => ({ runId: 'run-started-1', status: 'queued' })),
     ...overrides,
   };
 }
@@ -520,7 +545,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     expect(canvas.getAttribute('data-stale')).toBe('true');
     expect(canvas.getAttribute('data-readonly')).toBe('true');
     expect((screen.getByTestId('open-step-palette-btn') as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId('insert-after-step:prepare:checkout') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId('job-out-port-prepare')).toBeNull();
   });
 
   it('3. Step Palette lists all 5 canonical builtins and inserts a step via patch preview', async () => {
@@ -607,6 +632,9 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
       authoringClient: client,
     });
 
+    fireEvent.change(screen.getByTestId('yaml-textarea'), {
+      target: { value: DIAMOND_DAG_YAML.replace('version: 1.0.0', 'version: 1.0.1') },
+    });
     fireEvent.click(screen.getByTestId('open-save-drawer-btn'));
     expect(screen.getByTestId('save-permissions-section').textContent).toContain('DEPLOY_TOKEN');
 
@@ -1191,11 +1219,32 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
 
   it('15. Russian locale renders natural copy with Нет данных instead of $0.00', () => {
     const client = createMockClient();
+    const pendingProposal: AiProposalWire = {
+      proposalId: 'prop-ru-1',
+      projectId: 'proj-1',
+      workflowKey: 'release-pipeline',
+      sourceRevision: 'master',
+      baseDocumentHash: 'hash-initial-01',
+      proposedBy: 'agent',
+      proposalDigest: 'digest-ru-0001',
+      revision: 1,
+      status: 'pending',
+      ops: [],
+      acceptedNodeIds: [],
+      rejectedNodeIds: [],
+      tweaks: {},
+      basePermissions: EMPTY_PERMISSIONS,
+      derivedPermissions: EMPTY_PERMISSIONS,
+      permissionDiff: makeEmptyPermissionDiff(),
+      createdAt: '2026-12-26T00:00:00.000Z',
+      updatedAt: '2026-12-26T00:00:00.000Z',
+    };
     renderStudio({
       workflowId: 'release-pipeline',
       initialYaml: DIAMOND_DAG_YAML,
       initialMode: 'live-run',
       initialHeatmapOpen: true,
+      initialAiProposals: [pendingProposal],
       locale: 'ru',
       authoringClient: client,
       initialLiveRunOverlay: {
@@ -1340,5 +1389,167 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     expect(screen.queryByTestId('yaml-editor-pane')).toBeNull();
     fireEvent.click(screen.getByTestId('open-yaml-from-empty-btn'));
     expect(screen.getByTestId('yaml-editor-pane')).toBeTruthy();
+  });
+
+  it('20. creates new workflow via ?new=1 without 404 getSource and saves with createNew: true', async () => {
+    const client = createMockClient();
+    renderStudio(
+      { workflowId: 'my-fresh-flow', authoringClient: client },
+      '/p/workflows/studio/my-fresh-flow?new=1',
+    );
+
+    await waitFor(() => expect(screen.getByTestId('job-node-job:main')).toBeTruthy());
+    expect(client.getSource).not.toHaveBeenCalled();
+
+    // Clearing workflow name input must NEVER lock the editor into read-only invalid YAML!
+    const wfNameInput = screen.getByTestId('workflow-name-input') as HTMLInputElement;
+    fireEvent.change(wfNameInput, { target: { value: '' } });
+    expect(screen.queryByTestId('stale-graph-banner')).toBeNull();
+    expect(wfNameInput.disabled).toBe(false);
+    fireEvent.change(wfNameInput, { target: { value: 'renamed-fresh-flow' } });
+    expect(wfNameInput.value).toBe('renamed-fresh-flow');
+
+    fireEvent.click(screen.getByTestId('open-save-drawer-btn'));
+    fireEvent.click(screen.getByTestId('confirm-save-btn'));
+    await waitFor(() => expect(client.savePlan).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(client.savePlan).mock.calls[0]?.[1]?.createNew).toBe(true);
+  });
+
+  it('21. edits step name and run: | shorthand synchronously without dropping chars', async () => {
+    const runShorthandYaml = `name: shorthand-flow
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  build:
+    runsOn: sandbox
+    steps:
+      - id: bundle
+        name: Build
+        run: |
+          echo "one"
+          echo "two"
+`;
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'shorthand-flow',
+      initialYaml: runShorthandYaml,
+      authoringClient: client,
+    });
+
+    fireEvent.click(screen.getByTestId('step-node-step:build:bundle'));
+    const nameInput = screen.getByTestId('step-name-input') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'Build Fast' } });
+    fireEvent.change(nameInput, { target: { value: 'Build Fast ABCD' } });
+    expect(nameInput.value).toBe('Build Fast ABCD');
+
+    const runInput = screen.getByTestId('step-run-input') as HTMLTextAreaElement;
+    expect(screen.queryByTestId('step-with-command')).toBeNull();
+    fireEvent.change(runInput, { target: { value: 'echo "one"\necho "three"' } });
+    expect(runInput.value).toBe('echo "one"\necho "three"');
+  });
+
+  it('22. adds jobs, connects needs visually, and removes jobs cleanly', async () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      authoringClient: client,
+    });
+
+    fireEvent.click(screen.getByTestId('canvas-add-job-btn'));
+    await waitFor(() => expect(screen.getByTestId('job-node-job:job-5')).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId('job-out-port-deploy'));
+    expect(screen.getByTestId('connect-mode-banner')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('job-in-port-job-5'));
+    await waitFor(() =>
+      expect(screen.getByTestId('edge-edge:needs:deploy->job-5')).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByTestId('job-node-job:job-5').querySelector('[role="button"]')!);
+    fireEvent.click(screen.getByTestId('remove-job-btn'));
+    await waitFor(() => expect(screen.queryByTestId('job-node-job:job-5')).toBeNull());
+  });
+
+  it('23. undo after Split YAML edit never reverts to empty/null', () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      initialSplitYamlOpen: true,
+      authoringClient: client,
+    });
+
+    const yamlArea = screen.getByTestId('yaml-textarea') as HTMLTextAreaElement;
+    const edited = DIAMOND_DAG_YAML.replace('name: release-pipeline', 'name: edited-pipeline');
+    fireEvent.change(yamlArea, { target: { value: edited } });
+    expect(yamlArea.value).toContain('edited-pipeline');
+
+    fireEvent.click(screen.getByLabelText('Undo'));
+    expect(yamlArea.value).toContain('name: release-pipeline');
+    expect(screen.queryByTestId('invalid-yaml-diagnostic')).toBeNull();
+  });
+
+  it('24. StepPalette shows real plugin and workflow catalog items and inserts them', async () => {
+    const client = createMockClient();
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      authoringClient: client,
+    });
+
+    fireEvent.click(screen.getByTestId('open-step-palette-btn'));
+    await waitFor(() => expect(screen.getByTestId('palette-tab-plugins')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('palette-tab-plugins'));
+    await waitFor(() =>
+      expect(screen.getByTestId('palette-item-@kb-labs/github/create-pr')).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId('palette-item-@kb-labs/github/create-pr'));
+    await waitFor(() =>
+      expect(screen.getByTestId('workflow-canvas').textContent).toContain('@kb-labs/github/create-pr'),
+    );
+  });
+
+  it('25. Live Run mode loads real runs dropdown and renders step status durations', async () => {
+    const client = createMockClient({
+      listWorkflowRuns: vi.fn(async () => ({
+        runs: [
+          {
+            id: 'run-live-42',
+            name: 'release-pipeline',
+            status: 'failed',
+            createdAt: '2026-12-26T12:00:00.000Z',
+            jobs: [
+              {
+                id: 'run-live-42:prepare',
+                jobName: 'prepare',
+                status: 'failed',
+                steps: [
+                  {
+                    id: 'run-live-42:prepare:checkout',
+                    name: 'Checkout source',
+                    status: 'failed',
+                    durationMs: 120,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      })),
+    });
+
+    renderStudio({
+      workflowId: 'release-pipeline',
+      initialYaml: DIAMOND_DAG_YAML,
+      initialMode: 'live-run',
+      authoringClient: client,
+    });
+
+    await waitFor(() => expect(screen.getByTestId('live-run-select')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('step-status-step:prepare:checkout').textContent).toContain('120ms'),
+    );
   });
 });

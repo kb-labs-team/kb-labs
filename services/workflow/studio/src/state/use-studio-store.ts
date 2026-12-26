@@ -122,6 +122,7 @@ export interface HistorySnapshot {
 }
 
 export const MAX_HISTORY_DEPTH = 50;
+export const UNDO_COALESCE_MS = 700;
 
 export interface StudioState {
   readonly workflowId: string;
@@ -144,6 +145,7 @@ export interface StudioState {
   readonly externalTriggerCount: number;
   readonly undoStack: readonly HistorySnapshot[];
   readonly redoStack: readonly HistorySnapshot[];
+  readonly lastEditAt: number;
   readonly changeCount: number;
   readonly selectedNodeId: string | null;
   readonly splitYamlOpen: boolean;
@@ -168,7 +170,16 @@ export type StudioAction =
       serverSyntaxErrors?: readonly SourceSyntaxError[];
       serverUnsupportedConstructs?: readonly UnsupportedYamlConstruct[];
       recordHistory?: boolean;
+      coalesce?: boolean;
     }
+  | {
+      type: 'SYNC_SERVER_ANALYSIS';
+      serverIssues?: readonly GraphValidationIssue[];
+      serverPermissions?: DerivedPermissionsSummary;
+      serverSyntaxErrors?: readonly SourceSyntaxError[];
+      serverUnsupportedConstructs?: readonly UnsupportedYamlConstruct[];
+    }
+  | { type: 'RESET_FOR_SWITCH'; workflowId: string }
   | { type: 'UNDO' }
   | { type: 'REDO' }
   | { type: 'SET_MODE'; mode: StudioMode }
@@ -218,6 +229,7 @@ export function createInitialStudioState(
     externalTriggerCount: 0,
     undoStack: [],
     redoStack: [],
+    lastEditAt: 0,
     changeCount: 0,
     selectedNodeId: null,
     splitYamlOpen: false,
@@ -354,10 +366,59 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
         externalTriggerCount: 0,
         undoStack: [],
         redoStack: [],
+        lastEditAt: 0,
         changeCount: 0,
+        selectedNodeId: state.workflowId === payload.workflowId ? state.selectedNodeId : null,
         conflict: null,
         saveState: { status: 'idle' },
         splitYamlOpen: shouldAutoOpenYaml ? true : state.splitYamlOpen,
+      };
+    }
+
+    case 'RESET_FOR_SWITCH':
+      return {
+        ...state,
+        workflowId: action.workflowId,
+        filePath: undefined,
+        revision: undefined,
+        rawYaml: '',
+        savedRawYaml: '',
+        baseDocumentHash: '',
+        documentHash: '',
+        parseStatus: 'valid',
+        syntaxErrors: [],
+        unsupportedConstructs: [],
+        currentSpec: null,
+        lastValidSpec: null,
+        lastValidProjection: null,
+        validationIssues: [],
+        derivedPermissions: EMPTY_PERMISSIONS,
+        externalTriggerCount: 0,
+        undoStack: [],
+        redoStack: [],
+        lastEditAt: 0,
+        changeCount: 0,
+        selectedNodeId: null,
+        conflict: null,
+        saveState: { status: 'idle' },
+        dryRunResult: null,
+      };
+
+    case 'SYNC_SERVER_ANALYSIS': {
+      const nextSyntax =
+        action.serverSyntaxErrors !== undefined
+          ? action.serverSyntaxErrors
+          : state.syntaxErrors;
+      const nextUnsupported =
+        action.serverUnsupportedConstructs !== undefined
+          ? action.serverUnsupportedConstructs
+          : state.unsupportedConstructs;
+      return {
+        ...state,
+        syntaxErrors: nextSyntax,
+        unsupportedConstructs: nextUnsupported,
+        validationIssues: action.serverIssues ?? state.validationIssues,
+        derivedPermissions: action.serverPermissions ?? state.derivedPermissions,
       };
     }
 
@@ -365,9 +426,18 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       if (action.rawYaml === state.rawYaml) {
         return state;
       }
+      const now = Date.now();
       const nextHash = action.documentHash ?? computeLocalHash(action.rawYaml);
       const recordHistory = action.recordHistory ?? true;
-      const nextUndo = recordHistory
+      const shouldCoalesce =
+        Boolean(action.coalesce) &&
+        state.undoStack.length > 0 &&
+        state.lastEditAt > 0 &&
+        now - state.lastEditAt < UNDO_COALESCE_MS;
+      // Never push an empty initial string onto the undo stack (fixes undo-to-null bug).
+      const canPushUndo =
+        recordHistory && !shouldCoalesce && state.rawYaml.trim().length > 0;
+      const nextUndo = canPushUndo
         ? [...state.undoStack, { rawYaml: state.rawYaml, documentHash: state.documentHash }].slice(
             -MAX_HISTORY_DEPTH,
           )
@@ -379,12 +449,20 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
         serverUnsupportedConstructs: action.serverUnsupportedConstructs,
       });
 
+      const nextChangeCount =
+        action.rawYaml === state.savedRawYaml
+          ? 0
+          : shouldCoalesce
+            ? Math.max(1, state.changeCount)
+            : state.changeCount + 1;
+
       return {
         ...state,
         ...derived,
         undoStack: nextUndo,
         redoStack: recordHistory ? [] : state.redoStack,
-        changeCount: action.rawYaml === state.savedRawYaml ? 0 : state.changeCount + 1,
+        lastEditAt: recordHistory ? now : state.lastEditAt,
+        changeCount: nextChangeCount,
         saveState: state.saveState.status === 'committed' ? { status: 'idle' } : state.saveState,
       };
     }
@@ -395,16 +473,20 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       }
       const previous = state.undoStack[state.undoStack.length - 1]!;
       const nextUndo = state.undoStack.slice(0, -1);
-      const nextRedo = [
-        ...state.redoStack,
-        { rawYaml: state.rawYaml, documentHash: state.documentHash },
-      ].slice(-MAX_HISTORY_DEPTH);
+      const nextRedo =
+        state.rawYaml.trim().length > 0
+          ? [
+              ...state.redoStack,
+              { rawYaml: state.rawYaml, documentHash: state.documentHash },
+            ].slice(-MAX_HISTORY_DEPTH)
+          : state.redoStack;
       const derived = deriveNextDraftState(state, previous.rawYaml, previous.documentHash);
       return {
         ...state,
         ...derived,
         undoStack: nextUndo,
         redoStack: nextRedo,
+        lastEditAt: 0,
         changeCount: previous.rawYaml === state.savedRawYaml ? 0 : Math.max(1, state.changeCount - 1),
       };
     }
@@ -415,16 +497,20 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       }
       const next = state.redoStack[state.redoStack.length - 1]!;
       const nextRedo = state.redoStack.slice(0, -1);
-      const nextUndo = [
-        ...state.undoStack,
-        { rawYaml: state.rawYaml, documentHash: state.documentHash },
-      ].slice(-MAX_HISTORY_DEPTH);
+      const nextUndo =
+        state.rawYaml.trim().length > 0
+          ? [
+              ...state.undoStack,
+              { rawYaml: state.rawYaml, documentHash: state.documentHash },
+            ].slice(-MAX_HISTORY_DEPTH)
+          : state.undoStack;
       const derived = deriveNextDraftState(state, next.rawYaml, next.documentHash);
       return {
         ...state,
         ...derived,
         undoStack: nextUndo,
         redoStack: nextRedo,
+        lastEditAt: 0,
         changeCount: next.rawYaml === state.savedRawYaml ? 0 : state.changeCount + 1,
       };
     }

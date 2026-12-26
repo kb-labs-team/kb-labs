@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { isMap, isSeq, parseDocument } from 'yaml';
 import {
   getBuiltinSchema,
   type DerivedPermissionsSummary,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   isRedactedSentinel,
+  type CatalogWorkflowEntry,
   type PinDataRecordWire,
   type TestStepResponse,
   type WorkflowSourcePatch,
@@ -36,12 +38,14 @@ type StepContainmentMode = TestStepResponse['containment'];
 
 export interface NodeInspectorProps {
   spec: WorkflowSpec | null;
+  rawYaml?: string;
   projection: ClientGraphProjection | null;
   selectedNodeId: string | null;
   validationIssues: readonly GraphValidationIssue[];
   derivedPermissions: DerivedPermissionsSummary;
   externalTriggerCount: number;
   isVisualReadOnly: boolean;
+  catalogItems?: readonly CatalogWorkflowEntry[];
   pinsByNodeKey?: Readonly<Record<string, PinDataRecordWire>>;
   testResultsByNodeId?: Readonly<Record<string, TestStepResponse>>;
   testErrorsByNodeId?: Readonly<Record<string, string>>;
@@ -50,7 +54,11 @@ export interface NodeInspectorProps {
   mobileOpen?: boolean;
   t: TranslateFn;
   onCloseMobile?: () => void;
-  onApplyPatches: (patches: readonly WorkflowSourcePatch[]) => void;
+  onApplyPatches: (
+    patches: readonly WorkflowSourcePatch[],
+    options?: { coalesce?: boolean; immediateValidate?: boolean },
+  ) => void;
+  onRemoveJob?: (jobKey: string) => void;
   onSavePin?: (nodeKey: string, payload: Record<string, unknown>, ttl: PinDataTtl) => Promise<void> | void;
   onDeletePin?: (nodeKey: string) => Promise<void> | void;
   onTestStep?: (params: {
@@ -146,12 +154,14 @@ function extractLeafExpressionPaths(
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
   spec,
+  rawYaml,
   projection,
   selectedNodeId,
   validationIssues,
   derivedPermissions,
   externalTriggerCount,
   isVisualReadOnly,
+  catalogItems = [],
   pinsByNodeKey = {},
   testResultsByNodeId = {},
   testErrorsByNodeId = {},
@@ -161,6 +171,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   t,
   onCloseMobile,
   onApplyPatches,
+  onRemoveJob,
   onSavePin,
   onDeletePin,
   onTestStep,
@@ -168,7 +179,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const [activeTab, setActiveTab] = useState<InspectorTab>('config');
   const [newOutputKey, setNewOutputKey] = useState('');
   const [newOutputSource, setNewOutputSource] = useState('');
+  const [newWithKey, setNewWithKey] = useState('');
+  const [newWithValue, setNewWithValue] = useState('');
   const [activeInputName, setActiveInputName] = useState<string | null>(null);
+  const [workflowNameDraft, setWorkflowNameDraft] = useState<string>(spec?.name ?? '');
+
+  useEffect(() => {
+    if (spec?.name !== undefined) {
+      setWorkflowNameDraft(spec.name);
+    }
+  }, [spec?.name]);
 
   // Pin Data local editor state
   const [pinJsonText, setPinJsonText] = useState('{}');
@@ -192,6 +212,25 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     () => parseStepSelection(projection, selectedNodeId),
     [projection, selectedNodeId],
   );
+
+  const rawStepHasRunKey = useMemo(() => {
+    if (!rawYaml || !selectedStep) return false;
+    try {
+      const doc = parseDocument(rawYaml);
+      const stepNode = doc.getIn(['jobs', selectedStep.jobKey, 'steps', selectedStep.index], true);
+      if (isMap(stepNode)) {
+        return stepNode.has('run');
+      }
+      const stepsNode = doc.getIn(['jobs', selectedStep.jobKey, 'steps'], true);
+      if (isSeq(stepsNode)) {
+        const item = stepsNode.items[selectedStep.index];
+        return isMap(item) && item.has('run');
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }, [rawYaml, selectedStep]);
 
   const activePinKey = selectedNodeId === 'trigger' ? 'trigger' : selectedStep?.id ?? null;
   const activePin = activePinKey ? pinsByNodeKey[activePinKey] ?? null : null;
@@ -720,6 +759,31 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         <div className={styles.inspectorBody}>
           {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
 
+          <label className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>{t('inspector.field.runsOn')}</span>
+            <select
+              className={styles.select}
+              value={job.runsOn}
+              disabled={isVisualReadOnly}
+              data-testid="job-runs-on-select"
+              onChange={(e) =>
+                onApplyPatches(
+                  [
+                    {
+                      op: 'set_scalar',
+                      path: ['jobs', selectedJobKey, 'runsOn'],
+                      value: e.target.value,
+                    },
+                  ],
+                  { immediateValidate: true },
+                )
+              }
+            >
+              <option value="sandbox">sandbox</option>
+              <option value="local">local</option>
+            </select>
+          </label>
+
           <div className={styles.fieldGroup}>
             <div className={styles.fieldLabel}>{t('inspector.field.needs')}</div>
             {otherJobKeys.length === 0 ? (
@@ -815,6 +879,19 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               ))}
             </div>
           )}
+
+          {onRemoveJob && (
+            <button
+              type="button"
+              className={styles.toolBtn}
+              disabled={isVisualReadOnly || Object.keys(spec.jobs).length <= 1}
+              onClick={() => onRemoveJob(selectedJobKey)}
+              data-testid="remove-job-btn"
+            >
+              <Trash2 size={12} aria-hidden="true" />
+              {t('canvas.removeJob')}
+            </button>
+          )}
         </div>
       </aside>
     );
@@ -832,38 +909,60 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       selectedStep.index,
     ];
 
-    const updateStepField = (field: string, value: string) => {
+    const updateStepField = (field: string, value: string, coalesce = true) => {
       if (value === '') {
-        onApplyPatches([{ op: 'delete_key', path: [...basePath, field] }]);
+        onApplyPatches([{ op: 'delete_key', path: [...basePath, field] }], { coalesce });
       } else {
-        onApplyPatches([{ op: 'set_scalar', path: [...basePath, field], value }]);
+        onApplyPatches([{ op: 'set_scalar', path: [...basePath, field], value }], { coalesce });
       }
     };
 
     const updateWithField = (
       fieldName: string,
       rawValue: string | number | boolean,
+      coalesce = true,
     ) => {
       if (rawValue === '') {
-        onApplyPatches([{ op: 'delete_key', path: [...basePath, 'with', fieldName] }]);
+        onApplyPatches([{ op: 'delete_key', path: [...basePath, 'with', fieldName] }], {
+          coalesce,
+        });
       } else {
-        onApplyPatches([{ op: 'set_scalar', path: [...basePath, 'with', fieldName], value: rawValue }]);
+        onApplyPatches(
+          [{ op: 'set_scalar', path: [...basePath, 'with', fieldName], value: rawValue }],
+          { coalesce },
+        );
       }
     };
+
+    const hasRunShorthand = step.run !== undefined || rawStepHasRunKey;
+    const runCommandValue =
+      typeof step.run === 'string'
+        ? step.run
+        : typeof step.with?.command === 'string'
+          ? step.with.command
+          : '';
+    const normalizedUsesRef = step.uses?.replace(/^workflow:/, '') ?? '';
+    const catalogMatch =
+      step.uses && !builtinSchema
+        ? catalogItems.find((item) => item.id === step.uses || item.id === normalizedUsesRef)
+        : undefined;
+    const existingWithEntries = Object.entries(step.with ?? {});
 
     const insertExpressionChip = (token: string) => {
       const targetInput =
         activeInputName ??
-        builtinSchema?.inputs.find((f) => f.type === 'string')?.name ??
+        (hasRunShorthand ? 'run' : builtinSchema?.inputs.find((f) => f.type === 'string')?.name) ??
         'if';
 
       if (targetInput === 'if') {
         const current = step.if ?? '';
-        updateStepField('if', current ? `${current} ${token}` : token);
+        updateStepField('if', current ? `${current} ${token}` : token, false);
+      } else if (targetInput === 'run') {
+        updateStepField('run', runCommandValue ? `${runCommandValue} ${token}` : token, false);
       } else {
         const current = step.with?.[targetInput];
         const currentStr = typeof current === 'string' ? current : '';
-        updateWithField(targetInput, currentStr ? `${currentStr} ${token}` : token);
+        updateWithField(targetInput, currentStr ? `${currentStr} ${token}` : token, false);
       }
     };
 
@@ -953,10 +1052,29 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               />
             </label>
 
+            {hasRunShorthand && (
+              <label className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>{t('inspector.field.runCommand')}</span>
+                <textarea
+                  className={`${styles.textarea} ${styles.inputMono}`}
+                  rows={4}
+                  value={runCommandValue}
+                  disabled={isVisualReadOnly}
+                  onFocus={() => setActiveInputName('run')}
+                  data-testid="step-run-input"
+                  onChange={(e) => updateStepField('run', e.target.value, true)}
+                />
+              </label>
+            )}
+
             {builtinSchema && builtinSchema.inputs.length > 0 && (
               <div className={styles.fieldGroup}>
                 <div className={styles.fieldLabel}>{t('inspector.tabs.parameters')}</div>
                 {builtinSchema.inputs.map((field) => {
+                  // Avoid rendering duplicate `with.command` when step uses `run: |` shorthand.
+                  if (hasRunShorthand && builtinSchema.uses === 'builtin:shell' && field.name === 'command') {
+                    return null;
+                  }
                   const rawVal = step.with?.[field.name];
                   const fieldHasError = nodeIssues.some(
                     (issue) => issue.fieldPath === `with.${field.name}`,
@@ -974,7 +1092,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           checked={Boolean(rawVal)}
                           disabled={isVisualReadOnly}
                           data-testid={`step-with-${field.name}`}
-                          onChange={(e) => updateWithField(field.name, e.target.checked)}
+                          onChange={(e) => updateWithField(field.name, e.target.checked, false)}
                         />
                       </label>
                     );
@@ -1000,9 +1118,35 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           onChange={(e) => {
                             const parsed = Number(e.target.value);
                             if (!Number.isNaN(parsed)) {
-                              updateWithField(field.name, parsed);
+                              updateWithField(field.name, parsed, true);
                             }
                           }}
+                        />
+                      </label>
+                    );
+                  }
+
+                  if (builtinSchema.uses === 'builtin:shell' && field.name === 'command') {
+                    return (
+                      <label key={field.name} className={styles.fieldGroup}>
+                        <span className={styles.fieldLabel}>
+                          <span>
+                            {field.name}
+                            {field.required ? ' *' : ''}
+                          </span>
+                        </span>
+                        <textarea
+                          rows={3}
+                          className={`${styles.textarea} ${styles.inputMono} ${
+                            fieldHasError ? styles.inputError : ''
+                          }`}
+                          value={typeof rawVal === 'string' ? rawVal : ''}
+                          placeholder={t(field.descriptionKey)}
+                          disabled={isVisualReadOnly}
+                          aria-invalid={fieldHasError ? 'true' : undefined}
+                          onFocus={() => setActiveInputName(field.name)}
+                          data-testid={`step-with-${field.name}`}
+                          onChange={(e) => updateWithField(field.name, e.target.value, true)}
                         />
                       </label>
                     );
@@ -1033,11 +1177,107 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         aria-invalid={fieldHasError ? 'true' : undefined}
                         onFocus={() => setActiveInputName(field.name)}
                         data-testid={`step-with-${field.name}`}
-                        onChange={(e) => updateWithField(field.name, e.target.value)}
+                        onChange={(e) => updateWithField(field.name, e.target.value, true)}
                       />
                     </label>
                   );
                 })}
+              </div>
+            )}
+
+            {!builtinSchema && (
+              <div className={styles.fieldGroup}>
+                <div className={styles.fieldLabel}>{t('inspector.tabs.parameters')}</div>
+                {catalogMatch?.inputs &&
+                  Object.entries(catalogMatch.inputs).map(([inputKey, inputSpec]) => {
+                    const rawVal = step.with?.[inputKey];
+                    return (
+                      <label key={inputKey} className={styles.fieldGroup}>
+                        <span className={styles.fieldLabel}>
+                          <span>
+                            {inputKey}
+                            {inputSpec.required ? ' *' : ''}
+                          </span>
+                        </span>
+                        <input
+                          type="text"
+                          className={`${styles.input} ${styles.inputMono}`}
+                          value={
+                            typeof rawVal === 'string'
+                              ? rawVal
+                              : rawVal !== undefined
+                                ? JSON.stringify(rawVal)
+                                : ''
+                          }
+                          placeholder={inputSpec.description ?? ''}
+                          disabled={isVisualReadOnly}
+                          onFocus={() => setActiveInputName(inputKey)}
+                          data-testid={`step-with-${inputKey}`}
+                          onChange={(e) => updateWithField(inputKey, e.target.value, true)}
+                        />
+                      </label>
+                    );
+                  })}
+
+                {existingWithEntries
+                  .filter(([k]) => !(catalogMatch?.inputs && k in catalogMatch.inputs))
+                  .map(([k, v]) => (
+                    <div key={k} className={styles.fieldGroup}>
+                      <span className={styles.fieldLabel}>
+                        <span className={styles.inputMono}>{k}</span>
+                        <button
+                          type="button"
+                          className={styles.toolBtn}
+                          style={{ height: 22, padding: '0 6px' }}
+                          disabled={isVisualReadOnly}
+                          aria-label={`${t('inspector.field.remove')} ${k}`}
+                          onClick={() => updateWithField(k, '', false)}
+                        >
+                          <Trash2 size={11} aria-hidden="true" />
+                        </button>
+                      </span>
+                      <input
+                        type="text"
+                        className={`${styles.input} ${styles.inputMono}`}
+                        value={typeof v === 'string' ? v : JSON.stringify(v)}
+                        disabled={isVisualReadOnly}
+                        onFocus={() => setActiveInputName(k)}
+                        onChange={(e) => updateWithField(k, e.target.value, true)}
+                      />
+                    </div>
+                  ))}
+
+                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                  <input
+                    type="text"
+                    className={`${styles.input} ${styles.inputMono}`}
+                    placeholder={t('inspector.field.paramKey')}
+                    value={newWithKey}
+                    disabled={isVisualReadOnly}
+                    onChange={(e) => setNewWithKey(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className={`${styles.input} ${styles.inputMono}`}
+                    placeholder={t('inspector.field.paramValue')}
+                    value={newWithValue}
+                    disabled={isVisualReadOnly}
+                    onChange={(e) => setNewWithValue(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className={styles.toolBtn}
+                  disabled={isVisualReadOnly || !newWithKey.trim()}
+                  onClick={() => {
+                    updateWithField(newWithKey.trim(), newWithValue, false);
+                    setNewWithKey('');
+                    setNewWithValue('');
+                  }}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  {t('inspector.field.addParam')}
+                </button>
               </div>
             )}
 
@@ -1134,11 +1374,51 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             {sourceProvenance}
           </div>
         )}
-        {spec.description && (
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #a1a1aa)' }}>
-            {spec.description}
-          </div>
-        )}
+
+        <label className={styles.fieldGroup}>
+          <span className={styles.fieldLabel}>{t('inspector.field.workflowName')}</span>
+          <input
+            type="text"
+            className={styles.input}
+            value={workflowNameDraft}
+            disabled={isVisualReadOnly}
+            data-testid="workflow-name-input"
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setWorkflowNameDraft(nextVal);
+              // Keep empty intermediate text local so clearing to rename never triggers invalid YAML lock.
+              if (nextVal.trim().length > 0) {
+                onApplyPatches([{ op: 'set_scalar', path: ['name'], value: nextVal }], {
+                  coalesce: true,
+                });
+              }
+            }}
+            onBlur={() => {
+              if (workflowNameDraft.trim().length === 0) {
+                setWorkflowNameDraft(spec.name);
+              }
+            }}
+          />
+        </label>
+
+        <label className={styles.fieldGroup}>
+          <span className={styles.fieldLabel}>{t('inspector.field.description')}</span>
+          <textarea
+            className={styles.textarea}
+            rows={2}
+            value={spec.description ?? ''}
+            disabled={isVisualReadOnly}
+            data-testid="workflow-description-input"
+            onChange={(e) =>
+              onApplyPatches(
+                e.target.value === ''
+                  ? [{ op: 'delete_key', path: ['description'] }]
+                  : [{ op: 'set_scalar', path: ['description'], value: e.target.value }],
+                { coalesce: true },
+              )
+            }
+          />
+        </label>
 
         {spec.on.manual === false && externalTriggerCount === 0 && (
           <div className={styles.noticeBox} role="status">

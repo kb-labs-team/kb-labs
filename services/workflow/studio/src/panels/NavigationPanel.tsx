@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { UIIcon, type StudioPanelProps } from '@kb-labs/sdk/studio';
 import { useWorkflowStudioI18n } from '../i18n/messages';
 
-const DESTINATION_ICONS: Record<string, string> = {
-  'workflow.studio': 'ApartmentOutlined',
-  'workflow.studio.detail': 'ApartmentOutlined',
-  'workflow.catalog': 'AppstoreOutlined',
-  'workflow.triggers': 'ThunderboltOutlined',
-};
+const UNIFIED_WORKFLOW_ITEMS = [
+  { id: 'workflows.runs', labelKey: 'nav.runs', fallback: 'Runs', icon: 'PlayCircleOutlined', path: '/p/workflows/runs' },
+  { id: 'workflows.definitions', labelKey: 'nav.catalog', fallback: 'Definitions', icon: 'AppstoreOutlined', path: '/p/workflows/definitions' },
+  { id: 'workflows.jobs', labelKey: 'nav.jobs', fallback: 'Jobs', icon: 'UnorderedListOutlined', path: '/p/workflows/jobs' },
+  { id: 'workflows.triggers', labelKey: 'nav.triggers', fallback: 'Triggers', icon: 'ThunderboltOutlined', path: '/p/workflows/triggers' },
+  { id: 'workflow.studio', labelKey: 'nav.studio', fallback: 'Studio', icon: 'ApartmentOutlined', path: '/p/workflows/studio' },
+] as const;
 
 const SECTION_LABEL_STYLE: React.CSSProperties = {
   padding: '4px 10px',
@@ -21,10 +23,9 @@ const SECTION_LABEL_STYLE: React.CSSProperties = {
 
 export default function NavigationPanel({
   pathname,
-  destinations,
-  navigate,
 }: StudioPanelProps) {
   const { t } = useWorkflowStudioI18n();
+  const routerNavigate = useNavigate();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   return (
@@ -42,20 +43,19 @@ export default function NavigationPanel({
     >
       <div style={SECTION_LABEL_STYLE}>{t('nav.section.workflows')}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-        {destinations.map((dest) => {
+        {UNIFIED_WORKFLOW_ITEMS.map((item) => {
           const isActive =
-            pathname === dest.path ||
-            (dest.id === 'workflow.studio' && pathname.startsWith('/p/workflows/studio'));
-          const isHovered = hoveredId === dest.id;
-          const iconName = DESTINATION_ICONS[dest.id] ?? 'ApartmentOutlined';
+            pathname === item.path ||
+            pathname.startsWith(`${item.path}/`);
+          const isHovered = hoveredId === item.id;
 
           return (
             <button
-              key={dest.id}
+              key={item.id}
               type="button"
               aria-current={isActive ? 'page' : undefined}
-              onClick={() => navigate(dest.id)}
-              onMouseEnter={() => setHoveredId(dest.id)}
+              onClick={() => routerNavigate(item.path)}
+              onMouseEnter={() => setHoveredId(item.id)}
               onMouseLeave={() => setHoveredId(null)}
               style={{
                 display: 'flex',
@@ -80,7 +80,7 @@ export default function NavigationPanel({
               }}
             >
               <UIIcon
-                name={iconName}
+                name={item.icon}
                 style={{
                   fontSize: 15,
                   width: 16,
@@ -97,7 +97,7 @@ export default function NavigationPanel({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {dest.label}
+                {t(item.labelKey, undefined, item.fallback)}
               </span>
             </button>
           );

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import type {
   SourceSyntaxError,
   UnsupportedYamlConstruct,
@@ -33,6 +33,7 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
   onCursorLineChange,
 }) => {
   const lines = useMemo(() => rawYaml.split('\n'), [rawYaml]);
+  const gutterRef = useRef<HTMLDivElement>(null);
 
   const errorLines = useMemo(() => {
     const set = new Set<number>();
@@ -122,7 +123,7 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
       )}
 
       <div className={styles.yamlEditorWrap}>
-        <div className={styles.yamlGutter} aria-hidden="true">
+        <div ref={gutterRef} className={styles.yamlGutter} aria-hidden="true">
           {lines.map((_, idx) => {
             const lineNum = idx + 1;
             const isError = errorLines.has(lineNum);
@@ -152,6 +153,11 @@ export const YamlEditorPane: React.FC<YamlEditorPaneProps> = ({
           spellCheck={false}
           value={rawYaml}
           onChange={(e) => onChangeYaml(e.target.value)}
+          onScroll={(e) => {
+            if (gutterRef.current) {
+              gutterRef.current.scrollTop = e.currentTarget.scrollTop;
+            }
+          }}
           onClick={(e) => handleCursor(e.currentTarget)}
           onKeyUp={(e) => handleCursor(e.currentTarget)}
           data-testid="yaml-textarea"

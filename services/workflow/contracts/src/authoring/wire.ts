@@ -96,6 +96,15 @@ export const WorkflowSourcePatchSchema = z.discriminatedUnion('op', [
       z.union([z.string(), z.object({ source: z.string() })]),
     ),
   }),
+  z.object({
+    op: z.literal('add_job'),
+    jobId: z.string().min(1),
+    job: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    op: z.literal('remove_job'),
+    jobId: z.string().min(1),
+  }),
 ])
 
 export type WorkflowSourcePatch =
@@ -138,6 +147,15 @@ export type WorkflowSourcePatch =
       op: 'set_job_outputs'
       jobId: string
       outputs: Record<string, string | { source: string }>
+    }
+  | {
+      op: 'add_job'
+      jobId: string
+      job: Record<string, unknown>
+    }
+  | {
+      op: 'remove_job'
+      jobId: string
     }
 
 // ─── Shared Wire Primitives ───────────────────────────────────────────────────

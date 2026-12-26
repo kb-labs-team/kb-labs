@@ -30,5 +30,6 @@ export const workflowNavigation: NavigationItem = {
     { key: 'workflows.definitions', label: 'Definitions', icon: <UIIcon name="network" size="base" />, path: '/p/workflows/definitions' },
     { key: 'workflows.jobs', label: 'Jobs', icon: <UIIcon name="list" size="base" />, path: '/p/workflows/jobs' },
     { key: 'workflows.triggers', label: 'Triggers', icon: <UIIcon name="zap" size="base" />, path: '/p/workflows/triggers' },
+    { key: 'workflows.studio', label: 'Studio', icon: <UIIcon name="workflow" size="base" />, path: '/p/workflows/studio' },
   ],
 };

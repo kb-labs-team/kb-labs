@@ -385,6 +385,95 @@ describe('S-454 SourceDocument lossless YAML patcher', () => {
     ).plan!.steps[0]!
     expect('name' in planStep0).toBe(false)
   })
+
+  it('supports add_job and remove_job with dangling needs cleanup and last-job protection', () => {
+    const base = [
+      'name: jobs-ops',
+      'version: 1.0.0',
+      'on:',
+      '  manual: true',
+      'jobs:',
+      '  plan:',
+      '    runsOn: sandbox',
+      '    steps:',
+      '      - id: s1',
+      '        name: Step 1',
+      '        uses: builtin:shell',
+      '        with:',
+      '          command: echo plan',
+      '',
+    ].join('\n')
+
+    const cannotRemoveOnly = applySourcePatch(base, [
+      { op: 'remove_job', jobId: 'plan' },
+    ])
+    expect(cannotRemoveOnly.ok).toBe(false)
+
+    const added = applySourcePatch(base, [
+      {
+        op: 'add_job',
+        jobId: 'deploy',
+        job: {
+          runsOn: 'sandbox',
+          needs: ['plan'],
+          steps: [
+            {
+              id: 'ship',
+              name: 'Ship',
+              uses: 'builtin:shell',
+              with: { command: 'echo ship' },
+            },
+          ],
+        },
+      },
+      {
+        op: 'add_job',
+        jobId: 'verify',
+        job: {
+          runsOn: 'sandbox',
+          needs: ['deploy'],
+          steps: [
+            {
+              id: 'check',
+              name: 'Check',
+              uses: 'builtin:shell',
+              with: { command: 'echo ok' },
+            },
+          ],
+        },
+      },
+    ])
+    expect(added.ok).toBe(true)
+    if (!added.ok) {
+      return
+    }
+    const jobsAfterAdd = parseWorkflowSource(added.rawYaml).specPreview?.jobs as Record<
+      string,
+      { needs?: string[] }
+    >
+    expect(Object.keys(jobsAfterAdd)).toEqual(['plan', 'deploy', 'verify'])
+    expect(jobsAfterAdd.deploy?.needs).toEqual(['plan'])
+    expect(jobsAfterAdd.verify?.needs).toEqual(['deploy'])
+
+    const duplicate = applySourcePatch(added.rawYaml, [
+      { op: 'add_job', jobId: 'deploy', job: { runsOn: 'sandbox', steps: [] } },
+    ])
+    expect(duplicate.ok).toBe(false)
+
+    const removed = applySourcePatch(added.rawYaml, [
+      { op: 'remove_job', jobId: 'deploy' },
+    ])
+    expect(removed.ok).toBe(true)
+    if (!removed.ok) {
+      return
+    }
+    const jobsAfterRemove = parseWorkflowSource(removed.rawYaml).specPreview?.jobs as Record<
+      string,
+      { needs?: string[] }
+    >
+    expect(Object.keys(jobsAfterRemove)).toEqual(['plan', 'verify'])
+    expect(jobsAfterRemove.verify?.needs).toBeUndefined()
+  })
 })
 
 describe('S-454 / S-457 Deterministic two-level DAG layout projection', () => {

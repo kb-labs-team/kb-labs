@@ -268,7 +268,8 @@
       "definitions": "Definitions",
       "jobs": "Jobs",
       "triggers": "Triggers",
-      "crons": "Crons"
+      "crons": "Crons",
+      "studio": "Studio"
     },
     "observabilityTabs": {
       "metrics": "Metrics",

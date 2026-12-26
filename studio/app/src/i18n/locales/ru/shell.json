@@ -268,7 +268,8 @@
       "definitions": "Каталог",
       "jobs": "Задачи",
       "triggers": "Триггеры",
-      "crons": "Расписания"
+      "crons": "Расписания",
+      "studio": "Конструктор"
     },
     "observabilityTabs": {
       "metrics": "Метрики",

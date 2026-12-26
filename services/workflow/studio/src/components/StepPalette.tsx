@@ -1,29 +1,45 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   listBuiltinSchemas,
   type BuiltinStepSchema,
 } from '@kb-labs/workflow-contracts/authoring';
 import { Search, X } from 'lucide-react';
+import type { CatalogWorkflowEntry } from '../api/authoring-client';
 import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
+type PaletteTab = 'all' | 'builtins' | 'plugins' | 'workflows';
+
+type PaletteEntry =
+  | { kind: 'builtin'; key: string; schema: BuiltinStepSchema; title: string; subtitle: string; desc: string; badge: string }
+  | { kind: 'plugin'; key: string; item: CatalogWorkflowEntry; title: string; subtitle: string; desc: string; badge: string }
+  | { kind: 'workflow'; key: string; item: CatalogWorkflowEntry; title: string; subtitle: string; desc: string; badge: string };
+
 export interface StepPaletteProps {
   open: boolean;
   targetJobKey: string;
+  catalogItems?: readonly CatalogWorkflowEntry[];
+  catalogLoading?: boolean;
   t: TranslateFn;
   onSelectBuiltin: (schema: BuiltinStepSchema) => void;
+  onSelectCatalogItem?: (item: CatalogWorkflowEntry) => void;
   onClose: () => void;
 }
 
 export const StepPalette: React.FC<StepPaletteProps> = ({
   open,
   targetJobKey,
+  catalogItems = [],
+  catalogLoading = false,
   t,
   onSelectBuiltin,
+  onSelectCatalogItem,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<PaletteTab>('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -31,25 +47,58 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
 
   const builtins = useMemo(() => listBuiltinSchemas(), []);
 
+  const allEntries = useMemo<PaletteEntry[]>(() => {
+    const out: PaletteEntry[] = builtins.map((schema) => ({
+      kind: 'builtin',
+      key: schema.uses,
+      schema,
+      title: t(schema.titleKey),
+      subtitle: schema.uses,
+      desc: t(schema.descriptionKey),
+      badge: t(`palette.badge.${schema.testBehavior}`),
+    }));
+    for (const item of catalogItems) {
+      const isPlugin = item.source === 'manifest' || Boolean(item.pluginId);
+      out.push({
+        kind: isPlugin ? 'plugin' : 'workflow',
+        key: item.id,
+        item,
+        title: item.name || item.id,
+        subtitle: item.id,
+        desc: item.description ?? '',
+        badge: isPlugin ? (item.pluginId ?? t('palette.tab.plugins')) : t('palette.tab.workflows'),
+      });
+    }
+    return out;
+  }, [builtins, catalogItems, t]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) {
-      return builtins;
-    }
-    return builtins.filter((schema) => {
-      const title = t(schema.titleKey).toLowerCase();
-      const desc = t(schema.descriptionKey).toLowerCase();
+    return allEntries.filter((entry) => {
+      if (activeTab === 'builtins' && entry.kind !== 'builtin') return false;
+      if (activeTab === 'plugins' && entry.kind !== 'plugin') return false;
+      if (activeTab === 'workflows' && entry.kind !== 'workflow') return false;
+      if (!q) return true;
       return (
-        schema.uses.toLowerCase().includes(q) ||
-        title.includes(q) ||
-        desc.includes(q)
+        entry.title.toLowerCase().includes(q) ||
+        entry.subtitle.toLowerCase().includes(q) ||
+        entry.desc.toLowerCase().includes(q) ||
+        entry.badge.toLowerCase().includes(q)
       );
     });
-  }, [builtins, query, t]);
+  }, [allEntries, activeTab, query]);
 
   if (!open) {
     return null;
   }
+
+  const pickEntry = (entry: PaletteEntry) => {
+    if (entry.kind === 'builtin') {
+      onSelectBuiltin(entry.schema);
+    } else {
+      onSelectCatalogItem?.(entry.item);
+    }
+  };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -65,12 +114,19 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
       event.preventDefault();
       const chosen = filtered[activeIndex];
       if (chosen) {
-        onSelectBuiltin(chosen);
+        pickEntry(chosen);
       }
     }
   };
 
-  return (
+  const tabs: Array<{ id: PaletteTab; label: string }> = [
+    { id: 'all', label: t('palette.tab.all') },
+    { id: 'builtins', label: t('palette.tab.builtins') },
+    { id: 'plugins', label: t('palette.tab.plugins') },
+    { id: 'workflows', label: t('palette.tab.workflows') },
+  ];
+
+  const content = (
     <div
       ref={dialogRef}
       tabIndex={-1}
@@ -80,6 +136,11 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
       aria-label={t('palette.title')}
       data-testid="step-palette"
       onKeyDown={handleKeyDown}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div className={styles.paletteModal}>
         <div
@@ -116,6 +177,27 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
           </button>
         </div>
 
+        <div className={styles.paletteTabs} role="tablist" aria-label={t('palette.title')}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={`${styles.paletteTabBtn} ${
+                activeTab === tab.id ? styles.paletteTabBtnActive : ''
+              }`}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setActiveIndex(0);
+              }}
+              data-testid={`palette-tab-${tab.id}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         <div
           style={{
             padding: '6px 12px',
@@ -125,25 +207,30 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
           }}
         >
           {t('palette.sectionBuiltins')} · {targetJobKey}
+          {catalogLoading ? ' · …' : ''}
         </div>
 
-        <div role="listbox" aria-label={t('palette.sectionBuiltins')}>
+        <div
+          role="listbox"
+          aria-label={t('palette.sectionBuiltins')}
+          style={{ maxHeight: '55vh', overflowY: 'auto' }}
+        >
           {filtered.length === 0 ? (
             <div style={{ padding: 16, fontSize: 12, color: 'var(--text-tertiary, #71717a)' }}>
               {t('palette.empty')}
             </div>
           ) : (
-            filtered.map((schema, index) => (
+            filtered.map((entry, index) => (
               <button
-                key={schema.uses}
+                key={`${entry.kind}:${entry.key}`}
                 type="button"
                 role="option"
                 aria-selected={index === activeIndex}
                 className={`${styles.paletteItem} ${
                   index === activeIndex ? styles.paletteItemActive : ''
                 }`}
-                onClick={() => onSelectBuiltin(schema)}
-                data-testid={`palette-item-${schema.uses}`}
+                onClick={() => pickEntry(entry)}
+                data-testid={`palette-item-${entry.key}`}
               >
                 <div
                   style={{
@@ -154,15 +241,15 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
                     width: '100%',
                   }}
                 >
-                  <span style={{ fontSize: 13, fontWeight: 500 }}>{t(schema.titleKey)}</span>
-                  <span className={styles.trustBadge}>
-                    {t(`palette.badge.${schema.testBehavior}`)}
-                  </span>
+                  <span style={{ fontSize: 13, fontWeight: 500 }}>{entry.title}</span>
+                  <span className={styles.trustBadge}>{entry.badge}</span>
                 </div>
-                <span className={styles.stepSublabel}>{schema.uses}</span>
-                <span style={{ fontSize: 11, color: 'var(--text-secondary, #a1a1aa)' }}>
-                  {t(schema.descriptionKey)}
-                </span>
+                <span className={styles.stepSublabel}>{entry.subtitle}</span>
+                {entry.desc && (
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary, #a1a1aa)' }}>
+                    {entry.desc}
+                  </span>
+                )}
               </button>
             ))
           )}
@@ -170,4 +257,6 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

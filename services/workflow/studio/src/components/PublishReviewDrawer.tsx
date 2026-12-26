@@ -1,4 +1,5 @@
 import React, { useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -114,7 +115,7 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
     ? preview.artifact.metadata.strippedFields.filter((f): f is string => typeof f === 'string')
     : [];
 
-  return (
+  const content = (
     <div
       ref={dialogRef}
       tabIndex={-1}
@@ -309,4 +310,6 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
