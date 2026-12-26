@@ -333,7 +333,12 @@ export function evaluatePackageTrust(
   return { tier: 'untrusted', executionApproved: false, permissionsFingerprint };
 }
 
-function entryRequiresTrustApproval(entry: Record<string, unknown>): boolean {
+export function entryRequiresTrustApproval(entry: {
+  source?: unknown;
+  managedBy?: unknown;
+  trust?: unknown;
+  signatureStatus?: unknown;
+}): boolean {
   const source = typeof entry.source === 'string' ? entry.source : 'local';
   if (source === 'platform' || source === 'workspace') {
     return entry.trust === 'untrusted';

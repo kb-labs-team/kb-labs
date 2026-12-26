@@ -141,6 +141,12 @@ export interface MarketplaceSource extends PackageSource {
   prepareRuntimeDependency?(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; materializeProvider?: boolean }): Promise<void>;
   /** Revalidate sealed and Marketplace runtime overrides after stage installs. */
   verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[], platformRuntimeArtifacts?: MarketplaceBootstrapRequest['platformRuntimeArtifacts'], platformRuntimeCacheRoot?: string): Promise<void>;
+  /**
+   * Optional batch install for bootstrap operations sharing a single source.
+   * Preserves all per-package sealed override, SHA-256, and post-add integrity checks
+   * while invoking the underlying package manager once.
+   */
+  installBatch?(items: Array<{ pkg: ResolvedPackage; opts?: MarketplaceInstallOptions }>, root: string): Promise<InstalledPackage[]>;
   withShareToken?(token: string): MarketplaceSource;
 }
 
@@ -345,6 +351,14 @@ export type MarketplaceEntryWithId = MarketplaceLockEntry & {
  */
 export type ScopedMarketplaceEntry = MarketplaceEntryWithId & {
   scope: MarketplaceScope;
+  /**
+   * Whether execution still requires explicit trust approval under S-433.
+   * Derived from the same policy as runtime enforcement without mutating
+   * cryptographic lock fields (`trust`, `signatureStatus`).
+   */
+  trustApprovalRequired?: boolean;
+  /** Explains why a non-signed entry does not require trust approval. */
+  trustReason?: 'release-default';
 };
 
 /**

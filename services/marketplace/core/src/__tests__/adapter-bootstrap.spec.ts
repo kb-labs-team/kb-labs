@@ -90,6 +90,7 @@ class FixtureMarketplaceSource implements MarketplaceSource {
   failInstallPackage?: string;
   failVerifyPackage?: string;
   installHook?: () => Promise<void>;
+  installBatch?: MarketplaceSource['installBatch'];
 
   constructor(
     readonly pins: readonly FixturePin[],
@@ -763,5 +764,40 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+
+  // case: S-054.26
+  it('uses installBatch once when multiple pins share a batch-capable source and rolls back on failure', async () => {
+    const first: FixturePin = { id: 'alpha', package: '@kb-labs/adapters-alpha', version: '1.0.0', sha256, integrity };
+    const second: FixturePin = { id: 'beta', package: '@kb-labs/adapters-beta', version: '1.0.0', sha256, integrity };
+    const { service, source, root } = await createService([first, second]);
+
+    const batchCalls: string[][] = [];
+    source.installBatch = async (items) => {
+      batchCalls.push(items.map(item => item.pkg.id));
+      const results: InstalledPackage[] = [];
+      for (const item of items) {
+        const res = await source.install(item.pkg, root, item.opts);
+        results.push(res);
+      }
+      return results;
+    };
+
+    const result = await service.bootstrapAdapters(request([first, second]));
+    expect(batchCalls).toEqual([['@kb-labs/adapters-alpha', '@kb-labs/adapters-beta']]);
+    expect(result.installed.map(entry => entry.id)).toEqual(['alpha', 'beta']);
+    expect(source.committed).toEqual(['@kb-labs/adapters-alpha', '@kb-labs/adapters-beta']);
+    expect(source.rolledBack).toEqual([]);
+
+    const lock = await readMarketplaceLock(root, new DiagnosticCollector(), 'platform');
+    expect(Object.keys(lock?.adapters ?? {}).sort()).toEqual(['alpha', 'beta']);
+
+    // Verify rollback runs cleanly when stage verification fails after batch install.
+    source.committed.length = 0;
+    source.rolledBack.length = 0;
+    source.failStageVerification = true;
+    await expect(service.bootstrapAdapters(request([first, second]))).rejects.toThrow('fixture staged graph verification failed');
+    expect(source.rolledBack.sort()).toEqual(['@kb-labs/adapters-alpha', '@kb-labs/adapters-beta']);
+    expect(source.committed).toEqual([]);
   });
 });

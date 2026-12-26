@@ -19,6 +19,7 @@ export {
   MARKETPLACE_TRUST_SCHEMA,
   computePermissionsFingerprint,
   emptyMarketplaceTrustStore,
+  entryRequiresTrustApproval,
   evaluatePackageTrust,
   extractPermissionLabels,
   findMatchingTrustGrant,

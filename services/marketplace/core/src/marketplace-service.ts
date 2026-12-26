@@ -13,7 +13,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
-import type { ILogger } from '@kb-labs/core-platform';
+import { entryRequiresTrustApproval, type ILogger } from '@kb-labs/core-platform';
 import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError, type DetailsFor } from '@kb-labs/core-platform/error-envelope';
 import { resolveMarketplaceLockScope } from '@kb-labs/core-discovery';
 import { glob } from 'glob';
@@ -507,7 +507,41 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           });
         }
         await this.writePreservedLocalEntries(lockPath, preservedRecords);
-        for (const item of prepared) {
+        const batchSource = prepared.length >= 2 ? prepared[0]?.source : undefined;
+        const canBatch = Boolean(
+          batchSource
+          && typeof batchSource.installBatch === 'function'
+          && prepared.every(item => item.source === batchSource),
+        );
+        let preinstalledByIndex: InstalledPackage[] | undefined;
+        if (canBatch && batchSource?.installBatch) {
+          preinstalledByIndex = await batchSource.installBatch(
+            prepared.map(item => ({
+              pkg: item.resolved,
+              opts: {
+                bootstrap: {
+                  pnpm: request.pnpm,
+                  platformRuntimeCacheRoot: request.platformRuntimeCacheRoot,
+                  sealedArtifacts: request.sealedArtifacts,
+                  platformRuntimeArtifacts: request.platformRuntimeArtifacts,
+                  runtimeDependencies: item.pin.runtimeDependencies,
+                  sha256: item.pin.sha256,
+                  ...(item.preferCachedArchive ? { preferCachedArchive: true } : {}),
+                },
+              },
+            })),
+            scopeRoot,
+          );
+          if (preinstalledByIndex.length !== prepared.length) {
+            throw bootstrapInputError(`Batch install returned ${preinstalledByIndex.length} packages for ${prepared.length} pins.`);
+          }
+          for (const item of prepared) {
+            completed.push({ source: item.source, packageName: item.pin.package });
+          }
+        }
+        for (let idx = 0; idx < prepared.length; idx += 1) {
+          const item = prepared[idx]!;
+          const preinstalled = preinstalledByIndex?.[idx];
           const install = await this.installInScope(
             ctx,
             scopeRoot,
@@ -532,12 +566,15 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               enabled: item.pin.enabled,
               managedBy: item.pin.managedBy,
               deferCommit: true,
+              ...(preinstalled ? { preinstalled } : {}),
               ...(item.preferCachedArchive ? { preferCachedArchive: true } : {}),
               ...(item.preservedSourceUrl ? { preservedSourceUrl: item.preservedSourceUrl } : {}),
             },
           );
           stagedPackages.push({ pin: item.pin, install });
-          completed.push({ source: item.source, packageName: item.pin.package });
+          if (!preinstalled) {
+            completed.push({ source: item.source, packageName: item.pin.package });
+          }
         }
         const stageVerifier = completed.find(item => item.source.kind === 'registry' && item.source.verifyBootstrapStage)?.source ??
           this.sources.find(source => source.verifyBootstrapStage);
@@ -815,7 +852,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     sourceChannel: 'ordered' | 'catalog' = 'ordered',
     updatePins?: Map<string, { id: string; entry: MarketplaceLock['plugins'][string] }>,
     resolvedLockPath?: string,
-    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts']; runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean; preferCachedArchive?: boolean; preservedSourceUrl?: string },
+    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts']; runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean; preinstalled?: InstalledPackage; preferCachedArchive?: boolean; preservedSourceUrl?: string },
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -1013,7 +1050,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           resolved.downloadUrl ? source.getArtifactRequestHeaders?.(resolved.downloadUrl) : undefined,
           { scopeRoot, scope: ctx.scope, lockPath, lock },
         )
-        : await source.install(resolved, scopeRoot, bootstrap ? {
+        : bootstrap?.preinstalled
+          ? bootstrap.preinstalled
+          : await source.install(resolved, scopeRoot, bootstrap ? {
           bootstrap: { pnpm: bootstrap.pnpm, platformRuntimeCacheRoot: bootstrap.platformRuntimeCacheRoot, sealedArtifacts: bootstrap.sealedArtifacts, platformRuntimeArtifacts: bootstrap.platformRuntimeArtifacts, runtimeDependencies: bootstrap.runtimeDependencies, sha256: bootstrap.sha256, ...(bootstrap.preferCachedArchive ? { preferCachedArchive: true } : {}) },
         } : opts);
       let verifiedArtifactSha256 = result.artifactSha256;
@@ -1680,6 +1719,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           ...metadata,
         };
       }
+      const trustApprovalRequired = entryRequiresTrustApproval({
+        source: next.source,
+        managedBy: 'managedBy' in next ? next.managedBy : undefined,
+        trust: 'trust' in next ? next.trust : undefined,
+        signatureStatus: 'signatureStatus' in next ? next.signatureStatus : undefined,
+      });
+      const isReleaseDefault = next.source === 'marketplace' && 'managedBy' in next && next.managedBy === 'release-default';
+      next = {
+        ...next,
+        trustApprovalRequired,
+        ...(isReleaseDefault ? { trustReason: 'release-default' as const } : {}),
+      };
       enriched.push(next);
     }
     return enriched;
