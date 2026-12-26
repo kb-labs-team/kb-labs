@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { MarketplaceCandidateInput } from '../../../src/contracts/schema/train.schema.js';
 import {
@@ -7,6 +9,7 @@ import {
 } from '../../../src/core/train/index.js';
 import {
   ACTIVE_TRAIN_STORAGE_KEY,
+  TRACK_DISPLAY_LABELS,
   TRAIN_STEPS,
   applyBreakingOverride,
   buildChangelogQueryString,
@@ -17,6 +20,7 @@ import {
   isApprovalReady,
   readPersistedTrainId,
   resolveTrainStepIndex,
+  suggestNextVersions,
   validateScopeInput,
   writePersistedTrainId,
   type StorageLike,
@@ -322,5 +326,37 @@ describe('approval gate binding to planSha256 & rollback preview', () => {
     expect(
       preview.preservedVersions.some((v) => v.track === 'marketplace' && v.target === '@kb-labs/mind'),
     ).toBe(false);
+  });
+
+  // case: S-407.5
+  it('provides SemVer next-version suggestions, neutral track labels, and EN/RU locale parity', () => {
+    expect(suggestNextVersions('2.122.0', 'canary')).toEqual([
+      { kind: 'canary-patch', label: 'Patch canary', version: '2.122.1-canary.1' },
+      { kind: 'canary-minor', label: 'Minor canary', version: '2.123.0-canary.1' },
+    ]);
+    expect(suggestNextVersions('2.122.0', 'stable')).toEqual([
+      { kind: 'patch', label: 'Patch', version: '2.122.1' },
+      { kind: 'minor', label: 'Minor', version: '2.123.0' },
+      { kind: 'major', label: 'Major', version: '3.0.0' },
+    ]);
+    expect(suggestNextVersions(undefined, 'canary').map((s) => s.version)).toEqual([
+      '0.1.0-canary.1',
+      '1.0.0-canary.1',
+    ]);
+    expect(suggestNextVersions(undefined, 'stable').map((s) => s.version)).toEqual([
+      '0.1.0',
+      '1.0.0',
+    ]);
+
+    for (const label of Object.values(TRACK_DISPLAY_LABELS)) {
+      expect(label).not.toMatch(/GHCR|KB Labs|macOS Native Studio/i);
+    }
+
+    const pluginRoot = resolve(__dirname, '../../..');
+    const en = JSON.parse(readFileSync(resolve(pluginRoot, 'locales/en.json'), 'utf8')) as { ui: Record<string, string> };
+    const ru = JSON.parse(readFileSync(resolve(pluginRoot, 'locales/ru.json'), 'utf8')) as { ui: Record<string, string> };
+    const enKeys = Object.keys(en.ui).filter((k) => k.startsWith('train.') || k.startsWith('versions.')).sort();
+    const ruKeys = Object.keys(ru.ui).filter((k) => k.startsWith('train.') || k.startsWith('versions.')).sort();
+    expect(ruKeys).toEqual(enKeys);
   });
 });

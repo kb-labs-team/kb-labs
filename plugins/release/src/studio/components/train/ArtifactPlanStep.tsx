@@ -20,6 +20,7 @@ import {
   UITypographyText,
   UIStatusBadge,
   formatShortSha,
+  usePluginI18n,
   type UITableColumn,
 } from '@kb-labs/sdk/studio';
 import type {
@@ -53,15 +54,17 @@ export function ArtifactPlanStep({
   onResealPlan,
   onGoToScope,
 }: ArtifactPlanStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
+
   if (!plan || !liveCompat) {
     return (
       <UICard>
         <UIEmptyState
-          title="No release train plan loaded"
-          description="Configure a scope, channel, and version in Step 1 to generate a sealed 4-track plan."
+          title={t('train.empty.noPlanTitle', undefined, 'No release plan loaded')}
+          description={t('train.empty.noPlanDesc', undefined, 'Choose a channel and target version in Step 1 to generate a release plan.')}
           action={
             <UIButton variant="primary" onClick={onGoToScope}>
-              Go to Scope & channel
+              {t('train.empty.goToScope', undefined, 'Go to Scope & channel')}
             </UIButton>
           }
         />
@@ -80,7 +83,7 @@ export function ArtifactPlanStep({
   const marketplaceColumns: UITableColumn<MarketplacePackageSelection>[] = [
     {
       key: 'package',
-      title: 'Package',
+      title: t('train.plan.colPackage', undefined, 'Package'),
       dataIndex: 'package',
       width: 240,
       render: (pkg: string, record) => (
@@ -96,18 +99,18 @@ export function ArtifactPlanStep({
     },
     {
       key: 'action',
-      title: 'Disposition',
+      title: t('train.plan.colDisposition', undefined, 'Disposition'),
       dataIndex: 'action',
-      width: 140,
+      width: 150,
       render: (action: MarketplacePackageSelection['action']) => (
         action === 'publish'
-          ? <UITag variant="warning">Changed · Publish</UITag>
-          : <UITag variant="success">Reused pin</UITag>
+          ? <UITag variant="warning">{t('train.plan.badgePublish', undefined, 'Changed · Publish')}</UITag>
+          : <UITag variant="success">{t('train.plan.badgeReuse', undefined, 'Reused pin')}</UITag>
       ),
     },
     {
       key: 'version',
-      title: 'Version',
+      title: t('train.plan.colVersion', undefined, 'Version'),
       dataIndex: 'version',
       width: 200,
       render: (version: string, record) => (
@@ -123,7 +126,7 @@ export function ArtifactPlanStep({
     },
     {
       key: 'sha256',
-      title: 'Digest',
+      title: t('train.plan.colDigest', undefined, 'Digest'),
       dataIndex: 'sha256',
       width: 150,
       render: (sha: string) => (
@@ -137,12 +140,12 @@ export function ArtifactPlanStep({
     },
     {
       key: 'ranges',
-      title: 'Ranges',
+      title: t('train.plan.colRanges', undefined, 'Compatibility ranges'),
       dataIndex: 'platformRange',
       render: (_value: unknown, record) => (
         <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-          platform {record.platformRange ?? 'default'}
-          {record.sdkRange ? ` · sdk ${record.sdkRange}` : ''}
+          {t('train.compat.colPlatformRange', undefined, 'Host range')}: {record.platformRange ?? 'default'}
+          {record.sdkRange ? ` · SDK ${record.sdkRange}` : ''}
         </UITypographyText>
       ),
     },
@@ -154,25 +157,25 @@ export function ArtifactPlanStep({
         metrics={[
           {
             key: 'channel',
-            label: 'Channel',
+            label: t('train.plan.metricChannel', undefined, 'Channel'),
             value: plan.channel,
             tone: plan.channel === 'canary' ? 'warning' : 'success',
           },
           {
             key: 'upgradeClass',
-            label: 'Upgrade class',
+            label: t('train.plan.metricCompat', undefined, 'Compatibility'),
             value: liveCompat.compatibilityMatrix.upgradeClass,
             tone: liveCompat.compatibilityMatrix.upgradeClass === 'breaking-migration' ? 'error' : 'success',
           },
           {
             key: 'breaking',
-            label: 'Breaking targets',
+            label: t('train.plan.metricBreaking', undefined, 'Breaking targets'),
             value: breakingCount,
             tone: breakingCount > 0 ? 'error' : 'success',
           },
           {
             key: 'marketplace',
-            label: 'Marketplace (publish / reused)',
+            label: t('train.plan.metricExtensions', undefined, 'Extensions (publish / reused)'),
             value: `${publishedCount} / ${reusedCount}`,
             tone: publishedCount > 0 ? 'warning' : 'muted',
           },
@@ -183,15 +186,19 @@ export function ArtifactPlanStep({
         <UIAlert
           variant="warning"
           showIcon
-          message="Breaking-change overrides pending re-seal"
-          description="The live Compatibility Matrix reflects your toggles immediately. Re-seal the plan to compute a new planSha256 before approval."
+          message={t('train.plan.pendingTitle', undefined, 'Compatibility changes need re-seal')}
+          description={t(
+            'train.plan.pendingDesc',
+            undefined,
+            'The preview matrix reflects your toggles immediately. Re-seal the plan before approving so the digest matches.',
+          )}
           action={
             <UISpace>
               <UIButton size="small" onClick={onResetOverrides} disabled={resealing}>
-                Reset
+                {t('train.plan.reset', undefined, 'Reset')}
               </UIButton>
               <UIButton size="small" variant="primary" loading={resealing} onClick={onResealPlan}>
-                Re-seal plan
+                {t('train.plan.reseal', undefined, 'Re-seal plan')}
               </UIButton>
             </UISpace>
           }
@@ -199,17 +206,21 @@ export function ArtifactPlanStep({
       )}
 
       {resealError && (
-        <UIAlert variant="error" showIcon message={`Failed to re-seal plan: ${resealError}`} />
+        <UIAlert variant="error" showIcon message={t('train.plan.resealError', { error: resealError }, `Failed to re-seal plan: ${resealError}`)} />
       )}
 
       <UIRow gutter={[12, 12]}>
         <UICol xs={24} md={12}>
-          <UICard size="small" title="1. Platform" extra={<UITag variant="info">{plan.platform.distTag}</UITag>}>
+          <UICard
+            size="small"
+            title={`1. ${t('train.track.platform', undefined, 'Core & Packages')}`}
+            extra={<UITag variant="info">{plan.platform.distTag}</UITag>}
+          >
             <UIKeyValueList
               columns={2}
               items={[
-                { key: 'version', label: 'Version', value: plan.platform.version, mono: true },
-                { key: 'candidate', label: 'Candidate', value: plan.platform.candidateId, mono: true },
+                { key: 'version', label: t('train.plan.colVersion', undefined, 'Version'), value: plan.platform.version, mono: true },
+                { key: 'candidate', label: t('versions.promote.candidateId', undefined, 'Candidate ID'), value: plan.platform.candidateId, mono: true },
                 {
                   key: 'planSha',
                   label: 'planSha256',
@@ -226,10 +237,12 @@ export function ArtifactPlanStep({
         <UICol xs={24} md={12}>
           <UICard
             size="small"
-            title="2. 8 GHCR Containers"
+            title={`2. ${t('train.plan.containersTitle', { count: plan.images.count }, `Containers (${plan.images.count})`)}`}
             extra={
               <UITag variant={plan.images.includeLatest ? 'success' : 'warning'}>
-                {plan.images.includeLatest ? 'Includes :latest' : 'No :latest'}
+                {plan.images.includeLatest
+                  ? t('train.plan.containersLatest', undefined, 'Includes :latest')
+                  : t('train.plan.containersNoLatest', undefined, 'No :latest')}
               </UITag>
             }
           >
@@ -237,7 +250,7 @@ export function ArtifactPlanStep({
               columns={2}
               items={[
                 { key: 'manifest', label: 'Manifest', value: plan.images.manifest, mono: true },
-                { key: 'count', label: 'Images', value: `${plan.images.count} containers` },
+                { key: 'count', label: t('train.track.images', undefined, 'Containers'), value: t('train.plan.containersCountValue', { count: plan.images.count }, `${plan.images.count} images`) },
                 { key: 'tags', label: 'Tags', value: plan.images.tags.join(', '), mono: true, span: 2 },
               ]}
             />
@@ -247,14 +260,20 @@ export function ArtifactPlanStep({
         <UICol xs={24} md={12}>
           <UICard
             size="small"
-            title="3. macOS Native Studio"
-            extra={<UITag variant={plan.native.prerelease ? 'warning' : 'success'}>{plan.native.prerelease ? 'Prerelease' : 'Release'}</UITag>}
+            title={`3. ${t('train.plan.nativeTitle', { count: plan.native.assets.length }, `Desktop / Native (${plan.native.assets.length})`)}`}
+            extra={
+              <UITag variant={plan.native.prerelease ? 'warning' : 'success'}>
+                {plan.native.prerelease
+                  ? t('train.plan.nativePrerelease', undefined, 'Prerelease')
+                  : t('train.plan.nativeRelease', undefined, 'Release')}
+              </UITag>
+            }
           >
             <UIKeyValueList
               columns={2}
               items={[
                 { key: 'manifest', label: 'Manifest', value: plan.native.manifest, mono: true },
-                { key: 'version', label: 'Version', value: plan.native.version, mono: true },
+                { key: 'version', label: t('train.plan.colVersion', undefined, 'Version'), value: plan.native.version, mono: true },
                 { key: 'assets', label: 'Assets', value: plan.native.assets.join(', '), mono: true, span: 2 },
               ]}
             />
@@ -264,20 +283,22 @@ export function ArtifactPlanStep({
         <UICol xs={24} md={12}>
           <UICard
             size="small"
-            title="4. Marketplace"
+            title={`4. ${t('train.track.marketplace', undefined, 'Extensions')}`}
             extra={
               <UIStatusBadge
                 status={publishedCount > 0 ? 'pending' : 'completed'}
-                label={publishedCount > 0 ? `${publishedCount} changed` : 'All pins reused'}
+                label={publishedCount > 0
+                  ? t('train.plan.extChanged', { count: publishedCount }, `${publishedCount} changed`)
+                  : t('train.plan.extReused', undefined, 'All pins reused')}
               />
             }
           >
             <UIKeyValueList
               columns={3}
               items={[
-                { key: 'published', label: 'Publish', value: publishedCount },
-                { key: 'reused', label: 'Reused', value: reusedCount },
-                { key: 'pins', label: 'Default pins', value: plan.marketplace.defaultPins.length },
+                { key: 'published', label: t('train.plan.badgePublish', undefined, 'Publish'), value: publishedCount },
+                { key: 'reused', label: t('train.plan.badgeReuse', undefined, 'Reused'), value: reusedCount },
+                { key: 'pins', label: 'Pins', value: plan.marketplace.defaultPins.length },
               ]}
             />
           </UICard>
@@ -286,21 +307,21 @@ export function ArtifactPlanStep({
 
       <UICard
         size="small"
-        title="Marketplace package disposition"
+        title={t('train.plan.extTableTitle', undefined, 'Extensions disposition')}
         extra={
           <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-            {publishedCount} changed · {reusedCount} reused
+            {t('train.plan.extSummary', { published: publishedCount, reused: reusedCount }, `${publishedCount} changed · ${reusedCount} reused`)}
           </UITypographyText>
         }
       >
         {marketplaceRows.length === 0 ? (
           <UIEmptyState
-            title="No Marketplace package changes in this plan"
-            description="Existing exact default pins stay unchanged for this train."
+            title={t('train.plan.extEmptyTitle', undefined, 'No extension changes in this plan')}
+            description={t('train.plan.extEmptyDesc', undefined, 'Existing extension version pins stay unchanged for this release.')}
           />
         ) : (
           <UITable<MarketplacePackageSelection>
-            ariaLabel="Marketplace package disposition"
+            ariaLabel={t('train.plan.extTableTitle', undefined, 'Extensions disposition')}
             columns={marketplaceColumns}
             dataSource={marketplaceRows}
             rowKey="package"
@@ -320,8 +341,8 @@ export function ArtifactPlanStep({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <UITypographyText strong>{record.package}</UITypographyText>
                   {record.action === 'publish'
-                    ? <UITag variant="warning">Publish</UITag>
-                    : <UITag variant="success">Reused</UITag>}
+                    ? <UITag variant="warning">{t('train.plan.badgePublish', undefined, 'Changed · Publish')}</UITag>
+                    : <UITag variant="success">{t('train.plan.badgeReuse', undefined, 'Reused pin')}</UITag>}
                 </div>
                 <UISpace wrap size={6}>
                   <UITag>{record.kind}</UITag>
@@ -335,7 +356,7 @@ export function ArtifactPlanStep({
       </UICard>
 
       <CompatibilityMatrixTable
-        title="Compatibility matrix & Breaking / Non-Breaking toggles"
+        title={t('train.compat.titleWithToggles', undefined, 'Compatibility matrix & breaking toggles')}
         matrix={liveCompat.compatibilityMatrix}
         breakingChanges={liveCompat.breakingChanges}
         onToggleBreaking={onToggleBreaking}
@@ -343,7 +364,11 @@ export function ArtifactPlanStep({
 
       {overrides.length > 0 && (
         <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-          {overrides.length} explicit breaking-change override(s) active. Toggling any target immediately resets approval confirmation.
+          {t(
+            'train.plan.overridesNote',
+            { count: overrides.length },
+            `${overrides.length} explicit breaking-change override(s) active. Toggling any target resets approval confirmation.`,
+          )}
         </UITypographyText>
       )}
     </UISpace>

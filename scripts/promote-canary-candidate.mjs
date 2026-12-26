@@ -35,6 +35,7 @@ try {
     candidate: { id: candidateId, commitSha: commit, runId, platformVersion: version },
     releaseConfig: readPlatformReleaseConfig('tools/kb-create/config/platform-release.jsonc'),
     expectedRegistry: target.registry,
+    allowCanaryRegistry: true,
   });
   await verifyPlatformCandidateRegistry({ candidate: platform, registry: new URL(target.registry) });
   transitionRegistryTags({

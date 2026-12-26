@@ -42,6 +42,11 @@ inputs:
     description: Base branch for the Release PR
     required: false
     default: master
+  commit:
+    type: string
+    description: Optional full source commit SHA (defaults to current HEAD)
+    required: false
+    default: ''
   breaking:
     type: string
     description: Optional comma-separated breaking override targets (target:reason)
@@ -60,7 +65,7 @@ phases:
     description: Human approval gate before tagging and CI candidate dispatch
   deliver:
     label: Deliver
-    description: Create tag, dispatch immutable candidate build, and publish GitHub Release
+    description: Create tag, dispatch immutable candidate build, release train, and publish GitHub Release
 
 jobs:
   release:
@@ -70,7 +75,7 @@ jobs:
         id: doctor
         phase: plan
         timeoutMs: 120000
-        run: pnpm kb release doctor --flow "${{ inputs.flow }}" --net-offset "${KB_NET_OFFSET:-0}" --json
+        run: KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release doctor --flow "${{ inputs.flow }}" --net-offset "${KB_NET_OFFSET:-0}" --json
 
       - name: Build sealed release train plan
         id: plan
@@ -78,37 +83,86 @@ jobs:
         timeoutMs: 1200000
         run: |
           set -euo pipefail
-          EXTRA_ARGS=""
+          EXTRA_ARGS=()
+          if [ -n "${{ inputs.commit }}" ]; then
+            EXTRA_ARGS+=(--commit "${{ inputs.commit }}")
+          fi
           if [ -n "${{ inputs.breaking }}" ]; then
             IFS=',' read -r -a BREAKS <<< "${{ inputs.breaking }}"
             for b in "${BREAKS[@]}"; do
-              EXTRA_ARGS="$EXTRA_ARGS --breaking $b"
+              EXTRA_ARGS+=(--breaking "$b")
             done
           fi
-          # shellcheck disable=SC2086
-          pnpm kb release train plan --channel "${{ inputs.channel }}" --version "${{ inputs.version }}" $EXTRA_ARGS --json
+          PLAN_JSON="$(KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release train plan --channel "${{ inputs.channel }}" --version "${{ inputs.version }}" "${EXTRA_ARGS[@]}" --json)"
+          printf '%s\n' "$PLAN_JSON"
+          node - "$PLAN_JSON" "${{ inputs.repository }}" <<'NODE'
+            const raw = JSON.parse(process.argv[2]);
+            const plan = raw && raw.data ? raw.data : raw;
+            const repository = String(process.argv[3] ?? "").trim();
+            const parts = repository.split("/");
+            if (parts.length !== 2 || !parts[0] || !parts[1]) {
+              throw new Error(`Invalid repository input "${repository}": expected owner/repo`);
+            }
+            const [owner, repo] = parts;
+            const breakingChanges = (plan.breakingChanges ?? [])
+              .filter((b) => b.breaking || b.source === 'explicit')
+              .map(({ target, breaking, reason, migrationHint }) => ({
+                target,
+                breaking,
+                ...(reason ? { reason } : {}),
+                ...(migrationHint ? { migrationHint } : {}),
+              }));
+            const out = {
+              owner,
+              repo,
+              trainId: plan.trainId,
+              candidateId: plan.platform.candidateId,
+              commit: plan.commit,
+              version: plan.version,
+              planSha256: plan.planSha256,
+              marketplacePackages: JSON.stringify((plan.marketplace?.published ?? []).map((p) => p.package)),
+              breakingChanges: JSON.stringify(breakingChanges),
+            };
+            process.stdout.write(`::kb-output::${JSON.stringify(out)}\n`);
+          NODE
 
       - name: Generate deterministic changelog and compatibility matrix
         id: changelog
         phase: plan
         timeoutMs: 600000
-        run: pnpm kb release train changelog --plan "${{ steps.plan.outputs.trainId }}" --json
+        run: |
+          set -euo pipefail
+          CHANGELOG_JSON="$(KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release train changelog show --plan "${{ steps.plan.outputs.trainId }}" --json)"
+          printf '%s\n' "$CHANGELOG_JSON"
+          node -e '
+            const raw = JSON.parse(process.argv[1]);
+            const data = raw && raw.data ? raw.data : raw;
+            const out = {
+              markdown: data.markdown ?? "",
+              changelogSha256: data.changelogSha256 ?? "",
+            };
+            process.stdout.write(`::kb-output::${JSON.stringify(out)}\n`);
+          ' "$CHANGELOG_JSON"
 
       - name: Create release branch
         id: branch
         phase: pr
+        if: ${{ inputs.channel == 'stable' }}
         uses: plugin:@kb-labs/github/create-branch
         with:
-          repository: "${{ inputs.repository }}"
-          base: "${{ inputs.baseBranch }}"
-          branch: "release/${{ inputs.flow }}-v${{ inputs.version }}"
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
+          branchName: "release/${{ inputs.flow }}-v${{ inputs.version }}"
+          fromBranch: "${{ inputs.baseBranch }}"
 
       - name: Open Release PR
         id: pr
         phase: pr
+        if: ${{ inputs.channel == 'stable' }}
         uses: plugin:@kb-labs/github/create-pr
         with:
-          repository: "${{ inputs.repository }}"
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
           head: "release/${{ inputs.flow }}-v${{ inputs.version }}"
           base: "${{ inputs.baseBranch }}"
           title: "chore(release): ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})"
@@ -117,11 +171,13 @@ jobs:
       - name: Enable auto-merge on Release PR
         id: auto-merge
         phase: pr
+        if: ${{ inputs.channel == 'stable' }}
         uses: plugin:@kb-labs/github/enable-auto-merge
         with:
-          repository: "${{ inputs.repository }}"
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
           prNumber: "${{ steps.pr.outputs.prNumber }}"
-          method: squash
+          mergeMethod: SQUASH
 
       - name: Approve platform release
         id: approval
@@ -129,16 +185,18 @@ jobs:
         uses: builtin:approval
         with:
           title: "Release ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})?"
-          instructions: "Review the Release PR compatibility classification (compatible vs breaking-migration), changelog, and sealed train planSha256 before approving tag creation and immutable candidate dispatch."
+          instructions: "Review the compatibility classification (compatible vs breaking-migration), changelog, and sealed train planSha256 before approving immutable candidate dispatch."
 
       - name: Create release tag
         id: tag
         phase: deliver
+        if: ${{ inputs.channel == 'stable' }}
         uses: plugin:@kb-labs/github/create-tag
         with:
-          repository: "${{ inputs.repository }}"
-          tag: "${{ inputs.flow }}-v${{ inputs.version }}"
-          target: "${{ steps.plan.outputs.commit }}"
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
+          tagName: "${{ inputs.flow }}-v${{ inputs.version }}"
+          sha: "${{ steps.plan.outputs.commit }}"
           message: "Release ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})"
 
       - name: Dispatch immutable candidate build
@@ -146,23 +204,46 @@ jobs:
         phase: deliver
         uses: plugin:@kb-labs/github/dispatch-workflow
         with:
-          repository: "${{ inputs.repository }}"
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
           workflow: release-build-candidate.yml
           ref: "${{ inputs.baseBranch }}"
+          waitForRunId: true
           inputs:
             flow: "${{ inputs.flow }}"
             version: "${{ inputs.version }}"
             channel: "${{ inputs.channel }}"
             commit_sha: "${{ steps.plan.outputs.commit }}"
-            candidate_id: "${{ steps.plan.outputs.trainId }}"
+            candidate_id: "${{ steps.plan.outputs.candidateId }}"
+            deliver_canary: "false"
+
+      - name: Dispatch release train (images, native assets, changed extensions)
+        id: dispatch-train
+        phase: deliver
+        uses: plugin:@kb-labs/github/dispatch-workflow
+        with:
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
+          workflow: release-train.yml
+          ref: "${{ inputs.baseBranch }}"
+          waitForRunId: true
+          inputs:
+            version: "${{ steps.plan.outputs.version }}"
+            channel: "${{ inputs.channel }}"
+            source_sha: "${{ steps.plan.outputs.commit }}"
+            marketplace_packages: "${{ steps.plan.outputs.marketplacePackages }}"
+            breaking_changes: "${{ steps.plan.outputs.breakingChanges }}"
+            dry_run: "false"
 
       - name: Publish GitHub Release notes
         id: release
         phase: deliver
+        if: ${{ inputs.channel == 'stable' }}
         uses: plugin:@kb-labs/github/publish-release
         with:
-          repository: "${{ inputs.repository }}"
-          tag: "${{ inputs.flow }}-v${{ inputs.version }}"
+          owner: "${{ steps.plan.outputs.owner }}"
+          repo: "${{ steps.plan.outputs.repo }}"
+          tagName: "${{ inputs.flow }}-v${{ inputs.version }}"
           name: "${{ inputs.flow }} v${{ inputs.version }}"
           body: "${{ steps.changelog.outputs.markdown }}"
           prerelease: "${{ inputs.channel == 'canary' }}"

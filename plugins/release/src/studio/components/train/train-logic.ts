@@ -33,12 +33,12 @@ export interface TrainStepDefinition {
 }
 
 export const TRAIN_STEPS: readonly TrainStepDefinition[] = [
-  { key: 'scope', index: 0, title: 'Scope & channel', description: 'Channel, version, ref, Marketplace' },
-  { key: 'plan', index: 1, title: 'Artifact plan', description: '4 tracks & breaking toggles' },
-  { key: 'changelog', index: 2, title: 'Changelog & Compatibility', description: 'Notes, matrix & digest' },
-  { key: 'rehearsal', index: 3, title: 'Rehearsal', description: 'Non-mutating 4-track dry-run' },
-  { key: 'approval', index: 4, title: 'Approval', description: 'Confirm sealed planSha256' },
-  { key: 'execution', index: 5, title: 'Live execution', description: 'Progress, resume & rollback' },
+  { key: 'scope', index: 0, title: 'Scope & channel', description: 'Channel, version, and extensions' },
+  { key: 'plan', index: 1, title: 'Artifact plan', description: 'Tracks and compatibility toggles' },
+  { key: 'changelog', index: 2, title: 'Changelog & matrix', description: 'Notes and compatibility check' },
+  { key: 'rehearsal', index: 3, title: 'Rehearsal', description: 'Safe dry-run with zero mutations' },
+  { key: 'approval', index: 4, title: 'Approval', description: 'Confirm and choose execution mode' },
+  { key: 'execution', index: 5, title: 'Execution', description: 'Live progress, resume, and rollback' },
 ] as const;
 
 export const TRAIN_STEP_INDEX: Record<TrainStepKey, number> = {
@@ -53,11 +53,52 @@ export const TRAIN_STEP_INDEX: Record<TrainStepKey, number> = {
 export const ACTIVE_TRAIN_STORAGE_KEY = 'kb.release.activeTrainId';
 
 export const TRACK_DISPLAY_LABELS: Record<TrainTrackKind, string> = {
-  marketplace: 'Marketplace',
-  images: '8 GHCR Containers',
-  native: 'macOS Native Studio',
-  platform: 'Platform',
+  marketplace: 'Extensions',
+  images: 'Containers',
+  native: 'Desktop / Native',
+  platform: 'Core & Packages',
 };
+
+export interface VersionSuggestion {
+  kind: 'patch' | 'minor' | 'major' | 'canary-patch' | 'canary-minor';
+  label: string;
+  version: string;
+}
+
+const SIMPLE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/;
+
+export function suggestNextVersions(
+  currentVersion: string | undefined,
+  channel: TrainChannel,
+): VersionSuggestion[] {
+  const match = currentVersion ? SIMPLE_SEMVER_RE.exec(currentVersion.trim()) : null;
+  if (!match) {
+    if (channel === 'canary') {
+      return [
+        { kind: 'canary-patch', label: 'Canary', version: '0.1.0-canary.1' },
+        { kind: 'canary-minor', label: '1.0 canary', version: '1.0.0-canary.1' },
+      ];
+    }
+    return [
+      { kind: 'patch', label: '0.1.0', version: '0.1.0' },
+      { kind: 'major', label: '1.0.0', version: '1.0.0' },
+    ];
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (channel === 'canary') {
+    return [
+      { kind: 'canary-patch', label: 'Patch canary', version: `${major}.${minor}.${patch + 1}-canary.1` },
+      { kind: 'canary-minor', label: 'Minor canary', version: `${major}.${minor + 1}.0-canary.1` },
+    ];
+  }
+  return [
+    { kind: 'patch', label: 'Patch', version: `${major}.${minor}.${patch + 1}` },
+    { kind: 'minor', label: 'Minor', version: `${major}.${minor + 1}.0` },
+    { kind: 'major', label: 'Major', version: `${major + 1}.0.0` },
+  ];
+}
 
 export const TRACK_ORDER: readonly TrainTrackKind[] = [
   'platform',
@@ -636,16 +677,16 @@ export function buildRollbackPreview(manifest: ReleaseTrainManifest): RollbackPr
     {
       key: `images:${manifest.version}`,
       track: 'images',
-      target: `${manifest.images.count} GHCR containers`,
+      target: `${manifest.images.count} container images`,
       version: manifest.images.tags.join(', '),
       reason: 'Pushed container digests remain immutable; rollback only restores moving tags.',
     },
     {
       key: `native:${manifest.native.version}`,
       track: 'native',
-      target: 'studio-native-macos',
+      target: 'native-assets',
       version: manifest.native.version,
-      reason: 'Signed macOS release assets remain available for audit and direct download.',
+      reason: 'Published native assets remain available for audit and direct download.',
     },
     ...manifest.marketplace.published.map((pkg) => ({
       key: `marketplace:${pkg.package}@${pkg.version}`,

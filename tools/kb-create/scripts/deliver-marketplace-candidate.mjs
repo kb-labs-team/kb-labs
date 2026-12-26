@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 import { readPlatformReleaseConfig } from './platform-release-config.mjs';
+import { platformFlowPolicies } from '../../../plugins/release/src/core/platform-flow-policy.mjs';
 import { configuredAdapterPackageNames, readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
 import { readMarketplacePackageJSON, selectMarketplaceCandidateSource, verifyIntegrity } from './marketplace-release-artifact.mjs';
 
@@ -55,6 +56,7 @@ export async function deliverMarketplaceCandidate({
   tag,
   expectedRegistry,
   allowLoopbackRegistry = false,
+  allowCanaryRegistry = false,
   releaseConfig,
   fetchImpl = fetch,
   publishPackage = publishWithNpm,
@@ -78,7 +80,7 @@ export async function deliverMarketplaceCandidate({
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
     marketplaceSources: releaseConfig.marketplaceSources,
   });
-  const registry = selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry);
+  const registry = selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry);
   const stageEntries = JSON.parse(readFileSync(join(stageDirectory, 'manifest.json'), 'utf8'));
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
   const pinsByPackage = new Map(verified.marketplaceDefaults.map(pin => [pin.package, pin]));
@@ -224,6 +226,7 @@ export async function verifyMarketplaceCandidateRegistry({
   releaseConfig,
   expectedRegistry,
   allowLoopbackRegistry = false,
+  allowCanaryRegistry = false,
   fetchImpl = fetch,
   retryDelayMs = 1000,
   maxAttempts = 6,
@@ -241,7 +244,7 @@ export async function verifyMarketplaceCandidateRegistry({
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
     marketplaceSources: releaseConfig.marketplaceSources,
   });
-  const registry = selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry);
+  const registry = selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry);
   const platformDependencies = await verifyMarketplacePlatformRuntimeDependencies({
     artifactsDir: stageDirectory,
     platformArtifactsDir,
@@ -533,11 +536,14 @@ export function verifyMarketplaceBundleBinding(bundleDir, artifactsDir) {
   }
 }
 
-function selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry) {
+function selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry = false) {
   const configured = normalizeRegistry(selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).url);
   const target = new URL(expectedRegistry ? normalizeRegistry(expectedRegistry) : configured);
+  const normalizedTarget = normalizeRegistry(target.href);
   const loopback = allowLoopbackRegistry && target.protocol === 'http:' && target.hostname === '127.0.0.1';
-  if (normalizeRegistry(target.href) !== configured && !loopback) {
+  const canaryRegistry = normalizeRegistry(platformFlowPolicies.platform.deliveryTargets.canary.registry);
+  const allowedCanary = Boolean(allowCanaryRegistry) && normalizedTarget === canaryRegistry;
+  if (normalizedTarget !== configured && !loopback && !allowedCanary) {
     throw new Error('Marketplace source does not match the selected release channel registry');
   }
   return target;
@@ -606,6 +612,7 @@ async function main(argv) {
     tag: required('--tag'),
     expectedRegistry: required('--expected-registry'),
     allowLoopbackRegistry: argv.includes('--allow-loopback-registry'),
+    allowCanaryRegistry: argv.includes('--allow-canary-registry'),
     releaseConfig,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);

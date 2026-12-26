@@ -217,6 +217,8 @@ async function executeTrainFromCheckpoint(params: {
   const completedSet = new Set<TrainTrackKind>(checkpoint.completedTracks);
   const skippedTracks: TrainTrackKind[] = [];
   const tracks: TrackExecutionResult[] = [];
+  const executedTracks: TrackExecutionResult[] = [];
+  let requiresPromotion = false;
   let failureMessage: string | undefined;
 
   for (const track of TRAIN_EXECUTION_ORDER) {
@@ -247,17 +249,23 @@ async function executeTrainFromCheckpoint(params: {
       const completedAt = new Date();
       const trackResult: TrackExecutionResult = {
         track,
-        status: result.status === 'skipped' ? 'skipped' : 'completed',
+        status: result.status,
         startedAt: startedAt.toISOString(),
         completedAt: completedAt.toISOString(),
         durationMs: Math.max(0, completedAt.getTime() - startedAt.getTime()),
         ...(result.digest ? { digest: result.digest } : {}),
         actions: result.actions,
       };
+      if (result.requiresPromotion) {
+        requiresPromotion = true;
+      }
       tracks.push(trackResult);
+      executedTracks.push(trackResult);
       checkpoint.trackResults[track] = trackResult;
-      checkpoint.completedTracks.push(track);
-      completedSet.add(track);
+      if (trackResult.status === 'completed' || trackResult.status === 'skipped') {
+        checkpoint.completedTracks.push(track);
+        completedSet.add(track);
+      }
       checkpoint.updatedAt = completedAt.toISOString();
 
       if (repoRoot) {
@@ -288,7 +296,15 @@ async function executeTrainFromCheckpoint(params: {
     }
   }
 
-  const finalState: ReleaseTrainManifest['state'] = failureMessage ? 'failed' : 'promoted';
+  const finalState: ReleaseTrainManifest['state'] = failureMessage
+    ? 'failed'
+    : tracks.some((t) => t.status === 'pending')
+      ? 'running'
+      : executedTracks.some((t) => t.status === 'simulated')
+        ? 'rehearsed'
+        : requiresPromotion
+          ? 'approved'
+          : 'promoted';
   const updatedManifest: ReleaseTrainManifest = {
     ...plan,
     state: finalState,
