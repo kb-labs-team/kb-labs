@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { setUserConfigValue, unsetUserConfigValue, resolveUserConfigFile, parseJsonc } from '@kb-labs/core-config'
 import { loadCatalogAdapterEntries, resolvePlatformVersion, platform } from '@kb-labs/core-runtime'
 import { openCatalog } from '@kb-labs/core-registry'
-import { createErrorEnvelope } from '@kb-labs/core-platform'
+import { computePermissionsFingerprint, createErrorEnvelope, upsertMarketplaceTrustGrant } from '@kb-labs/core-platform'
 import { MarketplaceService } from '@kb-labs/marketplace-core'
 import { NpmPackageSource } from '@kb-labs/marketplace-npm'
 import { LLMRouter } from '@kb-labs/llm-router'
@@ -139,7 +139,31 @@ test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-
       }),
     })
     const catalogEntry = catalog.adapters().get(selectedAdapter)
-    expect(catalogEntry).toMatchObject({ manifest: { kind: 'adapter' } })
+    // S-433.2: unsigned npm adapters fail closed until explicitly trusted.
+    expect(catalogEntry).toMatchObject({ manifest: { kind: 'failed' } })
+
+    const lockedAdapter = lock.adapters[selectedAdapter]
+    upsertMarketplaceTrustGrant(platformRoot, {
+      id: selectedAdapter,
+      kind: 'adapter',
+      scope: 'platform',
+      mode: 'pinned',
+      version: lockedAdapter.version,
+      artifactSha256: lockedAdapter.artifactSha256,
+      source: lockedAdapter.source,
+      permissionsFingerprint: computePermissionsFingerprint(undefined),
+      grantedAt: new Date().toISOString(),
+      grantedBy: 'e2e-test',
+    })
+    await catalog.close?.()
+    catalog = await openCatalog({ platformRoot, projectRoot: platformRoot }, {
+      resolvePlatformVersion: () => resolvePlatformVersion(platformRoot, {
+        sameLocation: true,
+        rawConfig: { platform: { mode: 'installed' } },
+      }),
+    })
+    const trustedCatalogEntry = catalog.adapters().get(selectedAdapter)
+    expect(trustedCatalogEntry).toMatchObject({ manifest: { kind: 'adapter' } })
     const discovered = await loadCatalogAdapterEntries(catalog.adapters(), { development: false, configuredPackages: [] })
     expect([...discovered.keys()]).toContain(selectedAdapter)
     const adapter = discovered.get(selectedAdapter)

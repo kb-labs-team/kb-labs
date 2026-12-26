@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
-import { createContextLogger } from '@kb-labs/core-platform';
+import { computePermissionsFingerprint, createContextLogger } from '@kb-labs/core-platform';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import { MarketplaceService } from '@kb-labs/marketplace-core';
@@ -717,6 +717,48 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       });
       expect(updateAllFail.statusCode).toBeGreaterThanOrEqual(500);
       expect(updateCalled).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('falls back to authoritative installed manifest.json permissions when /trust/grant omits permissions', async () => {
+    const pkgDir = path.join(root, 'node_modules', '@acme', 'manifest-plugin');
+    mkdirSync(pkgDir, { recursive: true });
+    const manifestPermissions = { fs: { mode: 'readWrite', allow: ['.kb/demo/**'] } };
+    writeFileSync(path.join(pkgDir, 'manifest.json'), JSON.stringify({
+      id: '@acme/manifest-plugin',
+      permissions: manifestPermissions,
+    }));
+
+    const app = await buildApp();
+    const svc = app.marketplace as unknown as {
+      getEntry?: (ctx: unknown, id: string) => Promise<Record<string, unknown> | null>;
+    };
+    svc.getEntry = async (_ctx, id) => (id === '@acme/manifest-plugin'
+      ? { id, version: '1.0.0', resolvedPath: pkgDir }
+      : null);
+
+    try {
+      const granted = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/manifest-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'c'.repeat(64),
+          source: 'local',
+        },
+      });
+      expect(granted.statusCode).toBe(200);
+      expect(granted.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(manifestPermissions),
+      );
     } finally {
       await app.close();
     }

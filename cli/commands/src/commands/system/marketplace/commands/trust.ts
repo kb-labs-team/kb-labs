@@ -1,7 +1,80 @@
-import { defineCommand, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
+import { defineCommand, useEnv, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
 
-import { get, post } from '../http.js';
+import { get, getGatewayJson, post } from '../http.js';
 import { resolveCliScope, CliScopeError } from '../scope.js';
+
+interface PluginRegistryEntry {
+  pluginId?: string;
+  manifest?: { permissions?: unknown };
+}
+
+interface ProjectSummaryEntry {
+  id?: string;
+  status?: string;
+}
+
+async function readManifestPermissionsFromRegistry(
+  registryPath: string,
+  packageId: string,
+): Promise<{ found: boolean; permissions?: unknown }> {
+  try {
+    const res = await getGatewayJson<{
+      data?: { manifests?: PluginRegistryEntry[] };
+      manifests?: PluginRegistryEntry[];
+    }>(registryPath);
+    const manifests = res.data?.manifests ?? res.manifests ?? [];
+    const match = manifests.find((entry) => entry.pluginId === packageId);
+    if (!match) {
+      return { found: false };
+    }
+    return { found: true, permissions: match.manifest?.permissions };
+  } catch {
+    return { found: false };
+  }
+}
+
+async function resolvePluginManifestPermissions(
+  packageId: string,
+  _scope: 'platform' | 'project',
+  projectId?: string,
+): Promise<unknown> {
+  const effectiveProjectId = projectId ?? useEnv('KB_PROJECT_ID');
+  const candidates: string[] = [];
+  if (effectiveProjectId) {
+    candidates.push(`/api/v1/projects/${encodeURIComponent(effectiveProjectId)}/rest/plugins/registry`);
+  }
+  candidates.push('/api/v1/plugins/registry');
+
+  for (const registryPath of candidates) {
+    const result = await readManifestPermissionsFromRegistry(registryPath, packageId);
+    if (result.found) {
+      return result.permissions;
+    }
+  }
+
+  // Fallback for secured / project-runtime-only hosts when no projectId was passed.
+  try {
+    const projectsRes = await getGatewayJson<{
+      data?: ProjectSummaryEntry[];
+      projects?: ProjectSummaryEntry[];
+    }>('/api/v1/projects');
+    const projects = projectsRes.data ?? projectsRes.projects ?? [];
+    const firstActive = projects.find((project) => project.id && (!project.status || project.status === 'active'));
+    if (firstActive?.id && firstActive.id !== effectiveProjectId) {
+      const result = await readManifestPermissionsFromRegistry(
+        `/api/v1/projects/${encodeURIComponent(firstActive.id)}/rest/plugins/registry`,
+        packageId,
+      );
+      if (result.found) {
+        return result.permissions;
+      }
+    }
+  } catch {
+    // Best-effort lookup: standalone marketplace endpoints without a running
+    // plugin registry fall back to server-side static permission resolution.
+  }
+  return undefined;
+}
 
 interface TrustFlags {
   json?: boolean;
@@ -99,9 +172,13 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
           );
         }
         const projectId = flags['project-id'];
+        const resolvedKind = flags.kind ?? installed?.primaryKind ?? 'plugin';
+        const resolvedPermissions = resolvedKind === 'plugin'
+          ? await resolvePluginManifestPermissions(packageId, scopeCtx.scope, projectId)
+          : undefined;
         const res = await post<{ data?: { grant?: unknown }; grant?: unknown }>('/trust/grant', {
           id: packageId,
-          kind: flags.kind ?? installed?.primaryKind ?? 'plugin',
+          kind: resolvedKind,
           scope: scopeCtx.scope,
           ...(scopeCtx.scope === 'project' && projectId ? { projectId } : {}),
           mode,
@@ -109,6 +186,7 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
           source: flags.source ?? installed?.source ?? 'local',
           ...(resolvedSha ? { artifactSha256: resolvedSha } : {}),
           ...(resolvedPath ? { resolvedPath } : {}),
+          ...(resolvedPermissions !== undefined ? { permissions: resolvedPermissions } : {}),
           ...(flags['dev-path'] ? { isLinked: true } : {}),
         });
         const grant = res.data?.grant ?? res.grant;
