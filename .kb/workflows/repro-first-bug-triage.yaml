@@ -1,0 +1,113 @@
+name: repro-first-bug-triage
+version: 1.0.0
+description: Repro-first bug triage requiring a failing regression test and before/after previews before proposing a fix (S-436.4, S-436.5).
+
+on:
+  manual: true
+
+inputs:
+  bugId:
+    type: string
+    description: Issue or Sentry incident identifier
+    required: true
+  owner:
+    type: string
+    description: GitHub repository owner
+    required: true
+  repo:
+    type: string
+    description: GitHub repository name
+    required: true
+  baseSha:
+    type: string
+    description: Base commit SHA where the bug should reproduce
+    required: true
+  beforePreviewUrl:
+    type: string
+    description: Optional preview URL captured before the fix
+    required: false
+
+phases:
+  reproduce:
+    label: Reproduce Bug
+    description: Produce a deterministic failing regression test on base SHA.
+  fix:
+    label: Implement & Verify Fix
+    description: Apply the minimal fix and prove the exact regression test now passes.
+  review:
+    label: Human Approval
+    description: Present before/after previews and evidence for approval.
+
+jobs:
+  repro-first-triage:
+    runsOn: sandbox
+    steps:
+      - id: write_repro
+        name: Create failing regression test
+        phase: reproduce
+        env:
+          BUG_ID: '${{ inputs.bugId }}'
+          BASE_SHA: '${{ inputs.baseSha }}'
+        run: node -e "console.log('repro test creation for', process.env.BUG_ID)"
+
+      - id: repro_gate
+        name: Require deterministic reproduction failure
+        phase: reproduce
+        uses: builtin:gate
+        with:
+          decision: ${{ steps.write_repro.outputs.reproduced }}
+          routes:
+            'true': continue
+            'false': fail
+          default: fail
+
+      - id: capture_before_preview
+        name: Record before preview evidence
+        phase: reproduce
+        env:
+          BUG_ID: '${{ inputs.bugId }}'
+          BEFORE_PREVIEW_URL: '${{ inputs.beforePreviewUrl }}'
+        artifacts:
+          beforePreview:
+            type: link
+            source: outputs.url
+            label: Before Preview
+            showInSummary: true
+        run: printf '%s\n' "${BEFORE_PREVIEW_URL}"
+
+      - id: apply_fix
+        name: Apply fix and verify regression test passes
+        phase: fix
+        env:
+          BUG_ID: '${{ inputs.bugId }}'
+          OWNER: '${{ inputs.owner }}'
+          REPO: '${{ inputs.repo }}'
+        artifacts:
+          reproReport:
+            type: markdown
+            source: outputs.summary
+            label: Repro-First Verification Report
+            showInSummary: true
+        run: pnpm test
+
+      - id: capture_after_preview
+        name: Record after preview evidence
+        phase: fix
+        env:
+          BUG_ID: '${{ inputs.bugId }}'
+        artifacts:
+          afterPreview:
+            type: link
+            source: outputs.url
+            label: After Preview
+            showInSummary: true
+        run: node -e "console.log('after preview placeholder for', process.env.BUG_ID)"
+
+      - id: approve_fix
+        name: Approve repro-verified bug fix
+        phase: review
+        uses: builtin:approval
+        with:
+          message: |
+            Bug ${{ inputs.bugId }} reproduced deterministically and fixed.
+            Compare the before and after preview links and verification report before opening/merging the PR.

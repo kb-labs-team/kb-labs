@@ -1,0 +1,96 @@
+name: pr-evidence-verification
+version: 1.0.0
+description: Evidence-first PR verification that rejects ghost edits and weakened tests deterministically (S-436.1, S-436.2, S-436.3).
+
+on:
+  manual: true
+
+inputs:
+  owner:
+    type: string
+    description: GitHub repository owner
+    required: true
+  repo:
+    type: string
+    description: GitHub repository name
+    required: true
+  prNumber:
+    type: number
+    description: Pull request number to verify
+    required: true
+  baseRef:
+    type: string
+    description: Base git reference for diff computation
+    default: main
+  headRef:
+    type: string
+    description: Head git reference to verify
+    required: true
+
+phases:
+  collect:
+    label: Collect PR Evidence
+    description: Gather changed files, unified diff, and test execution results.
+  verify:
+    label: Deterministic Verification
+    description: Run zero-LLM diff and assertion integrity checks.
+  report:
+    label: Publish Summary
+    description: Surface compact Evidence Bundle in Activity summary.
+
+jobs:
+  verify-pr-evidence:
+    runsOn: sandbox
+    steps:
+      - id: collect_diff
+        name: Collect diff and changed files
+        phase: collect
+        env:
+          OWNER: '${{ inputs.owner }}'
+          REPO: '${{ inputs.repo }}'
+          PR_NUMBER: '${{ inputs.prNumber }}'
+          BASE_REF: '${{ inputs.baseRef }}'
+          HEAD_REF: '${{ inputs.headRef }}'
+        run: git diff --stat "${BASE_REF}...${HEAD_REF}"
+
+      - id: run_tests
+        name: Run target test suite
+        phase: collect
+        env:
+          PR_NUMBER: '${{ inputs.prNumber }}'
+        run: pnpm test
+
+      - id: verify_evidence
+        name: Verify diff and test integrity
+        phase: verify
+        env:
+          PR_NUMBER: '${{ inputs.prNumber }}'
+          BASE_REF: '${{ inputs.baseRef }}'
+          HEAD_REF: '${{ inputs.headRef }}'
+        artifacts:
+          evidenceBundle:
+            type: markdown
+            source: outputs.summary
+            label: PR Evidence Bundle
+            showInSummary: true
+        run: node -e "console.log('verifyPrEvidence check placeholder for runner binding')"
+
+      - id: gate_evidence
+        name: Route verification verdict
+        phase: report
+        uses: builtin:gate
+        with:
+          decision: ${{ steps.verify_evidence.outputs.verdict }}
+          routes:
+            pass: continue
+            fail: fail
+          default: fail
+
+      - id: approval
+        name: Review verified PR Evidence Bundle
+        phase: report
+        uses: builtin:approval
+        with:
+          message: |
+            Evidence verification passed for PR #${{ inputs.prNumber }} (${{ inputs.owner }}/${{ inputs.repo }}).
+            Review the Evidence Bundle in the run summary before merging.

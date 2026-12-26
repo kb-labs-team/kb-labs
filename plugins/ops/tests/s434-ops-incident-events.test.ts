@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { OpsAnomaly, OpsIncident } from '../../contracts/models.js';
-import { reconcileIncidentsAndNotify, type NotificationSink } from '../diagnostics.js';
-import { createInMemoryOpsDb } from '../../../tests/helpers/in-memory-db.js';
+import type { OpsAnomaly, OpsIncident } from '../src/contracts/models.js';
+import { reconcileIncidentsAndNotify, type NotificationSink } from '../src/core/diagnostics.js';
+import { createInMemoryOpsDb } from './helpers/in-memory-db.js';
 
 describe('ops incident event enrichment (S-434.1, S-434.2, S-433.2)', () => {
   // case: S-433.2, S-434.1

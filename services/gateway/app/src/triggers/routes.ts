@@ -6,15 +6,26 @@
  * `admission.pause`, dry-run test evaluation, and audited replay.
  */
 
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
-import type {
-  AuthContext,
-  DeliveryStatus,
-  PlatformEvent,
-  SubscriptionConcurrencyPolicy,
+import {
+  YamlTriggerSpecSchema,
+  type AuthContext,
+  type DeliveryStatus,
+  type PlatformEvent,
+  type SubscriptionConcurrencyPolicy,
+  type SubscriptionRecord,
+  type YamlTriggerSpec,
 } from '@kb-labs/gateway-contracts';
+import {
+  applyYamlTriggerImport,
+  planYamlTriggerImport,
+  SubscriptionConflictError,
+  type CorrelationRollupStore,
+  type SubscriptionStore,
+} from '@kb-labs/gateway-core';
 import { sendAuthError } from '../auth/error-response.js';
 import {
   computeTriggerConcurrencyGroup,
@@ -141,9 +152,15 @@ export interface ITriggerAuditLog {
 
 export interface RegisterTriggerRoutesOptions {
   readonly subscriptions: ISubscriptionStore;
+  readonly subscriptionStore?: SubscriptionStore;
   readonly eventInbox: IEventInboxForTriggers;
   readonly automationGrants?: IAutomationGrantUpserter;
   readonly auditLog?: ITriggerAuditLog;
+  readonly correlationRollup?: CorrelationRollupStore;
+  readonly resolveAllowedProjectIds?: (
+    auth: AuthContext,
+    correlationId: string,
+  ) => Promise<readonly string[]> | readonly string[];
   readonly securedMode?: boolean;
   readonly trustedBranches?: readonly string[];
   readonly logger?: ILogger;
@@ -255,10 +272,220 @@ function asPositiveInt(value: unknown): number | undefined {
 }
 
 function isRevisionConflictError(err: unknown): boolean {
+  if (err instanceof SubscriptionConflictError) {
+    return true;
+  }
   if (!isRecord(err)) {
     return false;
   }
-  return err.statusCode === 409 || err.code === 'REVISION_CONFLICT';
+  return (
+    err.statusCode === 409
+    || err.code === 'REVISION_CONFLICT'
+    || err.code === 'SUBSCRIPTION_CONFLICT'
+  );
+}
+
+function parseYamlScalar(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === 'true') {
+    return true;
+  }
+  if (trimmed === 'false') {
+    return false;
+  }
+  if (trimmed === 'null') {
+    return null;
+  }
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"'))
+    || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (!inner) {
+      return [];
+    }
+    return inner.split(',').map((part) => parseYamlScalar(part));
+  }
+  return trimmed;
+}
+
+/**
+ * Parses trigger import content supplied as either JSON or a simple YAML trigger
+ * definition (`triggers: [...]`, top-level list `- ...`, or single mapping).
+ */
+function parseTriggerImportContent(content: string): unknown[] | null {
+  const trimmed = content.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+      if (isRecord(parsed) && Array.isArray(parsed.triggers)) {
+        return parsed.triggers;
+      }
+      if (isRecord(parsed)) {
+        return [parsed];
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  const lines = trimmed.split(/\r?\n/);
+  const items: Array<Record<string, unknown>> = [];
+  let current: Record<string, unknown> | null = null;
+  let currentNestedKey: string | null = null;
+  let itemBaseIndent = -1;
+  let sawListItem = false;
+
+  const ensureCurrent = (): Record<string, unknown> => {
+    if (!current) {
+      current = {};
+      items.push(current);
+    }
+    return current;
+  };
+
+  for (const rawLine of lines) {
+    const withoutComment = rawLine.trimStart().startsWith('#') ? '' : rawLine;
+    if (!withoutComment.trim()) {
+      continue;
+    }
+    const indent = withoutComment.length - withoutComment.trimStart().length;
+    const text = withoutComment.trim();
+
+    if (text === 'triggers:' && !sawListItem) {
+      continue;
+    }
+
+    if (text.startsWith('- ')) {
+      const rest = text.slice(2).trim();
+      const colonIdx = rest.indexOf(':');
+      if (colonIdx > 0 && (itemBaseIndent === -1 || indent <= itemBaseIndent)) {
+        sawListItem = true;
+        itemBaseIndent = indent;
+        current = {};
+        items.push(current);
+        currentNestedKey = null;
+        const key = rest.slice(0, colonIdx).trim();
+        const val = rest.slice(colonIdx + 1).trim();
+        if (val === '') {
+          current[key] = {};
+          currentNestedKey = key;
+        } else {
+          current[key] = parseYamlScalar(val);
+        }
+        continue;
+      }
+      if (current && currentNestedKey) {
+        const existing = current[currentNestedKey];
+        if (Array.isArray(existing)) {
+          existing.push(parseYamlScalar(rest));
+        } else {
+          current[currentNestedKey] = [parseYamlScalar(rest)];
+        }
+        continue;
+      }
+      return null;
+    }
+
+    const colonIdx = text.indexOf(':');
+    if (colonIdx <= 0) {
+      return null;
+    }
+    const key = text.slice(0, colonIdx).trim();
+    const val = text.slice(colonIdx + 1).trim();
+
+    if (current && currentNestedKey && indent > itemBaseIndent + 2) {
+      const target = current[currentNestedKey];
+      if (isRecord(target)) {
+        target[key] = parseYamlScalar(val);
+        continue;
+      }
+    }
+
+    if (current && itemBaseIndent >= 0 && indent <= itemBaseIndent) {
+      currentNestedKey = null;
+    }
+
+    const obj = ensureCurrent();
+    if (val === '') {
+      obj[key] = {};
+      currentNestedKey = key;
+    } else {
+      obj[key] = parseYamlScalar(val);
+      currentNestedKey = null;
+    }
+  }
+
+  return items.length > 0 ? items : null;
+}
+
+function computeImportRevision(existing: readonly TriggerSubscription[]): string {
+  const snapshot = existing
+    .filter((sub) => sub.deletedAt === undefined)
+    .map((sub) => [sub.subscriptionId, sub.revision ?? 1, sub.enabled ? 1 : 0] as const)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  const hash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 16);
+  return `rev_${hash}`;
+}
+
+function toSubscriptionRecord(sub: TriggerSubscription): SubscriptionRecord {
+  return {
+    subscriptionId: sub.subscriptionId,
+    tenantId: sub.tenantId,
+    projectId: sub.projectId,
+    ...(sub.name !== undefined ? { name: sub.name } : {}),
+    ...(sub.description !== undefined ? { description: sub.description } : {}),
+    enabled: sub.enabled,
+    source: sub.source,
+    event: sub.event,
+    ...(sub.match !== undefined ? { match: sub.match } : {}),
+    workflowRef: sub.workflowRef,
+    grantId: sub.grantId,
+    ...(sub.inputMap !== undefined ? { inputs: sub.inputMap } : sub.inputs !== undefined ? { inputs: sub.inputs } : {}),
+    ...(sub.idempotencyKeyTemplate !== undefined ? { idempotencyKeyTemplate: sub.idempotencyKeyTemplate } : {}),
+    ...(sub.concurrencyGroupTemplate !== undefined ? { concurrencyGroupTemplate: sub.concurrencyGroupTemplate } : {}),
+    ...(sub.concurrencyPolicy !== undefined ? { concurrencyPolicy: sub.concurrencyPolicy } : {}),
+    ...(sub.cooldownMs !== undefined ? { cooldownMs: sub.cooldownMs } : {}),
+    ...(sub.maxRunsPerWindow !== undefined ? { maxRunsPerWindow: sub.maxRunsPerWindow } : {}),
+    ...(sub.windowMs !== undefined ? { windowMs: sub.windowMs } : {}),
+    ...(sub.maxCausationDepth !== undefined ? { maxCausationDepth: sub.maxCausationDepth } : {}),
+    ...(sub.maxAttempts !== undefined ? { maxAttempts: sub.maxAttempts } : {}),
+    ...(sub.ttlMs !== undefined ? { ttlMs: sub.ttlMs } : {}),
+    ...(sub.trustedBranch !== undefined ? { trustedBranch: sub.trustedBranch } : sub.trustedRef !== undefined ? { trustedBranch: normalizeBranchRef(sub.trustedRef) } : {}),
+    ...(sub.admissionPausedBy !== undefined ? { admissionPausedBy: sub.admissionPausedBy } : {}),
+    ...(sub.pausedAt !== undefined ? { pausedAt: sub.pausedAt } : {}),
+    ...(sub.resumedAt !== undefined ? { resumedAt: sub.resumedAt } : {}),
+    ...(sub.deletedAt !== undefined ? { deletedAt: sub.deletedAt } : {}),
+    ...(sub.revision !== undefined ? { revision: sub.revision } : {}),
+  };
+}
+
+function parseYamlTriggerSpecs(raw: unknown[]): { ok: true; specs: YamlTriggerSpec[] } | { ok: false; message: string } {
+  const specs: YamlTriggerSpec[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const parsed = YamlTriggerSpecSchema.safeParse(raw[i]);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        message: `Invalid trigger spec at index ${i}: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || 'root'} ${issue.message}`).join('; ')}`,
+      };
+    }
+    specs.push(parsed.data);
+  }
+  return { ok: true, specs };
 }
 
 function normalizeBranchRef(ref: string): string {
@@ -511,8 +738,9 @@ export function registerTriggerRoutes(
   app: FastifyInstance,
   options: RegisterTriggerRoutesOptions,
 ): void {
-  const { subscriptions, eventInbox, automationGrants, auditLog } = options;
+  const { subscriptions, subscriptionStore, eventInbox, automationGrants, auditLog, correlationRollup, resolveAllowedProjectIds } = options;
   const securedMode = options.securedMode ?? false;
+  const defaultTrustedBranch = normalizeBranchRef(options.trustedBranches?.[0] ?? 'master');
   const trustedBranches = new Set(
     (options.trustedBranches ?? ['master']).map((b) => normalizeBranchRef(b)),
   );
@@ -579,7 +807,7 @@ export function registerTriggerRoutes(
 
     app.get<{
       Params: { projectId: string };
-      Querystring: { includeDeleted?: string };
+      Querystring: { includeDeleted?: string; enabled?: string };
     }>(`${prefix}/triggers`, async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireAuth(request, reply, projectId);
@@ -587,11 +815,22 @@ export function registerTriggerRoutes(
         return;
       }
       const includeDeleted = request.query.includeDeleted === 'true';
-      const triggers = await subscriptions.list({
+      const rawEnabled = request.query.enabled;
+      let enabledFilter: boolean | undefined;
+      if (rawEnabled !== undefined) {
+        if (rawEnabled !== 'true' && rawEnabled !== 'false') {
+          return sendBadRequest(reply, `Invalid enabled filter "${rawEnabled}". Expected "true" or "false".`);
+        }
+        enabledFilter = rawEnabled === 'true';
+      }
+      const allTriggers = await subscriptions.list({
         tenantId: auth.namespaceId,
         projectId,
         includeDeleted,
       });
+      const triggers = enabledFilter === undefined
+        ? allTriggers
+        : allTriggers.filter((trigger) => trigger.enabled === enabledFilter);
       return reply.code(200).send({ ok: true, triggers });
     });
 
@@ -946,10 +1185,25 @@ export function registerTriggerRoutes(
         return sendNotFound(reply, `Trigger "${subscriptionId}" not found.`);
       }
 
-      if (!isRecord(request.body) || !isRecord(request.body.event)) {
-        return sendBadRequest(reply, 'Request body must include an event object.');
+      if (!isRecord(request.body)) {
+        return sendBadRequest(reply, 'Request body must be a JSON object.');
       }
-      const rawEvent = request.body.event;
+      let rawEvent: Record<string, unknown>;
+      if (isRecord(request.body.event)) {
+        rawEvent = request.body.event;
+      } else if ('payload' in request.body) {
+        const rawPayload = request.body.payload;
+        if (isRecord(rawPayload) && typeof rawPayload.type === 'string' && isRecord(rawPayload.data)) {
+          rawEvent = rawPayload;
+        } else {
+          rawEvent = {
+            data: isRecord(rawPayload) ? rawPayload : { value: rawPayload },
+          };
+        }
+      } else {
+        return sendBadRequest(reply, 'Request body must include an event or payload object.');
+      }
+
       const event: PlatformEvent = {
         id: asNonEmptyString(rawEvent.id) ?? 'evt_dry_run',
         type: asNonEmptyString(rawEvent.type) ?? subscription.event,
@@ -976,8 +1230,10 @@ export function registerTriggerRoutes(
 
       return reply.code(200).send({
         ok: true,
+        dryRun: true,
         matched,
         inputs,
+        mappedInputs: inputs,
         idempotencyKey,
         ...(concurrencyGroup !== undefined ? { concurrencyGroup } : {}),
         runsCreated: 0,
@@ -1311,12 +1567,287 @@ export function registerTriggerRoutes(
     },
   );
 
+  // ── POST /api/v1/projects/:projectId/triggers/import (unified CLI route) ─
+
+  app.post<{ Params: { projectId: string } }>(
+    `${prefix}/triggers/import`,
+    async (request, reply) => {
+      const { projectId } = request.params;
+      if (!isRecord(request.body)) {
+        return sendBadRequest(reply, 'Request body must be a JSON object.');
+      }
+      const body = request.body;
+      const isApply = body.apply === true;
+      const auth = requireOperatorMutation(
+        request,
+        reply,
+        projectId,
+        securedMode,
+        isApply ? 'apply trigger import' : 'preview trigger import',
+      );
+      if (!auth) {
+        return;
+      }
+
+      const sourceRef =
+        asNonEmptyString(body.sourceRef)
+        ?? asNonEmptyString(body.ref)
+        ?? defaultTrustedBranch;
+      if (!isTrustedBranchRef(sourceRef, trustedBranches)) {
+        return sendAuthError(
+          reply,
+          403,
+          'triggers.import',
+          `Untrusted import branch "${sourceRef}". Only trusted branches are allowed.`,
+          'KB_AUTH_FORBIDDEN',
+        );
+      }
+
+      let rawItems: unknown[] | null = null;
+      if (Array.isArray(body.triggers)) {
+        rawItems = body.triggers;
+      } else if (typeof body.content === 'string') {
+        rawItems = parseTriggerImportContent(body.content);
+      }
+      if (!rawItems) {
+        return sendBadRequest(
+          reply,
+          'Provide either a triggers array or valid YAML/JSON content.',
+        );
+      }
+
+      const parsedSpecs = parseYamlTriggerSpecs(rawItems);
+      if (!parsedSpecs.ok) {
+        return sendBadRequest(reply, parsedSpecs.message);
+      }
+
+      const existingSubs = await subscriptions.list({
+        tenantId: auth.namespaceId,
+        projectId,
+        includeDeleted: false,
+      });
+      const currentRevision = computeImportRevision(existingSubs);
+      const plan = planYamlTriggerImport(
+        existingSubs.map(toSubscriptionRecord),
+        parsedSpecs.specs,
+        normalizeBranchRef(sourceRef),
+      );
+      const changes = plan.entries.map((entry) => ({
+        id: entry.subscriptionId,
+        action: entry.action,
+        ...(entry.reason ? { reason: entry.reason } : {}),
+      }));
+      const warnings = plan.entries
+        .filter((entry) => entry.action === 'paused_preserved' || entry.action === 'grant_expansion_blocked' || entry.action === 'conflict')
+        .map((entry) => `${entry.subscriptionId}: ${entry.reason ?? entry.action}`);
+
+      if (!isApply) {
+        return reply.code(200).send({
+          ok: true,
+          mode: 'preview',
+          revision: currentRevision,
+          sourceRef,
+          changes,
+          warnings,
+          hasConflicts: plan.entries.some((entry) => entry.action === 'conflict'),
+          items: plan.entries.map((entry) => ({
+            subscriptionId: entry.subscriptionId,
+            action: entry.action,
+            reason: entry.reason,
+            expectedRevision: entry.expectedRevision,
+            changedFields: entry.changedFields,
+            preservedPausedState: Boolean(entry.hasPausedConflict),
+            requiresGrantConfirmation: Boolean(entry.hasGrantExpansion),
+          })),
+        });
+      }
+
+      const expectedRevision = asNonEmptyString(body.expectedRevision);
+      if (!expectedRevision) {
+        return sendBadRequest(reply, 'expectedRevision is required when apply is true.');
+      }
+      if (expectedRevision !== currentRevision) {
+        return sendConflict(
+          reply,
+          `Trigger import revision conflict: expected "${expectedRevision}", current is "${currentRevision}".`,
+        );
+      }
+
+      const confirmPausedReenable =
+        body.confirmPausedReenable === true || body.confirmReenablePaused === true;
+      const confirmGrantChanges =
+        body.confirmGrantChanges === true || body.confirmGrantWidening === true;
+
+      try {
+        let createdRecords: TriggerSubscription[] = [];
+        let updatedRecords: TriggerSubscription[] = [];
+        let skippedRecords: Array<{ readonly subscriptionId: string; readonly reason: string }> = [];
+
+        if (subscriptionStore) {
+          const result = await applyYamlTriggerImport(plan, {
+            store: subscriptionStore,
+            tenantId: auth.namespaceId,
+            projectId,
+            confirmPausedReenable,
+            confirmGrantChanges,
+          });
+          createdRecords = result.created;
+          updatedRecords = result.updated;
+          skippedRecords = result.skipped;
+        } else {
+          const ts = now();
+          for (const entry of plan.entries) {
+            if (entry.action === 'unchanged') {
+              skippedRecords.push({ subscriptionId: entry.subscriptionId, reason: 'unchanged' });
+              continue;
+            }
+            if (entry.action === 'conflict') {
+              skippedRecords.push({
+                subscriptionId: entry.subscriptionId,
+                reason: entry.reason ?? 'conflict',
+              });
+              continue;
+            }
+            if (entry.action === 'create') {
+              const created = await subscriptions.create({
+                subscriptionId: entry.spec.subscriptionId,
+                tenantId: auth.namespaceId,
+                projectId,
+                source: entry.spec.source,
+                event: entry.spec.event,
+                workflowRef: entry.spec.workflowRef,
+                grantId: entry.spec.grantId,
+                enabled: entry.spec.enabled ?? true,
+                ...(entry.spec.name !== undefined ? { name: entry.spec.name } : {}),
+                ...(entry.spec.description !== undefined ? { description: entry.spec.description } : {}),
+                ...(entry.spec.match !== undefined ? { match: entry.spec.match } : {}),
+                ...(entry.spec.inputs !== undefined ? { inputMap: entry.spec.inputs } : {}),
+                ...(entry.spec.concurrencyPolicy !== undefined
+                  ? { concurrencyPolicy: entry.spec.concurrencyPolicy }
+                  : {}),
+                ...(entry.spec.cooldownMs !== undefined ? { cooldownMs: entry.spec.cooldownMs } : {}),
+                ...(entry.spec.maxRunsPerWindow !== undefined
+                  ? { maxRunsPerWindow: entry.spec.maxRunsPerWindow }
+                  : {}),
+                ...(entry.spec.windowMs !== undefined ? { windowMs: entry.spec.windowMs } : {}),
+                ...(entry.spec.maxCausationDepth !== undefined
+                  ? { maxCausationDepth: entry.spec.maxCausationDepth }
+                  : {}),
+                ...(entry.spec.maxAttempts !== undefined ? { maxAttempts: entry.spec.maxAttempts } : {}),
+                ...(entry.spec.ttlMs !== undefined ? { ttlMs: entry.spec.ttlMs } : {}),
+                ...(entry.spec.idempotencyKeyTemplate !== undefined
+                  ? { idempotencyKeyTemplate: entry.spec.idempotencyKeyTemplate }
+                  : {}),
+                ...(entry.spec.concurrencyGroupTemplate !== undefined
+                  ? { concurrencyGroupTemplate: entry.spec.concurrencyGroupTemplate }
+                  : {}),
+                trustedRef: sourceRef,
+                createdBy: auth.userId,
+                updatedBy: auth.userId,
+              });
+              createdRecords.push(created);
+              continue;
+            }
+            if (entry.hasGrantExpansion && !confirmGrantChanges) {
+              skippedRecords.push({
+                subscriptionId: entry.subscriptionId,
+                reason: 'grant_expansion_requires_confirmation',
+              });
+              continue;
+            }
+            const preservePaused = Boolean(entry.hasPausedConflict && !confirmPausedReenable);
+            const nonEnabledChanges = entry.changedFields.filter((f) => f !== 'enabled');
+            if (preservePaused && nonEnabledChanges.length === 0) {
+              skippedRecords.push({
+                subscriptionId: entry.subscriptionId,
+                reason: 'paused_subscription_preserved',
+              });
+              continue;
+            }
+            const nextEnabled = preservePaused
+              ? false
+              : (entry.spec.enabled ?? entry.existing?.enabled ?? true);
+            const updated = await subscriptions.update(
+              entry.subscriptionId,
+              {
+                source: entry.spec.source,
+                event: entry.spec.event,
+                workflowRef: entry.spec.workflowRef,
+                grantId: entry.spec.grantId,
+                enabled: nextEnabled,
+                ...(entry.spec.name !== undefined ? { name: entry.spec.name } : {}),
+                ...(entry.spec.description !== undefined ? { description: entry.spec.description } : {}),
+                ...(entry.spec.match !== undefined ? { match: entry.spec.match } : {}),
+                ...(entry.spec.inputs !== undefined ? { inputMap: entry.spec.inputs } : {}),
+                ...(entry.spec.concurrencyPolicy !== undefined
+                  ? { concurrencyPolicy: entry.spec.concurrencyPolicy }
+                  : {}),
+                ...(entry.spec.cooldownMs !== undefined ? { cooldownMs: entry.spec.cooldownMs } : {}),
+                ...(entry.spec.maxRunsPerWindow !== undefined
+                  ? { maxRunsPerWindow: entry.spec.maxRunsPerWindow }
+                  : {}),
+                ...(entry.spec.windowMs !== undefined ? { windowMs: entry.spec.windowMs } : {}),
+                ...(entry.spec.maxCausationDepth !== undefined
+                  ? { maxCausationDepth: entry.spec.maxCausationDepth }
+                  : {}),
+                ...(entry.spec.maxAttempts !== undefined ? { maxAttempts: entry.spec.maxAttempts } : {}),
+                ...(entry.spec.ttlMs !== undefined ? { ttlMs: entry.spec.ttlMs } : {}),
+                ...(entry.spec.idempotencyKeyTemplate !== undefined
+                  ? { idempotencyKeyTemplate: entry.spec.idempotencyKeyTemplate }
+                  : {}),
+                ...(entry.spec.concurrencyGroupTemplate !== undefined
+                  ? { concurrencyGroupTemplate: entry.spec.concurrencyGroupTemplate }
+                  : {}),
+                trustedRef: sourceRef,
+                updatedAt: ts,
+                updatedBy: auth.userId,
+              },
+              entry.expectedRevision !== undefined
+                ? { expectedRevision: entry.expectedRevision }
+                : undefined,
+            );
+            updatedRecords.push(updated);
+          }
+        }
+
+        const refreshedSubs = await subscriptions.list({
+          tenantId: auth.namespaceId,
+          projectId,
+          includeDeleted: false,
+        });
+        const nextRevision = computeImportRevision(refreshedSubs);
+        const keptPaused = plan.entries
+          .filter((entry) => entry.hasPausedConflict && !confirmPausedReenable)
+          .map((entry) => entry.subscriptionId);
+
+        return reply.code(200).send({
+          ok: true,
+          mode: 'apply',
+          revision: nextRevision,
+          sourceRef,
+          applied: createdRecords.length + updatedRecords.length,
+          created: createdRecords,
+          updated: updatedRecords,
+          skipped: skippedRecords,
+          keptPaused,
+          warnings,
+        });
+      } catch (err) {
+        if (isRevisionConflictError(err)) {
+          return sendConflict(reply, err instanceof Error ? err.message : 'Revision conflict');
+        }
+        throw err;
+      }
+    },
+  );
+
   // ── GET /api/v1/projects/:projectId/deliveries ────────────────────────────
 
   app.get<{
     Params: { projectId: string };
     Querystring: {
       subscriptionId?: string;
+      triggerId?: string;
       eventId?: string;
       status?: string;
       limit?: string;
@@ -1346,10 +1877,11 @@ export function registerTriggerRoutes(
         ? Math.min(rawLimit, 500)
         : undefined;
 
+    const subscriptionId = request.query.subscriptionId ?? request.query.triggerId;
     const deliveries = await eventInbox.listDeliveries({
       tenantId: auth.namespaceId,
       projectId,
-      ...(request.query.subscriptionId ? { subscriptionId: request.query.subscriptionId } : {}),
+      ...(subscriptionId ? { subscriptionId } : {}),
       ...(request.query.eventId ? { eventId: request.query.eventId } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(limit !== undefined ? { limit } : {}),
@@ -1422,4 +1954,87 @@ export function registerTriggerRoutes(
     },
   );
   }
+
+  // ── RBAC-filtered correlation rollup routes (ADR-0069 / S-435.5) ──────────
+
+  app.get<{
+    Params: { projectId: string; correlationId: string };
+  }>('/api/v1/projects/:projectId/correlations/:correlationId/rollup', async (request, reply) => {
+    const { projectId, correlationId } = request.params;
+    const auth = requireAuth(request, reply, projectId);
+    if (!auth) {
+      return;
+    }
+    if (!correlationRollup) {
+      return reply.code(503).send({
+        ok: false,
+        error: {
+          code: 'KB_SERVICE_UNAVAILABLE',
+          message: 'Correlation rollup store is not configured.',
+        },
+      });
+    }
+    const rollup = await correlationRollup.getRollup({
+      tenantId: auth.namespaceId,
+      correlationId,
+      allowedProjectIds: new Set([projectId]),
+    });
+    return reply.code(200).send({ ok: true, rollup });
+  });
+
+  app.get<{
+    Params: { correlationId: string };
+    Querystring: { projectIds?: string };
+  }>('/api/v1/correlations/:correlationId/rollup', async (request, reply) => {
+    const auth = request.authContext;
+    if (!auth) {
+      void sendAuthError(reply, 401, undefined, 'Authentication required.', 'KB_AUTH_REQUIRED');
+      return;
+    }
+    if (!correlationRollup) {
+      return reply.code(503).send({
+        ok: false,
+        error: {
+          code: 'KB_SERVICE_UNAVAILABLE',
+          message: 'Correlation rollup store is not configured.',
+        },
+      });
+    }
+
+    const { correlationId } = request.params;
+    let allowedProjectIds: Set<string>;
+    if (resolveAllowedProjectIds) {
+      allowedProjectIds = new Set(await resolveAllowedProjectIds(auth, correlationId));
+    } else if (auth.patAllowedProjectIds !== undefined) {
+      allowedProjectIds = new Set(
+        auth.projectId !== undefined
+          ? auth.patAllowedProjectIds.filter((pid) => pid === auth.projectId)
+          : auth.patAllowedProjectIds,
+      );
+    } else if (auth.projectId !== undefined) {
+      allowedProjectIds = new Set([auth.projectId]);
+    } else {
+      allowedProjectIds = new Set<string>();
+    }
+
+    // Optional query parameter can narrow — never widen — the caller's authorized set.
+    if (typeof request.query.projectIds === 'string' && request.query.projectIds.trim().length > 0) {
+      const requested = new Set(
+        request.query.projectIds
+          .split(',')
+          .map((pid) => pid.trim())
+          .filter((pid) => pid.length > 0),
+      );
+      allowedProjectIds = new Set(
+        [...allowedProjectIds].filter((pid) => requested.has(pid)),
+      );
+    }
+
+    const rollup = await correlationRollup.getRollup({
+      tenantId: auth.namespaceId,
+      correlationId,
+      allowedProjectIds,
+    });
+    return reply.code(200).send({ ok: true, rollup });
+  });
 }

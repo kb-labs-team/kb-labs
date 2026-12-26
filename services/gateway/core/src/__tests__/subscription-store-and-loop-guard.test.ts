@@ -195,6 +195,9 @@ describe('SubscriptionStore lifecycle', () => {
         dedupKey: `dedup-paused-${i}`,
       });
       expect(ingested.status).toBe('accepted');
+      if (ingested.status === 'replay_rejected') {
+        throw new Error('Expected accepted event');
+      }
       pausedEventIds.push(ingested.eventId);
       const fanout = await inbox.fanoutEvent(ingested.eventId, [paused], { now });
       expect(fanout.created).toHaveLength(1);
@@ -228,6 +231,10 @@ describe('SubscriptionStore lifecycle', () => {
       event: makeEvent({ id: 'evt-after-resume' }),
       dedupKey: 'dedup-after-resume',
     });
+    expect(freshIngest.status).not.toBe('replay_rejected');
+    if (freshIngest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     const freshFanout = await inbox.fanoutEvent(freshIngest.eventId, activeAfterResume, { now });
     expect(freshFanout.created).toHaveLength(1);
     expect(freshFanout.created[0]!.status).toBe('pending');
@@ -257,6 +264,10 @@ describe('SubscriptionStore lifecycle', () => {
       event: makeEvent({ id: 'evt-before-del' }),
       dedupKey: 'dedup-before-del',
     });
+    expect(ingest.status).not.toBe('replay_rejected');
+    if (ingest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     const fanout = await inbox.fanoutEvent(ingest.eventId, [sub], { now });
     const admitted = await inbox.markAdmitted(fanout.created[0]!.deliveryId, 'run-inflight-1', now);
     expect(admitted.status).toBe('admitted');
@@ -281,6 +292,10 @@ describe('SubscriptionStore lifecycle', () => {
       event: makeEvent({ id: 'evt-after-del' }),
       dedupKey: 'dedup-after-del',
     });
+    expect(postDeleteIngest.status).not.toBe('replay_rejected');
+    if (postDeleteIngest.status === 'replay_rejected') {
+      throw new Error('Expected accepted event');
+    }
     const postDeleteFanout = await inbox.fanoutEvent(postDeleteIngest.eventId, [raw!], { now });
     expect(postDeleteFanout.created).toHaveLength(0);
 

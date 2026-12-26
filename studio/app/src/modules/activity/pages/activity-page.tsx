@@ -10,6 +10,7 @@ import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } fr
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
 import { useDataSources } from '@/providers/data-sources-provider'
 import { useProjectContext } from '@/providers/project-context-provider'
+import { AsyncEvidencePanel } from '../components/AsyncEvidencePanel'
 import { useActivityFeed } from './use-activity-feed'
 import styles from './activity-page.module.css'
 
@@ -395,7 +396,8 @@ function ActivityViewPanel({ view, filters, source }: { view: ActivityView; filt
   </>
 }
 
-function ProjectActivity({ source, headerProps }: {
+function ProjectActivity({ projectId, source, headerProps }: {
+  projectId: string
   source: ActivitySource
   headerProps: { title: string; description: string }
 }) {
@@ -437,6 +439,7 @@ function ProjectActivity({ source, headerProps }: {
           ...['completed', 'failed', 'cancelled'].map(value => ({ value, label: t(`activity.status.${value}`, undefined, value) })),
         ]} />
       </div>}
+      {view === 'inbox' && <AsyncEvidencePanel projectId={projectId} />}
       <ActivityViewPanel key={view} view={view} filters={view === 'history' ? filters : emptyFilters} source={source} />
     </>,
   }))} />
@@ -471,7 +474,7 @@ export function ActivityPage() {
         <ActivityRecordPage key={projectId + ':' + recordId} id={recordId} source={activity} />
       </>
     ) : (
-      <ProjectActivity key={projectId} source={activity} headerProps={headerProps} />
+      <ProjectActivity key={projectId} projectId={projectId} source={activity} headerProps={headerProps} />
     ) : (
       <>
         <UIPageHeader {...headerProps} />

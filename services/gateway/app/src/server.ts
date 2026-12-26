@@ -108,7 +108,9 @@ import {
 } from "./pressure/index.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
 import {
+  CORRELATION_RUNS_COLLECTION,
   ConnectionStore,
+  CorrelationRollupStore,
   EventInboxStore,
   ExecutionLeaseQueue,
   ExecutionMeteringJournal,
@@ -120,6 +122,10 @@ import {
 import { registerConnectionRoutes } from "./connections/routes.js";
 import { registerEventEmitRoutes } from "./events/routes.js";
 import { registerTriggerRoutes } from "./triggers/routes.js";
+import {
+  TriggerProposalStore,
+  registerTriggerProposalRoutes,
+} from "./triggers/proposals.js";
 import { createDurableWebhookBridge } from "./webhook/durable-adapter.js";
 import {
   PreviewTunnelManager,
@@ -416,6 +422,15 @@ export async function createServer(
   const asyncDocs = platform.hasResourceBroker ? platform.documentDatabase : undefined;
   const connectionStore = asyncDocs ? new ConnectionStore({ docs: asyncDocs }) : undefined;
   const subscriptionStore = asyncDocs ? new SubscriptionStore({ docs: asyncDocs }) : undefined;
+  const triggerProposalStore = asyncDocs ? new TriggerProposalStore({ docs: asyncDocs }) : undefined;
+  const correlationRollupStore = asyncDocs
+    ? new CorrelationRollupStore({
+        docs: asyncDocs,
+        ...(distributedExecution?.meteringJournal
+          ? { meteringJournal: distributedExecution.meteringJournal }
+          : {}),
+      })
+    : undefined;
   const eventInboxStore = asyncDocs
     ? new EventInboxStore({
         docs: asyncDocs,
@@ -3002,7 +3017,35 @@ export async function createServer(
                 return subscriptionStore.getById(id);
               },
             },
+            subscriptionStore,
             eventInbox: eventInboxStore,
+            correlationRollup: correlationRollupStore,
+            resolveAllowedProjectIds: async (auth, correlationId) => {
+              if (auth.patAllowedProjectIds !== undefined) {
+                return auth.projectId !== undefined
+                  ? auth.patAllowedProjectIds.filter((pid) => pid === auth.projectId)
+                  : auth.patAllowedProjectIds;
+              }
+              if (auth.projectId !== undefined) {
+                return [auth.projectId];
+              }
+              if (!access.authEnabled || auth.permissions.includes('*')) {
+                const runDocs = await asyncDocs.find<
+                  BaseDocument & { tenantId?: string; correlationId?: string; projectId?: string }
+                >(CORRELATION_RUNS_COLLECTION, {
+                  tenantId: { $eq: auth.namespaceId },
+                  correlationId: { $eq: correlationId },
+                });
+                return [
+                  ...new Set(
+                    runDocs
+                      .map((d) => d.projectId)
+                      .filter((pid): pid is string => typeof pid === 'string' && pid.length > 0),
+                  ),
+                ];
+              }
+              return [];
+            },
             automationGrants: userAuth?.automationGrants
               ? {
                   upsertGrant: async (grant) => {
@@ -3019,6 +3062,70 @@ export async function createServer(
             logger,
           },
         );
+        if (triggerProposalStore) {
+          registerTriggerProposalRoutes(
+            scope as unknown as Parameters<typeof registerTriggerProposalRoutes>[0],
+            {
+              proposals: triggerProposalStore,
+              subscriptions: {
+                create: (input) => subscriptionStore.create(input),
+                getById: (id) => subscriptionStore.getById(id),
+                list: async (filter) => {
+                  if (filter?.tenantId && filter?.projectId) {
+                    return subscriptionStore.listByProject(filter.tenantId, filter.projectId, {
+                      includeDeleted: filter.includeDeleted,
+                    });
+                  }
+                  const docs = await asyncDocs.find<
+                    BaseDocument & { subscriptionId?: string; tenantId?: string }
+                  >(
+                    "event_subscriptions",
+                    filter?.tenantId ? { tenantId: { $eq: filter.tenantId } } : {},
+                  );
+                  const records: Awaited<ReturnType<typeof subscriptionStore.getById>>[] = [];
+                  for (const doc of docs) {
+                    if (!doc.subscriptionId) {
+                      continue;
+                    }
+                    const rec = await subscriptionStore.getById(doc.subscriptionId);
+                    if (rec && (filter?.includeDeleted || rec.deletedAt === undefined)) {
+                      if (!filter?.projectId || rec.projectId === filter.projectId) {
+                        records.push(rec);
+                      }
+                    }
+                  }
+                  return records.filter((r): r is NonNullable<typeof r> => r !== null);
+                },
+                update: async (id, patch, options) => {
+                  const expectedRevision =
+                    options?.expectedRevision ?? (await subscriptionStore.getById(id))?.revision ?? 0;
+                  return subscriptionStore.update(id, patch, { expectedRevision });
+                },
+                softDelete: async (id) => {
+                  const deleted = await subscriptionStore.delete(id);
+                  if (!deleted) {
+                    return null;
+                  }
+                  return subscriptionStore.getById(id);
+                },
+              },
+              automationGrants: userAuth?.automationGrants
+                ? {
+                    upsertGrant: async (grant) => {
+                      const record = await userAuth.automationGrants!.upsertGrant(grant);
+                      return {
+                        grantId: record.grantId,
+                        allowedPluginIds: record.allowedPluginIds,
+                        allowedPermissions: record.allowedPermissions,
+                      };
+                    },
+                  }
+                : undefined,
+              securedMode: access.authEnabled,
+              logger,
+            },
+          );
+        }
       }
     }
   });
