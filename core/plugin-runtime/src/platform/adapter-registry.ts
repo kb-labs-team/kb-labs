@@ -821,6 +821,8 @@ export const ADAPTER_REGISTRY = {
           pluginId: ctx.pluginId,
           securedMode: ctx.scope?.mode === 'secured',
           allowPersonalServers: ctx.allowPersonalMcp === true,
+          ...(ctx.isAutomation !== undefined ? { isAutomation: ctx.isAutomation } : {}),
+          ...(ctx.mcpAutomationContext ? { automationContext: ctx.mcpAutomationContext } : {}),
           authHeaders: ctx.mcpAuthHeaders,
         });
         return wrapMcpClient(resolved, ctx.permissions, ctx.pluginId);

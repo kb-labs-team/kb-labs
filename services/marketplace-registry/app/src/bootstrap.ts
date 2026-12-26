@@ -1,9 +1,22 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { requireEnvironmentSecret, runService } from "@kb-labs/shared-daemon";
 import { getListenOptions } from "@kb-labs/shared-http";
 import { RegistryService } from "@kb-labs/marketplace-registry-core";
 import { createRegistryServer } from "@kb-labs/marketplace-registry-api";
+
+const OUTBOX_CLAIM_LIMIT = 25;
+const OUTBOX_LEASE_MS = 30_000;
+
+function isOutboxLeaseLostError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: unknown }).code === "OUTBOX_LEASE_LOST"
+  );
+}
 
 function parseCsvEnv(value: string | undefined): string[] | undefined {
   if (!value) { return undefined; }
@@ -57,24 +70,68 @@ async function main(): Promise<void> {
       let drainingOutbox = false;
 
       if (outboxGatewayUrl) {
+        const outboxWorkerId = `marketplace-outbox-${process.pid}-${randomUUID().slice(0, 8)}`;
         const dispatchOutbox = async () => {
           if (drainingOutbox) { return; }
           drainingOutbox = true;
           try {
-            await service.drainOutbox(async (record) => {
-              const res = await fetch(outboxGatewayUrl, {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-internal-secret": internalSecret,
-                  "x-idempotency-key": record.idempotencyKey,
-                },
-                body: JSON.stringify(record),
-              });
-              if (!res.ok) {
-                throw new Error(`Outbox gateway responded with HTTP ${res.status}`);
+            const claimed = await service.claimPendingOutbox(
+              OUTBOX_CLAIM_LIMIT,
+              outboxWorkerId,
+              OUTBOX_LEASE_MS,
+            );
+            for (const record of claimed) {
+              try {
+                const res = await fetch(outboxGatewayUrl, {
+                  method: "POST",
+                  headers: {
+                    "content-type": "application/json",
+                    "x-internal-secret": internalSecret,
+                    "x-idempotency-key": record.idempotencyKey,
+                  },
+                  body: JSON.stringify(record),
+                });
+                if (!res.ok) {
+                  throw new Error(`Outbox gateway responded with HTTP ${res.status}`);
+                }
+              } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                try {
+                  await service.markOutboxRetryableFailure(record.id, err, outboxWorkerId);
+                } catch (fenceErr) {
+                  if (isOutboxLeaseLostError(fenceErr)) {
+                    platform.logger.warn("Marketplace outbox lease lost before recording failure", {
+                      outboxId: record.id,
+                      workerId: outboxWorkerId,
+                      error: fenceErr instanceof Error ? fenceErr.message : String(fenceErr),
+                    });
+                  } else {
+                    throw fenceErr;
+                  }
+                }
+                platform.logger.warn("Marketplace outbox dispatch failed", {
+                  outboxId: record.id,
+                  eventType: record.eventType,
+                  workerId: outboxWorkerId,
+                  error: message,
+                });
+                continue;
               }
-            });
+
+              try {
+                await service.markOutboxDispatched(record.id, outboxWorkerId);
+              } catch (fenceErr) {
+                if (isOutboxLeaseLostError(fenceErr)) {
+                  platform.logger.warn("Marketplace outbox lease lost before marking dispatched", {
+                    outboxId: record.id,
+                    workerId: outboxWorkerId,
+                    error: fenceErr instanceof Error ? fenceErr.message : String(fenceErr),
+                  });
+                  continue;
+                }
+                throw fenceErr;
+              }
+            }
           } catch (err) {
             platform.logger.warn("Marketplace outbox drain tick failed", {
               error: err instanceof Error ? err.message : String(err),

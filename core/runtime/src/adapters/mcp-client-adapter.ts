@@ -70,6 +70,11 @@ export interface PlatformMcpClientOptions {
   readonly allowPersonalServers?: boolean;
   /** Optional node-routed MCP governance guard enforced before every tool call. */
   readonly nodeRoutedGuard?: NodeRoutedMcpGuard;
+  /** Authoritative resolver for a server's bound `(projectId, assignedNodeId)` route. */
+  readonly resolveServerBinding?: (serverId: string) => {
+    readonly projectId?: string;
+    readonly assignedNodeId?: string;
+  } | undefined;
   /** Automation execution context; disables personal user-scoped servers unconditionally. */
   readonly automationContext?: PlatformMcpClientAutomationContext;
   readonly trustedBuiltinUrl?: string;
@@ -560,7 +565,7 @@ export class PlatformMcpClient implements IMcpClient {
     ]);
 
     // Automation runs must never reach personal user-scoped MCP servers.
-    const allowPersonalServers = this.options.automationContext
+    const allowPersonalServers = this.options.automationContext || this.options.nodeRoutedGuard
       ? false
       : Boolean(this.options.allowPersonalServers);
     let userServers: McpServerConfig[] = [];
@@ -746,11 +751,23 @@ export class PlatformMcpClient implements IMcpClient {
         entry === "*" || entry.includes(":") ? entry : `${server.id}:${entry}`,
       );
 
+      const binding = this.options.resolveServerBinding?.(server.id);
+      if (!ctx.projectId || !ctx.assignedNodeId) {
+        const reason = "nodeRoutedGuard requires non-empty automationContext projectId and assignedNodeId.";
+        this.options.onAudit?.({
+          serverId: server.id,
+          toolName: input.toolName,
+          allowed: false,
+          reason,
+        });
+        throw Object.assign(new Error(reason), { code: "NODE_ROUTE_BINDING_MISMATCH" });
+      }
+
       const decision = await this.options.nodeRoutedGuard.authorizeToolCall({
         server: {
           serverId: server.id,
-          projectId: ctx.projectId,
-          assignedNodeId: ctx.assignedNodeId,
+          projectId: binding?.projectId ?? "",
+          assignedNodeId: binding?.assignedNodeId ?? "",
           scope: server.source,
           enabled: server.enabled,
           ...(server.url !== undefined ? { targetUrl: server.url } : {}),

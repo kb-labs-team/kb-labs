@@ -358,6 +358,10 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433
         userId: "alice",
         allowPersonalServers: true,
         nodeRoutedGuard: guard,
+        resolveServerBinding: (serverId) =>
+          serverId === "jira-private" || serverId === "ssrf-target"
+            ? { projectId: "prj_alpha", assignedNodeId: "node_1" }
+            : undefined,
         automationContext: {
           projectId: "prj_alpha",
           assignedNodeId: "node_1",
@@ -405,6 +409,55 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0069 / S-433
     } finally {
       await stub.close();
       await personalStub.close();
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-433.3
+  it("fails closed with NODE_ROUTE_BINDING_MISMATCH when resolveServerBinding is absent or unbound", async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "kb-mcp-unbound-"));
+    const projectStateDir = path.join(tmpRoot, "state");
+    const stub = await startStubMcpServer();
+
+    try {
+      await mkdir(path.join(projectStateDir, "agents"), { recursive: true });
+      await writeFile(
+        path.join(projectStateDir, "agents", "mcp-servers.json"),
+        JSON.stringify({
+          servers: [
+            {
+              id: "jira-private",
+              name: "Jira Private",
+              transport: "http",
+              url: stub.url,
+              enabled: true,
+              allowedTools: ["get_issue"],
+            },
+          ],
+        }),
+      );
+
+      const client = new PlatformMcpClient({
+        platformRoot: tmpRoot,
+        projectStateDir,
+        cwd: tmpRoot,
+        securedMode: false,
+        nodeRoutedGuard: makeGuard(),
+        automationContext: {
+          projectId: "prj_alpha",
+          assignedNodeId: "node_1",
+          leaseEpoch: 7,
+          grantId: "grant_1",
+          grantAllowedTools: ["jira-private:get_issue"],
+        },
+      });
+
+      await expect(
+        client.callTool({ serverId: "jira-private", toolName: "get_issue", arguments: {} }),
+      ).rejects.toMatchObject({ code: "NODE_ROUTE_BINDING_MISMATCH" });
+      expect(stub.getCalls()).toBe(0);
+    } finally {
+      await stub.close();
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });

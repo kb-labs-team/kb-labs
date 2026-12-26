@@ -521,12 +521,17 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
   interface SubmitAutomationBody {
     workflowId?: string;
     inputs?: Record<string, unknown>;
+    eventData?: Record<string, unknown>;
     trigger?: string;
     grantId?: string;
     automationId?: string;
     correlationId?: string;
+    causationId?: string;
+    causationDepth?: number;
     eventId?: string;
     deliveryId?: string;
+    trustedRef?: string;
+    sourceRef?: string;
     idempotencyKey?: string;
     concurrencyKey?: string;
     concurrencyPolicy?: ConcurrencyPolicy;
@@ -535,12 +540,6 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
   }
 
   if (engine && workflowService) {
-    const inFlightByIdempotency = new Map<
-      string,
-      Promise<{ runId: string; status: string; deduplicated: boolean }>
-    >();
-    const admittedByIdempotency = new Map<string, string>();
-
     server.post<{ Body: SubmitAutomationBody }>(
       '/api/v1/automations/submit',
       async (request, reply) => {
@@ -613,6 +612,62 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
           });
         }
 
+        if (body.eventData !== undefined && !isPlainRecord(body.eventData)) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'eventData' },
+              message: 'eventData must be a plain object.',
+            }),
+          });
+        }
+
+        if (body.causationId !== undefined && typeof body.causationId !== 'string') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'causationId' },
+              message: 'causationId must be a string.',
+            }),
+          });
+        }
+
+        if (
+          body.causationDepth !== undefined &&
+          (typeof body.causationDepth !== 'number' ||
+            !Number.isFinite(body.causationDepth) ||
+            !Number.isInteger(body.causationDepth) ||
+            body.causationDepth < 0)
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'causationDepth' },
+              message: 'causationDepth must be a non-negative finite integer.',
+            }),
+          });
+        }
+
+        if (body.trustedRef !== undefined && typeof body.trustedRef !== 'string') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'trustedRef' },
+              message: 'trustedRef must be a string.',
+            }),
+          });
+        }
+
+        if (body.sourceRef !== undefined && typeof body.sourceRef !== 'string') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'sourceRef' },
+              message: 'sourceRef must be a string.',
+            }),
+          });
+        }
+
         const concurrencyPolicy = body.concurrencyPolicy;
         if (
           concurrencyPolicy !== undefined &&
@@ -660,15 +715,29 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
           });
         }
 
+        const eventData = body.eventData;
         const correlationId =
           typeof body.correlationId === 'string' && body.correlationId.trim()
             ? body.correlationId.trim()
             : undefined;
+        const causationId =
+          typeof body.causationId === 'string' && body.causationId.trim()
+            ? body.causationId.trim()
+            : undefined;
+        const causationDepth = body.causationDepth;
         const eventId =
           typeof body.eventId === 'string' && body.eventId.trim() ? body.eventId.trim() : undefined;
         const deliveryId =
           typeof body.deliveryId === 'string' && body.deliveryId.trim()
             ? body.deliveryId.trim()
+            : undefined;
+        const trustedRef =
+          typeof body.trustedRef === 'string' && body.trustedRef.trim()
+            ? body.trustedRef.trim()
+            : undefined;
+        const sourceRef =
+          typeof body.sourceRef === 'string' && body.sourceRef.trim()
+            ? body.sourceRef.trim()
             : undefined;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
@@ -687,96 +756,53 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
           trigger,
         };
 
-        const submitRun = async (): Promise<{
-          runId: string;
-          status: string;
-          deduplicated: boolean;
-        }> => {
-          const scopedIdempotencyKey = idempotencyKey
-            ? `${resolvedProjectId}:${automationId}:${idempotencyKey}`
-            : undefined;
-          if (scopedIdempotencyKey) {
-            const knownRunId = admittedByIdempotency.get(scopedIdempotencyKey);
-            if (knownRunId) {
-              const existingRun = await engine.getRun(knownRunId);
-              if (existingRun) {
-                return { runId: existingRun.id, status: existingRun.status, deduplicated: true };
-              }
-            }
-          }
-
-          const startedAtMs = Date.now();
-          const run = await engine.runFromSpec(spec, {
+        try {
+          const result = await engine.submitAutomation({
+            projectId: resolvedProjectId,
+            subscriptionId: automationId,
+            spec,
             activityTenantId: tenantId,
             trigger: {
               type: trigger === 'cron' ? 'schedule' : trigger,
               actor: `automation:${automationId}`,
+              ...(eventData ? { data: eventData } : {}),
               ...(body.inputs ? { payload: body.inputs } : {}),
             },
             ...(body.inputs ? { inputs: body.inputs } : {}),
-            ...(scopedIdempotencyKey ? { idempotencyKey: scopedIdempotencyKey } : {}),
+            ...(idempotencyKey ? { idempotencyKey } : {}),
             ...(concurrencyKey ? { concurrencyGroup: concurrencyKey } : {}),
+            concurrencyPolicy: concurrencyPolicy ?? 'error',
             metadata: {
               workflowId,
               automationId,
               executionAuthority,
               ...(correlationId ? { correlationId } : {}),
+              ...(causationId ? { causationId } : {}),
+              ...(causationDepth !== undefined ? { causationDepth } : {}),
               ...(eventId ? { eventId } : {}),
               ...(deliveryId ? { deliveryId } : {}),
+              ...(trustedRef ? { trustedRef } : {}),
+              ...(sourceRef ? { sourceRef } : {}),
               ...(concurrencyPolicy ? { concurrencyPolicy } : {}),
             },
           });
-          const deduplicated = Boolean(
-            scopedIdempotencyKey && new Date(run.createdAt).getTime() < startedAtMs,
-          );
-          if (scopedIdempotencyKey) {
-            admittedByIdempotency.set(scopedIdempotencyKey, run.id);
-          }
-          return { runId: run.id, status: run.status, deduplicated };
-        };
-
-        try {
-          const flightKey = idempotencyKey
-            ? `${resolvedProjectId}:${automationId}:${idempotencyKey}`
-            : undefined;
-          let result: { runId: string; status: string; deduplicated: boolean };
-          if (flightKey) {
-            const existingFlight = inFlightByIdempotency.get(flightKey);
-            if (existingFlight) {
-              const prev = await existingFlight;
-              result = { runId: prev.runId, status: prev.status, deduplicated: true };
-            } else {
-              const flight = submitRun();
-              inFlightByIdempotency.set(flightKey, flight);
-              try {
-                result = await flight;
-              } finally {
-                if (inFlightByIdempotency.get(flightKey) === flight) {
-                  inFlightByIdempotency.delete(flightKey);
-                }
-              }
-            }
-          } else {
-            result = await submitRun();
-          }
 
           return reply.code(201).send({
             ok: true,
-            runId: result.runId,
+            ...(result.status !== 'suppressed'
+              ? (result.run ? { runId: result.run.id } : {})
+              : (result.activeRunId ? { runId: result.activeRunId } : {})),
             status: result.status,
-            ...(result.deduplicated ? { deduplicated: true } : {}),
+            deduplicated: result.status === 'reused' || result.status === 'suppressed',
+            ...(result.status === 'admitted' && result.cancelledRunId
+              ? { cancelledRunId: result.cancelledRunId }
+              : {}),
+            ...(result.status === 'suppressed' && result.reason
+              ? { reason: result.reason }
+              : {}),
           });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          if (concurrencyPolicy === 'skip' && message.includes('already locked by run ')) {
-            const activeRunId = message.split('already locked by run ')[1]?.trim() ?? '';
-            return reply.code(201).send({
-              ok: true,
-              runId: activeRunId,
-              status: 'suppressed',
-              deduplicated: true,
-            });
-          }
           if (message.includes('already locked by run ')) {
             return reply.code(409).send({
               ok: false,

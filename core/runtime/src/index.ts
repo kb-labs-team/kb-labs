@@ -93,7 +93,10 @@ export type {
 
 // First-party governed outbound MCP client (ADR-0068 / S-428).
 export { PlatformMcpClient } from "./adapters/mcp-client-adapter.js";
-export type { PlatformMcpClientOptions } from "./adapters/mcp-client-adapter.js";
+export type {
+  PlatformMcpClientAutomationContext,
+  PlatformMcpClientOptions,
+} from "./adapters/mcp-client-adapter.js";
 
 // Private node-routed MCP governance guard (ADR-0069 / S-433.3).
 export { NodeRoutedMcpGuard } from "./adapters/node-routed-mcp-guard.js";

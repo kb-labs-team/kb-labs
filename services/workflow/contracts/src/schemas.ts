@@ -190,12 +190,15 @@ export const JobHooksSchema = z
   })
   .optional()
 
+export const JobOutputDeclarationSchema = z.object({ source: z.string() }).or(z.string())
+
 export const JobSpecSchema = z.object({
   runsOn: z.enum(['local', 'sandbox']),
   target: ExecutionTargetSchema.optional(),
   isolation: IsolationProfileSchema.optional(),
   concurrency: JobConcurrencySchema.optional(),
   steps: z.array(StepSpecSchema).min(1),
+  outputs: z.record(z.string(), JobOutputDeclarationSchema).optional(),
   artifacts: JobArtifactsSchema,
   hooks: JobHooksSchema,
   if: z.string().optional(),
@@ -346,6 +349,8 @@ export const JobRunSchema = z.object({
   blocked: z.boolean().optional(),
   priority: z.enum(['high', 'normal', 'low']).optional(),
   if: z.string().optional(),
+  outputs: z.record(z.string(), z.unknown()).optional(),
+  outputDeclarations: z.record(z.string(), JobOutputDeclarationSchema).optional(),
   steps: z.array(StepRunSchema),
 })
 
@@ -353,6 +358,7 @@ export const RunTriggerSchema = z.object({
   type: z.enum(['manual', 'webhook', 'push', 'schedule', 'workflow', 'event']),
   actor: z.string().optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   parentRunId: z.string().optional(),
   parentJobId: z.string().optional(),
   parentStepId: z.string().optional(),

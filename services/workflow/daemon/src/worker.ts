@@ -14,6 +14,7 @@ import {
   WaitEventStore,
   createMissingSecretError,
   redactSecretsDeep,
+  type WaitEventCandidate,
   type WaitEventOutput,
 } from "@kb-labs/workflow-engine";
 import type { SecretProvider } from "@kb-labs/workflow-engine";
@@ -57,6 +58,7 @@ import {
   interpolateObject,
   interpolateString,
   evaluateExpression,
+  resolveExpression,
   coerceToString,
 } from "@kb-labs/workflow-contracts";
 import type { GateInput } from "@kb-labs/workflow-steps";
@@ -163,6 +165,15 @@ export interface CreateWorkflowWorkerOptions {
   rbac?: Partial<WorkflowDaemonRbacDeps> & Pick<WorkflowDaemonRbacDeps, 'pdp' | 'users'>;
   /** Optional durable `WaitEventStore` for `builtin:wait-event` steps (`P0-5`). */
   waitEventStore?: WaitEventStore;
+  /** Optional pre-arrival event inbox query for `builtin:wait-event` lookback (`P0-5`). */
+  fetchPreArrivalEvents?: (query: {
+    tenantId: string;
+    projectId: string;
+    eventType: string;
+    correlationKey: string;
+    sinceMs?: number;
+    limit?: number;
+  }) => Promise<WaitEventCandidate[]>;
 }
 
 export interface WaitEventSettlementInput {
@@ -467,7 +478,10 @@ export async function createWorkflowWorker(
       rawExecutionAuthority?.kind === 'interactive'
         ? rawExecutionAuthority.principal
         : (runMeta.initiatingPrincipal as InitiatingPrincipalRef | undefined);
-    const stepTarget = params.spec ? runner.inspectStepRbacTarget(params.spec) : { kind: 'unresolved' as const };
+    const stepTarget =
+      params.spec && typeof runner.inspectStepRbacTarget === 'function'
+        ? runner.inspectStepRbacTarget(params.spec)
+        : { kind: 'unresolved' as const };
     const isShellStep =
       params.spec?.uses === 'builtin:shell' ||
       (typeof params.spec?.run === 'string' && !params.spec?.uses) ||
@@ -531,13 +545,46 @@ export async function createWorkflowWorker(
     };
 
     // Enforce autonomous `builtin:shell` deny-by-default BEFORE local-mode or missing-RBAC early return (`P0-3`, `S-431.4`).
+    const earlyTriggerType = params.currentRun.trigger?.type;
+    const isNonInteractiveTrigger =
+      earlyTriggerType === 'schedule' ||
+      earlyTriggerType === 'webhook' ||
+      earlyTriggerType === 'event' ||
+      runMeta.scheduledBy === 'cron' ||
+      typeof runMeta.cronId === 'string' ||
+      typeof runMeta.cronJobId === 'string';
+    const hasInteractiveInitiator =
+      initiatingRef?.principalKind === 'human' || initiatingRef?.principalKind === 'pat';
+    const isAutonomousRun =
+      rawExecutionAuthority?.kind === 'automation' ||
+      (isNonInteractiveTrigger && !hasInteractiveInitiator);
+
     let precheckedSandboxRequired = false;
-    if (rawExecutionAuthority?.kind === 'automation' && isShellStep) {
+    if (isAutonomousRun && isShellStep) {
       const tenantId = params.effectiveTenantId ?? rbac?.defaultTenantId ?? 'default';
+      const triggerKind: 'cron' | 'webhook' | 'event' =
+        rawExecutionAuthority?.kind === 'automation'
+          ? rawExecutionAuthority.trigger
+          : earlyTriggerType === 'webhook'
+            ? 'webhook'
+            : earlyTriggerType === 'event'
+              ? 'event'
+              : 'cron';
+      const automationId = String(
+        (rawExecutionAuthority?.kind === 'automation'
+          ? rawExecutionAuthority.automationId
+          : (runMeta.automationId ??
+            runMeta.cronId ??
+            runMeta.cronJobId ??
+            runMeta.workflowId ??
+            params.currentRun.name)) ?? 'unknown',
+      );
+      const grantId =
+        rawExecutionAuthority?.kind === 'automation' ? rawExecutionAuthority.grantId : undefined;
       const shellCheck = await verifyAutomationShellGrant({
-        grantId: rawExecutionAuthority.grantId,
-        automationId: rawExecutionAuthority.automationId,
-        triggerKind: rawExecutionAuthority.trigger,
+        ...(grantId ? { grantId } : {}),
+        automationId,
+        triggerKind,
         tenantId,
       });
       if (!shellCheck.allow) {
@@ -1145,29 +1192,40 @@ export async function createWorkflowWorker(
             trigger: freshRun?.trigger ?? { type: "manual" },
             inputs: freshRun?.inputs ?? {},
             steps: {},
+            jobs: {},
           };
 
-          // Collect outputs from all completed steps (across all jobs).
+          // Collect outputs ONLY from completed steps in the current job (no flat cross-job bleed).
           // Failed approval steps also expose their outputs so the following gate
           // can read `outputs.action === 'reject'` and route correctly.
-          if (freshRun) {
-            for (const j of freshRun.jobs) {
-              for (const s of j.steps) {
-                if (s.status === "success" && s.spec.id) {
-                  exprCtx.steps[s.spec.id] = {
-                    outputs: (s.outputs ?? {}) as Record<string, unknown>,
-                  };
-                } else if (
-                  s.status === "failed" &&
-                  s.spec.uses === "builtin:approval" &&
-                  s.spec.id &&
-                  s.outputs
-                ) {
-                  // Rejected approval — gate needs to see action/comment to route
-                  exprCtx.steps[s.spec.id] = {
-                    outputs: s.outputs as Record<string, unknown>,
-                  };
-                }
+          if (freshJob) {
+            for (const s of freshJob.steps) {
+              if (s.status === "success" && s.spec.id) {
+                exprCtx.steps[s.spec.id] = {
+                  outputs: (s.outputs ?? {}) as Record<string, unknown>,
+                };
+              } else if (
+                s.status === "failed" &&
+                s.spec.uses === "builtin:approval" &&
+                s.spec.id &&
+                s.outputs
+              ) {
+                // Rejected approval — gate needs to see action/comment to route
+                exprCtx.steps[s.spec.id] = {
+                  outputs: s.outputs as Record<string, unknown>,
+                };
+              }
+            }
+          }
+
+          // Populate jobs.<jobName>.outputs ONLY from completed `needs` dependency jobs.
+          if (freshRun && freshJob?.needs && freshJob.needs.length > 0 && exprCtx.jobs) {
+            const allowedNeeds = new Set(freshJob.needs);
+            for (const depJob of freshRun.jobs) {
+              if (allowedNeeds.has(depJob.jobName) && depJob.status === "success") {
+                exprCtx.jobs[depJob.jobName] = {
+                  outputs: (depJob.outputs ?? {}) as Record<string, unknown>,
+                };
               }
             }
           }
@@ -1410,18 +1468,33 @@ export async function createWorkflowWorker(
               run.tenantId ??
               rbac?.defaultTenantId ??
               (isWorkflowSecuredMode() ? 'default' : 'local');
-            const registration = await waitEventStore.registerWait({
-              tenantId: waitTenantId,
-              projectId,
-              runId: run.id,
-              stepId: step.id,
-              eventType: waitInput.event,
-              correlationKey: waitInput.correlationKey,
-              ...(waitInput.match !== undefined ? { matchFilter: waitInput.match } : {}),
-              timeoutMs: waitInput.timeoutMs,
-              ...(waitInput.lookbackMs !== undefined ? { lookbackMs: waitInput.lookbackMs } : {}),
-              onTimeout: waitInput.onTimeout,
-            });
+            let preArrivalEvents: WaitEventCandidate[] | undefined;
+            if (options.fetchPreArrivalEvents) {
+              const sinceMs =
+                waitInput.lookbackMs !== undefined ? Date.now() - waitInput.lookbackMs : undefined;
+              preArrivalEvents = await options.fetchPreArrivalEvents({
+                tenantId: waitTenantId,
+                projectId,
+                eventType: waitInput.event,
+                correlationKey: waitInput.correlationKey,
+                ...(sinceMs !== undefined ? { sinceMs } : {}),
+              });
+            }
+            const registration = await waitEventStore.registerWait(
+              {
+                tenantId: waitTenantId,
+                projectId,
+                runId: run.id,
+                stepId: step.id,
+                eventType: waitInput.event,
+                correlationKey: waitInput.correlationKey,
+                ...(waitInput.match !== undefined ? { matchFilter: waitInput.match } : {}),
+                timeoutMs: waitInput.timeoutMs,
+                ...(waitInput.lookbackMs !== undefined ? { lookbackMs: waitInput.lookbackMs } : {}),
+                onTimeout: waitInput.onTimeout,
+              },
+              preArrivalEvents,
+            );
             if (registration.resumedImmediately && registration.output) {
               await engine.markStepCompleted(run.id, job.id, step.id, { ...registration.output });
               continue;
@@ -1463,8 +1536,10 @@ export async function createWorkflowWorker(
             }
             // Re-check once in case delivery or timeout raced with parking the job/step.
             const latestWait = await waitEventStore.getWait(registration.record.id);
-            if (latestWait?.status === 'matched') {
-              await settleWaitEventStep({
+            const latestOutcome =
+              latestWait?.status === 'settling' ? latestWait.pendingOutcome : latestWait?.status;
+            if (latestWait && latestOutcome === 'matched') {
+              const settled = await settleWaitEventStep({
                 engine,
                 runId: run.id,
                 stepId: step.id,
@@ -1478,14 +1553,20 @@ export async function createWorkflowWorker(
                 },
                 onTimeout: latestWait.onTimeout,
               });
-            } else if (latestWait?.status === 'timed_out') {
-              await settleWaitEventStep({
+              if (settled && latestWait.status === 'settling') {
+                await waitEventStore.confirmSettled(latestWait.id, latestWait.revision);
+              }
+            } else if (latestWait && latestOutcome === 'timed_out') {
+              const settled = await settleWaitEventStep({
                 engine,
                 runId: run.id,
                 stepId: step.id,
                 output: { matched: false, timedOut: true },
                 onTimeout: latestWait.onTimeout,
               });
+              if (settled && latestWait.status === 'settling') {
+                await waitEventStore.confirmSettled(latestWait.id, latestWait.revision);
+              }
             }
             safeStepLogger.info('[wait-event] Step parked awaiting event — releasing worker slot', {
               runId: run.id,
@@ -1803,6 +1884,15 @@ export async function createWorkflowWorker(
                   message: stepAuth.message,
                 },
               };
+            } else if (stepAuth.sandboxRequired && localShell) {
+              result = {
+                status: 'failed',
+                error: {
+                  code: 'KB_SANDBOX_REQUIRED',
+                  message:
+                    'Autonomous builtin:shell requires an isolated sandbox runner/environment and cannot execute on the workflow daemon host.',
+                },
+              };
             } else {
             if (stepAuth.sandboxRequired) {
               await engine.getStateStore().updateStep(run.id, job.id, step.id, (draft) => {
@@ -1994,6 +2084,43 @@ export async function createWorkflowWorker(
             jobId: job.id,
           });
           return;
+        }
+
+        const completedRun = await engine.getRun(run.id);
+        const completedJob = completedRun?.jobs.find((j) => j.id === job.id);
+        if (completedRun && completedJob?.outputDeclarations) {
+          const jobOutCtx: ExpressionContext = {
+            env: completedRun.env ?? {},
+            trigger: completedRun.trigger ?? { type: "manual" },
+            inputs: completedRun.inputs ?? {},
+            steps: {},
+            jobs: {},
+          };
+          for (const s of completedJob.steps) {
+            if (s.status === "success" && s.spec.id) {
+              jobOutCtx.steps[s.spec.id] = {
+                outputs: (s.outputs ?? {}) as Record<string, unknown>,
+              };
+            }
+          }
+          if (completedJob.needs && completedJob.needs.length > 0 && jobOutCtx.jobs) {
+            const allowedNeeds = new Set(completedJob.needs);
+            for (const depJob of completedRun.jobs) {
+              if (allowedNeeds.has(depJob.jobName) && depJob.status === "success") {
+                jobOutCtx.jobs[depJob.jobName] = {
+                  outputs: (depJob.outputs ?? {}) as Record<string, unknown>,
+                };
+              }
+            }
+          }
+          const evaluatedOutputs: Record<string, unknown> = {};
+          for (const [key, decl] of Object.entries(completedJob.outputDeclarations)) {
+            const source = typeof decl === "string" ? decl : decl.source;
+            evaluatedOutputs[key] = resolveExpression(source, jobOutCtx);
+          }
+          await engine.getStateStore().updateJob(run.id, job.id, (draft) => {
+            draft.outputs = evaluatedOutputs;
+          });
         }
 
         await engine.markJobCompleted(run.id, job.id);

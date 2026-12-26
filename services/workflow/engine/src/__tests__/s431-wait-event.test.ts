@@ -147,6 +147,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
         waitId: registered.record.id,
         runId: 'run_1',
         stepId: 'step_wait_ci',
+        revision: 2,
         output: {
           matched: true,
           timedOut: false,
@@ -158,13 +159,36 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
       },
     ])
 
-    const persisted = await store.getWait(registered.record.id)
-    expect(persisted?.status).toBe('matched')
-    expect(persisted?.matchedEventId).toBe('evt_match')
-    expect(persisted?.matchedPayload).toEqual(matchingPayload)
-    expect(persisted?.revision).toBe(2)
+    // Two-phase: deliverEvent transitions waiting -> settling (NOT terminal yet)
+    const settling = await store.getWait(registered.record.id)
+    expect(settling?.status).toBe('settling')
+    expect(settling?.pendingOutcome).toBe('matched')
+    expect(settling?.matchedEventId).toBe('evt_match')
+    expect(settling?.matchedPayload).toEqual(matchingPayload)
+    expect(settling?.revision).toBe(2)
 
-    // Redelivering the same event does not resume again
+    // Redelivering the same event does not resume again while settling
+    const duplicateWhileSettling = await store.deliverEvent(
+      {
+        eventId: 'evt_match',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'ci.check_suite.completed',
+        correlationKey: HEAD_SHA,
+        payload: matchingPayload,
+      },
+      BASE_NOW_MS + 4_500,
+    )
+    expect(duplicateWhileSettling).toEqual([])
+
+    // Phase 2: confirmSettled transitions settling -> matched
+    const confirmed = await store.confirmSettled(registered.record.id, resumed[0]!.revision, BASE_NOW_MS + 4_600)
+    expect(confirmed?.status).toBe('matched')
+    expect(confirmed?.pendingOutcome).toBeUndefined()
+    expect(confirmed?.settlingLeaseUntilMs).toBeUndefined()
+    expect(confirmed?.revision).toBe(3)
+
+    // Redelivering the same event does not resume again after matched
     const duplicate = await store.deliverEvent(
       {
         eventId: 'evt_match',
@@ -336,16 +360,23 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
 
       expect(resumed.length + timedOut.length).toBe(1)
 
-      const finalRecord = await storeA.getWait(registered.record.id)
-      expect(finalRecord?.revision).toBe(2)
+      const settlingRecord = await storeA.getWait(registered.record.id)
+      expect(settlingRecord?.status).toBe('settling')
+      expect(settlingRecord?.revision).toBe(2)
       if (resumed.length === 1) {
-        expect(finalRecord?.status).toBe('matched')
+        expect(settlingRecord?.pendingOutcome).toBe('matched')
         expect(resumed[0]?.output.matched).toBe(true)
         expect(resumed[0]?.output.timedOut).toBe(false)
+        const confirmed = await storeA.confirmSettled(registered.record.id, resumed[0]!.revision)
+        expect(confirmed?.status).toBe('matched')
+        expect(confirmed?.revision).toBe(3)
       } else {
-        expect(finalRecord?.status).toBe('timed_out')
+        expect(settlingRecord?.pendingOutcome).toBe('timed_out')
         expect(timedOut[0]?.onTimeout).toBe('continue')
         expect(timedOut[0]?.output).toEqual({ matched: false, timedOut: true })
+        const confirmed = await storeB.confirmSettled(registered.record.id, timedOut[0]!.revision)
+        expect(confirmed?.status).toBe('timed_out')
+        expect(confirmed?.revision).toBe(3)
       }
     }
   })
@@ -405,5 +436,84 @@ describe('WaitEventStore & builtin:wait-event (ADR-0069)', () => {
     expect(
       await store.cancelRunWaits(TENANT_A, PROJECT_1, 'run_cancelled', BASE_NOW_MS + 3_000),
     ).toBe(0)
+  })
+
+  // case: S-433.6
+  it('reclaims stuck settling records after lease expiry and rejects stale confirmSettled revisions', async () => {
+    const regMatch = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_crash_match',
+      stepId: 'step_wait',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: 'sha-crash-1',
+      timeoutMs: 60_000,
+      nowMs: BASE_NOW_MS,
+    })
+
+    const regTimeout = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_crash_timeout',
+      stepId: 'step_wait',
+      eventType: 'ci.check_suite.completed',
+      correlationKey: 'sha-crash-2',
+      timeoutMs: 5_000,
+      onTimeout: 'continue',
+      nowMs: BASE_NOW_MS,
+    })
+
+    // Phase 1: transition both into settling with a 10s lease, simulating crash before confirmSettled
+    const matched = await store.deliverEvent(
+      {
+        eventId: 'evt_crash',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'ci.check_suite.completed',
+        correlationKey: 'sha-crash-1',
+        payload: { conclusion: 'success' },
+      },
+      BASE_NOW_MS + 1_000,
+      10_000,
+    )
+    const timedOut = await store.sweepTimeouts(BASE_NOW_MS + 5_000, 10_000)
+    expect(matched).toHaveLength(1)
+    expect(timedOut).toHaveLength(1)
+
+    // Before lease expiry, nothing is reclaimed
+    expect(await store.reclaimStuckSettling(BASE_NOW_MS + 10_000, 10_000)).toEqual([])
+
+    // After lease expiry, both are reclaimed with bumped revisions
+    const reclaimed = await store.reclaimStuckSettling(BASE_NOW_MS + 16_000, 10_000)
+    expect(reclaimed).toHaveLength(2)
+
+    const reclaimedMatch = reclaimed.find((item) => item.waitId === regMatch.record.id)
+    const reclaimedTimeout = reclaimed.find((item) => item.waitId === regTimeout.record.id)
+    expect(reclaimedMatch?.kind).toBe('matched')
+    expect(reclaimedMatch?.revision).toBe(3)
+    expect(reclaimedMatch?.output).toMatchObject({
+      matched: true,
+      timedOut: false,
+      eventId: 'evt_crash',
+      payload: { conclusion: 'success' },
+    })
+    expect(reclaimedTimeout?.kind).toBe('timed_out')
+    expect(reclaimedTimeout?.revision).toBe(3)
+    expect(reclaimedTimeout?.output).toEqual({ matched: false, timedOut: true })
+
+    // Stale confirmSettled with old revision=2 must fail
+    expect(await store.confirmSettled(regMatch.record.id, matched[0]!.revision)).toBeNull()
+    expect((await store.getWait(regMatch.record.id))?.status).toBe('settling')
+
+    // Confirm with new revision=3 succeeds
+    const confirmedMatch = await store.confirmSettled(regMatch.record.id, reclaimedMatch!.revision)
+    const confirmedTimeout = await store.confirmSettled(regTimeout.record.id, reclaimedTimeout!.revision)
+    expect(confirmedMatch?.status).toBe('matched')
+    expect(confirmedTimeout?.status).toBe('timed_out')
+    expect(confirmedMatch?.revision).toBe(4)
+    expect(confirmedTimeout?.revision).toBe(4)
+
+    // Subsequent reclaim finds nothing
+    expect(await store.reclaimStuckSettling(BASE_NOW_MS + 60_000, 10_000)).toEqual([])
   })
 })

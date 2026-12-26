@@ -6,12 +6,14 @@
 import { createConfiguredActivityService } from "@kb-labs/core-platform";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import {
+  WaitEventStore,
   WorkflowEngine,
   WorkflowRuntimeLeaseLostError,
   WorkflowService,
   DAEMON_LEASE_HEARTBEAT_INTERVAL_MS,
   createDefaultSecretProvider,
   requireWorkflowProjectId,
+  type WaitEventCandidate,
 } from "@kb-labs/workflow-engine";
 import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http";
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
@@ -327,6 +329,57 @@ export async function setup({
     });
   }
 
+  const waitEventDatabase = platform.documentDatabase ?? rbacDeps?.docs;
+  const waitEventStore = waitEventDatabase ? new WaitEventStore(waitEventDatabase) : undefined;
+  const gatewayUrl =
+    process.env.KB_GATEWAY_URL?.trim() ||
+    (process.env.GATEWAY_PORT?.trim()
+      ? `http://127.0.0.1:${process.env.GATEWAY_PORT.trim()}`
+      : undefined);
+  const fetchPreArrivalEvents = gatewayUrl
+    ? async (query: {
+        tenantId: string;
+        projectId: string;
+        eventType: string;
+        correlationKey: string;
+        sinceMs?: number;
+        limit?: number;
+      }): Promise<WaitEventCandidate[]> => {
+        const secret = process.env.GATEWAY_INTERNAL_SECRET;
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          ...(secret ? { "x-internal-secret": secret } : {}),
+        };
+        try {
+          const response = await fetch(
+            `${gatewayUrl.replace(/\/+$/, "")}/api/v1/internal/events/query`,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify(query),
+            },
+          );
+          if (!response.ok) {
+            bootstrapLogger.warn("[wait-event] Pre-arrival event query returned non-OK status", {
+              status: response.status,
+              eventType: query.eventType,
+              projectId: query.projectId,
+            });
+            return [];
+          }
+          const json = (await response.json()) as { events?: WaitEventCandidate[] };
+          return Array.isArray(json.events) ? json.events : [];
+        } catch (error) {
+          bootstrapLogger.warn("[wait-event] Pre-arrival event query failed; falling back to parking", {
+            err: error instanceof Error ? error.message : String(error),
+            eventType: query.eventType,
+            projectId: query.projectId,
+          });
+          return [];
+        }
+      }
+    : undefined;
+
   const admission = new WorkflowAdmission();
   const server = await createServer({
     projectId,
@@ -338,6 +391,7 @@ export async function setup({
     logger: createWorkflowLogger("api", "workflow.api"),
     admission,
     ...(rbacDeps ? { rbac: rbacDeps } : {}),
+    ...(waitEventStore ? { waitEventStore } : {}),
   });
 
   await server.listen(getListenOptions(port, host));
@@ -360,6 +414,8 @@ export async function setup({
     concurrency: parseInt(process.env.WORKFLOW_CONCURRENCY ?? "5", 10),
     debugMode,
     ...(rbacDeps ? { rbac: rbacDeps } : {}),
+    ...(waitEventStore ? { waitEventStore } : {}),
+    ...(fetchPreArrivalEvents ? { fetchPreArrivalEvents } : {}),
   });
 
   bootstrapLogger.info("Starting WorkflowWorker");

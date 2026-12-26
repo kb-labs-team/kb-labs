@@ -170,32 +170,69 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         ...(workflowService ? { workflowService } : {}),
         ...(waitEventStore ? { waitEventStore } : {}),
         onWaitMatched: async (item) => {
-          await settleWaitEventStep({
+          const settled = await settleWaitEventStep({
             engine,
             runId: item.runId,
             stepId: item.stepId,
             output: item.output,
           });
+          if (settled && waitEventStore) {
+            await waitEventStore.confirmSettled(item.waitId, item.revision);
+          }
         },
       });
 
       const sweepIntervalMs = options.waitEventSweepIntervalMs ?? 5_000;
       if (waitEventStore && sweepIntervalMs > 0) {
+        const reclaimAndSettleStuckWaits = async () => {
+          if (options.isStopping?.() || options.admission?.isOpen === false) {
+            return;
+          }
+          const reclaimed = await waitEventStore.reclaimStuckSettling();
+          for (const item of reclaimed) {
+            if (options.isStopping?.() || options.admission?.isOpen === false) {
+              return;
+            }
+            const settled = await settleWaitEventStep({
+              engine,
+              runId: item.runId,
+              stepId: item.stepId,
+              output: item.output,
+              ...(item.kind === 'timed_out' ? { onTimeout: item.onTimeout } : {}),
+            });
+            if (settled) {
+              await waitEventStore.confirmSettled(item.waitId, item.revision);
+            }
+          }
+        };
+
+        void reclaimAndSettleStuckWaits().catch((error: unknown) => {
+          logger.warn('[wait-event] Startup stuck-settling reclaim failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+
         const waitSweepTimer = setInterval(() => {
           if (options.isStopping?.() || options.admission?.isOpen === false) {
             return;
           }
-          void waitEventStore
-            .sweepTimeouts()
-            .then(async (timedOut) => {
+          void reclaimAndSettleStuckWaits()
+            .then(async () => {
+              if (options.isStopping?.() || options.admission?.isOpen === false) {
+                return;
+              }
+              const timedOut = await waitEventStore.sweepTimeouts();
               for (const item of timedOut) {
-                await settleWaitEventStep({
+                const settled = await settleWaitEventStep({
                   engine,
                   runId: item.runId,
                   stepId: item.stepId,
                   output: item.output,
                   onTimeout: item.onTimeout,
                 });
+                if (settled) {
+                  await waitEventStore.confirmSettled(item.waitId, item.revision);
+                }
               }
             })
             .catch((error: unknown) => {

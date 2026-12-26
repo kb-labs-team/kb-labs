@@ -17,6 +17,14 @@ import type {
 } from '@kb-labs/core-platform';
 import { PermissionError, type PermissionSpec, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 
+export interface McpAutomationContext {
+  readonly projectId: string;
+  readonly assignedNodeId: string;
+  readonly leaseEpoch: number;
+  readonly grantId: string;
+  readonly grantAllowedTools: readonly string[];
+}
+
 export interface McpClientFactoryInput {
   readonly tenantId?: string;
   readonly projectId?: string;
@@ -24,8 +32,28 @@ export interface McpClientFactoryInput {
   readonly pluginId: string;
   readonly securedMode?: boolean;
   readonly allowPersonalServers?: boolean;
+  readonly isAutomation?: boolean;
+  readonly automationContext?: McpAutomationContext;
   readonly authHeaders?: Readonly<Record<string, string>>;
   readonly cwd?: string;
+}
+
+/**
+ * Returns true when an invocation originates from a non-interactive automation
+ * host or credential source (`workflow`, `cron`, `webhook`, `automation`, `machine`).
+ */
+export function isAutomationMcpCaller(
+  descriptor: PluginContextDescriptor,
+  caller?: { readonly source?: string },
+): boolean {
+  return (
+    descriptor.hostType === 'workflow' ||
+    descriptor.hostType === 'cron' ||
+    descriptor.hostType === 'webhook' ||
+    caller?.source === 'automation' ||
+    caller?.source === 'workflow' ||
+    caller?.source === 'machine'
+  );
 }
 
 const ALLOWED_CALLER_AUTH_HEADERS = new Set(['authorization', 'cookie', 'x-csrf-token']);

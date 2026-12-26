@@ -434,4 +434,332 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       changedTemplateIds: ['deploy-watch'],
     });
   });
+
+  // case: S-432.1
+  it('claims pending records exclusively across concurrent outbox store instances', async () => {
+    const storage = new InMemoryStorage();
+    const cache = new InMemoryCache();
+    const workerA = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    const workerB = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    const t0 = 1_700_000_000_000;
+
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const rec = await workerA.enqueue({
+        eventType: 'marketplace.package.published',
+        idempotencyKey: `publish:acme/pkg-${i}@1.0.0:candidate`,
+        createdAt: new Date(t0 + i).toISOString(),
+        payload: { packageId: `acme/pkg-${i}`, version: '1.0.0' },
+      });
+      ids.push(rec.id);
+    }
+
+    const [claimedByA, claimedByB] = await Promise.all([
+      workerA.claimPending(10, 'worker-a', 30_000, t0 + 100),
+      workerB.claimPending(10, 'worker-b', 30_000, t0 + 100),
+    ]);
+
+    const aIds = claimedByA.map(r => r.id);
+    const bIds = claimedByB.map(r => r.id);
+    const overlap = aIds.filter(id => bIds.includes(id));
+    expect(overlap).toEqual([]);
+    expect([...aIds, ...bIds].sort()).toEqual([...ids].sort());
+
+    for (const rec of claimedByA) {
+      expect(rec.status).toBe('processing');
+      expect(rec.claimedBy).toBe('worker-a');
+      expect(rec.claimedUntilMs).toBe(t0 + 100 + 30_000);
+    }
+    for (const rec of claimedByB) {
+      expect(rec.status).toBe('processing');
+      expect(rec.claimedBy).toBe('worker-b');
+      expect(rec.claimedUntilMs).toBe(t0 + 100 + 30_000);
+    }
+
+    // Immediate re-claim by a third worker while leases are active yields nothing.
+    const workerC = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    expect(await workerC.claimPending(10, 'worker-c', 30_000, t0 + 15_000)).toEqual([]);
+
+    // Same mutual exclusion holds when no shared cache is passed (process-local storage lock).
+    const storageNoCache = new InMemoryStorage();
+    const localA = new MarketplaceOutboxStore({ storage: storageNoCache, logger: noopLogger });
+    const localB = new MarketplaceOutboxStore({ storage: storageNoCache, logger: noopLogger });
+    const localIds: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const rec = await localA.enqueue({
+        eventType: 'marketplace.package.published',
+        idempotencyKey: `publish:acme/local-${i}@1.0.0:candidate`,
+        createdAt: new Date(t0 + i).toISOString(),
+        payload: { packageId: `acme/local-${i}`, version: '1.0.0' },
+      });
+      localIds.push(rec.id);
+    }
+    const [localClaimA, localClaimB] = await Promise.all([
+      localA.claimPending(10, 'local-a', 30_000, t0 + 100),
+      localB.claimPending(10, 'local-b', 30_000, t0 + 100),
+    ]);
+    const localOverlap = localClaimA.map(r => r.id).filter(id => localClaimB.some(b => b.id === id));
+    expect(localOverlap).toEqual([]);
+    expect([...localClaimA.map(r => r.id), ...localClaimB.map(r => r.id)].sort()).toEqual([...localIds].sort());
+  });
+
+  // case: S-432.1
+  it('enforces lease-owner fencing on markDispatched and markRetryableFailure after reclaim', async () => {
+    const storage = new InMemoryStorage();
+    const cache = new InMemoryCache();
+    const workerA = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    const workerB = new MarketplaceOutboxStore({ storage, cache, logger: noopLogger });
+    const t0 = 1_700_000_000_000;
+
+    const enqueued = await workerA.enqueue({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/fenced@1.0.0:candidate',
+      createdAt: new Date(t0).toISOString(),
+      payload: { packageId: 'acme/fenced', version: '1.0.0' },
+    });
+
+    // Pending (unclaimed) record cannot be completed with a workerId.
+    await expect(workerA.markDispatched(enqueued.id, 'worker-a')).rejects.toMatchObject({
+      code: 'OUTBOX_LEASE_LOST',
+      statusCode: 409,
+    });
+
+    // Worker A claims with a 10s lease.
+    const claimedA = await workerA.claimPending(1, 'worker-a', 10_000, t0);
+    expect(claimedA).toHaveLength(1);
+
+    // Worker B cannot mark worker A's lease dispatched or failed.
+    await expect(workerB.markDispatched(enqueued.id, 'worker-b')).rejects.toMatchObject({
+      code: 'OUTBOX_LEASE_LOST',
+      statusCode: 409,
+    });
+    await expect(
+      workerB.markRetryableFailure(enqueued.id, new Error('wrong owner'), 'worker-b', t0 + 1_000),
+    ).rejects.toMatchObject({
+      code: 'OUTBOX_LEASE_LOST',
+      statusCode: 409,
+    });
+
+    // After lease expiry, worker B reclaims the record.
+    const claimedB = await workerB.claimPending(1, 'worker-b', 10_000, t0 + 10_000);
+    expect(claimedB).toHaveLength(1);
+    expect(claimedB[0]).toMatchObject({
+      id: enqueued.id,
+      status: 'processing',
+      claimedBy: 'worker-b',
+      claimedUntilMs: t0 + 20_000,
+    });
+
+    // Stale worker A is fenced out on both markDispatched and markRetryableFailure.
+    await expect(workerA.markDispatched(enqueued.id, 'worker-a')).rejects.toMatchObject({
+      code: 'OUTBOX_LEASE_LOST',
+      statusCode: 409,
+    });
+    await expect(
+      workerA.markRetryableFailure(enqueued.id, new Error('stale failure'), 'worker-a', t0 + 10_500),
+    ).rejects.toMatchObject({
+      code: 'OUTBOX_LEASE_LOST',
+      statusCode: 409,
+    });
+
+    // Worker B records a retryable failure -> lease cleared, backoff scheduled.
+    const retried = await workerB.markRetryableFailure(
+      enqueued.id,
+      new Error('gateway 503'),
+      'worker-b',
+      t0 + 11_000,
+    );
+    expect(retried).toMatchObject({
+      id: enqueued.id,
+      status: 'pending',
+      attempts: 1,
+      lastError: 'gateway 503',
+      nextRetryAt: new Date(t0 + 12_000).toISOString(),
+    });
+    expect(retried.claimedBy).toBeUndefined();
+    expect(retried.claimedUntilMs).toBeUndefined();
+
+    // Once backoff expires, worker A can reclaim and complete cleanly.
+    const reclaimedA = await workerA.claimPending(1, 'worker-a', 10_000, t0 + 12_000);
+    expect(reclaimedA).toHaveLength(1);
+    const dispatched = await workerA.markDispatched(
+      enqueued.id,
+      'worker-a',
+      new Date(t0 + 12_100).toISOString(),
+    );
+    expect(dispatched).toMatchObject({
+      id: enqueued.id,
+      status: 'dispatched',
+      attempts: 2,
+      dispatchedAt: new Date(t0 + 12_100).toISOString(),
+    });
+    expect(dispatched.claimedBy).toBeUndefined();
+    expect(dispatched.claimedUntilMs).toBeUndefined();
+  });
+
+  // case: S-432.1
+  it('recovers staged publish and promote outbox intents after a crash between saveEntry and activateStaged', async () => {
+    class CrashOnActivateStorage extends InMemoryStorage {
+      crashNextActivation = false;
+
+      override async write(path: string, data: Buffer): Promise<void> {
+        if (this.crashNextActivation && path.includes('/outbox/') && path.endsWith('.json')) {
+          const parsed = JSON.parse(data.toString('utf8')) as { status?: string };
+          if (parsed.status === 'pending') {
+            this.crashNextActivation = false;
+            throw new Error('simulated crash before activateStaged');
+          }
+        }
+        await super.write(path, data);
+      }
+    }
+
+    const storage = new CrashOnActivateStorage();
+    const svc = makeService(storage);
+    const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+    const v1Bytes = Buffer.from('crash-safe-tarball-1.0.0');
+    const v1Integrity = sha256Integrity(v1Bytes);
+
+    // 1. Simulate crash after saveEntry() succeeds during publish() before activateStaged().
+    storage.crashNextActivation = true;
+    await expect(
+      svc.publish(
+        v1Bytes,
+        {
+          meta: {
+            name: 'durable-pkg',
+            version: '1.0.0',
+            identity: '@acme/durable-pkg',
+          },
+          visibility: 'public',
+          primaryKind: 'plugin',
+          channel: 'candidate',
+        },
+        'acme',
+        'ns-acme',
+      ),
+    ).rejects.toThrow('simulated crash before activateStaged');
+
+    // Entry IS persisted, raw outbox record IS durably staged (not yet pending).
+    expect(await svc.getEntry('acme', 'durable-pkg')).not.toBeNull();
+    expect(await rawOutbox.listPending()).toEqual([]);
+    const stagedAfterPublish = await rawOutbox.listStaged();
+    expect(stagedAfterPublish).toHaveLength(1);
+    expect(stagedAfterPublish[0]?.idempotencyKey).toBe('publish:acme/durable-pkg@1.0.0:candidate');
+
+    // Restart: new RegistryService reconciles staged intent against persisted entry and delivers it.
+    const svcRestart1 = makeService(storage);
+    const deliveredPublish: MarketplaceOutboxRecord[] = [];
+    const drain1 = await svcRestart1.drainOutbox(async (ev) => {
+      deliveredPublish.push(ev);
+    });
+    expect(drain1).toEqual({ dispatched: 1, failed: 0, errors: [] });
+    expect(deliveredPublish).toHaveLength(1);
+    expect(deliveredPublish[0]).toMatchObject({
+      eventType: 'marketplace.package.published',
+      idempotencyKey: 'publish:acme/durable-pkg@1.0.0:candidate',
+      payload: {
+        packageId: 'acme/durable-pkg',
+        version: '1.0.0',
+        integrity: v1Integrity,
+        channel: 'candidate',
+      },
+    });
+    expect(await rawOutbox.listStaged()).toEqual([]);
+
+    // 2. Simulate crash after saveEntry() succeeds during promoteChannel() before activateStaged().
+    storage.crashNextActivation = true;
+    await expect(
+      svcRestart1.promoteChannel(
+        'acme',
+        'durable-pkg',
+        'stable',
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        'ns-reviewer',
+      ),
+    ).rejects.toThrow('simulated crash before activateStaged');
+
+    expect(await svcRestart1.getChannel('acme', 'durable-pkg', 'stable')).toMatchObject({
+      version: '1.0.0',
+      revision: 1,
+    });
+    expect(await rawOutbox.listPending()).toEqual([]);
+    const stagedAfterPromote = await rawOutbox.listStaged();
+    expect(stagedAfterPromote).toHaveLength(1);
+    expect(stagedAfterPromote[0]?.idempotencyKey).toBe('promote:acme/durable-pkg@1.0.0:stable:rev1');
+
+    // Restart: new RegistryService reconciles staged promotion intent and delivers it.
+    const svcRestart2 = makeService(storage);
+    const deliveredPromote: MarketplaceOutboxRecord[] = [];
+    const drain2 = await svcRestart2.drainOutbox(async (ev) => {
+      deliveredPromote.push(ev);
+    });
+    expect(drain2).toEqual({ dispatched: 1, failed: 0, errors: [] });
+    expect(deliveredPromote).toHaveLength(1);
+    expect(deliveredPromote[0]).toMatchObject({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey: 'promote:acme/durable-pkg@1.0.0:stable:rev1',
+      payload: {
+        packageId: 'acme/durable-pkg',
+        version: '1.0.0',
+        integrity: v1Integrity,
+        channel: 'stable',
+        revision: 1,
+      },
+    });
+    expect(await rawOutbox.listStaged()).toEqual([]);
+  });
+
+  // case: S-432.1
+  it('does not emit orphaned staged intents when saveEntry fails and expires them after grace TTL', async () => {
+    class FailEntryWriteStorage extends InMemoryStorage {
+      failMetaWrite = false;
+
+      override async write(path: string, data: Buffer): Promise<void> {
+        if (this.failMetaWrite && path.endsWith('/meta.json')) {
+          throw new Error('simulated storage outage on saveEntry');
+        }
+        await super.write(path, data);
+      }
+    }
+
+    const storage = new FailEntryWriteStorage();
+    storage.failMetaWrite = true;
+    const svc = makeService(storage);
+    const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
+
+    await expect(
+      svc.publish(
+        Buffer.from('never-committed'),
+        {
+          meta: {
+            name: 'orphan-pkg',
+            version: '1.0.0',
+            identity: '@acme/orphan-pkg',
+          },
+          visibility: 'public',
+          primaryKind: 'plugin',
+          channel: 'candidate',
+        },
+        'acme',
+        'ns-acme',
+      ),
+    ).rejects.toThrow('simulated storage outage on saveEntry');
+
+    const staged = await rawOutbox.listStaged();
+    expect(staged).toHaveLength(1);
+    const createdAtMs = Date.parse(staged[0]!.createdAt);
+
+    // Within the grace window: not emitted and not deleted.
+    const earlyReconcile = await svc.reconcileStagedOutbox(createdAtMs + 60_000);
+    expect(earlyReconcile).toEqual({ activated: 0, expired: 0, pending: 1 });
+    expect(await rawOutbox.listPending(createdAtMs + 60_000)).toEqual([]);
+    expect(await rawOutbox.listStaged()).toHaveLength(1);
+
+    // Past the 5-minute orphan TTL: pruned without ever emitting an event.
+    const lateReconcile = await svc.reconcileStagedOutbox(createdAtMs + 5 * 60_000 + 1);
+    expect(lateReconcile).toEqual({ activated: 0, expired: 1, pending: 0 });
+    expect(await rawOutbox.listPending(createdAtMs + 5 * 60_000 + 1)).toEqual([]);
+    expect(await rawOutbox.listStaged()).toEqual([]);
+  });
 });

@@ -35,7 +35,7 @@ import {
 import { EventBusBridge, type WorkflowEvent } from './event-bus'
 import { WorkflowLoader } from './workflow-loader'
 import type { SecretProvider } from './secrets'
-import type { CreateRunInput, EngineLogger, RunContext } from './types'
+import type { CreateRunInput, EngineLogger, RunContext, SubmitAutomationInput, SubmitAutomationResult } from './types'
 import { RunSnapshotStorage, type RunSnapshot } from './run-snapshot'
 import { ProjectScopedCache } from './project-scoped-cache'
 import { workflowDeadLetterCacheKey } from './dead-letter-key'
@@ -314,6 +314,108 @@ export class WorkflowEngine {
     await this.scheduler.scheduleRun(run)
 
     return run
+  }
+
+  async submitAutomation(input: SubmitAutomationInput): Promise<SubmitAutomationResult> {
+    const admission = this.options.projectAdmission
+    const hooks = {
+      onCancelRun: async (runId: string) => {
+        await this.cancelRun(runId)
+      },
+    }
+    let result = admission
+      ? await admission.admit(() =>
+          this.runCoordinator.submitAutomation(
+            {
+              ...input,
+              metadata: { ...input.metadata, workflowRegistrationId: admission.registrationId },
+            },
+            hooks,
+          ),
+        )
+      : await this.runCoordinator.submitAutomation(input, hooks)
+
+    if (result.status === 'reused' || result.status === 'suppressed') {
+      return result
+    }
+
+    let run = result.run
+    if (!run) {
+      return result
+    }
+
+    if (this.options.activityService) {
+      try {
+        run = await this.publishRunActivity(run)
+        result = { ...result, run }
+      } catch (error) {
+        this.logActivityFailure(error)
+      }
+    }
+
+    if (result.status === 'admitted') {
+      this.analytics?.track('workflow.run.created', {
+        runId: run.id,
+        name: run.name,
+        version: run.version,
+        jobCount: run.jobs.length,
+        trigger: input.trigger?.type,
+      }).catch(() => {})
+    }
+
+    await this.publishEvent({
+      type: EVENT_NAMES.run.created,
+      runId: run.id,
+      payload: {
+        status: run.status,
+        name: run.name,
+        version: run.version,
+      },
+    })
+
+    if (result.status === 'admitted') {
+      await this.scheduler.scheduleRun(run)
+    }
+
+    return result
+  }
+
+  private async releaseConcurrencyAndScheduleNext(run: WorkflowRun): Promise<void> {
+    const group = run.metadata?.concurrencyGroup
+    if (!group) {
+      return
+    }
+    const activeBefore = await this.concurrency.getActiveRun(group)
+    await this.runCoordinator.releaseConcurrency(run)
+    if (activeBefore !== run.id) {
+      return
+    }
+    const activeAfter = await this.concurrency.getActiveRun(group)
+    if (activeAfter !== null) {
+      return
+    }
+    while (true) {
+      const nextRunId = await this.concurrency.dequeue(group)
+      if (!nextRunId) {
+        return
+      }
+      const nextRun = await this.stateStore.getRun(nextRunId)
+      if (!nextRun || isTerminal(nextRun.status, 'run') || !this.ownsRun(nextRun)) {
+        continue
+      }
+      const acquired = await this.concurrency.acquire(group, nextRun.id)
+      if (!acquired) {
+        await this.concurrency.enqueue(group, nextRun.id)
+        return
+      }
+      try {
+        await this.scheduler.scheduleRun(nextRun)
+      } catch (error) {
+        await this.concurrency.release(group, nextRun.id)
+        throw error
+      }
+      return
+    }
   }
 
   private logActivityFailure(error: unknown): void {
@@ -870,8 +972,9 @@ export class WorkflowEngine {
     }
     await Promise.all(executions.map((execution) => execution.finished))
 
+    let cancelledRun: WorkflowRun | null = null
     try {
-      await this.transitionRunTerminal(runId, 'cancelled', (draft) => {
+      cancelledRun = await this.transitionRunTerminal(runId, 'cancelled', (draft) => {
         if (draft.jobs.some(job => job.recoveryPending || job.terminationPending)) {
           throw new Error('Workflow recovery is pending; wait for process termination before cancelling')
         }
@@ -904,6 +1007,10 @@ export class WorkflowEngine {
         }
       }
       throw error
+    }
+
+    if (cancelledRun) {
+      await this.runAncillaryOperation(runId, '', 'concurrency.release', () => this.releaseConcurrencyAndScheduleNext(cancelledRun), ancillaryFailures)
     }
 
     // Track workflow cancellation
@@ -1498,9 +1605,13 @@ export class WorkflowEngine {
       trigger: run?.trigger ?? { type: 'manual' },
       inputs: run?.inputs ?? {},
       steps: {},
+      jobs: {},
     }
     if (run) {
       for (const j of run.jobs) {
+        if (j.status === 'success' && ctx.jobs) {
+          ctx.jobs[j.jobName] = { outputs: (j.outputs ?? {}) as Record<string, unknown> }
+        }
         for (const s of j.steps) {
           if (s.status === 'success' && s.spec.id) {
             ctx.steps[s.spec.id] = { outputs: (s.outputs ?? {}) as Record<string, unknown> }
@@ -1557,6 +1668,7 @@ export class WorkflowEngine {
       this.logger.info('Workflow run completed successfully', { runId })
 
       if (updated) {
+        await this.runAncillaryOperation(runId, jobId, 'concurrency.release', () => this.releaseConcurrencyAndScheduleNext(updated), ancillaryFailures)
         await this.runAncillaryOperation(runId, jobId, 'analytics.run.completed', async () => {
           await this.analytics?.track('workflow.run.completed', {
             runId, name: run.name, jobCount: run.jobs.length, status: 'success',
@@ -1599,6 +1711,7 @@ export class WorkflowEngine {
       this.logger.info('Workflow run failed', { runId })
 
       if (updated) {
+        await this.runAncillaryOperation(runId, jobId, 'concurrency.release', () => this.releaseConcurrencyAndScheduleNext(updated), ancillaryFailures)
         await this.runAncillaryOperation(runId, jobId, 'analytics.run.completed', async () => {
           await this.analytics?.track('workflow.run.completed', {
             runId, name: run.name, jobCount: run.jobs.length, status: 'failed',
@@ -2473,7 +2586,7 @@ export class WorkflowEngine {
     })
 
     if (updated) {
-      await this.runAncillaryOperation(runId, '', 'concurrency.release', () => this.runCoordinator.releaseConcurrency(updated), ancillaryFailures)
+      await this.runAncillaryOperation(runId, '', 'concurrency.release', () => this.releaseConcurrencyAndScheduleNext(updated), ancillaryFailures)
       await this.runAncillaryOperation(runId, '', 'event.publish.run.finalized', () => this.publishRunEvent(
         status === 'failed' ? EVENT_NAMES.run.failed : status === 'cancelled' ? EVENT_NAMES.run.cancelled : EVENT_NAMES.run.finished,
         updated,

@@ -96,7 +96,7 @@ import { createLlmBudgetGuard } from "./llm/budget-guard.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
 import { registerGatewayAdminRoutes, type PlatformAdminMeta } from "./platform/admin-routes.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { registerAggregatedDocsRoutes } from "./docs/routes.js";
 import { HostRegistry } from "./hosts/registry.js";
 import {
@@ -124,13 +124,16 @@ import {
   LeaseOwnershipError,
   StaleLeaseEpochError,
   SubscriptionStore,
+  TriggerLoopGuard,
   buildAdminNodeOnboardingBundle,
+  extractEventCorrelationKey,
 } from "@kb-labs/gateway-core";
 import { registerConnectionRoutes } from "./connections/routes.js";
 import { registerEventEmitRoutes } from "./events/routes.js";
 import { registerTriggerRoutes } from "./triggers/routes.js";
 import {
   TriggerDispatcher,
+  type ITriggerLoopGuard,
   type SubmitAutomationResult,
 } from "./triggers/dispatcher.js";
 import {
@@ -387,7 +390,15 @@ export async function createServer(
 
   // Install the deny-by-default gate before OpenAPI, observability, Studio,
   // proxy, project, and plugin routes are registered.
-  app.addHook("onRequest", createAuthMiddleware(cache, jwtConfig, {
+  const internalSecretMatches = (expected: string | undefined, provided: unknown): boolean => {
+    if (!expected || typeof provided !== "string") {
+      return false;
+    }
+    const expectedDigest = createHash("sha256").update(expected).digest();
+    const providedDigest = createHash("sha256").update(provided).digest();
+    return timingSafeEqual(expectedDigest, providedDigest);
+  };
+  const globalAuthMiddleware = createAuthMiddleware(cache, jwtConfig, {
     authEnabled: access.authEnabled,
     studioEnabled,
     internalSecret: effectiveInternalSecret,
@@ -424,7 +435,37 @@ export async function createServer(
       provisioning: userAuth.provisioning ?? config.auth?.provisioning,
       cookieSecure: userAuth.cookieSecure,
     } } : {}),
-  }));
+  });
+  app.addHook("onRequest", async (request, reply) => {
+    // Allow internal event query route to authenticate directly via x-internal-secret
+    // before createAuthMiddleware strips forwarded identity headers on non-/internal/ paths.
+    if (
+      request.method === "POST" &&
+      request.routeOptions.url === "/api/v1/internal/events/query"
+    ) {
+      const provided = request.headers[INTERNAL_SECRET_HEADER];
+      if (!provided) {
+        return sendAuthError(
+          reply,
+          401,
+          undefined,
+          "Internal secret required.",
+          "KB_AUTH_REQUIRED",
+        );
+      }
+      if (!internalSecretMatches(effectiveInternalSecret, provided)) {
+        return sendAuthError(
+          reply,
+          403,
+          undefined,
+          "Invalid internal secret.",
+          "KB_AUTH_FORBIDDEN",
+        );
+      }
+      return;
+    }
+    return globalAuthMiddleware(request, reply);
+  });
 
   const isProduction = process.env.NODE_ENV === "production";
   const webhookHistoryStore = platform.hasResourceBroker
@@ -3064,8 +3105,14 @@ export async function createServer(
                     const record = await userAuth.automationGrants!.upsertGrant(grant);
                     return {
                       grantId: record.grantId,
+                      projectId: record.projectId,
+                      automationId: record.automationId,
+                      trigger: record.trigger,
                       allowedPluginIds: record.allowedPluginIds,
                       allowedPermissions: record.allowedPermissions,
+                      ...(record.shell !== undefined ? { shell: record.shell } : {}),
+                      configuredByUserId: record.configuredByUserId,
+                      revision: record.revision,
                     };
                   },
                   getGrant: async (tenantId, grantId) => {
@@ -3075,8 +3122,14 @@ export async function createServer(
                     }
                     return {
                       grantId: record.grantId,
+                      projectId: record.projectId,
+                      automationId: record.automationId,
+                      trigger: record.trigger,
                       allowedPluginIds: record.allowedPluginIds,
                       allowedPermissions: record.allowedPermissions,
+                      ...(record.shell !== undefined ? { shell: record.shell } : {}),
+                      configuredByUserId: record.configuredByUserId,
+                      revision: record.revision,
                     };
                   },
                   deleteGrant: async (tenantId, grantId) => {
@@ -3187,10 +3240,105 @@ export async function createServer(
     }
   });
 
-  // ── Production TriggerDispatcher (ADR-0069 / P0-1, P0-2, P1-9) ───────────
+  // ── Internal Event Inbox query (ADR-0069 / P0-5) ──────────────────────────
+  if (eventInboxStore) {
+    app.post<{
+      Body: {
+        tenantId?: unknown;
+        projectId?: unknown;
+        eventType?: unknown;
+        correlationKey?: unknown;
+        sinceMs?: unknown;
+        limit?: unknown;
+      };
+    }>("/api/v1/internal/events/query", { config: { ux: "raw" } }, async (request, reply) => {
+      const provided = request.headers[INTERNAL_SECRET_HEADER];
+      if (!provided) {
+        return sendAuthError(
+          reply,
+          401,
+          undefined,
+          "Internal secret required.",
+          "KB_AUTH_REQUIRED",
+        );
+      }
+      if (!internalSecretMatches(effectiveInternalSecret, provided)) {
+        return sendAuthError(
+          reply,
+          403,
+          undefined,
+          "Invalid internal secret.",
+          "KB_AUTH_FORBIDDEN",
+        );
+      }
+
+      const body =
+        request.body && typeof request.body === "object" && !Array.isArray(request.body)
+          ? request.body
+          : undefined;
+      const eventType =
+        typeof body?.eventType === "string" ? body.eventType.trim() : "";
+      const correlationKey =
+        typeof body?.correlationKey === "string" ? body.correlationKey.trim() : "";
+      if (!eventType || !correlationKey) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+            message: "eventType and correlationKey must be non-empty strings.",
+          }),
+        });
+      }
+      const tenantId =
+        typeof body?.tenantId === "string" && body.tenantId.trim()
+          ? body.tenantId.trim()
+          : undefined;
+      const projectId =
+        typeof body?.projectId === "string" && body.projectId.trim()
+          ? body.projectId.trim()
+          : undefined;
+      const sinceMs =
+        typeof body?.sinceMs === "number" && Number.isFinite(body.sinceMs)
+          ? body.sinceMs
+          : undefined;
+      const limit =
+        typeof body?.limit === "number" && Number.isInteger(body.limit) && body.limit > 0
+          ? body.limit
+          : undefined;
+
+      const events = await eventInboxStore.findRecentEvents({
+        ...(tenantId !== undefined ? { tenantId } : {}),
+        ...(projectId !== undefined ? { projectId } : {}),
+        eventType,
+        correlationKey,
+        ...(sinceMs !== undefined ? { sinceMs } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      return reply.code(200).send({ ok: true, events });
+    });
+  }
+
+  // ── Production TriggerDispatcher (ADR-0069 / P0-1, P0-2, P0-5, P1-9) ─────
   if (eventInboxStore && subscriptionStore && asyncDocs) {
     const dispatchTransport = projectServiceTransport ?? serviceTransport;
     const submitTimeoutMs = config.projectRequestTimeoutMs ?? 30_000;
+    const triggerLoopGuard = new TriggerLoopGuard({ docs: asyncDocs });
+    const dispatcherLoopGuard: ITriggerLoopGuard = {
+      checkAndRecord: ({ subscription, event }) =>
+        triggerLoopGuard.checkAndRecord({
+          tenantId: subscription.tenantId,
+          projectId: subscription.projectId,
+          subscriptionId: subscription.subscriptionId,
+          event,
+          ...(subscription.cooldownMs !== undefined ? { cooldownMs: subscription.cooldownMs } : {}),
+          ...(subscription.maxRunsPerWindow !== undefined
+            ? { maxRunsPerWindow: subscription.maxRunsPerWindow }
+            : {}),
+          ...(subscription.windowMs !== undefined ? { windowMs: subscription.windowMs } : {}),
+          ...(subscription.maxCausationDepth !== undefined
+            ? { maxCausationDepth: subscription.maxCausationDepth }
+            : {}),
+        }),
+    };
     const dispatchSubscriptions = {
       getById: (id: string) => subscriptionStore.getById(id),
       list: async (filter?: {
@@ -3225,12 +3373,13 @@ export async function createServer(
       },
     };
 
-    const postAutomationSubmit = async (
+    const postUpstreamJson = async (
       upstream: ProjectServiceConnectionInfo,
+      path: string,
       headers: Record<string, string>,
       body: Record<string, unknown>,
     ): Promise<{ statusCode: number; bodyText: string }> => {
-      const targetUrl = new URL(`${upstream.baseUrl}${upstream.pathPrefix ?? ""}/api/v1/automations/submit`);
+      const targetUrl = new URL(`${upstream.baseUrl}${upstream.pathPrefix ?? ""}${path}`);
       const serialized = JSON.stringify(body);
       const isHttps = targetUrl.protocol === "https:" && !upstream.socketPath;
       const reqFn = isHttps ? httpsRequest : httpRequest;
@@ -3263,25 +3412,107 @@ export async function createServer(
           },
         );
         req.on("timeout", () => {
-          req.destroy(new Error(`Workflow automation submit timed out after ${submitTimeoutMs}ms`));
+          req.destroy(new Error(`Workflow request (${path}) timed out after ${submitTimeoutMs}ms`));
         });
         req.on("error", reject);
         req.end(serialized);
       });
     };
 
+    const postAutomationSubmit = async (
+      upstream: ProjectServiceConnectionInfo,
+      headers: Record<string, string>,
+      body: Record<string, unknown>,
+    ): Promise<{ statusCode: number; bodyText: string }> =>
+      postUpstreamJson(upstream, "/api/v1/automations/submit", headers, body);
+
     const triggerDispatcher = new TriggerDispatcher({
       eventInbox: eventInboxStore,
       subscriptions: dispatchSubscriptions,
+      loopGuard: dispatcherLoopGuard,
       eventBus: userAuth?.eventBus,
       workerId: `gateway-dispatcher-${bootId}`,
       logger,
+      onEventReconciled: async (event, eventId) => {
+        const correlationKey = extractEventCorrelationKey(event);
+        if (!event.tenantId || !event.type || !correlationKey) {
+          return;
+        }
+        const targetProjectIds = new Set<string>();
+        if (event.projectId) {
+          targetProjectIds.add(event.projectId);
+        } else {
+          // External webhooks (e.g. GitHub `workflow_run.completed`) and platform-wide events
+          // carry no `event.projectId`; fan out wait-deliver to projects subscribed in this tenant.
+          const tenantSubs = await dispatchSubscriptions.list({ tenantId: event.tenantId });
+          for (const sub of tenantSubs) {
+            if (sub.projectId) {
+              targetProjectIds.add(sub.projectId);
+            }
+          }
+        }
+        for (const projectId of targetProjectIds) {
+          const upstream = await dispatchTransport.resolveProjectService(projectId, "workflow");
+          if (!upstream) {
+            gatewayLogger.warn("Workflow service unavailable for wait-deliver forwarding", {
+              projectId,
+              eventId,
+              eventType: event.type,
+            });
+            continue;
+          }
+          try {
+            const { statusCode, bodyText } = await postUpstreamJson(
+              upstream,
+              "/api/v1/events/wait-deliver",
+              {
+                "content-type": "application/json",
+                "x-kb-project-id": projectId,
+                "x-kb-tenant-id": event.tenantId,
+                ...(effectiveInternalSecret
+                  ? { [INTERNAL_SECRET_HEADER]: effectiveInternalSecret }
+                  : {}),
+              },
+              {
+                tenantId: event.tenantId,
+                projectId,
+                eventType: event.type,
+                correlationKey,
+                eventId,
+                ...(event.data !== undefined ? { payload: event.data } : {}),
+              },
+            );
+            if (statusCode < 200 || statusCode >= 300) {
+              gatewayLogger.warn("Workflow wait-deliver forwarding returned non-2xx", {
+                projectId,
+                eventId,
+                statusCode,
+                body: bodyText.slice(0, 300),
+              });
+            }
+          } catch (err) {
+            gatewayLogger.warn("Workflow wait-deliver forwarding failed", {
+              projectId,
+              eventId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            upstream.release?.();
+          }
+        }
+      },
       submitAutomation: async (input): Promise<SubmitAutomationResult> => {
         const upstream = await dispatchTransport.resolveProjectService(input.projectId, "workflow");
         if (!upstream) {
           throw new Error(`Workflow service unavailable for project "${input.projectId}"`);
         }
         try {
+          const eventData =
+            input.event.data &&
+            typeof input.event.data === "object" &&
+            !Array.isArray(input.event.data)
+              ? input.event.data
+              : undefined;
           const { statusCode, bodyText } = await postAutomationSubmit(
             upstream,
             {
@@ -3306,6 +3537,13 @@ export async function createServer(
               concurrencyPolicy: input.concurrencyPolicy,
               tenantId: input.tenantId,
               projectId: input.projectId,
+              ...(input.trustedRef !== undefined ? { trustedRef: input.trustedRef } : {}),
+              ...(input.sourceRef !== undefined ? { sourceRef: input.sourceRef } : {}),
+              ...(input.causationId !== undefined ? { causationId: input.causationId } : {}),
+              ...(input.causationDepth !== undefined
+                ? { causationDepth: input.causationDepth }
+                : {}),
+              ...(eventData !== undefined ? { eventData } : {}),
             },
           );
           if (statusCode < 200 || statusCode >= 300) {
