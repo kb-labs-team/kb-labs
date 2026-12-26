@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocale } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Check, Copy, Maximize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   C4_DIAGRAMS,
@@ -32,75 +32,14 @@ const SEQ_MIN_ZOOM = 0.75;
 const SEQ_MAX_ZOOM = 2;
 const SEQ_ZOOM_STEP = 0.2;
 
-const KIND_LABELS: Record<C4Locale, Record<C4GraphNode['kind'], string>> = {
-  en: {
-    person: 'Actor',
-    system: 'Software System',
-    container: 'Container',
-    component: 'Component',
-    store: 'Data Store',
-    external: 'External System',
-    remote: 'Remote Execution',
-  },
-  ru: {
-    person: 'Актор',
-    system: 'Система',
-    container: 'Контейнер',
-    component: 'Компонент',
-    store: 'Хранилище',
-    external: 'Внешняя система',
-    remote: 'Удалённый контур',
-  },
-};
-
-const UI_COPY: Record<C4Locale, {
-  copyMermaid: string;
-  copiedMermaid: string;
-  expand: string;
-  closeModal: string;
-  zoomIn: string;
-  zoomOut: string;
-  resetZoom: string;
-  hintGraph: string;
-  hintSeq: string;
-  hintFullscreenGraph: string;
-  hintFullscreenSeq: string;
-  paths: string;
-  symbols: string;
-  close: string;
-}> = {
-  en: {
-    copyMermaid: 'Copy Mermaid',
-    copiedMermaid: 'Copied',
-    expand: 'Fullscreen',
-    closeModal: 'Close fullscreen',
-    zoomIn: 'Zoom in',
-    zoomOut: 'Zoom out',
-    resetZoom: 'Reset zoom',
-    hintGraph: 'Click any node to inspect source paths and contracts.',
-    hintSeq: 'Click any step to inspect exact files, symbols, and guarantees.',
-    hintFullscreenGraph: 'Scroll to zoom · Drag to pan · Click a node to inspect · Esc to close',
-    hintFullscreenSeq: 'Click any step to inspect · Esc to close',
-    paths: 'Paths',
-    symbols: 'Symbols',
-    close: 'Clear selection',
-  },
-  ru: {
-    copyMermaid: 'Mermaid',
-    copiedMermaid: 'Скопировано',
-    expand: 'На весь экран',
-    closeModal: 'Закрыть',
-    zoomIn: 'Увеличить',
-    zoomOut: 'Уменьшить',
-    resetZoom: 'Сбросить масштаб',
-    hintGraph: 'Нажмите на любой узел, чтобы посмотреть пути и контракты.',
-    hintSeq: 'Нажмите на любой шаг, чтобы увидеть файлы, символы и гарантии.',
-    hintFullscreenGraph: 'Колесо — масштаб · Перетаскивание — панорама · Клик по узлу — детали · Esc — закрыть',
-    hintFullscreenSeq: 'Нажмите на шаг для деталей · Esc — закрыть',
-    paths: 'Пути',
-    symbols: 'Символы',
-    close: 'Сбросить выбор',
-  },
+const KIND_LABELS: Record<C4GraphNode['kind'], string> = {
+  person: 'Actor',
+  system: 'Software System',
+  container: 'Container',
+  component: 'Component',
+  store: 'Data Store',
+  external: 'External System',
+  remote: 'Remote Execution',
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -337,7 +276,7 @@ function GraphSvg({
         const isConnected = activeId === null || connectedNodes.has(node.id);
         const cx = node.x + 12;
         const textMaxW = Math.max(40, node.w - 22);
-        const kindLines = wrapSvgLines(KIND_LABELS.en[node.kind].toUpperCase(), textMaxW, 5.2, 1);
+        const kindLines = wrapSvgLines(KIND_LABELS[node.kind].toUpperCase(), textMaxW, 5.2, 1);
         const isCompact = node.h < 70;
         const titleLines = wrapSvgLines(node.title.en, textMaxW, 6.8, isCompact ? 1 : 2);
         const techLines = wrapSvgLines(node.tech, textMaxW, 5.8, isCompact ? 1 : 2);
@@ -558,7 +497,7 @@ function InspectorPanel({
   onClear?: () => void;
   className?: string;
 }) {
-  const copy = UI_COPY[locale];
+  const t = useTranslations('c4Diagram');
 
   return (
     <div className={`${s.inspector}${className ? ` ${className}` : ''}`}>
@@ -566,7 +505,7 @@ function InspectorPanel({
         <div className={s.inspectorContent}>
           <div className={s.inspectorHead}>
             <div className={s.inspectorTitleRow}>
-              <span className={s.inspectorKind}>{KIND_LABELS.en[node.kind]}</span>
+              <span className={s.inspectorKind}>{KIND_LABELS[node.kind]}</span>
               <strong className={s.inspectorTitle}>{node.title.en}</strong>
               <code className={s.inspectorTech}>{node.tech}</code>
             </div>
@@ -575,8 +514,8 @@ function InspectorPanel({
                 type="button"
                 className={s.closeBtn}
                 onClick={onClear}
-                aria-label={copy.close}
-                title={copy.close}
+                aria-label={t('close')}
+                title={t('close')}
               >
                 <X size={14} aria-hidden="true" />
               </button>
@@ -585,7 +524,7 @@ function InspectorPanel({
           <p className={s.inspectorDesc}>{node.desc[locale]}</p>
           <div className={s.inspectorMeta}>
             <div className={s.metaGroup}>
-              <span className={s.metaLabel}>{copy.paths}</span>
+              <span className={s.metaLabel}>{t('paths')}</span>
               <div className={s.chips}>
                 {node.paths.map((p) => (
                   <code key={p} className={s.chip}>{p}</code>
@@ -594,7 +533,7 @@ function InspectorPanel({
             </div>
             {node.symbols && node.symbols.length > 0 && (
               <div className={s.metaGroup}>
-                <span className={s.metaLabel}>{copy.symbols}</span>
+                <span className={s.metaLabel}>{t('symbols')}</span>
                 <div className={s.chips}>
                   {node.symbols.map((sym) => (
                     <code key={sym} className={`${s.chip} ${s.chipSym}`}>{sym}</code>
@@ -615,7 +554,7 @@ function InspectorPanel({
           <p className={s.inspectorDesc}>{step.detail[locale]}</p>
           <div className={s.inspectorMeta}>
             <div className={s.metaGroup}>
-              <span className={s.metaLabel}>{copy.paths}</span>
+              <span className={s.metaLabel}>{t('paths')}</span>
               <div className={s.chips}>
                 {step.paths.map((p) => (
                   <code key={p} className={s.chip}>{p}</code>
@@ -624,7 +563,7 @@ function InspectorPanel({
             </div>
             {step.symbols && step.symbols.length > 0 && (
               <div className={s.metaGroup}>
-                <span className={s.metaLabel}>{copy.symbols}</span>
+                <span className={s.metaLabel}>{t('symbols')}</span>
                 <div className={s.chips}>
                   {step.symbols.map((sym) => (
                     <code key={sym} className={`${s.chip} ${s.chipSym}`}>{sym}</code>
@@ -644,6 +583,7 @@ function InspectorPanel({
 export function C4Diagram({ id }: { id: C4DiagramId }) {
   const rawLocale = useLocale();
   const locale: C4Locale = rawLocale === 'ru' ? 'ru' : 'en';
+  const t = useTranslations('c4Diagram');
   const spec = C4_DIAGRAMS[id];
 
   const [copied, setCopied] = useState(false);
@@ -858,8 +798,6 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
 
   if (!spec) return null;
 
-  const copy = UI_COPY[locale];
-
   const selectedNode =
     spec.kind === 'graph' && selectedId
       ? spec.nodes.find((node) => node.id === selectedId) ?? null
@@ -907,14 +845,14 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                 </div>
 
                 <div className={s.modalToolbar}>
-                  <div className={s.zoomControls} role="group" aria-label={copy.resetZoom}>
+                  <div className={s.zoomControls} role="group" aria-label={t('resetZoom')}>
                     <button
                       type="button"
                       className={s.zoomBtn}
                       onClick={() => zoomBy(-zoomStep)}
                       disabled={zoom <= minZoom}
-                      aria-label={copy.zoomOut}
-                      title={copy.zoomOut}
+                      aria-label={t('zoomOut')}
+                      title={t('zoomOut')}
                     >
                       <ZoomOut size={14} aria-hidden="true" />
                     </button>
@@ -922,8 +860,8 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                       type="button"
                       className={s.zoomReadout}
                       onClick={resetView}
-                      aria-label={copy.resetZoom}
-                      title={copy.resetZoom}
+                      aria-label={t('resetZoom')}
+                      title={t('resetZoom')}
                     >
                       {zoomPct}%
                     </button>
@@ -932,8 +870,8 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                       className={s.zoomBtn}
                       onClick={() => zoomBy(zoomStep)}
                       disabled={zoom >= maxZoom}
-                      aria-label={copy.zoomIn}
-                      title={copy.zoomIn}
+                      aria-label={t('zoomIn')}
+                      title={t('zoomIn')}
                     >
                       <ZoomIn size={14} aria-hidden="true" />
                     </button>
@@ -941,8 +879,8 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                       type="button"
                       className={s.zoomBtn}
                       onClick={resetView}
-                      aria-label={copy.resetZoom}
-                      title={copy.resetZoom}
+                      aria-label={t('resetZoom')}
+                      title={t('resetZoom')}
                     >
                       <RotateCcw size={13} aria-hidden="true" />
                     </button>
@@ -952,18 +890,18 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                     type="button"
                     className={`${s.actionBtn}${copied ? ` ${s.copyBtnDone}` : ''}`}
                     onClick={onCopyMermaid}
-                    aria-label={copied ? copy.copiedMermaid : copy.copyMermaid}
+                    aria-label={copied ? t('copiedMermaid') : t('copyMermaid')}
                   >
                     {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                    <span className={s.btnLabel}>{copied ? copy.copiedMermaid : copy.copyMermaid}</span>
+                    <span className={s.btnLabel}>{copied ? t('copiedMermaid') : t('copyMermaid')}</span>
                   </button>
 
                   <button
                     type="button"
                     className={`${s.actionBtn} ${s.iconOnlyBtn}`}
                     onClick={closeFullscreen}
-                    aria-label={copy.closeModal}
-                    title={copy.closeModal}
+                    aria-label={t('closeModal')}
+                    title={t('closeModal')}
                   >
                     <X size={15} aria-hidden="true" />
                   </button>
@@ -1014,7 +952,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                 node={selectedNode}
                 step={selectedStep}
                 locale={locale}
-                hint={spec.kind === 'graph' ? copy.hintFullscreenGraph : copy.hintFullscreenSeq}
+                hint={spec.kind === 'graph' ? t('hintFullscreenGraph') : t('hintFullscreenSeq')}
                 onClear={spec.kind === 'graph' ? () => setSelectedId(null) : undefined}
                 className={s.modalInspector}
               />
@@ -1040,20 +978,20 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
               type="button"
               className={s.actionBtn}
               onClick={openFullscreen}
-              aria-label={copy.expand}
-              title={copy.expand}
+              aria-label={t('expand')}
+              title={t('expand')}
             >
               <Maximize2 size={13} aria-hidden="true" />
-              <span>{copy.expand}</span>
+              <span>{t('expand')}</span>
             </button>
             <button
               type="button"
               className={`${s.actionBtn}${copied ? ` ${s.copyBtnDone}` : ''}`}
               onClick={onCopyMermaid}
-              aria-label={copied ? copy.copiedMermaid : copy.copyMermaid}
+              aria-label={copied ? t('copiedMermaid') : t('copyMermaid')}
             >
               {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-              <span>{copied ? copy.copiedMermaid : copy.copyMermaid}</span>
+              <span>{copied ? t('copiedMermaid') : t('copyMermaid')}</span>
             </button>
           </div>
         </figcaption>
@@ -1085,7 +1023,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
           node={selectedNode}
           step={selectedStep}
           locale={locale}
-          hint={spec.kind === 'graph' ? copy.hintGraph : copy.hintSeq}
+          hint={spec.kind === 'graph' ? t('hintGraph') : t('hintSeq')}
           onClear={spec.kind === 'graph' ? () => setSelectedId(null) : undefined}
         />
       </figure>

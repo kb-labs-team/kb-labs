@@ -1,0 +1,66 @@
+---
+title: "Первый плагин"
+description: "Шаблон standalone-плагина kb.plugin/3, настройки через useConfig, вызов внешнего MCP через useMcp и локальное подключение."
+updatedAt: "2026-12-25"
+sourceHash: "d8c7e4a42433"
+order: 3
+caseRefs: ["S-003", "S-049", "S-417", "S-428"]
+keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "плагин kb labs"]
+---
+
+Собрать, подключить, поправить и проверить standalone-плагин `kb.plugin/3` можно целиком локально, без публикации и ручной правки `.kb/marketplace.lock`.
+
+## Локальный цикл разработки
+
+<Steps>
+  <Step title="Сгенерируйте шаблон плагина">
+    ```bash
+    kb scaffold run plugin demo --mode standalone --yes
+    ```
+    Создаётся `.kb/plugins/demo` (`@kb-labs/demo`) с импортами только из `@kb-labs/sdk`.
+  </Step>
+  <Step title="Соберите пакет">
+    ```bash
+    cd .kb/plugins/demo
+    pnpm build
+    cd -
+    ```
+    Сборка выпускает манифест с путями CLI-обработчиков внутри `dist/cli/commands`.
+  </Step>
+  <Step title="Подключите относительным путём">
+    ```bash
+    kb marketplace plugins add --link .kb/plugins/demo
+    kb marketplace plugins list --json
+    ```
+    Во флаг `--link` передавайте только относительный путь: абсолютный отклоняется до обращения к Marketplace.
+  </Step>
+  <Step title="Запускайте и правьте">
+    ```bash
+    kb --help
+    kb demo hello
+    ```
+    Поменяйте код в `src/core`, пересоберите через `pnpm build` и снова запустите `kb demo hello`.
+  </Step>
+</Steps>
+
+## Чтение настроек через `useConfig<T>()`
+
+Опишите параметры в `manifest.settings` (при необходимости перечислите скалярные пути в `userOverridable`) и читайте их в обработчике через `await useConfig<T>()`. Платформа сама разрешит цепочку уровней (`manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`), проверит типы и права RBAC, не раскрывая плагину пути к хранилищу.
+
+## Вызов внешнего MCP через `useMcp()`
+
+Не тяните `@modelcontextprotocol/sdk` в плагин и не читайте cookie или секреты напрямую. Объявите `permissions.platform.mcp` в манифесте (`discover`, `call`, `propose`) и используйте `useMcp()` из `@kb-labs/sdk`.
+
+Итоговое разрешение всегда считается как пересечение:
+
+`manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`
+
+## Синхронизация и удаление
+
+- После добавления команды или правки манифеста пересоберите пакет и выполните `kb marketplace sync --scope project`.
+- Отключить локальный плагин: `kb marketplace plugins remove <plugin-id>`.
+- Выгрузить CLI-справку внутри репозитория плагина: `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
+
+<AgentTask title="Собрать и подключить демо-плагин" verify="kb demo hello">
+Выполни `kb scaffold run plugin demo --mode standalone --yes`, собери пакет командой `pnpm build`, подключи относительным путём (`kb marketplace plugins add --link .kb/plugins/demo`) и проверь, что `kb demo hello` выводит `Hello, World from demo!`.
+</AgentTask>

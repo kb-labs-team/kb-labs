@@ -60,7 +60,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const t = await getTranslations({ locale: safeLocale, namespace: 'site' });
     const title = t('title');
     const description = t('description');
-    const ogUrl = ogImageUrl(title, description, safeLocale === 'ru' ? 'Документация' : 'Documentation');
+    const ogUrl = ogImageUrl(title, description, t('ogBadge'));
     return {
       title: { absolute: title },
       description,

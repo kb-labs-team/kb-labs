@@ -1,7 +1,8 @@
 {
   "site": {
     "title": "Документация KB Labs",
-    "description": "Self-hosted инфраструктура для AI-агентов, плагинов и автоматизации разработки. Руководства, SDK, архитектура и справочники API."
+    "description": "Self-hosted инфраструктура для AI-агентов, плагинов и автоматизации разработки. Руководства, SDK, архитектура и справочники API.",
+    "ogBadge": "Документация"
   },
   "header": {
     "search": "Поиск…",
@@ -28,6 +29,9 @@
     "primaryCta": "Быстрый старт",
     "onboardAgent": "Промпт для агента",
     "onboardCopied": "Промпт скопирован",
+    "onboardPromptLine1": "Изучи документацию KB Labs: {origin}/llms.txt",
+    "onboardPromptLine2": "Начни с быстрого старта: {origin}/ru/use/quick-start.md",
+    "onboardPromptBody": "Помоги установить KB Labs локально через kb-create, подключить текущий Git-репозиторий и вывести конфигурацию MCP-сервера для этого клиента.",
     "rolesLabel": "Сценарии входа",
     "roles": {
       "use": {
@@ -192,5 +196,28 @@
     "switchToDark": "Переключить на тёмную тему",
     "copyCode": "Копировать код",
     "copied": "Скопировано"
+  },
+  "studioScreen": {
+    "close": "Закрыть",
+    "expand": "Открыть",
+    "expandAria": "Увеличить скриншот",
+    "todoBadge": "TODO · скриншот",
+    "openFullscreenAria": "Открыть {title} на весь экран"
+  },
+  "c4Diagram": {
+    "copyMermaid": "Mermaid",
+    "copiedMermaid": "Скопировано",
+    "expand": "На весь экран",
+    "closeModal": "Закрыть",
+    "zoomIn": "Увеличить",
+    "zoomOut": "Уменьшить",
+    "resetZoom": "Сбросить масштаб",
+    "hintGraph": "Нажмите на любой узел, чтобы посмотреть пути и контракты.",
+    "hintSeq": "Нажмите на любой шаг, чтобы увидеть файлы, символы и гарантии.",
+    "hintFullscreenGraph": "Колесо — масштаб · Перетаскивание — панорама · Клик по узлу — детали · Esc — закрыть",
+    "hintFullscreenSeq": "Нажмите на шаг для деталей · Esc — закрыть",
+    "paths": "Пути",
+    "symbols": "Символы",
+    "close": "Сбросить выбор"
   }
 }

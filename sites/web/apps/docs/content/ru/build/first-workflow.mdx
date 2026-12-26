@@ -1,0 +1,49 @@
+---
+title: "Первый воркфлоу"
+description: "Создание, проверка, запуск и разбор логов локального YAML-воркфлоу внутри зарегистрированного проекта."
+updatedAt: "2026-12-25"
+sourceHash: "0fa9392e77d7"
+order: 2
+caseRefs: ["S-002", "S-006", "S-009", "S-351"]
+keywords: ["kb workflow create", "kb workflow lint", "kb workflow run", "yaml воркфлоу"]
+---
+
+Воркфлоу связывает повторяемые шаги в один наблюдаемый запуск с логами, параметрами и точками подтверждения. Понадобится зарегистрированный проект с включённым модулем **Workflow**.
+
+## Создание, проверка и запуск
+
+<Steps>
+  <Step title="Создайте стартовый файл">
+    ```bash
+    kb workflow create
+    ```
+    Появится `.kb/workflows/hello.yml` с ручным воркфлоу `hello` и шагом `builtin:shell` (`echo hello-workflow`).
+  </Step>
+  <Step title="Проверьте YAML">
+    ```bash
+    kb workflow lint
+    ```
+    При валидной спецификации команда завершается с кодом `0`.
+  </Step>
+  <Step title="Запустите и откройте результат">
+    ```bash
+    kb workflow run --workflow-id=hello
+    kb workflow runs view <run-id>
+    ```
+    Подставьте ID из вывода `kb workflow run`. Итоговый статус станет `success`, в выводе шага будет `hello-workflow`.
+  </Step>
+</Steps>
+
+## История, статус и логи
+
+<CommandExamples command="workflow runs list" />
+
+<CommandExamples command="workflow runs status" />
+
+<CommandExamples command="workflow runs logs" />
+
+Запрос несуществующего ID вернёт `KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND` и подсказку: `Run "kb workflow runs list" to inspect available runs.`
+
+<AgentTask title="Создать и проверить стартовый воркфлоу" verify="kb workflow lint">
+Убедись, что проект зарегистрирован (`kb project show` или `kb project add .`). Выполни `kb workflow create`, проверь файл командой `kb workflow lint`, запусти `kb workflow run --workflow-id=hello` и проверь, что `kb workflow runs view <run-id>` показывает `success` и строку `hello-workflow`.
+</AgentTask>

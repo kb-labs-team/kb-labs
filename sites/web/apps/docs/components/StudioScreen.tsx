@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
-import { useLocale } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { Camera, Maximize2, X } from 'lucide-react';
 import { resolveMediaAsset } from '@/lib/media-manifest';
 import s from './StudioScreen.module.css';
@@ -113,8 +113,7 @@ export function StudioScreen({
   todo,
   priority = false,
 }: StudioScreenProps) {
-  const rawLocale = useLocale();
-  const isRu = rawLocale === 'ru';
+  const t = useTranslations('studioScreen');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -177,7 +176,7 @@ export function StudioScreen({
                   type="button"
                   className={s.iconBtn}
                   onClick={() => setExpanded(false)}
-                  aria-label={isRu ? 'Закрыть' : 'Close'}
+                  aria-label={t('close')}
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
@@ -220,15 +219,15 @@ export function StudioScreen({
                 type="button"
                 className={s.expandBtn}
                 onClick={() => setExpanded(true)}
-                aria-label={isRu ? 'Увеличить скриншот' : 'Expand screenshot'}
+                aria-label={t('expandAria')}
               >
                 <Maximize2 size={12} aria-hidden="true" />
-                <span>{isRu ? 'Открыть' : 'Expand'}</span>
+                <span>{t('expand')}</span>
               </button>
             ) : (
               <span className={s.todoBadge}>
                 <Camera size={11} aria-hidden="true" />
-                <span>{isRu ? 'TODO · скриншот' : 'TODO · screenshot'}</span>
+                <span>{t('todoBadge')}</span>
               </span>
             )}
           </div>
@@ -238,7 +237,7 @@ export function StudioScreen({
               type="button"
               className={s.imgButton}
               onClick={() => setExpanded(true)}
-              aria-label={isRu ? `Открыть ${title} на весь экран` : `Open ${title} fullscreen`}
+              aria-label={t('openFullscreenAria', { title })}
             >
               <Image
                 src={asset.src}

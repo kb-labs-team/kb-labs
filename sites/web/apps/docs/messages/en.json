@@ -1,7 +1,8 @@
 {
   "site": {
     "title": "KB Labs Docs",
-    "description": "Self-hosted infrastructure for AI agents, plugins, and developer workflows. Guides, SDK, architecture, and API references."
+    "description": "Self-hosted infrastructure for AI agents, plugins, and developer workflows. Guides, SDK, architecture, and API references.",
+    "ogBadge": "Documentation"
   },
   "header": {
     "search": "Search…",
@@ -28,6 +29,9 @@
     "primaryCta": "Quick Start",
     "onboardAgent": "Copy agent prompt",
     "onboardCopied": "Prompt copied",
+    "onboardPromptLine1": "Read the KB Labs documentation index: {origin}/llms.txt",
+    "onboardPromptLine2": "Start with the quick start guide: {origin}/en/use/quick-start.md",
+    "onboardPromptBody": "Help me install KB Labs locally with kb-create, register the current Git repository, and print the MCP server configuration for this client.",
     "rolesLabel": "Starting paths",
     "roles": {
       "use": {
@@ -192,5 +196,28 @@
     "switchToDark": "Switch to dark theme",
     "copyCode": "Copy code",
     "copied": "Copied"
+  },
+  "studioScreen": {
+    "close": "Close",
+    "expand": "Expand",
+    "expandAria": "Expand screenshot",
+    "todoBadge": "TODO · screenshot",
+    "openFullscreenAria": "Open {title} fullscreen"
+  },
+  "c4Diagram": {
+    "copyMermaid": "Copy Mermaid",
+    "copiedMermaid": "Copied",
+    "expand": "Fullscreen",
+    "closeModal": "Close fullscreen",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "resetZoom": "Reset zoom",
+    "hintGraph": "Click any node to inspect source paths and contracts.",
+    "hintSeq": "Click any step to inspect exact files, symbols, and guarantees.",
+    "hintFullscreenGraph": "Scroll to zoom · Drag to pan · Click a node to inspect · Esc to close",
+    "hintFullscreenSeq": "Click any step to inspect · Esc to close",
+    "paths": "Paths",
+    "symbols": "Symbols",
+    "close": "Clear selection"
   }
 }

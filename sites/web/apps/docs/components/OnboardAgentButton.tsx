@@ -6,28 +6,21 @@ import { Check, Copy, Terminal } from 'lucide-react';
 import s from './DocsHome.module.css';
 
 type Props = {
-  locale: string;
+  locale?: string;
 };
 
-export function OnboardAgentButton({ locale }: Props) {
+export function OnboardAgentButton(_props: Props) {
   const t = useTranslations('home');
   const [copied, setCopied] = useState(false);
 
   const onCopy = async () => {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'https://docs.kblabs.ru';
-    const prompt = locale === 'ru'
-      ? [
-          `Изучи документацию KB Labs: ${origin}/llms.txt`,
-          `Начни с быстрого старта: ${origin}/ru/use/quick-start.md`,
-          '',
-          'Помоги установить KB Labs локально через kb-create, подключить текущий Git-репозиторий и вывести конфигурацию MCP-сервера для этого клиента.',
-        ].join('\n')
-      : [
-          `Read the KB Labs documentation index: ${origin}/llms.txt`,
-          `Start with the quick start guide: ${origin}/en/use/quick-start.md`,
-          '',
-          'Help me install KB Labs locally with kb-create, register the current Git repository, and print the MCP server configuration for this client.',
-        ].join('\n');
+    const prompt = [
+      t('onboardPromptLine1', { origin }),
+      t('onboardPromptLine2', { origin }),
+      '',
+      t('onboardPromptBody'),
+    ].join('\n');
 
     try {
       await navigator.clipboard.writeText(prompt);
