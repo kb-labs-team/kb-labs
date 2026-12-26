@@ -30,6 +30,9 @@
     "@fastify/swagger": ">=9.5.1",
     "@fastify/swagger-ui": "^5.2.0",
     "@fastify/websocket": "^11.0.1",
+    "@kb-labs/adapters-service-transport-http": "workspace:*",
+    "@kb-labs/adapters-sqlite": "workspace:*",
+    "@kb-labs/adapters-state-broker": "workspace:*",
     "@kb-labs/core-config": "workspace:*",
     "@kb-labs/core-contracts": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
@@ -53,8 +56,6 @@
   },
   "devDependencies": {
     "@kb-labs/adapters-log-document": "workspace:*",
-    "@kb-labs/adapters-service-transport-http": "workspace:*",
-    "@kb-labs/adapters-sqlite": "workspace:*",
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/host-agent-app": "workspace:*",
     "@kb-labs/shared-testing": "workspace:*",

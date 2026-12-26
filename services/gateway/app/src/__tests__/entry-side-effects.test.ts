@@ -71,3 +71,21 @@ describe("resolvePublicUrl", () => {
     expect(resolvePublicUrl(4123)).toBe("https://gw.example.test");
   });
 });
+
+describe("resolveGatewayStandaloneScope", () => {
+  it("defaults to required project scope", async () => {
+    const { resolveGatewayStandaloneScope } = await import("../bootstrap.js");
+    expect(resolveGatewayStandaloneScope(undefined)).toEqual({ projectScope: "required", configScope: "project" });
+    expect(resolveGatewayStandaloneScope("project")).toEqual({ projectScope: "required", configScope: "project" });
+  });
+
+  it("supports explicit platform scope for standalone cloud deployments", async () => {
+    const { resolveGatewayStandaloneScope } = await import("../bootstrap.js");
+    expect(resolveGatewayStandaloneScope("platform")).toEqual({ projectScope: "platform", configScope: "platform" });
+  });
+
+  it("rejects invalid GATEWAY_PROJECT_SCOPE values", async () => {
+    const { resolveGatewayStandaloneScope } = await import("../bootstrap.js");
+    expect(() => resolveGatewayStandaloneScope("invalid")).toThrow("GATEWAY_PROJECT_SCOPE must be 'project' or 'platform'");
+  });
+});

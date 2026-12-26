@@ -36,6 +36,7 @@ docker run --rm --network none --entrypoint sh "$image_ref" -eu -c '
 echo "Smoke-testing container module resolution for ${image_name}"
 cid="$(docker run -d --network none \
   -e NODE_ENV=production \
+  -e GATEWAY_PROJECT_SCOPE=platform \
   -e GATEWAY_JWT_SECRET=smoke-test-jwt-secret-minimum-32-bytes \
   -e GATEWAY_INTERNAL_SECRET=smoke-test-internal-secret \
   -e GATEWAY_BOOTSTRAP_ADMIN_PASSWORD=smoke-test-password-123 \
@@ -52,8 +53,8 @@ output="$(docker logs "$cid" 2>&1 || true)"
 docker rm -f "$cid" >/dev/null 2>&1 || true
 cid=""
 
-if printf '%s\n' "$output" | grep -Eq 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find package|Cannot find module|SyntaxError'; then
-  echo "Module resolution/syntax error detected in ${image_name} (status=${status}, rc=${rc}):" >&2
+if printf '%s\n' "$output" | grep -Eq 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find package|Cannot find module|SyntaxError|KB_PROJECT_UNKNOWN|Platform startup failed'; then
+  echo "Startup/module/syntax error detected in ${image_name} (status=${status}, rc=${rc}):" >&2
   printf "%s\n" "$output" >&2
   exit 1
 fi
