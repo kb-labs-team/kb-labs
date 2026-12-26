@@ -197,4 +197,45 @@ describe("bootstrap — JWT secret validation (H6)", () => {
     await expect(bootstrap("/tmp/test")).rejects.toThrow("KB_INSTALL_RECEIPT_UNAVAILABLE");
     expect(mockReadInstalledIdentity).toHaveBeenCalledTimes(1);
   });
+
+  it("fails fast on missing serviceTransport before invoking onUserAuthReady", async () => {
+    const { startGateway } = await import("../bootstrap.js");
+    const onUserAuthReady = vi.fn();
+    const logger = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+      trace: vi.fn(),
+      fatal: vi.fn(),
+      child: vi.fn(),
+      forComponent: vi.fn(),
+      forOperation: vi.fn(),
+    };
+    logger.child.mockReturnValue(logger);
+    logger.forComponent.mockReturnValue(logger);
+    logger.forOperation.mockReturnValue(logger);
+
+    await expect(
+      startGateway(
+        {
+          platform: {
+            logger,
+            cache: { get: vi.fn(), set: vi.fn(), delete: vi.fn(), clear: vi.fn() },
+            getAdapter: vi.fn().mockReturnValue(undefined),
+            hasResourceBroker: false,
+          } as never,
+          projectRoot: "/tmp/kb-project",
+          platformRoot: "/tmp/kb-platform",
+          port: 4000,
+          host: "127.0.0.1",
+          logger: logger as never,
+          runtime: { effectiveConfig: { platform: { deployment: { topology: "local" } } } } as never,
+          netOffset: 0,
+        } as never,
+        { onUserAuthReady },
+      ),
+    ).rejects.toThrow("Gateway requires the serviceTransport adapter");
+    expect(onUserAuthReady).not.toHaveBeenCalled();
+  });
 });
