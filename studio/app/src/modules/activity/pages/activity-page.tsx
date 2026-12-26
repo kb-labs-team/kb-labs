@@ -4,8 +4,8 @@ import { controlReceiptState } from '../control-receipt'
 import { useFormatters, useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
-import { UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
+import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText, RotateCw } from 'lucide-react'
+import { UIBadge, UIButton, UICopyButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
 import { useDataSources } from '@/providers/data-sources-provider'
@@ -16,6 +16,29 @@ import styles from './activity-page.module.css'
 
 const key = () => globalThis.crypto.randomUUID()
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
+const UNEXPECTED_WIRE_ERROR = 'An unexpected error occurred.'
+const UNAVAILABLE_WIRE_ERROR = 'Activity is unavailable.'
+function localizeActivityError(raw: string, t: (key: string, params?: Record<string, string | number>, fallback?: string) => string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === UNEXPECTED_WIRE_ERROR) {
+    return t('activity.page.unexpectedError', undefined, 'An unexpected error occurred.')
+  }
+  if (trimmed === UNAVAILABLE_WIRE_ERROR) {
+    return t('activity.page.unavailable', undefined, 'Activity is unavailable.')
+  }
+  return trimmed
+}
+function formatActionLabel(action: string, t: (key: string, params?: Record<string, string | number>, fallback?: string) => string): string {
+  const lower = action.trim().toLowerCase()
+  const fallback = lower ? lower.charAt(0).toUpperCase() + lower.slice(1) : action
+  if (lower === 'retry' || lower === 'cancel' || lower === 'pause' || lower === 'resume') {
+    return t(`activity.inspector.actionLabels.${lower}`, undefined, fallback)
+  }
+  return fallback
+}
+function shortRecordId(id: string): string {
+  return id.length > 16 ? `${id.slice(0, 12)}…` : id
+}
 const label = (item: ActivityItem) => item.recordType === 'activity' ? item.title
   : item.recordType === 'interaction' ? item.prompt : item.summary
 const timestamp = (item: ActivityItem) => item.recordType === 'activity' ? item.updatedAt
@@ -267,9 +290,24 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
         <h3>{t('activity.inspector.progress', undefined, 'Progress')}</h3>
         {record.progress.message && <p>{record.progress.message}</p>}
         {record.progress.completed !== undefined && <p>{record.progress.completed}{record.progress.total !== undefined ? ' / ' + record.progress.total : ''} {record.progress.unit ?? t('activity.inspector.completedUnit', undefined, 'completed')}</p>}
-        {record.progress.total !== undefined && record.progress.total > 0 && record.progress.completed !== undefined &&
-          <UIProgress aria-label={t('activity.inspector.progress', undefined, 'Progress')} showInfo={false}
-            percent={Math.min(100, Math.max(0, record.progress.completed / record.progress.total * 100))} />}
+        {record.progress.total !== undefined && record.progress.total > 0 && record.progress.completed !== undefined && (() => {
+          const progressStatus = record.status === 'failed'
+            ? 'exception'
+            : record.status === 'completed'
+              ? 'success'
+              : record.status === 'cancelled'
+                ? 'normal'
+                : 'active'
+          const strokeColor = record.status === 'failed'
+            ? 'var(--error-text, var(--color-error, #dc2626))'
+            : record.status === 'cancelled'
+              ? 'var(--text-tertiary)'
+              : undefined
+          return <UIProgress aria-label={t('activity.inspector.progress', undefined, 'Progress')} showInfo={false}
+            status={progressStatus}
+            {...(strokeColor ? { strokeColor } : {})}
+            percent={Math.min(100, Math.max(0, record.progress.completed / record.progress.total * 100))} />
+        })()}
       </div>}
       <div className={styles.detailBlock}>
         <h3>{t('activity.inspector.actions', undefined, 'Actions')}</h3>
@@ -288,25 +326,30 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
               ? t('activity.inspector.unsubscribe', undefined, 'Unsubscribe')
               : t('activity.inspector.subscribe', undefined, 'Subscribe')}
           </UIButton>
-          {actions.map(action => <UIButton key={action.action} disabled={busy || !action.enabled || !!pendingControl} title={action.reason}
-            onClick={() => {
-              const operation = record.id + ':' + record.version + ':' + action.action
-              const requestKey = commandKeys.current.get(operation) ?? key()
-              commandKeys.current.set(operation, requestKey)
-              void run(async () => {
-                const receipt = await source.control({ id: record.id, action: action.action, expectedVersion: record.version, requestKey })
-                if (!receipt || typeof receipt !== 'object' || !('id' in receipt) || typeof receipt.id !== 'string') {
-                  throw new Error(t('activity.inspector.controlReceiptUnavailable', undefined, 'The control receipt is unavailable.'))
-                }
-                commandKeys.current.delete(operation)
-                setPendingControl({ action: action.action, id: receipt.id })
-              }, '')
-            }}>
-            {action.action}
-          </UIButton>)}
+          {actions.map(action => {
+            const actionLabel = formatActionLabel(action.action, t)
+            const actionIcon = action.action.trim().toLowerCase() === 'retry' ? <RotateCw size={15} /> : undefined
+            return <UIButton key={action.action} disabled={busy || !action.enabled || !!pendingControl} title={action.reason}
+              icon={actionIcon}
+              onClick={() => {
+                const operation = record.id + ':' + record.version + ':' + action.action
+                const requestKey = commandKeys.current.get(operation) ?? key()
+                commandKeys.current.set(operation, requestKey)
+                void run(async () => {
+                  const receipt = await source.control({ id: record.id, action: action.action, expectedVersion: record.version, requestKey })
+                  if (!receipt || typeof receipt !== 'object' || !('id' in receipt) || typeof receipt.id !== 'string') {
+                    throw new Error(t('activity.inspector.controlReceiptUnavailable', undefined, 'The control receipt is unavailable.'))
+                  }
+                  commandKeys.current.delete(operation)
+                  setPendingControl({ action: action.action, id: receipt.id })
+                }, '')
+              }}>
+              {actionLabel}
+            </UIButton>
+          })}
         </div>
-        {pendingControl && <p role="status">{t('activity.inspector.controlAccepted', { action: pendingControl.action }, `${pendingControl.action} accepted. Waiting for the owner.`)}</p>}
-        {actions.filter(action => !action.enabled && action.reason).map(action => <p key={action.action}>{action.action} · {action.reason}</p>)}
+        {pendingControl && <p role="status">{t('activity.inspector.controlAccepted', { action: formatActionLabel(pendingControl.action, t) }, `${formatActionLabel(pendingControl.action, t)} accepted. Waiting for the owner.`)}</p>}
+        {actions.filter(action => !action.enabled && action.reason).map(action => <p key={action.action}>{formatActionLabel(action.action, t)} · {action.reason}</p>)}
       </div>
     </>}
     {record.recordType === 'event' && <p>{record.summary}</p>}
@@ -318,7 +361,17 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
         }} />
       : <p>{interactionAction?.reason ?? t('activity.inspector.answerUnavailable', undefined, 'Answering is unavailable until permission is verified.')}</p>)}
     <dl className={styles.metadata}>
-      <dt>{t('activity.inspector.recordId', undefined, 'Record ID')}</dt><dd>{record.id}</dd>
+      <dt>{t('activity.inspector.recordId', undefined, 'Record ID')}</dt>
+      <dd>
+        <span className={styles.recordIdCell}>
+          <span className={styles.recordIdMono} title={record.id}>{shortRecordId(record.id)}</span>
+          <UICopyButton
+            value={record.id}
+            label={t('activity.inspector.copyId', undefined, 'Copy')}
+            copiedLabel={t('activity.inspector.copied', undefined, 'Copied')}
+          />
+        </span>
+      </dd>
       {record.recordType !== 'interaction' && <><dt>{t('activity.inspector.source', undefined, 'Source')}</dt><dd>{record.source}</dd></>}
       {timestamp(record) && <><dt>{t('activity.inspector.updated', undefined, 'Updated')}</dt><dd>{formatDateValue(timestamp(record)!)}</dd></>}
       {record.recordType === 'activity' && record.parentId && <><dt>{t('activity.inspector.parent', undefined, 'Parent')}</dt><dd><UIButton variant="link" size="small" onClick={() => navigate('/p/activity?record=' + encodeURIComponent(record.parentId!))}>{t('activity.inspector.parentActivity', undefined, 'Parent activity')}</UIButton></dd></>}
@@ -381,12 +434,12 @@ function ActivityViewPanel({ view, filters, source }: { view: ActivityView; filt
         <UIButton variant="text" onClick={() => { void markRead(notification) }}>{t('activity.notifications.markRead', undefined, 'Mark notification read')}</UIButton>
       </div>)}
     </section>}
-    {notificationError && <p role="alert">{notificationError}</p>}
+    {notificationError && <div className={styles.errorState} role="alert"><span>{localizeActivityError(notificationError, t)}</span></div>}
     <div className={styles.workspace}>
       <section className={styles.list} aria-label={listAria}>
         <div className={styles.listHeading}>{listHeading}</div>
         {feed.loading && <p className={styles.empty}>{t('activity.page.loading', undefined, 'Loading activity…')}</p>}
-        {feed.error && <div className={styles.empty} role="alert">{feed.error} <UIButton onClick={feed.reload}>{t('activity.views.retry', undefined, 'Retry')}</UIButton></div>}
+        {feed.error && <div className={styles.errorState} role="alert"><span>{localizeActivityError(feed.error, t)}</span> <UIButton size="small" onClick={feed.reload}>{t('activity.views.retry', undefined, 'Retry')}</UIButton></div>}
         {!feed.loading && !feed.error && !records.length && <p className={styles.empty}>{view === 'inbox' ? t('activity.views.inboxEmpty', undefined, 'No pending requests.') : t('activity.views.empty', undefined, 'No activity to show.')}</p>}
         {records.map(item => <ActivityRow key={item.id} item={item} selected={selected?.id} onSelect={setSelected} source={source} revision={feed.revision} view={view} filters={filters} />)}
         {feed.nextPageToken && <UIButton variant="text" onClick={() => { void feed.loadMore() }}>{t('activity.views.loadMore', undefined, 'Load more')}</UIButton>}
@@ -500,7 +553,7 @@ function ActivityRecordPage({ id, source }: { id: string; source: ActivitySource
   }, [id, source, revision, unavailableText])
   const clear = useMemo(() => () => { setItem(undefined); setError(t('activity.page.unavailable', undefined, 'Activity is unavailable.')) }, [t])
   return <>
-    {error ? <p role="alert">{error}</p> : item
+    {error ? <div className={styles.errorState} role="alert"><span>{localizeActivityError(error, t)}</span></div> : item
       ? <div className={styles.workspace}>
           {item.recordType === 'activity' && <section className={styles.list} aria-label={t('activity.page.treeAria', undefined, 'Activity tree')}>
             <ActivityRow item={item} selected={id} source={source} revision={revision}

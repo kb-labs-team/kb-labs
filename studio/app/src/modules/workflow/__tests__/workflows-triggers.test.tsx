@@ -239,4 +239,100 @@ describe('WorkflowsTriggers', () => {
     expect(screen.getByRole('tab', { name: 'Доставки' })).toBeTruthy();
     expect(document.body.textContent ?? '').not.toMatch(JARGON_PATTERN);
   });
+
+  it('submits starter recipes with canonical permission IDs, resolved connection source, and real workflowRef', async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) return { triggers: [] };
+      if (path === '/v1/projects/prj_demo/triggers' && init?.method === 'POST') {
+        capturedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return { trigger: { subscriptionId: 'sub_new' } };
+      }
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') {
+        return {
+          connections: [{ connectionId: 'qa-review-github', provider: 'github', enabled: true }],
+        };
+      }
+      return {};
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByText('GitHub CI failure → Auto-fix PR'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable trigger' }));
+
+    await waitFor(() => {
+      expect(capturedBody).toBeDefined();
+    });
+    expect(capturedBody?.source).toBe('conn:qa-review-github');
+    expect(capturedBody?.workflowRef).toBe('ci-failure-auto-fix');
+    expect(capturedBody?.derivedGrant).toEqual({
+      allowedPluginIds: [],
+      allowedPermissions: ['workflows:read', 'workflows:write', 'projects:read'],
+    });
+  });
+
+  it('honors ?tab=schedules and surfaces last-run failure, UTC badge, and View schedule link for plugin crons', async () => {
+    state.crons = [
+      {
+        id: 'plugin:@kb-labs/ops:ops-fast-collect',
+        source: 'plugin',
+        schedule: '*/5 * * * *',
+        target: { workflow: 'ops-fast-collect' },
+        enabled: true,
+        lastRun: { id: 'run_fail', status: 'failed', time: '2026-12-26T02:20:00Z' },
+      } as unknown as (typeof state.crons)[number],
+    ];
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) return { triggers: [] };
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') return { connections: [] };
+      return {};
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/p/workflows/triggers?tab=schedules']}>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Last run failed')).toBeTruthy();
+    expect(screen.getByText('UTC')).toBeTruthy();
+    expect(screen.getByText('Last: failed')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'View schedule' })).toBeTruthy();
+  });
+
+  it('sanitizes internal AutomationGrant error text and avoids “selected” placeholder in blank drawer', async () => {
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) return { triggers: [] };
+      if (path === '/v1/projects/prj_demo/triggers' && init?.method === 'POST') {
+        const err = Object.assign(new Error('Invalid permission "foo" in AutomationGrant.'), {
+          body: { error: { message: 'Invalid permission "foo" in AutomationGrant.' } },
+        });
+        throw err;
+      }
+      if (path.includes('/deliveries')) return { deliveries: [] };
+      if (path.endsWith('/trigger-proposals')) return { proposals: [] };
+      if (path === '/v1/connections') {
+        return {
+          connections: [{ connectionId: 'qa-review-github', provider: 'github', enabled: true }],
+        };
+      }
+      return {};
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /New trigger/i }));
+
+    expect(await screen.findByText('Start the selected workflow')).toBeTruthy();
+    expect(screen.getByDisplayValue('workflow_run.completed')).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText('ci-failure-auto-fix'), { target: { value: 'custom-wf' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable trigger' }));
+
+    expect(await screen.findByText(/Invalid trigger permission configuration/i)).toBeTruthy();
+    expect(document.body.textContent ?? '').not.toMatch(/AutomationGrant/i);
+  });
 });

@@ -3,6 +3,7 @@ import { GitBranch, KeyRound, Plus, RefreshCw, ShieldAlert, Webhook } from 'luci
 import {
   UIAlert,
   UIButton,
+  UIConfirmModal,
   UICopyButton,
   UIDrawer,
   UIEmptyState,
@@ -253,6 +254,7 @@ export function PlatformConnectionsPage() {
 
   const [revealedSecret, setRevealedSecret] = React.useState<RevealedSecretState | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [rotateTarget, setRotateTarget] = React.useState<RedactedConnection | null>(null);
 
   const loadConnections = React.useCallback(async () => {
     setLoading(true);
@@ -510,28 +512,6 @@ export function PlatformConnectionsPage() {
     <div className={styles.tabBody}>
       {revealedBanner}
 
-      <section className={styles.presetSection} aria-label={ru ? 'Пресеты провайдеров' : 'Provider presets'}>
-        <h2 className={styles.sectionTitle}>{ru ? 'Быстрое подключение' : 'Provider presets'}</h2>
-        <div className={styles.presetGrid}>
-          {PROVIDER_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={styles.presetCard}
-              onClick={() => openCreateDrawer(preset.id)}
-            >
-              <span className={styles.presetCardHeader}>
-                {preset.icon}
-                <span>{preset.label}</span>
-              </span>
-              <span className={styles.presetCardDesc}>
-                {ru ? preset.descriptionRu : preset.descriptionEn}
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
-
       {loading ? (
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
@@ -539,140 +519,187 @@ export function PlatformConnectionsPage() {
           </div>
         </div>
       ) : connections.length === 0 ? (
-        <div className={styles.panel}>
-          <div className={styles.emptyWrap}>
-            <UIEmptyState
-              icon={<Webhook size={24} />}
-              title={ru ? 'Подключений пока нет' : 'No connections yet'}
-              description={
-                ru
-                  ? 'Выберите провайдера выше, чтобы получить URL вебхука и секрет подписи.'
-                  : 'Choose a provider above to generate a webhook URL and signing secret.'
-              }
-              action={
-                <UIButton variant="default" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
-                  {ru ? 'Добавить подключение' : 'Add connection'}
-                </UIButton>
-              }
-            />
-          </div>
-        </div>
-      ) : (
-        <div className={styles.panel}>
-          <ul className={styles.list}>
-            {connections.map((connection) => {
-              const status = connectionStatus(connection, ru);
-              const preset = presetById(connection.provider);
-              const isBusy = busyId === connection.connectionId;
-              const repoIds = connection.sourceBindings?.repositoryIds ?? [];
-              const rotationActive =
-                connection.hasPreviousSecret &&
-                (connection.previousExpiresAt === undefined ||
-                  connection.previousExpiresAt > Date.now());
+        <>
+          <section className={styles.presetSection} aria-label={ru ? 'Пресеты провайдеров' : 'Provider presets'}>
+            <h2 className={styles.sectionTitle}>{ru ? 'Быстрое подключение' : 'Provider presets'}</h2>
+            <div className={styles.presetGrid}>
+              {PROVIDER_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={styles.presetCard}
+                  onClick={() => openCreateDrawer(preset.id)}
+                >
+                  <span className={styles.presetCardHeader}>
+                    {preset.icon}
+                    <span>{preset.label}</span>
+                  </span>
+                  <span className={styles.presetCardDesc}>
+                    {ru ? preset.descriptionRu : preset.descriptionEn}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
 
-              return (
-                <li key={connection.connectionId} className={styles.row}>
-                  <div className={styles.rowMain}>
-                    <div className={styles.rowTitleLine}>
-                      <span className={styles.rowName}>{preset.label}</span>
-                      <UIStatusMark tone={status.tone} label={status.label} />
-                      <UITag variant="neutral">{connection.auth.type.toUpperCase()}</UITag>
-                      {repoIds.map((repoId) => (
-                        <UITag key={repoId} variant="info">
-                          {ru ? `Репозиторий: ${repoId}` : `Repo: ${repoId}`}
-                        </UITag>
-                      ))}
+          <div className={styles.panel}>
+            <div className={styles.emptyWrap}>
+              <UIEmptyState
+                icon={<Webhook size={24} />}
+                title={ru ? 'Подключений пока нет' : 'No connections yet'}
+                description={
+                  ru
+                    ? 'Выберите провайдера выше, чтобы получить URL вебхука и секрет подписи.'
+                    : 'Choose a provider above to generate a webhook URL and signing secret.'
+                }
+                action={
+                  <UIButton variant="default" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
+                    {ru ? 'Новое подключение' : 'New connection'}
+                  </UIButton>
+                }
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className={styles.panel}>
+            <ul className={styles.list}>
+              {connections.map((connection) => {
+                const status = connectionStatus(connection, ru);
+                const preset = presetById(connection.provider);
+                const isBusy = busyId === connection.connectionId;
+                const repoIds = connection.sourceBindings?.repositoryIds ?? [];
+                const rotationActive =
+                  connection.hasPreviousSecret &&
+                  (connection.previousExpiresAt === undefined ||
+                    connection.previousExpiresAt > Date.now());
+
+                return (
+                  <li key={connection.connectionId} className={styles.row}>
+                    <div className={styles.rowMain}>
+                      <div className={styles.rowTitleLine}>
+                        <span className={styles.rowName}>{connection.connectionId}</span>
+                        <UITag variant="neutral">{preset.label}</UITag>
+                        <UIStatusMark tone={status.tone} label={status.label} />
+                        <UITag variant="neutral">{connection.auth.type.toUpperCase()}</UITag>
+                        {repoIds.map((repoId) => (
+                          <UITag key={repoId} variant="info">
+                            {ru ? `Репозиторий: ${repoId}` : `Repo: ${repoId}`}
+                          </UITag>
+                        ))}
+                      </div>
+                      <div className={styles.rowMeta}>
+                        <span className={styles.mono}>/webhooks/v1/{connection.connectionId}</span>
+                        <UICopyButton
+                          value={defaultWebhookUrl(connection.connectionId)}
+                          label={ru ? 'Копировать URL' : 'Copy URL'}
+                          copiedLabel={ru ? 'Скопировано' : 'Copied'}
+                        />
+                      </div>
+                      {rotationActive && (
+                        <p className={styles.graceNote}>
+                          {ru
+                            ? `Идёт переходный период смены секрета${
+                                connection.previousExpiresAt
+                                  ? ` до ${formatTimestamp(connection.previousExpiresAt)}`
+                                  : ''
+                              }.`
+                            : `Dual-secret grace period active${
+                                connection.previousExpiresAt
+                                  ? ` until ${formatTimestamp(connection.previousExpiresAt)}`
+                                  : ''
+                              }.`}
+                        </p>
+                      )}
                     </div>
-                    <div className={styles.rowMeta}>
-                      <span className={styles.mono}>/webhooks/v1/{connection.connectionId}</span>
-                      <UICopyButton
-                        value={defaultWebhookUrl(connection.connectionId)}
-                        label={ru ? 'Копировать URL' : 'Copy URL'}
-                        copiedLabel={ru ? 'Скопировано' : 'Copied'}
-                      />
+                    <div className={styles.rowActions}>
+                      <UIButton
+                        size="small"
+                        disabled={isBusy}
+                        icon={<KeyRound size={14} />}
+                        onClick={() => setRotateTarget(connection)}
+                      >
+                        {ru ? 'Обновить секрет' : 'Rotate secret'}
+                      </UIButton>
+                      <UIButton
+                        size="small"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleEnabled(connection)}
+                      >
+                        {connection.enabled
+                          ? ru
+                            ? 'Пауза'
+                            : 'Pause'
+                          : ru
+                            ? 'Возобновить'
+                            : 'Resume'}
+                      </UIButton>
+                      <UIButton
+                        size="small"
+                        variant="text"
+                        onClick={() => {
+                          setSelectedConnectionId(connection.connectionId);
+                          setActiveTab('deliveries');
+                        }}
+                      >
+                        {ru ? 'Доставки' : 'Deliveries'}
+                      </UIButton>
                     </div>
-                    {rotationActive && (
-                      <p className={styles.graceNote}>
-                        {ru
-                          ? `Идёт переходный период смены секрета${
-                              connection.previousExpiresAt
-                                ? ` до ${formatTimestamp(connection.previousExpiresAt)}`
-                                : ''
-                            }.`
-                          : `Dual-secret grace period active${
-                              connection.previousExpiresAt
-                                ? ` until ${formatTimestamp(connection.previousExpiresAt)}`
-                                : ''
-                            }.`}
-                      </p>
-                    )}
-                  </div>
-                  <div className={styles.rowActions}>
-                    <UIButton
-                      size="small"
-                      disabled={isBusy}
-                      icon={<KeyRound size={14} />}
-                      onClick={() => void handleRotateSecret(connection)}
-                    >
-                      {ru ? 'Обновить секрет' : 'Rotate secret'}
-                    </UIButton>
-                    <UIButton
-                      size="small"
-                      disabled={isBusy}
-                      onClick={() => void handleToggleEnabled(connection)}
-                    >
-                      {connection.enabled
-                        ? ru
-                          ? 'Пауза'
-                          : 'Pause'
-                        : ru
-                          ? 'Возобновить'
-                          : 'Resume'}
-                    </UIButton>
-                    <UIButton
-                      size="small"
-                      variant="text"
-                      onClick={() => {
-                        setSelectedConnectionId(connection.connectionId);
-                        setActiveTab('deliveries');
-                      }}
-                    >
-                      {ru ? 'Доставки' : 'Deliveries'}
-                    </UIButton>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          <section className={styles.quickAddBar} aria-label={ru ? 'Быстрое подключение' : 'Quick add'}>
+            <span className={styles.quickAddLabel}>
+              {ru ? '+ Быстро добавить:' : '+ Quick add:'}
+            </span>
+            <div className={styles.quickAddPills}>
+              {PROVIDER_PRESETS.map((preset) => (
+                <UIButton
+                  key={preset.id}
+                  size="small"
+                  icon={preset.icon}
+                  onClick={() => openCreateDrawer(preset.id)}
+                >
+                  {preset.id === 'custom' ? (ru ? 'Свой' : 'Custom') : preset.label}
+                </UIButton>
+              ))}
+            </div>
+          </section>
+        </>
       )}
     </div>
   );
 
   const deliveriesTabContent = (
     <div className={styles.tabBody}>
-      <div className={styles.deliveriesToolbar}>
-        <div className={styles.connectionPicker}>
-          <UISelect
-            fullWidth
-            aria-label={ru ? 'Подключение' : 'Connection'}
-            placeholder={ru ? 'Выберите подключение' : 'Select a connection'}
-            value={selectedConnectionId}
-            options={connections.map((item) => ({
-              value: item.connectionId,
-              label: `${presetById(item.provider).label} · ${item.connectionId}`,
-            }))}
-            onChange={(value) => setSelectedConnectionId(String(value))}
-          />
+      {connections.length > 0 && (
+        <div className={styles.deliveriesToolbar}>
+          <div className={styles.connectionPicker}>
+            <UISelect
+              fullWidth
+              aria-label={ru ? 'Подключение' : 'Connection'}
+              placeholder={ru ? 'Выберите подключение' : 'Select a connection'}
+              value={selectedConnectionId}
+              options={connections.map((item) => ({
+                value: item.connectionId,
+                label: `${presetById(item.provider).label} · ${item.connectionId}`,
+              }))}
+              onChange={(value) => setSelectedConnectionId(String(value))}
+            />
+          </div>
+          <UIButton
+            icon={<RefreshCw size={14} />}
+            disabled={!selectedConnectionId || deliveriesLoading}
+            onClick={() => void loadDeliveries(selectedConnectionId)}
+          >
+            {ru ? 'Обновить' : 'Refresh'}
+          </UIButton>
         </div>
-        <UIButton
-          icon={<RefreshCw size={14} />}
-          disabled={!selectedConnectionId || deliveriesLoading}
-          onClick={() => void loadDeliveries(selectedConnectionId)}
-        >
-          {ru ? 'Обновить' : 'Refresh'}
-        </UIButton>
-      </div>
+      )}
 
       {deliveriesLoading ? (
         <div className={styles.panel}>
@@ -689,6 +716,11 @@ export function PlatformConnectionsPage() {
                 ru
                   ? 'Здесь появятся принятые и отклонённые события вебхуков.'
                   : 'Accepted and rejected webhook requests will appear here.'
+              }
+              action={
+                <UIButton variant="primary" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
+                  {ru ? 'Новое подключение' : 'New connection'}
+                </UIButton>
               }
             />
           </div>
@@ -734,23 +766,27 @@ export function PlatformConnectionsPage() {
 
   return (
     <UIPage>
-      <UIPageHeader
-        title={ru ? 'Подключения' : 'Connections'}
-        description={
-          ru
-            ? 'Входящие вебхуки с проверкой подписи, сменой секретов и журналом доставок.'
-            : 'Signed inbound webhooks, secret rollover, and plain-language delivery checks.'
-        }
-        actions={
-          <UIButton
-            variant="primary"
-            icon={<Plus size={16} />}
-            onClick={() => openCreateDrawer('github')}
-          >
-            {ru ? 'Новое подключение' : 'New connection'}
-          </UIButton>
-        }
-      />
+      <div className={styles.pageHeader}>
+        <UIPageHeader
+          title={ru ? 'Подключения' : 'Connections'}
+          description={
+            ru
+              ? 'Входящие вебхуки с проверкой подписи, сменой секретов и журналом доставок.'
+              : 'Signed inbound webhooks, secret rollover, and delivery checks.'
+          }
+          actions={
+            <div className={styles.headerActions}>
+              <UIButton
+                variant="primary"
+                icon={<Plus size={16} />}
+                onClick={() => openCreateDrawer('github')}
+              >
+                {ru ? 'Новое подключение' : 'New connection'}
+              </UIButton>
+            </div>
+          }
+        />
+      </div>
 
       {error && (
         <div className={styles.notice}>
@@ -764,21 +800,47 @@ export function PlatformConnectionsPage() {
         </div>
       )}
 
-      <UITabs
-        activeKey={activeTab}
-        onChange={(key) => setActiveTab(key === 'deliveries' ? 'deliveries' : 'connections')}
-        items={[
-          {
-            key: 'connections',
-            label: ru ? 'Подключения' : 'Connections',
-            children: connectionsTabContent,
-          },
-          {
-            key: 'deliveries',
-            label: ru ? 'Доставки' : 'Deliveries',
-            children: deliveriesTabContent,
-          },
-        ]}
+      <div className={styles.tabsWrap}>
+        <UITabs
+          activeKey={activeTab}
+          onChange={(key) => setActiveTab(key === 'deliveries' ? 'deliveries' : 'connections')}
+          items={[
+            {
+              key: 'connections',
+              label: ru ? 'Подключения' : 'Connections',
+              children: connectionsTabContent,
+            },
+            {
+              key: 'deliveries',
+              label: ru ? 'Доставки' : 'Deliveries',
+              children: deliveriesTabContent,
+            },
+          ]}
+        />
+      </div>
+
+      <UIConfirmModal
+        open={Boolean(rotateTarget)}
+        title={ru ? 'Обновить секрет подписи?' : 'Rotate signing secret?'}
+        description={
+          rotateTarget
+            ? ru
+              ? `Для подключения «${rotateTarget.connectionId}» будет создан новый одноразовый секрет подписи. Предыдущий секрет останется действительным в течение 24 часов, чтобы входящие вебхуки не прерывались.`
+              : `A new one-time signing secret will be generated for “${rotateTarget.connectionId}”. The previous secret remains valid for 24 hours so incoming webhooks continue working during rollover.`
+            : undefined
+        }
+        confirmLabel={ru ? 'Обновить секрет' : 'Rotate secret'}
+        cancelLabel={ru ? 'Отмена' : 'Cancel'}
+        loading={Boolean(rotateTarget && busyId === rotateTarget.connectionId)}
+        onCancel={() => setRotateTarget(null)}
+        onConfirm={async () => {
+          if (!rotateTarget) {
+            return;
+          }
+          const target = rotateTarget;
+          await handleRotateSecret(target);
+          setRotateTarget(null);
+        }}
       />
 
       <UIDrawer
@@ -787,8 +849,18 @@ export function PlatformConnectionsPage() {
         title={ru ? 'Новое подключение' : 'Create connection'}
         width={460}
         mobileBottomSheet
+        footer={
+          <div className={styles.drawerFooter}>
+            <UIButton onClick={() => setDrawerOpen(false)}>
+              {ru ? 'Отмена' : 'Cancel'}
+            </UIButton>
+            <UIButton variant="primary" htmlType="submit" form="connection-create-form" loading={creating}>
+              {ru ? 'Создать подключение' : 'Create connection'}
+            </UIButton>
+          </div>
+        }
       >
-        <form className={styles.formStack} onSubmit={(event) => void handleCreate(event)}>
+        <form id="connection-create-form" className={styles.formStack} onSubmit={(event) => void handleCreate(event)}>
           {drawerError && <UIAlert variant="error" showIcon message={drawerError} />}
 
           <UIField label={ru ? 'Провайдер' : 'Provider'} required>
@@ -843,15 +915,6 @@ export function PlatformConnectionsPage() {
                 : `Signature verification: ${presetById(provider).auth.type.toUpperCase()}. Your signing secret will be shown once after creation.`
             }
           />
-
-          <div className={styles.drawerFooter}>
-            <UIButton onClick={() => setDrawerOpen(false)}>
-              {ru ? 'Отмена' : 'Cancel'}
-            </UIButton>
-            <UIButton variant="primary" htmlType="submit" loading={creating}>
-              {ru ? 'Создать подключение' : 'Create connection'}
-            </UIButton>
-          </div>
         </form>
       </UIDrawer>
     </UIPage>

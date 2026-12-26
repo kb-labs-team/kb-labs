@@ -714,4 +714,114 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
     expect(proj1Rollup.totalRuns).toBe(1);
     expect(proj1Rollup.totalCostUsd).toBe(0.1);
   });
+
+  it('lists project-scoped correlations returning empty array when none exist and isolating cross-project runs', async () => {
+    const ctx = await buildTestApp({ securedMode: true });
+    ctx.setAuth(
+      makeAuth({
+        source: 'api-token',
+        patAllowedProjectIds: ['proj-a'],
+        permissions: [PERMISSIONS.WORKFLOWS_READ],
+      }),
+    );
+
+    // Empty state returns 200 { ok: true, correlations: [] } on both route prefixes
+    const emptyRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/proj-a/correlations',
+    });
+    expect(emptyRes.statusCode).toBe(200);
+    expect(emptyRes.json()).toEqual({ ok: true, correlations: [] });
+
+    const emptyWorkflowPrefixRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/proj-a/workflow/correlations',
+    });
+    expect(emptyWorkflowPrefixRes.statusCode).toBe(200);
+    expect(emptyWorkflowPrefixRes.json()).toEqual({ ok: true, correlations: [] });
+
+    // Seed shared correlationId across proj-a and proj-b
+    await ctx.correlationRollup.recordRunLink({
+      correlationId: 'corr-shared',
+      tenantId: 'tenant-1',
+      projectId: 'proj-a',
+      runId: 'run-a-1',
+      workflowId: 'wf-sync',
+      status: 'succeeded',
+      startedAt: '2026-12-26T01:00:00.000Z',
+    });
+    await ctx.correlationRollup.recordRunLink({
+      correlationId: 'corr-shared',
+      tenantId: 'tenant-1',
+      projectId: 'proj-b',
+      runId: 'run-b-1',
+      workflowId: 'wf-sync',
+      status: 'failed',
+      summary: 'secret-failure-in-proj-b',
+      startedAt: '2026-12-26T02:00:00.000Z',
+    });
+    await ctx.meteringJournal.recordEvent({
+      tenantId: 'tenant-1',
+      projectId: 'proj-a',
+      taskId: 'run-a-1',
+      kind: 'llm-tokens',
+      quantity: 120,
+      idempotencyKey: 'm-a-1',
+      metadata: { costUsd: 0.12 },
+    });
+    await ctx.meteringJournal.recordEvent({
+      tenantId: 'tenant-1',
+      projectId: 'proj-b',
+      taskId: 'run-b-1',
+      kind: 'llm-tokens',
+      quantity: 900,
+      idempotencyKey: 'm-b-1',
+      metadata: { costUsd: 0.9 },
+    });
+
+    // Caller authorized only for proj-a receives only proj-a's runs & costs
+    const listRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/proj-a/correlations',
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.body).not.toContain('proj-b');
+    expect(listRes.body).not.toContain('run-b-1');
+    expect(listRes.body).not.toContain('secret-failure-in-proj-b');
+
+    const body = listRes.json() as {
+      ok: boolean;
+      correlations: Array<{
+        correlationId: string;
+        totalRuns: number;
+        succeeded: number;
+        failed: number;
+        totalTokens: number;
+        totalCostUsd: number;
+        runs: Array<{ projectId: string; runId: string }>;
+      }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.correlations).toHaveLength(1);
+    expect(body.correlations[0]).toMatchObject({
+      correlationId: 'corr-shared',
+      totalRuns: 1,
+      succeeded: 1,
+      failed: 0,
+      totalTokens: 120,
+      totalCostUsd: 0.12,
+    });
+    expect(body.correlations[0]!.runs).toHaveLength(1);
+    expect(body.correlations[0]!.runs[0]).toMatchObject({
+      projectId: 'proj-a',
+      runId: 'run-a-1',
+    });
+
+    // Unauthorized project returns 403
+    const forbiddenRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/proj-b/correlations',
+    });
+    expect(forbiddenRes.statusCode).toBe(403);
+  });
 });

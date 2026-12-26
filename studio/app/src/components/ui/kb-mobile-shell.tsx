@@ -23,6 +23,7 @@ import {
   User,
 } from 'lucide-react';
 import { KBNotificationBell } from './kb-notification-bell';
+import { isGlobalScopePath } from './utils';
 import {
   containsItem,
   filterApps,
@@ -871,10 +872,12 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
           ) : (
             <span className={styles.topbarStaticTitle}>{topbarTitle}</span>
           )}
-          {(mobileProjectSelector || projectSelector) && (
-            <span className={styles.topbarSlash} aria-hidden="true">/</span>
+          {(mobileProjectSelector || projectSelector) && !isGlobalScopePath(currentPath) && (
+            <>
+              <span className={styles.topbarSlash} aria-hidden="true">/</span>
+              {mobileProjectSelector ? mobileProjectSelector() : projectSelector?.(false)}
+            </>
           )}
-          {mobileProjectSelector ? mobileProjectSelector() : projectSelector?.(false)}
         </div>
         <div className={styles.topbarRight}>
           {onOpenSearch && (

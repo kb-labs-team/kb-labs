@@ -56,6 +56,12 @@ export interface GetCorrelationRollupInput {
   readonly allowedProjectIds: ReadonlySet<string>;
 }
 
+export interface ListCorrelationRollupsInput {
+  readonly tenantId: string;
+  readonly allowedProjectIds: ReadonlySet<string>;
+  readonly limit?: number;
+}
+
 export interface CorrelationRollup {
   readonly correlationId: string;
   readonly tenantId: string;
@@ -145,6 +151,15 @@ function compareByStartedAt(a: CorrelationRunLink, b: CorrelationRunLink): numbe
     return isoCmp;
   }
   return a.runId.localeCompare(b.runId);
+}
+
+function compareTimestampDesc(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+    return tb - ta;
+  }
+  return b.localeCompare(a);
 }
 
 function extractRunIdFromEvent(event: MeteringEvent, runIds: ReadonlySet<string>): string | null {
@@ -318,11 +333,79 @@ export class CorrelationRollupStore {
       ],
     });
 
+    return this.buildRollup(tenantId, correlationId, input.allowedProjectIds, docs);
+  }
+
+  async listRollups(input: ListCorrelationRollupsInput): Promise<CorrelationRollup[]> {
+    await this.ensureSchema();
+    const tenantId = assertNonEmpty(input.tenantId, 'tenantId');
+
+    if (input.allowedProjectIds.size === 0) {
+      return [];
+    }
+
+    const limit = input.limit ?? 20;
+    if (limit <= 0) {
+      return [];
+    }
+
+    const allowedList = [...input.allowedProjectIds];
+    const docs = await this.docs.find<CorrelationRunDoc>(CORRELATION_RUNS_COLLECTION, {
+      $and: [
+        { tenantId: { $eq: tenantId } },
+        { projectId: { $in: allowedList } },
+      ],
+    });
+
+    // Defense-in-depth RBAC filter: never group or expose runs from unauthorized tenants or projects.
+    const grouped = new Map<string, { docs: CorrelationRunDoc[]; latestStartedAt: string }>();
+    for (const doc of docs) {
+      if (doc.tenantId !== tenantId || !input.allowedProjectIds.has(doc.projectId)) {
+        continue;
+      }
+      let group = grouped.get(doc.correlationId);
+      if (!group) {
+        group = { docs: [], latestStartedAt: doc.startedAt };
+        grouped.set(doc.correlationId, group);
+      } else if (compareTimestampDesc(doc.startedAt, group.latestStartedAt) < 0) {
+        group.latestStartedAt = doc.startedAt;
+      }
+      group.docs.push(doc);
+    }
+
+    const topGroups = [...grouped.entries()]
+      .sort((a, b) => {
+        const tsCmp = compareTimestampDesc(a[1].latestStartedAt, b[1].latestStartedAt);
+        return tsCmp !== 0 ? tsCmp : a[0].localeCompare(b[0]);
+      })
+      .slice(0, limit);
+
+    const projectEventsCache = new Map<string, MeteringEvent[]>();
+    const rollups: CorrelationRollup[] = [];
+    for (const [correlationId, group] of topGroups) {
+      rollups.push(
+        await this.buildRollup(
+          tenantId,
+          correlationId,
+          input.allowedProjectIds,
+          group.docs,
+          projectEventsCache,
+        ),
+      );
+    }
+    return rollups;
+  }
+
+  private async buildRollup(
+    tenantId: string,
+    correlationId: string,
+    allowedProjectIds: ReadonlySet<string>,
+    docs: readonly CorrelationRunDoc[],
+    projectEventsCache?: Map<string, MeteringEvent[]>,
+  ): Promise<CorrelationRollup> {
     // Defense-in-depth RBAC filter: never include runs from unauthorized tenants or projects.
     const allowedRuns = docs
-      .filter(
-        (doc) => doc.tenantId === tenantId && input.allowedProjectIds.has(doc.projectId),
-      )
+      .filter((doc) => doc.tenantId === tenantId && allowedProjectIds.has(doc.projectId))
       .map(docToRunLink)
       .sort(compareByStartedAt);
 
@@ -359,15 +442,19 @@ export class CorrelationRollupStore {
 
     if (this.meteringJournal) {
       for (const [projectId, projectRunIds] of runIdsByProject) {
-        if (!input.allowedProjectIds.has(projectId)) {
+        if (!allowedProjectIds.has(projectId)) {
           continue;
         }
-        const events = await this.meteringJournal.listProjectEvents({
-          tenantId,
-          projectId,
-        });
+        let events = projectEventsCache?.get(projectId);
+        if (!events) {
+          events = await this.meteringJournal.listProjectEvents({
+            tenantId,
+            projectId,
+          });
+          projectEventsCache?.set(projectId, events);
+        }
         for (const event of events) {
-          if (event.tenantId !== tenantId || !input.allowedProjectIds.has(event.projectId)) {
+          if (event.tenantId !== tenantId || !allowedProjectIds.has(event.projectId)) {
             continue;
           }
           const matchedRunId = extractRunIdFromEvent(event, projectRunIds);

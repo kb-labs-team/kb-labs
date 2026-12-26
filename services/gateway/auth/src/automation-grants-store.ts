@@ -87,7 +87,7 @@ function validateGrantPermissions(permissions: readonly string[]): string[] {
     if (perm === WILDCARD_PERMISSION || !isValidCustomRolePermissionId(perm)) {
       throw new GatewayAuthError(
         'KB_RUNTIME_INPUT_INVALID',
-        `Invalid permission "${String(perm)}" in AutomationGrant.`,
+        `Invalid permission "${String(perm)}" in trigger permissions.`,
         { details: { field: 'allowedPermissions' } },
       );
     }

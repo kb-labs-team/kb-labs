@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { KBSidebar, type NavigationItem } from './kb-sidebar';
 import { KBMobileChrome, KBMobileShell } from './kb-mobile-shell';
 import { KBPageLayout } from './kb-page-layout';
@@ -152,5 +153,36 @@ describe('Studio shell regressions', () => {
     expect(layoutContainer.querySelectorAll('main')).toHaveLength(1);
     expect(layoutContainer.querySelector('main')?.textContent).toContain('404 body');
     expect(screen.getByTestId('studio-workspace-bar').textContent).toContain('Not Found');
+  });
+
+  it('hides the mobile project switcher pill on /admin/* routes and keeps it on project routes', () => {
+    const mobileProjectSelector = vi.fn(() => <span data-testid="mobile-project-pill">qa-fixture</span>);
+    const { rerender } = render(
+      <MemoryRouter>
+        <KBMobileChrome
+          sidebarProps={{
+            items: BASE_ITEMS,
+            currentPath: '/admin/platform/connections',
+            onNavigate: vi.fn(),
+            mobileProjectSelector,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId('mobile-project-pill')).toBeNull();
+
+    rerender(
+      <MemoryRouter>
+        <KBMobileChrome
+          sidebarProps={{
+            items: BASE_ITEMS,
+            currentPath: '/p/workflows/triggers',
+            onNavigate: vi.fn(),
+            mobileProjectSelector,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('mobile-project-pill')).toBeTruthy();
   });
 });
