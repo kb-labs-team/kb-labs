@@ -429,10 +429,13 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
     const catalogEntry = {
       id: '@acme/demo-perm',
       handle: 'acme',
+      authorHandle: 'acme',
       name: 'demo-perm',
       kind: 'plugin' as const,
+      primaryKind: 'plugin' as const,
       meta: {
         name: 'Demo Perm',
+        identity: '@acme/demo-perm',
         description: 'Demo plugin with permissions',
         version: '1.0.0',
         permissions: { fs: { read: ['src/**'] }, env: { read: ['HOME'] } },
@@ -442,8 +445,10 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           version: '1.0.0',
           integrity: digest,
           publishedAt: '2026-12-01T00:00:00Z',
+          primaryKind: 'plugin' as const,
           meta: {
             name: 'Demo Perm',
+            identity: '@acme/demo-perm',
             description: 'Demo plugin with permissions',
             version: '1.0.0',
             permissions: { fs: { read: ['src/**'] }, env: { read: ['HOME'] } },
@@ -452,7 +457,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       ],
     };
     service.getRegistryCatalogPackage = async (handle: string, name: string) => (
-      handle === 'acme' && name === 'demo-perm' ? catalogEntry : null
+      handle === 'acme' && name === 'demo-perm' ? (catalogEntry as unknown as Parameters<typeof service.getRegistryCatalogPackage> extends never ? never : NonNullable<Awaited<ReturnType<typeof service.getRegistryCatalogPackage>>>) : null
     );
     service.installRegistryPackage = async () => ({
       installed: [{ id: '@acme/demo-perm', version: '1.0.0', primaryKind: 'plugin', source: 'registry', packageRoot: root, integrity: digest, signatureStatus: 'verified' }],
@@ -588,10 +593,13 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
     const catalogEntry = {
       id: '@acme/short-perm',
       handle: 'acme',
+      authorHandle: 'acme',
       name: 'short-perm',
       kind: 'plugin' as const,
+      primaryKind: 'plugin' as const,
       meta: {
         name: 'Short Perm',
+        identity: '@acme/short-perm',
         description: 'Demo plugin resolved by short identity',
         version: '1.0.0',
         permissions: { shell: { allow: ['git'] } },
@@ -601,8 +609,10 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           version: '1.0.0',
           integrity: digest,
           publishedAt: '2026-12-01T00:00:00Z',
+          primaryKind: 'plugin' as const,
           meta: {
             name: 'Short Perm',
+            identity: '@acme/short-perm',
             description: 'Demo plugin resolved by short identity',
             version: '1.0.0',
             permissions: { shell: { allow: ['git'] } },
@@ -631,7 +641,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       if (catalogShouldFail) {
         throw new Error('registry unreachable');
       }
-      return handle === 'acme' && name === 'short-perm' ? catalogEntry : null;
+      return handle === 'acme' && name === 'short-perm' ? (catalogEntry as unknown as NonNullable<Awaited<ReturnType<typeof service.getRegistryCatalogPackage>>>) : null;
     };
     service.list = async () => {
       throw new Error('inventory unavailable');

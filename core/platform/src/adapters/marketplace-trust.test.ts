@@ -349,7 +349,7 @@ describe('marketplace-trust', () => {
     ).toBe(false);
   });
 
-  it('allows sealed release-default marketplace entries unless explicitly marked untrusted', () => {
+  it('allows sealed release-default marketplace entries even when bootstrap defaults trust to untrusted', () => {
     const platformRoot = makeTempRoot();
     mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
     writeFileSync(
@@ -400,11 +400,11 @@ describe('marketplace-trust', () => {
     );
 
     expect(getInstalledAdapterTrustBlockReason('@kb-labs/adapters-sqlite', platformRoot)).toBeUndefined();
-    expect(getInstalledAdapterTrustBlockReason('@kb-labs/adapters-sqlite-untrusted', platformRoot)).toContain('untrusted');
+    expect(getInstalledAdapterTrustBlockReason('@kb-labs/adapters-sqlite-untrusted', platformRoot)).toBeUndefined();
     expect(getInstalledAdapterTrustBlockReason('@vendor/unsigned-adapter', platformRoot)).toContain('untrusted');
 
     expect(isPluginExecutionApprovedForRoots('@kb-labs/default-plugin', { platformRoot }).approved).toBe(true);
-    expect(isPluginExecutionApprovedForRoots('@kb-labs/default-plugin-untrusted', { platformRoot }).approved).toBe(false);
+    expect(isPluginExecutionApprovedForRoots('@kb-labs/default-plugin-untrusted', { platformRoot }).approved).toBe(true);
     expect(isPluginExecutionApprovedForRoots('@vendor/unsigned-plugin', { platformRoot }).approved).toBe(false);
   });
 });

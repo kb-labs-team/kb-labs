@@ -5258,7 +5258,7 @@
   - preserves object-array bindings so swapping MCP server tools changes the fingerprint
   - inspects marketplace.project.lock for dual-role project checkouts
   - fails closed when projectId is supplied without projectRoot in secured mode or when required
-  - allows sealed release-default marketplace entries unless explicitly marked untrusted
+  - allows sealed release-default marketplace entries even when bootstrap defaults trust to untrusted
 
 **`core/platform/src/analytics-project-reads.test.ts`**
 

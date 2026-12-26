@@ -210,7 +210,8 @@ export async function resolveAuthoritativeInstalledPermissions(
     return [];
   }
   if (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0) {
-    const resolvedRoot = await fs.realpath(entry.resolvedPath).catch(() => path.resolve(entry.resolvedPath!));
+    const resolvedPath = entry.resolvedPath;
+    const resolvedRoot = await fs.realpath(resolvedPath).catch(() => path.resolve(resolvedPath));
     const manifestJson = await readJsonSafe(path.join(resolvedRoot, 'manifest.json'));
     if (manifestJson && 'permissions' in manifestJson && manifestJson.permissions !== undefined) {
       return manifestJson.permissions;
