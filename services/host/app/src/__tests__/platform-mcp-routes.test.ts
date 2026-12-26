@@ -2142,6 +2142,7 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
 
     expect(resolveMultiTenantHostFlag(undefined, {})).toBe(false);
     expect(resolveMultiTenantHostFlag(undefined, { KB_MULTI_TENANT: 'true' })).toBe(true);
+    expect(resolveMultiTenantHostFlag({ gateway: { tenants: { pattern: '{tenant}.kblabs.ru' } } }, {})).toBe(true);
     expect(resolveMultiTenantHostFlag({ gateway: { tenants: { mode: 'multi' } } }, {})).toBe(true);
     expect(resolveMultiTenantHostFlag({ gateway: { tenants: { subdomainPattern: '*.example.com' } } }, {})).toBe(true);
 

@@ -546,7 +546,10 @@ export function PlatformMcpPage() {
         ? {
             ...draft.auth,
             type: 'oauth' as const,
-            credentialMode: draft.auth.credentialMode ?? 'per-user',
+            credentialMode:
+              snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                ? (draft.auth.credentialMode ?? 'per-user')
+                : 'per-user',
             ...(parsedScopes.length > 0 ? { scopes: parsedScopes } : { scopes: undefined }),
           }
         : parsedRefs

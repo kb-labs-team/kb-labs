@@ -191,6 +191,9 @@ export function resolveMultiTenantHostFlag(
   if (tenants.mode === "multi" || tenants.enabled === true) {
     return true;
   }
+  if (typeof tenants.pattern === "string" && tenants.pattern.trim().length > 0) {
+    return true;
+  }
   if (typeof tenants.subdomainPattern === "string" && tenants.subdomainPattern.trim().length > 0) {
     return true;
   }

@@ -180,18 +180,26 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
     const raw = JSON.stringify({
       mcpServers: {
         accessTok: { command: 'mcp-proxy', args: ['--access-token', v1] },
+        accessTokCamel: { command: 'mcp-proxy', args: ['--accessToken', v1] },
         clientSec: { command: 'mcp-proxy', args: [`--client_secret=${v2}`] },
+        clientSecCamel: { command: 'mcp-proxy', args: [`--clientSecret=${v2}`] },
         attachedH: { command: 'mcp-proxy', args: [`-HAuthorization: ${v3}`] },
       },
     });
     const res = parseMcpJsonImport(raw, { securedMode: false, scope: 'project' });
     expect(res.entries).toEqual([]);
-    expect(res.issues).toHaveLength(3);
+    expect(res.issues).toHaveLength(5);
     expect(JSON.stringify(res)).not.toContain(v1);
     expect(JSON.stringify(res)).not.toContain(v2);
     expect(JSON.stringify(res)).not.toContain(v3);
 
-    for (const args of [['--access-token', v1], [`--client_secret=${v2}`], [`-HAuthorization: ${v3}`]]) {
+    for (const args of [
+      ['--access-token', v1],
+      ['--accessToken', v1],
+      [`--client_secret=${v2}`],
+      [`--clientSecret=${v2}`],
+      [`-HAuthorization: ${v3}`],
+    ]) {
       expect(
         mcpServerConfigSchema.safeParse({
           id: 'bad-args',

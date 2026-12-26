@@ -1,449 +1,371 @@
-import { test, expect, type Page } from '@playwright/test';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { test, expect } from '@playwright/test';
 
-const BASE_URL = (process.env.STUDIO_URL ?? process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
-const PROJECT_ID = 'prj_0123456789abcdef';
+const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
+const STUDIO = (process.env.STUDIO_URL ?? GATEWAY).replace(/\/+$/, '');
 
-interface FixtureOptions {
-  allowUserMcpServers?: boolean;
-  allowSharedOAuthGrants?: boolean;
-  allowedRemoteDomains?: string[];
-  permissions?: string[];
+function apiHeaders(extra?: Record<string, string>): Record<string, string> {
+  return {
+    Origin: GATEWAY,
+    'Content-Type': 'application/json',
+    ...extra,
+  };
 }
 
-async function setupMcpMarketplaceFixtures(page: Page, opts: FixtureOptions = {}) {
-  const allowUser = opts.allowUserMcpServers ?? true;
-  const allowShared = opts.allowSharedOAuthGrants ?? true;
-  const allowedDomains = opts.allowedRemoteDomains ?? [];
-  const savedServers: Array<Record<string, unknown>> = [
-    {
-      id: 'figma',
-      name: 'Figma',
-      transport: 'http',
-      url: 'https://mcp.figma.com/mcp',
-      auth: { type: 'oauth', credentialMode: 'per-user', scopes: ['files:read'] },
-      catalogId: 'figma',
-      description: 'Read Figma frames and design tokens.',
-      enabled: true,
-      allowedTools: ['get_file'],
-    },
-  ];
-  const proposals: Array<Record<string, unknown>> = [];
-  let oauthConnected = true;
+async function startMockOAuthMcpServer() {
+  const issuedCodes = new Map<string, string>();
+  const mockBearer = ['mock', 'oauth', 'e2e', crypto.randomBytes(4).toString('hex')].join('_');
+  let baseUrl = '';
 
-  await page.addInitScript((pid) => {
-    localStorage.setItem('kb-studio-active-project', pid);
-  }, PROJECT_ID);
-
-  await page.route('**/api/v1/projects**', async (route) => {
-    const url = route.request().url();
-    if (url.includes('/mcp')) {
-      return route.continue();
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url ?? '/', baseUrl || 'http://127.0.0.1');
+    if (u.pathname === '/.well-known/oauth-authorization-server') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          issuer: baseUrl,
+          authorization_endpoint: `${baseUrl}/authorize`,
+          token_endpoint: `${baseUrl}/token`,
+          revocation_endpoint: `${baseUrl}/revoke`,
+          client_id_metadata_document_supported: true,
+          code_challenge_methods_supported: ['S256'],
+        }),
+      );
+      return;
     }
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        data: {
-          projects: [{ id: PROJECT_ID, name: 'Demo Project', path: '/demo', status: 'active' }],
-        },
-      }),
-    });
-  });
-
-  await page.route('**/api/v1/platform/mcp/catalog**', async (route) => {
-    const url = new URL(route.request().url());
-    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
-    const allEntries = [
-      {
-        id: 'figma',
-        name: 'Figma',
-        publisher: 'Figma',
-        description: 'Inspect frames, components, and variables.',
-        category: 'design',
-        tags: ['design', 'ui'],
-        transport: 'http',
-        url: 'https://mcp.figma.com/mcp',
-        auth: { type: 'oauth', credentialMode: 'per-user', scopes: ['files:read'] },
-        verified: true,
-        sourceId: 'curated',
-        sourceLabel: 'Curated',
-      },
-      {
-        id: 'linear',
-        name: 'Linear',
-        publisher: 'Linear',
-        description: 'Search and update issues and cycles.',
-        category: 'productivity',
-        tags: ['issues', 'pm'],
-        transport: 'http',
-        url: 'https://mcp.linear.app/mcp',
-        auth: { type: 'oauth', credentialMode: 'per-user' },
-        verified: true,
-        sourceId: 'curated',
-        sourceLabel: 'Curated',
-      },
-      {
-        id: 'context7',
-        name: 'Context7',
-        publisher: 'Upstash',
-        description: 'Up-to-date library docs directly in context.',
-        category: 'docs',
-        tags: ['docs'],
-        transport: 'http',
-        url: 'https://mcp.context7.com/mcp',
-        auth: { type: 'none' },
-        verified: true,
-        sourceId: 'curated',
-        sourceLabel: 'Curated',
-      },
-    ];
-    const entries = q
-      ? allEntries.filter((e) =>
-          [e.id, e.name, e.publisher, e.description, ...e.tags].some((s) => s.toLowerCase().includes(q)),
-        )
-      : allEntries;
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        data: {
-          entries,
-          sources: [
-            { id: 'curated', label: 'Curated', enabled: true },
-            { id: 'broken-feed', label: 'Custom Feed', enabled: true, error: 'Feed timed out.' },
-          ],
-          errors: [{ sourceId: 'broken-feed', sourceLabel: 'Custom Feed', message: 'Feed timed out.' }],
-        },
-      }),
-    });
-  });
-
-  await page.route('**/api/v1/platform/mcp/servers**', async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const scope = url.searchParams.get('scope') ?? 'platform';
-    if (req.method() === 'GET') {
-      if (scope === 'user') {
-        if (!allowUser) {
-          return route.fulfill({
-            status: 403,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              ok: false,
-              error: { code: 'KB_AUTH_FORBIDDEN', message: 'Personal user-scoped MCP servers are disabled by platform policy.' },
-            }),
-          });
+    if (u.pathname === '/authorize' && req.method === 'GET') {
+      const redirectUri = u.searchParams.get('redirect_uri');
+      const state = u.searchParams.get('state');
+      const codeChallenge = u.searchParams.get('code_challenge');
+      if (!redirectUri || !state || !codeChallenge) {
+        res.writeHead(400).end('missing params');
+        return;
+      }
+      const code = `code_${crypto.randomBytes(6).toString('hex')}`;
+      issuedCodes.set(code, codeChallenge);
+      const dest = new URL(redirectUri);
+      dest.searchParams.set('code', code);
+      dest.searchParams.set('state', state);
+      dest.searchParams.set('iss', baseUrl);
+      res.writeHead(302, { Location: dest.href });
+      res.end();
+      return;
+    }
+    if (u.pathname === '/token' && req.method === 'POST') {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+        const expectedChallenge = issuedCodes.get(form.get('code') ?? '');
+        const verifier = form.get('code_verifier') ?? '';
+        const computed = crypto.createHash('sha256').update(verifier).digest('base64url');
+        if (!expectedChallenge || computed !== expectedChallenge) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'invalid_grant' }));
+          return;
         }
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            ok: true,
-            data: {
-              scope: 'user',
-              projectId: PROJECT_ID,
-              servers: [],
-              sharedServerIds: ['figma'],
-              oauthStatus: {},
-              mcpPolicy: { allowUserMcpServers: allowUser, allowSharedOAuthGrants: allowShared },
-              securedMode: true,
-              mcpAuthRequired: true,
-              canMintTokens: false,
-            },
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            access_token: mockBearer,
+            token_type: 'Bearer',
+            expires_in: 3600,
+            scope: 'read',
           }),
-        });
-      }
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          data: {
-            scope,
-            ...(scope === 'project' ? { projectId: PROJECT_ID } : {}),
-            servers: savedServers,
-            inheritedPlatformServers: [],
-            effectiveServers: savedServers,
-            oauthStatus: oauthConnected
-              ? {
-                  figma: {
-                    personal: {
-                      serverId: 'figma',
-                      scope: 'platform',
-                      grantKind: 'per-user',
-                      issuer: 'https://www.figma.com',
-                      resource: 'https://mcp.figma.com/mcp',
-                      configFingerprint: 'a'.repeat(64),
-                      connected: true,
-                      connectedAt: '2026-12-25T10:00:00Z',
-                      hasRefreshToken: true,
-                    },
-                  },
-                }
-              : {},
-            mcpPolicy: {
-              allowUserMcpServers: allowUser,
-              allowSharedOAuthGrants: allowShared,
-              allowedRemoteDomains: allowedDomains,
-              catalogFeeds: [],
-            },
-            securedMode: true,
-            mcpAuthRequired: true,
-            canMintTokens: true,
-          },
-        }),
+        );
       });
+      return;
     }
-    if (req.method() === 'PUT') {
-      const body = req.postDataJSON() as { config?: Record<string, unknown> };
-      if (body?.config) {
-        const idx = savedServers.findIndex((s) => s.id === body.config!.id);
-        if (idx >= 0) {
-          savedServers[idx] = body.config;
-        } else {
-          savedServers.push(body.config);
+    if (u.pathname === '/revoke' && req.method === 'POST') {
+      res.writeHead(200).end();
+      return;
+    }
+    if (u.pathname === '/mcp' && req.method === 'POST') {
+      if (req.headers.authorization !== `Bearer ${mockBearer}`) {
+        res.writeHead(401).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method: string };
+        if (rpc.id === undefined) {
+          res.writeHead(202).end();
+          return;
         }
-      }
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, data: { scope, server: body?.config } }),
-      });
-    }
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { removed: true } }) });
-  });
-
-  await page.route('**/api/v1/platform/mcp/proposals**', async (route) => {
-    const req = route.request();
-    if (req.method() === 'POST') {
-      const body = req.postDataJSON() as Record<string, unknown>;
-      const record = {
-        proposalId: `prop-${proposals.length + 1}`,
-        scope: body.scope ?? 'project',
-        projectId: PROJECT_ID,
-        tenantId: 'default',
-        requestedByActorId: 'member-1',
-        operation: body.operation ?? 'add',
-        serverId: body.serverId,
-        reason: body.reason,
-        status: 'pending',
-        applied: false,
-        createdAt: '2026-12-25T10:00:00Z',
-        config: body.config,
-      };
-      proposals.push(record);
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, data: { proposal: record } }),
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { proposals } }),
-    });
-  });
-
-  await page.route('**/api/v1/platform/mcp/oauth/grants/**', async (route) => {
-    if (route.request().method() === 'DELETE') {
-      oauthConnected = false;
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, data: { removed: true } }),
-      });
-    }
-    return route.continue();
-  });
-
-  await page.route('**/api/v1/platform/mcp/import/preview', async (route) => {
-    const body = route.request().postDataJSON() as { json?: string };
-    const text = body?.json ?? '';
-    const hasSecret = /Bearer\s+\S+/i.test(text) || /sk[-_]/i.test(text);
-    const hasStdio = /"command"\s*:/.test(text);
-    if (hasSecret) {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          data: {
-            format: 'mcpServers',
-            entries: [],
-            issues: [
-              {
-                serverId: 'secretSrv',
-                field: 'headers',
-                code: 'PLAINTEXT_SECRET',
-                message: 'Literal credentials are forbidden.',
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (rpc.method === 'initialize') {
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'mock-e2e', version: '1.0' } },
+            }),
+          );
+          return;
+        }
+        if (rpc.method === 'tools/list') {
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                tools: [{ name: 'e2e_ping', description: 'Ping from mock OAuth MCP', inputSchema: { type: 'object' } }],
               },
-            ],
-          },
-        }),
+            }),
+          );
+          return;
+        }
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'e2e-pong' }] } }));
       });
+      return;
     }
-    if (hasStdio) {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          data: {
-            format: 'mcpServers',
-            entries: [],
-            issues: [
-              {
-                serverId: 'localSrv',
-                field: 'transport',
-                code: 'STDIO_FORBIDDEN',
-                message: 'Stdio servers are forbidden in secured mode.',
-              },
-            ],
-          },
-        }),
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        data: {
-          format: 'mcpServers',
-          entries: [
-            {
-              id: 'notion',
-              name: 'Notion',
-              transport: 'http',
-              url: 'https://mcp.notion.com/mcp',
-              auth: { type: 'oauth', credentialMode: 'per-user' },
-              enabled: true,
-              allowedTools: [],
-            },
-          ],
-          issues: [],
-        },
-      }),
-    });
+    res.writeHead(404).end();
   });
 
-  await page.route('**/api/v1/platform/mcp/import', async (route) => {
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        data: {
-          scope: 'platform',
-          format: 'mcpServers',
-          imported: [
-            {
-              id: 'notion',
-              name: 'Notion',
-              transport: 'http',
-              url: 'https://mcp.notion.com/mcp',
-              enabled: true,
-              allowedTools: [],
-            },
-          ],
-          issues: [],
-        },
-      }),
-    });
-  });
-
-  return { savedServers, proposals };
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    baseUrl,
+    mockBearer,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
 }
 
 // case: S-436.1, S-436.2, S-436.3, S-436.4
-test('Marketplace Discover shows curated MCP catalog, degrades partial feed failures gracefully, and opens Connect drawer', async ({ page }) => {
-  await setupMcpMarketplaceFixtures(page, { allowUserMcpServers: false, allowSharedOAuthGrants: false });
+test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, and opens Connect drawer', async ({ page, request }) => {
+  const initialRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
+  expect(initialRes.status(), 'GET /api/v1/platform/mcp/servers must succeed').toBe(200);
+  const initialData = (await initialRes.json()) as {
+    data?: {
+      mcpPolicy?: {
+        allowUserMcpServers?: boolean;
+        allowSharedOAuthGrants?: boolean;
+        allowedRemoteDomains?: string[];
+        catalogFeeds?: Array<{ id: string; name: string; url: string; enabled: boolean }>;
+      };
+    };
+  };
+  const originalPolicy = initialData.data?.mcpPolicy ?? {
+    allowUserMcpServers: true,
+    allowSharedOAuthGrants: true,
+    allowedRemoteDomains: [],
+    catalogFeeds: [],
+  };
 
-  await page.goto(`${BASE_URL}/marketplace?tab=discover&kind=mcp-server`, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Figma').first()).toBeVisible();
-  await expect(page.getByText('Linear').first()).toBeVisible();
-  await expect(page.getByText('Context7').first()).toBeVisible();
+  const allowedId = `e2e-figma-${crypto.randomBytes(3).toString('hex')}`;
+  const blockedId = `e2e-linear-${crypto.randomBytes(3).toString('hex')}`;
 
-  // Partial feed error shows notice without breaking curated entries.
-  await expect(page.getByText(/Custom Feed|Feed timed out/i).first()).toBeVisible();
+  try {
+    // 1) Real catalog endpoint returns curated entries.
+    const catalogRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/catalog`);
+    expect(catalogRes.status()).toBe(200);
+    const catalogJson = (await catalogRes.json()) as { data?: { entries?: Array<{ id: string }> } };
+    const ids = (catalogJson.data?.entries ?? []).map((e) => e.id);
+    expect(ids).toContain('figma');
+    expect(ids).toContain('linear');
+    expect(ids).toContain('context7');
 
-  // Open Connect drawer for Figma and verify scope controls render cleanly.
-  await page.getByRole('button', { name: /Connect|Подключить/i }).first().click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('https://mcp.figma.com/mcp')).toBeVisible();
-  // When allowSharedOAuthGrants is false, shared service account option is hidden.
-  await expect(dialog.getByText(/Shared service account|Общий сервисный аккаунт/i)).toHaveCount(0);
+    // 2) Real Studio UI renders catalog and opens Connect drawer.
+    await page.goto(`${STUDIO}/marketplace?tab=discover&kind=mcp-server`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Figma').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Linear').first()).toBeVisible();
+    await page.getByRole('button', { name: /Connect|Подключить/i }).first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('code').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // 3) Real domain allowlist enforcement via PATCH /policy + PUT /servers.
+    const patchRes = await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
+      headers: apiHeaders(),
+      data: { allowedRemoteDomains: ['mcp.figma.com'] },
+    });
+    expect(patchRes.status()).toBe(200);
+
+    const blockedRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
+      headers: apiHeaders(),
+      data: {
+        scope: 'platform',
+        config: {
+          id: blockedId,
+          name: 'Blocked Linear',
+          transport: 'http',
+          url: 'https://mcp.linear.app/mcp',
+          enabled: true,
+          allowedTools: [],
+        },
+      },
+    });
+    expect(blockedRes.status()).toBe(403);
+
+    const allowedRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
+      headers: apiHeaders(),
+      data: {
+        scope: 'platform',
+        config: {
+          id: allowedId,
+          name: 'Allowed Figma',
+          transport: 'http',
+          url: 'https://mcp.figma.com/mcp',
+          enabled: true,
+          allowedTools: [],
+        },
+      },
+    });
+    expect(allowedRes.status()).toBe(200);
+  } finally {
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${allowedId}?scope=platform`, { headers: apiHeaders() }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${blockedId}?scope=platform`, { headers: apiHeaders() }).catch(() => undefined);
+    await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
+      headers: apiHeaders(),
+      data: { allowedRemoteDomains: originalPolicy.allowedRemoteDomains ?? [] },
+    }).catch(() => undefined);
+  }
 });
 
 // case: S-437.1, S-437.2, S-437.3, S-437.4
-test('Admin MCP page displays OAuth connected toast, grant status, and disconnect control without leaking secrets', async ({ page }) => {
-  await setupMcpMarketplaceFixtures(page);
+test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens', async ({ page, request }) => {
+  const mock = await startMockOAuthMcpServer();
+  const serverId = `e2e-oauth-${crypto.randomBytes(3).toString('hex')}`;
+  try {
+    const infoRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
+    expect(infoRes.status()).toBe(200);
+    const info = (await infoRes.json()) as { data?: { securedMode?: boolean } };
+    const securedMode = Boolean(info.data?.securedMode);
 
-  await page.goto(`${BASE_URL}/admin/platform/mcp?oauth=connected&serverId=figma&grantKind=per-user`, {
-    waitUntil: 'domcontentloaded',
-  });
-  await expect(page.getByText('Figma').first()).toBeVisible();
-  const body = await page.locator('body').innerText();
-  expect(body).not.toMatch(/KB_MCP_VAULT_KEY|Bearer\s+[A-Za-z0-9._-]{8,}/);
+    const saveRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
+      headers: apiHeaders(),
+      data: {
+        scope: 'platform',
+        config: {
+          id: serverId,
+          name: 'E2E OAuth Mock',
+          transport: 'http',
+          url: `${mock.baseUrl}/mcp`,
+          auth: { type: 'oauth', credentialMode: 'per-user', authorizationServer: mock.baseUrl },
+          enabled: true,
+          allowedTools: ['e2e_ping'],
+        },
+      },
+    });
 
-  const disconnectBtn = page.getByRole('button', { name: /Disconnect|Отключить/i }).first();
-  if (await disconnectBtn.count()) {
-    await disconnectBtn.click();
+    if (securedMode) {
+      // Loopback HTTP OAuth target must be rejected by SSRF policy in secured mode.
+      expect(saveRes.status()).toBe(403);
+      return;
+    }
+    expect(saveRes.status()).toBe(200);
+
+    await page.goto(`${STUDIO}/admin/platform/mcp`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('E2E OAuth Mock').first()).toBeVisible({ timeout: 15_000 });
+
+    // Start real OAuth flow inside browser context so HttpOnly SameSite=Lax tx cookie is stored.
+    const startResult = await page.evaluate(async (id) => {
+      const r = await fetch('/api/v1/platform/mcp/oauth/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          scope: 'platform',
+          serverId: id,
+          grantKind: 'per-user',
+          returnPath: '/admin/platform/mcp',
+        }),
+      });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    }, serverId);
+
+    expect(startResult.status, JSON.stringify(startResult)).toBe(200);
+    const authUrl = (startResult.body as { data?: { authorizationUrl?: string } })?.data?.authorizationUrl;
+    expect(authUrl).toBeTruthy();
+
+    // Navigate through mock AS -> Host callback -> Studio redirect with ?oauth=connected.
+    await page.goto(authUrl!, { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(new RegExp(`oauth=connected.*serverId=${serverId}`), { timeout: 15_000 });
+    const pageText = await page.locator('body').innerText();
+    expect(pageText).not.toContain(mock.mockBearer);
+
+    // Real Host-side discovery test using the encrypted Vault token.
+    const testRes = await request.post(`${GATEWAY}/api/v1/platform/mcp/test`, {
+      headers: apiHeaders(),
+      data: { scope: 'platform', id: serverId },
+    });
+    expect(testRes.status()).toBe(200);
+    const testRaw = await testRes.text();
+    expect(testRaw).not.toContain(mock.mockBearer);
+    expect(testRaw).toContain('e2e_ping');
+
+    // Real disconnect clears the encrypted Vault grant.
+    const delGrantRes = await request.delete(
+      `${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`,
+      { headers: apiHeaders() },
+    );
+    expect(delGrantRes.status()).toBe(200);
+    expect((await delGrantRes.json()).data?.removed).toBe(true);
+  } finally {
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`, { headers: apiHeaders() }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${serverId}?scope=platform`, { headers: apiHeaders() }).catch(() => undefined);
+    await mock.close();
   }
 });
 
 // case: S-438.1, S-438.2, S-438.3
-test('Import mcp.json drawer previews valid entries, rejects plaintext secrets without echoing values, and blocks stdio in secured mode', async ({ page }) => {
-  await setupMcpMarketplaceFixtures(page);
+test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing and persists valid imported servers', async ({ page, request }) => {
+  const validId = `e2e-imp-${crypto.randomBytes(3).toString('hex')}`;
+  const secretVal = ['e2e', 'never', 'echo', crypto.randomBytes(4).toString('hex')].join('_');
 
-  await page.goto(`${BASE_URL}/admin/platform/mcp`, { waitUntil: 'domcontentloaded' });
-  const importBtn = page.getByRole('button', { name: /Import mcp\.json|Импорт mcp\.json/i }).first();
-  await expect(importBtn).toBeVisible();
-  await importBtn.click();
+  try {
+    await page.goto(`${STUDIO}/admin/platform/mcp`, { waitUntil: 'domcontentloaded' });
+    const importBtn = page.getByRole('button', { name: /Import mcp\.json|Импорт mcp\.json/i }).first();
+    await expect(importBtn).toBeVisible({ timeout: 15_000 });
+    await importBtn.click();
 
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const textarea = dialog.locator('textarea').first();
 
-  // 1) Plaintext secret rejected without echoing the literal secret value.
-  const secretVal = ['tok', 'never', 'echo', '987654'].join('_');
-  const textarea = dialog.locator('textarea').first();
-  await textarea.fill(
-    JSON.stringify({
-      mcpServers: {
-        secretSrv: {
-          url: 'https://mcp.example.com/mcp',
-          headers: { Authorization: `Bearer ${secretVal}` },
+    // 1) Plaintext secret rejected by real Host /import/preview without echoing secret.
+    await textarea.fill(
+      JSON.stringify({
+        mcpServers: {
+          badSecret: {
+            url: 'https://mcp.example.com/mcp',
+            headers: { Authorization: `Bearer ${secretVal}` },
+          },
         },
-      },
-    }),
-  );
-  await dialog.getByRole('button', { name: /Preview|Предпросмотр/i }).click();
-  await expect(dialog.getByText(/secretSrv/i)).toBeVisible();
-  expect(await dialog.innerText()).not.toContain(secretVal);
+      }),
+    );
+    await dialog.getByRole('button', { name: /Preview|Предпросмотр/i }).click();
+    await expect(dialog.getByText(/badSecret/i)).toBeVisible({ timeout: 10_000 });
+    expect(await dialog.innerText()).not.toContain(secretVal);
 
-  // 2) Stdio rejected in secured mode.
-  await textarea.fill(
-    JSON.stringify({
-      mcpServers: {
-        localSrv: { command: 'node', args: ['srv.js'] },
-      },
-    }),
-  );
-  await dialog.getByRole('button', { name: /Preview|Предпросмотр/i }).click();
-  await expect(dialog.getByText(/localSrv/i)).toBeVisible();
+    // 2) Valid entry previews and imports into real Host registry.
+    await textarea.fill(
+      JSON.stringify({
+        mcpServers: {
+          [validId]: {
+            type: 'streamable-http',
+            url: 'https://mcp.context7.com/mcp',
+          },
+        },
+      }),
+    );
+    await dialog.getByRole('button', { name: /Preview|Предпросмотр/i }).click();
+    await expect(dialog.getByText(new RegExp(validId)).first()).toBeVisible({ timeout: 10_000 });
+    await dialog.getByRole('button', { name: /^Import|^Импортировать/i }).click();
 
-  // 3) Valid remote entry previews and imports cleanly.
-  await textarea.fill(
-    JSON.stringify({
-      mcpServers: {
-        notion: { type: 'streamable-http', url: 'https://mcp.notion.com/mcp' },
-      },
-    }),
-  );
-  await dialog.getByRole('button', { name: /Preview|Предпросмотр/i }).click();
-  await expect(dialog.getByText(/Notion/i).first()).toBeVisible();
+    // Verify real persistence on Host.
+    await expect
+      .poll(async () => {
+        const res = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
+        const json = (await res.json()) as { data?: { servers?: Array<{ id: string }> } };
+        return (json.data?.servers ?? []).some((s) => s.id === validId);
+      }, { timeout: 10_000 })
+      .toBe(true);
+  } finally {
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${validId}?scope=platform`, { headers: apiHeaders() }).catch(() => undefined);
+  }
 });

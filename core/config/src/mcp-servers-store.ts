@@ -150,6 +150,10 @@ function isSafeMcpPlaceholder(value: string): boolean {
  * adjacent flag/value pairs, URL credentials, reserved Host placeholders, or
  * known token shapes). Returns boolean only so callers never echo secrets.
  */
+function normalizeArgFlag(raw: string): string {
+  return raw.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/_/g, '-');
+}
+
 export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): boolean {
   if (!args || args.length === 0) {
     return false;
@@ -166,7 +170,6 @@ export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): b
     if (isSafeMcpPlaceholder(trimmed)) {
       continue;
     }
-    const lower = trimmed.toLowerCase();
     // Reject attached short flags like `-HAuthorization: ...` or `-ualice:pass`.
     if (/^-[hu].+/i.test(trimmed) && !isSafeMcpPlaceholder(trimmed.slice(2))) {
       return true;
@@ -174,17 +177,17 @@ export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): b
     if (PLAINTEXT_ARG_VALUE_RE.test(trimmed) || KNOWN_ARG_TOKEN_RE.test(trimmed)) {
       return true;
     }
-    // Check inline --flag=value form (normalizing underscores to hyphens).
+    // Check inline --flag=value form (normalizing camelCase and underscores to kebab-case).
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx > 0) {
-      const flag = lower.slice(0, eqIdx).replace(/_/g, '-');
+      const flag = normalizeArgFlag(trimmed.slice(0, eqIdx));
       const val = trimmed.slice(eqIdx + 1).trim();
       if (PLAINTEXT_ARG_SECRET_FLAGS.has(flag) && val && !isSafeMcpPlaceholder(val)) {
         return true;
       }
     }
-    // Check separate flag + next arg value pair (normalizing underscores to hyphens).
-    if (PLAINTEXT_ARG_SECRET_FLAGS.has(lower.replace(/_/g, '-'))) {
+    // Check separate flag + next arg value pair (normalizing camelCase and underscores to kebab-case).
+    if (PLAINTEXT_ARG_SECRET_FLAGS.has(normalizeArgFlag(trimmed))) {
       const next = (args[i + 1] ?? '').trim();
       if (next && !isSafeMcpPlaceholder(next)) {
         return true;
