@@ -127,21 +127,26 @@ export function ProjectPluginsPage() {
       key: 'actions',
       title: '',
       width: 220,
-      render: (_value, plugin) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {canOpenPluginSettings(plugin.settingsMeta) && (
-            <UIButton
-              variant="text"
-              onClick={() => navigate(resolvePluginSettingsTarget(plugin.id, plugin.settingsMeta!, registry.plugins))}
-            >
-              {t('plugins.projectPlugins.settings', undefined, 'Settings')}
+      render: (_value, plugin) => {
+        const settingsTarget = canOpenPluginSettings(plugin.settingsMeta)
+          ? resolvePluginSettingsTarget(plugin.id, plugin.settingsMeta!, registry.plugins)
+          : undefined;
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {settingsTarget && (
+              <UIButton
+                variant="text"
+                onClick={() => navigate(settingsTarget)}
+              >
+                {t('plugins.projectPlugins.settings', undefined, 'Settings')}
+              </UIButton>
+            )}
+            <UIButton variant="text" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
+              {t('plugins.projectPlugins.uninstall', undefined, 'Uninstall')}
             </UIButton>
-          )}
-          <UIButton variant="text" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
-            {t('plugins.projectPlugins.uninstall', undefined, 'Uninstall')}
-          </UIButton>
-        </div>
-      ),
+          </div>
+        );
+      },
     },
   ];
 

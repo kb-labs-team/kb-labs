@@ -8,34 +8,42 @@ import s from './DocsLayout.module.css';
 type Props = {
   sidebar: ReactNode;
   toc: ReactNode;
+  hasToc?: boolean;
   children: ReactNode;
 };
 
-export function DocsBodyWrapper({ sidebar, toc, children }: Props) {
+export function DocsBodyWrapper({ sidebar, toc, hasToc = true, children }: Props) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
-  // Lock body scroll when drawer is open
   useEffect(() => {
     document.body.style.overflow = open ? 'hidden' : '';
     return () => { document.body.style.overflow = ''; };
   }, [open]);
 
-  // Close drawer on navigation
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   const toggle = useCallback(() => setOpen((v) => !v), []);
   const close = useCallback(() => setOpen(false), []);
 
   return (
     <>
-      {/* Mobile hamburger — fixed inside header area */}
       <button
+        type="button"
         className={s.hamburger}
         onClick={toggle}
-        aria-label="Navigation menu"
+        aria-label={open ? 'Close navigation menu' : 'Open navigation menu'}
         aria-expanded={open}
       >
         <span className={`${s.bar} ${open ? s.barOpen1 : ''}`} />
@@ -43,8 +51,8 @@ export function DocsBodyWrapper({ sidebar, toc, children }: Props) {
         <span className={`${s.bar} ${open ? s.barOpen3 : ''}`} />
       </button>
 
-      <div className={s.body}>
-        <aside className={`${s.sidebar} ${open ? s.sidebarOpen : ''}`}>
+      <div className={`${s.body}${!hasToc ? ` ${s.bodyNoToc}` : ''}`}>
+        <aside className={`${s.sidebar}${open ? ` ${s.sidebarOpen}` : ''}`} aria-hidden={undefined}>
           {sidebar}
         </aside>
 
@@ -52,12 +60,13 @@ export function DocsBodyWrapper({ sidebar, toc, children }: Props) {
           {children}
         </main>
 
-        <aside className={s.toc}>
-          {toc}
-        </aside>
+        {hasToc && (
+          <aside className={s.toc}>
+            {toc}
+          </aside>
+        )}
       </div>
 
-      {/* Overlay — closes drawer when tapping outside */}
       {open && (
         <div
           className={s.overlay}

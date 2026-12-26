@@ -1,6 +1,6 @@
 schema: kb.journey-step/v1
 name: bind-adapter
-description: Bind an installed adapter package to a platform slot via `kb adapter bind` and verify it appears in `kb adapter list --json`.
+description: Bind an installed adapter package to a platform slot via `kb marketplace bind` and verify it appears in `kb marketplace slots --json`.
 inputs:
   kbBin:
     type: string
@@ -22,17 +22,17 @@ inputs:
 outputs:
   bindStdout:
     value: "${{ steps.bind.out.stdout }}"
-    description: Captured JSON stdout from `kb adapter bind --json`.
+    description: Captured JSON stdout from `kb marketplace bind --json`.
   listStdout:
     value: "${{ steps.list.out.stdout }}"
-    description: Captured JSON stdout from `kb adapter list --json`.
+    description: Captured JSON stdout from `kb marketplace slots --json`.
 steps:
   - id: bind
     name: Bind adapter package to platform slot
     cli:
       command: "${{ inputs.kbBin }}"
       args:
-        - adapter
+        - marketplace
         - bind
         - "${{ inputs.slot }}"
         - "${{ inputs.package }}"
@@ -46,8 +46,8 @@ steps:
     cli:
       command: "${{ inputs.kbBin }}"
       args:
-        - adapter
-        - list
+        - marketplace
+        - slots
         - --json
       cwd: "${{ inputs.cwd }}"
     expect:

@@ -450,6 +450,32 @@ function sendConfigWriteError(reply: FastifyReply, error: ConfigWriteError) {
   );
 }
 
+function hasExplicitAdapterSlot(doc: Record<string, unknown> | null | undefined, slot: string): boolean {
+  const platform = isRecord(doc?.platform) ? doc.platform : undefined;
+  const adapters = isRecord(platform?.adapters) ? platform.adapters : undefined;
+  return Boolean(adapters && Object.prototype.hasOwnProperty.call(adapters, slot));
+}
+
+function resolveEffectiveSlotData(
+  overrideDoc: Record<string, unknown> | null | undefined,
+  fallback: { binding: string | string[] | null; options: Record<string, unknown> },
+  slot: string,
+): {
+  binding: string | string[] | null;
+  options: Record<string, unknown>;
+} {
+  const override = extractSlotData(overrideDoc ?? null, slot);
+  const hasExplicitBinding = hasExplicitAdapterSlot(overrideDoc, slot);
+  const binding = hasExplicitBinding ? override.binding : fallback.binding;
+  const bindingMatchesFallback =
+    JSON.stringify(binding) === JSON.stringify(fallback.binding);
+  // S-419.2: never bleed old provider options onto a different provider binding.
+  const options = bindingMatchesFallback
+    ? { ...fallback.options, ...override.options }
+    : override.options;
+  return { binding, options };
+}
+
 function extractSlotData(doc: Record<string, unknown> | null, slot: string): {
   binding: string | string[] | null;
   options: Record<string, unknown>;
@@ -573,8 +599,11 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
 
       const slots = await Promise.all(
         EDITABLE_ADAPTER_SLOTS.map(async (slot) => {
-          const active = extractSlotData(live.document, slot);
-          const stagedData = staged.exists ? extractSlotData(staged.document, slot) : active;
+          const fallback = extractSlotData(options.platformConfig ?? null, slot);
+          const active = resolveEffectiveSlotData(live.document, fallback, slot);
+          const stagedData = staged.exists
+            ? resolveEffectiveSlotData(staged.document, active, slot)
+            : active;
           const activeSchema = await resolveSchemaForBinding(options.platformRoot, stagedData.binding ?? active.binding, installed);
           const providers = installed
             .filter((entry) => adapterManifestProvidesSlot(entry.manifest, slot))
@@ -687,10 +716,15 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
       const installed = options.listInstalledAdapters ? await options.listInstalledAdapters().catch(() => []) : [];
       const stagedBefore = await readStagedPlatformConfig(options.platformRoot);
       const liveBefore = await readLivePlatformConfigRevision(options.platformRoot);
+      const fallbackSlot = extractSlotData(options.platformConfig ?? null, slot);
+      const liveSlot = resolveEffectiveSlotData(liveBefore.document, fallbackSlot, slot);
       const effectiveBinding =
         body.binding !== undefined
           ? (body.binding as string | null)
-          : extractSlotData(stagedBefore.exists ? stagedBefore.document : liveBefore.document, slot).binding;
+          : (stagedBefore.exists
+              ? resolveEffectiveSlotData(stagedBefore.document, liveSlot, slot)
+              : liveSlot
+            ).binding;
       const manifestSchema = await resolveSchemaForBinding(options.platformRoot, effectiveBinding, installed);
 
       const actorId =

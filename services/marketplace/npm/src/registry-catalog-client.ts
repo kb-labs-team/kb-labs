@@ -14,11 +14,16 @@ export class RegistryCatalogClientError extends Error {
   }
 }
 
-/** Read public Marketplace Registry data without Registry install credentials. */
+export interface RegistryCatalogClientOptions {
+  authToken?: string;
+}
+
+/** Read public Marketplace Registry data without Registry install credentials by default. */
 export class RegistryCatalogClient implements MarketplaceRegistryCatalog {
   readonly registryUrl: string;
+  private readonly authToken?: string;
 
-  constructor(registryUrl: string) {
+  constructor(registryUrl: string, options?: RegistryCatalogClientOptions) {
     let base: URL;
     try {
       base = new URL(registryUrl);
@@ -34,6 +39,10 @@ export class RegistryCatalogClient implements MarketplaceRegistryCatalog {
     base.search = '';
     base.hash = '';
     this.registryUrl = base.toString().replace(/\/$/, '');
+    this.authToken = options?.authToken?.trim() || undefined;
+    if (this.authToken && base.protocol !== 'https:') {
+      throw new RegistryCatalogClientError('Marketplace Registry catalog authToken requires HTTPS.');
+    }
   }
 
   async listPackages(query?: string): Promise<RegistryCatalogSummary[]> {
@@ -61,8 +70,12 @@ export class RegistryCatalogClient implements MarketplaceRegistryCatalog {
 
   private async request(url: URL): Promise<Response> {
     try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (this.authToken) {
+        headers.Authorization = `Bearer ${this.authToken}`;
+      }
       const response = await globalThis.fetch(url, {
-        headers: { Accept: 'application/json' },
+        headers,
         redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
@@ -77,18 +90,86 @@ export class RegistryCatalogClient implements MarketplaceRegistryCatalog {
   }
 }
 
+/**
+ * Aggregates multiple ordered Registry catalog clients (`#1`, `#2`, ...).
+ * Higher-priority registries win on duplicate package identities, and a
+ * single unreachable registry does not hide results from healthy ones.
+ */
+export class CompositeRegistryCatalog implements MarketplaceRegistryCatalog {
+  readonly registryUrl: string;
+  readonly registryUrls: readonly string[];
+  private readonly clients: readonly RegistryCatalogClient[];
+
+  constructor(clients: readonly RegistryCatalogClient[]) {
+    if (clients.length === 0) {
+      throw new RegistryCatalogClientError('CompositeRegistryCatalog requires at least one client.');
+    }
+    this.clients = clients;
+    this.registryUrl = clients[0]!.registryUrl;
+    this.registryUrls = clients.map(client => client.registryUrl);
+  }
+
+  async listPackages(query?: string): Promise<RegistryCatalogSummary[]> {
+    const settled = await Promise.allSettled(this.clients.map(client => client.listPackages(query)));
+    const seen = new Set<string>();
+    const merged: RegistryCatalogSummary[] = [];
+    let succeeded = 0;
+    let firstError: unknown;
+
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled') {
+        succeeded += 1;
+        for (const pkg of outcome.value) {
+          const key = pkg.identity ?? pkg.fullName;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(pkg);
+          }
+        }
+      } else if (firstError === undefined) {
+        firstError = outcome.reason;
+      }
+    }
+
+    if (succeeded === 0 && firstError !== undefined) {
+      throw firstError;
+    }
+    return merged;
+  }
+
+  async getPackage(handle: string, name: string): Promise<RegistryCatalogPackage | null> {
+    for (const client of this.clients) {
+      // Only fall through on explicit 404/403 (null). Do not fall back to a
+      // lower-priority registry when a higher-priority registry fails with a
+      // transport error, so review provenance stays aligned with install order.
+      const pkg = await client.getPackage(handle, name);
+      if (pkg !== null) {
+        return pkg;
+      }
+    }
+    return null;
+  }
+}
+
 function toSummary(value: unknown, index: number): RegistryCatalogSummary {
   if (!isRecord(value) || typeof value.handle !== 'string' || typeof value.name !== 'string' ||
     typeof value.fullName !== 'string' || typeof value.version !== 'string' || typeof value.primaryKind !== 'string') {
     throw new RegistryCatalogClientError(`Registry catalog package at index ${index} is invalid.`);
   }
+  const resolvedIdentity = typeof value.identity === 'string' && value.identity.trim()
+    ? value.identity.trim()
+    : value.name.startsWith('@')
+      ? value.name
+      : value.fullName.startsWith('@')
+        ? value.fullName
+        : value.fullName || `${value.handle}/${value.name}`;
   return {
     handle: value.handle,
     name: value.name,
     fullName: value.fullName,
+    identity: resolvedIdentity,
     version: value.version,
     primaryKind: value.primaryKind,
-    ...(typeof value.identity === 'string' ? { identity: value.identity } : {}),
     ...(typeof value.description === 'string' ? { description: value.description } : {}),
     ...(typeof value.featured === 'boolean' ? { featured: value.featured } : {}),
     ...(Array.isArray(value.badges) && value.badges.every(item => typeof item === 'string') ? { badges: value.badges } : {}),

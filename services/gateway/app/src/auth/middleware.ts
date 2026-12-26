@@ -66,6 +66,8 @@ const PUBLIC_ROUTES = new Map<string, ReadonlySet<string>>([
   ['/auth/cli/sso/exchange', new Set(['POST'])],
   ['/auth/device/start', new Set(['POST'])],
   ['/auth/device/poll', new Set(['POST'])],
+  ['/api/v1/platform/mcp/oauth/client-metadata.json', new Set(['GET', 'HEAD'])],
+  ['/api/v1/platform/mcp/oauth/callback', new Set(['GET'])],
   ['/.well-known/security.txt', new Set(['GET', 'HEAD'])],
 ]);
 
@@ -214,7 +216,9 @@ function isPrivilegedLocalRoute(routePath: string): boolean {
     routePath === '/api/v1/projects' ||
     routePath.startsWith('/api/v1/projects/') ||
     routePath === '/api/v1/plugins' ||
-    routePath.startsWith('/api/v1/plugins/')
+    routePath.startsWith('/api/v1/plugins/') ||
+    routePath === '/api/v1/marketplace' ||
+    routePath.startsWith('/api/v1/marketplace/')
   );
 }
 

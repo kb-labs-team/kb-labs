@@ -105,9 +105,11 @@ export interface TrackExecutionContext {
 }
 
 export interface TrackExecutorResult {
-  status: 'completed' | 'simulated' | 'skipped';
+  status: 'completed' | 'pending' | 'simulated' | 'skipped';
   digest?: string;
   actions: string[];
+  /** True when CI built a candidate but final channel delivery/promotion has not yet been verified. */
+  requiresPromotion?: boolean;
 }
 
 export type TrackExecutor = (ctx: TrackExecutionContext) => Promise<TrackExecutorResult>;

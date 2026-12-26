@@ -2,3 +2,4 @@
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 node "$ROOT/scripts/security/secret-guard.mjs" --pre-push
+node "$ROOT/sites/web/apps/docs/scripts/docs-staleness.mjs" --git-diff --committed-only --summary || true

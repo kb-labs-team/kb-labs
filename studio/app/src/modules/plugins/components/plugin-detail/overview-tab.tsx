@@ -7,6 +7,7 @@ import {
   UIText,
   UITypographyText,
   type UIKeyValueItem,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
@@ -236,9 +237,11 @@ export function OverviewTab({
             <div className={styles.factFooter}>
               {plugin.buildTimestamp && (
                 <div className={styles.factMeta}>
-                  <span title={new Date(plugin.buildTimestamp).toISOString()}>
-                    {t('plugins.detail.builtOn', { date: formatBuiltDate(plugin.buildTimestamp, locale) }, 'Built {date}')}
-                  </span>
+                  <UITooltip title={new Date(plugin.buildTimestamp).toISOString()}>
+                    <span>
+                      {t('plugins.detail.builtOn', { date: formatBuiltDate(plugin.buildTimestamp, locale) }, 'Built {date}')}
+                    </span>
+                  </UITooltip>
                 </div>
               )}
               {onOpenRawManifest && (

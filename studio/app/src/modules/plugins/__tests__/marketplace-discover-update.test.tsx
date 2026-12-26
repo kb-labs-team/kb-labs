@@ -103,6 +103,8 @@ describe('MarketplaceDiscover updates', () => {
     expect(screen.getAllByText('Update available')).toHaveLength(1);
     const updateBtn = screen.getByRole('button', { name: 'Update commit to v2.0.0' });
     fireEvent.click(updateBtn);
-    await waitFor(() => expect(updatePlugin).toHaveBeenCalledWith('project-a', '@kb-labs/commit'));
+    // Registry updates now route through review / PermissionDiffGate instead of bypassing it (S-430.6).
+    expect(updatePlugin).not.toHaveBeenCalled();
+    expect(await screen.findByText(/commit/i)).toBeDefined();
   });
 });

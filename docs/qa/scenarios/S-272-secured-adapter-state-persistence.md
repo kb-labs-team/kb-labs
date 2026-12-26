@@ -25,7 +25,7 @@ account remains usable.
 
 | # | Action | Expected |
 |---|---|---|
-| S-272.1 | In a fresh secured install, create an administrator account, complete a workflow run, write one document and one KV value through the platform's installed service APIs, run `kb-create restart --platform-root "$PLATFORM_ROOT"`, then read each item again | The administrator account remains usable; the completed workflow run, document, and KV value remain available with their original IDs and contents. `kb adapter list --json` and `kb-create doctor --platform-root "$PLATFORM_ROOT" --json` show the configured persistent built-in providers for `documentDatabase`, `kvStore`, `storage`, `analytics`, and the log slots in secured mode. |
+| S-272.1 | In a fresh secured install, create an administrator account, complete a workflow run, write one document and one KV value through the platform's installed service APIs, run `kb-create restart --platform-root "$PLATFORM_ROOT"`, then read each item again | The administrator account remains usable; the completed workflow run, document, and KV value remain available with their original IDs and contents. `kb marketplace slots --json` and `kb-create doctor --platform-root "$PLATFORM_ROOT" --json` show the configured persistent built-in providers for `documentDatabase`, `kvStore`, `storage`, `analytics`, and the log slots in secured mode. |
 
 ## Dependencies
 

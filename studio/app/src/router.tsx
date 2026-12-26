@@ -76,6 +76,7 @@ import { activityRoutes, activityNavigation as activityNavigationItem } from './
 import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
+import { OBSERVABILITY_PATHS } from './modules/observability/paths';
 import { adminNavigation } from './modules/admin/admin-navigation';
 import { buildSettingsNavigation } from './modules/settings/settings-navigation';
 import { Cpu, Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
@@ -101,11 +102,8 @@ const settingsSection: NavigationItem = {
   ...settingsNavigation,
   path: undefined,
   children: [
-    { key: 'appearance', path: '/settings', label: 'Appearance', icon: <Palette size={16} /> },
-    { key: 'execution', path: '/settings/execution', label: 'Execution', icon: <Cpu size={16} /> },
+    { key: 'general', path: '/settings', label: 'General', icon: <Palette size={16} /> },
     { key: 'navigation', path: '/settings/navigation', label: 'Navigation', icon: <ListTree size={16} /> },
-    { key: 'privacy', path: '/settings/privacy', label: 'Data & Privacy', icon: <Shield size={16} /> },
-    { key: 'experimental', path: '/settings/experimental', label: 'Experimental', icon: <FlaskConical size={16} /> },
   ],
 };
 
@@ -161,8 +159,10 @@ function LayoutContent() {
         return { ...child, label: t(`nav.observabilityTabs.${tabKey}`, undefined, child.label) };
       }),
     },
-    { ...pluginsNavigation, label: t('nav.marketplace', undefined, 'Marketplace') },
-  ], [t]);
+    ...(access.canViewMarketplace
+      ? [{ ...pluginsNavigation, label: t('nav.marketplace', undefined, 'Marketplace') }]
+      : []),
+  ], [t, access.canViewMarketplace]);
 
   const canManageProjectAccess =
     auth.status === 'authenticated' &&
@@ -175,6 +175,15 @@ function LayoutContent() {
     [access, canManageProjectAccess, t],
   );
 
+  // Suppress idle global /logs/stream SSE while inspecting History logs (S-378.4)
+  // and skip it for non-operator users in secured mode (route requires USERS_READ).
+  const logsSearchParams = React.useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const isLogsHistoryView =
+    location.pathname === OBSERVABILITY_PATHS.LOGS && logsSearchParams.get('mode') !== 'live';
+  const canStreamLogs = auth.status === 'authenticated' && (
+    Boolean(access.isLocalOperator) || access.canViewUsers
+  );
+
   // Notifications hook
   const {
     notifications,
@@ -183,7 +192,7 @@ function LayoutContent() {
     markAllAsRead,
     clearAll,
     clearNotification,
-  } = useNotifications(sources.observability);
+  } = useNotifications(sources.observability, undefined, !isLogsHistoryView && canStreamLogs);
 
   const handleLogout = React.useCallback(async () => {
     logger.info('User logout initiated');
@@ -518,10 +527,12 @@ function LayoutContent() {
 
   const appsPanelFooter = (
     <>
-      <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
-        <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
-        <span className={sidebarStyles.panelLinkLabel}>{t('shell.manageApps', undefined, 'Manage apps')}</span>
-      </button>
+      {access.canViewMarketplace && (
+        <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
+          <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
+          <span className={sidebarStyles.panelLinkLabel}>{t('shell.manageApps', undefined, 'Manage apps')}</span>
+        </button>
+      )}
       {hiddenAvailableCount > 0 && (
         <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
           <span className={sidebarStyles.panelLinkIcon}><EyeOff size={15} strokeWidth={1.6} aria-hidden="true" /></span>
@@ -627,7 +638,19 @@ function LayoutContent() {
           onClearAllNotifications: clearAll,
           onClearNotification: clearNotification,
           onNotificationClick: (notification) => {
-            navigate(`/observability/logs/${notification.id}`);
+            if (notification.logId) {
+              navigate(`/observability/logs/${encodeURIComponent(notification.logId)}`);
+              return;
+            }
+            const qs = new URLSearchParams({ mode: 'history' });
+            if (notification.executionId) {
+              qs.set('executionId', notification.executionId);
+            } else if (notification.traceId) {
+              qs.set('traceId', notification.traceId);
+            } else {
+              qs.set('level', notification.level === 'warn' ? 'warn,error,fatal' : 'error,fatal');
+            }
+            navigate(`/observability/logs?${qs.toString()}`);
           },
         }}
       >
@@ -683,7 +706,7 @@ function Layout() {
 
 function McpAccessGuard({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
-  if (auth.status === 'loading') {
+  if (auth.status === 'loading' || (auth.status === 'authenticated' && auth.isProjectPermissionsLoading)) {
     return null;
   }
   const access = getStudioAccess(auth);
@@ -692,6 +715,30 @@ function McpAccessGuard({ children }: { children: React.ReactNode }) {
   }
   return <>{children}</>;
 }
+
+function MarketplaceAccessGuard({ children }: { children: React.ReactNode }) {
+  const auth = useAuth();
+  if (auth.status === 'loading') {
+    return null;
+  }
+  const access = getStudioAccess(auth);
+  if (!access.canViewMarketplace) {
+    return <ForbiddenPage />;
+  }
+  return <>{children}</>;
+}
+
+const guardedPluginsRoutes = pluginsRoutes.map((route) => {
+  // Keep /marketplace/settings outside the Marketplace admin guard so users can edit
+  // their own userOverridable plugin preferences (ADR-0065 / S-418).
+  if (route.path === '/marketplace/settings' || !route.element) {
+    return route;
+  }
+  return {
+    ...route,
+    element: <MarketplaceAccessGuard>{route.element}</MarketplaceAccessGuard>,
+  };
+});
 
 export const router = createBrowserRouter([
   // Public routes (no auth required)
@@ -723,7 +770,7 @@ export const router = createBrowserRouter([
       ...dashboardRoutes,
       ...activityRoutes,
       ...projectsRoutes,
-      ...pluginsRoutes,
+      ...guardedPluginsRoutes,
       ...observabilityRoutes,
       ...settingsRoutes,
       {

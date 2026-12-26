@@ -23,5 +23,32 @@ export function validateProductConfig(product: string, config: unknown): Validat
 
   const validate = ajv.compile(schema);
   const ok = validate(config);
-  return { ok: !!ok, errors: validate.errors || null };
+  if (!ok) {
+    return { ok: false, errors: validate.errors || null };
+  }
+  if (product === 'marketplace' && config && typeof config === 'object' && !Array.isArray(config)) {
+    const sources = (config as { sources?: unknown }).sources;
+    if (Array.isArray(sources)) {
+      let seenNpm = false;
+      for (const entry of sources) {
+        const kind = entry && typeof entry === 'object' ? (entry as { kind?: unknown }).kind : undefined;
+        if (seenNpm) {
+          return {
+            ok: false,
+            errors: [{
+              instancePath: '/sources',
+              schemaPath: '#/properties/sources',
+              keyword: 'order',
+              params: {},
+              message: 'npm source must appear at most once and only as the final source',
+            }],
+          };
+        }
+        if (kind === 'npm') {
+          seenNpm = true;
+        }
+      }
+    }
+  }
+  return { ok: true, errors: null };
 }

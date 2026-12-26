@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const page = 'sites/web/apps/docs/content/en/guides/release-journey-coverage.mdx';
+const page = 'docs/qa/release-journey-coverage.md';
 const startMarker = '<!-- generated-case-coverage:start -->';
 const endMarker = '<!-- generated-case-coverage:end -->';
 

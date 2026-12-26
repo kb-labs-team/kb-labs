@@ -24,6 +24,7 @@ import {
 import {
   ErrorEnvelopeError,
   createErrorEnvelope,
+  isPluginExecutionApprovedForRoots,
   logDiagnosticEvent,
   type ILogger,
 } from '@kb-labs/core-platform';
@@ -67,6 +68,8 @@ export interface ExecuteRouteOptions {
     projectId: string,
     namespaceId: string,
   ) => Promise<ProjectResidencyPolicy | undefined>;
+  readonly resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
+  readonly containerIsolationVerified?: boolean;
   readonly projectExists?: (
     tenantId: string,
     projectId: string,
@@ -490,6 +493,46 @@ export function registerExecuteRoutes(
 
       const isPatCaller = auth.source === 'api-token' || request.principal?.kind === 'pat';
       const enforceRbacForRequest = options.authEnabled === true || isPatCaller;
+
+      // Fail-closed untrusted plugin execution gate (S-433.1–S-433.2, ADR-0061, S-244.4):
+      // Allow untrusted code only when the host explicitly attests container isolation.
+      const containerIsolationActive = options.containerIsolationVerified === true;
+      if (!containerIsolationActive) {
+        const platformRoot = process.env.KB_PLATFORM_ROOT ?? process.cwd();
+        const projectRoot = projectId ? await options.resolveProjectRoot?.(projectId) : undefined;
+        let pluginManifest;
+        try {
+          pluginManifest = options.getManifests?.().find((entry) => entry.pluginId === pluginId)?.manifest;
+        } catch {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: pluginAccessPermissionId(pluginId) },
+              message: `Plugin catalog is unavailable while verifying execution access for "${pluginId}".`,
+              correlationId: String(request.id),
+            }),
+          });
+        }
+        const approval = isPluginExecutionApprovedForRoots(pluginId, {
+          platformRoot,
+          ...(projectRoot ? { projectRoot } : {}),
+          ...(projectId ? { projectId } : {}),
+          topology: process.env.KB_SECURED_MODE === 'true' ? 'secured' : 'local',
+          failClosedWithoutProjectRoot: Boolean(options.resolveProjectRoot) || process.env.KB_SECURED_MODE === 'true',
+          ...(pluginManifest?.permissions !== undefined ? { permissions: pluginManifest.permissions } : {}),
+        });
+        if (!approval.approved) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: 'marketplace:trust' },
+              message: approval.reason ?? `Plugin "${pluginId}" is untrusted and container isolation is unavailable.`,
+              hint: `Review its permissions and run "kb marketplace trust grant ${pluginId}" (or approve it in Marketplace) to continue.`,
+              correlationId: String(request.id),
+            }),
+          });
+        }
+      }
 
       const targetIdentity = parseHandlerIdentity(handlerRef, exportName);
       if (!targetIdentity.ok) {

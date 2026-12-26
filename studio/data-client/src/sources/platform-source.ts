@@ -128,8 +128,86 @@ export interface FreshGatewayHealth {
 
 export type PlatformMcpScope = 'platform' | 'project' | 'user';
 
+export interface PlatformMcpCatalogFeedConfig {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+}
+
 export interface PlatformMcpPolicy {
-  allowUserMcpServers: boolean;
+  allowUserMcpServers?: boolean;
+  allowSharedOAuthGrants?: boolean;
+  allowedRemoteDomains?: string[];
+  allowedCatalogSources?: string[];
+  catalogFeeds?: PlatformMcpCatalogFeedConfig[];
+}
+
+export interface PlatformMcpServerAuthConfig {
+  type: 'none' | 'envRef' | 'oauth';
+  credentialMode?: 'per-user' | 'shared-optional';
+  scopes?: string[];
+  authorizationServer?: string;
+  clientId?: string;
+  clientMetadataUrl?: string;
+  resource?: string;
+}
+
+export interface PlatformMcpOAuthGrantStatus {
+  serverId: string;
+  scope: PlatformMcpScope;
+  projectId?: string;
+  grantKind: 'per-user' | 'service-account';
+  issuer: string;
+  resource: string;
+  connected: true;
+  connectedAt: string;
+  expiresAt?: number;
+  hasRefreshToken: boolean;
+  scopeText?: string;
+}
+
+export interface PlatformMcpCatalogEntry {
+  id: string;
+  name: string;
+  publisher: string;
+  description: string;
+  category: string;
+  transport: 'http' | 'sse';
+  url: string;
+  auth: PlatformMcpServerAuthConfig;
+  tags: string[];
+  docsUrl?: string;
+  verified: boolean;
+  sourceId: string;
+  sourceLabel: string;
+}
+
+export interface PlatformMcpCatalogSnapshot {
+  entries: PlatformMcpCatalogEntry[];
+  sources: Array<{ id: string; label: string; enabled: boolean; error?: string }>;
+  errors: Array<{ sourceId: string; sourceLabel: string; message: string }>;
+}
+
+export interface PlatformMcpJsonImportIssue {
+  serverId?: string;
+  field?: string;
+  code: string;
+  message: string;
+}
+
+export interface PlatformMcpJsonImportPreview {
+  format: 'mcpServers' | 'servers' | null;
+  entries: PlatformMcpServerConfig[];
+  issues: PlatformMcpJsonImportIssue[];
+}
+
+export interface PlatformMcpJsonImportResult {
+  scope: PlatformMcpScope;
+  projectId?: string;
+  format: 'mcpServers' | 'servers' | null;
+  imported: PlatformMcpServerConfig[];
+  issues: PlatformMcpJsonImportIssue[];
 }
 
 export interface PlatformMcpProposal {
@@ -162,6 +240,9 @@ export interface PlatformMcpServerConfig {
   url?: string;
   envRefs?: Record<string, string>;
   headerRefs?: Record<string, string>;
+  auth?: PlatformMcpServerAuthConfig;
+  catalogId?: string;
+  description?: string;
   enabled: boolean;
   allowedTools: string[];
 }
@@ -184,6 +265,7 @@ export interface PlatformMcpServersSnapshot {
   inheritedPlatformServers: PlatformMcpServerConfig[];
   sharedServerIds?: string[];
   effectiveServers?: PlatformEffectiveMcpServerConfig[];
+  oauthStatus?: Record<string, { personal?: PlatformMcpOAuthGrantStatus; shared?: PlatformMcpOAuthGrantStatus }>;
   mcpPolicy?: PlatformMcpPolicy;
   builtin?: PlatformBuiltinMcpEndpoint;
   securedMode: boolean;
@@ -260,6 +342,30 @@ export interface PlatformDataSource {
   testMcpServer?(input: TestPlatformMcpServerInput): Promise<TestPlatformMcpServerResult>;
   updateMcpPolicy?(input: PlatformMcpPolicy): Promise<{ mcpPolicy: PlatformMcpPolicy }>;
   listMcpProposals?(scope: 'platform' | 'project', projectId?: string | null): Promise<{ proposals: PlatformMcpProposal[] }>;
+  createMcpProposal?(input: {
+    scope: 'platform' | 'project';
+    projectId?: string | null;
+    operation: 'add' | 'update' | 'remove';
+    serverId: string;
+    config?: PlatformMcpServerConfig;
+    reason?: string;
+  }): Promise<{ proposal: PlatformMcpProposal }>;
   approveMcpProposal?(input: { id: string; scope: 'platform' | 'project'; projectId?: string | null }): Promise<{ proposal: PlatformMcpProposal }>;
   declineMcpProposal?(input: { id: string; scope: 'platform' | 'project'; projectId?: string | null }): Promise<{ proposal: PlatformMcpProposal }>;
+  getMcpCatalog?(query?: string): Promise<PlatformMcpCatalogSnapshot>;
+  previewMcpJsonImport?(input: { scope: PlatformMcpScope; projectId?: string | null; json: string }): Promise<PlatformMcpJsonImportPreview>;
+  importMcpJson?(input: { scope: PlatformMcpScope; projectId?: string | null; json: string }): Promise<PlatformMcpJsonImportResult>;
+  startMcpOAuth?(input: {
+    scope: PlatformMcpScope;
+    projectId?: string | null;
+    serverId: string;
+    grantKind?: 'per-user' | 'service-account';
+    returnPath?: string;
+  }): Promise<{ authorizationUrl: string }>;
+  disconnectMcpOAuth?(input: {
+    scope: PlatformMcpScope;
+    projectId?: string | null;
+    serverId: string;
+    grantKind?: 'per-user' | 'service-account';
+  }): Promise<{ serverId: string; grantKind: 'per-user' | 'service-account'; scope: PlatformMcpScope; removed: boolean }>;
 }

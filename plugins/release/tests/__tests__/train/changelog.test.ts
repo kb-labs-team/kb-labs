@@ -6,10 +6,13 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import type { ILLM } from '@kb-labs/sdk';
 import {
+  dryRunReleaseTrain,
   generateTrainChangelog,
+  loadTrainManifest,
   planReleaseTrain,
   renderCompatibilityMatrixMarkdown,
   sha256Hex,
+  verifyPlanSha256,
 } from '../../../src/core/train/index.js';
 
 const tempDirs: string[] = [];
@@ -164,5 +167,33 @@ describe('release train changelog — deterministic generation, fallback, & comp
       expect(result.markdown).toContain(`| ${entry.status} | ${entry.breaking ? 'yes' : 'no'} |`);
     }
     expect(result.markdown).toContain('Run kb mind rebuild');
+  });
+
+  it('preserves sealed plan.changelog range and planSha256 when changelog resolves a prior tag', async () => {
+    const { repoRoot, fromSha, toSha } = createTempRepo();
+    execSync(`git tag v2.122.0-binaries ${fromSha}`, { cwd: repoRoot });
+
+    const plan = planReleaseTrain({
+      channel: 'canary',
+      version: '2.123.0-canary.test',
+      commit: toSha,
+      repoRoot,
+    });
+    expect(verifyPlanSha256(plan)).toBe(true);
+    expect(plan.changelog.from).not.toBe('v2.122.0-binaries');
+
+    const changelog = await generateTrainChangelog({ plan, repoRoot });
+    expect(changelog.range.from).toBe('v2.122.0-binaries');
+    expect(changelog.range.to).toBe(toSha);
+
+    const reloaded = loadTrainManifest(repoRoot, plan.trainId);
+    expect(reloaded).not.toBeNull();
+    expect(reloaded!.changelog.from).toBe(plan.changelog.from);
+    expect(reloaded!.changelog.to).toBe(plan.changelog.to);
+    expect(reloaded!.changelog.sha256).toBe(changelog.changelogSha256);
+    expect(verifyPlanSha256(reloaded!)).toBe(true);
+
+    const dryRun = await dryRunReleaseTrain({ plan: reloaded!, repoRoot });
+    expect(dryRun.zeroMutations).toBe(true);
   });
 });

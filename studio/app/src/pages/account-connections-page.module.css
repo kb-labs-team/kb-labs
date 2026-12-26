@@ -1,3 +1,16 @@
+.headerActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scopeBar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
 .panel {
   background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
@@ -10,12 +23,36 @@
   padding: 16px;
 }
 
-.reservedNote {
+.reservedDetails {
   margin: 0 0 16px;
-  font-size: 13px;
-  line-height: 19px;
+}
+
+.reservedSummary {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.reservedSummary:hover {
   color: var(--text-secondary);
+}
+
+.reservedNote {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
   overflow-wrap: anywhere;
+}
+
+.quietDangerBtn {
+  color: var(--text-secondary) !important;
+}
+
+.quietDangerBtn:hover,
+.quietDangerBtn:focus-visible {
+  color: var(--error) !important;
 }
 
 .list {
@@ -94,6 +131,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-secondary);
 }
 
 .switchLabel {
@@ -112,7 +153,14 @@
 .drawerFooter {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.drawerFooterGroup {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -181,5 +229,19 @@
   .rowActions {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .headerActions :global(.ant-btn),
+  .drawerFooter :global(.ant-btn) {
+    min-height: 40px;
+  }
+
+  .drawerFooter {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .drawerFooterGroup {
+    justify-content: flex-end;
   }
 }

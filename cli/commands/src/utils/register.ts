@@ -11,7 +11,6 @@ import {
   configGroup,
   projectGroup,
   mcpGroup,
-  adapterGroup,
   workspaceGroup,
   marketplaceGroup,
   scaffoldGroup,
@@ -155,7 +154,6 @@ export function registerBuiltinSystemCommands(): void {
   registry.registerGroup(configGroup);
   registry.registerGroup(projectGroup);
   registry.registerGroup(mcpGroup);
-  registry.registerGroup(adapterGroup);
   registry.registerGroup(workspaceGroup);
   registry.registerGroup(marketplaceGroup);
   registry.registerGroup(scaffoldGroup);

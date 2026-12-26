@@ -1,0 +1,2110 @@
+{
+  "packages": [
+    {
+      "name": "@kb-labs/sdk",
+      "packageJson": "sdk/sdk/package.json",
+      "entrypoints": [
+        {
+          "subpath": ".",
+          "source": "sdk/sdk/src/index.ts",
+          "exports": [
+            {
+              "name": "ActionDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "ActionHandler",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterConfigError",
+              "kind": "value"
+            },
+            {
+              "name": "AdapterCredentialsMissingError",
+              "kind": "value"
+            },
+            {
+              "name": "AdapterMode",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterOperationError",
+              "kind": "value"
+            },
+            {
+              "name": "AdapterSlotStatus",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterUnavailableError",
+              "kind": "value"
+            },
+            {
+              "name": "ArrayFlagSchema",
+              "kind": "type"
+            },
+            {
+              "name": "ArtifactInfo",
+              "kind": "type"
+            },
+            {
+              "name": "ArtifactMeta",
+              "kind": "type"
+            },
+            {
+              "name": "ArtifactWriteOptions",
+              "kind": "type"
+            },
+            {
+              "name": "BaseDocument",
+              "kind": "type"
+            },
+            {
+              "name": "BooleanFlagSchema",
+              "kind": "type"
+            },
+            {
+              "name": "buildConfirmationSignal",
+              "kind": "value"
+            },
+            {
+              "name": "BulkOp",
+              "kind": "type"
+            },
+            {
+              "name": "BulkResult",
+              "kind": "type"
+            },
+            {
+              "name": "ciEnvironmentPreset",
+              "kind": "value"
+            },
+            {
+              "name": "ClassifiedFailure",
+              "kind": "type"
+            },
+            {
+              "name": "classifyFailure",
+              "kind": "value"
+            },
+            {
+              "name": "CleanupFn",
+              "kind": "type"
+            },
+            {
+              "name": "CliGroup",
+              "kind": "type"
+            },
+            {
+              "name": "CLIInput",
+              "kind": "type"
+            },
+            {
+              "name": "cmd",
+              "kind": "value"
+            },
+            {
+              "name": "CmdBuilder",
+              "kind": "type"
+            },
+            {
+              "name": "ColorFunction",
+              "kind": "type"
+            },
+            {
+              "name": "Colors",
+              "kind": "type"
+            },
+            {
+              "name": "combinePermissions",
+              "kind": "value"
+            },
+            {
+              "name": "combinePresets",
+              "kind": "value"
+            },
+            {
+              "name": "CommandDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "CommandError",
+              "kind": "type"
+            },
+            {
+              "name": "CommandFailure",
+              "kind": "type"
+            },
+            {
+              "name": "CommandHandler",
+              "kind": "type"
+            },
+            {
+              "name": "CommandResult",
+              "kind": "type"
+            },
+            {
+              "name": "commonErrors",
+              "kind": "value"
+            },
+            {
+              "name": "ConfirmationRequired",
+              "kind": "type"
+            },
+            {
+              "name": "confirmDestructive",
+              "kind": "value"
+            },
+            {
+              "name": "ContextForHost",
+              "kind": "type"
+            },
+            {
+              "name": "createErrorEnvelope",
+              "kind": "value"
+            },
+            {
+              "name": "createManifest",
+              "kind": "value"
+            },
+            {
+              "name": "createTestContext",
+              "kind": "value"
+            },
+            {
+              "name": "CreateTestContextOptions",
+              "kind": "type"
+            },
+            {
+              "name": "createTool",
+              "kind": "value"
+            },
+            {
+              "name": "decideRetry",
+              "kind": "value"
+            },
+            {
+              "name": "DEFAULT_TRANSIENT_RETRY_POLICY",
+              "kind": "value"
+            },
+            {
+              "name": "defineAction",
+              "kind": "value"
+            },
+            {
+              "name": "defineCommand",
+              "kind": "value"
+            },
+            {
+              "name": "defineCommandFlags",
+              "kind": "value"
+            },
+            {
+              "name": "DefinedJob",
+              "kind": "type"
+            },
+            {
+              "name": "defineEnv",
+              "kind": "value"
+            },
+            {
+              "name": "defineError",
+              "kind": "value"
+            },
+            {
+              "name": "defineEventStream",
+              "kind": "value"
+            },
+            {
+              "name": "defineFlags",
+              "kind": "value"
+            },
+            {
+              "name": "defineHandler",
+              "kind": "value"
+            },
+            {
+              "name": "defineJob",
+              "kind": "value"
+            },
+            {
+              "name": "defineManifest",
+              "kind": "value"
+            },
+            {
+              "name": "defineMessage",
+              "kind": "value"
+            },
+            {
+              "name": "defineRoute",
+              "kind": "value"
+            },
+            {
+              "name": "defineWebhook",
+              "kind": "value"
+            },
+            {
+              "name": "defineWebSocket",
+              "kind": "value"
+            },
+            {
+              "name": "DegradedLevel",
+              "kind": "type"
+            },
+            {
+              "name": "DegradedOptions",
+              "kind": "type"
+            },
+            {
+              "name": "DegradedStatus",
+              "kind": "type"
+            },
+            {
+              "name": "DELETE",
+              "kind": "value"
+            },
+            {
+              "name": "deriveProjectId",
+              "kind": "value"
+            },
+            {
+              "name": "DestructiveAction",
+              "kind": "type"
+            },
+            {
+              "name": "DestructiveSeverity",
+              "kind": "type"
+            },
+            {
+              "name": "discoverSubRepoPaths",
+              "kind": "value"
+            },
+            {
+              "name": "displayArtifacts",
+              "kind": "value"
+            },
+            {
+              "name": "displayArtifactsCompact",
+              "kind": "value"
+            },
+            {
+              "name": "displaySingleArtifact",
+              "kind": "value"
+            },
+            {
+              "name": "DocumentFilter",
+              "kind": "type"
+            },
+            {
+              "name": "DocumentUpdate",
+              "kind": "type"
+            },
+            {
+              "name": "EnsureCollectionOpts",
+              "kind": "type"
+            },
+            {
+              "name": "EnvDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "EnvSchema",
+              "kind": "type"
+            },
+            {
+              "name": "ErrorDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "ErrorDefinitions",
+              "kind": "type"
+            },
+            {
+              "name": "errorResult",
+              "kind": "value"
+            },
+            {
+              "name": "EventStreamDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "EventStreamHandler",
+              "kind": "type"
+            },
+            {
+              "name": "ExampleCase",
+              "kind": "type"
+            },
+            {
+              "name": "ExecOptions",
+              "kind": "type"
+            },
+            {
+              "name": "ExecResult",
+              "kind": "type"
+            },
+            {
+              "name": "ExecutionTarget",
+              "kind": "type"
+            },
+            {
+              "name": "ExtractHostContext",
+              "kind": "type"
+            },
+            {
+              "name": "FailureClassificationContext",
+              "kind": "type"
+            },
+            {
+              "name": "FailureInfo",
+              "kind": "type"
+            },
+            {
+              "name": "FailureKind",
+              "kind": "type"
+            },
+            {
+              "name": "FailureSource",
+              "kind": "type"
+            },
+            {
+              "name": "FeedbackRecord",
+              "kind": "type"
+            },
+            {
+              "name": "FeedbackType",
+              "kind": "type"
+            },
+            {
+              "name": "FileFeedbackStore",
+              "kind": "value"
+            },
+            {
+              "name": "FileFeedbackStoreOptions",
+              "kind": "type"
+            },
+            {
+              "name": "FileHistoryStore",
+              "kind": "value"
+            },
+            {
+              "name": "FileHistoryStoreOptions",
+              "kind": "type"
+            },
+            {
+              "name": "FilterOperators",
+              "kind": "type"
+            },
+            {
+              "name": "FindOptions",
+              "kind": "type"
+            },
+            {
+              "name": "findRegisteredProjectContainingPathSync",
+              "kind": "value"
+            },
+            {
+              "name": "findRepoRoot",
+              "kind": "value"
+            },
+            {
+              "name": "FlagSchema",
+              "kind": "type"
+            },
+            {
+              "name": "FlagSchemaDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "FlagSchemaWithInfer",
+              "kind": "type"
+            },
+            {
+              "name": "FlagType",
+              "kind": "type"
+            },
+            {
+              "name": "FlagValidationError",
+              "kind": "type"
+            },
+            {
+              "name": "formatCommandHelp",
+              "kind": "value"
+            },
+            {
+              "name": "formatError",
+              "kind": "value"
+            },
+            {
+              "name": "fullEnvPreset",
+              "kind": "value"
+            },
+            {
+              "name": "generateExamples",
+              "kind": "value"
+            },
+            {
+              "name": "GET",
+              "kind": "value"
+            },
+            {
+              "name": "getAdapterStatus",
+              "kind": "value"
+            },
+            {
+              "name": "getAdapterStatusFor",
+              "kind": "value"
+            },
+            {
+              "name": "getDegradedStatus",
+              "kind": "value"
+            },
+            {
+              "name": "getHostServiceAddress",
+              "kind": "value"
+            },
+            {
+              "name": "getLLMTier",
+              "kind": "value"
+            },
+            {
+              "name": "getMonitoringSnapshot",
+              "kind": "value"
+            },
+            {
+              "name": "gitWorkflowPreset",
+              "kind": "value"
+            },
+            {
+              "name": "group",
+              "kind": "value"
+            },
+            {
+              "name": "handleError",
+              "kind": "value"
+            },
+            {
+              "name": "Handler",
+              "kind": "type"
+            },
+            {
+              "name": "HandlerDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "HandlerRef",
+              "kind": "type"
+            },
+            {
+              "name": "HistoryFindOptions",
+              "kind": "type"
+            },
+            {
+              "name": "HistoryRecord",
+              "kind": "type"
+            },
+            {
+              "name": "HostContext",
+              "kind": "type"
+            },
+            {
+              "name": "HostServiceAddressError",
+              "kind": "value"
+            },
+            {
+              "name": "HostServiceEnvironment",
+              "kind": "type"
+            },
+            {
+              "name": "HostServiceId",
+              "kind": "type"
+            },
+            {
+              "name": "HostType",
+              "kind": "type"
+            },
+            {
+              "name": "IAnalytics",
+              "kind": "type"
+            },
+            {
+              "name": "IArtifacts",
+              "kind": "type"
+            },
+            {
+              "name": "ICache",
+              "kind": "type"
+            },
+            {
+              "name": "IDocumentDatabase",
+              "kind": "type"
+            },
+            {
+              "name": "IDocumentTransaction",
+              "kind": "type"
+            },
+            {
+              "name": "IEmbeddings",
+              "kind": "type"
+            },
+            {
+              "name": "IFeedbackStore",
+              "kind": "type"
+            },
+            {
+              "name": "IHistoryStore",
+              "kind": "type"
+            },
+            {
+              "name": "IKVStore",
+              "kind": "type"
+            },
+            {
+              "name": "ILLM",
+              "kind": "type"
+            },
+            {
+              "name": "ILogger",
+              "kind": "type"
+            },
+            {
+              "name": "IMcpClient",
+              "kind": "type"
+            },
+            {
+              "name": "IndexSpec",
+              "kind": "type"
+            },
+            {
+              "name": "InferFlags",
+              "kind": "type"
+            },
+            {
+              "name": "infoResult",
+              "kind": "value"
+            },
+            {
+              "name": "INotifierChannel",
+              "kind": "type"
+            },
+            {
+              "name": "isCacheAvailable",
+              "kind": "value"
+            },
+            {
+              "name": "isCLIHost",
+              "kind": "value"
+            },
+            {
+              "name": "isDocumentDatabaseAvailable",
+              "kind": "value"
+            },
+            {
+              "name": "isEmbeddingsAvailable",
+              "kind": "value"
+            },
+            {
+              "name": "IServiceTransport",
+              "kind": "type"
+            },
+            {
+              "name": "isKVStoreAvailable",
+              "kind": "value"
+            },
+            {
+              "name": "isLLMAvailable",
+              "kind": "value"
+            },
+            {
+              "name": "isPlatformConfigured",
+              "kind": "value"
+            },
+            {
+              "name": "isRESTHost",
+              "kind": "value"
+            },
+            {
+              "name": "IStorage",
+              "kind": "type"
+            },
+            {
+              "name": "isVectorStoreAvailable",
+              "kind": "value"
+            },
+            {
+              "name": "isWebhookHost",
+              "kind": "value"
+            },
+            {
+              "name": "isWorkflowHost",
+              "kind": "value"
+            },
+            {
+              "name": "isWSHost",
+              "kind": "value"
+            },
+            {
+              "name": "IVectorStore",
+              "kind": "type"
+            },
+            {
+              "name": "JobDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "JobHandler",
+              "kind": "type"
+            },
+            {
+              "name": "JobInput",
+              "kind": "type"
+            },
+            {
+              "name": "kbPlatformPreset",
+              "kind": "value"
+            },
+            {
+              "name": "ListData",
+              "kind": "type"
+            },
+            {
+              "name": "ListItem",
+              "kind": "type"
+            },
+            {
+              "name": "llmAccessPreset",
+              "kind": "value"
+            },
+            {
+              "name": "LLMCapabilityOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMMessage",
+              "kind": "type"
+            },
+            {
+              "name": "LLMOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMProtocolCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "LLMReasoningEffort",
+              "kind": "type"
+            },
+            {
+              "name": "LLMResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LLMTier",
+              "kind": "type"
+            },
+            {
+              "name": "LLMTool",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCall",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallResponse",
+              "kind": "type"
+            },
+            {
+              "name": "Loader",
+              "kind": "type"
+            },
+            {
+              "name": "ManifestV3",
+              "kind": "type"
+            },
+            {
+              "name": "McpChangeProposalInput",
+              "kind": "type"
+            },
+            {
+              "name": "McpClientScope",
+              "kind": "type"
+            },
+            {
+              "name": "McpProposalOperation",
+              "kind": "type"
+            },
+            {
+              "name": "McpProposalReceipt",
+              "kind": "type"
+            },
+            {
+              "name": "McpServerDefinitionInput",
+              "kind": "type"
+            },
+            {
+              "name": "McpServerSummary",
+              "kind": "type"
+            },
+            {
+              "name": "McpToolCallInput",
+              "kind": "type"
+            },
+            {
+              "name": "McpToolCallResult",
+              "kind": "type"
+            },
+            {
+              "name": "McpToolInfo",
+              "kind": "type"
+            },
+            {
+              "name": "McpToolPage",
+              "kind": "type"
+            },
+            {
+              "name": "McpToolSearchInput",
+              "kind": "type"
+            },
+            {
+              "name": "MemoryFeedbackStore",
+              "kind": "value"
+            },
+            {
+              "name": "MemoryHistoryStore",
+              "kind": "value"
+            },
+            {
+              "name": "mergeCliGroups",
+              "kind": "value"
+            },
+            {
+              "name": "MessageBuilder",
+              "kind": "value"
+            },
+            {
+              "name": "MessageRouter",
+              "kind": "value"
+            },
+            {
+              "name": "MetricData",
+              "kind": "type"
+            },
+            {
+              "name": "metricsList",
+              "kind": "value"
+            },
+            {
+              "name": "minimalPreset",
+              "kind": "value"
+            },
+            {
+              "name": "MonitoringOptions",
+              "kind": "type"
+            },
+            {
+              "name": "MonitoringSnapshot",
+              "kind": "type"
+            },
+            {
+              "name": "normalizeStudioNavigationSection",
+              "kind": "value"
+            },
+            {
+              "name": "NotificationAudience",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationCapability",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationEvent",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationFilter",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationSeverity",
+              "kind": "type"
+            },
+            {
+              "name": "NotifierDeliveryEvent",
+              "kind": "type"
+            },
+            {
+              "name": "npmPublishPreset",
+              "kind": "value"
+            },
+            {
+              "name": "NumberFlagSchema",
+              "kind": "type"
+            },
+            {
+              "name": "OutputSection",
+              "kind": "type"
+            },
+            {
+              "name": "parseEnvFromRuntime",
+              "kind": "value"
+            },
+            {
+              "name": "parseJsonc",
+              "kind": "value"
+            },
+            {
+              "name": "PATCH",
+              "kind": "value"
+            },
+            {
+              "name": "PermissionPreset",
+              "kind": "type"
+            },
+            {
+              "name": "PermissionSpec",
+              "kind": "type"
+            },
+            {
+              "name": "PlatformConfigError",
+              "kind": "value"
+            },
+            {
+              "name": "PlatformServices",
+              "kind": "type"
+            },
+            {
+              "name": "PluginAPI",
+              "kind": "type"
+            },
+            {
+              "name": "PluginCommandContextV3",
+              "kind": "type"
+            },
+            {
+              "name": "PluginContextDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "PluginContextV3",
+              "kind": "type"
+            },
+            {
+              "name": "PluginError",
+              "kind": "value"
+            },
+            {
+              "name": "PluginHandlerUIFacade",
+              "kind": "type"
+            },
+            {
+              "name": "PluginId",
+              "kind": "type"
+            },
+            {
+              "name": "POST",
+              "kind": "value"
+            },
+            {
+              "name": "PresetBuilder",
+              "kind": "type"
+            },
+            {
+              "name": "presets",
+              "kind": "value"
+            },
+            {
+              "name": "ProjectEntry",
+              "kind": "type"
+            },
+            {
+              "name": "ProjectOpts",
+              "kind": "type"
+            },
+            {
+              "name": "ProjectServiceConnectionInfo",
+              "kind": "type"
+            },
+            {
+              "name": "PUT",
+              "kind": "value"
+            },
+            {
+              "name": "renderDestructiveMessage",
+              "kind": "value"
+            },
+            {
+              "name": "requireProjectContext",
+              "kind": "value"
+            },
+            {
+              "name": "resolveRuntimeStatePath",
+              "kind": "value"
+            },
+            {
+              "name": "RestBase",
+              "kind": "type"
+            },
+            {
+              "name": "RestInput",
+              "kind": "type"
+            },
+            {
+              "name": "rethrowForRest",
+              "kind": "value"
+            },
+            {
+              "name": "RetryDecision",
+              "kind": "type"
+            },
+            {
+              "name": "RetryPolicyConfig",
+              "kind": "type"
+            },
+            {
+              "name": "RetrySafety",
+              "kind": "type"
+            },
+            {
+              "name": "RichSectionItem",
+              "kind": "type"
+            },
+            {
+              "name": "RouteDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "RouteHandler",
+              "kind": "type"
+            },
+            {
+              "name": "RuntimeAPI",
+              "kind": "type"
+            },
+            {
+              "name": "SafeValidationResult",
+              "kind": "type"
+            },
+            {
+              "name": "SectionContent",
+              "kind": "type"
+            },
+            {
+              "name": "sectionHeader",
+              "kind": "value"
+            },
+            {
+              "name": "SectionItem",
+              "kind": "type"
+            },
+            {
+              "name": "SelectData",
+              "kind": "type"
+            },
+            {
+              "name": "SelectOptionItem",
+              "kind": "type"
+            },
+            {
+              "name": "SemVer",
+              "kind": "type"
+            },
+            {
+              "name": "ServiceConnectionInfo",
+              "kind": "type"
+            },
+            {
+              "name": "ServiceListenAddress",
+              "kind": "type"
+            },
+            {
+              "name": "ServiceTransportHealth",
+              "kind": "type"
+            },
+            {
+              "name": "ServiceTransportRequest",
+              "kind": "type"
+            },
+            {
+              "name": "ServiceTransportResponse",
+              "kind": "type"
+            },
+            {
+              "name": "ServiceTransportStream",
+              "kind": "type"
+            },
+            {
+              "name": "SetOpts",
+              "kind": "type"
+            },
+            {
+              "name": "ShellAPI",
+              "kind": "type"
+            },
+            {
+              "name": "sideBorderBox",
+              "kind": "value"
+            },
+            {
+              "name": "SideBorderBoxOptions",
+              "kind": "type"
+            },
+            {
+              "name": "SideBoxOptions",
+              "kind": "type"
+            },
+            {
+              "name": "SignalOpts",
+              "kind": "type"
+            },
+            {
+              "name": "statusLine",
+              "kind": "value"
+            },
+            {
+              "name": "StringFlagSchema",
+              "kind": "type"
+            },
+            {
+              "name": "STUDIO_NAVIGATION_SECTIONS",
+              "kind": "value"
+            },
+            {
+              "name": "StudioConfig",
+              "kind": "type"
+            },
+            {
+              "name": "StudioMenuEntry",
+              "kind": "type"
+            },
+            {
+              "name": "StudioNavigationConfig",
+              "kind": "type"
+            },
+            {
+              "name": "StudioNavigationSection",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPageEntry",
+              "kind": "type"
+            },
+            {
+              "name": "successResult",
+              "kind": "value"
+            },
+            {
+              "name": "TableData",
+              "kind": "type"
+            },
+            {
+              "name": "TableRow",
+              "kind": "type"
+            },
+            {
+              "name": "TimingTracker",
+              "kind": "value"
+            },
+            {
+              "name": "toErrorEnvelope",
+              "kind": "value"
+            },
+            {
+              "name": "ToolDefinitionShape",
+              "kind": "type"
+            },
+            {
+              "name": "ToolShape",
+              "kind": "type"
+            },
+            {
+              "name": "ToolSpec",
+              "kind": "type"
+            },
+            {
+              "name": "trackAnalyticsEvent",
+              "kind": "value"
+            },
+            {
+              "name": "TypedSender",
+              "kind": "type"
+            },
+            {
+              "name": "UIFacade",
+              "kind": "type"
+            },
+            {
+              "name": "useActivity",
+              "kind": "value"
+            },
+            {
+              "name": "useAnalytics",
+              "kind": "value"
+            },
+            {
+              "name": "useCache",
+              "kind": "value"
+            },
+            {
+              "name": "useConfig",
+              "kind": "value"
+            },
+            {
+              "name": "useDocumentDatabase",
+              "kind": "value"
+            },
+            {
+              "name": "useEmbeddings",
+              "kind": "value"
+            },
+            {
+              "name": "useEnv",
+              "kind": "value"
+            },
+            {
+              "name": "useKVStore",
+              "kind": "value"
+            },
+            {
+              "name": "useLLM",
+              "kind": "value"
+            },
+            {
+              "name": "UseLLMOptions",
+              "kind": "type"
+            },
+            {
+              "name": "useLoader",
+              "kind": "value"
+            },
+            {
+              "name": "useLogger",
+              "kind": "value"
+            },
+            {
+              "name": "useLoggerWithContext",
+              "kind": "value"
+            },
+            {
+              "name": "useMcp",
+              "kind": "value"
+            },
+            {
+              "name": "usePlatform",
+              "kind": "value"
+            },
+            {
+              "name": "useStorage",
+              "kind": "value"
+            },
+            {
+              "name": "useVectorStore",
+              "kind": "value"
+            },
+            {
+              "name": "validationError",
+              "kind": "value"
+            },
+            {
+              "name": "ValidationResult",
+              "kind": "type"
+            },
+            {
+              "name": "vectorStorePreset",
+              "kind": "value"
+            },
+            {
+              "name": "warningResult",
+              "kind": "value"
+            },
+            {
+              "name": "webhook",
+              "kind": "value"
+            },
+            {
+              "name": "WebhookDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "WebhookHandler",
+              "kind": "type"
+            },
+            {
+              "name": "WebSocketDefinition",
+              "kind": "type"
+            },
+            {
+              "name": "WebSocketHandler",
+              "kind": "type"
+            },
+            {
+              "name": "WebSocketHostContext",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceInfo",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceMaterializeRequest",
+              "kind": "type"
+            },
+            {
+              "name": "WsBase",
+              "kind": "type"
+            },
+            {
+              "name": "WSInput",
+              "kind": "type"
+            },
+            {
+              "name": "WSLifecycleEvent",
+              "kind": "type"
+            },
+            {
+              "name": "WSMessage",
+              "kind": "type"
+            },
+            {
+              "name": "WSSender",
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "subpath": "./adapters",
+          "source": "sdk/sdk/src/adapters/index.ts",
+          "exports": [
+            {
+              "name": "AdapterCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterDependency",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterExtension",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterFactory",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterManifest",
+              "kind": "type"
+            },
+            {
+              "name": "AdapterType",
+              "kind": "type"
+            },
+            {
+              "name": "AnalyticsContext",
+              "kind": "type"
+            },
+            {
+              "name": "AnalyticsEvent",
+              "kind": "type"
+            },
+            {
+              "name": "AnalyticsPersistence",
+              "kind": "type"
+            },
+            {
+              "name": "ArtifactMeta",
+              "kind": "type"
+            },
+            {
+              "name": "ArtifactWriteOptions",
+              "kind": "type"
+            },
+            {
+              "name": "AttachWorkspaceRequest",
+              "kind": "type"
+            },
+            {
+              "name": "BaseDocument",
+              "kind": "type"
+            },
+            {
+              "name": "BufferStatus",
+              "kind": "type"
+            },
+            {
+              "name": "BulkOp",
+              "kind": "type"
+            },
+            {
+              "name": "BulkResult",
+              "kind": "type"
+            },
+            {
+              "name": "CaptureSnapshotRequest",
+              "kind": "type"
+            },
+            {
+              "name": "classifyFailure",
+              "kind": "value"
+            },
+            {
+              "name": "CommittedLogIngestItem",
+              "kind": "type"
+            },
+            {
+              "name": "CommittedLogIngestResult",
+              "kind": "type"
+            },
+            {
+              "name": "CreateEnvironmentRequest",
+              "kind": "type"
+            },
+            {
+              "name": "DailyStats",
+              "kind": "type"
+            },
+            {
+              "name": "decideRetry",
+              "kind": "value"
+            },
+            {
+              "name": "DEFAULT_TRANSIENT_RETRY_POLICY",
+              "kind": "value"
+            },
+            {
+              "name": "defineAdapterManifest",
+              "kind": "value"
+            },
+            {
+              "name": "DlqStatus",
+              "kind": "type"
+            },
+            {
+              "name": "DocumentFilter",
+              "kind": "type"
+            },
+            {
+              "name": "DocumentUpdate",
+              "kind": "type"
+            },
+            {
+              "name": "EmbeddingUsageResult",
+              "kind": "type"
+            },
+            {
+              "name": "EnsureCollectionOpts",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentEndpoint",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentExecutionPolicy",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentExecutionStream",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentLease",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentProviderCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentProvisioningError",
+              "kind": "value"
+            },
+            {
+              "name": "EnvironmentProvisioningFailureCause",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentResources",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentStatus",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentStatusResult",
+              "kind": "type"
+            },
+            {
+              "name": "EnvironmentTeardownError",
+              "kind": "value"
+            },
+            {
+              "name": "EventHandler",
+              "kind": "type"
+            },
+            {
+              "name": "EventsQuery",
+              "kind": "type"
+            },
+            {
+              "name": "EventsResponse",
+              "kind": "type"
+            },
+            {
+              "name": "EventsStats",
+              "kind": "type"
+            },
+            {
+              "name": "FilterOperators",
+              "kind": "type"
+            },
+            {
+              "name": "FindOptions",
+              "kind": "type"
+            },
+            {
+              "name": "generateLogId",
+              "kind": "value"
+            },
+            {
+              "name": "IAnalytics",
+              "kind": "type"
+            },
+            {
+              "name": "IArtifacts",
+              "kind": "type"
+            },
+            {
+              "name": "ICache",
+              "kind": "type"
+            },
+            {
+              "name": "IConfig",
+              "kind": "type"
+            },
+            {
+              "name": "IDisposable",
+              "kind": "type"
+            },
+            {
+              "name": "IDocumentDatabase",
+              "kind": "type"
+            },
+            {
+              "name": "IDocumentTransaction",
+              "kind": "type"
+            },
+            {
+              "name": "IEmbeddings",
+              "kind": "type"
+            },
+            {
+              "name": "IEnvironmentProvider",
+              "kind": "type"
+            },
+            {
+              "name": "IEventBus",
+              "kind": "type"
+            },
+            {
+              "name": "IInvoke",
+              "kind": "type"
+            },
+            {
+              "name": "IKVStore",
+              "kind": "type"
+            },
+            {
+              "name": "ILLM",
+              "kind": "type"
+            },
+            {
+              "name": "ILLMRouter",
+              "kind": "type"
+            },
+            {
+              "name": "ILogBuffer",
+              "kind": "type"
+            },
+            {
+              "name": "ILogger",
+              "kind": "type"
+            },
+            {
+              "name": "ILogIngestor",
+              "kind": "type"
+            },
+            {
+              "name": "ILogPersistence",
+              "kind": "type"
+            },
+            {
+              "name": "ILogReader",
+              "kind": "type"
+            },
+            {
+              "name": "ILogRingBuffer",
+              "kind": "type"
+            },
+            {
+              "name": "IndexSpec",
+              "kind": "type"
+            },
+            {
+              "name": "InMemoryCache",
+              "kind": "value"
+            },
+            {
+              "name": "INotifier",
+              "kind": "type"
+            },
+            {
+              "name": "INotifierChannel",
+              "kind": "type"
+            },
+            {
+              "name": "InvokeRequest",
+              "kind": "type"
+            },
+            {
+              "name": "InvokeResponse",
+              "kind": "type"
+            },
+            {
+              "name": "IPluginAnalytics",
+              "kind": "type"
+            },
+            {
+              "name": "isDisposable",
+              "kind": "value"
+            },
+            {
+              "name": "ISnapshotManager",
+              "kind": "type"
+            },
+            {
+              "name": "ISnapshotProvider",
+              "kind": "type"
+            },
+            {
+              "name": "isTierHigher",
+              "kind": "value"
+            },
+            {
+              "name": "isTierLower",
+              "kind": "value"
+            },
+            {
+              "name": "IStorage",
+              "kind": "type"
+            },
+            {
+              "name": "IVectorStore",
+              "kind": "type"
+            },
+            {
+              "name": "IWorkspaceProvider",
+              "kind": "type"
+            },
+            {
+              "name": "LLMAdapterBinding",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCacheCapability",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCacheDecisionTrace",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCacheMode",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCachePolicy",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCacheScope",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCapability",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCapabilityOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMExecutionPolicy",
+              "kind": "type"
+            },
+            {
+              "name": "LLMMessage",
+              "kind": "type"
+            },
+            {
+              "name": "LLMOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMProtocolCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "LLMReasoningEffort",
+              "kind": "type"
+            },
+            {
+              "name": "LLMResolution",
+              "kind": "type"
+            },
+            {
+              "name": "LLMResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LLMStreamCapability",
+              "kind": "type"
+            },
+            {
+              "name": "LLMStreamMode",
+              "kind": "type"
+            },
+            {
+              "name": "LLMStreamPolicy",
+              "kind": "type"
+            },
+            {
+              "name": "LLMTier",
+              "kind": "type"
+            },
+            {
+              "name": "LLMTool",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCall",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LOG_CONTEXT_FIELDS",
+              "kind": "value"
+            },
+            {
+              "name": "LogCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "LogContextField",
+              "kind": "type"
+            },
+            {
+              "name": "LogLevel",
+              "kind": "type"
+            },
+            {
+              "name": "LogPersistenceConfig",
+              "kind": "type"
+            },
+            {
+              "name": "LogQuery",
+              "kind": "type"
+            },
+            {
+              "name": "LogQueryOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LogQueryResult",
+              "kind": "type"
+            },
+            {
+              "name": "LogRecord",
+              "kind": "type"
+            },
+            {
+              "name": "LogRetentionPolicy",
+              "kind": "type"
+            },
+            {
+              "name": "LogRingBufferConfig",
+              "kind": "type"
+            },
+            {
+              "name": "LogSearchOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LogSearchResult",
+              "kind": "type"
+            },
+            {
+              "name": "LogStats",
+              "kind": "type"
+            },
+            {
+              "name": "MaterializeWorkspaceRequest",
+              "kind": "type"
+            },
+            {
+              "name": "MemoryCache",
+              "kind": "value"
+            },
+            {
+              "name": "NotificationAudience",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationCapability",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationEvent",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationFilter",
+              "kind": "type"
+            },
+            {
+              "name": "NotificationSeverity",
+              "kind": "type"
+            },
+            {
+              "name": "NotifierDeliveryEvent",
+              "kind": "type"
+            },
+            {
+              "name": "PlatformDataContext",
+              "kind": "type"
+            },
+            {
+              "name": "PluginAnalyticsDailyQuery",
+              "kind": "type"
+            },
+            {
+              "name": "Projection",
+              "kind": "type"
+            },
+            {
+              "name": "ProjectOpts",
+              "kind": "type"
+            },
+            {
+              "name": "ReservedEnvironment",
+              "kind": "type"
+            },
+            {
+              "name": "ReserveEnvironmentRequest",
+              "kind": "type"
+            },
+            {
+              "name": "resolvePlatformDataRoot",
+              "kind": "value"
+            },
+            {
+              "name": "resolveRuntimeStatePath",
+              "kind": "value"
+            },
+            {
+              "name": "RestoreSnapshotRequest",
+              "kind": "type"
+            },
+            {
+              "name": "RestoreSnapshotResult",
+              "kind": "type"
+            },
+            {
+              "name": "SetOpts",
+              "kind": "type"
+            },
+            {
+              "name": "SignalOpts",
+              "kind": "type"
+            },
+            {
+              "name": "SnapshotDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "SnapshotGarbageCollectRequest",
+              "kind": "type"
+            },
+            {
+              "name": "SnapshotGarbageCollectResult",
+              "kind": "type"
+            },
+            {
+              "name": "SnapshotProviderCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "SnapshotStatus",
+              "kind": "type"
+            },
+            {
+              "name": "SnapshotStatusResult",
+              "kind": "type"
+            },
+            {
+              "name": "StartEnvironmentRequest",
+              "kind": "type"
+            },
+            {
+              "name": "StatsQuery",
+              "kind": "type"
+            },
+            {
+              "name": "StorageMetadata",
+              "kind": "type"
+            },
+            {
+              "name": "TIER_ORDER",
+              "kind": "value"
+            },
+            {
+              "name": "Unsubscribe",
+              "kind": "type"
+            },
+            {
+              "name": "UseLLMOptions",
+              "kind": "type"
+            },
+            {
+              "name": "VectorFilter",
+              "kind": "type"
+            },
+            {
+              "name": "VectorRecord",
+              "kind": "type"
+            },
+            {
+              "name": "VectorSearchResult",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceAttachment",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceCleanupResult",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceMount",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspacePatchExport",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspacePatchExportRequest",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceProgressEvent",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceProviderCapabilities",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceStatus",
+              "kind": "type"
+            },
+            {
+              "name": "WorkspaceStatusResult",
+              "kind": "type"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@kb-labs/platform-client",
+      "packageJson": "sdk/platform-client/package.json",
+      "entrypoints": [
+        {
+          "subpath": ".",
+          "source": "sdk/platform-client/src/index.ts",
+          "exports": [
+            {
+              "name": "ActivityAction",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityActionDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityAnswerInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityChangesResult",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityClient",
+              "kind": "value"
+            },
+            {
+              "name": "ActivityControlInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityCreateInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityEvent",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityFilters",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityInteraction",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityNotification",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityOpenInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityPageInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityReadResult",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityReceipt",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityRecord",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityReference",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityRequestError",
+              "kind": "value"
+            },
+            {
+              "name": "ActivitySnapshot",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityUpdateInput",
+              "kind": "type"
+            },
+            {
+              "name": "AnalyticsProxy",
+              "kind": "value"
+            },
+            {
+              "name": "assertSenderCloudSyncAllowed",
+              "kind": "value"
+            },
+            {
+              "name": "CacheProxy",
+              "kind": "value"
+            },
+            {
+              "name": "filterSenderCloudMetadataPaths",
+              "kind": "value"
+            },
+            {
+              "name": "isAllowedSenderCloudMetadataPath",
+              "kind": "value"
+            },
+            {
+              "name": "isLoopbackEndpoint",
+              "kind": "value"
+            },
+            {
+              "name": "KBPlatform",
+              "kind": "value"
+            },
+            {
+              "name": "KBPlatformOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMProxy",
+              "kind": "value"
+            },
+            {
+              "name": "LLMResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallResponse",
+              "kind": "type"
+            },
+            {
+              "name": "resolveEffectiveResidency",
+              "kind": "value"
+            },
+            {
+              "name": "TelemetryEvent",
+              "kind": "type"
+            },
+            {
+              "name": "UxResult",
+              "kind": "type"
+            },
+            {
+              "name": "VectorStoreProxy",
+              "kind": "value"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

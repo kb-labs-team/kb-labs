@@ -4,6 +4,20 @@ import { resolvePluginApiPath } from './project-api-path.js';
 
 // ─── Shared REST Fetch Client ────────────────────────────────────────
 
+/**
+ * Optional auth-aware fetch adapter registered by the Studio host shell so
+ * `studioFetch`, `useData`, and `useMutateData` inherit session cookies, CSRF
+ * headers, and single-flight 401 token refresh without coupling
+ * `@kb-labs/studio-hooks` to app internals.
+ */
+export type StudioFetchAdapter = (url: string, init?: RequestInit) => Promise<Response>;
+
+let registeredFetchAdapter: StudioFetchAdapter | null = null;
+
+export function setStudioFetchAdapter(adapter: StudioFetchAdapter | null): void {
+  registeredFetchAdapter = adapter;
+}
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const CSRF_COOKIE_NAMES = ['kb_csrf', 'csrf-token'] as const;
 
@@ -290,7 +304,7 @@ export async function studioFetch<T = unknown>(
     }
   }
 
-  const doFetch = fetchImpl ?? globalThis.fetch;
+  const doFetch = fetchImpl ?? registeredFetchAdapter ?? globalThis.fetch;
   const res = await doFetch(url, {
     ...requestInit,
     method,

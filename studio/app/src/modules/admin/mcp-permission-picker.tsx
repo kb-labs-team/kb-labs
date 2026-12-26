@@ -11,7 +11,7 @@
  */
 
 import * as React from 'react';
-import { UIButton, UICheckbox, UIInput } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICheckbox, UIInput, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import styles from './mcp-permission-picker.module.css';
 
@@ -288,11 +288,13 @@ export function McpPermissionPicker({
           {items.map((opt) => {
             const checked = selectedSet.has(opt.value);
             return (
-              <label
+              <UITooltip
                 key={opt.value}
-                className={checked ? `${styles.item} ${styles.itemChecked}` : styles.item}
                 title={opt.description || opt.meta || opt.value}
               >
+                <label
+                  className={checked ? `${styles.item} ${styles.itemChecked}` : styles.item}
+                >
                 <span className={styles.checkboxWrap}>
                   <UICheckbox
                     checked={checked}
@@ -307,6 +309,7 @@ export function McpPermissionPicker({
                   )}
                 </span>
               </label>
+              </UITooltip>
             );
           })}
         </div>

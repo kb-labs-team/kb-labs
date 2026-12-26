@@ -11,9 +11,13 @@ import type {
   PlatformAdaptersSnapshot,
   PlatformConfigWithMeta,
   PlatformDataSource,
+  PlatformMcpCatalogSnapshot,
+  PlatformMcpJsonImportPreview,
+  PlatformMcpJsonImportResult,
   PlatformMcpPolicy,
   PlatformMcpProposal,
   PlatformMcpScope,
+  PlatformMcpServerConfig,
   PlatformMcpServersSnapshot,
   PlatformPendingRestart,
   PlatformRestartOperation,
@@ -161,6 +165,101 @@ export class HttpPlatformSource implements PlatformDataSource {
       {
         method: 'POST',
         data: { scope: input.scope, ...(input.projectId ? { projectId: input.projectId } : {}) },
+      },
+    );
+  }
+
+  async createMcpProposal(input: {
+    scope: 'platform' | 'project';
+    projectId?: string | null;
+    operation: 'add' | 'update' | 'remove';
+    serverId: string;
+    config?: PlatformMcpServerConfig;
+    reason?: string;
+  }): Promise<{ proposal: PlatformMcpProposal }> {
+    return this.client.fetch<{ proposal: PlatformMcpProposal }>('/platform/mcp/proposals', {
+      method: 'POST',
+      data: {
+        scope: input.scope,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        operation: input.operation,
+        serverId: input.serverId,
+        ...(input.config ? { config: input.config } : {}),
+        ...(input.reason ? { reason: input.reason } : {}),
+      },
+    });
+  }
+
+  async getMcpCatalog(query?: string): Promise<PlatformMcpCatalogSnapshot> {
+    return this.client.fetch<PlatformMcpCatalogSnapshot>('/platform/mcp/catalog', {
+      params: query ? { q: query } : undefined,
+    });
+  }
+
+  async previewMcpJsonImport(input: {
+    scope: PlatformMcpScope;
+    projectId?: string | null;
+    json: string;
+  }): Promise<PlatformMcpJsonImportPreview> {
+    return this.client.fetch<PlatformMcpJsonImportPreview>('/platform/mcp/import/preview', {
+      method: 'POST',
+      data: {
+        scope: input.scope,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        json: input.json,
+      },
+    });
+  }
+
+  async importMcpJson(input: {
+    scope: PlatformMcpScope;
+    projectId?: string | null;
+    json: string;
+  }): Promise<PlatformMcpJsonImportResult> {
+    return this.client.fetch<PlatformMcpJsonImportResult>('/platform/mcp/import', {
+      method: 'POST',
+      data: {
+        scope: input.scope,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        json: input.json,
+      },
+    });
+  }
+
+  async startMcpOAuth(input: {
+    scope: PlatformMcpScope;
+    projectId?: string | null;
+    serverId: string;
+    grantKind?: 'per-user' | 'service-account';
+    returnPath?: string;
+  }): Promise<{ authorizationUrl: string }> {
+    return this.client.fetch<{ authorizationUrl: string }>('/platform/mcp/oauth/start', {
+      method: 'POST',
+      data: {
+        scope: input.scope,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        serverId: input.serverId,
+        ...(input.grantKind ? { grantKind: input.grantKind } : {}),
+        ...(input.returnPath ? { returnPath: input.returnPath } : {}),
+      },
+    });
+  }
+
+  async disconnectMcpOAuth(input: {
+    scope: PlatformMcpScope;
+    projectId?: string | null;
+    serverId: string;
+    grantKind?: 'per-user' | 'service-account';
+  }): Promise<{ serverId: string; grantKind: 'per-user' | 'service-account'; scope: PlatformMcpScope; removed: boolean }> {
+    return this.client.fetch(
+      `/platform/mcp/oauth/grants/${encodeURIComponent(input.serverId)}`,
+      {
+        method: 'DELETE',
+        params: {
+          scope: input.scope,
+          ...(input.projectId ? { projectId: input.projectId } : {}),
+          ...(input.grantKind ? { grantKind: input.grantKind } : {}),
+        },
       },
     );
   }

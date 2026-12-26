@@ -436,7 +436,7 @@ async function runLockStage(
     return {
       stage: 'lock', status: 'error', code: 'PLUGIN_DISABLED',
       message: `Package "${key}" is installed but disabled`,
-      remediation: `kb marketplace plugins enable ${key}`,
+      remediation: `kb marketplace enable ${key}`,
       details: { key, version: data.version },
     };
   }

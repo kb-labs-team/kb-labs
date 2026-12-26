@@ -236,7 +236,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - uninstall
+            - remove
             - "${{ vars.targetPluginPkg }}"
           cwd: "${{ vars.projectRoot }}"
         expect:
@@ -250,8 +250,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --json
           cwd: "${{ vars.projectRoot }}"
         expect:
@@ -797,8 +796,8 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
-            - list
+            - marketplace
+            - slots
             - --json
           cwd: "${{ vars.projectRoot }}"
         expect:

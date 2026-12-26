@@ -57,6 +57,7 @@ run_stage 'Marketplace publish' timeout 20m \
     --artifacts-dir "$marketplace_artifacts" \
     --bundle-dir "$bundle" --candidate-id "$CANDIDATE_ID" --commit-sha "$COMMIT_SHA" \
     --run-id "$RUN_ID" --platform-version "$VERSION" --expected-registry "$marketplace_registry" \
+    --allow-canary-registry \
     --tag "$candidate_tag"
 run_stage 'remote listing' rsync --list-only "$remote"
 cp "$log" "$work/listing"
@@ -80,4 +81,10 @@ done < "$work/remove"
 run_stage 'registry tag transition' timeout 60m \
   node scripts/promote-canary-candidate.mjs "$bundle" "$marketplace_artifacts" "$digest"
 run_stage 'pointer update' rsync -r --chmod=D755,F644 "$work/staged/binaries-canary" "$remote"
+if [[ -n "${CANARY_STAGED_EXPORT_DIR:-}" ]]; then
+  rm -rf "$CANARY_STAGED_EXPORT_DIR"
+  mkdir -p "$CANARY_STAGED_EXPORT_DIR/binaries-canary"
+  cp -R "$work/staged/$tag" "$CANARY_STAGED_EXPORT_DIR/$tag"
+  cp "$work/staged/binaries-canary/channel.json" "$CANARY_STAGED_EXPORT_DIR/binaries-canary/channel.json"
+fi
 printf 'Canary delivery completed: %s\n' "$tag"

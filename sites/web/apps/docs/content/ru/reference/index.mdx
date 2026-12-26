@@ -1,0 +1,25 @@
+---
+title: "Справочник"
+description: "Каталоги кодов ошибок, команд CLI, экспортов SDK, Studio UI Kit, ошибок kb-create и Docs MCP."
+updatedAt: "2026-12-25"
+sourceHash: "c96c453f8165"
+order: 1
+caseRefs: []
+keywords: ["справочник", "ошибки", "cli", "sdk", "ui kit", "docs mcp", "llms.txt"]
+---
+
+Идентификаторы, флаги CLI и тексты ошибок в обоих языках остаются на английском, чтобы точно совпадать с выводом терминала и API.
+
+## Каталоги
+
+- [Коды ошибок платформы](/ru/reference/errors) — 314 кодов ошибок с HTTP-статусом, флагом `retryable`, сообщением и подсказкой.
+- [Коды ошибок kb-create](/ru/errors) — 81 ошибка установщика с причинами и командами восстановления.
+- [Команды CLI](/ru/reference/cli) — системные команды CLI, команды Marketplace и сервиса Workflow с флагами.
+- [Экспорты SDK](/ru/reference/sdk-api) — публичный API `@kb-labs/sdk`, `@kb-labs/sdk/adapters` и `@kb-labs/platform-client`.
+- [Studio UI Kit](/ru/reference/ui-kit) — каталог компонентов с описанием пропсов и живыми превью.
+
+## Эндпоинты для AI-агентов
+
+- `/mcp` — read-only Streamable HTTP сервер **Docs MCP** с инструментами `search_docs`, `get_doc` и `lookup_error`.
+- `/llms.txt` — индекс всех страниц и их `.md`-версий.
+- Допишите `.md` к адресу любой страницы (например, `/ru/use/quick-start.md`), чтобы получить чистый Markdown.

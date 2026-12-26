@@ -64,3 +64,7 @@ export * from './platform-adapter-config.js';
 // ADR-0067 platform-owned MCP server registry, layering, and target policy.
 export * from './mcp-servers-store.js';
 export * from './mcp-target-policy.js';
+
+// ADR-0069 Marketplace MCP catalog and mcp.json import.
+export * from './mcp-catalog.js';
+export * from './mcp-json-import.js';

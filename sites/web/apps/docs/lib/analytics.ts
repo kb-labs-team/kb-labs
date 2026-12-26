@@ -65,6 +65,9 @@ async function fetchToken(clientId: string, clientSecret: string): Promise<strin
 }
 
 export function getPlatform(): Promise<KBPlatform | null> {
+  if (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(window.location.hostname)) {
+    return Promise.resolve(null);
+  }
   if (_initPromise) return _initPromise;
 
   _initPromise = (async (): Promise<KBPlatform | null> => {

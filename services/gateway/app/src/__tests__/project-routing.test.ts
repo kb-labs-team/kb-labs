@@ -1451,4 +1451,44 @@ describe("registerProjectRoutes", () => {
       });
     }
   });
+
+  it("strips Origin on static proxy only when suppressTrustedOrigin is true", () => {
+    const headers = {
+      Origin: "http://localhost:4100",
+      "content-type": "application/json",
+    };
+
+    const preserved = rewriteStaticProxyRequestHeaders(
+      "/api/v1/marketplace/packages/disable",
+      {},
+      "/api/v1/marketplace",
+      "/api/v1/marketplace",
+      "http://127.0.0.1:4150",
+      headers,
+    );
+    expect(preserved.Origin).toBe("http://localhost:4100");
+
+    const preservedCrossOrigin = rewriteStaticProxyRequestHeaders(
+      "/api/v1/marketplace/packages/disable",
+      {},
+      "/api/v1/marketplace",
+      "/api/v1/marketplace",
+      "http://127.0.0.1:4150",
+      { Origin: "https://evil.example", "content-type": "application/json" },
+      { suppressTrustedOrigin: false },
+    );
+    expect(preservedCrossOrigin.Origin).toBe("https://evil.example");
+
+    const stripped = rewriteStaticProxyRequestHeaders(
+      "/api/v1/marketplace/packages/disable",
+      {},
+      "/api/v1/marketplace",
+      "/api/v1/marketplace",
+      "http://127.0.0.1:4150",
+      headers,
+      { suppressTrustedOrigin: true },
+    );
+    expect(stripped.Origin).toBeUndefined();
+    expect(stripped["content-type"]).toBe("application/json");
+  });
 });

@@ -466,7 +466,7 @@ describe('installed platform adapter defaults', () => {
     }
     await createProjectRegistry({ env }).add(projectRoot);
 
-    const command = await spawnCli(process.execPath, [path.join(workspaceRoot, 'cli/bin/dist/bin.js'), 'adapter', 'list', '--json'], {
+    const command = await spawnCli(process.execPath, [path.join(workspaceRoot, 'cli/bin/dist/bin.js'), 'marketplace', 'slots', '--json'], {
       cwd: projectRoot,
       env,
     });
@@ -490,7 +490,7 @@ describe('installed platform adapter defaults', () => {
 
     await new Promise<void>((resolve, reject) => { gatewayServer!.close((error) => error ? reject(error) : resolve()); });
     gatewayServer = undefined;
-    const stopped = await spawnCli(process.execPath, [path.join(workspaceRoot, 'cli/bin/dist/bin.js'), 'adapter', 'list', '--json'], {
+    const stopped = await spawnCli(process.execPath, [path.join(workspaceRoot, 'cli/bin/dist/bin.js'), 'marketplace', 'slots', '--json'], {
       cwd: projectRoot,
       env,
     });
@@ -709,7 +709,7 @@ describe('installed platform adapter defaults', () => {
       cwd: projectRoot, env, encoding: 'utf8',
     }).stdout;
 
-    const systemCommand = spawnSync(process.execPath, [cliPath, 'adapter', 'list', '--json'], {
+    const systemCommand = spawnSync(process.execPath, [cliPath, 'marketplace', 'slots', '--json'], {
       cwd: projectRoot, env, encoding: 'utf8', timeout: CLI_CHILD_PROCESS_TIMEOUT_MS,
     });
     expect(systemCommand.status, systemCommand.stderr || systemCommand.stdout).toBe(0);
@@ -742,7 +742,7 @@ describe('installed platform adapter defaults', () => {
     for (const invalidPath of ['.kb/database/kb.sqlite', '../outside.sqlite']) {
       config.platform.adapterOptions.documentDatabase.filename = invalidPath;
       await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
-      const invalid = spawnSync(process.execPath, [cliPath, 'adapter', 'list', '--json'], {
+      const invalid = spawnSync(process.execPath, [cliPath, 'marketplace', 'slots', '--json'], {
         cwd: projectRoot, env, encoding: 'utf8', timeout: CLI_CHILD_PROCESS_TIMEOUT_MS,
       });
       expect(invalid.status).not.toBe(0);

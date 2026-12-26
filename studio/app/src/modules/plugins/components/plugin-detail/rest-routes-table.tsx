@@ -24,7 +24,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       title: t('plugins.capabilities.method', undefined, 'Method'),
       dataIndex: 'method',
       key: 'method',
-      width: 100,
+      width: 78,
       render: (method) => {
         const variants: Record<string, UITagVariant> = {
           GET: 'success',
@@ -40,8 +40,9 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       title: t('plugins.capabilities.path', undefined, 'Path'),
       dataIndex: 'path',
       key: 'path',
+      width: '38%',
       render: (path) => (
-        <UIText style={{ fontFamily: token.fontFamilyCode }}>
+        <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
           {fullBasePath}
           {path}
         </UIText>
@@ -51,35 +52,9 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       title: t('plugins.common.description', undefined, 'Description'),
       dataIndex: 'description',
       key: 'description',
-      render: (desc) => (typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'),
-    },
-    {
-      title: t('plugins.capabilities.timeout', undefined, 'Timeout'),
-      dataIndex: 'timeoutMs',
-      key: 'timeoutMs',
-      render: (timeout) => (timeout ? `${Number(timeout).toLocaleString(locale)} ${t('plugins.capabilities.ms', undefined, 'ms')}` : '--'),
-    },
-    {
-      title: t('plugins.common.handler', undefined, 'Handler'),
-      dataIndex: 'handler',
-      key: 'handler',
-      width: 210,
-      ellipsis: true,
-      render: (handler) => (
-        <UIText
-          title={String(handler ?? '')}
-          style={{
-            display: 'block',
-            maxWidth: 190,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            fontSize: 11.5,
-            color: 'var(--text-tertiary)',
-            fontFamily: token.fontFamilyCode,
-          }}
-        >
-          {handler}
+      render: (desc) => (
+        <UIText style={{ fontSize: 12.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+          {typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'}
         </UIText>
       ),
     },
@@ -127,7 +102,8 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
         dataSource={routes}
         rowKey={(record) => `${record.method} ${record.path}`}
         size="small"
-        scroll={{ x: 'max-content' }}
+        tableLayout="fixed"
+        scroll={{}}
         pagination={false}
         mobileCardRender={(record: any) => (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -141,31 +117,50 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
           </div>
         )}
         expandable={{
+          columnWidth: 36,
           expandedRowRender: (record) => {
             const hasInput = record.input;
             const hasOutput = record.output;
             const hasErrors = record.errors && record.errors.length > 0;
+            const hasHandler = Boolean(record.handler);
+            const hasTimeout = Boolean(record.timeoutMs);
 
-            if (!hasInput && !hasOutput && !hasErrors) {
+            if (!hasInput && !hasOutput && !hasErrors && !hasHandler && !hasTimeout) {
               return null;
             }
 
             return (
-              <div style={{ margin: 0, paddingLeft: 48 }}>
+              <div style={{ margin: 0, paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {(hasHandler || hasTimeout) && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 20px', fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {hasHandler && (
+                      <span>
+                        <strong>{t('plugins.common.handler', undefined, 'Handler')}: </strong>
+                        <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere' }}>{record.handler}</UIText>
+                      </span>
+                    )}
+                    {hasTimeout && (
+                      <span>
+                        <strong>{t('plugins.capabilities.timeout', undefined, 'Timeout')}: </strong>
+                        {`${Number(record.timeoutMs).toLocaleString(locale)} ${t('plugins.capabilities.ms', undefined, 'ms')}`}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {hasInput && (
-                  <div style={{ marginBottom: 16 }}>
+                  <div>
                     <UITitle level={5}>
                       {record.method === 'GET' ? t('plugins.capabilities.queryParameters', undefined, 'Query Parameters') : t('plugins.capabilities.requestBody', undefined, 'Request Body')}
                     </UITitle>
-                    <UIText style={{ fontFamily: token.fontFamilyCode }}>
+                    <UIText style={{ fontFamily: token.fontFamilyCode, overflowWrap: 'anywhere' }}>
                       {formatSchemaRef(record.input)}
                     </UIText>
                   </div>
                 )}
                 {hasOutput && (
-                  <div style={{ marginBottom: 16 }}>
+                  <div>
                     <UITitle level={5}>{t('plugins.capabilities.response', undefined, 'Response')}</UITitle>
-                    <UIText style={{ fontFamily: token.fontFamilyCode }}>
+                    <UIText style={{ fontFamily: token.fontFamilyCode, overflowWrap: 'anywhere' }}>
                       {formatSchemaRef(record.output)}
                     </UIText>
                   </div>
@@ -185,7 +180,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
             );
           },
           rowExpandable: (record) =>
-            !!(record.input || record.output || (record.errors && record.errors.length > 0)),
+            !!(record.input || record.output || (record.errors && record.errors.length > 0) || record.handler || record.timeoutMs),
         }}
       />
     </UICard>

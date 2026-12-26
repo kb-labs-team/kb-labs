@@ -22,14 +22,18 @@ shards:
     specs:
       - suites/auth/access-and-invites.journey.yaml
       - suites/auth/adapter-and-identity.journey.yaml
+      - suites/auth/admin-and-settings-secured.journey.yaml
       - suites/auth/delegated-iam-and-project-rbac.journey.yaml
       - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
   - name: marketplace
     tier: core
-    description: Local plugin loop and project plugin isolation
+    description: Local plugin loop, project plugin isolation, RBAC/Trust, and unified Marketplace CLI
     specs:
       - suites/cli/local-plugin-dx-and-versioning.journey.yaml
+      - suites/cli/marketplace-unified-cli.journey.yaml
       - suites/plugins/local-plugin-loop.journey.yaml
+      - suites/plugins/marketplace-rbac-and-registry.journey.yaml
+      - suites/plugins/marketplace-trust-and-sources.journey.yaml
       - suites/plugins/project-plugin-isolation.journey.yaml
   - name: runtime-mcp
     tier: core
@@ -47,7 +51,9 @@ shards:
     tier: core
     description: Studio agent chat experience, visuals, navigation, responsive routes, live i18n, release train UI, and parity
     specs:
+      - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/agent-chat-experience.journey.yaml
+      - suites/studio/marketplace-ux-and-adapters.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml
       - suites/studio/visual-and-navigation.journey.yaml

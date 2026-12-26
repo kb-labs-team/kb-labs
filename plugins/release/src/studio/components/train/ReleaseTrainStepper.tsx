@@ -15,6 +15,7 @@ import {
   useAsyncAction,
   useData,
   useMutateData,
+  usePluginI18n,
   formatErrorMessage,
   formatShortSha,
 } from '@kb-labs/sdk/studio';
@@ -30,6 +31,7 @@ import type {
   TrainPlanResponse,
   TrainRunResponse,
   TrainStatusResponse,
+  VersionsListResponse,
 } from '../../../contracts/index.js';
 import {
   TRAIN_STEPS,
@@ -57,6 +59,7 @@ const DEFAULT_DRAFT: ScopeDraft = {
 };
 
 export function ReleaseTrainStepper() {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams, setSearchParams] = useSearchParams();
   const currentStep = resolveTrainStepIndex(searchParams.get('trainStep'));
   const persistedTrainId = React.useMemo(
@@ -75,6 +78,12 @@ export function ReleaseTrainStepper() {
   const [confirmedPlanSha256, setConfirmedPlanSha256] = React.useState<string | null>(null);
   const [lastApproval, setLastApproval] = React.useState<ReleaseTrainApproval | null>(null);
   const [lastRun, setLastRun] = React.useState<TrainRunResponse | null>(null);
+
+  const { data: versionsData } = useData<VersionsListResponse>('/v1/plugins/release/versions');
+  const currentStableVersion = React.useMemo(
+    () => versionsData?.channels?.find((c) => c.channel === 'stable')?.currentVersion,
+    [versionsData?.channels],
+  );
 
   // Restore trainId from sessionStorage into URL so deep links and refreshes stay in sync.
   React.useEffect(() => {
@@ -236,6 +245,7 @@ export function ReleaseTrainStepper() {
             onDraftChange={setDraft}
             activeTrainId={activeTrainId}
             currentPlan={plan}
+            currentVersion={currentStableVersion}
             onPlanCreated={handlePlanCreated}
             onLoadTrainId={handleLoadTrainId}
           />
@@ -302,6 +312,7 @@ export function ReleaseTrainStepper() {
             lastRun={lastRun}
             lastApproval={lastApproval}
             approvedBy={approvedBy}
+            executor="github"
             onRefreshStatus={() => void refetchStatus()}
             onRunUpdated={(res) => {
               setLastRun(res);
@@ -329,7 +340,7 @@ export function ReleaseTrainStepper() {
       >
         <UISpace wrap size={8}>
           <UITypographyText strong style={{ fontSize: 13 }}>
-            Unified Release Train
+            {t('train.title', undefined, 'Release Train')}
           </UITypographyText>
           {activeTrainId && (
             <UITag variant="info">{activeTrainId}</UITag>
@@ -347,7 +358,7 @@ export function ReleaseTrainStepper() {
             disabled={currentStep === 0}
             onClick={() => setCurrentStep(currentStep - 1)}
           >
-            Back
+            {t('stepper.back', undefined, 'Back')}
           </UIButton>
           {currentStep < TRAIN_STEPS.length - 1 && (
             <UIButton
@@ -355,7 +366,7 @@ export function ReleaseTrainStepper() {
               variant="link"
               onClick={() => setCurrentStep(currentStep + 1)}
             >
-              Next
+              {t('stepper.next', undefined, 'Next')}
             </UIButton>
           )}
         </UISpace>
@@ -366,8 +377,8 @@ export function ReleaseTrainStepper() {
         current={currentStep}
         onChange={(nextIndex) => setCurrentStep(nextIndex)}
         items={TRAIN_STEPS.map((step) => ({
-          title: step.title,
-          description: step.description,
+          title: t(`train.steps.${step.key}.title`, undefined, step.title),
+          description: t(`train.steps.${step.key}.description`, undefined, step.description),
         }))}
       />
 

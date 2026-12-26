@@ -40,6 +40,7 @@ export default defineCommand({
             error: {
               code: 'TRAIN_ID_REQUIRED',
               message: 'Specify a train ID via --plan <id> or positional argument.',
+              hint: 'Pass --plan <trainId> or a positional train ID, then retry.',
             },
           };
         }

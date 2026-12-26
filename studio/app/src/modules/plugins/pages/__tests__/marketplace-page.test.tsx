@@ -78,13 +78,13 @@ describe('Marketplace', () => {
   // case: S-182.1
   it('opens installed inventory and filters by kind', async () => {
     renderMarketplace();
-    expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Installed' })).toBeDefined();
     expect(screen.queryByRole('tab', { name: 'Installed' })).toBeNull();
     expect(screen.getByRole('radiogroup', { name: 'Package kind' })).toBeDefined();
-    expect(await screen.findByTitle('@kb-labs/adapters-fs')).toBeDefined();
+    expect(await screen.findByRole('link', { name: 'FS' })).toBeDefined();
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Package kind' })).getByText('Plugins'));
     expect(await screen.findByText('No plugins installed')).toBeDefined();
-    expect(screen.queryByTitle('@kb-labs/adapters-fs')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'FS' })).toBeNull();
   });
 
   // case: S-182.10
@@ -101,8 +101,8 @@ describe('Marketplace', () => {
         </Routes>
       </MemoryRouter>,
     );
-    const commit = screen.getByTitle('commit').closest('article')!;
-    const files = screen.getByTitle('files').closest('article')!;
+    const commit = screen.getByRole('link', { name: 'Commit' }).closest('article')!;
+    const files = screen.getByRole('link', { name: 'Files' }).closest('article')!;
     expect(within(commit).getByText('Platform')).toBeDefined();
     expect(within(commit).getByText('Local')).toBeDefined();
     expect(within(files).getByText('Platform')).toBeDefined();
@@ -125,7 +125,7 @@ describe('Marketplace', () => {
       id: '@kb-labs/workspace-plugin', version: '', source: 'workspace',
       enabled: true, scope: 'platform',
     }]);
-    expect(await screen.findByTitle('@kb-labs/workspace-plugin')).toBeDefined();
+    expect(await screen.findByRole('link', { name: 'Workspace Plugin' })).toBeDefined();
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
@@ -135,7 +135,7 @@ describe('Marketplace', () => {
       id: '@kb-labs/workspace-plugin', version: '', source: 'workspace',
       primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
     }]);
-    expect(await screen.findByTitle('@kb-labs/workspace-plugin')).toBeDefined();
+    expect(await screen.findByRole('link', { name: 'Workspace Plugin' })).toBeDefined();
     expect(screen.getAllByText('Platform').length).toBeGreaterThan(0);
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
@@ -149,7 +149,7 @@ describe('Marketplace', () => {
         primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
       }],
     });
-    const row = (await screen.findByTitle('@kb-labs/commit')).closest('article')!;
+    const row = (await screen.findByRole('link', { name: 'Commit' })).closest('article')!;
     expect(within(row).getByText('Platform')).toBeDefined();
     expect(within(row).queryByRole('switch')).toBeNull();
     expect(within(row).queryByRole('button', { name: 'More actions for Commit' })).toBeNull();
@@ -167,13 +167,16 @@ describe('Marketplace', () => {
         primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
       }],
     });
-    const links = await screen.findAllByTitle('@kb-labs/commit');
-    expect(links).toHaveLength(1);
-    const row = links[0]!.closest('article')!;
-    expect(within(row).getByText('Project')).toBeDefined();
-    expect(within(row).queryByText('Platform')).toBeNull();
-    expect(within(row).getByRole('switch')).toBeDefined();
-    expect(within(row).getByRole('button', { name: 'More actions for Commit' })).toBeDefined();
+    const links = await screen.findAllByRole('link', { name: 'Commit' });
+    expect(links).toHaveLength(2);
+    const projectRow = links[0]!.closest('article')!;
+    const platformRow = links[1]!.closest('article')!;
+    expect(within(projectRow).getByText('Project')).toBeDefined();
+    expect(within(projectRow).getByText('Overrides platform')).toBeDefined();
+    expect(within(projectRow).getByRole('switch')).toBeDefined();
+    expect(within(projectRow).getByRole('button', { name: 'More actions for Commit' })).toBeDefined();
+    expect(within(platformRow).getByText('Platform')).toBeDefined();
+    expect(within(platformRow).getByText('Overridden by project')).toBeDefined();
   });
 
   // case: S-182.16
@@ -185,7 +188,7 @@ describe('Marketplace', () => {
         primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
       }],
     });
-    const row = (await screen.findByTitle('@kb-labs/agents')).closest('article')!;
+    const row = (await screen.findByRole('link', { name: 'Agents' })).closest('article')!;
     expect(within(row).getByText('Platform')).toBeDefined();
     expect(within(row).queryByRole('switch')).toBeNull();
     expect(within(row).queryByRole('button', { name: 'More actions for Agents' })).toBeNull();
@@ -196,7 +199,7 @@ describe('Marketplace', () => {
   it('keeps Gateway results available when Registry fails', async () => {
     renderMarketplace('/marketplace?tab=discover');
     expect(await screen.findByText('Registry unavailable')).toBeDefined();
-    expect(await screen.findByText('No Gateway packages found')).toBeDefined();
+    expect(await screen.findByText('No local installation packages found')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
   });
 
@@ -230,7 +233,7 @@ describe('Marketplace', () => {
         },
       ],
     });
-    const openaiRow = (await screen.findByTitle('@kb-labs/adapters-openai')).closest('article')!;
+    const openaiRow = (await screen.findByRole('link', { name: 'OpenAI LLM' })).closest('article')!;
     expect(within(openaiRow).getByText('OpenAI LLM')).toBeDefined();
     expect(within(openaiRow).getByText('Chat and embeddings via OpenAI API')).toBeDefined();
     expect(within(openaiRow).getByText('LLM')).toBeDefined();
@@ -238,7 +241,7 @@ describe('Marketplace', () => {
     fireEvent.click(within(openaiRow).getByRole('switch'));
     await waitFor(() => expect(disablePlatformPackage).toHaveBeenCalledWith('@kb-labs/adapters-openai'));
 
-    const redisRow = screen.getByTitle('@kb-labs/adapters-redis').closest('article')!;
+    const redisRow = screen.getByRole('link', { name: 'Redis Cache' }).closest('article')!;
     expect(within(redisRow).getByText('Unbound')).toBeDefined();
   });
 
@@ -251,7 +254,7 @@ describe('Marketplace', () => {
         primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
       }],
     });
-    const row = (await screen.findByTitle('@kb-labs/agents')).closest('article')!;
+    const row = (await screen.findByRole('link', { name: 'Agents' })).closest('article')!;
     expect(within(row).getByRole('switch')).toBeDefined();
     expect(within(row).getByRole('button', { name: 'More actions for Agents' })).toBeDefined();
   });
@@ -325,9 +328,10 @@ describe('Marketplace', () => {
         </DataSourcesContext.Provider>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('Installed')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Manage' })).toBeDefined();
-    expect(screen.queryByRole('button', { name: /Install/i })).toBeNull();
+    expect(await screen.findByText('Platform-managed')).toBeDefined();
+    const card = screen.getByRole('link', { name: 'Agent System' }).closest('article')!;
+    expect(within(card).getByRole('button', { name: 'Manage' })).toBeDefined();
+    expect(within(card).queryByRole('button', { name: /Install/i })).toBeNull();
   });
 
   // case: S-342.13

@@ -186,6 +186,73 @@ test('publishes the verified candidate bytes and reads back the exact registry t
   assert.deepEqual(result.results, [{ package: packageName, version: '1.2.3', status: 'published' }]);
 });
 
+test('allows declared canary registry only when allowCanaryRegistry is enabled', async t => {
+  const f = await fixture(t);
+  await assert.rejects(deliverMarketplaceCandidate({
+    artifactsDir: f.artifactsDir,
+    platformArtifactsDir: f.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: 'https://npm.kblabs.ru',
+    releaseConfig: f.releaseConfig,
+    publishPackage: f.publishPackage,
+  }), /does not match the selected release channel registry/);
+  assert.equal(f.publishCalls.length, 0);
+
+  await assert.rejects(deliverMarketplaceCandidate({
+    artifactsDir: f.artifactsDir,
+    platformArtifactsDir: f.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: 'https://evil.example.com',
+    allowCanaryRegistry: true,
+    releaseConfig: f.releaseConfig,
+    publishPackage: f.publishPackage,
+  }), /does not match the selected release channel registry/);
+  assert.equal(f.publishCalls.length, 0);
+
+  const canaryRegistry = 'https://npm.kblabs.ru';
+  const canaryFixture = await fixture(t, { registryUrl: 'https://registry.npmjs.org' });
+  setPlatformRegistry({ ...canaryFixture, registry: canaryRegistry });
+  const mockFetch = async (url) => {
+    const parsed = new URL(String(url));
+    const path = decodeURIComponent(parsed.pathname);
+    if (path.startsWith('/files/')) {
+      const key = decodeURIComponent(path.replace(/^\/files\//, ''));
+      const bytes = canaryFixture.files.get(key);
+      if (!bytes) return new Response('', { status: 404 });
+      return new Response(bytes, { status: 200 });
+    }
+    const metadataMatch = /^\/(.+)\/([^/]+)$/.exec(path);
+    if (metadataMatch) {
+      const key = `${metadataMatch[1]}@${metadataMatch[2]}`;
+      const bytes = canaryFixture.files.get(key);
+      if (!bytes) return new Response('', { status: 404 });
+      return new Response(JSON.stringify({
+        name: metadataMatch[1],
+        version: metadataMatch[2],
+        dist: { tarball: `${canaryRegistry}/files/${encodeURIComponent(key)}` },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('', { status: 404 });
+  };
+  const result = await deliverMarketplaceCandidate({
+    artifactsDir: canaryFixture.artifactsDir,
+    platformArtifactsDir: canaryFixture.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: canaryRegistry,
+    allowCanaryRegistry: true,
+    releaseConfig: canaryFixture.releaseConfig,
+    fetchImpl: mockFetch,
+    publishPackage: canaryFixture.publishPackage,
+    retryDelayMs: 0,
+  });
+  assert.equal(canaryFixture.publishCalls.length, 1);
+  assert.equal(canaryFixture.publishCalls[0].registry, `${canaryRegistry}/`);
+  assert.deepEqual(result.results, [{ package: packageName, version: '1.2.3', status: 'published' }]);
+});
+
 test('treats identical registry bytes as idempotent and rejects a different digest', async t => {
   const f = await fixture(t);
   setPlatformRegistry(f);

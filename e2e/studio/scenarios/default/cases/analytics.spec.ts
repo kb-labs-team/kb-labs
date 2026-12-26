@@ -363,6 +363,8 @@ test('Logs project deep link yields to manual project selection @S-201.5', async
   await expect(page.getByText('b-only-log', { exact: true })).toBeVisible()
   await expect(page.getByText('a-only-log', { exact: true })).toHaveCount(0)
   await expect.poll(() => requestedProjects.at(-1)).toBe(projectB.id)
+
+  await page.locator('.ant-segmented-item-label').filter({ hasText: 'Live' }).click()
   await expect.poll(() => streamedProjects.at(-1)).toBe(projectB.id)
 })
 

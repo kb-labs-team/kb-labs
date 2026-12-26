@@ -137,6 +137,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       'projects:write',
       'plugins:read',
       'plugins:write',
+      'marketplace:read',
       'workflows:read',
       'workflows:write',
       'activity:read',

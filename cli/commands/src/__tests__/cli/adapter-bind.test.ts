@@ -8,9 +8,9 @@ import { createTestContext } from '@kb-labs/sdk';
 import { ADAPTER_DEFAULTS } from '@kb-labs/core-platform';
 import { createProjectRegistry, resolveRuntimeStatePath } from '@kb-labs/core-project-registry';
 import { writeMarketplaceLock, createInstallOwnedRelativePath } from '@kb-labs/core-discovery';
-import { adapterBind as adapterBindCommand } from '../../commands/system/adapter/bind.js';
-import { adapterList as adapterListCommand } from '../../commands/system/adapter/list.js';
-import { adapterUnbind as adapterUnbindCommand } from '../../commands/system/adapter/unbind.js';
+import { adapterBind as adapterBindCommand } from '../../commands/system/marketplace/commands/bind.js';
+import { marketplaceSlots as adapterListCommand } from '../../commands/system/marketplace/commands/slots.js';
+import { adapterUnbind as adapterUnbindCommand } from '../../commands/system/marketplace/commands/unbind.js';
 import { configSet } from '../../commands/system/config/set.js';
 import { ADAPTER_CONFIG_KEYS } from '@kb-labs/core-runtime';
 import { openCatalog as openCatalogWithVersion } from '@kb-labs/core-registry';
@@ -154,7 +154,7 @@ async function useDevelopmentWorkspaceCatalog(workspaceRoot: string, configuredP
   setResolvedCatalog(testCatalog);
 }
 
-describe('kb adapter list', () => {
+describe('kb marketplace slots', () => {
   // case: S-179.7
   it('lists a configured workspace adapter by manifest and rejects an adapters-prefixed non-adapter binding', async () => {
     const workspaceRoot = platformRoot;
@@ -574,7 +574,7 @@ describe('platform adapter commands from unregistered directories', () => {
   });
 });
 
-describe('kb adapter bind', () => {
+describe('kb marketplace bind', () => {
   // case: S-048.1
   it('declares bind, list, and unbind as platform-scoped commands', () => {
     expect(adapterBind.scope).toBe('platform');
@@ -789,7 +789,7 @@ describe('kb adapter bind', () => {
   });
 });
 
-describe('kb adapter unbind', () => {
+describe('kb marketplace unbind', () => {
   it('clears the platform binding and its options', async () => {
     await writeFile(join(platformRoot, '.kb', 'kb.config.json'), JSON.stringify({
       platform: { adapters: { storage: '@kb-labs/adapters-fs' }, adapterOptions: { storage: { baseDir: 'storage' } } },

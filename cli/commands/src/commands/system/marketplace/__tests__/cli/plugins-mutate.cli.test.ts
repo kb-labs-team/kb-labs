@@ -25,14 +25,13 @@ vi.mock('node:fs/promises', () => ({
 
 import { post } from '../../http.js';
 import { resolveCliScope, scopeBody } from '../../scope.js';
-import enableCommand from '../../commands/plugins/enable.js';
-import disableCommand from '../../commands/plugins/disable.js';
-import addCommand from '../../commands/plugins/add.js';
-import removeCommand from '../../commands/plugins/remove.js';
+import enableCommand from '../../commands/enable.js';
+import disableCommand from '../../commands/disable.js';
+import addCommand from '../../commands/link.js';
+import removeCommand from '../../commands/unlink.js';
 import { marketplaceGroup } from '../../index.js';
 
-const marketplacePluginGroup = marketplaceGroup.subgroups?.find(({ name }) => name === 'plugins');
-const marketplacePluginCommands = marketplacePluginGroup?.commands ?? [];
+const marketplacePluginCommands = marketplaceGroup.commands;
 
 const mockedPost = vi.mocked(post);
 const mockedResolveCliScope = vi.mocked(resolveCliScope);
@@ -96,31 +95,31 @@ describe('marketplace:plugins:disable', () => {
   });
 });
 
-describe('marketplace plugins add', () => {
-  it('declares --json on the mutating add command', () => {
-    const command = marketplacePluginCommands.find(({ name }) => name === 'add');
+describe('marketplace link', () => {
+  it('declares --json on the mutating link command', () => {
+    const command = marketplacePluginCommands.find(({ name }) => name === 'link');
 
     expect(command).toBeDefined();
     expect(command?.flags).toContainEqual(expect.objectContaining({ name: 'json', type: 'boolean' }));
   });
 
-  it('declares the --link and --scope flags consumed by the add handler', () => {
-    const command = marketplacePluginCommands.find(({ name }) => name === 'add');
+  it('declares the --link and --scope flags consumed by the link handler', () => {
+    const command = marketplacePluginCommands.find(({ name }) => name === 'link');
 
     expect(command?.flags).toContainEqual(expect.objectContaining({ name: 'link', type: 'string' }));
     expect(command?.flags).toContainEqual(expect.objectContaining({ name: 'scope', type: 'string' }));
   });
 
-  it('registers add and remove under the existing plural plugins group', () => {
+  it('registers flat link and unlink commands and removes the legacy plugins subgroup', () => {
     const names = marketplacePluginCommands.map(({ name }) => name);
 
-    expect(names).toContain('add');
-    expect(names).toContain('remove');
-    expect(marketplacePluginGroup?.describe).toBe('Plugin management');
-    expect(marketplacePluginCommands.find(({ name }) => name === 'add')?.examples)
-      .toContain('kb marketplace plugins add --link .kb/plugins/my-plugin');
-    expect(marketplacePluginCommands.find(({ name }) => name === 'remove')?.examples)
-      .toContain('kb marketplace plugins remove @kb-labs/my-plugin');
+    expect(names).toContain('link');
+    expect(names).toContain('unlink');
+    expect(marketplaceGroup.subgroups?.some(({ name }) => name === 'plugins')).toBe(false);
+    expect(marketplacePluginCommands.find(({ name }) => name === 'link')?.examples)
+      .toContain('kb marketplace link .kb/plugins/my-plugin');
+    expect(marketplacePluginCommands.find(({ name }) => name === 'unlink')?.examples)
+      .toContain('kb marketplace unlink @kb-labs/my-plugin');
   });
 
   it('adds a project-relative local plugin successfully', async () => {
@@ -157,20 +156,20 @@ describe('marketplace plugins add', () => {
 
     if (!('error' in result)) { throw new Error('expected invalid plugin add path to fail'); }
     expect(mockedPost).not.toHaveBeenCalled();
-    expect(result.error.message).toContain('The --link path must be relative to the selected scope directory.');
+    expect(result.error.message).toContain('The link path must be relative to the selected scope directory.');
   });
 });
 
-describe('marketplace plugins remove', () => {
-  it('declares --json on the mutating remove command', () => {
-    const command = marketplacePluginCommands.find(({ name }) => name === 'remove');
+describe('marketplace unlink', () => {
+  it('declares --json on the mutating unlink command', () => {
+    const command = marketplacePluginCommands.find(({ name }) => name === 'unlink');
 
     expect(command).toBeDefined();
     expect(command?.flags).toContainEqual(expect.objectContaining({ name: 'json', type: 'boolean' }));
   });
 
-  it('declares the --scope flag consumed by the remove handler', () => {
-    const command = marketplacePluginCommands.find(({ name }) => name === 'remove');
+  it('declares the --scope flag consumed by the unlink handler', () => {
+    const command = marketplacePluginCommands.find(({ name }) => name === 'unlink');
 
     expect(command?.flags).toContainEqual(expect.objectContaining({ name: 'scope', type: 'string' }));
   });

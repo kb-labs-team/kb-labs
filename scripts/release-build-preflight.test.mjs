@@ -172,12 +172,27 @@ test('candidate job expands the shared build once and leaves only hosted-only st
 test('candidate preflight stages Marketplace bytes after the exact platform candidate has been packed', () => {
   const source = readFileSync(scriptPath, 'utf8');
   const versionRewrite = source.indexOf('release version update');
+  const marketplaceStamp = source.indexOf('stampCanaryMarketplacePackageVersions');
   const marketplaceBuild = source.indexOf('release-flow-roots.mjs marketplace');
   const platformStage = source.indexOf('release artifact create');
   const marketplaceStage = source.indexOf('stage-marketplace-candidate.mjs');
-  assert.ok(versionRewrite >= 0 && marketplaceBuild > versionRewrite && platformStage > marketplaceBuild && marketplaceStage > platformStage);
+  assert.ok(
+    versionRewrite >= 0 &&
+    marketplaceStamp > versionRewrite &&
+    marketplaceBuild > marketplaceStamp &&
+    platformStage > marketplaceBuild &&
+    marketplaceStage > platformStage,
+  );
   assert.match(source.slice(marketplaceStage), /--platform-artifacts-dir \.kb\/release\/artifacts/);
   assert.match(source.slice(marketplaceStage), /--platform-version/);
+});
+
+test('release-candidate-post-build passes canary delivery registry to prepare-release-index', () => {
+  const postBuild = readFileSync(new URL('./release-candidate-post-build.sh', import.meta.url), 'utf8');
+  assert.match(postBuild, /if \[\[ "\$FLOW" == platform && "\$CHANNEL" == canary \]\]; then/);
+  assert.match(postBuild, /platformFlowPolicies\.platform\.deliveryTargets\.canary\.registry/);
+  assert.match(postBuild, /--registry "\$canary_registry" --marketplace-source-url "\$canary_registry"/);
+  assert.match(postBuild, /"\$\{registry_args\[@\]\}"/);
 });
 
 test('release preflight runs registry transition regressions after building release tooling', () => {

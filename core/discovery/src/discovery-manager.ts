@@ -188,7 +188,7 @@ export class DiscoveryManager {
       for (const issue of result.diagnostics) {
         diag.error(issue.code, issue.message, {
           filePath: issue.path ?? result.configPath,
-          remediation: `${issue.hint ?? issue.message} Then run \`kb marketplace plugins doctor --scope ${scope}\`.`,
+          remediation: `${issue.hint ?? issue.message} Then run \`kb marketplace doctor --scope ${scope}\`.`,
         });
       }
     }
@@ -375,7 +375,7 @@ export class DiscoveryManager {
         diag.error('PACKAGE_UNAVAILABLE', message, {
           pluginId: id,
           filePath: packageRoot,
-          remediation: `Check permissions for "${packageRoot}", then run "kb marketplace plugins doctor --scope ${candidate.scope}".`,
+          remediation: `Check permissions for "${packageRoot}", then run "kb marketplace doctor --scope ${candidate.scope}".`,
         });
         return fail('package-unavailable', message);
       }
@@ -443,7 +443,7 @@ export class DiscoveryManager {
       } catch (error) {
         if (!isMissingFile(error)) {
           const message = `Package metadata cannot be read: ${packageJsonPath}: ${error instanceof Error ? error.message : String(error)}`;
-          const remediation = `Repair package.json and rebuild the linked package, then run \`kb marketplace plugins doctor --scope ${candidate.scope}\`.`;
+          const remediation = `Repair package.json and rebuild the linked package, then run \`kb marketplace doctor --scope ${candidate.scope}\`.`;
           diag.error('MANIFEST_PARSE_ERROR', message, { pluginId: id, filePath: packageJsonPath, remediation });
           return fail('manifest', message, packageJsonPath, 'MANIFEST_PARSE_ERROR', remediation);
         }
@@ -497,7 +497,7 @@ export class DiscoveryManager {
     if (!isFirstPartyPluginSource(provenance) && policyResult?.kind === 'invalid') {
       const issue = policyResult.diagnostics[0]!;
       const message = `Plugin "${resolvedPackageName}" is unavailable: ${issue.message}`;
-      const remediation = `${issue.hint ?? issue.message} Then run \`kb marketplace plugins doctor --scope ${candidate.scope}\`.`;
+      const remediation = `${issue.hint ?? issue.message} Then run \`kb marketplace doctor --scope ${candidate.scope}\`.`;
       diag.error(issue.code, message, {
         pluginId: manifest.id,
         entityId: resolvedPackageName,
@@ -517,7 +517,7 @@ export class DiscoveryManager {
       const validation = CliCommandDeclSchema.safeParse(command);
       if (!validation.success) {
         invalidCliCommandPaths.add(command.path);
-        const remediation = `Correct the CLI command schema in ${loaded.loaded.packageName ?? manifest.id}, rebuild it, then run "kb marketplace plugins doctor --scope ${candidate.scope}".`;
+        const remediation = `Correct the CLI command schema in ${loaded.loaded.packageName ?? manifest.id}, rebuild it, then run "kb marketplace doctor --scope ${candidate.scope}".`;
         diag.error('COMMAND_SCHEMA_INVALID',
           `CLI command "${command.path}" in plugin "${manifest.id}" is invalid: ${validation.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}.`, {
             pluginId: manifest.id,
@@ -539,8 +539,8 @@ export class DiscoveryManager {
         const packageName = loaded.loaded.packageName ?? manifest.id;
         const buildCommand = `pnpm --filter ${packageName}... build`;
         const remediation = failure.code === 'COMMAND_HANDLER_MISSING'
-          ? `Run \`${buildCommand}\`, then run \`kb marketplace plugins doctor --scope ${candidate.scope}\`.`
-          : `Check access to the declared handler file, then run \`${buildCommand}\` and \`kb marketplace plugins doctor --scope ${candidate.scope}\`.`;
+          ? `Run \`${buildCommand}\`, then run \`kb marketplace doctor --scope ${candidate.scope}\`.`
+          : `Check access to the declared handler file, then run \`${buildCommand}\` and \`kb marketplace doctor --scope ${candidate.scope}\`.`;
         diag.error(failure.code,
           `Command handler "${command.handler}" declared by plugin "${manifest.id}" ${failure.reason}.`, {
             pluginId: manifest.id,

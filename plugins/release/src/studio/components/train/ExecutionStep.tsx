@@ -27,6 +27,7 @@ import {
   formatShortSha,
   useAsyncAction,
   useMutateData,
+  usePluginI18n,
   type UITableColumn,
 } from '@kb-labs/sdk/studio';
 import type {
@@ -56,6 +57,7 @@ export interface ExecutionStepProps {
   lastRun: TrainRunResponse | null;
   lastApproval: ReleaseTrainApproval | null;
   approvedBy: string;
+  executor?: 'github' | 'stub';
   onRefreshStatus: () => void;
   onRunUpdated: (result: TrainRunResponse) => void;
   onRollbackComplete: (receipt: ReleaseTrainRollbackReceipt) => void;
@@ -79,11 +81,13 @@ export function ExecutionStep({
   lastRun,
   lastApproval,
   approvedBy,
+  executor = 'github',
   onRefreshStatus,
   onRunUpdated,
   onRollbackComplete,
   onGoToScope,
 }: ExecutionStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [rollbackOpen, setRollbackOpen] = React.useState(false);
   const [rollbackReason, setRollbackReason] = React.useState('');
   const [rollbackActor, setRollbackActor] = React.useState(approvedBy || lastApproval?.approvedBy || '');
@@ -114,11 +118,12 @@ export function ExecutionStep({
   const resumeAction = useAsyncAction(
     async () => {
       const approval = await resolveApproval();
-      return resumeTrain({ approval });
+      return resumeTrain({ approval, executor });
     },
     {
       errorMode: 'inline',
-      successMessage: (res) => `Resumed train ${res.trainId}: state "${res.state}"`,
+      successMessage: (res) =>
+        t('train.execution.resumeSuccess', { trainId: res.trainId, state: res.state }, `Resumed ${res.trainId}: state "${res.state}"`),
       onSuccess: (res) => {
         onRunUpdated(res);
         onRefreshStatus();
@@ -141,7 +146,8 @@ export function ExecutionStep({
     },
     {
       errorMode: 'inline',
-      successMessage: (receipt) => `Rollback receipt ${receipt.receiptId} recorded`,
+      successMessage: (receipt) =>
+        t('train.execution.rollbackSuccess', { receiptId: receipt.receiptId }, `Rollback receipt ${receipt.receiptId} recorded`),
       onSuccess: (receipt) => {
         setRollbackOpen(false);
         setRollbackReason('');
@@ -155,11 +161,11 @@ export function ExecutionStep({
     return (
       <UICard>
         <UIEmptyState
-          title="No active release train"
-          description="Create or reconnect to a release train in Step 1 to track live execution."
+          title={t('train.execution.noTrainTitle', undefined, 'No active release')}
+          description={t('train.execution.noTrainDesc', undefined, 'Create or load a release in Step 1 to monitor progress.')}
           action={
             <UIButton variant="primary" onClick={onGoToScope}>
-              Go to Scope & channel
+              {t('train.empty.goToScope', undefined, 'Go to Scope & channel')}
             </UIButton>
           }
         />
@@ -182,22 +188,22 @@ export function ExecutionStep({
 
   const rollbackPreview = plan ? buildRollbackPreview(plan) : null;
   const receipts = status?.rollbackReceipts ?? [];
-  const canResume = effectiveState === 'failed';
+  const canResume = effectiveState === 'failed' || effectiveState === 'running';
   const failedTrack = trackRows.find((t) => t.status === 'failed');
 
   const trackColumns: UITableColumn<typeof trackRows[number]>[] = [
     {
       key: 'track',
-      title: 'Track',
+      title: t('train.execution.colTrack', undefined, 'Track'),
       dataIndex: 'track',
-      width: 190,
+      width: 210,
       render: (track: keyof typeof TRACK_DISPLAY_LABELS) => (
-        <UITypographyText strong>{TRACK_DISPLAY_LABELS[track] ?? track}</UITypographyText>
+        <UITypographyText strong>{t(`train.track.${track}`, undefined, TRACK_DISPLAY_LABELS[track] ?? track)}</UITypographyText>
       ),
     },
     {
       key: 'status',
-      title: 'Status',
+      title: t('train.execution.colStatus', undefined, 'Status'),
       dataIndex: 'status',
       width: 130,
       render: (s: string) => (
@@ -206,7 +212,7 @@ export function ExecutionStep({
     },
     {
       key: 'summary',
-      title: 'Summary',
+      title: t('train.execution.colSummary', undefined, 'Summary'),
       dataIndex: 'summary',
       render: (summary: string, record) => (
         <div>
@@ -223,7 +229,7 @@ export function ExecutionStep({
     },
     {
       key: 'digest',
-      title: 'Digest',
+      title: t('train.execution.colDigest', undefined, 'Digest'),
       dataIndex: 'digest',
       width: 160,
       render: (digest?: string) => (
@@ -244,19 +250,19 @@ export function ExecutionStep({
   const pointerColumns: UITableColumn<RollbackPointerPreviewRow>[] = [
     {
       key: 'pointer',
-      title: 'Pointer',
+      title: t('train.execution.colPointer', undefined, 'Pointer'),
       dataIndex: 'pointer',
       render: (val: string) => <UITypographyText code style={{ fontSize: 12 }}>{val}</UITypographyText>,
     },
     {
       key: 'currentVersion',
-      title: 'Current train',
+      title: t('train.execution.colCurrent', undefined, 'Current'),
       dataIndex: 'currentVersion',
       render: (val: string) => <UITag variant="info">{val}</UITag>,
     },
     {
       key: 'restoreTo',
-      title: 'Will restore to',
+      title: t('train.execution.colRestoreTo', undefined, 'Will restore to'),
       dataIndex: 'restoreTo',
       render: (val: string) => <UITag variant="success">{val}</UITag>,
     },
@@ -265,26 +271,26 @@ export function ExecutionStep({
   const immutableColumns: UITableColumn<ImmutableVersionRow>[] = [
     {
       key: 'target',
-      title: 'Target',
+      title: t('train.execution.colTarget', undefined, 'Target'),
       dataIndex: 'target',
       width: 220,
       render: (val: string, record) => (
         <UISpace size={6}>
-          <UITag>{record.track}</UITag>
+          <UITag>{t(`train.track.${record.track}`, undefined, record.track)}</UITag>
           <UITypographyText strong style={{ fontSize: 12 }}>{val}</UITypographyText>
         </UISpace>
       ),
     },
     {
       key: 'version',
-      title: 'Preserved version / tag',
+      title: t('train.execution.colPreserved', undefined, 'Preserved version / tag'),
       dataIndex: 'version',
       width: 200,
       render: (val: string) => <UITypographyText code style={{ fontSize: 12 }}>{val}</UITypographyText>,
     },
     {
       key: 'reason',
-      title: 'Policy',
+      title: t('train.execution.colPolicy', undefined, 'Policy'),
       dataIndex: 'reason',
       render: (val: string) => <UITypographyText type="secondary" style={{ fontSize: 12 }}>{val}</UITypographyText>,
     },
@@ -296,8 +302,8 @@ export function ExecutionStep({
         <UIAlert
           variant="warning"
           showIcon
-          message={`Unable to refresh train status: ${formatErrorMessage(statusError)}`}
-          action={<UIButton size="small" onClick={onRefreshStatus}>Retry</UIButton>}
+          message={t('train.execution.refreshError', { error: formatErrorMessage(statusError) }, `Unable to refresh status: ${formatErrorMessage(statusError)}`)}
+          action={<UIButton size="small" onClick={onRefreshStatus}>{t('common.retry', undefined, 'Retry')}</UIButton>}
         />
       ) : null}
 
@@ -305,18 +311,18 @@ export function ExecutionStep({
         metrics={[
           {
             key: 'state',
-            label: 'Train state',
+            label: t('train.execution.metricState', undefined, 'State'),
             value: effectiveState,
             tone: effectiveState === 'promoted' ? 'success' : effectiveState === 'failed' ? 'error' : 'warning',
           },
           {
             key: 'channel',
-            label: 'Channel',
+            label: t('train.execution.metricChannel', undefined, 'Channel'),
             value: status?.channel ?? plan?.channel ?? '—',
           },
           {
             key: 'upgradeClass',
-            label: 'Upgrade class',
+            label: t('train.execution.metricCompat', undefined, 'Compatibility'),
             value: status?.upgradeClass ?? plan?.compatibilityMatrix.upgradeClass ?? '—',
             tone: (status?.upgradeClass ?? plan?.compatibilityMatrix.upgradeClass) === 'breaking-migration'
               ? 'error'
@@ -324,7 +330,7 @@ export function ExecutionStep({
           },
           {
             key: 'marketplace',
-            label: 'Marketplace (publish / reused)',
+            label: t('train.execution.metricExt', undefined, 'Extensions (publish / reused)'),
             value: status
               ? `${status.marketplaceSummary.published} / ${status.marketplaceSummary.reused}`
               : plan
@@ -337,14 +343,14 @@ export function ExecutionStep({
       <UICard
         title={
           <UISpace wrap size={8}>
-            <span>4-track execution status</span>
+            <span>{t('train.execution.cardTitle', undefined, 'Track execution status')}</span>
             <UITypographyText code style={{ fontSize: 12 }}>{trainId}</UITypographyText>
           </UISpace>
         }
         extra={
           <UISpace wrap>
             <UIButton size="small" onClick={onRefreshStatus}>
-              Refresh status
+              {t('train.execution.refresh', undefined, 'Refresh')}
             </UIButton>
             {canResume && (
               <UIButton
@@ -353,7 +359,9 @@ export function ExecutionStep({
                 loading={resumeAction.isPending}
                 onClick={() => void resumeAction.run()}
               >
-                Resume from checkpoint
+                {effectiveState === 'running'
+                  ? t('train.execution.reconcile', undefined, 'Reconcile CI status')
+                  : t('train.execution.resume', undefined, 'Resume from checkpoint')}
               </UIButton>
             )}
           </UISpace>
@@ -364,8 +372,10 @@ export function ExecutionStep({
             <UIAlert
               variant="error"
               showIcon
-              message={failedTrack ? `Track "${failedTrack.track}" failed` : 'Release train failed'}
-              description={failedTrack?.error ?? lastRun?.error ?? 'Inspect the checkpoint and resume once resolved.'}
+              message={failedTrack
+                ? t('train.execution.failedTrackTitle', { track: failedTrack.track }, `Track "${failedTrack.track}" failed`)
+                : t('train.execution.failedTitle', undefined, 'Release failed')}
+              description={failedTrack?.error ?? lastRun?.error ?? t('train.execution.failedDesc', undefined, 'Inspect the checkpoint error and resume once resolved.')}
             />
           )}
 
@@ -375,12 +385,12 @@ export function ExecutionStep({
 
           {status?.updatedAt && (
             <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-              Last updated <UITimestamp value={status.updatedAt} mode="relative" />
+              {t('train.execution.lastUpdated', undefined, 'Last updated')} <UITimestamp value={status.updatedAt} mode="relative" />
             </UITypographyText>
           )}
 
           <UITable
-            ariaLabel="4-track execution progress"
+            ariaLabel={t('train.execution.cardTitle', undefined, 'Track execution status')}
             columns={trackColumns}
             dataSource={trackRows}
             rowKey="track"
@@ -398,7 +408,7 @@ export function ExecutionStep({
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <UITypographyText strong>{TRACK_DISPLAY_LABELS[record.track] ?? record.track}</UITypographyText>
+                  <UITypographyText strong>{t(`train.track.${record.track}`, undefined, TRACK_DISPLAY_LABELS[record.track] ?? record.track)}</UITypographyText>
                   <UIStatusBadge status={record.status} variant={TRACK_STATUS_VARIANT[record.status] ?? 'default'} />
                 </div>
                 <UITypographyText type="secondary" style={{ fontSize: 12 }}>{record.summary}</UITypographyText>
@@ -412,7 +422,7 @@ export function ExecutionStep({
       </UICard>
 
       <UICard
-        title="Rollback preview"
+        title={t('train.execution.rollbackTitle', undefined, 'Rollback preview')}
         extra={
           <UIButton
             danger
@@ -420,7 +430,7 @@ export function ExecutionStep({
             disabled={!plan}
             onClick={() => setRollbackOpen(true)}
           >
-            Rollback pointers
+            {t('train.execution.rollbackAction', undefined, 'Rollback pointers')}
           </UIButton>
         }
       >
@@ -428,8 +438,12 @@ export function ExecutionStep({
           <UIAlert
             variant="info"
             showIcon
-            message="Immutable versions are always preserved"
-            description="Rollback restores previous channel pointers and writes an audit receipt without unpublishing or deleting immutable versions."
+            message={t('train.execution.rollbackInfoTitle', undefined, 'Published artifacts stay immutable')}
+            description={t(
+              'train.execution.rollbackInfoDesc',
+              undefined,
+              'Rollback restores previous channel pointers and records an audit receipt without deleting published versions.',
+            )}
           />
 
           {rollbackAction.error && (
@@ -438,7 +452,7 @@ export function ExecutionStep({
 
           {rollbackPreview && rollbackPreview.pointers.length > 0 ? (
             <UITable<RollbackPointerPreviewRow>
-              ariaLabel="Previous pointers to restore on rollback"
+              ariaLabel={t('train.execution.rollbackTitle', undefined, 'Rollback preview')}
               columns={pointerColumns}
               dataSource={rollbackPreview.pointers}
               rowKey="pointer"
@@ -457,14 +471,14 @@ export function ExecutionStep({
           ) : (
             <UITypographyText type="secondary" style={{ fontSize: 12 }}>
               {plan
-                ? 'No previous pointers were recorded on this plan.'
-                : 'Load the full train plan in Step 1 to preview previous pointers.'}
+                ? t('train.execution.noPointers', undefined, 'No previous pointers were recorded on this plan.')
+                : t('train.execution.loadPlanForPointers', undefined, 'Load the full release plan in Step 1 to preview previous pointers.')}
             </UITypographyText>
           )}
 
           {rollbackPreview && (
             <UITable<ImmutableVersionRow>
-              ariaLabel="Immutable versions preserved on rollback"
+              ariaLabel={t('train.execution.colPreserved', undefined, 'Preserved version / tag')}
               columns={immutableColumns}
               dataSource={rollbackPreview.preservedVersions}
               rowKey="key"
@@ -474,7 +488,7 @@ export function ExecutionStep({
               mobileCardRender={(record) => (
                 <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border-hairline, var(--border-primary))' }}>
                   <UISpace size={6}>
-                    <UITag>{record.track}</UITag>
+                    <UITag>{t(`train.track.${record.track}`, undefined, record.track)}</UITag>
                     <UITypographyText strong>{record.target}</UITypographyText>
                   </UISpace>
                   <div style={{ marginTop: 4 }}>
@@ -487,17 +501,17 @@ export function ExecutionStep({
           )}
 
           {receipts.length > 0 && (
-            <UICard size="small" title={`Recorded rollback receipts (${receipts.length})`}>
+            <UICard size="small" title={t('train.execution.receiptsTitle', { count: receipts.length }, `Rollback receipts (${receipts.length})`)}>
               <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
                 {receipts.map((receipt) => (
                   <UIKeyValueList
                     key={receipt.receiptId}
                     columns={3}
                     items={[
-                      { key: 'id', label: 'Receipt ID', value: receipt.receiptId, mono: true, copyText: receipt.receiptId },
-                      { key: 'by', label: 'Requested by', value: receipt.requestedBy },
-                      { key: 'at', label: 'Rolled back', value: <UITimestamp value={receipt.rolledBackAt} mode="datetime" /> },
-                      { key: 'reason', label: 'Reason', value: receipt.reason, span: 2 },
+                      { key: 'id', label: t('train.execution.receiptId', undefined, 'Receipt ID'), value: receipt.receiptId, mono: true, copyText: receipt.receiptId },
+                      { key: 'by', label: t('train.execution.receiptBy', undefined, 'Requested by'), value: receipt.requestedBy },
+                      { key: 'at', label: t('train.execution.receiptAt', undefined, 'Rolled back'), value: <UITimestamp value={receipt.rolledBackAt} mode="datetime" /> },
+                      { key: 'reason', label: t('train.execution.receiptReason', undefined, 'Reason'), value: receipt.reason, span: 2 },
                     ]}
                   />
                 ))}
@@ -510,8 +524,8 @@ export function ExecutionStep({
       <UIConfirmModal
         open={rollbackOpen}
         danger
-        title={`Rollback release train ${trainId}?`}
-        confirmLabel="Record rollback & restore pointers"
+        title={t('train.execution.rollbackModalTitle', { trainId }, `Rollback release ${trainId}?`)}
+        confirmLabel={t('train.execution.rollbackModalConfirm', undefined, 'Restore pointers & save receipt')}
         loading={rollbackAction.isPending}
         disabled={!rollbackReason.trim() || !rollbackActor.trim()}
         onCancel={() => setRollbackOpen(false)}
@@ -519,21 +533,25 @@ export function ExecutionStep({
         description={
           <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
             <UITypographyText type="secondary" style={{ fontSize: 13 }}>
-              Previous channel pointers will be restored and an immutable rollback receipt will be saved. Published versions remain intact.
+              {t(
+                'train.execution.rollbackModalDesc',
+                undefined,
+                'Previous channel pointers will be restored and an immutable audit receipt will be saved. Published versions remain intact.',
+              )}
             </UITypographyText>
-            <UIField label="Reason" htmlFor="train-rollback-reason" required>
+            <UIField label={t('train.execution.rollbackReasonLabel', undefined, 'Reason')} htmlFor="train-rollback-reason" required>
               <UIInput
                 id="train-rollback-reason"
                 value={rollbackReason}
-                placeholder="e.g. Regression detected in canary smoke test"
+                placeholder={t('train.execution.rollbackReasonPlaceholder', undefined, 'e.g. Regression detected during canary smoke check')}
                 onChange={setRollbackReason}
               />
             </UIField>
-            <UIField label="Requested by" htmlFor="train-rollback-actor" required>
+            <UIField label={t('train.execution.rollbackActorLabel', undefined, 'Requested by')} htmlFor="train-rollback-actor" required>
               <UIInput
                 id="train-rollback-actor"
                 value={rollbackActor}
-                placeholder="e.g. kirill@kblabs.dev"
+                placeholder={t('train.execution.rollbackActorPlaceholder', undefined, 'e.g. alex@company.com')}
                 onChange={setRollbackActor}
               />
             </UIField>

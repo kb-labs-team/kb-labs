@@ -7,6 +7,9 @@ import type { TrainIdParams, TrainRunRequest, TrainRunResponse } from '../../con
 import {
   ReleaseTrainError,
   assertNoCredentialFields,
+  createGitHubActionsTrackExecutors,
+  getTrainDispatchRepo,
+  hasTrainDispatchRecords,
   loadTrainCheckpoint,
   loadTrainManifest,
   resumeReleaseTrain,
@@ -37,10 +40,43 @@ export default defineHandler({
         );
       }
 
+      const requestedExecutor = input.body?.executor;
+      const isSimulation = requestedExecutor === 'stub';
+      const isGitHubBacked = plan.state === 'running' || hasTrainDispatchRecords(repoRoot, plan.trainId);
+      const useGitHubExecutor = requestedExecutor === 'github'
+        || (!requestedExecutor && (process.env['KB_RELEASE_EXECUTOR'] === 'github' || isGitHubBacked));
+      const resolvedRepo = useGitHubExecutor
+        ? (getTrainDispatchRepo(repoRoot, plan.trainId) ?? undefined)
+        : undefined;
+      const executors = useGitHubExecutor
+        ? createGitHubActionsTrackExecutors({ store: { repoRoot }, repo: resolvedRepo })
+        : undefined;
+
+      if (isSimulation) {
+        const simExecutor = async (trackCtx: { plan: typeof plan }) => ({
+          status: 'simulated' as const,
+          actions: [`[SIMULATION] Would resume track for ${trackCtx.plan.trainId} (zero checkpoint mutation)`],
+        });
+        return await resumeReleaseTrain({
+          plan,
+          checkpoint,
+          approval: input.body?.approval,
+          executors: {
+            marketplace: simExecutor,
+            images: simExecutor,
+            native: simExecutor,
+            platform: simExecutor,
+          },
+          repoRoot: undefined,
+          logger: ctx.platform?.logger,
+        });
+      }
+
       return await resumeReleaseTrain({
         plan,
         checkpoint,
         approval: input.body?.approval,
+        executors,
         repoRoot,
         logger: ctx.platform?.logger,
       });

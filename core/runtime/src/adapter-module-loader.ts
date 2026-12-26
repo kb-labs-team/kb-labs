@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type { DiscoveredAdapter } from './discover-adapters.js';
 import type { CatalogAdapter, CatalogOpenOptions } from '@kb-labs/plugin-contracts';
 import type { LoadedAdapterModule } from './adapter-loader.js';
-import { AdapterUnavailableError } from '@kb-labs/core-platform';
+import { AdapterUnavailableError, getInstalledAdapterTrustBlockReason } from '@kb-labs/core-platform';
 
 /** Create a typed startup error without misdiagnosing adapter load failures as missing installs. */
 export function configuredAdapterLoadError(
@@ -108,6 +108,7 @@ export function configuredWorkspaceAdapterInvalidError(
 export async function loadCatalogAdapterEntries(
   entries: ReadonlyMap<string, CatalogAdapter>,
   options: CatalogOpenOptions['workspaceAdapters'],
+  platformRoot?: string,
 ): Promise<Map<string, DiscoveredAdapter>> {
   const discovered = new Map<string, DiscoveredAdapter>();
   const configured = new Map((options?.development ? options.configuredPackages : []).map(({ packageName, slot }) => [packageName, slot]));
@@ -139,6 +140,13 @@ export async function loadCatalogAdapterEntries(
     }
 
     const modulePath = path.join(entry.packageRoot, mainPath);
+    const effectivePlatformRoot = platformRoot ?? process.env.KB_PLATFORM_ROOT;
+    if (entry.source !== 'workspace' && effectivePlatformRoot) {
+      const trustBlockReason = getInstalledAdapterTrustBlockReason(id, effectivePlatformRoot);
+      if (trustBlockReason) {
+        continue;
+      }
+    }
     if (entry.source === 'workspace') {
       try {
         await fs.access(modulePath);

@@ -13,7 +13,9 @@ import type { TrainChannel, VersionPromoteResponse } from '../../contracts/index
 import {
   ReleaseTrainError,
   computeDirectPromoteDigest,
+  createApprovalBinding,
   dispatchVersionPromote,
+  findMatchingTrainPlan,
 } from '../../core/train/index.js';
 import { findRepoRoot } from '../../shared/utils';
 import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../infra/activity.js';
@@ -39,7 +41,7 @@ export default defineCommand({
     async execute(
       ctx: PluginCommandContextV3,
       input: CLIInput<VersionsPromoteFlags>,
-    ): Promise<CommandResult<VersionPromoteResponse | { ok: false; error: { code: string; message: string } }>> {
+    ): Promise<CommandResult<VersionPromoteResponse | { ok: false; error: { code: string; message: string; hint: string } }>> {
       const { flags } = input;
       const repoRoot = await findRepoRoot(ctx.cwd || process.cwd());
 
@@ -51,14 +53,31 @@ export default defineCommand({
           );
         }
 
-        const directDigest = computeDirectPromoteDigest({
-          version: flags.version,
-          target: flags.target,
-          candidateRunId: flags['candidate-run-id'],
-          candidateId: flags['candidate-id'],
-          commit: flags.commit,
-          expectedDigest: flags.digest,
-        });
+        const approvedBy = flags['approved-by'].trim();
+        const matchedPlan = flags['plan-sha256']
+          ? findMatchingTrainPlan(repoRoot, flags['plan-sha256'])
+          : null;
+        const approval = matchedPlan
+          ? createApprovalBinding(matchedPlan, approvedBy)
+          : (() => {
+              const directDigest = computeDirectPromoteDigest({
+                version: flags.version,
+                target: flags.target,
+                candidateRunId: flags['candidate-run-id'],
+                candidateId: flags['candidate-id'],
+                commit: flags.commit,
+                expectedDigest: flags.digest,
+              });
+              return {
+                approvedBy,
+                approvedAt: new Date().toISOString(),
+                planSha256: flags['plan-sha256'] ?? directDigest,
+                commit: flags.commit,
+                channel: flags.target,
+                versions: { platform: flags.version },
+                digest: directDigest,
+              };
+            })();
 
         const res = await dispatchVersionPromote(
           {
@@ -70,15 +89,7 @@ export default defineCommand({
             expectedDigest: flags.digest,
             flow: 'platform',
             repo: flags.repo,
-            approval: {
-              approvedBy: flags['approved-by'].trim(),
-              approvedAt: new Date().toISOString(),
-              planSha256: flags['plan-sha256'] ?? directDigest,
-              commit: flags.commit,
-              channel: flags.target,
-              versions: { platform: flags.version },
-              digest: directDigest,
-            },
+            approval,
           },
           { store: { repoRoot } },
         );
@@ -116,7 +127,8 @@ export default defineCommand({
       } catch (err) {
         const code = err instanceof ReleaseTrainError ? err.code : 'RELEASE_PROMOTE_FAILED';
         const message = err instanceof Error ? err.message : String(err);
-        return { ok: false, error: { code, message } };
+        const hint = 'Verify the candidate run ID, candidate ID, commit SHA, digest, and version with `kb release versions publish --help`, then retry.';
+        return { ok: false, error: { code, message, hint } };
       }
     },
   },

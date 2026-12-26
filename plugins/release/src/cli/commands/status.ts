@@ -39,7 +39,7 @@ interface CandidateRun {
   createdAt: string;
 }
 
-const CANDIDATE_WORKFLOWS = ['release-build-candidate.yml', 'release-deliver-candidate.yml'];
+const CANDIDATE_WORKFLOWS = ['release-build-candidate.yml', 'release-deliver-candidate.yml', 'release-deliver-canary.yml'];
 
 async function fetchRecentCandidateRuns(
   shell: ReturnType<typeof createExecaShellAdapter>,

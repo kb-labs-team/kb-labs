@@ -78,7 +78,8 @@ func BinaryFallbackURL(target, fallbackBaseURL string) (string, bool) {
 	return fallbackURL, true
 }
 
-// NormalizeSourceURL rejects credentials before a source can be persisted.
+// NormalizeSourceURL rejects credentials and versioned binary tag suffixes
+// before a source can be persisted.
 func NormalizeSourceURL(source string) (string, error) {
 	if source == "" {
 		return "", nil
@@ -86,6 +87,14 @@ func NormalizeSourceURL(source string) (string, error) {
 	u, err := url.Parse(source)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("source must be an absolute HTTP(S) base URL without credentials, query or fragment")
+	}
+	trimmed := strings.TrimRight(u.Path, "/")
+	if trimmed != "" {
+		parts := strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
+		last := parts[len(parts)-1]
+		if strings.HasSuffix(last, "-binaries") || strings.HasPrefix(last, "binaries-") {
+			return "", fmt.Errorf("source must be a base URL without the versioned tag segment %q (for example, %s://%s)", last, u.Scheme, u.Host)
+		}
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }

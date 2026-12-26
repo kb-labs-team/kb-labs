@@ -6,7 +6,7 @@ import { LogRow } from '../components/LogRow';
 
 describe('LogRow', () => {
   // case: S-270.7
-  it('expands and collapses log details with the keyboard', async () => {
+  it('expands and collapses log details with Enter and Space keys', async () => {
     render(<LogRow log={{ time: '2026-01-01T00:00:00Z', level: 'error', msg: 'Failed request' }} />);
     const user = userEvent.setup();
     const row = screen.getByRole('button', { name: /Failed request/ });
@@ -17,6 +17,28 @@ describe('LogRow', () => {
     expect(screen.getByText(/"msg": "Failed request"/)).toBeTruthy();
     await user.keyboard('{Enter}');
     expect(row.getAttribute('aria-expanded')).toBe('false');
+
+    await user.keyboard(' ');
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    await user.keyboard(' ');
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  // case: S-378.5
+  it('renders string err message inline instead of generic Error label', () => {
+    render(
+      <LogRow
+        log={{
+          id: 'log-str-err',
+          time: '2026-01-01T12:00:00.000Z',
+          level: 'warn',
+          msg: 'Job failed',
+          err: 'database is locked',
+        }}
+      />,
+    );
+    const row = screen.getByRole('button', { name: /Job failed/ });
+    expect(row.textContent).toContain('database is locked');
   });
 
   // case: S-378.5

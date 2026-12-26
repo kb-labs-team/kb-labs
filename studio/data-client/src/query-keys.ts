@@ -123,6 +123,8 @@ export const qk = {
       [...qk.platform.all, 'mcp-servers', scope, projectId ?? '', userScopeKey ?? ''] as const,
     mcpProposals: (scope: string, projectId?: string) =>
       [...qk.platform.all, 'mcp-proposals', scope, projectId ?? ''] as const,
+    mcpCatalog: (query?: string) =>
+      [...qk.platform.all, 'mcp-catalog', query ?? ''] as const,
   },
 } as const;
 

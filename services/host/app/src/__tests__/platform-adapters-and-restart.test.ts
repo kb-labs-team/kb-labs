@@ -85,6 +85,7 @@ describe('platform adapters & async host restart routes (ADR-0066)', () => {
     authEnabled?: boolean;
     multiTenantHost?: boolean;
     env?: NodeJS.ProcessEnv;
+    initialConfig?: string;
     platformConfig?: Record<string, unknown>;
     launcher?: LauncherControlClient;
     bootstrapTenantId?: string;
@@ -93,7 +94,7 @@ describe('platform adapters & async host restart routes (ADR-0066)', () => {
     const platformRoot = await mkdtemp(path.join(os.tmpdir(), 'kb-host-adapters-'));
     tempDirs.push(platformRoot);
     await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
-    const initialConfig = `{
+    const initialConfig = opts.initialConfig ?? `{
   "platform": {
     "adapters": { "llm": "@kb-labs/adapters-openai" },
     "adapterOptions": {
@@ -540,6 +541,57 @@ describe('platform adapters & async host restart routes (ADR-0066)', () => {
       expect(res.json().error.code).toBe('KB_RESTART_UNAVAILABLE');
     } finally {
       await manual.app.close();
+    }
+  });
+
+  // cases: S-419.1, S-419.2
+  it('surfaces effective release-default bindings when kb.config.jsonc is empty without bleeding options across provider switches', async () => {
+    const f = await setupFixture({
+      initialConfig: '{}\n',
+      platformConfig: {
+        platform: {
+          adapters: {
+            llm: '@kb-labs/adapters-openai',
+          },
+          adapterOptions: {
+            llm: { model: 'gpt-4.1-mini', temperature: 0.2 },
+          },
+        },
+      },
+    });
+    try {
+      f.as(orgAdminAuth, orgAdminPrincipal);
+
+      const initial = await f.app.inject({ method: 'GET', url: '/api/v1/admin/platform/adapters' });
+      expect(initial.statusCode).toBe(200);
+      const llmInitial = initial.json().data.slots.find((s: { slot: string }) => s.slot === 'llm');
+      expect(llmInitial.activeBinding).toBe('@kb-labs/adapters-openai');
+      expect(llmInitial.stagedBinding).toBe('@kb-labs/adapters-openai');
+      expect(llmInitial.activeOptions).toEqual({ model: 'gpt-4.1-mini', temperature: 0.2 });
+
+      // Switch llm provider to vibeproxy; old openai options must NOT bleed into stagedOptions.
+      const switched = await f.app.inject({
+        method: 'PATCH',
+        url: '/api/v1/admin/platform/adapters',
+        headers: browserHeaders,
+        payload: {
+          slot: 'llm',
+          binding: '@kb-labs/adapters-vibeproxy',
+          options: { model: 'vibe-fast' },
+          expectedRevision: initial.json().data.revision,
+        },
+      });
+      expect(switched.statusCode).toBe(200);
+
+      const afterSwitch = await f.app.inject({ method: 'GET', url: '/api/v1/admin/platform/adapters' });
+      expect(afterSwitch.statusCode).toBe(200);
+      const llmSwitched = afterSwitch.json().data.slots.find((s: { slot: string }) => s.slot === 'llm');
+      expect(llmSwitched.activeBinding).toBe('@kb-labs/adapters-openai');
+      expect(llmSwitched.stagedBinding).toBe('@kb-labs/adapters-vibeproxy');
+      expect(llmSwitched.stagedOptions).toEqual({ model: 'vibe-fast' });
+      expect(llmSwitched.stagedOptions).not.toHaveProperty('temperature');
+    } finally {
+      await f.app.close();
     }
   });
 });

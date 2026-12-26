@@ -25,7 +25,7 @@ describe('CLI unknown command errors', () => {
       message: 'Handler missing',
       context: { pluginId: '@kb-labs/e2e-analytics-emitter' },
       ts: 0,
-      remediation: 'Build @kb-labs/e2e-analytics-emitter, then run "kb marketplace plugins doctor --scope project".',
+      remediation: 'Build @kb-labs/e2e-analytics-emitter, then run "kb marketplace doctor --scope project".',
     }]);
 
     expect(error.hint).toContain('@kb-labs/e2e-analytics-emitter (COMMAND_HANDLER_MISSING)');

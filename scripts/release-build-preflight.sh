@@ -148,6 +148,23 @@ else
     --flow "$flow" --channel "$channel" --json
 fi
 
+if [[ "$flow" == platform && "$channel" == canary ]]; then
+  run_step node --input-type=module - "$commit_sha" "$mode" <<'NODE'
+import fs from 'node:fs';
+import { stampCanaryMarketplacePackageVersions } from './scripts/release-preflight-version.mjs';
+
+const [commitSha, mode] = process.argv.slice(2);
+const plan = JSON.parse(fs.readFileSync('.kb/release/plans/root/current/plan.json', 'utf8'));
+const stamped = stampCanaryMarketplacePackageVersions({
+  repoRoot: process.cwd(),
+  commitSha,
+  mode,
+  platformPackages: new Set((plan.packages ?? []).map(item => item.name)),
+});
+console.log(`Stamped ${stamped.length} canary Marketplace package(s).`);
+NODE
+fi
+
 marketplace_artifacts_dir="${MARKETPLACE_ARTIFACTS_DIR:-.kb/release/marketplace-artifacts}"
 marketplace_platform_version=""
 marketplace_candidate_id="${CANDIDATE_ID:-}"

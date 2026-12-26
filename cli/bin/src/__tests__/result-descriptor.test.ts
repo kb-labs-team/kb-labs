@@ -50,16 +50,16 @@ describe('CLI result descriptor boundary', () => {
   // case: S-287.3
   it('passes each uninstall id separately through the built CLI', async () => {
     fixture = await createCliFixture('local');
-    const result = await runCli(fixture, ['marketplace', 'uninstall', 'a', 'b', 'c', '--scope', 'project', '--json']);
+    const result = await runCli(fixture, ['marketplace', 'remove', 'a', 'b', 'c', '--scope', 'project', '--json']);
     expect(result.status, result.stderr || result.stdout).toBe(0);
     expect(fixture.marketplaceRequest).toMatchObject({ packageIds: ['a', 'b', 'c'] });
   });
 
   it.each([
-    ['doctor', ['marketplace', 'plugins', 'doctor', '--scope', 'project']],
-    ['uninstall', ['marketplace', 'uninstall', 'absent-id', '--scope', 'project']],
+    ['doctor', ['marketplace', 'doctor', '--scope', 'project']],
+    ['remove', ['marketplace', 'remove', 'absent-id', '--scope', 'project']],
     ['update', ['marketplace', 'update', 'absent-id', '--scope', 'project']],
-    ['list', ['marketplace', 'plugins', 'list', '--scope', 'project']],
+    ['list', ['marketplace', 'list', '--scope', 'project']],
   ])('surfaces a rejected project lock through the real %s command path', async (_name, args) => {
     fixture = await createCliFixture('local');
     await copyFile(path.join(workspaceRoot, '.kb/marketplace.lock'), path.join(fixture.projectRoot, '.kb/marketplace.lock'));
@@ -83,38 +83,42 @@ describe('CLI result descriptor boundary', () => {
   // case: S-203.1
   it('keeps a system JSON result on stdout and routes its human renderer to stderr', async () => {
     fixture = await createCliFixture('local');
-    const result = await runCli(fixture, ['marketplace', 'plugins', 'list', '--json']);
+    const jsonResult = await runCli(fixture, ['marketplace', 'list', '--json']);
 
-    expect(result.status, result.stderr || result.stdout).toBe(0);
-    expectOneJsonEnvelope(result.stdout, { ok: true });
-    expect(result.stderr).toContain('0 plugins (0 enabled, 0 disabled)');
+    expect(jsonResult.status, jsonResult.stderr || jsonResult.stdout).toBe(0);
+    expectOneJsonEnvelope(jsonResult.stdout, { ok: true, data: { packages: [] } });
+    expect(jsonResult.stderr).toBe('');
+
+    const humanResult = await runCli(fixture, ['marketplace', 'list']);
+    expect(humanResult.status, humanResult.stderr || humanResult.stdout).toBe(0);
+    expect(humanResult.stdout).toContain('No packages installed (scope=project, kind=all).');
   });
 
   // case: S-179.32
   it('adds a workspace plugin through the public CLI JSON path without a human success line', async () => {
     fixture = await createCliFixture('local');
     const result = await runCli(fixture, [
-      'marketplace', 'plugins', 'add', '--link', '.kb/plugins/my-plugin', '--json',
+      'marketplace', 'link', '.kb/plugins/my-plugin', '--json',
     ]);
 
     expect(result.status, result.stderr || result.stdout).toBe(0);
     expectOneJsonEnvelope(result.stdout, { ok: true, data: { id: 'my-plugin', scope: 'project' } });
-    expect(result.stdout).not.toContain('Added my-plugin');
+    expect(result.stdout).not.toContain('Linked my-plugin');
     expect(fixture.gatewayRequest).toMatchObject({
       path: '.kb/plugins/my-plugin',
       scope: 'project',
       projectRoot: await realpath(fixture.projectRoot),
     });
-    expect(result.stderr).not.toContain('Added my-plugin');
+    expect(result.stderr).not.toContain('Linked my-plugin');
   });
 
   // case: S-256.4
   it('keeps shell completion candidates on result stdout', async () => {
     fixture = await createCliFixture('local');
-    const result = await runCli(fixture, ['__complete', 'marketplace', 'plugin']);
+    const result = await runCli(fixture, ['__complete', 'marketplace', 'li']);
 
     expect(result.status, result.stderr || result.stdout).toBe(0);
-    expect(result.stdout.split(/\r?\n/)).toContain('marketplace plugins');
+    expect(result.stdout.split(/\r?\n/)).toContain('marketplace list');
     expect(result.stderr).toBe('');
   });
 
@@ -141,7 +145,7 @@ describe('CLI result descriptor boundary', () => {
   // case: S-287.4
   it('renders one error when a command reports a human failure', async () => {
     fixture = await createCliFixture('secured');
-    const result = await runCli(fixture, ['marketplace', 'plugins', 'list']);
+    const result = await runCli(fixture, ['marketplace', 'list']);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('KB_AUTH_REQUIRED');
     expect(result.stderr).not.toContain('KB_CLI_RESULT_UNAVAILABLE');
@@ -151,7 +155,7 @@ describe('CLI result descriptor boundary', () => {
   it('renders one error for a marketplace service failure', async () => {
     fixture = await createCliFixture('local');
     fixture.marketplaceStatus = 422;
-    const result = await runCli(fixture, ['marketplace', 'plugins', 'list', '--scope', 'project']);
+    const result = await runCli(fixture, ['marketplace', 'list', '--scope', 'project']);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('KB_RUNTIME_UNEXPECTED');
     expect(result.stderr).not.toContain('KB_CLI_RESULT_UNAVAILABLE');

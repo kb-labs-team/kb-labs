@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AdapterManifest } from './adapter-manifest.js';
+import { getInstalledAdapterTrustBlockReason } from './marketplace-trust.js';
 
 export type AdapterManifestLoadResult =
   | { kind: 'adapter'; manifest: AdapterManifest; modulePath: string }
@@ -53,19 +54,29 @@ function resolveLockfileAdapterPackageRoot(name: string, platformRoot: string): 
     const installed = isRecord(parsed.installed) ? parsed.installed : undefined;
     const entry = adapters?.[name] ?? installed?.[name];
     if (!isRecord(entry) || entry.enabled === false) {return undefined;}
-    const rel = typeof entry.resolvedPath === 'string'
-      ? entry.resolvedPath
-      : typeof entry.link === 'string'
-        ? entry.link
-        : undefined;
-    if (!rel) {return undefined;}
+    const isLocalLink = entry.source === 'local' && typeof entry.link === 'string';
+    const rel = isLocalLink
+      ? (entry.link as string)
+      : typeof entry.resolvedPath === 'string'
+        ? entry.resolvedPath
+        : typeof entry.link === 'string'
+          ? entry.link
+          : undefined;
+    if (!rel || rel.includes('\0')) {return undefined;}
     const root = path.resolve(platformRoot);
     const candidate = path.resolve(root, rel);
-    const relativePath = path.relative(root, candidate);
-    if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
-      return undefined;
+    if (!isLocalLink) {
+      const relativePath = path.relative(root, candidate);
+      if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+        return undefined;
+      }
     }
-    if (existsSync(path.join(candidate, 'package.json'))) {
+    const pkgPath = path.join(candidate, 'package.json');
+    if (existsSync(pkgPath)) {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as unknown;
+      if (!isRecord(pkg) || pkg.name !== name) {
+        return undefined;
+      }
       return candidate;
     }
   } catch {
@@ -139,6 +150,12 @@ function isAdapterManifest(value: unknown): value is AdapterManifest {
 export async function loadAdapterManifest(source: AdapterManifestSource): Promise<AdapterManifestLoadResult> {
   let modulePath: string | undefined;
   try {
+    if ('spec' in source) {
+      const trustBlockReason = getInstalledAdapterTrustBlockReason(source.spec, source.platformRoot);
+      if (trustBlockReason) {
+        return { kind: 'failed', reason: trustBlockReason };
+      }
+    }
     modulePath = await resolveAdapterManifestModulePath(source);
     if (!modulePath) {
       return { kind: 'not-adapter', reason: 'package.json does not declare kb.adapter.manifest' };

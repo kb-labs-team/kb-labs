@@ -301,7 +301,7 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     digest = "lock-b";
     await a.behave({ exitBeforeReady: 1 });
     const failed = await expectRuntimeError(subject.acquire(a), "KB_PROJECT_RUNTIME_RELOAD_FAILED");
-    expect(failed.envelope.hint).toContain("kb marketplace plugins doctor");
+    expect(failed.envelope.hint).toContain("kb marketplace doctor");
 
     await a.behave({});
     const retried = await subject.acquire(a);

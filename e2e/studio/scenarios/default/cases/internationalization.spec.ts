@@ -14,11 +14,11 @@ test('live Studio switches en/ru persistently and renders translated plugins @S-
   await page.goto(`${gateway}/settings`);
   await page.getByRole('radiogroup', { name: /Language|Язык/ }).getByRole('radio', { name: 'Русский' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
-  await expect(page.getByRole('heading', { name: 'Оформление', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Общие', exact: true })).toBeVisible();
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
-  await expect(page.getByRole('heading', { name: 'Оформление', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Общие', exact: true })).toBeVisible();
 
   await page.goto(`${gateway}/p/agent`);
   await expect(page.getByText('Над чем работаем?')).toBeVisible({ timeout: 15_000 });

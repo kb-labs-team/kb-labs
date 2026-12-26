@@ -62,6 +62,7 @@ import {
   type RoleRecord,
   type RolesStore,
   type SecurityAuditStore,
+  type SessionsStore,
   type UnifiedPolicyDecisionPoint,
   type User,
   type UsersStore,
@@ -79,6 +80,7 @@ export interface HostRbacDeps {
   readonly pdp: UnifiedPolicyDecisionPoint;
   readonly docs?: IDocumentDatabase;
   readonly users: UsersStore;
+  readonly sessions?: SessionsStore;
   readonly roles: RolesStore;
   readonly roleBindings: RoleBindingsStore;
   readonly projectMemberships: ProjectMembershipsStore;

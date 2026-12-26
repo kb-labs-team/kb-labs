@@ -16,7 +16,7 @@
 
 import dns from 'node:dns/promises';
 import { isIP } from 'node:net';
-import type { McpServerConfig } from './mcp-servers-store.js';
+import { isReservedMcpEnvVar, type McpServerConfig } from './mcp-servers-store.js';
 
 export const CLOUD_METADATA_HOSTS: ReadonlySet<string> = new Set([
   'metadata.google.internal',
@@ -49,11 +49,44 @@ export interface AssertSafeMcpTargetOptions {
   readonly securedMode: boolean;
   /** Platform-derived trusted built-in endpoint URL (never user-supplied). */
   readonly trustedBuiltinUrl?: string;
+  /** Optional allowlist of exact hostnames or `*.domain.com` wildcards. */
+  readonly allowedDomains?: readonly string[];
 }
 
 function normalizeHostname(raw: string): string {
   const unbracketed = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
   return unbracketed.toLowerCase().replace(/\.+$/, '');
+}
+
+/**
+ * Checks whether `hostname` matches an exact domain (`mcp.figma.com`) or
+ * wildcard (`*.figma.com`, matching subdomains only) in `allowedDomains`.
+ */
+export function matchesAllowedMcpDomains(
+  hostname: string,
+  allowedDomains: readonly string[],
+): boolean {
+  const host = normalizeHostname(hostname);
+  if (!host) {
+    return false;
+  }
+  for (const rawPattern of allowedDomains) {
+    const pattern = rawPattern.trim().toLowerCase().replace(/\.+$/, '');
+    if (!pattern) {
+      continue;
+    }
+    if (pattern.startsWith('*.')) {
+      const suffix = pattern.slice(2);
+      if (suffix && host.endsWith(`.${suffix}`) && host.length > suffix.length + 1) {
+        return true;
+      }
+      continue;
+    }
+    if (host === pattern) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isBlockedIpv4Tuple(
@@ -259,6 +292,9 @@ export async function resolveAndValidateMcpUrl(
   if (opts.securedMode && (host === 'localhost' || host.endsWith('.localhost'))) {
     throw new McpTargetError('Loopback hostname targets are blocked for MCP servers in secured mode.');
   }
+  if (opts.allowedDomains && opts.allowedDomains.length > 0 && !matchesAllowedMcpDomains(host, opts.allowedDomains)) {
+    throw new McpTargetError(`MCP target domain "${host}" is not in allowedRemoteDomains policy.`);
+  }
   const ipVersion = isIP(host);
   if (ipVersion === 4 || ipVersion === 6) {
     assertSafeIp(host, opts.securedMode);
@@ -360,6 +396,9 @@ export function buildSanitizedStdioEnv(
   if (envRefs) {
     for (const [key, ref] of Object.entries(envRefs)) {
       const varName = ref.slice(2, -1);
+      if (isReservedMcpEnvVar(varName)) {
+        throw new McpTargetError(`Environment variable "${varName}" is reserved for Host internals.`);
+      }
       const value = sourceEnv[varName];
       if (!value) {
         throw new Error(`Environment variable "${varName}" is not set on the host.`);
@@ -383,6 +422,9 @@ export function resolveMcpSecretRefs(
   }
   for (const [key, ref] of Object.entries(refs)) {
     const varName = ref.slice(2, -1);
+    if (isReservedMcpEnvVar(varName)) {
+      throw new McpTargetError(`Environment variable "${varName}" is reserved for Host internals.`);
+    }
     const value = sourceEnv[varName];
     if (!value) {
       throw new Error(`Environment variable "${varName}" is not set on the host.`);

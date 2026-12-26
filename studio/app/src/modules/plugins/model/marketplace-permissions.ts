@@ -5,5 +5,6 @@ export function permissionLabels(value: unknown, prefix = ''): string[] {
   if (typeof value === 'object') {
     return Object.entries(value).flatMap(([key, item]) => permissionLabels(item, prefix ? `${prefix}.${key}` : key));
   }
+  if (!prefix) return [String(value)];
   return [value === true ? prefix : `${prefix}: ${String(value)}`];
 }

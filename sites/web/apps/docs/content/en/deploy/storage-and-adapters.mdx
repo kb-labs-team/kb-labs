@@ -1,0 +1,89 @@
+---
+title: "External Storage & Adapters"
+description: "Swap SQLite, StateBroker, and local filesystem defaults for MongoDB, Redis, Qdrant, S3/MinIO, and DuckDB right from Studio or config."
+updatedAt: "2026-12-26"
+order: 4
+caseRefs: ["S-183", "S-346", "S-419", "S-426", "S-427"]
+keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adapters", "staged config"]
+---
+
+Out of the box, KB Labs needs zero external databases: documents, vectors, cache, analytics, and artifacts run on local SQLite, `StateBroker`, and disk. When you grow into a team server or multi-node setup, swap any slot without changing a single line of plugin code.
+
+<StudioScreen
+  id="admin-adapters"
+  route="/admin/platform/adapters"
+  title="Platform Adapters Editor"
+  layout="drawer"
+  highlights="3 calm groups: AI & Models, Data & Storage, Observability|Side drawer with secret Set / Not set indicators (no plaintext secrets)|Pending Restart bar — changes stage safely with automatic rollback"
+  caption="Edit LLM, vector store, cache, storage, and analytics slots in Administration → Platform → Adapters."
+/>
+
+## Swap a storage adapter
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    <Steps>
+      <Step title="Open Adapters">
+        Go to **Administration → Platform → Adapters** (`/admin/platform/adapters`).
+      </Step>
+      <Step title="Pick a capability slot">
+        Click any row under **AI & Models**, **Data & Storage**, or **Observability & Notifications** (for example **Cache** or **File Storage**).
+      </Step>
+      <Step title="Choose the provider and env references">
+        Select `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant`, `@kb-labs/adapters-s3`, or `@kb-labs/adapters-analytics-duckdb`. Enter credentials strictly as `${ENV_VAR}` references—old provider options clear automatically when you switch.
+      </Step>
+      <Step title="Apply with safe restart">
+        Changes save to a staged config file first. Click **Restart** in the bottom bar; if the new host fails readiness checks, KB Labs rolls back automatically to the last working config.
+      </Step>
+    </Steps>
+
+    <Callout type="info">
+    When running in Docker with `/app/.kb/kb.config.override.json:ro` mounted, this screen automatically becomes read-only. Edit the override file and redeploy instead.
+    </Callout>
+  </Tab>
+  <Tab label="Config file">
+    Use `kb.config.jsonc` (or `kb.config.override.json`). Switching `documentDatabase` to MongoDB is always done here:
+
+    ```jsonc
+    {
+      "platform": {
+        "adapters": {
+          "documentDatabase": "@kb-labs/adapters-mongodb",
+          "cache": "@kb-labs/adapters-redis",
+          "vectorStore": "@kb-labs/adapters-qdrant",
+          "storage": "@kb-labs/adapters-s3",
+          "analytics": "@kb-labs/adapters-analytics-duckdb"
+        },
+        "adapterOptions": {
+          "documentDatabase": { "uri": "${KB_MONGODB_DSN}", "database": "kblabs" },
+          "cache": { "url": "${KB_REDIS_URL}", "password": "${REDIS_PASSWORD}" },
+          "vectorStore": { "url": "${QDRANT_URL}", "apiKey": "${QDRANT_API_KEY}" },
+          "storage": {
+            "endpoint": "http://kb-minio:9000",
+            "bucket": "kblabs-artifacts",
+            "forcePathStyle": true,
+            "accessKeyId": "${KB_S3_ACCESS_KEY}",
+            "secretAccessKey": "${S3_SECRET_ACCESS_KEY}"
+          }
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## External adapter options at a glance
+
+| Slot | Default | External package | Studio UI? | Good to know |
+| --- | --- | --- | --- | --- |
+| `documentDatabase` | SQLite | `@kb-labs/adapters-mongodb` | No | **Replica set required** for transactions |
+| `cache` | `StateBroker` | `@kb-labs/adapters-redis` | Yes | `url` overrides `host`/`port` |
+| `vectorStore` | SQLite | `@kb-labs/adapters-qdrant` | Yes | Falls back to `QDRANT_URL` / `QDRANT_API_KEY` |
+| `storage` | Local FS | `@kb-labs/adapters-s3` | Yes | Set `endpoint` + `forcePathStyle: true` for MinIO |
+| `analytics` | SQLite | `@kb-labs/adapters-analytics-duckdb` | Yes | Embedded SQL-native file under `KB_HOME` |
+
+## Secret hygiene
+
+Never paste raw API keys or passwords into config files. Use `${ENV_VAR}` references starting with `KB_*` or ending in `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, or `_DSN`. System variables like `HOME`, `PATH`, and `GATEWAY_JWT_SECRET` are blocked.
+
+For the two-phase restart and rollback diagram, see [Runtime, Containers & Gateway](/en/architecture/runtime-and-gateway).

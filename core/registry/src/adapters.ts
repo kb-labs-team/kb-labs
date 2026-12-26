@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { findWorkspacePackages } from '@kb-labs/core-discovery';
-import { loadAdapterManifest } from '@kb-labs/core-platform';
+import { getInstalledAdapterTrustBlockReason, loadAdapterManifest } from '@kb-labs/core-platform';
 import type { CatalogAdapter, CatalogOpenOptions } from '@kb-labs/plugin-contracts';
 import type { DiscoveryManager } from '@kb-labs/core-discovery';
 
@@ -13,12 +13,15 @@ export async function resolveCatalogAdapters(
   const lock = (await discovery.getMarketplaceLocks()).get(platformRoot);
   for (const [id, entry] of Object.entries(lock?.adapters ?? {})) {
     if (entry.enabled === false) {continue;}
+    const trustBlockReason = getInstalledAdapterTrustBlockReason(id, platformRoot);
     const packageRoot = path.resolve(platformRoot, entry.source === 'local' ? entry.link : entry.resolvedPath);
     result.set(id, {
       id,
       packageRoot,
       source: 'marketplace',
-      manifest: await loadAdapterManifest({ packageRoot }),
+      manifest: trustBlockReason
+        ? { kind: 'failed', reason: trustBlockReason }
+        : await loadAdapterManifest({ packageRoot }),
     });
   }
 

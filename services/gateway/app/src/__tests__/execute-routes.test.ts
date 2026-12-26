@@ -7,6 +7,9 @@
  * Uses real Fastify instance with mocked globalDispatcher.
  * ndjson response is collected line-by-line.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
@@ -403,5 +406,69 @@ describe('POST /api/v1/execute — auth guard', () => {
       payload: {},
     });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /api/v1/execute — project trust gate', () => {
+  it('blocks untrusted project plugin even when KB_EXECUTION_MODE=container without containerIsolationVerified', async () => {
+    const platformRoot = mkdtempSync(path.join(tmpdir(), 'kb-gw-trust-plat-'));
+    const projectRoot = mkdtempSync(path.join(tmpdir(), 'kb-gw-trust-proj-'));
+    mkdirSync(path.join(projectRoot, '.kb'), { recursive: true });
+    writeFileSync(
+      path.join(projectRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@untrusted/proj-plugin': {
+            link: './plugins/proj-plugin',
+            enabled: true,
+            source: 'local',
+          },
+        },
+      }),
+    );
+    const prevPlatformRoot = process.env.KB_PLATFORM_ROOT;
+    const prevExecMode = process.env.KB_EXECUTION_MODE;
+    process.env.KB_PLATFORM_ROOT = platformRoot;
+    process.env.KB_EXECUTION_MODE = 'container';
+
+    const gatedApp = Fastify({ logger: false });
+    registerGatewayUxErrorResponses(gatedApp);
+    gatedApp.addHook('preHandler', async (req) => {
+      req.authContext = {
+        type: 'user',
+        userId: 'u-1',
+        namespaceId: 'ns-test',
+        tier: 'pro',
+        permissions: ['*'],
+      };
+    });
+    registerExecuteRoutes(gatedApp, noopLogger, {
+      resolveProjectRoot: async (id) => (id === 'prj_test' ? projectRoot : undefined),
+    });
+    await gatedApp.ready();
+
+    try {
+      const res = await gatedApp.inject({
+        method: 'POST',
+        url: '/api/v1/execute',
+        payload: {
+          pluginId: '@untrusted/proj-plugin',
+          handlerRef: 'run',
+          projectId: 'prj_test',
+          input: null,
+        },
+      });
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+    } finally {
+      await gatedApp.close();
+      if (prevPlatformRoot === undefined) { delete process.env.KB_PLATFORM_ROOT; }
+      else { process.env.KB_PLATFORM_ROOT = prevPlatformRoot; }
+      if (prevExecMode === undefined) { delete process.env.KB_EXECUTION_MODE; }
+      else { process.env.KB_EXECUTION_MODE = prevExecMode; }
+      rmSync(platformRoot, { recursive: true, force: true });
+      rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 });

@@ -32,6 +32,7 @@ export function useSetPlatformPackageEnabled(source: MarketplaceInventoryDataSou
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
       void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'adapters'] });
+      void queryClient.invalidateQueries({ queryKey: ['projectPlugins'] });
       void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
     },
   });
@@ -49,6 +50,7 @@ export function useUninstallPlatformPackage(source: MarketplaceInventoryDataSour
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
       void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'adapters'] });
+      void queryClient.invalidateQueries({ queryKey: ['projectPlugins'] });
       void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
     },
   });

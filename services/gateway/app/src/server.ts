@@ -164,6 +164,7 @@ import {
   rewriteStaticProxyRequestHeaders,
   type ProjectRouting,
 } from "./project-routing.js";
+import { isTrustedGatewayOrigin } from "./project-origin.js";
 import type { HostRoutes } from "./host-routes.js";
 
 /**
@@ -280,6 +281,8 @@ export interface DistributedExecutionServerOptions {
     projectId: string,
     namespaceId: string,
   ) => Promise<'local-only' | 'prefer-local' | 'prefer-cloud' | undefined>;
+  readonly resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
+  readonly containerIsolationVerified?: boolean;
 }
 
 export async function createServer(
@@ -607,6 +610,15 @@ export async function createServer(
       disableCache: true,
       replyOptions: {
         rewriteRequestHeaders: (request, headers) => {
+          const suppressTrustedOrigin = isTrustedGatewayOrigin({
+            origin: typeof request.headers.origin === "string" ? request.headers.origin : undefined,
+            host: typeof request.raw.headers.host === "string" ? request.raw.headers.host : undefined,
+            peerAddress: request.raw.socket.remoteAddress,
+            localPort: request.raw.socket.localPort,
+          }, {
+            publicUrl: process.env.GATEWAY_PUBLIC_URL,
+            authEnabled: access.authEnabled,
+          });
           const rewritten = rewriteStaticProxyRequestHeaders(
             request.raw.url ?? request.url,
             request.params as Record<string, string | undefined>,
@@ -614,6 +626,7 @@ export async function createServer(
             upstream.rewritePrefix ?? upstream.prefix,
             conn.baseUrl,
             headers,
+            { suppressTrustedOrigin },
           );
           return attachStateDaemonSecretHeader(rewritten, {
             serviceId: upstream.serviceId,
@@ -2869,6 +2882,8 @@ export async function createServer(
         leaseQueue,
         controlPlaneExecutor: distributedExecution?.controlPlaneExecutor,
         resolveProjectResidency: distributedExecution?.resolveProjectResidency,
+        resolveProjectRoot: distributedExecution?.resolveProjectRoot,
+        containerIsolationVerified: distributedExecution?.containerIsolationVerified,
         projectExists: distributedExecution?.projectExists,
       },
     );

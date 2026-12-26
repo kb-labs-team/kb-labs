@@ -22,6 +22,7 @@ export interface MarketplaceListPackageRow {
   id: string;
   version?: string;
   source: string;
+  integrity?: string;
   primaryKind?: string;
   provides?: string[];
   enabled: boolean;
@@ -37,15 +38,25 @@ export interface MarketplaceListResultData {
   packages: MarketplaceListPackageRow[];
 }
 
+function formatShortDigest(integrity: string | undefined): string {
+  if (!integrity) { return '-'; }
+  const match = /^(sha\d+)-(.+)$/.exec(integrity.trim());
+  if (match) {
+    return `${match[1]}:${match[2]!.slice(0, 8)}`;
+  }
+  return integrity.slice(0, 15);
+}
+
 function formatPackageTable(packages: MarketplaceListPackageRow[]): string[] {
-  const headers = ['Package', 'Kind', 'Version', 'Scope', 'Status', 'Source'] as const;
+  const headers = ['Package', 'Kind', 'Version', 'Scope', 'Status', 'Source', 'Digest'] as const;
   const rows = packages.map((pkg) => [
     pkg.id,
     pkg.primaryKind ?? 'unknown',
-    pkg.version || '-',
+    pkg.version ? (pkg.version.startsWith('v') ? pkg.version : `v${pkg.version}`) : '-',
     pkg.scope,
     pkg.enabled === false ? 'disabled' : 'enabled',
-    pkg.source,
+    `(${pkg.source})`,
+    formatShortDigest(pkg.integrity),
   ]);
   const widths = headers.map((header, idx) =>
     Math.max(header.length, ...rows.map((row) => (row[idx] ?? '').length)),

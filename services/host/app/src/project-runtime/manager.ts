@@ -20,6 +20,7 @@
  * roots.
  */
 
+import { timingSafeEqual } from "node:crypto";
 import type { IContextLogger } from "@kb-labs/core-platform";
 import type { ProjectRegistry } from "@kb-labs/core-project-registry";
 import type { ActiveWorkItem } from "@kb-labs/shared-daemon";
@@ -494,6 +495,20 @@ export class ProjectRuntimeManager {
         .length,
       runtimes,
     };
+  }
+
+  /** Constant-time verification of a running project's per-runtime credential. */
+  verifyRuntimeToken(projectId: string, candidateToken: string): boolean {
+    const entry = this.entries.get(projectId);
+    if (!entry || entry.state !== "ready" || !entry.process?.token || !candidateToken) {
+      return false;
+    }
+    const expected = Buffer.from(entry.process.token, "utf8");
+    const actual = Buffer.from(candidateToken, "utf8");
+    if (expected.length !== actual.length) {
+      return false;
+    }
+    return timingSafeEqual(expected, actual);
   }
 
   /** Stops the runtime of one project, if any. */

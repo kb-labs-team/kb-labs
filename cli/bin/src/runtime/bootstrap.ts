@@ -98,7 +98,7 @@ export function createUnknownCommandError(
   const remediation = [...new Set(failedPlugins.flatMap(item => item.remediation ? [item.remediation] : []))];
   const nextStep = remediation.length > 0
     ? remediation.join(' ')
-    : 'Run "kb marketplace plugins doctor --scope platform".';
+    : 'Run "kb marketplace doctor --scope platform".';
   return createErrorEnvelope("KB_RUNTIME_UNKNOWN_COMMAND", {
     templateValues: { binary: cliBinaryName },
     message: `Unknown command: ${input}`,

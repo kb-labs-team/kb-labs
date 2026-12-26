@@ -212,8 +212,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json
@@ -233,8 +232,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json
@@ -253,8 +251,8 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
-            - list
+            - marketplace
+            - slots
             - --json
           cwd: "${{ vars.projectAPath }}"
         expect:
@@ -269,8 +267,8 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - adapter
-            - list
+            - marketplace
+            - slots
             - --json
           cwd: "${{ vars.projectBPath }}"
         expect:
@@ -404,8 +402,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - platform
             - --json

@@ -86,16 +86,32 @@ export async function bootstrap(
   repoRoot: string = process.cwd(),
 ): Promise<void> {
   requireEnvironmentSecret("GATEWAY_INTERNAL_SECRET");
+  const scope = resolveGatewayStandaloneScope(process.env.GATEWAY_PROJECT_SCOPE);
   await runService({
     appId: "gateway",
     ...GATEWAY_SERVICE_NETWORK,
-    projectScope: "required",
+    projectScope: scope.projectScope,
     startDir: repoRoot,
     platform: {
       assemblyHook: makeAssemblyHook(),
     },
-    setup,
+    setup: scope.configScope === "project"
+      ? setup
+      : (ctx) => startGateway(ctx, { configScope: scope.configScope }),
   });
+}
+
+/** Standalone Gateway defaults to project mode; platform mode is explicit for global API deployments. */
+export function resolveGatewayStandaloneScope(
+  value: string | undefined,
+): { projectScope: "required" | "platform"; configScope: "project" | "platform" } {
+  if (value === undefined || value === "project") {
+    return { projectScope: "required", configScope: "project" };
+  }
+  if (value === "platform") {
+    return { projectScope: "platform", configScope: "platform" };
+  }
+  throw new Error("GATEWAY_PROJECT_SCOPE must be 'project' or 'platform'");
 }
 
 export async function setup(
@@ -149,6 +165,10 @@ export interface GatewayEmbedOptions {
   platformAdmin?: GatewayPlatformAdminOptions;
   /** Optional project residency lookup (`local-only` / `prefer-local` / `prefer-cloud`). */
   resolveProjectResidency?: DistributedExecutionServerOptions['resolveProjectResidency'];
+  /** Optional project root lookup used for fail-closed project plugin trust verification. */
+  resolveProjectRoot?: DistributedExecutionServerOptions['resolveProjectRoot'];
+  /** Optional host-attested container isolation flag for untrusted execution. */
+  containerIsolationVerified?: DistributedExecutionServerOptions['containerIsolationVerified'];
   /** Optional override for control-plane `workspace: 'none'` execution. */
   controlPlaneExecutor?: DistributedExecutionServerOptions['controlPlaneExecutor'];
   /** Optional override for preview domain upstream forwarding. */
@@ -1061,6 +1081,7 @@ export async function startGateway(
     distributedFlag ||
     Boolean(previewDomain) ||
     Boolean(options.resolveProjectResidency) ||
+    Boolean(options.resolveProjectRoot) ||
     Boolean(options.controlPlaneExecutor)
       ? {
           ...(leaseQueue ? { leaseQueue } : {}),
@@ -1072,6 +1093,12 @@ export async function startGateway(
           ...(options.projectExists ? { projectExists: options.projectExists } : {}),
           ...(options.resolveProjectResidency
             ? { resolveProjectResidency: options.resolveProjectResidency }
+            : {}),
+          ...(options.resolveProjectRoot
+            ? { resolveProjectRoot: options.resolveProjectRoot }
+            : {}),
+          ...(options.containerIsolationVerified !== undefined
+            ? { containerIsolationVerified: options.containerIsolationVerified }
             : {}),
           docs,
         }

@@ -21,6 +21,7 @@ import {
   formatErrorMessage,
   formatShortSha,
   useData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type {
   BreakingChangeOverride,
@@ -51,6 +52,7 @@ export function ChangelogCompatStep({
   onToggleBreaking,
   onGoToScope,
 }: ChangelogCompatStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [viewMode, setViewMode] = React.useState<ChangelogViewMode>('markdown');
   const [locale, setLocale] = React.useState<'en' | 'ru'>('en');
   const [useLlm, setUseLlm] = React.useState(false);
@@ -86,11 +88,11 @@ export function ChangelogCompatStep({
     return (
       <UICard>
         <UIEmptyState
-          title="No release train plan loaded"
-          description="Create a 4-track plan in Step 1 before generating its changelog and compatibility matrix."
+          title={t('train.empty.noPlanTitle', undefined, 'No release plan loaded')}
+          description={t('train.empty.noPlanDesc', undefined, 'Choose a channel and target version in Step 1 to generate a release plan.')}
           action={
             <UIButton variant="primary" onClick={onGoToScope}>
-              Go to Scope & channel
+              {t('train.empty.goToScope', undefined, 'Go to Scope & channel')}
             </UIButton>
           }
         />
@@ -110,11 +112,11 @@ export function ChangelogCompatStep({
       <UICard
         title={
           <UISpace wrap size={8}>
-            <span>Changelog & digest</span>
+            <span>{t('train.changelog.title', undefined, 'Release notes & changelog')}</span>
             {activeChangelog?.changelogSha256 && (
-              <UITag variant="success">Frozen</UITag>
+              <UITag variant="success">{t('train.changelog.frozen', undefined, 'Frozen')}</UITag>
             )}
-            {activeChangelog?.usedLlm && <UITag variant="info">LLM enhanced</UITag>}
+            {activeChangelog?.usedLlm && <UITag variant="info">{t('train.changelog.llm', undefined, 'AI enhanced')}</UITag>}
           </UISpace>
         }
         extra={
@@ -129,7 +131,7 @@ export function ChangelogCompatStep({
               ]}
             />
             <UICheckbox checked={useLlm} onChange={setUseLlm}>
-              Use LLM
+              {t('train.changelog.useAi', undefined, 'Use AI')}
             </UICheckbox>
             <UIButton
               size="small"
@@ -137,7 +139,9 @@ export function ChangelogCompatStep({
               loading={generating}
               onClick={() => void refetch()}
             >
-              {activeChangelog ? 'Regenerate' : 'Generate changelog'}
+              {activeChangelog
+                ? t('train.changelog.regenerate', undefined, 'Regenerate')
+                : t('train.changelog.generate', undefined, 'Generate notes')}
             </UIButton>
           </UISpace>
         }
@@ -151,8 +155,12 @@ export function ChangelogCompatStep({
             <UIAlert
               variant="warning"
               showIcon
-              message="Local breaking-change overrides differ from the sealed plan"
-              description="Regenerate the changelog or re-seal the plan in Step 2 to freeze a new changelogSha256."
+              message={t('train.changelog.pendingWarningTitle', undefined, 'Local compatibility overrides differ from the sealed plan')}
+              description={t(
+                'train.changelog.pendingWarningDesc',
+                undefined,
+                'Regenerate notes or re-seal the plan in Step 2 to freeze a new digest.',
+              )}
             />
           )}
 
@@ -162,20 +170,20 @@ export function ChangelogCompatStep({
               items={[
                 {
                   key: 'range',
-                  label: 'Commit range',
+                  label: t('train.changelog.range', undefined, 'Commit range'),
                   value: `${activeChangelog.range.from} → ${activeChangelog.range.to}`,
                   mono: true,
                 },
                 {
                   key: 'changelogSha256',
-                  label: 'changelogSha256',
+                  label: t('train.changelog.digest', undefined, 'Notes digest'),
                   value: formatShortSha(activeChangelog.changelogSha256, 16),
                   mono: true,
                   copyText: activeChangelog.changelogSha256,
                 },
                 {
                   key: 'upgradeClass',
-                  label: 'Upgrade class',
+                  label: t('train.changelog.compat', undefined, 'Compatibility'),
                   value: (
                     <UITag variant={effectiveMatrix.upgradeClass === 'breaking-migration' ? 'error' : 'success'}>
                       {effectiveMatrix.upgradeClass}
@@ -193,8 +201,8 @@ export function ChangelogCompatStep({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <UITypographyText type="secondary" style={{ fontSize: 12 }}>
                   {activeChangelog.llmFallbackReason
-                    ? `Deterministic fallback used: ${activeChangelog.llmFallbackReason}`
-                    : 'Deterministic changelog preview'}
+                    ? t('train.changelog.fallback', { reason: activeChangelog.llmFallbackReason }, `Standard notes used: ${activeChangelog.llmFallbackReason}`)
+                    : t('train.changelog.previewLabel', undefined, 'Generated release notes')}
                 </UITypographyText>
                 <UISegmented
                   size="small"
@@ -231,15 +239,19 @@ export function ChangelogCompatStep({
             </div>
           ) : (
             <UIEmptyState
-              title="No changelog generated yet"
-              description="Generate the deterministic changelog to freeze changelogSha256 and review release notes."
+              title={t('train.changelog.emptyTitle', undefined, 'No release notes generated yet')}
+              description={t(
+                'train.changelog.emptyDesc',
+                undefined,
+                'Generate release notes to review changes and freeze the digest before approval.',
+              )}
             />
           )}
         </UISpace>
       </UICard>
 
       <CompatibilityMatrixTable
-        title="Live compatibility matrix"
+        title={t('train.compat.liveTitle', undefined, 'Live compatibility matrix')}
         matrix={effectiveMatrix}
         breakingChanges={effectiveBreaking}
         onToggleBreaking={onToggleBreaking}

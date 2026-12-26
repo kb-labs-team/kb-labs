@@ -51,11 +51,11 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 
 	// S-010: Marketplace install plugin lifecycle.
 	suite.Step("verify marketplace plugin list and registry reachability", []string{"S-010.1", "S-010.2"}, func(ctx *cases.Context) error {
-		res, err := runP0CLI(ctx, resolved, resolved.CLIBin, resolved.ProjectDir, "marketplace", "plugins", "list", "--json")
+		res, err := runP0CLI(ctx, resolved, resolved.CLIBin, resolved.ProjectDir, "marketplace", "list", "--json")
 		if err != nil {
 			return err
 		}
-		_, err = requireP0JSONSuccess(res, "kb marketplace plugins list --json")
+		_, err = requireP0JSONSuccess(res, "kb marketplace list --json")
 		return err
 	})
 
@@ -176,11 +176,11 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		if _, err := requireP0JSONSuccess(projectsRes, "kb project list after update"); err != nil {
 			return err
 		}
-		pluginsRes, err := runP0CLI(ctx, resolved, resolved.CLIBin, resolved.ProjectDir, "marketplace", "plugins", "list", "--json")
+		pluginsRes, err := runP0CLI(ctx, resolved, resolved.CLIBin, resolved.ProjectDir, "marketplace", "list", "--json")
 		if err != nil {
 			return err
 		}
-		if _, err := requireP0JSONSuccess(pluginsRes, "kb marketplace plugins list after update"); err != nil {
+		if _, err := requireP0JSONSuccess(pluginsRes, "kb marketplace list after update"); err != nil {
 			return err
 		}
 		docRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "doctor", "--platform-root", resolved.PlatformRoot, "--json")
@@ -264,17 +264,17 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 
 	// S-054: Clean install works with built-in default adapters and surfaces missing LLM creds cleanly.
 	suite.Step("verify clean install built-in default adapters list is populated", []string{"S-054.1", "S-054.2", "S-054.3", "S-054.4", "S-054.5", "S-054.6", "S-054.7", "S-054.8", "S-054.9"}, func(ctx *cases.Context) error {
-		res, err := runP0CLI(ctx, resolved, resolved.CLIBin, resolved.ProjectDir, "adapter", "list", "--json")
+		res, err := runP0CLI(ctx, resolved, resolved.CLIBin, resolved.ProjectDir, "marketplace", "slots", "--json")
 		if err != nil {
 			return err
 		}
-		env, err := requireP0JSONSuccess(res, "kb adapter list --json")
+		env, err := requireP0JSONSuccess(res, "kb marketplace slots --json")
 		if err != nil {
 			return err
 		}
 		rawData := string(mustMarshal(env["data"]))
 		if rawData == "null" || rawData == "[]" || rawData == "{}" {
-			return fmt.Errorf("kb adapter list --json returned empty adapters: %s", strings.TrimSpace(res.stdout))
+			return fmt.Errorf("kb marketplace slots --json returned empty adapters: %s", strings.TrimSpace(res.stdout))
 		}
 		return nil
 	})

@@ -28,8 +28,9 @@ function ChevronIcon({ open }: { open: boolean }) {
 }
 
 function itemContainsPath(item: NavGroup['items'][number], pathname: string): boolean {
+  const isRootLocale = item.href === '/en' || item.href === '/ru';
   return pathname === item.href
-    || pathname.startsWith(item.href + '/')
+    || (!isRootLocale && pathname.startsWith(item.href + '/'))
     || item.children?.some((child) => itemContainsPath(child, pathname)) === true;
 }
 
@@ -51,11 +52,12 @@ function NavTreeItem({ item, pathname }: { item: NavGroup['items'][number]; path
           className={`${s.item}${active ? ` ${s.itemActive}` : ''}`}
           aria-current={active ? 'page' : undefined}
         >
-          {item.label}
+          <span className={s.itemLabel}>{item.label}</span>
           {item.untranslated && <span className={s.untranslatedTag}>EN</span>}
         </Link>
         {hasChildren && (
           <button
+            type="button"
             className={s.itemToggle}
             onClick={() => setOpen((value) => !value)}
             aria-label={`${open ? 'Collapse' : 'Expand'} ${item.label}`}
@@ -76,67 +78,20 @@ function NavTreeItem({ item, pathname }: { item: NavGroup['items'][number]; path
   );
 }
 
-function NavGroupSection({ group, pathname }: { group: NavGroup; pathname: string }) {
-  const isActiveGroup = group.items.some((item) => itemContainsPath(item, pathname));
-  const [open, setOpen] = useState(isActiveGroup);
-
-  // Keep open state in sync when navigating
-  useEffect(() => {
-    if (isActiveGroup) setOpen(true);
-  }, [isActiveGroup]);
-
-  return (
-    <div className={s.group}>
-      <button
-        className={s.groupTitle}
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        {group.title}
-        <ChevronIcon open={open} />
-      </button>
-
-      {open && (
-        <ul className={s.groupItems}>
-          {group.items.map((item) => <NavTreeItem key={item.href} item={item} pathname={pathname} />)}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 export function DocsSidebar({ nav }: DocsSidebarProps) {
   const pathname = usePathname();
 
-  // Separate "Start Here" (top-level flat items) from collapsible groups
-  const [startHere, ...groups] = nav;
-
   return (
     <nav className={s.sidebar} aria-label="Documentation navigation">
-      {/* Top-level items (Quick Start, Installation) — always visible */}
-      {startHere && (
-        <div className={s.topItems}>
-          {startHere.items.map((item) => {
-            const active = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`${s.item}${active ? ` ${s.itemActive}` : ''}`}
-              >
-                {item.label}
-                {item.untranslated && <span className={s.untranslatedTag}>EN</span>}
-              </Link>
-            );
-          })}
+      {nav.map((group) => (
+        <div key={group.title} className={s.group}>
+          <div className={s.groupTitle}>{group.title}</div>
+          <ul className={s.groupItems}>
+            {group.items.map((item) => (
+              <NavTreeItem key={item.href} item={item} pathname={pathname} />
+            ))}
+          </ul>
         </div>
-      )}
-
-      <div className={s.divider} />
-
-      {/* Collapsible groups */}
-      {groups.map((group) => (
-        <NavGroupSection key={group.title} group={group} pathname={pathname} />
       ))}
     </nav>
   );

@@ -28,7 +28,7 @@ async function declaresAdapterManifestField(packageRoot: string): Promise<boolea
 
 export class AdapterManifestLoadError extends Error {
   readonly code = 'KB_ADAPTER_MANIFEST_LOAD' as const;
-  readonly hint = 'Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace plugins doctor --scope platform` to verify it.';
+  readonly hint = 'Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace doctor --scope platform` to verify it.';
   readonly details: DetailsFor<'KB_ADAPTER_MANIFEST_LOAD'> = {};
   readonly metadata: { packageRoot: string; reason: string };
 
@@ -107,7 +107,7 @@ export class AdapterStrategy implements EntityKindStrategy {
       if (!found) {
         this.logger.warn(
           `Adapter "${packageId}" requires platform slot "${depId}" but no installed adapter manifest provides it.`,
-          { packageId, requiredSlot: depId, nextCommand: `kb marketplace plugins add <adapter-package-that-provides-${depId}>` },
+          { packageId, requiredSlot: depId, nextCommand: `kb marketplace link <adapter-package-that-provides-${depId}>` },
         );
       }
     }

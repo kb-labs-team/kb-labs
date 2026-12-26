@@ -54,6 +54,7 @@ export function resolvePlatformPackage(config?: ReleaseRepoConfigLike): string {
 export const RELEASE_WORKFLOW_FILES = [
   'release-build-candidate.yml',
   'release-deliver-candidate.yml',
+  'release-deliver-canary.yml',
   'release-train.yml',
   'release-public-canary.yml',
   'release-promote-stage.yml',
@@ -62,6 +63,7 @@ export const RELEASE_WORKFLOW_FILES = [
 export const RELEASE_WORKFLOW_NAMES = new Set<string>([
   'Release — build immutable candidate',
   'Release — deliver immutable candidate',
+  'Release — deliver immutable canary',
   'Release train',
   'Release — public registry canary',
   'Release — promote verified RC images to stage',

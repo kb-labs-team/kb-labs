@@ -10,6 +10,7 @@ import {
 } from '@kb-labs/sdk';
 import {
   ReleaseTrainError,
+  createGitHubActionsTrackExecutors,
   loadTrainManifest,
   runReleaseTrain,
   type TrainRunOutput,
@@ -21,6 +22,8 @@ import { formatTrainError, loadApprovalInput } from './helpers.js';
 export interface TrainRunFlags {
   plan: string;
   approval?: string;
+  executor?: 'github' | 'stub';
+  repo?: string;
   json?: boolean;
 }
 
@@ -40,10 +43,22 @@ export default defineCommand({
           throw new ReleaseTrainError('TRAIN_NOT_FOUND', `Release train "${flags.plan}" not found.`);
         }
         const approval = loadApprovalInput(flags.approval);
+        const isSimulation = flags.executor === 'stub';
+        const useGitHub = flags.executor === 'github' || (!flags.executor && process.env['KB_RELEASE_EXECUTOR'] === 'github');
+        const simExecutor = async (trackCtx: { plan: typeof plan }) => ({
+          status: 'simulated' as const,
+          actions: [`[SIMULATION] Would execute track for ${trackCtx.plan.trainId} (zero checkpoint mutation)`],
+        });
+        const executors = useGitHub
+          ? createGitHubActionsTrackExecutors({ store: { repoRoot }, repo: flags.repo })
+          : isSimulation
+            ? { marketplace: simExecutor, images: simExecutor, native: simExecutor, platform: simExecutor }
+            : undefined;
         const result = await runReleaseTrain({
           plan,
           approval,
-          repoRoot,
+          executors,
+          repoRoot: isSimulation ? undefined : repoRoot,
           logger: ctx.platform?.logger,
         });
 

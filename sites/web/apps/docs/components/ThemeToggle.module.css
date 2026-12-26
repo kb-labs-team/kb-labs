@@ -1,5 +1,5 @@
 .btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 32px;
@@ -7,18 +7,29 @@
   border: none;
   background: transparent;
   color: var(--fg-muted);
-  border-radius: 6px;
+  border-radius: 7px;
   cursor: pointer;
-  transition: color 0.12s, background 0.12s;
+  transition: color 0.12s ease, background 0.12s ease, transform 0.1s ease;
   flex-shrink: 0;
 }
 
 .btn:hover {
   color: var(--fg);
-  background: color-mix(in oklab, var(--fg) 8%, transparent);
+  background: color-mix(in oklab, var(--fg) 6%, transparent);
+}
+
+.btn:active {
+  transform: scale(0.94);
 }
 
 .btn svg {
   width: 16px;
   height: 16px;
+}
+
+@media (max-width: 640px) {
+  .btn {
+    width: 40px;
+    height: 40px;
+  }
 }

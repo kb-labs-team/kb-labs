@@ -1,0 +1,75 @@
+---
+title: "Quick Start"
+description: "Install KB Labs locally with kb-create, open Studio, and connect an existing Git repository without modifying its files."
+updatedAt: "2026-12-26"
+order: 2
+caseRefs: ["S-348", "S-349", "S-336"]
+keywords: ["kb labs quick start", "kb-create", "ai-control-plane", "local setup"]
+---
+
+By the end of this guide you will have a local KB Labs host running on macOS or Linux, Studio open in your browser, and an existing Git repository connected — without adding a `.kb/` folder to your repo, starting Docker, or configuring API keys first.
+
+## What you need
+
+- macOS or Linux.
+- Node.js <NodePolicy />.x.
+- `curl` to download the `kb-create` launcher.
+
+## Set up your first local host
+
+<Steps>
+  <Step title="Install and launch kb-create">
+    ```bash
+    curl -fsSL https://kblabs.ru/install.sh | sh
+    kb-create
+    ```
+    Pick the `ai-control-plane` preset to get Studio, MCP, and Workflows together. You can press Enter through API key prompts and add providers later — local features work immediately. Pass `--no-open` if you don't want the browser to open automatically.
+  </Step>
+  <Step title="Open Studio (and confirm health)">
+    `kb-create` opens Studio automatically (`http://localhost:4000` by default). Check that Gateway shows **Healthy** in the dashboard — or verify from the terminal with `kb-create doctor --json` and `kb --version`.
+
+    <StudioScreen
+      id="studio-dashboard"
+      route="/"
+      title="Studio Dashboard"
+      layout="cards"
+      highlights="Live Gateway health and installed component status|Project switcher in the top rail|Quick access to Add project, Marketplace, and Workflows"
+      caption="Fresh Studio workspace right after kb-create finishes."
+    />
+  </Step>
+  <Step title="Connect an existing Git repository">
+    <Tabs syncKey="interface">
+      <Tab label="Studio">
+        Open **Projects → Add project**, paste the path to your Git repository, and confirm. KB Labs stores the reference in `~/.kb/projects.json` — no `.kb/` directory or config files are written into your repo.
+      </Tab>
+      <Tab label="CLI">
+        ```bash
+        kb project add /path/to/your-repo --json
+        cd /path/to/your-repo
+        kb project show
+        ```
+        Your working tree stays untouched — KB Labs keeps project metadata inside `KB_HOME/projects.json` (default `~/.kb`).
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+## Non-interactive installs
+
+For scripts or fresh laptops, pass a preset directly:
+
+```bash
+kb-create install --preset ai-control-plane
+```
+
+See [Installation & Presets](/en/use/installation) to compare all presets, upgrades, and rollbacks.
+
+## Next steps
+
+- Install plugins and connect Cursor, Claude Code, Codex, or Gemini CLI: [Plugins & MCP](/en/use/plugins-and-mcp).
+- Moving to a VPS or adding worker nodes? See [Deploy & Scale](/en/deploy).
+- Hit an installer error? Check [kb-create Error Codes](/en/errors).
+
+<AgentTask title="Verify a local KB Labs install" verify="kb-create doctor --json">
+Confirm Node.js <NodePolicy />.x is installed, run `kb-create doctor --json` and `kb --version`, verify `kb auth status --json` succeeds in local mode without login, and register the current Git repository with `kb project add . --json` without creating a `.kb/` directory inside it.
+</AgentTask>

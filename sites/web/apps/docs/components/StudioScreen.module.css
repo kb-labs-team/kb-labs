@@ -1,0 +1,521 @@
+.figure {
+  margin: 1.5rem 0 1.75rem;
+}
+
+.frame {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 8px 28px color-mix(in oklab, #000 18%, transparent);
+}
+
+.chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  height: 36px;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in oklab, var(--bg) 60%, var(--surface));
+}
+
+.chromeLeft {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.dots i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.studioPill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 28%, transparent);
+  border-radius: 4px;
+  padding: 0.08rem 0.38rem;
+  flex-shrink: 0;
+}
+
+.route {
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 0.72rem !important;
+  color: var(--fg-muted) !important;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.todoBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #f59e0b;
+  background: color-mix(in oklab, #f59e0b 12%, transparent);
+  border: 1px solid color-mix(in oklab, #f59e0b 32%, transparent);
+  border-radius: 5px;
+  padding: 0.14rem 0.45rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.expandBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 24px;
+  padding: 0 0.5rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.expandBtn:hover {
+  color: var(--fg);
+  border-color: var(--line-strong);
+}
+
+.imgButton {
+  display: block;
+  width: 100%;
+  border: none;
+  padding: 0;
+  background: var(--bg);
+  cursor: zoom-in;
+}
+
+.img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: blur(10px);
+  transform: scale(1.015);
+  transition: filter 260ms ease, transform 260ms ease;
+}
+
+.imgLoaded {
+  filter: blur(0);
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .img {
+    filter: none;
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ─── Sleek TODO Wireframe Mock ─────────────────────────────────────── */
+.mockCanvas {
+  position: relative;
+  min-height: 252px;
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1.25rem;
+}
+
+.wfShell {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.wfSidebar {
+  border-right: 1px solid var(--line);
+  padding: 0.9rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  background: color-mix(in oklab, var(--surface) 60%, var(--bg));
+}
+
+.wfLogo {
+  height: 12px;
+  width: 68%;
+  border-radius: 4px;
+  background: var(--line-strong);
+  margin-bottom: 0.5rem;
+}
+
+.wfNavItem {
+  height: 10px;
+  width: 82%;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.wfNavActive {
+  width: 92%;
+  background: color-mix(in oklab, var(--accent) 42%, var(--line));
+}
+
+.wfContent {
+  padding: 0.9rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.wfHeaderBar {
+  height: 16px;
+  width: 42%;
+  border-radius: 4px;
+  background: var(--line-strong);
+  margin-bottom: 0.25rem;
+}
+
+.wfTableHead {
+  height: 18px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--line-strong) 55%, transparent);
+}
+
+.wfRow {
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 75%, transparent);
+}
+
+.wfCardsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.wfCard {
+  height: 68px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 75%, transparent);
+  padding: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.wfLineSm {
+  height: 7px;
+  width: 48%;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+
+.wfLineMd {
+  height: 10px;
+  width: 60%;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+
+.wfLineLg {
+  height: 14px;
+  width: 78%;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--accent) 26%, var(--line));
+}
+
+.wfBlock {
+  flex: 1;
+  min-height: 74px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 72%, transparent);
+}
+
+.wfDrawerWrap {
+  display: grid;
+  grid-template-columns: 1fr 196px;
+  height: 100%;
+}
+
+.wfDrawer {
+  border-left: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 88%, var(--bg));
+  padding: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.wfInput {
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.wfBtn {
+  height: 24px;
+  width: 58%;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--accent) 36%, var(--line));
+  margin-top: auto;
+}
+
+.wfSplit {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  padding: 0.9rem 1.1rem;
+}
+
+.wfPane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.wfMsgLeft,
+.wfMsgLeftWide {
+  height: 30px;
+  width: 62%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 82%, transparent);
+}
+
+.wfMsgLeftWide {
+  width: 74%;
+  height: 44px;
+}
+
+.wfMsgRight {
+  align-self: flex-end;
+  height: 28px;
+  width: 48%;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--accent) 22%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--line));
+}
+
+.wfComposer {
+  margin-top: auto;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.overlayCard {
+  position: relative;
+  z-index: 1;
+  width: min(500px, 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 0.95rem 1.1rem;
+  background: color-mix(in oklab, var(--surface) 88%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px color-mix(in oklab, #000 24%, transparent);
+}
+
+.overlayHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+  margin-bottom: 0.55rem;
+}
+
+.overlayTitle {
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.overlayRoute {
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 0.68rem !important;
+  color: var(--fg-subtle) !important;
+  background: var(--bg) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 4px;
+  padding: 0.08rem 0.36rem !important;
+}
+
+.overlayList {
+  margin: 0 !important;
+  padding-left: 1.1rem !important;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.overlayList li {
+  margin: 0.18rem 0 !important;
+}
+
+.overlayFooter {
+  margin-top: 0.7rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+}
+
+.dropPath {
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 0.67rem !important;
+  color: var(--fg-subtle) !important;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+}
+
+.todoNote {
+  font-size: 0.69rem;
+  color: var(--fg-subtle);
+}
+
+.caption {
+  margin-top: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--fg-subtle);
+  text-align: center;
+  line-height: 1.45;
+}
+
+/* ─── Lightbox ──────────────────────────────────────────────────────── */
+.lightboxBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(9, 9, 11, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.lightboxDialog {
+  width: min(1440px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.lightboxHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.lightboxTitle {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.iconBtn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.iconBtn:hover {
+  color: var(--fg);
+  border-color: var(--line-strong);
+}
+
+.lightboxBody {
+  overflow: auto;
+  background: var(--bg);
+}
+
+.lightboxImg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+@media (max-width: 640px) {
+  .dots {
+    display: none;
+  }
+
+  .wfShell {
+    grid-template-columns: 1fr;
+  }
+
+  .wfSidebar {
+    display: none;
+  }
+
+  .wfDrawerWrap {
+    grid-template-columns: 1fr;
+  }
+
+  .wfDrawer {
+    display: none;
+  }
+
+  .lightboxBackdrop {
+    padding: 0;
+  }
+
+  .lightboxDialog {
+    border: none;
+    border-radius: 0;
+    height: 100%;
+  }
+
+  .iconBtn {
+    width: 40px;
+    height: 40px;
+  }
+}

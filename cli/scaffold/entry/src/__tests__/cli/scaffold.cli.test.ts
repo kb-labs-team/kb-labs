@@ -143,7 +143,7 @@ describe('scaffold:run', () => {
 
     expect(exitCode).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
-    expect(JSON.stringify(captured.success)).toContain('kb marketplace plugins add --link');
+    expect(JSON.stringify(captured.success)).toContain('kb marketplace link ');
   });
 
   it('SS-05: --dry-run returns the plain scaffold result', async () => {

@@ -387,8 +387,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json
@@ -500,7 +499,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - uninstall
+            - remove
             - "@kb-labs/commit"
           cwd: "${{ vars.firstUseProjectPath }}"
         expect:
@@ -514,8 +513,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json

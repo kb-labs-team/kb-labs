@@ -15,7 +15,7 @@
 
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js';
-import { issueToken, getAccessToken, registerAgent } from '@kb-labs/e2e-shared/auth.js';
+import { issueToken, getAdminAccessToken, registerAgent } from '@kb-labs/e2e-shared/auth.js';
 
 async function fireMany(
   request: APIRequestContext,
@@ -44,7 +44,7 @@ test.describe('Gateway pressure control', () => {
   test('GW-PC-01: per-service limit returns 429 once the RPS budget is exhausted', async ({ request }) => {
     // Marketplace is a host-generated static upstream in the installed topology.
     // Use the same authenticated host route as the Marketplace E2E suite.
-    const token = await getAccessToken(request);
+    const token = await getAdminAccessToken(request);
     const headers = { Authorization: `Bearer ${token}` };
     const results = await fireMany(request, `${GATEWAY}/api/v1/marketplace/packages`, 20, { headers });
     const ok = results.filter(r => r.status === 200);
@@ -60,7 +60,7 @@ test.describe('Gateway pressure control', () => {
   });
 
   test('GW-PC-02: RPS window recovers within ~1 second', async ({ request }) => {
-    const token = await getAccessToken(request);
+    const token = await getAdminAccessToken(request);
     const headers = { Authorization: `Bearer ${token}` };
     // Burn through the limit first.
     await fireMany(request, `${GATEWAY}/api/v1/marketplace/packages`, 20, { headers });

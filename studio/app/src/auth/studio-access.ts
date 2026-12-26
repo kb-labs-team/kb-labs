@@ -1,8 +1,10 @@
-import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
+import { PERMISSIONS, WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import type { AuthState } from './auth-provider';
 
 export interface StudioAccess {
   canAdminister: boolean;
+  canViewMarketplace: boolean;
+  canManageMarketplaceTrust: boolean;
   canViewPlatform: boolean;
   canViewMcp: boolean;
   canViewUsers: boolean;
@@ -26,6 +28,12 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
     auth.permissions.has(WILDCARD_PERMISSION) || auth.permissions.has(permission);
   const caps = auth.status === 'authenticated' ? auth.user.capabilities : undefined;
 
+  const canViewMarketplace =
+    authenticated &&
+    (has(PERMISSIONS.MARKETPLACE_READ) ||
+      has(PERMISSIONS.PLUGINS_WRITE) ||
+      has(PERMISSIONS.PLATFORM_SETTINGS_WRITE));
+  const canManageMarketplaceTrust = authenticated && has(PERMISSIONS.MARKETPLACE_TRUST);
   const canViewPlatform = authenticated && has('platform-settings:read');
   const canViewMcp = canViewPlatform || (authenticated && has('plugins:write'));
   const canViewUsers = authenticated && !isMachine && has('users:read');
@@ -50,6 +58,8 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
       canViewUsers ||
       canViewInvites ||
       canManageRoles,
+    canViewMarketplace,
+    canManageMarketplaceTrust,
     canViewPlatform,
     canViewMcp,
     canViewUsers,

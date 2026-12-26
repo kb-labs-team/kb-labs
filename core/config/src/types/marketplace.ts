@@ -1,6 +1,10 @@
+export type RegistryMarketplaceSourceTier = 'official' | 'corporate' | 'community';
+
 /** Runtime source order persisted in platform configuration. */
 export interface RegistryMarketplaceSourceConfig {
   kind: 'registry';
+  name?: string;
+  tier?: RegistryMarketplaceSourceTier;
   url: string;
   signingPublicKey: string;
   authToken?: string;
@@ -11,15 +15,20 @@ export interface NpmMarketplaceSourceConfig {
   url: string;
 }
 
+export type MarketplaceSourceConfig = RegistryMarketplaceSourceConfig | NpmMarketplaceSourceConfig;
+
 export type MarketplaceSourcesConfig =
   | readonly [RegistryMarketplaceSourceConfig, NpmMarketplaceSourceConfig?]
-  | readonly [NpmMarketplaceSourceConfig];
+  | readonly [NpmMarketplaceSourceConfig]
+  | readonly MarketplaceSourceConfig[];
 
-/** Runtime schema for the source shape written by kb-create. */
+/** Runtime schema for the source shape written by kb-create and Sources & Trust UI. */
 const RegistryMarketplaceSourceSchema = {
   type: 'object',
   properties: {
     kind: { const: 'registry' },
+    name: { type: 'string', minLength: 1, maxLength: 64 },
+    tier: { enum: ['official', 'corporate', 'community'] },
     url: { type: 'string', format: 'uri' },
     signingPublicKey: { type: 'string', minLength: 1 },
     authToken: { type: 'string', minLength: 1 },
@@ -42,22 +51,12 @@ export const MarketplaceConfigSchema = {
   type: 'object',
   properties: {
     sources: {
-      oneOf: [
-        {
-          type: 'array',
-          minItems: 1,
-          maxItems: 2,
-          items: [RegistryMarketplaceSourceSchema, NpmMarketplaceSourceSchema],
-          additionalItems: false,
-        },
-        {
-          type: 'array',
-          minItems: 1,
-          maxItems: 1,
-          items: [NpmMarketplaceSourceSchema],
-          additionalItems: false,
-        },
-      ],
+      type: 'array',
+      minItems: 1,
+      maxItems: 16,
+      items: {
+        oneOf: [RegistryMarketplaceSourceSchema, NpmMarketplaceSourceSchema],
+      },
     },
   },
   required: ['sources'],

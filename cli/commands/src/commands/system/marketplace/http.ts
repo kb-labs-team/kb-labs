@@ -28,6 +28,16 @@ class MarketplaceHttpError extends Error {
   }
 }
 
+function getGatewayBaseUrl(): string {
+  const marketplaceUrl = useEnv('KB_MARKETPLACE_URL');
+  if (marketplaceUrl) {
+    return new URL(marketplaceUrl).origin;
+  }
+  return getHostServiceAddress('gateway', {
+    KB_GATEWAY_URL: useEnv('KB_GATEWAY_URL'),
+  });
+}
+
 function getBaseUrl(): string {
   const marketplaceUrl = useEnv('KB_MARKETPLACE_URL');
   if (marketplaceUrl) {
@@ -107,4 +117,23 @@ export async function del<T = unknown>(path: string, body?: Record<string, unkno
 
 export async function get<T = unknown>(path: string, params?: Record<string, string>): Promise<T> {
   return request<T>('GET', path, undefined, params);
+}
+
+/** Perform an authenticated GET against a Gateway path outside `/api/v1/marketplace`. */
+export async function getGatewayJson<T = unknown>(apiPath: string): Promise<T> {
+  const url = new URL(apiPath, getGatewayBaseUrl());
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await gatewayApiFetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+    }, { gatewayUrl: url.origin });
+    if (!response.ok) {
+      throw new MarketplaceHttpError(response.status, await readMarketplaceError(response));
+    }
+    return await response.json() as T;
+  } finally {
+    clearTimeout(timer);
+  }
 }

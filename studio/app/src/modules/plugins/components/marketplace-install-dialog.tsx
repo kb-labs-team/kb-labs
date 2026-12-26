@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { UIButton, UIModal, UIAlert, UIMessage } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIModal, UIAlert, UIMessage, UISkeleton } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
@@ -26,6 +26,21 @@ export interface MarketplaceInstallRequest {
   previousPermissions?: string[];
   source: 'gateway' | 'registry' | 'direct';
   trusted?: boolean;
+  isUpdate?: boolean;
+}
+
+interface PlanData {
+  permissionsFingerprint?: string;
+  targetDigest?: string;
+  requiresApproval?: boolean;
+  currentPermissions?: string[];
+  nextPermissions?: string[];
+  addedPermissions?: string[];
+  removedPermissions?: string[];
+}
+
+function normalizePermissionLabel(value: string): string {
+  return value.trim().replace(/^([a-zA-Z0-9_.-]+)\s*:\s*(.+)$/, '$1:$2');
 }
 
 const operationNameKeys: Record<string, { key: string; fallback: string }> = {
@@ -121,6 +136,13 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
   const [error, setError] = useState<string | null>(null);
   const approvalKey = request ? `${request.identity}@${request.version ?? 'latest'}` : null;
   const [approvedKey, setApprovedKey] = useState<string | null>(null);
+  const [planNonce, setPlanNonce] = useState(0);
+  const [planState, setPlanState] = useState<{
+    key: string | null;
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    data?: PlanData;
+    error?: string;
+  }>({ key: null, status: 'idle' });
   const diffApproved = approvalKey !== null && approvedKey === approvalKey;
   useEffect(() => {
     setApprovedKey(null);
@@ -134,16 +156,80 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
   }, []);
   const effectivePreviousPermissions = previousPermissions ?? request?.previousPermissions;
   const hasPreviousPermissions = effectivePreviousPermissions !== undefined;
-  const permissionDiff = computePermissionDiff(
-    effectivePreviousPermissions ?? [],
-    request?.permissions ?? [],
+  const needsPlan = Boolean(
+    request
+    && request.kind !== 'adapter'
+    && (request.source === 'registry' || hasPreviousPermissions)
+    && (getKindDescriptor(request.kind).targetScope === 'platform' || Boolean(projectId)),
   );
-  const requiresDiffApproval = hasPreviousPermissions && permissionDiff.added.length > 0;
+  const planKey = needsPlan && request
+    ? `${request.source}:${request.identity}@${request.version ?? 'latest'}:${projectId ?? 'platform'}`
+    : null;
+  useEffect(() => {
+    if (!needsPlan || !request || !planKey) {
+      setPlanState({ key: null, status: 'idle' });
+      return;
+    }
+    const controller = new AbortController();
+    setPlanState({ key: planKey, status: 'loading' });
+    const targetScope = getKindDescriptor(request.kind).targetScope;
+    const planUrl = targetScope === 'project'
+      ? '/api/v1/plugins/plan'
+      : '/api/v1/marketplace/packages/plan';
+    void fetch(planUrl, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        canonicalId: request.identity,
+        kind: request.kind,
+        scope: targetScope,
+        ...(targetScope === 'project' && projectId ? { projectId } : {}),
+        source: request.source,
+        ...(request.version ? { targetVersion: request.version } : {}),
+        ...(effectivePreviousPermissions !== undefined ? { currentPermissions: effectivePreviousPermissions } : {}),
+        ...(request.permissions !== undefined ? { nextPermissions: request.permissions } : {}),
+      }),
+    }).then(async (res) => {
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({})) as { error?: { message?: string } };
+        throw new Error(errBody?.error?.message ?? `Permission plan failed (${res.status})`);
+      }
+      const body = await res.json() as { data?: PlanData };
+      if (!controller.signal.aborted) {
+        setPlanState({ key: planKey, status: 'ready', data: body.data ?? {} });
+      }
+    }).catch((err: unknown) => {
+      if (controller.signal.aborted) return;
+      const message = err instanceof Error ? err.message : t('plugins.install.failed', undefined, 'Package installation failed.');
+      setPlanState({ key: planKey, status: 'error', error: message });
+    });
+    return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planKey, planNonce]);
+
+  const planReady = !needsPlan || (planState.key === planKey && planState.status === 'ready');
+  const planData = planState.key === planKey && planState.status === 'ready' ? planState.data : undefined;
+  const displayedNextPermissions = planData
+    ? (planData.nextPermissions ?? [])
+    : (request?.permissions ?? []);
+  const displayedPrevPermissions = hasPreviousPermissions
+    ? effectivePreviousPermissions
+    : (request?.isUpdate ? (planData?.currentPermissions ?? []) : undefined);
+  const isUpgradeFlow = hasPreviousPermissions
+    || Boolean(request?.isUpdate)
+    || ((planData?.currentPermissions?.length ?? 0) > 0);
+  const effectiveAddedPermissions = planData
+    ? (planData.addedPermissions ?? [])
+    : computePermissionDiff(displayedPrevPermissions ?? [], displayedNextPermissions).added;
+  const requiresDiffApproval = isUpgradeFlow && effectiveAddedPermissions.length > 0;
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? projectId;
   const allowed = !!request && (getKindDescriptor(request.kind).targetScope === 'platform' || !!projectId)
     && canManagePackage(auth, request.kind)
     && (request.source !== 'registry' || request.trusted === true)
     && (request.kind !== 'adapter' || request.source === 'registry')
+    && (!needsPlan || planReady)
     && (!requiresDiffApproval || diffApproved);
 
   const close = () => {
@@ -167,9 +253,65 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
     submitted.current = true;
     setPending(true);
     setError(null);
-    const execute = () => {
+    const execute = async () => {
       if (request.kind === 'adapter') return sources.marketplaceRegistry.installAdapter(spec);
       if (!target) return Promise.reject(new Error(t('plugins.install.selectProjectBeforePlugin', undefined, 'Select a project before installing a plugin.')));
+      if (needsPlan) {
+        const reviewedPlan = planData;
+        const requiresServerApproval = Boolean(reviewedPlan?.requiresApproval);
+        const shouldSendApproval = requiresServerApproval || (requiresDiffApproval && diffApproved);
+        // Unconditionally guard against approving any permission not rendered for review (fresh installs AND upgrades).
+        if (requiresServerApproval) {
+          const shownSet = new Set(displayedNextPermissions.map(normalizePermissionLabel));
+          const unseen = (reviewedPlan?.addedPermissions ?? []).filter((perm) => !shownSet.has(normalizePermissionLabel(perm)));
+          if (unseen.length > 0) {
+            throw new Error(
+              t(
+                'plugins.install.unseenPermissions',
+                { perms: unseen.join(', ') },
+                'The Registry returned permissions that were not shown for review: {perms}. Reload and review before installing.',
+              ),
+            );
+          }
+        }
+        if (shouldSendApproval) {
+          const permissionsFingerprint = reviewedPlan?.permissionsFingerprint;
+          if (!permissionsFingerprint) {
+            throw new Error(t('plugins.install.failed', undefined, 'Package installation failed.'));
+          }
+          const endpoint = request.source === 'registry' ? '/api/v1/plugins/install-from-registry' : '/api/v1/plugins/install';
+          const installRes = await fetch(endpoint, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              projectId: target,
+              spec,
+              currentPermissions: displayedPrevPermissions ?? [],
+              nextPermissions: displayedNextPermissions,
+              permissionApproval: {
+                approved: true,
+                permissionsFingerprint,
+                ...(reviewedPlan?.targetDigest ? { targetDigest: reviewedPlan.targetDigest } : {}),
+                canonicalId: request.identity,
+                scope: 'project',
+                projectId: target,
+              },
+            }),
+          });
+          if (!installRes.ok) {
+            if (installRes.status === 409 && mounted.current) {
+              // Permissions drifted since review; reset approval and reload authoritative plan.
+              setApprovedKey(null);
+              setPlanNonce((n) => n + 1);
+            }
+            const installErr = await installRes.json().catch(() => ({})) as { error?: { message?: string; hint?: string } };
+            const msg = installErr?.error?.message ?? t('plugins.install.failed', undefined, 'Package installation failed.');
+            throw new Error(installErr?.error?.hint ? `${msg} ${installErr.error.hint}` : msg);
+          }
+          return installRes.json().catch(() => undefined);
+        }
+      }
       return request.source === 'registry'
         ? sources.marketplaceRegistry.installPlugin(target, spec)
         : sources.projectPlugins.installPlugin(target, spec);
@@ -225,13 +367,28 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
         <UIButton variant="primary" loading={pending} disabled={!allowed} onClick={() => { void confirm(); }}>{t('plugins.install.confirm', undefined, 'Confirm install')}</UIButton>
       </>}>
       {request && <>
-        <MarketplaceInstallReview request={request} projectName={projectName} projectId={projectId} />
+        <MarketplaceInstallReview request={{ ...request, permissions: displayedNextPermissions }} projectName={projectName} projectId={projectId} />
         <div className={styles.noticeStack}>
-          {hasPreviousPermissions && (
+          {needsPlan && planState.status === 'loading' && (
+            <UISkeleton active lines={2} />
+          )}
+          {needsPlan && planState.status === 'error' && (
+            <UIAlert
+              variant="error"
+              showIcon
+              message={planState.error ?? t('plugins.install.failed', undefined, 'Package installation failed.')}
+              action={(
+                <UIButton size="small" onClick={() => setPlanNonce((n) => n + 1)}>
+                  {t('plugins.common.retry', undefined, 'Retry')}
+                </UIButton>
+              )}
+            />
+          )}
+          {isUpgradeFlow && (!needsPlan || planReady) && (
             <PermissionDiffGate
               key={approvalKey ?? undefined}
-              previousPermissions={effectivePreviousPermissions}
-              nextPermissions={request.permissions ?? []}
+              previousPermissions={displayedPrevPermissions ?? []}
+              nextPermissions={displayedNextPermissions}
               approved={diffApproved}
               onApprovalChange={(next) => setApprovedKey(next && approvalKey ? approvalKey : null)}
             />

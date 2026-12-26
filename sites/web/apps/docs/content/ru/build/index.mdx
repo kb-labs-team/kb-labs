@@ -1,0 +1,20 @@
+---
+title: "Разработка на KB Labs"
+description: "Четыре точки входа для расширений: воркфлоу на YAML, плагины kb.plugin/3, типизированные адаптеры и экраны Studio."
+updatedAt: "2026-12-25"
+sourceHash: "b643e0ec7eff"
+order: 1
+caseRefs: ["S-002", "S-003", "S-346", "S-428"]
+keywords: ["kb labs sdk", "kb.plugin/3", "useConfig", "useMcp", "свой адаптер"]
+---
+
+Точки расширения разделены, поэтому для своей задачи достаточно одного контракта:
+
+| Задача | Гайд | Основной контракт |
+| --- | --- | --- |
+| Автоматизировать шаги репозитория через YAML | [Первый воркфлоу](/ru/build/first-workflow) | YAML-спецификация воркфлоу |
+| Добавить команды CLI, REST-роуты, инструменты MCP или вызвать внешний MCP | [Первый плагин](/ru/build/first-plugin) | `@kb-labs/sdk` + `kb.plugin/3` |
+| Подменить провайдер LLM, кэша, БД или хранилища | [Первый адаптер](/ru/build/first-adapter) | `@kb-labs/sdk/adapters` |
+| Сделать страницу плагина внутри Studio | [Studio UI Kit](/ru/build/studio-ui-kit) | `@kb-labs/sdk/studio` |
+
+Импортируйте `@kb-labs/sdk`, `@kb-labs/sdk/adapters` и `@kb-labs/sdk/studio`, не обращайтесь напрямую к внутренним пакетам `core/*`. Все экспорты перечислены в [SDK Exports](/ru/reference/sdk-api).

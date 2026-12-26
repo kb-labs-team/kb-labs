@@ -138,7 +138,7 @@ describe("plugin route not-found response", () => {
       error: {
         code: "KB_RUNTIME_RESOURCE_NOT_FOUND",
         message: "REST route GET /api/v1/plugins/commit/unknown was not found for plugin @kb-labs/commit.",
-        hint: "Run `kb marketplace plugins doctor --scope project` to inspect project plugin routes, then use a declared route.",
+        hint: "Run `kb marketplace doctor --scope project` to inspect project plugin routes, then use a declared route.",
         correlationId: expect.any(String),
       },
     });

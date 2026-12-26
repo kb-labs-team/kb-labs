@@ -350,6 +350,34 @@ test_channel_canary() {
   pass "channel canary: --channel canary resolves via binaries-canary, not binaries-stable"
 }
 
+test_channel_env_and_flag_override() {
+  FAKE_CHECKSUM_LINE="${FAKE_SHA256}  ${BINARY_FILE}"
+  FAKE_STABLE_TAG="v1.0.0-binaries"
+  FAKE_CANARY_TAG="v1.1.0-binaries"
+  KB_CREATE_CHANNEL=canary run_install
+  if [ "$RUN_CODE" -ne 0 ]; then
+    unset FAKE_STABLE_TAG FAKE_CANARY_TAG
+    fail "channel env canary" "expected exit 0, got $RUN_CODE. Output:\n$RUN_OUT"
+    return
+  fi
+  case "$RUN_OUT" in
+    *"Channel: canary (resolved to v1.1.0-binaries)"*) ;;
+    *) unset FAKE_STABLE_TAG FAKE_CANARY_TAG; fail "channel env canary" "expected canary resolution from KB_CREATE_CHANNEL:\n$RUN_OUT"; return ;;
+  esac
+
+  KB_CREATE_CHANNEL=canary run_install --channel stable
+  unset FAKE_STABLE_TAG FAKE_CANARY_TAG
+  if [ "$RUN_CODE" -ne 0 ]; then
+    fail "channel flag override" "expected exit 0, got $RUN_CODE. Output:\n$RUN_OUT"
+    return
+  fi
+  case "$RUN_OUT" in
+    *"Channel: stable (resolved to v1.0.0-binaries)"*) ;;
+    *) fail "channel flag override" "expected --channel stable to override KB_CREATE_CHANNEL=canary:\n$RUN_OUT"; return ;;
+  esac
+  pass "channel env: KB_CREATE_CHANNEL=canary selects canary and --channel overrides it"
+}
+
 # ── 9. --version pin skips channel resolution entirely, even with --channel ─
 
 test_pinned_version_ignores_channel() {
@@ -649,6 +677,7 @@ test_idempotent_rerun
 test_pinned_version
 test_channel_defaults_to_stable
 test_channel_canary
+test_channel_env_and_flag_override
 test_pinned_version_ignores_channel
 test_invalid_channel
 test_channel_missing_value

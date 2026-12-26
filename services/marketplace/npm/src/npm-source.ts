@@ -252,7 +252,7 @@ export class NpmPackageSource implements MarketplaceSource {
   private readonly redactSensitiveValues?: (value: string) => string;
   private readonly artifactCacheRoot?: string;
   private readonly platformRoot?: string;
-  private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime; storeDir?: string }>();
+  private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime; storeDir?: string; sharedRollback?: { reconciled: boolean } }>();
 
   constructor(options: NpmPackageSourceOptions) {
     this.registryUrl = options.registryUrl.replace(/\/$/, '');
@@ -577,12 +577,209 @@ export class NpmPackageSource implements MarketplaceSource {
     this.pendingInstalls.delete(installKey(root, packageId));
   }
 
+  async installBatch(
+    items: Array<{ pkg: ResolvedPackage; opts?: MarketplaceInstallOptions }>,
+    root: string,
+  ): Promise<InstalledPackage[]> {
+    if (items.length === 0) { return []; }
+    if (items.length === 1) {
+      const only = items[0]!;
+      return [await this.install(only.pkg, root, only.opts)];
+    }
+
+    const firstBootstrap = items[0]?.opts?.bootstrap;
+    const sharedPnpm = firstBootstrap?.pnpm;
+    const sharedCacheRoot = firstBootstrap?.platformRuntimeCacheRoot;
+    const allSameBootstrap = Boolean(
+      firstBootstrap
+      && sharedPnpm
+      && items.every(item =>
+        item.opts?.bootstrap
+        && item.opts.bootstrap.pnpm.offline === sharedPnpm.offline
+        && item.opts.bootstrap.pnpm.storeDir === sharedPnpm.storeDir
+        && item.opts.bootstrap.pnpm.node === sharedPnpm.node
+        && item.opts.bootstrap.pnpm.script === sharedPnpm.script
+        && item.opts.bootstrap.platformRuntimeCacheRoot === sharedCacheRoot,
+      ),
+    );
+    if (!allSameBootstrap) {
+      const results: InstalledPackage[] = [];
+      for (const item of items) {
+        results.push(await this.install(item.pkg, root, item.opts));
+      }
+      return results;
+    }
+
+    // 1. Validate sealed overrides and peer pins for EVERY item before touching disk or spawning pnpm.
+    const prepared = await Promise.all(items.map(async ({ pkg, opts }) => {
+      const bootstrap = opts!.bootstrap!;
+      const expectedArtifacts = bootstrapExpectedArtifacts(
+        bootstrap.sealedArtifacts,
+        bootstrap.runtimeDependencies,
+        bootstrap.platformRuntimeArtifacts,
+      );
+      validateBootstrapPeerPins(bootstrap.runtimeDependencies ?? [], expectedArtifacts ?? []);
+      await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, bootstrap.platformRuntimeCacheRoot);
+      const cached = await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256);
+      const useCachedArchive = Boolean(cached && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
+      await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive });
+      const spec = useCachedArchive && this.artifactCacheRoot
+        ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
+        : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
+      const errorSpec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
+      return { pkg, bootstrap, useCachedArchive, spec, errorSpec, artifactSha256: bootstrap.sha256 };
+    }));
+
+    const storeDir = sharedPnpm!.storeDir;
+    const args = ['add', ...prepared.map(item => item.spec), `--registry=${this.registryUrl}`];
+    if (storeDir) { args.push(`--store-dir=${storeDir}`); }
+    if (sharedPnpm!.offline) { args.push('--offline'); }
+    args.push('--ignore-workspace-root-check', '--reporter=ndjson');
+    const batchErrorSpec = prepared.map(item => item.errorSpec).join(', ');
+
+    // 2. Snapshot package-manager state ONCE, run ONE `pnpm add`.
+    const state = await snapshotPackageManagerState(root);
+    let pnpmStarted = false;
+    let postAddStage: PackageManagerFailureStage | undefined;
+    let failingErrorSpec = batchErrorSpec;
+    try {
+      for (const item of prepared) {
+        if (item.pkg.integrity) {
+          await mergeMinimumReleaseAgeExclude(root, item.pkg.id, item.pkg.version);
+        }
+      }
+      pnpmStarted = true;
+      try {
+        await execa(sharedPnpm!.node, [sharedPnpm!.script, ...args], {
+          cwd: root,
+          timeout: 5 * 60 * 1000,
+          env: bootstrapPnpmEnv(sharedPnpm!),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const diagnostics = this.packageManagerDiagnostics('pnpm.add', err, {
+          root,
+          cacheDir: sharedPnpm!.cacheDir ?? this.artifactCacheRoot,
+          storeDir,
+          nodePath: sharedPnpm!.node,
+          pnpmScript: sharedPnpm!.script,
+        });
+        const streams = err !== null && typeof err === 'object'
+          ? err as { stdout?: unknown; stderr?: unknown } : {};
+        const captured = [streams.stderr, streams.stdout].filter((value): value is string => typeof value === 'string' && !!value).join('\n');
+        const failureText = `${packageManagerFailureOutput(captured || msg)}\n${diagnostics.map(diagnostic => diagnostic.output).join('\n')}`;
+        const code = failureText.includes('ERR_PNPM_FETCH_404') || failureText.includes('Not Found - 404')
+          ? 'NOT_FOUND'
+          : failureText.includes('ERR_PNPM_NO_MATURE_MATCHING_VERSION') || failureText.includes('ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION')
+            ? 'RELEASE_TOO_FRESH'
+            : failureText.includes('ERR_PNPM_TARBALL_INTEGRITY') || failureText.includes('ERR_PNPM_TARBALL_INTEGRITY_FAILED')
+              ? 'INTEGRITY_MISMATCH'
+              : 'INSTALL_FAILED';
+        const errno = safePackageManagerErrno(err) ?? (diagnostics[0]?.syscall ? 'ENOENT' : undefined);
+        throw new PackageInstallError(
+          code,
+          batchErrorSpec,
+          `pnpm add batch failed (${code}).`,
+          { cause: safePackageManagerError(err) },
+          diagnostics,
+          undefined,
+          {
+            packageManagerStage: 'pnpm-add',
+            ...(errno ? { packageManagerErrno: errno } : {}),
+            ...(diagnostics[0]?.syscall ? { packageManagerSyscall: diagnostics[0].syscall } : {}),
+            ...(diagnostics[0]?.pathCategory ? { packageManagerPathCategory: diagnostics[0].pathCategory } : {}),
+          },
+        );
+      }
+
+      // 3. Run exact same post-add verification for EVERY package in the batch.
+      const results: InstalledPackage[] = [];
+      for (const item of prepared) {
+        failingErrorSpec = item.errorSpec;
+        const packageRoot = path.join(root, 'node_modules', item.pkg.id);
+        postAddStage = 'post-add-manifest';
+        const packageJson = JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8')) as { version?: unknown };
+        const version = typeof packageJson.version === 'string' ? packageJson.version : item.pkg.version;
+        postAddStage = 'post-add-lockfile';
+        const lockIntegrity = item.pkg.integrity
+          ? await readInstalledTarballIntegrity(root, item.pkg.id, item.pkg.version)
+          : undefined;
+        const verifiedOfflinePin = sharedPnpm!.offline || item.useCachedArchive ? item.pkg.integrity : undefined;
+        postAddStage = 'post-add-integrity-check';
+        if (item.pkg.integrity && lockIntegrity !== item.pkg.integrity && !(verifiedOfflinePin && !lockIntegrity)) {
+          throw new PackageInstallError('INTEGRITY_MISMATCH', item.errorSpec,
+            `Installed tarball integrity did not match the Marketplace catalog pin for ${item.errorSpec}.`);
+        }
+        postAddStage = 'post-add-content-hash';
+        const treeIntegrity = await computeIntegrity(packageRoot);
+        const integrity = lockIntegrity ?? verifiedOfflinePin ?? treeIntegrity;
+        results.push({
+          id: item.pkg.id,
+          version,
+          packageRoot,
+          integrity,
+          treeIntegrity,
+          artifactSha256: item.artifactSha256,
+        });
+      }
+      postAddStage = undefined;
+
+      const sharedRollback = { reconciled: false };
+      for (const item of prepared) {
+        this.pendingInstalls.set(installKey(root, item.pkg.id), {
+          snapshot: state,
+          pnpm: sharedPnpm!,
+          ...(storeDir ? { storeDir } : {}),
+          sharedRollback,
+        });
+      }
+      return results;
+    } catch (error) {
+      const postAddFailure = postAddStage ? asPostAddFailure(error, failingErrorSpec, postAddStage) : error;
+      try {
+        if (pnpmStarted) { await reconcileRestoredPackageGraph(root, state, sharedPnpm, storeDir); }
+        else { await restorePackageManagerState(root, state); }
+      } catch (rollbackError) {
+        const packageManagerDiagnostics = [
+          ...(postAddFailure instanceof PackageInstallError ? postAddFailure.packageManagerDiagnostics : []),
+          ...this.packageManagerDiagnostics('pnpm.install-repair', rollbackError),
+        ];
+        const primaryFailureCode = postAddFailure instanceof PackageInstallError ? postAddFailure.code : 'INSTALL_FAILED';
+        const recoveryFailureCode = pnpmStarted
+          ? 'PNPM_OFFLINE_RECONCILE_FAILED'
+          : 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
+        throw new PackageInstallError(
+          'INSTALL_FAILED',
+          failingErrorSpec,
+          `Marketplace batch install failed (${primaryFailureCode}); package-manager recovery failed (${recoveryFailureCode}).`,
+          undefined,
+          packageManagerDiagnostics,
+          { primaryFailureCode, recoveryFailureCode },
+          postAddFailure instanceof PackageInstallError && postAddFailure.packageManagerStage
+            ? {
+              packageManagerStage: postAddFailure.packageManagerStage,
+              ...(postAddFailure.packageManagerErrno ? { packageManagerErrno: postAddFailure.packageManagerErrno } : {}),
+              ...(postAddFailure.packageManagerSyscall ? { packageManagerSyscall: postAddFailure.packageManagerSyscall } : {}),
+              ...(postAddFailure.packageManagerPathCategory ? { packageManagerPathCategory: postAddFailure.packageManagerPathCategory } : {}),
+            }
+            : undefined,
+        );
+      }
+      throw postAddFailure;
+    }
+  }
+
   async rollbackInstall(packageId: string, root: string): Promise<void> {
     const key = installKey(root, packageId);
     const pending = this.pendingInstalls.get(key);
     if (!pending) {return;}
+    if (pending.sharedRollback?.reconciled) {
+      this.pendingInstalls.delete(key);
+      return;
+    }
     try {
       await reconcileRestoredPackageGraph(root, pending.snapshot, pending.pnpm, pending.storeDir);
+      if (pending.sharedRollback) { pending.sharedRollback.reconciled = true; }
       this.pendingInstalls.delete(key);
     } catch (error) {
       throw new PackageInstallError(

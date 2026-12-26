@@ -159,3 +159,18 @@ func TestFetchBinaryWithFallbackHTTP404AndChecksum(t *testing.T) {
 		}
 	})
 }
+
+func TestNormalizeSourceURLRejectsVersionedBinaryTag(t *testing.T) {
+	if _, err := NormalizeSourceURL("https://releases.kblabs.ru/v2.123.0-canary.abc-binaries"); err == nil || !strings.Contains(err.Error(), "base URL") {
+		t.Fatalf("expected base URL hint for versioned -binaries suffix, got: %v", err)
+	}
+	if _, err := NormalizeSourceURL("https://releases.kblabs.ru/binaries-canary"); err == nil || !strings.Contains(err.Error(), "base URL") {
+		t.Fatalf("expected base URL hint for binaries- channel segment, got: %v", err)
+	}
+	for _, valid := range []string{"https://releases.kblabs.ru", "http://127.0.0.1:8080/releases"} {
+		got, err := NormalizeSourceURL(valid)
+		if err != nil || got != valid {
+			t.Fatalf("NormalizeSourceURL(%q) = (%q, %v), want (%q, nil)", valid, got, err, valid)
+		}
+	}
+}

@@ -48,6 +48,22 @@ describe('UIFilterBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
     expect(screen.getByRole('button', { name: 'Level filter' })).toBeInTheDocument();
   });
+
+  it('renders desktop reset button when showDesktopReset and activeFilterCount > 0', () => {
+    stubMatchMedia(false);
+    const onReset = vi.fn();
+    render(
+      <UIFilterBar
+        search={<input aria-label="Search" />}
+        secondary={<button type="button">Level filter</button>}
+        activeFilterCount={1}
+        showDesktopReset
+        onReset={onReset}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('UIActionOverflow', () => {

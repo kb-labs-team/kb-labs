@@ -89,6 +89,13 @@ export interface PluginRegistryRoutesOptions {
   denyWidgetsInSecuredMode?: boolean;
   /** Optional directory containing project-scoped plugin locale overlays (`<pluginId>/<locale>.json`). Defaults to `<snapshot.source.cwd>/.kb/i18n/plugins`. */
   overridesRoot?: string;
+  /**
+   * Fail-closed trust check (`S-433.3`): when returning `false` for a pluginId,
+   * the server omits that plugin from `/studio/registry` executable remotes,
+   * context panels, and attention contributions, and returns `403` for
+   * `/widgets/*` (`remoteEntry.js` and chunks). Static metadata stays readable.
+   */
+  isPluginExecutionApproved?: (pluginId: string) => boolean | Promise<boolean>;
 }
 
 function routePath(basePath: string, suffix: string): string {
@@ -461,6 +468,7 @@ export function buildStudioRegistry(
   widgetsBasePath = '/plugins',
   callerPermissions?: readonly string[],
   overridesRoot?: string,
+  approvedPluginIds?: ReadonlySet<string>,
 ): StudioRegistryV2 {
   const effectiveOverridesRoot = resolveOverridesRoot(snapshot, overridesRoot);
   return {
@@ -468,6 +476,9 @@ export function buildStudioRegistry(
     schemaVersion: 2,
     generatedAt: snapshot.generatedAt,
     plugins: snapshot.manifests.flatMap(({ manifest, pluginRoot }) => {
+      if (approvedPluginIds && !approvedPluginIds.has(manifest.id)) {
+        return [];
+      }
       const entry = manifestToStudioRegistryEntry(
         manifest,
         pluginRoot,
@@ -802,9 +813,18 @@ export async function registerPluginRegistryRoutes(
     }
     try {
       const snapshot = await options.getSnapshot();
+      let approvedPluginIds: Set<string> | undefined;
+      if (options.isPluginExecutionApproved) {
+        approvedPluginIds = new Set<string>();
+        for (const item of snapshot.manifests) {
+          if (await options.isPluginExecutionApproved(item.pluginId)) {
+            approvedPluginIds.add(item.pluginId);
+          }
+        }
+      }
       return sendSuccess(
         reply,
-        buildStudioRegistry(snapshot, widgetsPublicBasePath, effectivePermissions, options.overridesRoot),
+        buildStudioRegistry(snapshot, widgetsPublicBasePath, effectivePermissions, options.overridesRoot, approvedPluginIds),
       );
     } catch (error) {
       return sendFailure(reply, error);
@@ -962,6 +982,16 @@ export async function registerPluginRegistryRoutes(
           return sendForbidden(request, reply, accessPerm);
         }
       }
+
+      if (options.isPluginExecutionApproved && !(await options.isPluginExecutionApproved(pluginId))) {
+        return reply.code(403).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            details: { permission: 'marketplace:trust' },
+            message: `Plugin ${pluginId} is untrusted. Approve it in Marketplace or run "kb marketplace trust grant ${pluginId}" before loading Studio UI.`,
+          }),
+        });
+      }
       if (!isValidBcp47LocaleTag(locale)) {
         return reply.code(400).send({ error: `Invalid locale tag: ${locale}` });
       }
@@ -1069,6 +1099,16 @@ export async function registerPluginRegistryRoutes(
         if (!permissionSetAllows(effectivePermissions ?? [], accessPerm)) {
           return sendForbidden(request, reply, accessPerm);
         }
+      }
+
+      if (options.isPluginExecutionApproved && !(await options.isPluginExecutionApproved(pluginId))) {
+        return reply.code(403).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            details: { permission: 'marketplace:trust' },
+            message: `Plugin ${pluginId} is untrusted. Approve it in Marketplace or run "kb marketplace trust grant ${pluginId}" before loading Studio UI.`,
+          }),
+        });
       }
 
       const entry = (await options.getSnapshot()).manifests.find((item) =>

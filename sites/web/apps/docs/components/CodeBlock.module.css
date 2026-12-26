@@ -23,7 +23,7 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--code-block-lang);
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
 }
 
 .copyBtn {
@@ -39,8 +39,12 @@
   font-size: 0.72rem;
   font-family: inherit;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.1s;
   margin-left: auto;
+}
+
+.copyBtn:active {
+  transform: scale(0.95);
 }
 
 .copyBtn:hover {
@@ -73,7 +77,7 @@
   padding: 0 !important;
   font-size: inherit;
   color: inherit;
-  font-family: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
   counter-reset: line;
 }
 

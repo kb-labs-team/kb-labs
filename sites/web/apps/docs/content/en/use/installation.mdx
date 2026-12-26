@@ -1,0 +1,76 @@
+---
+title: "Installation & Presets"
+description: "Choose a kb-create preset or individual modules, run declarative installs, upgrade safely, and roll back."
+updatedAt: "2026-12-25"
+order: 3
+caseRefs: ["S-348", "S-023", "S-050"]
+keywords: ["kb-create install", "presets", "upgrade", "rollback", "kb-create.jsonl"]
+---
+
+`kb-create` builds a single immutable installation plan from a signed release manifest and records the result in `.kb/v2/receipt.json`. Every component you leave out stays off — no extra listeners, endpoints, or UI panels are started.
+
+Supported runtime: **Node.js <NodePolicy />.x**.
+
+## Choosing a preset
+
+Running `kb-create` interactively in a terminal lets you pick one of five starting presets:
+
+| Preset | Best for | What it enables |
+| --- | --- | --- |
+| `ai-control-plane` | Daily solo development with Studio and coding agents | CLI, Workflow, Project MCP, Studio |
+| `custom-plugins` | Building and testing your own plugins and adapters | CLI and plugin development workflow |
+| `git-release` | Automating commit plans and release pipelines | CLI and Workflow tooling for Git releases |
+| `team-gateway` | Preparing a shared server or multi-user gateway layout | Gateway-ready configuration baseline |
+| `minimal` | Smallest local footprint with CLI only | Core `kb` CLI runtime |
+
+## Optional components
+
+If you prefer composing your own profile instead of using a preset, toggle modules individually:
+
+| Component | Included | Role |
+| --- | --- | --- |
+| **CLI** | Always | Core runtime and `kb` command |
+| **Workflow** | Optional | `kb workflow *` commands and workflow execution |
+| **Project MCP** | Optional | Streamable HTTP endpoint `/api/v1/projects/<projectId>/mcp` |
+| **Studio** | Optional | Web interface for projects, agents, workflows, logs, and settings |
+
+In local mode, internal services pick free loopback ports automatically, so an occupied port from an unrelated tool will not block startup.
+
+## CI and scripted installs
+
+When run without a TTY, bare `kb-create` prints help instead of blocking on prompts. Pass an explicit preset or combine `--scenario`, `--components`, `--config`, `--index`, and `--json`:
+
+```bash
+kb-create install --preset ai-control-plane
+```
+
+You can also pass a JSON or YAML config file with `--config <file>`. Precedence flows from least to most specific:
+
+`--input` (or the active plan during `update`) → `--config` → explicit CLI flags
+
+```yaml
+access:
+  mode: local
+components:
+  workflow: true
+  mcp: true
+  studio: true
+```
+
+Reference environment variable names via `secretEnv` rather than embedding raw secret values. Inline secrets and unknown keys are rejected before installation begins.
+
+## How the platform root is resolved
+
+When `--platform-root` is omitted, `kb-create` checks in order:
+
+1. The `--platform-root` flag
+2. The `KB_PLATFORM_ROOT` environment variable
+3. A single registered entry in `gateway-roots.json` (if multiple roots exist, the command stops with `KB_INSTALL_INPUT_REQUIRED`)
+4. The default path `~/kb-platform`
+
+## Logs, upgrades, and rollbacks
+
+- Every significant installer action appends a secret-redacted JSON line to `<dataDir>/logs/kb-create.jsonl` (mode `0600`).
+- Upgrade an existing installation with `kb-create update` (pass `--platform-root` if using a custom path).
+- Before activating a new version or rollback, `kb-create` validates native dependencies (`better-sqlite3`) against your Node.js, OS, and libc. A failed install leaves no active receipt behind, and a failed rollback keeps the previous working version active.
+- Look up any installer error code and its recovery commands in [kb-create Error Codes](/en/errors).

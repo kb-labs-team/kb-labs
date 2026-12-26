@@ -13,6 +13,8 @@ import {
   Search,
 } from 'lucide-react';
 import { useOptionalCommandPalette } from '../providers/command-palette-provider';
+import { useAuth } from '../auth/auth-provider';
+import { getStudioAccess } from '../auth/studio-access';
 import styles from './not-found-page.module.css';
 
 const QUICK_DESTINATIONS = [
@@ -35,13 +37,14 @@ export function NotFoundPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const commandPalette = useOptionalCommandPalette();
+  const canViewMarketplace = getStudioAccess(useAuth()).canViewMarketplace;
 
   const fullPath = `${location.pathname}${location.search}`;
   const isPluginRoute = location.pathname.startsWith('/p/');
-  const primaryTarget = isPluginRoute ? '/marketplace' : '/';
+  const primaryTarget = isPluginRoute && canViewMarketplace ? '/marketplace' : '/';
   const destinations = React.useMemo(
     () => QUICK_DESTINATIONS
-      .filter((item) => item.to !== primaryTarget)
+      .filter((item) => item.to !== primaryTarget && (canViewMarketplace || item.to !== '/marketplace'))
       .map((item) => ({
         ...item,
         label: item.to === '/'
@@ -54,7 +57,7 @@ export function NotFoundPage() {
                 ? t('auth.notFound.destinations.metrics', undefined, 'Metrics')
                 : t('auth.notFound.destinations.logs', undefined, 'Logs'),
       })),
-    [primaryTarget, t],
+    [primaryTarget, canViewMarketplace, t],
   );
   const shortcutLabel = React.useMemo(() => getShortcutLabel(), []);
 
@@ -96,7 +99,7 @@ export function NotFoundPage() {
         )}
 
         <div className={styles.actions}>
-          {isPluginRoute ? (
+          {isPluginRoute && canViewMarketplace ? (
             <UIButton
               variant="primary"
               icon={<Blocks size={14} />}

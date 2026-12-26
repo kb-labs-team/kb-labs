@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KBError, type DataSources, type PlatformAdaptersSnapshot } from '@kb-labs/studio-data-client';
 import { DataSourcesContext } from '../../../providers/data-sources-provider';
@@ -80,11 +81,13 @@ function renderEditor(platform: Partial<DataSources['platform']>) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const sources = { platform } as DataSources;
   return render(
-    <QueryClientProvider client={queryClient}>
-      <DataSourcesContext.Provider value={sources}>
-        <PlatformAdaptersEditor />
-      </DataSourcesContext.Provider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <DataSourcesContext.Provider value={sources}>
+          <PlatformAdaptersEditor />
+        </DataSourcesContext.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -225,5 +228,32 @@ describe('PlatformAdaptersEditor (ADR-0066)', () => {
 
     await waitFor(() => expect(screen.getByText('Previous restart rolled back to last healthy config')).toBeDefined());
     expect(screen.getByText('target host did not pass health check')).toBeDefined();
+  });
+
+  // case: S-419.1
+  it('shows a localized Marketplace link when adapter package is not installed', async () => {
+    const patchAdapter = vi.fn().mockRejectedValue(
+      new KBError(
+        'KB_ADAPTER_NOT_INSTALLED',
+        'Adapter package @kb-labs/adapters-qdrant is not installed on this platform.',
+        400,
+        undefined,
+        'kb marketplace install @kb-labs/adapters-qdrant --scope platform',
+      ),
+    );
+    renderEditor({
+      getAdapters: vi.fn().mockResolvedValue(makeSnapshot()),
+      patchAdapter,
+    });
+    await waitFor(() => expect(screen.getByText('Language Model')).toBeDefined());
+    fireEvent.click(screen.getByText('Language Model'));
+    await waitFor(() => expect(screen.getByLabelText('llm.timeout')).toBeDefined());
+    fireEvent.change(screen.getByLabelText('llm.timeout'), { target: { value: '150000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(screen.getByText('This adapter package is not installed on the platform yet.')).toBeDefined(),
+    );
+    expect(screen.getByRole('link', { name: 'Open Marketplace → Adapters' }).getAttribute('href'))
+      .toBe('/marketplace?tab=discover&kind=adapter');
   });
 });

@@ -75,12 +75,25 @@ export function loadApprovalInput(raw: string | undefined): ReleaseTrainApproval
   return parsed.data;
 }
 
-export function formatTrainError(err: unknown): { code: string; message: string } {
+const TRAIN_ERROR_HINTS: Record<string, string> = {
+  TRAIN_NOT_FOUND: 'Run `kb release train plan --help` to create a plan or verify the `--plan <trainId>` value, then retry.',
+  TRAIN_PLAN_TAMPERED: 'The train manifest no longer matches its sealed planSha256. Recreate the plan with `kb release train plan`, then retry.',
+  TRAIN_APPROVAL_REQUIRED: 'Provide a matching approval JSON binding via `--approval <path-or-json>`, then retry.',
+  TRAIN_APPROVAL_INVALID: 'Verify the approval JSON schema, planSha256, commit, channel, and versions, then retry.',
+  TRAIN_ID_REQUIRED: 'Pass `--plan <trainId>` or a positional train ID, then retry.',
+};
+
+export function formatTrainError(err: unknown): { code: string; message: string; hint: string } {
   if (err instanceof ReleaseTrainError) {
-    return { code: err.code, message: err.message };
+    return {
+      code: err.code,
+      message: err.message,
+      hint: TRAIN_ERROR_HINTS[err.code] ?? 'Inspect the error details and run the command with `--help` to verify arguments, then retry.',
+    };
   }
   return {
     code: 'KB_RUNTIME_COMMAND_FAILED',
     message: err instanceof Error ? err.message : String(err),
+    hint: 'Inspect the error details and run the command with `--help` to verify arguments, then retry.',
   };
 }

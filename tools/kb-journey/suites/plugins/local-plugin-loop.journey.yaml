@@ -107,8 +107,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - add
+                        - link
             - --link
             - /path/to/plugin
           cwd: "${{ vars.repoPath }}"
@@ -124,8 +123,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - add
+                        - link
             - --link
             - .kb/plugins/demo
           cwd: "${{ vars.repoPath }}"
@@ -140,8 +138,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json
@@ -232,8 +229,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - remove
+                        - unlink
             - "${{ vars.scaffoldPluginId }}"
           cwd: "${{ vars.repoPath }}"
         expect:
@@ -247,8 +243,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json
@@ -338,8 +333,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - add
+                        - link
             - --link
             - "${{ vars.localPluginRelPath }}"
           cwd: "${{ vars.repoPath }}"
@@ -354,8 +348,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --scope
             - project
             - --json

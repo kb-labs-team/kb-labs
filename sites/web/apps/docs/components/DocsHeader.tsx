@@ -3,10 +3,23 @@
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { ArrowUpRight } from 'lucide-react';
+import type { TabId } from '@/lib/resolved-docs';
 import { SearchModal } from './SearchModal';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import { ThemeToggle } from './ThemeToggle';
 import s from './DocsHeader.module.css';
+
+function BrandMark() {
+  return (
+    <svg className={s.brandMark} viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="#0B1320" stroke="#1E293B" strokeWidth="2.5" />
+      <path d="M27 12h10v6l-1.6 2.2v8c0 2.1.9 4.2 2.3 5.8l6 8.5c2.6 3.7.1 8.5-4.4 8.5H24.7c-4.5 0-7-4.8-4.4-8.5l6-8.5c1.4-1.6 2.3-3.7 2.3-5.8v-8L27 18z" fill="#EAF3FF" />
+      <path d="M22.2 42.6c2-2.6 17.6-2.6 19.6 0l1.9 2.6c1.7 2.4-.1 5.8-3 5.8H23.3c-2.9 0-4.7-3.4-3-5.8z" fill="#3A82F6" />
+      <circle cx="35.5" cy="45.6" r="1.6" fill="#BFDBFE" />
+    </svg>
+  );
+}
 
 function GithubIcon() {
   return (
@@ -28,6 +41,7 @@ function SearchIcon() {
 type Props = {
   locale: string;
   slug: string[];
+  activeTab?: TabId;
 };
 
 export function DocsHeader({ locale, slug }: Props) {
@@ -52,19 +66,14 @@ export function DocsHeader({ locale, slug }: Props) {
     <>
       <header className={s.header}>
         <div className={s.inner}>
-          <Link href={`/${locale}/quick-start`} className={s.brand}>
+          <Link href={`/${locale}`} className={s.brand}>
+            <BrandMark />
             <span className={s.brandName}>KB Labs</span>
-            <span className={s.brandTag}>Docs</span>
+            <span className={s.brandSlash} aria-hidden="true">/</span>
+            <span className={s.brandSection}>Docs</span>
           </Link>
 
-          <nav className={s.navTabs}>
-            <Link href={`/${locale}/quick-start`} className={`${s.navTab} ${s.navTabActive}`}>Docs</Link>
-            <a href="https://kblabs.ru/changelog" className={s.navTab} target="_blank" rel="noopener noreferrer">
-              {t('changelog')}
-            </a>
-          </nav>
-
-          <div className={s.searchWrap}>
+          <div className={s.right}>
             <button
               className={s.search}
               onClick={openSearch}
@@ -75,9 +84,21 @@ export function DocsHeader({ locale, slug }: Props) {
               <span className={s.searchText}>{t('search')}</span>
               <kbd className={s.searchKbd}>{t('searchKbd')}</kbd>
             </button>
-          </div>
 
-          <div className={s.right}>
+            <span className={s.divider} aria-hidden="true" />
+
+            <a
+              className={s.siteLink}
+              href="https://kblabs.ru"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>kblabs.ru</span>
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </a>
+
+            <span className={`${s.divider} ${s.dividerDesktop}`} aria-hidden="true" />
+
             <LocaleSwitcher locale={locale} slug={slug} />
             <ThemeToggle />
             <a
@@ -86,11 +107,9 @@ export function DocsHeader({ locale, slug }: Props) {
               target="_blank"
               rel="noreferrer"
               aria-label="GitHub"
+              title="GitHub"
             >
               <GithubIcon />
-            </a>
-            <a className={s.ctaBtn} href="https://kblabs.ru/en/signup" target="_blank" rel="noopener noreferrer">
-              {t('waitlist')}
             </a>
           </div>
         </div>

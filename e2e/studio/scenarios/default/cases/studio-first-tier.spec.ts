@@ -484,40 +484,21 @@ test('S-122.2 and S-122.3: failed workflow detail carries its project and run to
       }),
     })
   })
-  await page.route(`**${projectServicePath(projectId!, 'rest', 'logs/summarize')}`, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { summary: { question: 'Summarize this workflow run', timeRange: { from: null, to: null }, total: 1, stats: {} }, aiSummary: 'Run-specific summary', message: null } }),
-    })
-  })
-
   await page.goto(`${GATEWAY}/p/workflows/runs/run-studio-diagnostic`)
   const logsLink = page.getByRole('link', { name: 'Inspect run logs', exact: true })
   await expect(logsLink).toBeVisible()
   await expect(logsLink).toHaveAttribute('href', `/observability/logs?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic&mode=history`)
-  const streamRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs/stream')))
   const historyRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs?')))
   await logsLink.click()
   await expect(page).toHaveURL(new RegExp(`/observability/logs\\?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic&mode=history$`))
-  expect((await streamRequest).url()).toContain('runId=run-studio-diagnostic')
   const historyUrl = new URL((await historyRequest).url())
   expect(historyUrl.pathname).toContain(projectServicePath(projectId!, 'rest', 'logs'))
   expect(historyUrl.searchParams.get('runId')).toBe('run-studio-diagnostic')
   expect(historyUrl.searchParams.get('from')).toBeNull()
   expect(historyUrl.searchParams.get('to')).toBeNull()
-  await expect(page.getByText('Historical Logs', { exact: true })).toBeVisible()
   await expect(page.getByText('RUN_LOG_MARKER', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'AI Summarize', exact: true })).toHaveCount(0)
   expect(previousProjectLogRequests).toBe(0)
-
-  await page.getByRole('button', { name: 'AI Summarize', exact: true }).click()
-  await page.getByPlaceholder(/Ask anything about these logs/).fill('Summarize this workflow run')
-  const summarizeRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs/summarize')))
-  await page.getByRole('button', { name: 'Generate Summary', exact: true }).click()
-  const summaryBody = (await summarizeRequest).postDataJSON()
-  expect(summaryBody.filters.runId).toBe('run-studio-diagnostic')
-  expect(summaryBody.timeRange).toBeUndefined()
-  await expect(page.getByText('Run-specific summary', { exact: true })).toBeVisible()
 })
 
 test('S-122.5: unavailable observability logs name the source and doctor command', async ({ page }) => {

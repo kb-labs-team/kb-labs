@@ -1,5 +1,46 @@
 # Product decisions log
 
+## 2026-12-26
+
+### Unified Studio Administration & Settings IA, mode-aware visibility, and auth-aware Query layer
+
+Following a live UX audit across `local` and `secured` modes (unauthenticated onboarding, Owner, and non-admin Developer personas on desktop and mobile):
+
+- **Streamlined Administration IA:** Groups platform operations (`Overview`, `Adapters`, `MCP & Agents`, `Execution & Nodes`), `Team & Access` (`People` with `Members | Invites` tabs in secured mode, `Roles & permissions`, and secured-only `Platform apps` hidden in `local` mode), and `Diagnostics` (`System Events`, `State Broker`, `Configuration`, `API routes`). `Execution residency` merges into `Execution & Nodes` alongside worker nodes.
+- **Streamlined Settings IA:** Consolidates `Appearance`, `Backup & Reset`, and the developer `DevTools` toggle into `General` (`/settings`), redirecting legacy `/settings/privacy`, `/settings/experimental`, and `/settings/execution` routes cleanly. `Account` lists `API tokens`, `Personal MCP servers` (renamed from `My connections`), and secured-only `Sessions` and `Password`. `Project access` remains under `Project` when permitted.
+- **Mode-aware & scope-honest shell:** The header project switcher renders only on project-scoped admin/settings routes (`MCP & Agents`, `Personal MCP servers`, `Project access`) and stays hidden on global/device routes. Disabled secured-only sections (`Platform apps`) are omitted from `local`-mode navigation. Global `/logs/stream` SSE subscriptions are gated on `USERS_READ` in secured mode to prevent non-admin `403` reconnect loops.
+- **Auth-aware data fetching:** Studio IAM/account screens move onto typed TanStack Query hooks with explicit runtime envelope normalizers (`use-auth-queries.ts`), eliminating ad-hoc `authClient.fetch<T>` casts that caused blank `/account/sessions` rendering against Gateway's `{ sessions }` envelope. `@kb-labs/studio-hooks` `useData`/`useMutateData` support an injectable auth-aware fetch adapter registered by `studio/app`.
+- **Automated coverage:** Live unmocked Playwright specs and `kb-journey` suites (`studio-admin-and-settings-local` and `studio-admin-and-settings-secured`) verify IA, profile menu readability, Help dropdown, Russian pluralization, human project names, active sessions rendering, and non-admin RBAC behavior.
+
+Cases: S-102.4, S-106, S-107, S-108.4, S-183.6, S-362, S-397.14.
+
+### Marketplace RBAC visibility, fail-closed Trust Gate, PR #1097 integration, and flat CLI
+
+- **Marketplace is an RBAC-gated operator console:** Marketplace is hidden by default from `guest`, `viewer`, and `developer` via additive permissions `marketplace:read` (granted by default to `project-admin`, `platform-admin`, and `*`) and `marketplace:trust` (granted by default to `platform-admin` and `*`). Hiding Marketplace closes primary rail, Mobile `Menu`, `⌘K`, Dashboard shortcuts, Apps `Manage apps`, NotFound links, and direct `/marketplace/*` route guards. Personal `userOverridable` plugin settings (`/marketplace/settings?pluginId=...` and custom settings routes such as `/p/agent?view=settings`) remain outside the Marketplace admin guard (`ADR-0065`). Host `/api/v1/plugins/*`, Gateway `/api/v1/marketplace/*`, and Marketplace API enforce one server-side PDP authorization policy, and `POST /api/v1/marketplace/packages/registry/install` closes the Registry install route gap.
+- **Three-section Installed inventory & PR #1097 boundaries:** The shared extension store backs distinct `Project plugins` (project lock, takes precedence on ID overlap), `Platform plugins` (platform lock), and `Platform adapters` (strictly platform-only). Adapter slot editing, `active` vs `staged` config, and restart lifecycle stay delegated to `/admin/platform/adapters` (`platform-adapters-editor.tsx`, gated on `platform-settings:read`), with no unsafe `Unbind & Remove` shortcut. Plugin Settings actions always resolve via `resolvePluginSettingsTarget`.
+- **Fail-closed Untrusted isolation + reassuring Developer Trust Gate:** Side-loaded / unsigned packages (`local`, `.tgz`, npm, unsigned) execute only inside confirmed container isolation when available and fail closed when container isolation is unavailable (`ADR-0061`, `S-244.4`). Studio UI is withheld server-side before Module Federation (`remoteEntry.js`) and untrusted adapters are blocked before dynamic import (`adapter-manifest-loader.ts`). Instead of a scary error, Studio and CLI render a calm **Trust required** gate offering `Trust this version` (pinned to `(canonicalId, kind, version, artifactSha256, source, keyId, scope, permissionsFingerprint)`) or, in `local` topology for `--link`, `Trust live dev path`, stored in protected platform state outside editable project `marketplace.lock`. Install and update share an authoritative server-side `PermissionDiffGate`, where CLI `--yes` never implies `--approve-permissions` or `--trust`.
+- **Unified flat `kb marketplace <action>` CLI preserving `kb hub` and `kb scaffold`:** All consumer/operator/admin commands consolidate under `kb marketplace` (`link`/`unlink` separate from `install`/`remove`, `slots` separate from `list --kind adapter`, plus `bind`, `unbind`, `info`, `trust`, `sources`), removing `kb adapter *`, `kb marketplace plugins *`, and unused `cli/commands/src/commands/system/plugins/` registrations cleanly without legacy aliases. `kb hub` (`plugins/marketplace-registry`) stays the dedicated author publishing/sharing CLI (`S-264.4`), and `kb scaffold run plugin` remains unchanged (`S-003.1`).
+
+Cases: S-431, S-432, S-433, S-434, S-435. Related: ADR-0026, ADR-0050, ADR-0061, ADR-0063, ADR-0064, ADR-0065, ADR-0066.
+
+### Marketplace MCP server catalog, OAuth 2.1 Host token vault, and `mcp.json` import
+
+- **Descriptor-only Marketplace catalog (`kind: 'mcp-server'`):** External MCP servers (curated Figma, Linear, GitHub, Notion, Sentry, Cloudflare, Context7 plus configurable feeds including the official MCP Registry) appear in Marketplace as remote descriptors — not npm packages on disk. Admins can constrain `allowedRemoteDomains`, `allowedCatalogSources`, and `catalogFeeds` in `secured` mode; every outbound URL obeys SSRF policy, DNS pinning, and no-redirect rules.
+- **RBAC reuse & request flow:** Reuses `platform-settings:write` (`platform`), `plugins:write` (`project`), and `mcpPolicy.allowUserMcpServers` (`user`). Users without write permission can submit a project proposal (`Request for project`, ADR-0068) directly from the catalog.
+- **OAuth 2.1 + encrypted Host vault + Host-side execution:** Shared servers default to per-user OAuth grants, with optional explicit admin `service-account` grants governed by `allowSharedOAuthGrants`. Tokens and dynamic client secrets are stored only in Host's AES-256-GCM vault (AAD-bound, versioned keys, fail-closed on missing key, refresh-locked, instant revoke on disconnect); `launcher.ts` strips `KB_MCP_VAULT_*` env vars from child runtimes. OAuth-backed MCP calls execute strictly through Host (`POST /api/v1/platform/mcp/execute`).
+- **`mcp.json` import:** Supports Cursor/Claude (`mcpServers`) and VS Code (`servers`) schemas with preview, secret rejection without echoing values, and ADR-0068 scope/transport enforcement.
+
+Cases: S-436, S-437, S-438. See [ADR-0069](../adr/0069-marketplace-mcp-catalog-and-oauth.md).
+
+### Observability console navigation, honest metrics, and dead legacy page retirement
+
+- **Single shell back control on `/observability/logs/:id`:** Reconciles `S-378.6` with `design-system.md` §4.5 by using only the shared TopBar `useShellBack` control (`← Logs`) across loading, error, and loaded states — removing duplicate inline `← Logs` links.
+- **Unmounted observability stubs retired:** Removes the unrouted `incidents-page.tsx`, `incident-detail-page.tsx`, and `devkit-page.tsx` modules along with their unused `devkit`, `incidents`, and `incidentDetail` translation blocks.
+- **Standalone AI log summary modal retired from `/observability/logs`:** Removes the `AI Summarize` button, modal, and prompt templates from the Logs view (keeping the backend `POST /api/v1/logs/summarize` endpoint intact for programmatic/compatibility use) because ad-hoc log investigation belongs in internal Agents/MCP rather than a bolted-on summary modal.
+- **Unified incident-investigation contract:** Logs summary counts are computed across the matched query (not only the current 50-row page), `Metrics` and `State Broker` share cache formatting and health thresholds, `plugin` filtering matches both short (`agents`) and scoped (`@kb-labs/agents`) IDs, and `Notification Bell` never navigates to synthetic random log IDs.
+
+Cases: S-122, S-270, S-378.
+
 ## 2026-12-25
 
 ### Platform-owned outbound MCP capability, proposals, and personal connections

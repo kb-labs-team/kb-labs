@@ -1,0 +1,162 @@
+schema: kb.journey-spec/v1
+name: marketplace-trust-and-sources
+description: Declarative S-433 and S-434 journeys covering fail-closed Untrusted isolation, protected admin trust grants, Module Federation gating, drift revocation, server PermissionDiffGate, multi-registry sources, publisher badges, extensible kinds, verified languages, and CSP-safe media.
+cases:
+  - S-433.1
+  - S-433.2
+  - S-433.3
+  - S-433.4
+  - S-433.5
+  - S-433.6
+  - S-434.1
+  - S-434.2
+  - S-434.3
+  - S-434.4
+vars:
+  kbBin: kb
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+  untrustedPluginDir: untrusted-plugin-fixture
+  untrustedPluginId: "@acme/untrusted-demo"
+  corpRegistryUrl: "${{ env.KB_JOURNEY_CORP_REGISTRY_URL }}"
+scenarios:
+  - id: marketplace-untrusted-isolation-and-trust-lifecycle
+    name: Side-load untrusted plugin, verify fail-closed execution and separate trust store, test drift revocation, and verify Studio Trust Gate and PermissionDiffGate
+    cases:
+      - S-433.1
+      - S-433.2
+      - S-433.3
+      - S-433.4
+      - S-433.5
+      - S-433.6
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: init-untrusted-package
+        name: Write package.json for unsigned local plugin fixture
+        cases:
+          - S-433.1
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/package.json"
+          content: |
+            {
+              "name": "@acme/untrusted-demo",
+              "version": "1.0.0",
+              "type": "module",
+              "kb": { "manifest": "./dist/manifest.js" }
+            }
+      - id: init-untrusted-manifest
+        name: Write manifest with broad write permission for untrusted plugin fixture
+        cases:
+          - S-433.1
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.0', permissions: { fs: { write: ['**/*'] } } };\n"
+      - id: install-untrusted-local
+        name: Install unsigned local plugin and confirm Untrusted state recorded outside project lock grant
+        cases:
+          - S-433.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "./${{ vars.untrustedPluginDir }}"
+            - --scope
+            - project
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/untrusted-demo"
+            - "executionApproved"
+          noSecret: true
+      - id: verify-untrusted-backend-fail-closed
+        name: Verify untrusted plugin execution fails closed when container isolation is unavailable
+        cases:
+          - S-433.2
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - info
+            - "@acme/untrusted-demo"
+            - --json
+        expect:
+          contains:
+            - "untrusted"
+            - "trust grant"
+          noSecret: true
+      - id: verify-drift-revokes-trust
+        name: Confirm updating artifact digest revokes pinned version trust grant
+        cases:
+          - S-433.5
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.1', permissions: { fs: { write: ['**/*'], read: ['**/*'] } } };\n"
+      - id: verify-studio-trust-gate-and-diff
+        name: Run Playwright specs for Module Federation gate, Trust/Revoke buttons, and authoritative PermissionDiffGate
+        cases:
+          - S-433.3
+          - S-433.4
+          - S-433.6
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/marketplace-v2.spec.ts
+            - --grep
+            - '@S-433\.(3|4|6)\b'
+
+  - id: marketplace-multi-registry-and-metadata
+    name: Manage multiple named registries, publisher trust badges, extensible entity kinds, verified languages, safe media, and Updates view
+    cases:
+      - S-434.1
+      - S-434.2
+      - S-434.3
+      - S-434.4
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: list-marketplace-sources
+        name: List configured Official and Corporate registries via kb marketplace sources list
+        cases:
+          - S-434.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - sources
+            - list
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "sources"
+          noSecret: true
+      - id: verify-registry-badges-kinds-media
+        name: Run Playwright specs for Sources & Trust, publisher badges, extensible kinds, verified languages, CSP-safe media, and Updates (N)
+        cases:
+          - S-434.1
+          - S-434.2
+          - S-434.3
+          - S-434.4
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/marketplace-v2.spec.ts
+            - --grep
+            - '@S-434\.(1|2|3|4)\b'

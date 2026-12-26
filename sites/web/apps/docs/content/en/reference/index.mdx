@@ -1,57 +1,24 @@
 ---
 title: "Reference"
-description: "Authoritative reference for CLI commands, REST endpoints, SDK API, error codes, and the manifest schema."
-updatedAt: "2026-04-07"
-order: 6
+description: "Complete catalogs for error codes, CLI commands, SDK exports, Studio UI Kit, kb-create errors, and Docs MCP."
+updatedAt: "2026-12-25"
+order: 1
+caseRefs: []
+keywords: ["reference", "errors", "cli", "sdk", "ui kit", "docs mcp", "llms.txt"]
 ---
 
-Authoritative reference material for KB Labs. Each page covers one surface of the platform in full detail — use these when you know what you're looking for and need exact types, flags, or error codes.
+Technical identifiers, CLI flags, and error messages remain in English across both locales so they match terminal and API output directly.
 
-## What's in this section
+## Catalogs
 
-| Page | What you'll find |
-|------|-----------------|
-| [CLI Reference](/reference/cli) | Every `pnpm kb` command group, its flags, and how to discover the full current list |
-| [REST API Reference](/reference/rest-api) | All HTTP endpoints across REST API, Workflow Daemon, and Gateway with how to read the live OpenAPI spec |
-| [SDK API Reference](/reference/sdk-api) | Every export from `@kb-labs/sdk` — handlers, hooks, helpers, types |
-| [Error Codes](/reference/errors) | Platform error codes, their meanings, and recovery steps |
-| [Manifest v3 Schema](/reference/manifest-v3) | The `kb.plugin/3` JSON Schema for tooling, IDE support, and validation |
-| [Changelog](/reference/changelog) | Version-by-version release notes and where to find per-package history |
+- [Error Catalog](/en/reference/errors) lists all 314 platform error codes with HTTP status, retryability, message, and hint.
+- [kb-create Error Codes](/en/errors) explains all 81 installer errors with causes and recovery commands.
+- [CLI Reference](/en/reference/cli) lists system CLI commands, marketplace commands, and workflow service commands with flags.
+- [SDK Exports](/en/reference/sdk-api) indexes public exports from `@kb-labs/sdk`, `@kb-labs/sdk/adapters`, and `@kb-labs/platform-client`.
+- [Studio UI Kit](/en/reference/ui-kit) documents UI Kit components with prop manifests and live previews.
 
-## How reference pages work
+## Machine-readable endpoints
 
-Reference material in KB Labs is partly auto-generated and partly hand-maintained. A few notes on the current state:
-
-- **CLI commands** are discovered at runtime from plugin manifests. The complete current list is always available via `pnpm kb --help` and `pnpm kb plugins commands`. The reference page explains the structure and documents the built-in command groups.
-
-- **REST API** is described by OpenAPI specs served live by each service. Browse them at `/docs` on any running service, or fetch `/openapi.json` for machine consumption.
-
-- **SDK API** is documented by hand on the [SDK section](/sdk) pages (the canonical source). The reference page here is a navigational index to those pages.
-
-- **Manifest v3** is a human-maintained page that mirrors the TypeScript types. The [Plugins → Manifest Reference](/plugins/manifest-reference) page is more detailed; this one links to the JSON Schema for tooling.
-
-## Finding things quickly
-
-If you know the name of what you're looking for:
-
-```bash
-# All available CLI command groups
-pnpm kb --help
-
-# Commands in a specific group
-pnpm kb <group> --help
-
-# Full list of commands from all installed plugins
-pnpm kb plugins commands
-
-# Live REST API docs (service must be running)
-open http://localhost:5050/docs        # REST API
-open http://localhost:7778/docs        # Workflow Daemon
-open http://localhost:4000/docs-all    # Gateway (merged spec)
-```
-
-For semantic search across the entire codebase:
-
-```bash
-pnpm kb mind rag-query --text "your question" --agent
-```
+- `/mcp` serves the read-only Streamable HTTP **Docs MCP** server with `search_docs`, `get_doc`, and `lookup_error`.
+- `/llms.txt` lists every page and its Markdown URL.
+- Append `.md` to any documentation URL (for example `/en/use/quick-start.md`) to fetch clean Markdown.

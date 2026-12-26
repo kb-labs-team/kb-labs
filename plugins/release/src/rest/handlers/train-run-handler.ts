@@ -30,10 +30,32 @@ export default defineHandler({
         throw new ReleaseTrainError('TRAIN_NOT_FOUND', `Release train "${trainId}" not found.`);
       }
 
-      const useGitHubExecutor = process.env['KB_RELEASE_EXECUTOR'] === 'github';
+      const requestedExecutor = input.body?.executor;
+      const isSimulation = requestedExecutor === 'stub';
+      const useGitHubExecutor = requestedExecutor === 'github'
+        || (!requestedExecutor && process.env['KB_RELEASE_EXECUTOR'] === 'github');
       const executors = useGitHubExecutor
         ? createGitHubActionsTrackExecutors({ store: { repoRoot } })
         : undefined;
+
+      if (isSimulation) {
+        const simExecutor = async (trackCtx: { plan: typeof plan }) => ({
+          status: 'simulated' as const,
+          actions: [`[SIMULATION] Would execute track for ${trackCtx.plan.trainId} (zero checkpoint mutation)`],
+        });
+        return await runReleaseTrain({
+          plan,
+          approval: input.body?.approval,
+          executors: {
+            marketplace: simExecutor,
+            images: simExecutor,
+            native: simExecutor,
+            platform: simExecutor,
+          },
+          repoRoot: undefined,
+          logger: ctx.platform?.logger,
+        });
+      }
 
       return await runReleaseTrain({
         plan,

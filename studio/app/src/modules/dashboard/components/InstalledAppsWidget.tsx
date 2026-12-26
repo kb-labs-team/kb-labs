@@ -9,8 +9,11 @@ import {
   UIErrorState,
   UIIcon,
   UISkeleton,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { AVAILABLE_ICONS } from '@/components/ui';
+import { useAuth } from '@/auth/auth-provider';
+import { getStudioAccess } from '@/auth/studio-access';
 import { getInventoryKind, packageDisplayName } from '@/modules/plugins/model/marketplace-catalog';
 import { useManifestI18nBundle } from '../../../i18n/use-manifest-i18n';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -32,6 +35,8 @@ function resolveIconKey(...candidates: Array<string | undefined>): string | unde
 
 export function InstalledAppsWidget() {
   const { locale, t } = useLocale();
+  const auth = useAuth();
+  const canViewMarketplace = getStudioAccess(auth).canViewMarketplace;
   const { compareText } = useFormatters();
   const sources = useDataSources();
   const projectCtx = useOptionalProjectContext();
@@ -128,7 +133,9 @@ export function InstalledAppsWidget() {
                 </span>
                 <span className={styles.identity}>
                   <span className={styles.name}>{app.name}</span>
-                  <span className={styles.meta} title={app.pluginId}>{app.pluginId}</span>
+                  <UITooltip title={app.pluginId}>
+                    <span className={styles.meta}>{app.pluginId}</span>
+                  </UITooltip>
                 </span>
                 {app.version && <span className={styles.version}>{app.version}</span>}
                 <UIIcon name="arrow-right" size="xs" />
@@ -138,15 +145,17 @@ export function InstalledAppsWidget() {
         </div>
       )}
 
-      <footer className={styles.footer}>
-        <span className={styles.footerNote}>
-          {t('dashboard.apps.footerNote', undefined, 'CLI plugins and adapters live in Marketplace')}
-        </span>
-        <Link to="/marketplace" className={styles.footerLink}>
-          <span>{t('dashboard.apps.openMarketplace', undefined, 'Open Marketplace')}</span>
-          <UIIcon name="arrow-right" size="xs" />
-        </Link>
-      </footer>
+      {canViewMarketplace && (
+        <footer className={styles.footer}>
+          <span className={styles.footerNote}>
+            {t('dashboard.apps.footerNote', undefined, 'CLI plugins and adapters live in Marketplace')}
+          </span>
+          <Link to="/marketplace" className={styles.footerLink}>
+            <span>{t('dashboard.apps.openMarketplace', undefined, 'Open Marketplace')}</span>
+            <UIIcon name="arrow-right" size="xs" />
+          </Link>
+        </footer>
+      )}
     </UICard>
   );
 }

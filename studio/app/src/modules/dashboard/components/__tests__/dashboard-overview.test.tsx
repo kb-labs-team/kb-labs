@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { DataSources } from '@kb-labs/studio-data-client';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
+import { AuthContext } from '../../../../auth/auth-provider';
 import { DataSourcesContext } from '../../../../providers/data-sources-provider';
 import { ProjectContextProvider } from '../../../../providers/project-context-provider';
 import { ProjectOverviewStrip } from '../ProjectOverviewStrip';
@@ -43,9 +44,17 @@ function renderWithProviders(node: React.ReactNode, sources: Partial<DataSources
   return render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources as DataSources}>
-          <ProjectContextProvider>{node}</ProjectContextProvider>
-        </DataSourcesContext.Provider>
+        <AuthContext.Provider value={{
+          status: 'authenticated',
+          user: { userId: 'u-1', email: 'admin@example.com', tenantId: 'local' },
+          permissions: new Set(['*']),
+          login: vi.fn(),
+          logout: vi.fn(),
+        }}>
+          <DataSourcesContext.Provider value={sources as DataSources}>
+            <ProjectContextProvider>{node}</ProjectContextProvider>
+          </DataSourcesContext.Provider>
+        </AuthContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>,
   );

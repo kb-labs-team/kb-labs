@@ -31,3 +31,25 @@ export function canManageInstalledPackage(
     : PERMISSIONS.PLUGINS_WRITE;
   return auth.permissions.has(required);
 }
+
+/**
+ * Checks whether the caller may manage platform-scoped MCP servers or policy.
+ */
+export function canWritePlatformMcp(auth: AuthState): boolean {
+  return (
+    auth.status === 'authenticated'
+    && (auth.permissions.has(WILDCARD_PERMISSION)
+      || auth.permissions.has(PERMISSIONS.PLATFORM_SETTINGS_WRITE))
+  );
+}
+
+/**
+ * Checks whether the caller may manage project-scoped MCP servers.
+ */
+export function canWriteProjectMcp(auth: AuthState): boolean {
+  return (
+    auth.status === 'authenticated'
+    && (auth.permissions.has(WILDCARD_PERMISSION)
+      || auth.permissions.has(PERMISSIONS.PLUGINS_WRITE))
+  );
+}

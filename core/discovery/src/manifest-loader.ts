@@ -51,7 +51,7 @@ function failed(
     stack: cause instanceof Error ? cause.stack : undefined,
     remediation: timeout
       ? 'Check for circular dependencies or blocking top-level await in the declared manifest module.'
-      : 'Repair the declared manifest, then run "kb marketplace plugins doctor --scope <scope>".',
+      : 'Repair the declared manifest, then run "kb marketplace doctor --scope <scope>".',
   });
   return { kind: 'failed', cause: message, manifestPath: filePath };
 }

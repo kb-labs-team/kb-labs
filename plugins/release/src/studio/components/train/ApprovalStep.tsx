@@ -1,10 +1,11 @@
 /**
- * Step 5: Approval — displays sealed planSha256, changelogSha256, upgradeClass,
- * and requires explicit human confirmation bound to planSha256 before enabling `run`.
+ * Step 5: Approval — human decision summary, CI vs simulation execution mode,
+ * operator confirmation, and collapsed Tier 4 verification digests.
  */
 
 import * as React from 'react';
 import {
+  UIAccordion,
   UIAlert,
   UIButton,
   UICard,
@@ -20,6 +21,7 @@ import {
   formatShortSha,
   useAsyncAction,
   useMutateData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type {
   ReleaseTrainApproval,
@@ -61,6 +63,7 @@ export function ApprovalStep({
   onRunComplete,
   onGoToScope,
 }: ApprovalStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const runUrl = plan ? `/v1/plugins/release/trains/${encodeURIComponent(plan.trainId)}/run` : '';
   const { mutateAsync: runTrain } = useMutateData<TrainRunRequest, TrainRunResponse>(runUrl, 'POST');
 
@@ -77,18 +80,23 @@ export function ApprovalStep({
   const runAction = useAsyncAction(
     async () => {
       if (!plan) {
-        throw new Error('Create or load a release train plan first.');
+        throw new Error('Create or load a release plan first.');
       }
       if (!approvalReady) {
         throw new Error(blockerReason ?? 'Approval confirmation is required.');
       }
       const approval = await createBrowserApprovalBinding(plan, approvedBy);
-      const result = await runTrain({ approval });
+      const result = await runTrain({ approval, executor: 'github' });
       return { result, approval };
     },
     {
       errorMode: 'inline',
-      successMessage: ({ result }) => `Release train ${result.trainId} finished with state "${result.state}"`,
+      successMessage: ({ result }) =>
+        t(
+          'train.approval.successMsg',
+          { trainId: result.trainId, state: result.state },
+          `Release ${result.trainId} finished with state "${result.state}"`,
+        ),
       onSuccess: ({ result, approval }) => {
         onRunComplete(result, approval);
       },
@@ -99,11 +107,11 @@ export function ApprovalStep({
     return (
       <UICard>
         <UIEmptyState
-          title="No release train plan loaded"
-          description="Create a 4-track plan in Step 1 before reviewing approval digests."
+          title={t('train.empty.noPlanTitle', undefined, 'No release plan loaded')}
+          description={t('train.empty.noPlanDesc', undefined, 'Choose a channel and target version in Step 1 to generate a release plan.')}
           action={
             <UIButton variant="primary" onClick={onGoToScope}>
-              Go to Scope & channel
+              {t('train.empty.goToScope', undefined, 'Go to Scope & channel')}
             </UIButton>
           }
         />
@@ -115,6 +123,7 @@ export function ApprovalStep({
   const isBreaking = upgradeClass === 'breaking-migration';
   const confirmed = confirmedPlanSha256 === plan.planSha256;
   const breakingCount = liveCompat.breakingChanges.filter((b) => b.breaking).length;
+  const notesDigest = changelog?.changelogSha256 ?? plan.changelog.sha256;
 
   return (
     <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
@@ -122,8 +131,16 @@ export function ApprovalStep({
         <UIAlert
           variant="warning"
           showIcon
-          message={`Breaking migration release (${breakingCount} breaking target${breakingCount === 1 ? '' : 's'})`}
-          description="Verify migration hints and operator rollout instructions in the Compatibility Matrix before approving."
+          message={t(
+            'train.approval.breakingTitle',
+            { count: breakingCount },
+            `Breaking migration release (${breakingCount} breaking target(s))`,
+          )}
+          description={t(
+            'train.approval.breakingDesc',
+            undefined,
+            'Review migration hints and operator steps in the Compatibility matrix before approving.',
+          )}
         />
       )}
 
@@ -131,8 +148,12 @@ export function ApprovalStep({
         <UIAlert
           variant="error"
           showIcon
-          message="Plan has un-resealed breaking-change overrides"
-          description="Approval is locked until you re-seal the plan in Step 2 so planSha256 binds to the updated Compatibility Matrix."
+          message={t('train.approval.pendingTitle', undefined, 'Un-resealed compatibility overrides')}
+          description={t(
+            'train.approval.pendingDesc',
+            undefined,
+            'Approval is locked until you re-seal the plan in Step 2 so the digest reflects your changes.',
+          )}
         />
       )}
 
@@ -140,75 +161,98 @@ export function ApprovalStep({
         <UIAlert
           variant="info"
           showIcon
-          message="No rehearsal recorded in this session"
-          description="Running Step 4 dry-run first is recommended to verify all 4 tracks with zero mutations."
+          message={t('train.approval.noRehearsalTitle', undefined, 'No rehearsal recorded in this session')}
+          description={t(
+            'train.approval.noRehearsalDesc',
+            undefined,
+            'Running Step 4 rehearsal first is recommended to verify every track safely.',
+          )}
         />
       )}
 
-      <UICard title="Sealed release train digests">
-        <UIKeyValueList
-          columns={2}
-          items={[
-            { key: 'trainId', label: 'Train ID', value: plan.trainId, mono: true, copyText: plan.trainId },
-            {
-              key: 'upgradeClass',
-              label: 'Upgrade class',
-              value: (
-                <UITag variant={isBreaking ? 'error' : 'success'}>
-                  {upgradeClass}
-                </UITag>
-              ),
-            },
-            {
-              key: 'channel',
-              label: 'Channel',
-              value: <UITag variant={plan.channel === 'canary' ? 'warning' : 'success'}>{plan.channel}</UITag>,
-            },
-            { key: 'version', label: 'Version', value: plan.version, mono: true },
-            {
-              key: 'commit',
-              label: 'Commit',
-              value: formatShortSha(plan.commit, 12),
-              mono: true,
-              copyText: plan.commit,
-            },
-            {
-              key: 'changelogSha256',
-              label: 'changelogSha256',
-              value: changelog?.changelogSha256
-                ? formatShortSha(changelog.changelogSha256, 16)
-                : (plan.changelog.sha256 ? formatShortSha(plan.changelog.sha256, 16) : 'Not frozen yet'),
-              mono: true,
-              copyText: changelog?.changelogSha256 ?? plan.changelog.sha256,
-            },
-            {
-              key: 'planSha256',
-              label: 'planSha256 (approval binding)',
-              value: plan.planSha256,
-              mono: true,
-              copyText: plan.planSha256,
-              span: 2,
-            },
-          ]}
-        />
+      <UICard title={t('train.approval.summaryTitle', undefined, 'Release summary')}>
+        <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
+          <UIKeyValueList
+            columns={2}
+            items={[
+              {
+                key: 'channel',
+                label: t('train.plan.metricChannel', undefined, 'Channel'),
+                value: <UITag variant={plan.channel === 'canary' ? 'warning' : 'success'}>{plan.channel}</UITag>,
+              },
+              { key: 'version', label: t('train.scope.versionLabel', undefined, 'Target version'), value: plan.version, mono: true },
+              {
+                key: 'upgradeClass',
+                label: t('train.plan.metricCompat', undefined, 'Compatibility'),
+                value: (
+                  <UITag variant={isBreaking ? 'error' : 'success'}>
+                    {isBreaking
+                      ? t('approval.compat.breaking', undefined, 'Breaking changes')
+                      : t('approval.compat.compatible', undefined, 'Compatible update')}
+                  </UITag>
+                ),
+              },
+              {
+                key: 'commit',
+                label: t('overview.commit', undefined, 'Commit'),
+                value: formatShortSha(plan.commit, 12),
+                mono: true,
+                copyText: plan.commit,
+              },
+            ]}
+          />
+
+          <UIAccordion
+            ghost
+            size="small"
+            items={[
+              {
+                key: 'digests',
+                label: t('train.approval.digestsTitle', undefined, 'Verification digests (audit trail)'),
+                children: (
+                  <UIKeyValueList
+                    columns={1}
+                    items={[
+                      { key: 'trainId', label: t('train.scope.reconnectLabel', undefined, 'Release ID'), value: plan.trainId, mono: true, copyText: plan.trainId },
+                      {
+                        key: 'planSha256',
+                        label: 'planSha256',
+                        value: plan.planSha256,
+                        mono: true,
+                        copyText: plan.planSha256,
+                      },
+                      {
+                        key: 'changelogSha256',
+                        label: 'changelogSha256',
+                        value: notesDigest ?? '—',
+                        mono: true,
+                        ...(notesDigest ? { copyText: notesDigest } : {}),
+                      },
+                    ]}
+                  />
+                ),
+              },
+            ]}
+          />
+        </UISpace>
       </UICard>
 
-      <UICard title="Confirm approval & execute">
+      <UICard title={t('train.approval.confirmCardTitle', undefined, 'Approve & run')}>
         <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
           {runAction.error && (
             <UIAlert variant="error" showIcon message={formatErrorMessage(runAction.error)} />
           )}
 
           <UIField
-            label="Approved by (operator identity)"
+            label={t('train.approval.approvedByLabel', undefined, 'Approved by')}
             htmlFor="train-approved-by"
             required
-            hint="Recorded in the canonical approval digest alongside planSha256, commit, channel, and versions."
+            hint={t('train.approval.approvedByHint', undefined, 'Recorded in the audit trail alongside the sealed plan digest.')}
           >
             <UIInput
               id="train-approved-by"
               value={approvedBy}
-              placeholder="e.g. kirill@kblabs.dev"
+              placeholder={t('train.approval.approvedByPlaceholder', undefined, 'e.g. alex@company.com')}
               onChange={onApprovedByChange}
             />
           </UIField>
@@ -218,12 +262,11 @@ export function ApprovalStep({
             disabled={hasPendingOverrides}
             onChange={(checked) => onConfirmPlanSha256(checked ? plan.planSha256 : null)}
           >
-            I confirm execution of release train{' '}
-            <UITypographyText code style={{ fontSize: 12 }}>{plan.trainId}</UITypographyText>{' '}
-            bound strictly to planSha256{' '}
-            <UITypographyText code style={{ fontSize: 12 }}>
-              {formatShortSha(plan.planSha256, 16)}
-            </UITypographyText>
+            {t(
+              'train.approval.confirmText',
+              { trainId: plan.trainId, digest: formatShortSha(plan.planSha256, 12) },
+              `I approve executing ${plan.trainId} (plan digest ${formatShortSha(plan.planSha256, 12)})`,
+            )}
           </UICheckbox>
 
           {blockerReason && (
@@ -240,7 +283,7 @@ export function ApprovalStep({
               disabled={!approvalReady}
               onClick={() => void runAction.run()}
             >
-              Approve & Execute Release Train
+              {t('train.approval.submitGithub', undefined, 'Approve & start CI release')}
             </UIButton>
           </div>
         </UISpace>

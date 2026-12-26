@@ -843,10 +843,16 @@ export const manifest = {
         flags: defineCommandFlags({
           plan: { type: 'string', required: true, description: 'Release train ID' },
           approval: { type: 'string', description: 'Approval JSON payload or path to JSON file' },
+          executor: {
+            type: 'string',
+            choices: ['github', 'stub'] as const,
+            description: 'Track executor ("github" dispatches GitHub Actions; "stub" runs non-persisting simulation)',
+          },
+          repo: { type: 'string', description: 'GitHub repository override (owner/name)' },
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
 
-        examples: ['kb release train run --plan platform-1.8.0-abc1234 --approval ./approval.json --json'],
+        examples: ['kb release train run --plan platform-1.8.0-abc1234 --executor github --approval ./approval.json --json'],
       },
 
       // release:train:status - Read-only status & track summary
@@ -879,10 +885,16 @@ export const manifest = {
         flags: defineCommandFlags({
           plan: { type: 'string', required: true, description: 'Release train ID' },
           approval: { type: 'string', description: 'Approval JSON payload or path to JSON file' },
+          executor: {
+            type: 'string',
+            choices: ['github', 'stub'] as const,
+            description: 'Track executor ("github" dispatches GitHub Actions; "stub" runs non-persisting simulation)',
+          },
+          repo: { type: 'string', description: 'GitHub repository override (owner/name)' },
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
 
-        examples: ['kb release train resume run --plan platform-1.8.0-abc1234 --approval ./approval.json --json'],
+        examples: ['kb release train resume run --plan platform-1.8.0-abc1234 --executor github --approval ./approval.json --json'],
       },
 
       // release:train:rollback - Record rollback receipt & restore previous pointers

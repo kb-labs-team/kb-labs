@@ -52,34 +52,75 @@ export interface ListPackagesParams {
   projectRoot?: string;
 }
 
+export interface PermissionApprovalPayload {
+  approved: boolean;
+  permissionsFingerprint: string;
+  targetDigest?: string;
+  canonicalId?: string;
+  scope?: string;
+  projectId?: string;
+}
+
 export interface SetEnabledParams {
   packageId: string;
   scope: "platform" | "project";
+  projectId?: string;
   projectRoot?: string;
 }
 
 export interface InstallPackagesParams {
   specs: string[];
   scope: "platform" | "project";
+  projectId?: string;
   projectRoot?: string;
+  currentPermissions?: unknown;
+  nextPermissions?: unknown;
+  permissionApproval?: PermissionApprovalPayload;
 }
 
 export interface UninstallPackagesParams {
   packageIds: string[];
   scope: "platform" | "project";
+  projectId?: string;
   projectRoot?: string;
 }
 
 export interface UpdatePackagesParams {
   packageIds?: string[];
   scope: "platform" | "project";
+  projectId?: string;
   projectRoot?: string;
 }
 
 export interface InstallRegistryPackageParams {
   spec: string;
   scope: "project";
+  projectId?: string;
   projectRoot: string;
+  currentPermissions?: unknown;
+  nextPermissions?: unknown;
+  permissionApproval?: PermissionApprovalPayload;
+}
+
+export interface LinkPackageParams {
+  path: string;
+  scope: "platform" | "project";
+  projectId?: string;
+  projectRoot?: string;
+  external?: boolean;
+}
+
+export interface PlanPackageParams {
+  canonicalId: string;
+  kind?: string;
+  scope: "platform" | "project";
+  projectId?: string;
+  projectRoot?: string;
+  source?: string;
+  targetVersion?: string;
+  targetDigest?: string;
+  currentPermissions?: unknown;
+  nextPermissions?: unknown;
 }
 
 /** Thrown when the marketplace responds with a non-2xx status. */
@@ -135,6 +176,7 @@ export class MarketplaceClient {
       body: JSON.stringify({
         packageId: params.packageId,
         scope: params.scope,
+        ...(params.projectId ? { projectId: params.projectId } : {}),
         ...(params.projectRoot ? { projectRoot: params.projectRoot } : {}),
       }),
     });
@@ -181,6 +223,36 @@ export class MarketplaceClient {
 
   async updatePackages(params: UpdatePackagesParams, auth?: AuthContext): Promise<unknown> {
     const url = this.endpoint("/packages/update");
+    return this.request<unknown>(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
+      body: JSON.stringify(params),
+    });
+  }
+
+  async linkPackage(
+    params: LinkPackageParams,
+    auth?: AuthContext,
+  ): Promise<{ id: string; linked?: boolean; primaryKind?: string }> {
+    const url = this.endpoint("/packages/link");
+    return this.request<{ id: string; linked?: boolean; primaryKind?: string }>(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
+      body: JSON.stringify(params),
+    });
+  }
+
+  async planPackage(
+    params: PlanPackageParams,
+    auth?: AuthContext,
+  ): Promise<unknown> {
+    const url = this.endpoint("/packages/plan");
     return this.request<unknown>(url, {
       method: "POST",
       headers: {

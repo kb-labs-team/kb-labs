@@ -10,22 +10,80 @@
   gap: 8px;
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
+.filterBar {
+  width: 100%;
 }
 
-@media (max-width: 1120px) {
-  .toolbar {
-    flex-wrap: wrap;
-  }
+.searchWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
 }
 
 .searchInput {
-  flex: 1 1 180px;
-  min-width: 140px;
+  width: 100%;
+}
+
+.timeRangeSelect {
+  min-width: 184px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.compactSelect {
+  min-width: 136px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.pluginSelect {
+  min-width: 152px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.liveControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.liveStatusPill {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  white-space: nowrap;
+}
+
+.morePopoverBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 240px;
+}
+
+.moreFieldLabel {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.moreSelect {
+  width: 100%;
+}
+
+.moreBtn {
+  flex-shrink: 0;
 }
 
 .chipBar {
@@ -35,13 +93,12 @@
   gap: 6px;
 }
 
-/* Compact single-line status summary replacing floating KPI box */
 .summaryBar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 2px;
+  padding: 2px 2px;
   font-size: 12px;
   line-height: 18px;
   color: var(--text-secondary);
@@ -74,25 +131,97 @@
 .summaryRight {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+}
+
+.shortcutHints {
+  display: inline-flex;
+  align-items: center;
   gap: 10px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.shortcutHintItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .logPanel {
-  border-top: 1px solid var(--border-primary);
-  border-bottom: 1px solid var(--border-primary);
+  position: relative;
   background: var(--bg-secondary);
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--border-primary);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .logScroll {
-  min-height: 440px;
-  max-height: calc(100vh - 235px);
+  min-height: 360px;
+  max-height: calc(100dvh - 300px);
   overflow: auto;
 }
 
-.centerSpin {
-  text-align: center;
-  padding: 48px 0;
+.jumpLatestWrap {
+  position: sticky;
+  bottom: 14px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  padding: 0 12px;
+  z-index: 5;
+}
+
+.jumpLatestBtn {
+  pointer-events: auto;
+  box-shadow: 0 6px 20px var(--shadow, rgba(0, 0, 0, 0.28));
+}
+
+.emptyWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  padding: 24px 16px 32px;
+}
+
+.skeletonWrap {
+  padding: 24px;
+}
+
+.scanAlert {
+  margin: 12px 12px 0;
+}
+
+.customRangeWrap {
+  max-width: 360px;
+}
+
+@media (max-width: 1024px) {
+  .shortcutHints {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .searchWrap {
+    width: 100%;
+  }
+
+  .timeRangeSelect,
+  .compactSelect,
+  .pluginSelect {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .liveControls {
+    flex-wrap: wrap;
+  }
+
+  .customRangeWrap {
+    max-width: none;
+  }
 }

@@ -42,7 +42,29 @@ export interface UIMessageAPI {
   destroy: (key?: React.Key) => void;
 }
 
-export const UIMessage: UIMessageAPI = message as unknown as UIMessageAPI;
+let registeredInstance: UIMessageAPI | null = null;
+
+/**
+ * Register the context-aware message API from Ant Design `<App>` (`App.useApp().message`)
+ * so imperative `UIMessage.*` calls render under React 19 with the active theme/locale.
+ */
+export function registerUIMessageInstance(api: UIMessageAPI | null): void {
+  registeredInstance = api;
+}
+
+function activeMessage(): UIMessageAPI {
+  return registeredInstance ?? (message as unknown as UIMessageAPI);
+}
+
+export const UIMessage: UIMessageAPI = {
+  success: (content, duration, onClose) => activeMessage().success(content, duration, onClose),
+  error: (content, duration, onClose) => activeMessage().error(content, duration, onClose),
+  info: (content, duration, onClose) => activeMessage().info(content, duration, onClose),
+  warning: (content, duration, onClose) => activeMessage().warning(content, duration, onClose),
+  loading: (content, duration, onClose) => activeMessage().loading(content, duration, onClose),
+  open: (args) => activeMessage().open(args),
+  destroy: (key) => activeMessage().destroy(key),
+};
 
 export function useUIMessage() {
   return message.useMessage();

@@ -69,7 +69,7 @@ describe('failed enabled plugins', () => {
       expect(route.type).toBe('command');
       if (route.type === 'command') {
         expect(route.command.available).toBe(false);
-        expect(route.command.hint).toContain('marketplace plugins doctor');
+        expect(route.command.hint).toContain('marketplace doctor');
       }
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });

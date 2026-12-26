@@ -277,11 +277,23 @@ export class MockPlatformSource implements PlatformDataSource {
     };
   }
 
-  async updateMcpPolicy(input: { allowUserMcpServers: boolean }) {
+  async updateMcpPolicy(input: { allowUserMcpServers?: boolean; allowSharedOAuthGrants?: boolean; allowedRemoteDomains?: string[] }) {
     return { mcpPolicy: input };
   }
 
   async listMcpProposals() {
     return { proposals: [] };
+  }
+
+  async getMcpCatalog() {
+    return { entries: [], sources: [{ id: 'curated', label: 'Curated', enabled: true }], errors: [] };
+  }
+
+  async previewMcpJsonImport() {
+    return { format: null, entries: [], issues: [] };
+  }
+
+  async importMcpJson(input: { scope: PlatformMcpScope; projectId?: string | null; json: string }) {
+    return { scope: input.scope, ...(input.projectId ? { projectId: input.projectId } : {}), format: null, imported: [], issues: [] };
   }
 }

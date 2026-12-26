@@ -25,6 +25,26 @@ function respondWith(data: unknown, status = 200): void {
 }
 
 describe('Studio API client UX result envelope', () => {
+  it('strips Content-Type on bodyless DELETE requests so Fastify accepts them', async () => {
+    let seenContentType: unknown = 'unset';
+    axios.defaults.adapter = async (config) => {
+      seenContentType = typeof config.headers?.get === 'function'
+        ? config.headers.get('Content-Type')
+        : config.headers?.['Content-Type'];
+      return {
+        data: { ok: true, data: { removed: true } },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      };
+    };
+
+    await expect(new HttpClient().fetch('/platform/mcp/oauth/grants/figma', { method: 'DELETE' }))
+      .resolves.toEqual({ removed: true });
+    expect(seenContentType).toBeUndefined();
+  });
+
   it('derives a gateway base from the versioned API base for streaming routes', () => {
     expect(gatewayBaseFromApiBase('/api/v1')).toBe('');
     expect(gatewayBaseFromApiBase('https://gateway.test/api/v1')).toBe('https://gateway.test');

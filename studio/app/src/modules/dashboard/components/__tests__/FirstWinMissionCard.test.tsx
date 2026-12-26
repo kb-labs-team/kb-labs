@@ -181,9 +181,10 @@ describe('FirstWinMissionCard', () => {
       expect(screen.getByTestId('first-win-mission-card').getAttribute('data-preset')).toBe('default'),
     );
     const defaultHrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'));
-    expect(defaultHrefs).toHaveLength(3);
-    expect(new Set(defaultHrefs).size).toBe(3);
+    expect(defaultHrefs).toHaveLength(2);
+    expect(new Set(defaultHrefs).size).toBe(2);
     expect(defaultHrefs).toContain('/p/activity');
     expect(defaultHrefs).not.toContain('/admin/platform/apps');
+    expect(defaultHrefs).not.toContain('/marketplace');
   });
 });

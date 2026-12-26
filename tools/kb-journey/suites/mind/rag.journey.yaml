@@ -170,5 +170,5 @@ scenarios:
         expect:
           contains:
             - llm
-            - kb adapter bind llm
+            - kb marketplace bind llm
           noSecret: true

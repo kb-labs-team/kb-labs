@@ -1,0 +1,50 @@
+---
+title: "Рантайм, контейнеры и шлюз"
+description: "C2 топология контейнеров, локальные адаптеры SQLite, удалённый контур kb-node, единый шлюз возможностей и C4 двухфазный рестарт хоста."
+updatedAt: "2026-12-26"
+sourceHash: "15cad6d3ef4f"
+order: 2
+caseRefs: ["S-054", "S-193"]
+keywords: ["c2 схема", "sqlite адаптеры", "единый шлюз", "APP_ID", "kbl_app", "kb-node", "host-agent"]
+---
+
+Платформа работает на одной машине с macOS или Linux поверх SQLite и файловой системы и одновременно включает единые контракты `IPlatformAdapters` и опциональный удалённый контур исполнения (`services/host-agent` / `kb-node`). В локальном режиме (`local`) удалённые ноды и очереди просто не запускаются, поэтому на ноутбуке нет лишнего оверхеда.
+
+## C2 — Топология контейнеров
+
+<C4Diagram id="c2-containers" />
+
+## Локальные адаптеры по умолчанию
+
+| Слот | Локальный адаптер | Облачная замена | Нужен внешний сервис локально |
+| --- | --- | --- | --- |
+| `storage` | `@kb-labs/adapters-fs` | `@kb-labs/adapters-s3` | Нет |
+| `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | Нет |
+| `kvStore` | `@kb-labs/adapters-sqlite/kv` | `@kb-labs/adapters-redis` | Нет |
+| `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | Нет |
+| `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-duckdb` | Нет |
+| `eventBus` | `@kb-labs/adapters-eventbus-cache` | `@kb-labs/adapters-redis` | Нет |
+| `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | Нет |
+| `logger` | `@kb-labs/adapters-pino` | Pino + удалённые стоки | Нет |
+| `logs` | `HybridLogReader` | `HybridLogReader` | Нет |
+| `llm` | `@kb-labs/adapters-openai` | Любой `ILLM` адаптер | Только при вызове LLM |
+| `embeddings` | `@kb-labs/adapters-openai/embeddings` | `@kb-labs/adapters-voyage-ai` | Только при расчёте эмбеддингов |
+
+## Единый шлюз возможностей
+
+Выдайте каждому приложению `APP_ID` и скоупнутый токен `kbl_app_*`. Вызовы `/platform/v1/:adapter/:method`, `/api/v1/llm/chat/completions` и `/telemetry/v1/ingest` проходят через ту же проверку RBAC, ограничений манифеста и `ExecutionScope`, что и плагины. Замена SQLite на Qdrant или OpenAI на другого провайдера меняется одной строкой в конфиге.
+
+## C4 — Черновик адаптеров и двухфазный асинхронный рестарт
+
+Правка адаптеров на `/admin/platform/adapters` никогда не перезаписывает живой `kb.config.jsonc` напрямую. Изменение попадает в черновик, проверяется активная работа, хост успевает вернуть `202 Accepted` до остановки, а лаунчер проверяет новый `bootId`, `activeConfigRevision` и `/ready` — и автоматически откатывается на `last-known-good` при сбое.
+
+<C4Diagram id="c4-restart-sequence" />
+
+## Внешние сетевые обращения
+
+Локальному режиму не нужен облачный аккаунт, но два сценария намеренно обращаются к сети:
+
+1. **Установка и Marketplace:** загрузка релизов, npm-адаптеров и плагинов из настроенных реестров.
+2. **Внешние адаптеры:** запросы к провайдерам вроде OpenAI, только если вы их подключили и вызываете.
+
+Локальные операции (справка CLI, регистрация проектов, эвристическое ревью, SQLite, логи) работают без ключей LLM.

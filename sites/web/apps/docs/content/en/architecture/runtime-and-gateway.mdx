@@ -1,0 +1,49 @@
+---
+title: "Runtime, Containers & Gateway"
+description: "C2 container topology, local SQLite defaults, remote kb-node execution plane, Unified Capability Gateway, and C4 two-phase async host restart."
+updatedAt: "2026-12-26"
+order: 2
+caseRefs: ["S-054", "S-193"]
+keywords: ["c2 diagram", "sqlite defaults", "capability gateway", "APP_ID", "kbl_app", "kb-node", "host-agent"]
+---
+
+KB Labs runs on a single macOS or Linux machine with SQLite and filesystem defaults, and ships the same modular `IPlatformAdapters` contracts plus an optional remote execution plane (`services/host-agent` / `kb-node`) for distributed deployments. In single-machine `local` mode, remote nodes and queues are simply not started so solo installations carry zero extra overhead.
+
+## C2 — Container Topology
+
+<C4Diagram id="c2-containers" />
+
+## Default local adapters (cloud-swappable)
+
+| Slot | Local default | Swappable cloud adapter | External service required locally |
+| --- | --- | --- | --- |
+| `storage` | `@kb-labs/adapters-fs` | `@kb-labs/adapters-s3` | No |
+| `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | No |
+| `kvStore` | `@kb-labs/adapters-sqlite/kv` | `@kb-labs/adapters-redis` | No |
+| `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | No |
+| `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-duckdb` | No |
+| `eventBus` | `@kb-labs/adapters-eventbus-cache` | `@kb-labs/adapters-redis` | No |
+| `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | No |
+| `logger` | `@kb-labs/adapters-pino` | Pino + remote sinks | No |
+| `logs` | `HybridLogReader` | `HybridLogReader` | No |
+| `llm` | `@kb-labs/adapters-openai` | Any `ILLM` adapter | Only when calling LLM features |
+| `embeddings` | `@kb-labs/adapters-openai/embeddings` | `@kb-labs/adapters-voyage-ai` | Only when computing embeddings |
+
+## Unified Capability Gateway
+
+Give each Platform App an `APP_ID` and a scoped `kbl_app_*` token. Requests to `/platform/v1/:adapter/:method`, `/api/v1/llm/chat/completions`, and `/telemetry/v1/ingest` pass through the same RBAC, capability governance, and transparent `ExecutionScope` as plugins. Swapping SQLite for Qdrant or OpenAI for another provider updates configuration without touching service code.
+
+## C4 — Staged Adapter Config & Two-Phase Async Host Restart
+
+Editing platform adapters from `/admin/platform/adapters` never mutates the live `kb.config.jsonc` directly. Instead, changes stage to a candidate revision, active work is checked, the host flushes `202 Accepted` before stopping itself, and the launcher verifies `bootId`, `activeConfigRevision`, and `/ready` — automatically rolling back to `last-known-good` on failure.
+
+<C4Diagram id="c4-restart-sequence" />
+
+## Outbound network boundaries
+
+Local mode requires no cloud account, yet two operations reach external hosts by design:
+
+1. **Installation & Marketplace:** downloading sealed releases, npm adapters, or Marketplace plugins from configured registries.
+2. **External adapters:** calling providers like OpenAI only when configured and invoked.
+
+Local-only operations (CLI help, project registration, heuristic review, SQLite storage, local logs) work without LLM keys.

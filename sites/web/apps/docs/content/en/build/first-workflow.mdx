@@ -1,0 +1,48 @@
+---
+title: "First Workflow"
+description: "Create, lint, run, and inspect a local YAML workflow inside a registered KB Labs project."
+updatedAt: "2026-12-25"
+order: 2
+caseRefs: ["S-002", "S-006", "S-009", "S-351"]
+keywords: ["kb workflow create", "kb workflow lint", "kb workflow run", "yaml workflow"]
+---
+
+A workflow chains repeatable steps into one observable run with logs, inputs, and optional approval gates. This guide requires a registered project with the **Workflow** module installed.
+
+## Create, lint, and run
+
+<Steps>
+  <Step title="Create the starter workflow">
+    ```bash
+    kb workflow create
+    ```
+    Writes `.kb/workflows/hello.yml` containing a manual `hello` workflow with one `builtin:shell` step (`echo hello-workflow`).
+  </Step>
+  <Step title="Validate the YAML definition">
+    ```bash
+    kb workflow lint
+    ```
+    Exits `0` when `.kb/workflows/hello.yml` is valid.
+  </Step>
+  <Step title="Run and inspect the result">
+    ```bash
+    kb workflow run --workflow-id=hello
+    kb workflow runs view <run-id>
+    ```
+    Replace `<run-id>` with the ID returned by `kb workflow run`. Status settles on `success` with output containing `hello-workflow`.
+  </Step>
+</Steps>
+
+## History, status, and logs
+
+<CommandExamples command="workflow runs list" />
+
+<CommandExamples command="workflow runs status" />
+
+<CommandExamples command="workflow runs logs" />
+
+An unknown run ID exits non-zero with `KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND` and prints `Run "kb workflow runs list" to inspect available runs.`
+
+<AgentTask title="Create and verify a starter workflow" verify="kb workflow lint">
+Confirm the current project is registered (`kb project show` or `kb project add .`). Run `kb workflow create`, validate with `kb workflow lint`, execute `kb workflow run --workflow-id=hello`, and verify `kb workflow runs view <run-id>` reports `success` with `hello-workflow`.
+</AgentTask>

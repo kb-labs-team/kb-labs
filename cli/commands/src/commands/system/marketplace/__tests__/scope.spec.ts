@@ -36,4 +36,13 @@ describe('marketplace CLI project scope', () => {
       code: 'KB_PROJECT_UNKNOWN',
     });
   });
+
+  // case: S-435.2
+  it('fails with SCOPE_REQUIRED instead of silently falling back to platform outside a project', async () => {
+    registryRoot.mockResolvedValue(undefined);
+
+    await expect(resolveCliScope('/tmp/unregistered', undefined)).rejects.toMatchObject({
+      code: 'SCOPE_REQUIRED',
+    });
+  });
 });

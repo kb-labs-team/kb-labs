@@ -6,7 +6,16 @@ import { resolveCliScope, scopeBody, CliScopeError } from '../scope.js';
 interface UpdateFlags {
   json?: boolean;
   scope?: string;
+  'approve-permissions'?: boolean;
   'dry-run'?: boolean;
+}
+
+interface PlanResponse {
+  ok?: boolean;
+  data?: {
+    permissionsFingerprint?: string;
+    targetDigest?: string;
+  };
 }
 
 interface UpdateInput {
@@ -63,7 +72,34 @@ export default defineCommand<unknown, UpdateInput, UpdateResultData>({
         // Server-side update accepts a single body with the ids (or all
         // installed when omitted). No client-side loop; the server handles
         // per-package failures and reports them in `warnings`.
-        const body: Record<string, unknown> = { ...scopeBody(scopeCtx) };
+        let permissionApproval: Record<string, unknown> | undefined;
+        if (flags['approve-permissions']) {
+          if (argv.length !== 1) {
+            return validationError(
+              '--approve-permissions can only be used when updating a single package.',
+              'Usage: kb marketplace update <package> --approve-permissions',
+            );
+          }
+          const canonicalId = argv[0]!.trim();
+          const plan = await post<PlanResponse>('/packages/plan', {
+            canonicalId,
+            ...scopeBody(scopeCtx),
+            source: 'registry',
+          });
+          const permissionsFingerprint = plan?.data?.permissionsFingerprint;
+          const targetDigest = plan?.data?.targetDigest;
+          permissionApproval = {
+            approved: true,
+            canonicalId,
+            scope: scopeCtx.scope,
+            ...(permissionsFingerprint ? { permissionsFingerprint } : {}),
+            ...(targetDigest ? { targetDigest } : {}),
+          };
+        }
+        const body: Record<string, unknown> = {
+          ...scopeBody(scopeCtx),
+          ...(permissionApproval ? { permissionApproval } : {}),
+        };
         if (argv.length > 0) {
           body.packageIds = argv;
         }

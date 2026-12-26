@@ -94,7 +94,7 @@
     "label": "Состояние системы",
     "gateway": "Шлюз",
     "cpu": "CPU",
-    "openObservability": "Открыть Observability"
+    "openObservability": "Открыть Наблюдаемость"
   },
   "apps": {
     "title": "Приложения",

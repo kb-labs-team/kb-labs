@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import Fuse from 'fuse.js';
 import type { SearchRecord } from '@/app/api/search-index/route';
 import { isSafeRelativeSlug, splitHighlightedSegments } from '@/lib/search-safety';
@@ -26,6 +28,8 @@ function renderHighlighted(text: string, query: string) {
 }
 
 export function SearchModal({ onClose, locale }: Props) {
+  const router = useRouter();
+  const t = useTranslations('search');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(false);
@@ -35,12 +39,10 @@ export function SearchModal({ onClose, locale }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const queryRef = useRef('');
 
-  // Focus input on mount
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  // Close on Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -60,7 +62,6 @@ export function SearchModal({ onClose, locale }: Props) {
     setActiveIdx(0);
   }, []);
 
-  // Load the locale index once and run any query entered while it was loading.
   useEffect(() => {
     let cancelled = false;
     const cached = indexCache[locale];
@@ -109,29 +110,28 @@ export function SearchModal({ onClose, locale }: Props) {
       const target = results[activeIdx].item.slug;
       onClose();
       if (isSafeRelativeSlug(target)) {
-        window.location.href = target;
+        router.push(target);
       }
     }
   };
 
   const excerpt = (body: string, q: string): string => {
-    if (!q.trim()) return body.slice(0, 120);
-    const idx = body.toLowerCase().indexOf(q.toLowerCase());
-    if (idx === -1) return body.slice(0, 120);
+    const cleaned = body.replace(/@demoArgs[\s\S]*$/i, '').replace(/(-{3,}\s*)+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q.trim()) return cleaned.slice(0, 120);
+    const idx = cleaned.toLowerCase().indexOf(q.toLowerCase());
+    if (idx === -1) return cleaned.slice(0, 120);
     const start = Math.max(0, idx - 40);
-    const end = Math.min(body.length, idx + 100);
+    const end = Math.min(cleaned.length, idx + 100);
     const pre = start > 0 ? '…' : '';
-    const post = end < body.length ? '…' : '';
-    return pre + body.slice(start, end) + post;
+    const post = end < cleaned.length ? '…' : '';
+    return pre + cleaned.slice(start, end) + post;
   };
 
   return (
     <>
-      {/* Backdrop */}
       <div className={s.backdrop} onClick={onClose} aria-hidden="true" />
 
-      {/* Modal */}
-      <div className={s.modal} role="dialog" aria-modal="true" aria-label="Search documentation">
+      <div className={s.modal} role="dialog" aria-modal="true" aria-label={t('ariaLabel')}>
         <div className={s.inputWrap}>
           <svg className={s.searchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <circle cx="6.5" cy="6.5" r="4.5" />
@@ -141,27 +141,27 @@ export function SearchModal({ onClose, locale }: Props) {
             ref={inputRef}
             className={s.input}
             type="search"
-            placeholder="Search documentation…"
+            placeholder={t('placeholder')}
             value={query}
             onChange={onQueryChange}
             onKeyDown={onKeyDown}
             autoComplete="off"
             spellCheck={false}
           />
-          <kbd className={s.escKbd} onClick={onClose}>Esc</kbd>
+          <button type="button" className={s.escKbd} onClick={onClose}>Esc</button>
         </div>
 
         <div className={s.results}>
-          {loading && <p className={s.hint}>Loading index…</p>}
+          {loading && <p className={s.hint}>{t('loading')}</p>}
 
-          {!loading && loadError && <p className={s.hint}>Search is temporarily unavailable. Please try again.</p>}
+          {!loading && loadError && <p className={s.hint}>{t('error')}</p>}
 
           {!loading && !loadError && query && results.length === 0 && (
-            <p className={s.hint}>No results for <strong>&quot;{query}&quot;</strong></p>
+            <p className={s.hint}>{t('noResults', { query })}</p>
           )}
 
           {!loading && !loadError && !query && (
-            <p className={s.hint}>Type to search across all documentation pages.</p>
+            <p className={s.hint}>{t('emptyHint')}</p>
           )}
 
           {results.map((r, i) => (
@@ -177,7 +177,7 @@ export function SearchModal({ onClose, locale }: Props) {
               </span>
               {r.item.description && (
                 <span className={s.resultDesc}>
-                  {renderHighlighted(r.item.description, query)}
+                  {renderHighlighted(r.item.description.replace(/@demoArgs[\s\S]*$/i, '').trim(), query)}
                 </span>
               )}
               <span className={s.resultBody}>
@@ -186,6 +186,12 @@ export function SearchModal({ onClose, locale }: Props) {
               <span className={s.resultSlug}>{r.item.slug}</span>
             </Link>
           ))}
+        </div>
+
+        <div className={s.footer}>
+          <span className={s.footerItem}><kbd>↑↓</kbd> {t('footerNav')}</span>
+          <span className={s.footerItem}><kbd>↵</kbd> {t('footerOpen')}</span>
+          <span className={s.footerItem}><kbd>Esc</kbd> {t('footerClose')}</span>
         </div>
       </div>
     </>

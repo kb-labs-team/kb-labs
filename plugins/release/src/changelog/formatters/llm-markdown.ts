@@ -11,7 +11,7 @@ import { formatPackageAsMarkdown } from './markdown';
 export const DEFAULT_RELEASE_BRANDING: Required<ReleaseBrandingConfig> = {
   productName: 'KB Labs Platform',
   toolName: '@kb-labs/release',
-  toolUrl: 'https://github.com/kb-labs/kb-labs',
+  toolUrl: 'https://kblabs.ru',
   licenseLine: 'Released under KB Public License v1.1',
 };
 

@@ -81,6 +81,9 @@ function renderConnections(opts: {
   } as unknown as AuthState;
 
   const sources = {
+    projects: {
+      listProjects: vi.fn(async () => [{ id: 'prj_demo', name: 'Demo Project' }]),
+    },
     platform: {
       getConfig: vi.fn(),
       getMcpServers,

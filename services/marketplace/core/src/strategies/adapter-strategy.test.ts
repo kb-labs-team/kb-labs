@@ -23,7 +23,7 @@ describe('AdapterStrategy', () => {
       code: 'KB_ADAPTER_MANIFEST_LOAD',
       area: 'plugin',
       message: 'The adapter manifest could not be loaded.',
-      hint: 'Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace plugins doctor --scope platform` to verify it.',
+      hint: 'Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace doctor --scope platform` to verify it.',
     });
   });
 
