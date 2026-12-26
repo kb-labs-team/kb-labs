@@ -9,6 +9,7 @@ import type {
   PlatformDataSource,
   PlatformMcpPolicy,
   PlatformMcpScope,
+  PlatformMcpServerConfig,
   RemovePlatformMcpServerInput,
   SavePlatformMcpServerInput,
   TestPlatformMcpServerInput,
@@ -96,7 +97,7 @@ export function useRestartOperation(
 }
 
 export function usePlatformMcpServers(
-  source: PlatformDataSource,
+  source: PlatformDataSource | undefined,
   scope: PlatformMcpScope,
   projectId?: string | null,
   userScopeKey?: string | null,
@@ -104,9 +105,9 @@ export function usePlatformMcpServers(
   const normalizedProjectId = projectId ?? undefined;
   return useQuery({
     queryKey: qk.platform.mcpServers(scope, normalizedProjectId, userScopeKey ?? undefined),
-    enabled: Boolean(source.getMcpServers && (scope === 'platform' || normalizedProjectId)),
+    enabled: Boolean(source?.getMcpServers && (scope === 'platform' || normalizedProjectId)),
     queryFn: () => {
-      if (!source.getMcpServers) {
+      if (!source?.getMcpServers) {
         throw new Error('Platform MCP servers API is unavailable.');
       }
       return source.getMcpServers(scope, normalizedProjectId);
@@ -220,6 +221,101 @@ export function useDeclinePlatformMcpProposal(source: PlatformDataSource) {
         throw new Error('Declining platform MCP proposals is unavailable.');
       }
       return source.declineMcpProposal(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function useCreatePlatformMcpProposal(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      scope: 'platform' | 'project';
+      projectId?: string | null;
+      operation: 'add' | 'update' | 'remove';
+      serverId: string;
+      config?: PlatformMcpServerConfig;
+      reason?: string;
+    }) => {
+      if (!source.createMcpProposal) {
+        throw new Error('Submitting platform MCP proposals is unavailable.');
+      }
+      return source.createMcpProposal(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function useMcpCatalog(source: PlatformDataSource | undefined, query?: string, enabled = true) {
+  return useQuery({
+    queryKey: qk.platform.mcpCatalog(query),
+    enabled: Boolean(enabled && source?.getMcpCatalog),
+    queryFn: () => source!.getMcpCatalog!(query),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function usePreviewMcpJsonImport(source: PlatformDataSource) {
+  return useMutation({
+    mutationFn: (input: { scope: PlatformMcpScope; projectId?: string | null; json: string }) => {
+      if (!source.previewMcpJsonImport) {
+        throw new Error('Previewing mcp.json import is unavailable.');
+      }
+      return source.previewMcpJsonImport(input);
+    },
+  });
+}
+
+export function useImportMcpJson(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { scope: PlatformMcpScope; projectId?: string | null; json: string }) => {
+      if (!source.importMcpJson) {
+        throw new Error('Importing mcp.json is unavailable.');
+      }
+      return source.importMcpJson(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function useStartMcpOAuth(source: PlatformDataSource) {
+  return useMutation({
+    mutationFn: (input: {
+      scope: PlatformMcpScope;
+      projectId?: string | null;
+      serverId: string;
+      grantKind?: 'per-user' | 'service-account';
+      returnPath?: string;
+    }) => {
+      if (!source.startMcpOAuth) {
+        throw new Error('Starting MCP OAuth authorization is unavailable.');
+      }
+      return source.startMcpOAuth(input);
+    },
+  });
+}
+
+export function useDisconnectMcpOAuth(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      scope: PlatformMcpScope;
+      projectId?: string | null;
+      serverId: string;
+      grantKind?: 'per-user' | 'service-account';
+    }) => {
+      if (!source.disconnectMcpOAuth) {
+        throw new Error('Disconnecting MCP OAuth grant is unavailable.');
+      }
+      return source.disconnectMcpOAuth(input);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.platform.all });

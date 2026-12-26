@@ -10,6 +10,10 @@ const KIND_DESCRIPTORS = {
     label: 'Adapter', plural: 'Adapters', scope: 'Platform', targetScope: 'platform',
     writePermission: 'platform-settings:write', displayPrefix: /^adapters?-/,
   },
+  'mcp-server': {
+    label: 'MCP Server', plural: 'MCP Servers', scope: 'Project / Platform', targetScope: 'project',
+    writePermission: 'plugins:write', displayPrefix: /^mcp-/,
+  },
 } as const;
 
 export type PackageKind = keyof typeof KIND_DESCRIPTORS;

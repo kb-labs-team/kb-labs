@@ -49,6 +49,7 @@ export function PluginsPage() {
     { label: t('plugins.kind.all', undefined, 'All'), value: 'all' },
     { label: t('plugins.kind.plugins', undefined, 'Plugins'), value: 'plugin' },
     { label: t('plugins.kind.adapters', undefined, 'Adapters'), value: 'adapter' },
+    { label: t('plugins.kind.mcpServers', undefined, 'MCP servers'), value: 'mcp-server' },
   ];
 
   function content() {

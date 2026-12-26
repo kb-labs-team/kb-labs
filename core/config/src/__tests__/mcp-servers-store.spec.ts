@@ -175,11 +175,51 @@ describe('mcp-servers-store (ADR-0067)', () => {
   // case: S-430.1, S-430.2
   it('defaults allowUserMcpServers by mode, isolates user paths, and merges user servers additively', async () => {
     const root = await makeTempDir();
-    expect(await readMcpPolicy(root, { securedMode: false })).toEqual({ allowUserMcpServers: true });
-    expect(await readMcpPolicy(root, { securedMode: true })).toEqual({ allowUserMcpServers: false });
+    expect(await readMcpPolicy(root, { securedMode: false })).toMatchObject({
+      allowUserMcpServers: true,
+      allowSharedOAuthGrants: true,
+      allowedRemoteDomains: [],
+      catalogFeeds: [],
+    });
+    expect(await readMcpPolicy(root, { securedMode: true })).toMatchObject({
+      allowUserMcpServers: false,
+      allowSharedOAuthGrants: true,
+      allowedRemoteDomains: [],
+      catalogFeeds: [],
+    });
 
-    await saveMcpPolicy(root, { allowUserMcpServers: true }, { securedMode: true });
-    expect(await readMcpPolicy(root, { securedMode: true })).toEqual({ allowUserMcpServers: true });
+    await saveMcpPolicy(
+      root,
+      {
+        allowUserMcpServers: true,
+        allowSharedOAuthGrants: false,
+        allowedRemoteDomains: ['MCP.FIGMA.COM.', '*.linear.app'],
+        allowedCatalogSources: ['curated', 'official-registry'],
+        catalogFeeds: [
+          {
+            id: 'official-registry',
+            name: 'Official Registry',
+            url: 'https://registry.modelcontextprotocol.io/v0/servers',
+            enabled: true,
+          },
+        ],
+      },
+      { securedMode: true },
+    );
+    expect(await readMcpPolicy(root, { securedMode: true })).toEqual({
+      allowUserMcpServers: true,
+      allowSharedOAuthGrants: false,
+      allowedRemoteDomains: ['mcp.figma.com', '*.linear.app'],
+      allowedCatalogSources: ['curated', 'official-registry'],
+      catalogFeeds: [
+        {
+          id: 'official-registry',
+          name: 'Official Registry',
+          url: 'https://registry.modelcontextprotocol.io/v0/servers',
+          enabled: true,
+        },
+      ],
+    });
 
     const alicePath = userMcpServersPath('/state/prj_1', 'tenant-a', 'alice');
     const bobPath = userMcpServersPath('/state/prj_1', 'tenant-a', 'bob');
@@ -201,5 +241,54 @@ describe('mcp-servers-store (ADR-0067)', () => {
       'proj:project',
       'my-notion:user',
     ]);
+  });
+
+  // case: S-437.1
+  it('validates oauth auth config only on remote transports', () => {
+    expect(
+      mcpServerConfigSchema.parse({
+        id: 'figma',
+        name: 'Figma',
+        transport: 'http',
+        url: 'https://mcp.figma.com/mcp',
+        auth: { type: 'oauth', credentialMode: 'per-user', scopes: ['files:read'] },
+        catalogId: 'figma',
+        enabled: true,
+        allowedTools: [],
+      }).auth?.type,
+    ).toBe('oauth');
+
+    expect(() =>
+      mcpServerConfigSchema.parse({
+        id: 'bad-oauth-stdio',
+        name: 'Bad',
+        transport: 'stdio',
+        command: 'node',
+        auth: { type: 'oauth' },
+        enabled: true,
+        allowedTools: [],
+      }),
+    ).toThrow();
+  });
+
+  // case: S-436.1
+  it('rejects catalog feed URLs containing query strings or embedded credentials', async () => {
+    const { mcpCatalogFeedSchema } = await import('../mcp-servers-store.js');
+    expect(
+      mcpCatalogFeedSchema.safeParse({
+        id: 'signed-feed',
+        name: 'Signed Feed',
+        url: 'https://feeds.example.com/catalog.json?key=abc',
+        enabled: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      mcpCatalogFeedSchema.safeParse({
+        id: 'clean-feed',
+        name: 'Clean Feed',
+        url: 'https://feeds.example.com/catalog.json',
+        enabled: true,
+      }).success,
+    ).toBe(true);
   });
 });

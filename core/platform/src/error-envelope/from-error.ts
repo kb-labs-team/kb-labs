@@ -32,8 +32,9 @@ export function toErrorEnvelope(error: unknown, options: ToEnvelopeOptions = {})
   const typedEnvelope = errorEnvelopeFrom(error);
   if (typedEnvelope) {return canonicalizeErrorEnvelope(typedEnvelope, options);}
   const candidate = getErrorRecord(error);
-  if (isErrorEnvelope(candidate)) {
-    return canonicalizeErrorEnvelope(candidate, options);
+  const candidateEnvelope = asErrorEnvelope(candidate);
+  if (candidateEnvelope) {
+    return canonicalizeErrorEnvelope(candidateEnvelope, options);
   }
   if (error instanceof AdapterConfigError) {
     return createErrorEnvelope('KB_CONFIG_INVALID', {
@@ -386,6 +387,10 @@ function assertCanonicalEnvelope(envelope: ErrorEnvelope): ValidatedErrorEnvelop
 }
 
 type ErrorRecord = Partial<TypedPlatformError> & Record<string, unknown>;
+
+function asErrorEnvelope(value: unknown): ErrorEnvelope | undefined {
+  return isErrorEnvelope(value) ? value : undefined;
+}
 
 function getErrorRecord(error: unknown): ErrorRecord | undefined {
   if (error instanceof Error) {

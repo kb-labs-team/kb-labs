@@ -3,11 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   KBError,
+  useMcpCatalog,
   usePlatformAdapters,
   usePlatformPlugins,
   useProjectPlugins,
   useUpdateProjectPlugin,
   type MarketplaceInstalledPackage,
+  type PlatformMcpCatalogEntry,
 } from '@kb-labs/studio-data-client';
 import { UIAlert, UIButton, UIMessage, UISkeleton } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
@@ -16,7 +18,7 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
-import { canManageInstalledPackage, canManagePackage } from '../model/marketplace-access';
+import { canManageInstalledPackage, canManagePackage, canWritePlatformMcp, canWriteProjectMcp } from '../model/marketplace-access';
 import {
   filterCatalogItems,
   gatewayCatalogItems,
@@ -29,6 +31,7 @@ import {
   type SourceFilter,
 } from '../model/marketplace-catalog';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
+import { McpCatalogConnectDrawer } from './mcp-catalog-connect-drawer';
 import { permissionLabels } from '../model/marketplace-permissions';
 import { PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import styles from './marketplace.module.css';
@@ -117,9 +120,12 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   }, [registry.isError, registry.error]);
 
   const [request, setRequest] = useState<MarketplaceInstallRequest | null>(null);
+  const [selectedMcpEntry, setSelectedMcpEntry] = useState<PlatformMcpCatalogEntry | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
-
+  const showMcpCatalog = (kind === 'all' || kind === 'mcp-server') && source !== 'gateway' && source !== 'registry';
+  const mcpCatalog = useMcpCatalog(sources.platform, query.trim() || undefined, showMcpCatalog);
+  const mcpEntries = showMcpCatalog ? (mcpCatalog.data?.entries ?? []) : [];
   const localizeItem = (item: CatalogItem): CatalogItem => {
     if (locale === 'en' || item.kind !== 'plugin') {
       return item;
@@ -146,15 +152,16 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   const activeRegistryError = registryNotConfigured
     ? null
     : (registryBlockedError ?? (registry.isError ? registry.error : null));
-
-  const rawItems = [
+  const rawItems = kind === 'mcp-server' ? [] : [
     ...(source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : []),
     ...(source !== 'gateway' && !registryBlockedError && !registryNotConfigured ? registryCatalogItems(registry.data ?? []) : []),
   ].map(localizeItem);
 
   const items = filterCatalogItems(rawItems, query, kind, source);
-  const loading = (source !== 'registry' && gateway.isLoading)
-    || (source !== 'gateway' && !registryBlockedError && (status.isLoading || (!registryNotConfigured && registry.isLoading)));
+  const loading = (kind !== 'mcp-server' && (
+    (source !== 'registry' && gateway.isLoading)
+    || (source !== 'gateway' && !registryBlockedError && (status.isLoading || (!registryNotConfigured && registry.isLoading)))
+  )) || (showMcpCatalog && mcpCatalog.isLoading);
   const trusted = status.data?.trustedInstallAvailable === true;
 
   function itemState(item: CatalogItem) {
@@ -306,7 +313,6 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
         </p>
       )}
       {reviewError && <UIAlert variant="error" message={reviewError} showIcon />}
-
       {loading && (
         <div className={styles.grid} role="status" aria-label={t('plugins.discover.loading', undefined, 'Loading packages…')}>
           {[0, 1, 2].map(idx => (
@@ -317,7 +323,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
         </div>
       )}
 
-      {!loading && items.length === 0 && (
+      {!loading && items.length === 0 && mcpEntries.length === 0 && (
         <div className={styles.empty}>
           {query
             ? t('plugins.discover.emptySearch', undefined, 'No packages match your search.')
@@ -330,31 +336,70 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                   : t('plugins.discover.emptyDefault', undefined, 'No packages found')}
         </div>
       )}
+      {mcpEntries.length > 0 && (
+        <div className={`${styles.grid} ${items.length > 0 ? styles.mcpGridSpacing : ""}`} aria-label={t("plugins.mcpCatalog.regionAria", undefined, "MCP servers catalog")}>
+          {mcpEntries.map((entry) => {
+            const canWrite = canWriteProjectMcp(auth) || canWritePlatformMcp(auth);
+            const localizedDesc = t(`plugins.mcpCatalog.curated.${entry.id}`, undefined, entry.description);
+            const sourceLabel = entry.sourceId === "curated"
+              ? t("plugins.mcpCatalog.sourceCurated", undefined, entry.sourceLabel)
+              : entry.sourceLabel;
+            return (
+              <article className={styles.card} key={`mcp:${entry.id}`}>
+                <div className={styles.cardHeader}>
+                  <PackageMark kind="mcp-server" name={entry.name} icon="plug" />
+                  <div className={styles.rowIdentity}>
+                    <span className={styles.name}>{entry.name}</span>
+                    <code>{entry.publisher} · {entry.transport.toUpperCase()}</code>
+                  </div>
+                </div>
+                <p className={styles.description}>{localizedDesc}</p>
+                <div className={styles.cardFooter}>
+                  <div className={styles.meta}>
+                    <span>{t("plugins.kind.mcpServer", undefined, "MCP server")}</span>
+                    {entry.auth.type === "oauth" && <span>OAuth 2.1</span>}
+                    <span>{sourceLabel}</span>
+                  </div>
+                  <UIButton
+                    size="small"
+                    variant={canWrite ? "primary" : "default"}
+                    onClick={() => setSelectedMcpEntry(entry)}
+                  >
+                    {canWrite
+                      ? t("plugins.mcpCatalog.connectOnly", undefined, "Connect")
+                      : t("plugins.mcpCatalog.requestForProject", undefined, "Request for project")}
+                  </UIButton>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
       {items.length > 0 && (
         <div className={styles.grid}>
           {items.map(item => {
             const state = itemState(item);
-            const kindLabel = item.kind === 'plugin'
-              ? t('plugins.kind.plugin', undefined, 'Plugin')
-              : t('plugins.kind.adapter', undefined, 'Adapter');
+            const kindLabel = item.kind === "plugin"
+              ? t("plugins.kind.plugin", undefined, "Plugin")
+              : t("plugins.kind.adapter", undefined, "Adapter");
             const isOutdated = Boolean(
               state.entry
-              && item.kind === 'plugin'
+              && item.kind === "plugin"
               && isUpdateAvailable(state.entry.version, item.version),
             );
             const canUpdate = isOutdated && state.canManageEntry;
-            const originLabel = item.source === 'gateway'
-              ? t('plugins.source.localInstallation', undefined, 'Available on this installation')
-              : item.publisher || t('plugins.source.registry', undefined, 'Registry');
+            const originLabel = item.source === "gateway"
+              ? t("plugins.source.localInstallation", undefined, "Available on this installation")
+              : item.publisher || t("plugins.source.registry", undefined, "Registry");
             const statusText = state.entry
               ? state.entry.enabled === false
-                ? t('plugins.common.disabled', undefined, 'Disabled')
-                : state.entry.scope === 'platform' && !state.canManageEntry
-                  ? t('plugins.installed.platformManaged', undefined, 'Platform-managed')
-                  : state.entry.scope === 'platform'
-                    ? t('plugins.discover.installedPlatform', undefined, 'Installed · Platform')
-                    : t('plugins.discover.installedProject', undefined, 'Installed · Project')
+                ? t("plugins.common.disabled", undefined, "Disabled")
+                : state.entry.scope === "platform" && !state.canManageEntry
+                  ? t("plugins.installed.platformManaged", undefined, "Platform-managed")
+                  : state.entry.scope === "platform"
+                    ? t("plugins.discover.installedPlatform", undefined, "Installed · Platform")
+                    : t("plugins.discover.installedProject", undefined, "Installed · Project")
               : originLabel;
 
             return (
@@ -365,19 +410,19 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                     <Link className={styles.name} to={state.detailHref} title={item.identity}>
                       {item.name}
                     </Link>
-                    {kind === 'all' && <span className={styles.kindTag}>{kindLabel}</span>}
+                    {kind === "all" && <span className={styles.kindTag}>{kindLabel}</span>}
                   </div>
                 </div>
 
                 <p className={styles.description}>
-                  {item.description || t('plugins.discover.noDescription', undefined, 'No description provided.')}
+                  {item.description || t("plugins.discover.noDescription", undefined, "No description provided.")}
                 </p>
 
                 <div className={styles.cardFooter}>
-                  <span className={styles.cardOrigin} title={item.source === 'gateway' ? item.identity : `${item.identity} · v${item.version}`}>
+                  <span className={styles.cardOrigin} title={item.source === "gateway" ? item.identity : `${item.identity} · v${item.version}`}>
                     {canUpdate ? (
                       <span className={styles.updateBadge}>
-                        {t('plugins.discover.updateAvailable', undefined, 'Update available')}
+                        {t("plugins.discover.updateAvailable", undefined, "Update available")}
                       </span>
                     ) : (
                       statusText
@@ -391,43 +436,43 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
                           <UIButton
                             size="small"
                             variant="primary"
-                            aria-label={t('plugins.discover.updateAria', { name: item.name, version: item.version }, 'Update {name} to v{version}')}
-                            disabled={(getKindDescriptor(item.kind).targetScope === 'project' && state.entry.scope === 'project' && !projectId) || (item.source === 'registry' && !trusted)}
+                            aria-label={t("plugins.discover.updateAria", { name: item.name, version: item.version }, "Update {name} to v{version}")}
+                            disabled={(getKindDescriptor(item.kind).targetScope === "project" && state.entry.scope === "project" && !projectId) || (item.source === "registry" && !trusted)}
                             loading={updatingId === item.identity || reviewing === item.identity}
                             onClick={() => {
-                              if (item.source === 'registry') {
+                              if (item.source === "registry") {
                                 void install(item);
                               } else {
                                 void handleUpdate(item);
                               }
                             }}
                           >
-                            {t('plugins.common.update', undefined, 'Update')}
+                            {t("plugins.common.update", undefined, "Update")}
                           </UIButton>
                         )}
                         {state.page ? (
                           <UIButton size="small" onClick={() => navigate(state.page!.route)}>
-                            {t('plugins.common.open', undefined, 'Open')}
+                            {t("plugins.common.open", undefined, "Open")}
                           </UIButton>
                         ) : !canUpdate ? (
                           <UIButton size="small" onClick={() => navigate(state.detailHref)}>
-                            {t('plugins.common.manage', undefined, 'Manage')}
+                            {t("plugins.common.manage", undefined, "Manage")}
                           </UIButton>
                         ) : null}
                       </>
                     ) : state.inventoryLoading ? null : !state.available ? (
                       <span className={styles.meta}>
-                        {t('plugins.discover.statusUnavailable', undefined, 'Status unavailable')}
+                        {t("plugins.discover.statusUnavailable", undefined, "Status unavailable")}
                       </span>
                     ) : state.permitted ? (
                       <UIButton
                         size="small"
-                        aria-label={t('plugins.discover.installAria', { name: item.name }, 'Install {name}')}
-                        disabled={(getKindDescriptor(item.kind).targetScope === 'project' && !projectId) || (item.source === 'registry' && !trusted)}
+                        aria-label={t("plugins.discover.installAria", { name: item.name }, "Install {name}")}
+                        disabled={(getKindDescriptor(item.kind).targetScope === "project" && !projectId) || (item.source === "registry" && !trusted)}
                         loading={reviewing === item.identity}
                         onClick={() => { void install(item); }}
                       >
-                        {t('plugins.common.install', undefined, 'Install')}
+                        {t("plugins.common.install", undefined, "Install")}
                       </UIButton>
                     ) : null}
                   </div>
@@ -437,8 +482,8 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
           })}
         </div>
       )}
-
       {request && <MarketplaceInstallDialog request={request} onClose={() => setRequest(null)} />}
+      <McpCatalogConnectDrawer entry={selectedMcpEntry} onClose={() => setSelectedMcpEntry(null)} />
     </section>
   );
 }

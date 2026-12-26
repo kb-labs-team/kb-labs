@@ -33,7 +33,7 @@ export function PackageMark({
   iconUrl,
   size = 'md',
 }: {
-  kind: PackageKind;
+  kind: PackageKind | 'mcp-server';
   name: string;
   identity?: string;
   icon?: string;
@@ -59,9 +59,10 @@ export function PackageMark({
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? [];
   const initials = words.slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
   const tone = getMonogramTone(identity || name);
+  const fallbackInitial = kind === 'mcp-server' ? 'M' : getKindDescriptor(kind).label[0];
   return (
     <span className={`${styles.mark} ${styles.markMonogram} ${styles[tone] ?? ''} ${sizeClass}`.trim()} aria-hidden>
-      {initials || getKindDescriptor(kind).label[0]}
+      {initials || fallbackInitial}
     </span>
   );
 }

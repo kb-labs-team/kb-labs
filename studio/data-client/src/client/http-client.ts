@@ -30,6 +30,14 @@ export class HttpClient {
         config.headers['X-Request-Id'] = ulid();
       }
       const method = (config.method ?? 'get').toUpperCase();
+      if (config.data === undefined && ['GET', 'HEAD', 'DELETE'].includes(method)) {
+        if (typeof config.headers.delete === 'function') {
+          config.headers.delete('Content-Type');
+        } else {
+          delete config.headers['Content-Type'];
+          delete config.headers['content-type'];
+        }
+      }
       if (
         typeof document !== 'undefined'
         && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)

@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   UIAlert,
   UIButton,
@@ -29,15 +30,19 @@ import {
   UITag,
 } from '@kb-labs/studio-ui-kit';
 import {
+  useDisconnectMcpOAuth,
   usePlatformMcpServers,
+  useProjects,
   useRemovePlatformMcpServer,
   useSavePlatformMcpServer,
+  useStartMcpOAuth,
   useTestPlatformMcpServer,
   type PlatformMcpDiscovery,
   type PlatformMcpServerConfig,
 } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useAuth } from '@/auth/auth-provider';
+import { McpJsonImportDrawer } from '@/modules/plugins/components/mcp-json-import-drawer';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './account-connections-page.module.css';
@@ -45,7 +50,7 @@ import styles from './account-connections-page.module.css';
 const TOOLS_PAGE_SIZE = 20;
 
 function toBaseServerConfig(server: PlatformMcpServerConfig): PlatformMcpServerConfig {
-  const { id, name, transport, command, args, url, enabled, allowedTools } = server;
+  const { id, name, transport, command, args, url, auth, catalogId, description, enabled, allowedTools } = server;
   return {
     id,
     name,
@@ -53,6 +58,9 @@ function toBaseServerConfig(server: PlatformMcpServerConfig): PlatformMcpServerC
     ...(command !== undefined ? { command } : {}),
     ...(args !== undefined ? { args: [...args] } : {}),
     ...(url !== undefined ? { url } : {}),
+    ...(auth !== undefined ? { auth: { ...auth } } : {}),
+    ...(catalogId !== undefined ? { catalogId } : {}),
+    ...(description !== undefined ? { description } : {}),
     enabled,
     allowedTools: [...allowedTools],
   };
@@ -83,12 +91,43 @@ export function AccountConnectionsPage() {
   const userScopeKey = auth.user ? `${auth.user.tenantId ?? ''}:${auth.user.userId ?? ''}` : 'anon';
   const sources = useDataSources();
   const { projectId } = useProjectContext();
+  const projectsQuery = useProjects(sources.projects);
+  const currentProject = (projectsQuery.data ?? []).find((p) => p.id === projectId);
+  const [searchParams, setSearchParams] = useSearchParams();
   const mcpQuery = usePlatformMcpServers(sources.platform, 'user', projectId, userScopeKey);
   const saveMutation = useSavePlatformMcpServer(sources.platform);
   const removeMutation = useRemovePlatformMcpServer(sources.platform);
   const testMutation = useTestPlatformMcpServer(sources.platform);
+  const startOAuthMutation = useStartMcpOAuth(sources.platform);
+  const disconnectOAuthMutation = useDisconnectMcpOAuth(sources.platform);
+  const [importOpen, setImportOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    const oauthResult = searchParams.get('oauth');
+    if (!oauthResult) {
+      return;
+    }
+    const serverId = searchParams.get('serverId') ?? '';
+    const reason = searchParams.get('reason') ?? '';
+    if (oauthResult === 'connected') {
+      UIMessage.success(
+        t('admin.mcp.oauthConnectedToast', { name: serverId || 'MCP' }, `Connected ${serverId || 'MCP'} via OAuth 2.1.`),
+      );
+    } else if (oauthResult === 'error') {
+      UIMessage.error(
+        t('admin.mcp.oauthErrorToast', { reason: reason || 'failed' }, `OAuth authorization failed (${reason || 'failed'}).`),
+      );
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('oauth');
+    next.delete('serverId');
+    next.delete('grantKind');
+    next.delete('reason');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, t]);
 
   const snapshot = mcpQuery.data;
+  const oauthStatusMap = snapshot?.oauthStatus ?? {};
   const securedMode = snapshot?.securedMode ?? false;
   const policyDisabledByError = mcpQuery.isError && isPolicyDisabledError(mcpQuery.error);
   const policyAllowed = !policyDisabledByError && snapshot?.mcpPolicy?.allowUserMcpServers !== false;
@@ -179,6 +218,9 @@ export function AccountConnectionsPage() {
       name,
       transport: draft.transport,
       url,
+      ...(draft.auth?.type === 'oauth'
+        ? { auth: { ...draft.auth, type: 'oauth' as const, credentialMode: 'per-user' as const } }
+        : {}),
       enabled: draft.enabled,
       allowedTools: draft.allowedTools,
     };
@@ -312,6 +354,41 @@ export function AccountConnectionsPage() {
     }));
   };
 
+  const handleStartOAuth = async (server: PlatformMcpServerConfig) => {
+    if (!projectId) {
+      return;
+    }
+    try {
+      const started = await startOAuthMutation.mutateAsync({
+        scope: 'user',
+        projectId,
+        serverId: server.id,
+        grantKind: 'per-user',
+        returnPath: '/account/connections',
+      });
+      window.location.assign(started.authorizationUrl);
+    } catch (err) {
+      UIMessage.error(err instanceof Error ? err.message : t('admin.mcp.oauthStartFailed', undefined, 'Failed to start OAuth authorization.'));
+    }
+  };
+
+  const handleDisconnectOAuth = async (server: PlatformMcpServerConfig) => {
+    if (!projectId) {
+      return;
+    }
+    try {
+      await disconnectOAuthMutation.mutateAsync({
+        scope: 'user',
+        projectId,
+        serverId: server.id,
+        grantKind: 'per-user',
+      });
+      UIMessage.success(t('admin.mcp.oauthDisconnectedToast', { name: server.name }, `Disconnected ${server.name}.`));
+    } catch (err) {
+      UIMessage.error(err instanceof Error ? err.message : t('admin.mcp.oauthDisconnectFailed', undefined, 'Failed to disconnect OAuth grant.'));
+    }
+  };
+
   return (
     <UIPage width="narrow">
       <UIPageHeader
@@ -323,12 +400,29 @@ export function AccountConnectionsPage() {
         )}
         actions={
           projectId && policyAllowed ? (
-            <UIButton variant="primary" onClick={openNewServer}>
-              {t('settings.connections.addServer', undefined, 'Add personal server')}
-            </UIButton>
+            <div className={styles.headerActions}>
+              <UIButton onClick={() => setImportOpen(true)}>
+                {t('admin.mcp.importButton', undefined, 'Import mcp.json')}
+              </UIButton>
+              <UIButton variant="primary" onClick={openNewServer}>
+                {t('settings.connections.addServer', undefined, 'Add personal server')}
+              </UIButton>
+            </div>
           ) : undefined
         }
       />
+
+      {projectId && (
+        <div className={styles.scopeBar}>
+          <UITag>
+            {t(
+              'admin.mcp.scopeProject',
+              { project: currentProject?.name ?? projectId },
+              `Project: ${currentProject?.name ?? projectId}`,
+            )}
+          </UITag>
+        </div>
+      )}
 
       {!projectId ? (
         <section className={styles.panel}>
@@ -375,16 +469,6 @@ export function AccountConnectionsPage() {
         </section>
       ) : (
         <>
-          {sharedServerIds.length > 0 && (
-            <p className={styles.reservedNote}>
-              {t(
-                'settings.connections.reservedIdsLabel',
-                { ids: sharedServerIds.join(', ') },
-                `Reserved shared IDs (cannot be overridden): ${sharedServerIds.join(', ')}`,
-              )}
-            </p>
-          )}
-
           <section className={styles.panel}>
             {servers.length === 0 ? (
               <div className={styles.emptyState}>
@@ -427,6 +511,27 @@ export function AccountConnectionsPage() {
                       </div>
                     </div>
                     <div className={styles.rowActions}>
+                      {server.auth?.type === 'oauth' && (
+                        oauthStatusMap[server.id]?.personal?.connected ? (
+                          <UIButton
+                            variant="text"
+                            size="small"
+                            loading={disconnectOAuthMutation.isPending}
+                            onClick={() => void handleDisconnectOAuth(server)}
+                          >
+                            {t('admin.mcp.oauthDisconnect', undefined, 'Disconnect')}
+                          </UIButton>
+                        ) : (
+                          <UIButton
+                            variant="default"
+                            size="small"
+                            loading={startOAuthMutation.isPending}
+                            onClick={() => void handleStartOAuth(server)}
+                          >
+                            {t('admin.mcp.oauthAuthorize', undefined, 'Authorize')}
+                          </UIButton>
+                        )
+                      )}
                       <UIButton variant="text" size="small" onClick={() => openEditServer(server)}>
                         {t('settings.connections.edit', undefined, 'Edit')}
                       </UIButton>
@@ -435,7 +540,12 @@ export function AccountConnectionsPage() {
                           ? t('settings.connections.disable', undefined, 'Disable')
                           : t('settings.connections.enable', undefined, 'Enable')}
                       </UIButton>
-                      <UIButton variant="text" size="small" danger onClick={() => setRemoveTarget(server)}>
+                      <UIButton
+                        variant="text"
+                        size="small"
+                        className={styles.quietDangerBtn}
+                        onClick={() => setRemoveTarget(server)}
+                      >
                         {t('settings.connections.remove', undefined, 'Remove')}
                       </UIButton>
                     </div>
@@ -444,6 +554,21 @@ export function AccountConnectionsPage() {
               </ul>
             )}
           </section>
+
+          {sharedServerIds.length > 0 && (
+            <details className={styles.reservedDetails}>
+              <summary className={styles.reservedSummary}>
+                {t('admin.mcp.reservedIdsToggle', { count: sharedServerIds.length }, `Reserved shared server IDs (${sharedServerIds.length})`)}
+              </summary>
+              <p className={styles.reservedNote}>
+                {t(
+                  'settings.connections.reservedIdsLabel',
+                  { ids: sharedServerIds.join(', ') },
+                  `Reserved shared IDs (cannot be overridden): ${sharedServerIds.join(', ')}`,
+                )}
+              </p>
+            </details>
+          )}
         </>
       )}
 
@@ -461,9 +586,14 @@ export function AccountConnectionsPage() {
             <UIButton variant="default" onClick={handleRequestTest} loading={testMutation.isPending}>
               {t('settings.connections.testConnection', undefined, 'Test connection')}
             </UIButton>
-            <UIButton variant="primary" onClick={() => void handleSave()} loading={saveMutation.isPending}>
-              {t('settings.connections.saveServer', undefined, 'Save server')}
-            </UIButton>
+            <div className={styles.drawerFooterGroup}>
+              <UIButton variant="default" onClick={() => setDrawerOpen(false)}>
+                {t('common.cancel', undefined, 'Cancel')}
+              </UIButton>
+              <UIButton variant="primary" onClick={() => void handleSave()} loading={saveMutation.isPending}>
+                {t('settings.connections.saveServer', undefined, 'Save server')}
+              </UIButton>
+            </div>
           </div>
         }
       >
@@ -499,6 +629,7 @@ export function AccountConnectionsPage() {
           <UIField label={t('settings.connections.transportLabel', undefined, 'Transport')} htmlFor="conn-transport">
             <UISelect
               id="conn-transport"
+              fullWidth
               value={draft.transport}
               onChange={(value) => setDraft((prev) => ({ ...prev, transport: value as PlatformMcpServerConfig['transport'] }))}
               options={[
@@ -536,6 +667,23 @@ export function AccountConnectionsPage() {
                   value={draft.url ?? ''}
                   onChange={(value: string) => setDraft((prev) => ({ ...prev, url: value }))}
                   placeholder="https://mcp.example.com/mcp"
+                />
+              </UIField>
+              <UIField label={t('admin.mcp.authTypeLabel', undefined, 'Authentication')} htmlFor="conn-auth-type">
+                <UISelect
+                  id="conn-auth-type"
+                  fullWidth
+                  value={draft.auth?.type ?? 'none'}
+                  onChange={(value) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      auth: value === 'oauth' ? { type: 'oauth', credentialMode: 'per-user' } : { type: 'none' },
+                    }))
+                  }
+                  options={[
+                    { value: 'none', label: t('admin.mcp.authNone', undefined, 'None') },
+                    { value: 'oauth', label: 'OAuth 2.1' },
+                  ]}
                 />
               </UIField>
             </>
@@ -647,6 +795,12 @@ export function AccountConnectionsPage() {
         cancelLabel={t('common.cancel', undefined, 'Cancel')}
         onConfirm={() => void handleConfirmRemove()}
         onCancel={() => setRemoveTarget(null)}
+      />
+      <McpJsonImportDrawer
+        open={importOpen}
+        scope="user"
+        projectId={projectId}
+        onClose={() => setImportOpen(false)}
       />
     </UIPage>
   );

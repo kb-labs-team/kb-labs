@@ -239,6 +239,41 @@ export async function createProjectRuntimeConfig(
         tenantId: input.tenantId,
         userId: input.userId,
         allowPersonalServers,
+        oauthRpcHandler: async (rpcInput) => {
+          const rawOrigin = process.env.KB_GATEWAY_URL?.trim()
+            || (Number(process.env.GATEWAY_PORT) > 0 ? `http://127.0.0.1:${process.env.GATEWAY_PORT}` : undefined);
+          if (!rawOrigin) {
+            throw new Error("Gateway URL is not configured for Host-side OAuth MCP execution.");
+          }
+          if (input.securedMode === true && !input.authHeaders?.authorization && !input.authHeaders?.cookie) {
+            throw new Error("Authenticated caller credentials are required for Host-side OAuth MCP execution.");
+          }
+          const origin = new URL(rawOrigin).origin;
+          const res = await fetch(`${origin}/api/v1/platform/mcp/execute`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-kb-project-runtime-token": options.token,
+              "x-kb-mcp-plugin-id": input.pluginId,
+              ...input.authHeaders,
+            },
+            body: JSON.stringify({
+              projectId: options.projectId,
+              serverId: rpcInput.serverId,
+              method: rpcInput.method,
+              params: rpcInput.params,
+            }),
+            ...(rpcInput.signal ? { signal: rpcInput.signal } : {}),
+          });
+          const payload = (await res.json().catch(() => null)) as {
+            data?: { result?: unknown };
+            error?: { message?: string };
+          } | null;
+          if (!res.ok || !payload?.data) {
+            throw new Error(payload?.error?.message ?? `Host-side MCP execution failed (HTTP ${res.status}).`);
+          }
+          return payload.data.result;
+        },
         proposeHandler: async (proposal) => {
           const rawOrigin = process.env.KB_GATEWAY_URL?.trim()
             || (Number(process.env.GATEWAY_PORT) > 0 ? `http://127.0.0.1:${process.env.GATEWAY_PORT}` : undefined);

@@ -12,6 +12,7 @@
  */
 
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   UIAlert,
@@ -152,7 +153,7 @@ export function PlatformAdaptersEditor() {
   const [draft, setDraft] = React.useState<SlotDraft | null>(null);
   const [jsonFieldText, setJsonFieldText] = React.useState<Record<string, string>>({});
   const [jsonFieldErrors, setJsonFieldErrors] = React.useState<Record<string, string>>({});
-  const [drawerError, setDrawerError] = React.useState<{ message: string; hint?: string } | null>(null);
+  const [drawerError, setDrawerError] = React.useState<{ message: string; hint?: string; code?: string } | null>(null);
   const [activeWorkModal, setActiveWorkModal] = React.useState<{ items: ActiveWorkItem[]; message: string } | null>(null);
   const [restartingState, setRestartingState] = React.useState<{
     operationId: string;
@@ -388,8 +389,9 @@ export function PlatformAdaptersEditor() {
         : error instanceof Error
           ? error.message
           : t('admin.platform.saveError', undefined, 'Failed to save adapter configuration.');
+      const code = error instanceof KBError ? error.code : undefined;
       const hint = error instanceof KBError ? error.hint : undefined;
-      setDrawerError({ message, ...(hint ? { hint } : {}) });
+      setDrawerError({ message, ...(hint ? { hint } : {}), ...(code ? { code } : {}) });
     }
   };
 
@@ -676,8 +678,33 @@ export function PlatformAdaptersEditor() {
               <UIAlert
                 variant="error"
                 showIcon
-                message={drawerError.message}
-                description={drawerError.hint}
+                message={
+                  drawerError.code === 'KB_ADAPTER_NOT_INSTALLED'
+                    ? t(
+                        'admin.platform.adapterNotInstalledTitle',
+                        undefined,
+                        'This adapter package is not installed on the platform yet.',
+                      )
+                    : drawerError.message
+                }
+                description={
+                  drawerError.code === 'KB_ADAPTER_NOT_INSTALLED' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <span>
+                        {t(
+                          'admin.platform.adapterNotInstalledDesc',
+                          undefined,
+                          'Install it from the Marketplace (Adapters) and reload this page to configure it.',
+                        )}
+                      </span>
+                      <Link to="/marketplace?tab=discover&kind=adapter">
+                        {t('admin.platform.openMarketplaceAdapters', undefined, 'Open Marketplace → Adapters')}
+                      </Link>
+                    </div>
+                  ) : (
+                    drawerError.hint
+                  )
+                }
               />
             )}
 
