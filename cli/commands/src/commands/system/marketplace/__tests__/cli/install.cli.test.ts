@@ -173,4 +173,61 @@ describe('marketplace:install', () => {
     expect(captured.infos[0]?.message).toContain('Dry-run');
     expect(captured.infos[0]?.message).toContain('my-plugin');
   });
+
+  // case: S-433.6
+  it('CI-09: --approve-permissions calls /packages/plan and forwards fingerprint and digest', async () => {
+    mockedPost
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { permissionsFingerprint: 'fp-abc123', targetDigest: 'sha512-xyz' },
+      })
+      .mockResolvedValueOnce({
+        installed: [{ id: '@acme/demo', version: '1.2.3', primaryKind: 'plugin', source: 'registry', signatureStatus: 'verified' }],
+        warnings: [],
+        scope: 'project',
+      });
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@acme/demo@1.2.3'], flags: { 'approve-permissions': true } }),
+    );
+
+    expect(result).not.toHaveProperty('ok');
+    expect(mockedPost).toHaveBeenNthCalledWith(1, '/packages/plan', {
+      canonicalId: '@acme/demo',
+      scope: 'project',
+      projectRoot: '/workspace',
+      targetVersion: '1.2.3',
+      source: 'registry',
+    });
+    expect(mockedPost).toHaveBeenNthCalledWith(
+      2,
+      '/packages/install',
+      expect.objectContaining({
+        specs: ['@acme/demo@1.2.3'],
+        permissionApproval: {
+          approved: true,
+          canonicalId: '@acme/demo',
+          scope: 'project',
+          permissionsFingerprint: 'fp-abc123',
+          targetDigest: 'sha512-xyz',
+        },
+      }),
+    );
+  });
+
+  // case: S-433.6
+  it('CI-10: --approve-permissions rejects multiple packages', async () => {
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@acme/a', '@acme/b'], flags: { 'approve-permissions': true } }),
+    );
+
+    expect(result).toHaveProperty('ok', false);
+    expect(mockedPost).not.toHaveBeenCalled();
+  });
 });

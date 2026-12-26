@@ -111,7 +111,7 @@ describe("createPluginsRoutes", () => {
       method: "POST", url: "/api/v1/plugins/disable", payload: { projectId, packageId: "shared" },
     });
     expect(marketplace.setEnabled).toHaveBeenCalledWith({
-      packageId: "shared", scope: "project", projectRoot: projectDir,
+      packageId: "shared", scope: "project", projectId, projectRoot: projectDir,
     }, false);
   });
 
@@ -230,7 +230,7 @@ describe("createPluginsRoutes", () => {
     const body = res.json() as DataBody<{ id: string; enabled: boolean }>;
     expect(body.data).toEqual({ id: "@kb-labs/commit", enabled: true, scope: "project" });
     expect(marketplace.setEnabled).toHaveBeenCalledWith(
-      { packageId: "@kb-labs/commit", scope: "project", projectRoot: projectDir },
+      { packageId: "@kb-labs/commit", scope: "project", projectId, projectRoot: projectDir },
       true,
     );
   });
@@ -279,7 +279,7 @@ describe("createPluginsRoutes", () => {
 
     expect(res.statusCode).toBe(201);
     expect(marketplace.installPackages).toHaveBeenCalledWith({
-      specs: ["@kb/demo@1.0.0"], scope: "project", projectRoot: projectDir,
+      specs: ["@kb/demo@1.0.0"], scope: "project", projectId, projectRoot: projectDir,
     });
   });
 
@@ -298,6 +298,62 @@ describe("createPluginsRoutes", () => {
     expect(marketplace.installPackages).not.toHaveBeenCalled();
   });
 
+  it("POST /plugins/link resolves a registered project ID and links an external local folder", async () => {
+    const localPluginDir = join(projectDir, "my-local-plugin");
+    await mkdir(localPluginDir, { recursive: true });
+    const linkPackage = vi.fn().mockResolvedValue({ id: "@local/imported", linked: true, primaryKind: "plugin" });
+    const marketplace = stubMarketplace({ linkPackage } as unknown as Partial<MarketplaceClient>);
+    const instance = await setup(marketplace);
+
+    const res = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/link",
+      payload: { projectId, path: localPluginDir },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(linkPackage).toHaveBeenCalledWith({
+      path: await realpath(localPluginDir),
+      scope: "project",
+      projectId,
+      projectRoot: projectDir,
+      external: true,
+    });
+  });
+
+  it("POST /plugins/link rejects in secured topology and maps upstream 404 to local-path error", async () => {
+    const localPluginDir = join(projectDir, "my-local-plugin-2");
+    await mkdir(localPluginDir, { recursive: true });
+    const prevSecured = process.env.KB_SECURED_MODE;
+    try {
+      process.env.KB_SECURED_MODE = "true";
+      const marketplace = stubMarketplace({ linkPackage: vi.fn() } as unknown as Partial<MarketplaceClient>);
+      const securedInstance = await setup(marketplace);
+      const denied = await securedInstance.inject({
+        method: "POST",
+        url: "/api/v1/plugins/link",
+        payload: { projectId, path: localPluginDir },
+      });
+      expect(denied.statusCode).toBe(403);
+      expect((denied.json() as ErrorBody).error.code).toBe("KB_AUTH_FORBIDDEN");
+    } finally {
+      if (prevSecured === undefined) { delete process.env.KB_SECURED_MODE; }
+      else { process.env.KB_SECURED_MODE = prevSecured; }
+    }
+
+    const marketplace404 = stubMarketplace({
+      linkPackage: vi.fn().mockRejectedValue(new MarketplaceClientError(404, "missing")),
+    } as unknown as Partial<MarketplaceClient>);
+    const instance = await setup(marketplace404);
+    const missing = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/link",
+      payload: { projectId, path: localPluginDir },
+    });
+    expect(missing.statusCode).toBe(404);
+    expect((missing.json() as ErrorBody).error.code).toBe("KB_RUNTIME_RESOURCE_NOT_FOUND");
+  });
+
   it("POST /plugins/install-from-registry resolves a registered project ID before the service-only install", async () => {
     const marketplace = stubMarketplace({
       installRegistryPackage: vi.fn().mockResolvedValue({ installed: [{ id: "@kb/demo", version: "1.0.0" }], warnings: [], scope: "project" }),
@@ -314,6 +370,7 @@ describe("createPluginsRoutes", () => {
     expect(marketplace.installRegistryPackage).toHaveBeenCalledWith({
       spec: "@kb/demo@1.0.0",
       scope: "project",
+      projectId,
       projectRoot: projectDir,
     });
   });
@@ -396,7 +453,7 @@ describe("createPluginsRoutes", () => {
     });
     expect(single.statusCode).toBe(200);
     expect(marketplace.updatePackages).toHaveBeenLastCalledWith({
-      packageIds: ["@kb/demo"], scope: "project", projectRoot: projectDir,
+      packageIds: ["@kb/demo"], scope: "project", projectId, projectRoot: projectDir,
     });
 
     const batch = await instance.inject({
@@ -406,7 +463,7 @@ describe("createPluginsRoutes", () => {
     });
     expect(batch.statusCode).toBe(200);
     expect(marketplace.updatePackages).toHaveBeenLastCalledWith({
-      packageIds: ["@kb/demo", "@kb/other"], scope: "project", projectRoot: projectDir,
+      packageIds: ["@kb/demo", "@kb/other"], scope: "project", projectId, projectRoot: projectDir,
     });
 
     const all = await instance.inject({
@@ -416,7 +473,7 @@ describe("createPluginsRoutes", () => {
     });
     expect(all.statusCode).toBe(200);
     expect(marketplace.updatePackages).toHaveBeenLastCalledWith({
-      scope: "project", projectRoot: projectDir,
+      scope: "project", projectId, projectRoot: projectDir,
     });
 
     const invalid = await instance.inject({
@@ -441,7 +498,7 @@ describe("createPluginsRoutes", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true, data: { id: "@kb/demo", removed: true } });
     expect(marketplace.uninstallPackages).toHaveBeenCalledWith({
-      packageIds: ["@kb/demo"], scope: "project", projectRoot: projectDir,
+      packageIds: ["@kb/demo"], scope: "project", projectId, projectRoot: projectDir,
     });
   });
 
@@ -469,22 +526,22 @@ describe("createPluginsRoutes", () => {
     );
     expect(marketplace.setEnabled).toHaveBeenNthCalledWith(
       1,
-      { packageId: "@kb/demo", scope: "project", projectRoot: projectDir },
+      { packageId: "@kb/demo", scope: "project", projectId, projectRoot: projectDir },
       true,
       authContext,
     );
     expect(marketplace.setEnabled).toHaveBeenNthCalledWith(
       2,
-      { packageId: "@kb/demo", scope: "project", projectRoot: projectDir },
+      { packageId: "@kb/demo", scope: "project", projectId, projectRoot: projectDir },
       false,
       authContext,
     );
     expect(marketplace.installPackages).toHaveBeenCalledWith(
-      { specs: ["@kb/demo@1.0.0"], scope: "project", projectRoot: projectDir },
+      { specs: ["@kb/demo@1.0.0"], scope: "project", projectId, projectRoot: projectDir },
       authContext,
     );
     expect(marketplace.uninstallPackages).toHaveBeenCalledWith(
-      { packageIds: ["@kb/demo"], scope: "project", projectRoot: projectDir },
+      { packageIds: ["@kb/demo"], scope: "project", projectId, projectRoot: projectDir },
       authContext,
     );
   });
@@ -546,5 +603,96 @@ describe("createPluginsRoutes", () => {
     });
     expect(String(logs[1]?.stack)).toContain("Error: boom");
     expect(JSON.stringify(logs[1])).not.toContain("super-secret-value");
+  });
+
+  // case: S-433.6
+  it("POST /api/v1/plugins/plan resolves projectRoot from registry and forwards it to marketplace.planPackage", async () => {
+    const planPackage = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        canonicalId: "@acme/demo",
+        permissionsFingerprint: "fp-plan-1",
+        targetDigest: "sha512-plan-1",
+        requiresApproval: true,
+      },
+    });
+    const marketplace = stubMarketplace({ planPackage });
+    const instance = await setup(marketplace);
+
+    const res = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/plan",
+      payload: {
+        projectId,
+        canonicalId: "@acme/demo",
+        kind: "plugin",
+        source: "registry",
+        targetVersion: "2.0.0",
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(planPackage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canonicalId: "@acme/demo",
+        kind: "plugin",
+        scope: "project",
+        projectId,
+        projectRoot: projectDir,
+        source: "registry",
+        targetVersion: "2.0.0",
+      }),
+    );
+    expect(res.json()).toMatchObject({
+      data: {
+        canonicalId: "@acme/demo",
+        permissionsFingerprint: "fp-plan-1",
+        targetDigest: "sha512-plan-1",
+        requiresApproval: true,
+      },
+    });
+  });
+
+  // case: S-433.6
+  it("preserves HTTP 409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED from Marketplace on install-from-registry", async () => {
+    const conflictEnvelope = createErrorEnvelope("KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED", {
+      details: {
+        packageId: "@acme/demo",
+        permissionsFingerprint: "fp-1",
+        targetDigest: "sha512-1",
+        addedCount: "1",
+        removedCount: "0",
+      },
+    });
+    const marketplace = stubMarketplace({
+      installRegistryPackage: vi.fn().mockRejectedValue(
+        new MarketplaceClientError(409, JSON.stringify({ ok: false, error: conflictEnvelope })),
+      ),
+    });
+    const instance = await setup(marketplace);
+
+    const res = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/install-from-registry",
+      payload: {
+        projectId,
+        spec: "@acme/demo@2.0.0",
+      },
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED",
+        details: {
+          packageId: "@acme/demo",
+          permissionsFingerprint: "fp-1",
+          targetDigest: "sha512-1",
+          addedCount: "1",
+          removedCount: "0",
+        },
+      },
+    });
   });
 });

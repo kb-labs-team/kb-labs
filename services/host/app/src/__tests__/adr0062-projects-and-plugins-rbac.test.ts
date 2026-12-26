@@ -595,6 +595,7 @@ describe("ADR-0063 Host projects, project access, automation grants, and plugins
       {
         spec: "@kb-labs/commit@1.0.0",
         scope: "project",
+        projectId: projectAlphaId,
         projectRoot: alphaDir,
       },
       expect.objectContaining({

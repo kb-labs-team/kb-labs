@@ -78,7 +78,7 @@ describe('Marketplace', () => {
   // case: S-182.1
   it('opens installed inventory and filters by kind', async () => {
     renderMarketplace();
-    expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Installed' })).toBeDefined();
     expect(screen.queryByRole('tab', { name: 'Installed' })).toBeNull();
     expect(screen.getByRole('radiogroup', { name: 'Package kind' })).toBeDefined();
     expect(await screen.findByTitle('@kb-labs/adapters-fs')).toBeDefined();
@@ -168,12 +168,15 @@ describe('Marketplace', () => {
       }],
     });
     const links = await screen.findAllByTitle('@kb-labs/commit');
-    expect(links).toHaveLength(1);
-    const row = links[0]!.closest('article')!;
-    expect(within(row).getByText('Project')).toBeDefined();
-    expect(within(row).queryByText('Platform')).toBeNull();
-    expect(within(row).getByRole('switch')).toBeDefined();
-    expect(within(row).getByRole('button', { name: 'More actions for Commit' })).toBeDefined();
+    expect(links).toHaveLength(2);
+    const projectRow = links[0]!.closest('article')!;
+    const platformRow = links[1]!.closest('article')!;
+    expect(within(projectRow).getByText('Project')).toBeDefined();
+    expect(within(projectRow).getByText('Overrides platform')).toBeDefined();
+    expect(within(projectRow).getByRole('switch')).toBeDefined();
+    expect(within(projectRow).getByRole('button', { name: 'More actions for Commit' })).toBeDefined();
+    expect(within(platformRow).getByText('Platform')).toBeDefined();
+    expect(within(platformRow).getByText('Overridden by project')).toBeDefined();
   });
 
   // case: S-182.16
@@ -196,7 +199,7 @@ describe('Marketplace', () => {
   it('keeps Gateway results available when Registry fails', async () => {
     renderMarketplace('/marketplace?tab=discover');
     expect(await screen.findByText('Registry unavailable')).toBeDefined();
-    expect(await screen.findByText('No Gateway packages found')).toBeDefined();
+    expect(await screen.findByText('No local installation packages found')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
   });
 
@@ -325,9 +328,10 @@ describe('Marketplace', () => {
         </DataSourcesContext.Provider>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('Installed')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Manage' })).toBeDefined();
-    expect(screen.queryByRole('button', { name: /Install/i })).toBeNull();
+    expect(await screen.findByText('Platform-managed')).toBeDefined();
+    const card = screen.getByRole('link', { name: 'Agent System' }).closest('article')!;
+    expect(within(card).getByRole('button', { name: 'Manage' })).toBeDefined();
+    expect(within(card).queryByRole('button', { name: /Install/i })).toBeNull();
   });
 
   // case: S-342.13

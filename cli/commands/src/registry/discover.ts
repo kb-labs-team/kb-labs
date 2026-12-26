@@ -27,7 +27,7 @@ function pluginToResult(
     const message = err instanceof Error ? err.message : String(err);
     const existing = diagnostics.find(event => event.code === 'COMMAND_SCHEMA_INVALID' && event.context?.pluginId === plugin.id);
     const remediation = existing?.remediation
-      ?? `Correct the command schema in ${plugin.packageName}, rebuild it, and run "kb marketplace plugins doctor --scope ${plugin.scope}".`;
+      ?? `Correct the command schema in ${plugin.packageName}, rebuild it, and run "kb marketplace doctor --scope ${plugin.scope}".`;
     if (!existing) {
       diagnostics.push({
         severity: 'error',

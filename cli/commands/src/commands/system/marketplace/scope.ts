@@ -5,12 +5,12 @@
  * is resolved from the platform registry; repository files do not establish
  * project membership.
  *
- * Rules:
- *  - `project` is the default when cwd is inside a registered project.
- *  - Otherwise the default is `platform`.
+ * Rules (`S-435.2`):
  *  - `--scope` always overrides detection.
- *  - For scope="project" we return the absolute projectRoot so the daemon
- *    doesn't need to re-discover it.
+ *  - `project` is the default when cwd is inside a registered project.
+ *  - Otherwise mutating commands fail with actionable `--scope` guidance
+ *    instead of silently falling back to `platform`.
+ *  - Read-only queries (`list`) default to `all` when outside any project.
  */
 
 import { findRegisteredProjectRoot, resolveProjectRoot } from '@kb-labs/core-workspace';
@@ -23,18 +23,19 @@ export interface ResolvedCliScope {
   scope: MarketplaceScope;
   projectRoot?: string;
   /** How the scope was determined — surfaces in --verbose logs. */
-  reason: 'flag' | 'auto-detect' | 'fallback';
+  reason: 'flag' | 'auto-detect';
 }
 
-export interface ResolvedCliQueryScope extends Omit<ResolvedCliScope, 'scope'> {
+export interface ResolvedCliQueryScope {
   scope: MarketplaceQueryScope;
+  projectRoot?: string;
+  reason: 'flag' | 'auto-detect' | 'fallback';
 }
 
 /**
  * Resolve the effective scope for a mutating command (`link`, `unlink`,
- * `install`, ...). `flag` is the value of `--scope` (if supplied). The
- * helper never returns `'all'` for mutating commands — callers restrict
- * choices via `SCOPE_FLAG_CHOICES`.
+ * `install`, `remove`, ...). Never silently falls back to `platform` outside
+ * a registered project (`S-435.2`).
  */
 export async function resolveCliScope(
   cwd: string,
@@ -53,12 +54,16 @@ export async function resolveCliScope(
   if (projectRoot) {
     return { scope: 'project', projectRoot, reason: 'auto-detect' };
   }
-  return { scope: 'platform', reason: 'fallback' };
+  throw new CliScopeError(
+    'SCOPE_REQUIRED',
+    'Current directory is not inside a registered project. Pass --scope platform for a platform-wide change, or run inside a registered project (or pass --scope project after `kb project add`).',
+  );
 }
 
 /**
- * Resolve the effective scope for a read-only command (`list`). Accepts
- * `'all'` as an explicit flag value.
+ * Resolve the effective scope for a read-only command (`list`, `doctor`).
+ * Accepts `'all'` as an explicit flag value and defaults to `'all'` outside
+ * any registered project.
  */
 export async function resolveCliQueryScope(
   cwd: string,
@@ -68,8 +73,15 @@ export async function resolveCliQueryScope(
     const projectRoot = await findRegisteredProjectRoot(cwd);
     return { scope: 'all', projectRoot, reason: 'flag' };
   }
-  const base = await resolveCliScope(cwd, flag);
-  return { scope: base.scope, projectRoot: base.projectRoot, reason: base.reason };
+  if (flag) {
+    const base = await resolveCliScope(cwd, flag);
+    return { scope: base.scope, projectRoot: base.projectRoot, reason: base.reason };
+  }
+  const projectRoot = await findRegisteredProjectRoot(cwd);
+  if (projectRoot) {
+    return { scope: 'project', projectRoot, reason: 'auto-detect' };
+  }
+  return { scope: 'all', reason: 'fallback' };
 }
 
 function assertMutatingScope(value: string): asserts value is MarketplaceScope {
@@ -90,11 +102,6 @@ export class CliScopeError extends Error {
   }
 }
 
-/**
- * Build the body-payload fragment expected by `parseMutatingScope` on the
- * API side: `{ scope, projectRoot? }`. Kept as a helper so every command
- * sends the same shape and nothing drifts out-of-sync with the server.
- */
 export function scopeBody(ctx: ResolvedCliScope | ResolvedCliQueryScope): {
   scope: MarketplaceScope | MarketplaceQueryScope;
   projectRoot?: string;

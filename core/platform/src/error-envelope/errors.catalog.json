@@ -113,7 +113,7 @@
       "processExitClass": "operation-failure",
       "httpStatus": 422,
       "message": "The adapter package manifest could not be loaded.",
-      "hint": "Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace plugins doctor --scope platform` to verify it."
+      "hint": "Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace doctor --scope platform` to verify it."
     },
     {
       "code": "KB_ADAPTER_NOT_CONFIGURED",
@@ -213,7 +213,7 @@
       "processExitClass": "operation-failure",
       "httpStatus": 200,
       "message": "Analytics history is kept in memory and resets when the host restarts.",
-      "hint": "Run `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, then `kb adapter bind analytics @kb-labs/adapters-analytics-sqlite` to retain analytics history across host restarts."
+      "hint": "Run `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, then `kb marketplace bind analytics @kb-labs/adapters-analytics-sqlite` to retain analytics history across host restarts."
     },
     {
       "code": "KB_STATE_BROKER_PERSISTENCE_CORRUPT",
@@ -1967,7 +1967,7 @@
       "retryable": false,
       "processExitClass": "input-refusal",
       "message": "Adapter {package} is selected for platform slot {slot}.",
-      "hint": "Run `kb adapter unbind {slot}`, then retry the Marketplace uninstall.",
+      "hint": "Run `kb marketplace unbind {slot}`, then retry the Marketplace uninstall.",
       "structuredDetailFields": ["package", "slot"]
     },
     {
@@ -2121,6 +2121,23 @@
       ]
     },
     {
+      "code": "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED",
+      "httpStatus": 409,
+      "area": "plugin",
+      "stage": "verify",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "This install or update expands plugin permissions for {packageId} and requires explicit approval.",
+      "hint": "Review the requested permissions and re-submit with explicit approval (or run `kb marketplace install {packageId} --approve-permissions`).",
+      "structuredDetailFields": [
+        "permissionsFingerprint",
+        "targetDigest",
+        "addedCount",
+        "removedCount"
+      ]
+    },
+    {
       "code": "KB_PLUGIN_ABORTED",
       "area": "plugin",
       "stage": "run",
@@ -2139,7 +2156,7 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "Command {command} is hidden: plugin {plugin} is shadowed by a built-in command.",
-      "hint": "Run \"kb marketplace plugins doctor\" for details.",
+      "hint": "Run \"kb marketplace doctor\" for details.",
       "httpStatus": 500
     },
     {
@@ -2205,7 +2222,7 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "Plugin {plugin} could not be loaded.",
-      "hint": "Run \"kb marketplace plugins doctor\" to see the manifest or dependency problem.",
+      "hint": "Run \"kb marketplace doctor\" to see the manifest or dependency problem.",
       "structuredDetailFields": [
         "command",
         "specifier"
@@ -2243,7 +2260,7 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "Plugin {plugin} was not found in the registry.",
-      "hint": "Check the exact package name and package source. If available, run `kb marketplace install {plugin}`; `kb marketplace plugins list` shows installed plugins."
+      "hint": "Check the exact package name and package source. If available, run `kb marketplace install {plugin}`; `kb marketplace list` shows installed plugins."
     },
     {
       "code": "KB_PLUGIN_NOT_INSTALLED",
@@ -2254,7 +2271,7 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "Plugin is not installed in {scopeDescription}.",
-      "hint": "Run `kb marketplace plugins list --scope {scope}` to discover installed plugins.",
+      "hint": "Run `kb marketplace list --scope {scope}` to discover installed plugins.",
       "templateParameters": ["scopeDescription", "scope"],
       "requiredTemplateParameters": ["scopeDescription", "scope"],
       "structuredDetailFields": [
@@ -2280,7 +2297,7 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "Plugin {plugin} loads its own copy of the platform package {package}.",
-      "hint": "Make the platform package a peer dependency of the plugin and reinstall it; run \"kb marketplace plugins doctor\" for details.",
+      "hint": "Make the platform package a peer dependency of the plugin and reinstall it; run \"kb marketplace doctor\" for details.",
       "structuredDetailFields": [
         "ownCopy",
         "requester"
@@ -2472,7 +2489,7 @@
       "retryable": true,
       "processExitClass": "operation-failure",
       "message": "The runtime of project {projectId} could not reload after its plugin set changed.",
-      "hint": "Inspect project runtime logs with `kb logs query` or under the project's `.kb/logs`, then run `kb marketplace plugins doctor --scope project`."
+      "hint": "Inspect project runtime logs with `kb logs query` or under the project's `.kb/logs`, then run `kb marketplace doctor --scope project`."
     },
     {
       "code": "KB_PROJECT_RUNTIME_START_FAILED",

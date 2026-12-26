@@ -47,6 +47,7 @@ function renderDetail(kind: 'plugin' | 'adapter', trusted = true) {
 
 afterEach(() => {
   localStorage.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -57,6 +58,19 @@ describe('Registry package detail', () => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
       matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
     })));
+    if (kind === 'plugin') {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+        ok: true,
+        data: {
+          permissionsFingerprint: 'fp-test',
+          targetDigest: 'sha512-test',
+          requiresApproval: false,
+          currentPermissions: [],
+          nextPermissions: ['network.fetch'],
+          addedPermissions: [],
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    }
     const { installPlugin, installAdapter } = renderDetail(kind);
     const install = await screen.findByRole('button', { name: `Install ${kind}` });
     await waitFor(() => expect(install.hasAttribute('disabled')).toBe(false));
@@ -64,7 +78,9 @@ describe('Registry package detail', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(`@kb-labs/canonical-${kind}`, { selector: 'code' })).toBeDefined();
     expect(within(dialog).getByText('network.fetch')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm install' }));
+    const confirm = screen.getByRole('button', { name: 'Confirm install' });
+    await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(confirm);
     await waitFor(() => kind === 'plugin'
       ? expect(installPlugin).toHaveBeenCalledWith('project-a', '@kb-labs/canonical-plugin@1.2.3')
       : expect(installAdapter).toHaveBeenCalledWith('@kb-labs/canonical-adapter@1.2.3'));

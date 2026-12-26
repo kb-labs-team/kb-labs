@@ -65,21 +65,86 @@ const DISPLAY_ACRONYMS: Record<string, string> = {
   api: 'API',
   cli: 'CLI',
   db: 'DB',
+  eventbus: 'Event Bus',
   fs: 'FS',
   http: 'HTTP',
   ipc: 'IPC',
   kv: 'KV',
   llm: 'LLM',
+  localfs: 'Local FS',
   mcp: 'MCP',
   oauth: 'OAuth',
   openai: 'OpenAI',
   redis: 'Redis',
+  ringbuffer: 'Ringbuffer',
   s3: 'S3',
   sdk: 'SDK',
   sql: 'SQL',
   sqlite: 'SQLite',
   url: 'URL',
 };
+
+/** Dev-only packages excluded from the official Discover catalog projection (S-429.3). */
+export const EXCLUDED_OFFICIAL_DISCOVER_IDS: ReadonlySet<string> = new Set([
+  '@kb-labs/viewer',
+]);
+
+/** Build the canonical clean URL for a package detail page (supports scoped @scope/name). */
+export function packageDetailPath(identity: string, returnTo?: string): string {
+  const cleaned = identity.trim();
+  const base = cleaned.startsWith('@') && cleaned.includes('/')
+    ? `/marketplace/package/${cleaned}`
+    : `/marketplace/package/${encodeURIComponent(cleaned)}`;
+  return returnTo ? `${base}?returnTo=${encodeURIComponent(returnTo)}` : base;
+}
+
+function safeDecodeSegment(value: string | undefined): string {
+  if (!value) { return ''; }
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** Resolve canonical package identity across canonical and legacy route shapes. */
+export function resolvePackageIdentityFromParams(params: {
+  scope?: string;
+  name?: string;
+  packageId?: string;
+  pluginId?: string;
+}): string {
+  if (params.scope && params.name) {
+    const scope = safeDecodeSegment(params.scope);
+    const name = safeDecodeSegment(params.name);
+    if (scope.startsWith('@')) {
+      return `${scope}/${name}`;
+    }
+    return `${scope}/${name}`;
+  }
+  if (params.packageId) {
+    return safeDecodeSegment(params.packageId);
+  }
+  if (params.pluginId) {
+    return safeDecodeSegment(params.pluginId);
+  }
+  if (params.name) {
+    return safeDecodeSegment(params.name);
+  }
+  return '';
+}
+
+const MONOGRAM_TONES = ['tone0', 'tone1', 'tone2', 'tone3', 'tone4'] as const;
+export type MonogramTone = typeof MONOGRAM_TONES[number];
+
+/** Deterministic restrained monochrome/graphite tone key for fallback monograms. */
+export function getMonogramTone(seed: string): MonogramTone {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+  }
+  return MONOGRAM_TONES[Math.abs(hash) % MONOGRAM_TONES.length]!;
+}
 
 const ADAPTER_SLOT_LABELS: Record<string, string> = {
   llm: 'LLM',
@@ -117,19 +182,21 @@ export function formatAdapterSlotLabel(slot: string): string {
 }
 
 export function gatewayCatalogItems(entries: PluginManifestEntry[]): CatalogItem[] {
-  return entries.map(entry => ({
-    kind: 'plugin',
-    source: 'gateway',
-    identity: entry.pluginId,
-    name: entry.manifest.display?.name || packageDisplayName(entry.pluginId, 'plugin'),
-    version: entry.manifest.version,
-    description: entry.manifest.display?.description,
-    ...(entry.manifest.display?.icon ? { icon: entry.manifest.display.icon } : {}),
-    ...(entry.manifest.display?.author ? { publisher: entry.manifest.display.author } : {}),
-    ...(entry.manifest.display?.tags ? { tags: entry.manifest.display.tags } : {}),
-    permissions: permissionLabels(entry.manifest.permissions),
-    detailPath: `/marketplace/${encodeURIComponent(entry.pluginId)}`,
-  }));
+  return entries
+    .filter(entry => !EXCLUDED_OFFICIAL_DISCOVER_IDS.has(entry.pluginId))
+    .map(entry => ({
+      kind: 'plugin',
+      source: 'gateway',
+      identity: entry.pluginId,
+      name: entry.manifest.display?.name || packageDisplayName(entry.pluginId, 'plugin'),
+      version: entry.manifest.version,
+      description: entry.manifest.display?.description,
+      ...(entry.manifest.display?.icon ? { icon: entry.manifest.display.icon } : {}),
+      ...(entry.manifest.display?.author ? { publisher: entry.manifest.display.author } : {}),
+      ...(entry.manifest.display?.tags ? { tags: entry.manifest.display.tags } : {}),
+      permissions: permissionLabels(entry.manifest.permissions),
+      detailPath: packageDetailPath(entry.pluginId),
+    }));
 }
 
 export function registryCatalogItems(entries: MarketplacePackageSummary[]): CatalogItem[] {

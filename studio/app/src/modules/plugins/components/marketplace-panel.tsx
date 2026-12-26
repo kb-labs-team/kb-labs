@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { UIButton } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { Bot, Cable, CheckCircle2, ChevronDown, ChevronRight, Compass, GitCommitHorizontal, Package, PackageCheck } from 'lucide-react';
+import { Bot, Cable, CheckCircle2, ChevronDown, ChevronRight, Compass, GitCommitHorizontal, Package, PackageCheck, RefreshCw, ShieldCheck } from 'lucide-react';
+import { DataSourcesContext } from '@/providers/data-sources-provider';
 import { useRecentMarketplacePackages } from '../model/marketplace-recent';
+import { useAvailableUpdatesCount } from './marketplace-updates';
 import styles from './marketplace-panel.module.css';
 
 const packageIcons = {
@@ -13,22 +15,45 @@ const packageIcons = {
   ApiOutlined: Cable,
 } as const;
 
+type MarketplaceTab = 'installed' | 'discover' | 'updates' | 'sources';
+
+function MarketplaceUpdatesCountBadge() {
+  const { t } = useLocale();
+  const updatesCount = useAvailableUpdatesCount();
+  return (
+    <span>
+      {updatesCount > 0
+        ? t('plugins.marketplace.updatesCount', { count: updatesCount }, 'Updates ({count})')
+        : t('plugins.marketplace.updates', undefined, 'Updates')}
+    </span>
+  );
+}
+
 export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => void } = {}) {
   const { t } = useLocale();
   const { pathname, search } = useLocation();
   const recent = useRecentMarketplacePackages();
+  const hasDataSources = Boolean(useContext(DataSourcesContext));
   const [recentOpen, setRecentOpen] = useState(true);
   const current = new URLSearchParams(search);
   const onList = pathname === '/marketplace' || pathname === '/marketplace/';
   const returnTo = current.get('returnTo');
   const listSearch = onList ? search : returnTo?.startsWith('/marketplace?') ? returnTo.slice('/marketplace'.length) : '';
   const params = new URLSearchParams(listSearch);
-  const tab = params.get('tab') === 'discover' ? 'discover' : 'installed';
+  const rawTab = params.get('tab');
+  const tab: MarketplaceTab = rawTab === 'discover' || rawTab === 'updates' || rawTab === 'sources' ? rawTab : 'installed';
 
-  function listPath(nextTab: 'installed' | 'discover') {
+  function listPath(nextTab: MarketplaceTab) {
     const next = new URLSearchParams(params);
-    if (nextTab === 'installed') next.delete('tab');
-    else next.set('tab', 'discover');
+    if (nextTab === 'installed') {
+      next.delete('tab');
+      next.delete('source');
+    } else {
+      next.set('tab', nextTab);
+      if (nextTab !== 'discover') {
+        next.delete('source');
+      }
+    }
     const query = next.toString();
     return '/marketplace' + (query ? '?' + query : '');
   }
@@ -39,6 +64,13 @@ export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => 
     </Link>
     <Link className={styles.link} to={listPath('discover')} aria-current={onList && tab === 'discover' ? 'page' : undefined} onClick={onAfterNavigate}>
       <Compass aria-hidden size={15} strokeWidth={1.6} /><span>{t('plugins.marketplace.discover', undefined, 'Discover')}</span>
+    </Link>
+    <Link className={styles.link} to={listPath('updates')} aria-current={onList && tab === 'updates' ? 'page' : undefined} onClick={onAfterNavigate}>
+      <RefreshCw aria-hidden size={15} strokeWidth={1.6} />
+      {hasDataSources ? <MarketplaceUpdatesCountBadge /> : <span>{t('plugins.marketplace.updates', undefined, 'Updates')}</span>}
+    </Link>
+    <Link className={styles.link} to={listPath('sources')} aria-current={onList && tab === 'sources' ? 'page' : undefined} onClick={onAfterNavigate}>
+      <ShieldCheck aria-hidden size={15} strokeWidth={1.6} /><span>{t('plugins.marketplace.sourcesTrust', undefined, 'Sources & Trust')}</span>
     </Link>
     {recent.length > 0 && <section className={styles.group}>
       <UIButton variant="text" size="small" aria-expanded={recentOpen} onClick={() => setRecentOpen(!recentOpen)}

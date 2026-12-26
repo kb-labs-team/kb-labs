@@ -51,7 +51,7 @@ export function registerPluginRouteNotFoundHandler(
         details: { plugin, route },
         message: `REST route ${route} was not found for plugin ${plugin}.`,
         correlationId: String(request.id),
-        hint: "Run `kb marketplace plugins doctor --scope project` to inspect project plugin routes, then use a declared route.",
+        hint: "Run `kb marketplace doctor --scope project` to inspect project plugin routes, then use a declared route.",
       });
       return reply.code(404).send(createUxFailureResult(error));
     }

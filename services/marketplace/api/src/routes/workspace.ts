@@ -47,7 +47,8 @@ export function registerWorkspaceRoutes(app: FastifyInstance): void {
       autoEnable?: boolean;
     } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    const targetProjectId = typeof body.projectId === 'string' ? body.projectId : undefined;
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply, targetProjectId)) { return; }
     const result = await app.observability.observeOperation(
       'marketplace.sync',
       () => app.marketplace.sync(ctx, {

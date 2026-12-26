@@ -13,7 +13,7 @@
   },
   "KB_ADAPTER_MANIFEST_LOAD": {
     "message": "Не удалось загрузить манифест пакета адаптера.",
-    "hint": "Исправьте манифест адаптера, пересоберите пакет и выполните `kb marketplace plugins doctor --scope platform` для проверки."
+    "hint": "Исправьте манифест адаптера, пересоберите пакет и выполните `kb marketplace doctor --scope platform` для проверки."
   },
   "KB_ADAPTER_NOT_CONFIGURED": {
     "message": "Сервис {service} не настроен.",
@@ -45,7 +45,7 @@
   },
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": {
     "message": "История аналитики хранится в памяти и сбрасывается при перезапуске хоста.",
-    "hint": "Выполните `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, затем `kb adapter bind analytics @kb-labs/adapters-analytics-sqlite`, чтобы сохранять историю между перезапусками."
+    "hint": "Выполните `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, затем `kb marketplace bind analytics @kb-labs/adapters-analytics-sqlite`, чтобы сохранять историю между перезапусками."
   },
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": {
     "message": "Журнал StateBroker повреждён: проверенный префикс восстановлен, последующие записи не загружены.",
@@ -605,7 +605,7 @@
   },
   "KB_MARKETPLACE_ADAPTER_SELECTED": {
     "message": "Адаптер {package} выбран для платформенного слота {slot}.",
-    "hint": "Выполните `kb adapter unbind {slot}`, затем повторите удаление через Marketplace."
+    "hint": "Выполните `kb marketplace unbind {slot}`, затем повторите удаление через Marketplace."
   },
   "KB_MARKETPLACE_IDENTITY_RESERVED": {
     "message": "Реестр резервирует этот идентификатор и не публикует пакет для него.",
@@ -665,7 +665,7 @@
   },
   "KB_PLUGIN_COMMAND_SHADOWED": {
     "message": "Команда {command} скрыта: плагин {plugin} перекрыт встроенной командой.",
-    "hint": "Выполните \"kb marketplace plugins doctor\" для подробностей."
+    "hint": "Выполните \"kb marketplace doctor\" для подробностей."
   },
   "KB_PLUGIN_CONTRACT_VIOLATION": {
     "message": "Плагин нарушил контракт результата команды.",
@@ -685,7 +685,7 @@
   },
   "KB_PLUGIN_LOAD_FAILED": {
     "message": "Не удалось загрузить плагин {plugin}.",
-    "hint": "Выполните \"kb marketplace plugins doctor\", чтобы узнать о проблеме с манифестом или зависимостями."
+    "hint": "Выполните \"kb marketplace doctor\", чтобы узнать о проблеме с манифестом или зависимостями."
   },
   "KB_PLUGIN_NAMESPACE_RESERVED": {
     "message": "Пространство имён {namespace} зарезервировано.",
@@ -697,11 +697,11 @@
   },
   "KB_PLUGIN_NOT_FOUND": {
     "message": "Плагин {plugin} не найден в реестре.",
-    "hint": "Проверьте точное имя пакета и источник. Если пакет доступен, выполните `kb marketplace install {plugin}`; список установленных покажет `kb marketplace plugins list`."
+    "hint": "Проверьте точное имя пакета и источник. Если пакет доступен, выполните `kb marketplace install {plugin}`; список установленных покажет `kb marketplace list`."
   },
   "KB_PLUGIN_NOT_INSTALLED": {
     "message": "Плагин не установлен в {scopeDescription}.",
-    "hint": "Выполните `kb marketplace plugins list --scope {scope}`, чтобы увидеть установленные плагины."
+    "hint": "Выполните `kb marketplace list --scope {scope}`, чтобы увидеть установленные плагины."
   },
   "KB_PLUGIN_PERMISSION_DENIED": {
     "message": "Плагину {plugin} отказано в разрешении {permission}.",
@@ -709,7 +709,7 @@
   },
   "KB_PLUGIN_PLATFORM_DUPLICATE": {
     "message": "Плагин {plugin} загружает собственную копию платформенного пакета {package}.",
-    "hint": "Сделайте платформенный пакет peer-зависимостью плагина и переустановите его; подробности покажет \"kb marketplace plugins doctor\"."
+    "hint": "Сделайте платформенный пакет peer-зависимостью плагина и переустановите его; подробности покажет \"kb marketplace doctor\"."
   },
   "KB_PLUGIN_SDK_INCOMPATIBLE": {
     "message": "Плагину {plugin} требуется SDK {required}, но установлена версия {installed}.",
@@ -773,7 +773,7 @@
   },
   "KB_PROJECT_RUNTIME_RELOAD_FAILED": {
     "message": "Рантайм проекта {projectId} не смог перезагрузиться после изменения набора плагинов.",
-    "hint": "Проверьте логи рантайма командой `kb logs query` или в `.kb/logs` проекта, затем выполните `kb marketplace plugins doctor --scope project`."
+    "hint": "Проверьте логи рантайма командой `kb logs query` или в `.kb/logs` проекта, затем выполните `kb marketplace doctor --scope project`."
   },
   "KB_PROJECT_RUNTIME_START_FAILED": {
     "message": "Сервис {serviceId} проекта {projectId} не смог обработать запрос.",

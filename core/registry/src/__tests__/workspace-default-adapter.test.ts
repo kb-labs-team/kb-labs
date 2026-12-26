@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DiscoveryManager } from '@kb-labs/core-discovery';
+import { computePermissionsFingerprint, upsertMarketplaceTrustGrant } from '@kb-labs/core-platform';
 import { resolveCatalogAdapters } from '../adapters.js';
 
 // case: S-286.2
@@ -43,6 +44,18 @@ it('resolves a locally linked platform adapter from its user-owned path', async 
       schema: 'kb.marketplace/3', plugins: {},
       adapters: { '@kb-labs/adapters-sqlite': { source: 'local', link: adapter, enabled: true } },
     }));
+    upsertMarketplaceTrustGrant(root, {
+      id: '@kb-labs/adapters-sqlite',
+      kind: 'adapter',
+      scope: 'platform',
+      mode: 'live-dev-path',
+      version: '0.0.0',
+      resolvedPath: adapter,
+      source: 'local',
+      permissionsFingerprint: computePermissionsFingerprint(undefined),
+      grantedAt: new Date().toISOString(),
+      grantedBy: 'test',
+    }, { topology: 'local', isLinked: true });
     const result = await resolveCatalogAdapters(new DiscoveryManager({ root }), root);
     expect(result.get('@kb-labs/adapters-sqlite')?.packageRoot).toBe(adapter);
     expect(result.get('@kb-labs/adapters-sqlite')?.manifest.kind).toBe('adapter');

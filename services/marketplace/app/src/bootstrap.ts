@@ -6,7 +6,7 @@
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http";
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
-import { interpolateConfig, loadEffectiveConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
+import { clearCaches, interpolateConfig, loadEffectiveConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
 import { createErrorEnvelope, ErrorEnvelopeError } from "@kb-labs/core-platform/error-envelope";
 import { resolveKbHome } from "@kb-labs/core-platform";
 import { createServer } from "@kb-labs/marketplace-api";
@@ -15,6 +15,7 @@ import { createExtensionStore } from "@kb-labs/core-extension-store";
 import * as path from "node:path";
 import type { ILogger } from "@kb-labs/core-platform";
 import {
+  CompositeRegistryCatalog,
   NpmPackageSource,
   RegistryCatalogClient,
   RegistryPackageSource,
@@ -48,33 +49,65 @@ export async function setup({
   };
 }
 
-/** Construct the same Marketplace resolver used by the daemon, without starting HTTP or Gateway. */
-export async function createMarketplaceService(
-  platformRoot: string,
-  logger: ILogger,
-  options: { useExtensionStore?: boolean } = {},
-) {
+async function buildMarketplaceSourcesAndCatalog(platformRoot: string, logger: ILogger) {
   const kbConfig = await loadEffectiveConfig({ platformRoot });
-  const cfgData = isRecord(kbConfig?.data) ? kbConfig.data : {};
-  const platformCfg = isRecord(cfgData.platform) ? cfgData.platform : {};
-  const deploymentCfg = isRecord(platformCfg.deployment) ? platformCfg.deployment : {};
-  const topology = typeof deploymentCfg.topology === 'string' ? deploymentCfg.topology : undefined;
-  const allowLocalPaths = topology === undefined || topology === 'local';
   const marketplace = (kbConfig?.data as { marketplace?: { sources?: MarketplaceSourcesConfig } } | undefined)?.marketplace;
-  const sourcesConfig = interpolateConfig(marketplace?.sources);
+  const rawSources = marketplace?.sources;
+  // Never expand `${ENV}` references inside `authToken` fields added or modified
+  // in the API-writable local config layer; preserve env expansion ONLY for
+  // verbatim `(url, authToken)` pairs originating from platform/generated layers.
+  const trustedLayerTokens = new Set<string>();
+  for (const layer of kbConfig?.layers ?? []) {
+    if (layer.layer !== 'platform' && layer.layer !== 'generated') { continue; }
+    const layerSources = (layer.data as { marketplace?: { sources?: unknown } } | undefined)?.marketplace?.sources;
+    if (!Array.isArray(layerSources)) { continue; }
+    for (const entry of layerSources) {
+      if (isRecord(entry) && entry.kind === 'registry' && typeof entry.url === 'string' && typeof entry.authToken === 'string') {
+        trustedLayerTokens.add(`${entry.url.trim()}\0${entry.authToken}`);
+      }
+    }
+  }
+  const hasLocalSourcesOverride = (kbConfig?.layers ?? []).some(
+    layer => layer.layer === 'local'
+      && Array.isArray((layer.data as { marketplace?: { sources?: unknown } } | undefined)?.marketplace?.sources),
+  );
+  const sourcesConfig = rawSources?.map((source) => {
+    if (!source || source.kind !== 'registry') {
+      return interpolateConfig(source);
+    }
+    const interpolated = interpolateConfig({ ...source, authToken: undefined });
+    const rawToken = source.authToken;
+    const isTrustedEnvToken = typeof rawToken === 'string'
+      && (!hasLocalSourcesOverride || trustedLayerTokens.has(`${source.url.trim()}\0${rawToken}`));
+    const authToken = typeof rawToken === 'string' && rawToken.length > 0
+      ? (isTrustedEnvToken ? interpolateConfig(rawToken) : (rawToken.includes('${') ? undefined : rawToken))
+      : undefined;
+    return {
+      ...interpolated,
+      ...(authToken ? { authToken } : {}),
+    };
+  }) as MarketplaceSourcesConfig | undefined;
   if (!sourcesConfig?.[0]) {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', { details: { path: 'marketplace.sources' } }));
   }
   const artifactCacheRoot = path.join(resolveKbHome(), 'store', 'artifacts');
   const sources = [
-    ...sourcesConfig.flatMap(source => source?.kind === 'registry'
-      ? [new RegistryPackageSource({
+    ...sourcesConfig.flatMap(source => {
+      if (source?.kind !== 'registry') { return []; }
+      const parsedUrl = new URL(source.url);
+      if (source.authToken && parsedUrl.protocol !== 'https:') {
+        throw new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', {
+          details: { path: 'marketplace.sources' },
+          message: `Registry source "${source.url}" requires HTTPS when authToken is configured.`,
+        }));
+      }
+      return [new RegistryPackageSource({
         registryUrl: source.url,
         signingPublicKey: source.signingPublicKey,
         authToken: source.authToken,
         artifactCacheRoot,
-      })]
-      : []),
+      })];
+    }),
     ...sourcesConfig.flatMap(source => source?.kind === 'npm'
       ? [new NpmPackageSource({
         registryUrl: source.url,
@@ -85,7 +118,31 @@ export async function createMarketplaceService(
       })]
       : []),
   ];
-  const registryCatalogSource = sourcesConfig.find(source => source?.kind === 'registry');
+  // Public catalog routes are intentionally exempt from Marketplace read auth,
+  // so RegistryCatalogClient must NEVER inherit private install authTokens.
+  const registryCatalogClients = sourcesConfig.flatMap(source => source?.kind === 'registry'
+    ? [new RegistryCatalogClient(source.url)]
+    : []);
+  const registryCatalog = registryCatalogClients.length === 1
+    ? registryCatalogClients[0]
+    : registryCatalogClients.length > 1
+      ? new CompositeRegistryCatalog(registryCatalogClients)
+      : undefined;
+  return { kbConfig, sources, registryCatalog };
+}
+
+/** Construct the same Marketplace resolver used by the daemon, without starting HTTP or Gateway. */
+export async function createMarketplaceService(
+  platformRoot: string,
+  logger: ILogger,
+  options: { useExtensionStore?: boolean } = {},
+) {
+  const { kbConfig, sources, registryCatalog } = await buildMarketplaceSourcesAndCatalog(platformRoot, logger);
+  const cfgData = isRecord(kbConfig?.data) ? kbConfig.data : {};
+  const platformCfg = isRecord(cfgData.platform) ? cfgData.platform : {};
+  const deploymentCfg = isRecord(platformCfg.deployment) ? platformCfg.deployment : {};
+  const topology = typeof deploymentCfg.topology === 'string' ? deploymentCfg.topology : undefined;
+  const allowLocalPaths = topology === undefined || topology === 'local';
 
   const resolveAdapterSlots = async (packageId: string): Promise<string[]> => {
     const currentConfig = await loadEffectiveConfig({ platformRoot });
@@ -107,7 +164,12 @@ export async function createMarketplaceService(
     allowLocalPaths,
     ...(options.useExtensionStore === false ? {} : { extensionStore: createExtensionStore({ platformRoot }) }),
     sources,
-    ...(registryCatalogSource ? { registryCatalog: new RegistryCatalogClient(registryCatalogSource.url) } : {}),
+    ...(registryCatalog ? { registryCatalog } : {}),
+    reloadSources: async () => {
+      clearCaches();
+      const next = await buildMarketplaceSourcesAndCatalog(platformRoot, logger);
+      return { sources: next.sources, registryCatalog: next.registryCatalog };
+    },
     resolveAdapterSlots,
     resolveSelectedAdapterSlot: async (packageId) => (await resolveAdapterSlots(packageId))[0] ?? null,
   });

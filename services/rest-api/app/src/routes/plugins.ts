@@ -25,6 +25,7 @@ import { platform } from "@kb-labs/core-runtime";
 import { registerPluginRegistryRoutes, type PluginRegistryCallerContext } from "@kb-labs/shared-http";
 import {
   createErrorEnvelope,
+  isPluginExecutionApprovedForRoots,
   logDiagnosticEvent,
   type DiagnosticLogLevel,
 } from "@kb-labs/core-platform";
@@ -868,6 +869,21 @@ export async function registerPluginSnapshotRoutes(
     };
   };
 
+  const isPluginExecutionApproved = async (pluginId: string): Promise<boolean> => {
+    const snapshot = await registry.snapshot();
+    const projectRoot = snapshot.source?.cwd;
+    const platformRoot = process.env.KB_PLATFORM_ROOT ?? projectRoot ?? process.cwd();
+    const isSecured = process.env.KB_SECURED_MODE === 'true';
+    const entry = (snapshot.manifests || []).find((m) => m.pluginId === pluginId);
+    const permissions = (entry?.manifest as { permissions?: unknown } | undefined)?.permissions;
+    return isPluginExecutionApprovedForRoots(pluginId, {
+      platformRoot,
+      ...(projectId && projectRoot ? { projectRoot, projectId } : {}),
+      topology: isSecured ? 'secured' : 'local',
+      ...(permissions !== undefined ? { permissions } : {}),
+    }).approved;
+  };
+
   await registerPluginRegistryRoutes(server, {
     apiBasePath: basePath,
     ...(projectId ? {
@@ -878,6 +894,7 @@ export async function registerPluginSnapshotRoutes(
     }),
     includePluginDocs: false,
     resolveCaller: (request) => resolveSnapshotCaller(request.headers),
+    isPluginExecutionApproved,
     getSnapshot: () => restDomainOperationMetrics.observeOperation(
       "plugin.registry.snapshot",
       async () => registry.snapshot(),

@@ -35,7 +35,7 @@ export interface GatewayExecutionOptions {
 export function pluginCommandUnavailable(commandPath: string): ErrorEnvelopeError {
   return new ErrorEnvelopeError(createErrorEnvelope('KB_PLUGIN_CONTRACT_VIOLATION', {
     message: `Plugin command "${commandPath}" has no executable handler in its manifest.`,
-    hint: 'Run `kb marketplace plugins doctor --scope platform` to inspect the installed manifest, then update or rebuild the plugin with its command handler.',
+    hint: 'Run `kb marketplace doctor --scope platform` to inspect the installed manifest, then update or rebuild the plugin with its command handler.',
     details: { command: commandPath },
   }));
 }

@@ -4,19 +4,22 @@ import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/shar
 vi.mock('../../http.js', () => ({ get: vi.fn() }));
 vi.mock('../../scope.js', () => ({
   resolveCliScope: vi.fn(),
+  resolveCliQueryScope: vi.fn(),
   CliScopeError: class CliScopeError extends Error {},
 }));
 
 import { get } from '../../http.js';
-import { resolveCliScope } from '../../scope.js';
-import doctorCommand from '../../commands/plugins/doctor.js';
+import { resolveCliScope, resolveCliQueryScope } from '../../scope.js';
+import doctorCommand from '../../commands/doctor.js';
 
 const mockedGet = vi.mocked(get);
 const mockedResolveCliScope = vi.mocked(resolveCliScope);
+const mockedResolveCliQueryScope = vi.mocked(resolveCliQueryScope);
 
 beforeEach(() => {
   vi.resetAllMocks();
   mockedResolveCliScope.mockResolvedValue({ scope: 'project', projectRoot: '/workspace', reason: 'auto-detect' });
+  mockedResolveCliQueryScope.mockResolvedValue({ scope: 'project', projectRoot: '/workspace', reason: 'auto-detect' });
   mockedGet.mockResolvedValue({
     ok: false,
     total: 1,
@@ -27,7 +30,7 @@ beforeEach(() => {
       diagnosticCode: 'PLUGIN_POLICY_TYPE_INVALID',
       message: 'plugins.block must be an array of package names',
       path: '/workspace/.kb/kb.config.json',
-      remediation: 'Repair the project policy, then run `kb marketplace plugins doctor --scope project`.',
+      remediation: 'Repair the project policy, then run `kb marketplace doctor --scope project`.',
     }],
   });
 });

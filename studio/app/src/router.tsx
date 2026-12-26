@@ -175,8 +175,10 @@ function LayoutContent() {
         return { ...child, label: t(`nav.observabilityTabs.${tabKey}`, undefined, child.label) };
       }),
     },
-    { ...pluginsNavigation, label: t('nav.marketplace', undefined, 'Marketplace') },
-  ], [t]);
+    ...(access.canViewMarketplace
+      ? [{ ...pluginsNavigation, label: t('nav.marketplace', undefined, 'Marketplace') }]
+      : []),
+  ], [t, access.canViewMarketplace]);
 
   const canManageProjectAccess =
     auth.status === 'authenticated' &&
@@ -530,10 +532,12 @@ function LayoutContent() {
 
   const appsPanelFooter = (
     <>
-      <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
-        <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
-        <span className={sidebarStyles.panelLinkLabel}>{t('shell.manageApps', undefined, 'Manage apps')}</span>
-      </button>
+      {access.canViewMarketplace && (
+        <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
+          <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
+          <span className={sidebarStyles.panelLinkLabel}>{t('shell.manageApps', undefined, 'Manage apps')}</span>
+        </button>
+      )}
       {hiddenAvailableCount > 0 && (
         <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
           <span className={sidebarStyles.panelLinkIcon}><EyeOff size={15} strokeWidth={1.6} aria-hidden="true" /></span>
@@ -717,6 +721,30 @@ function McpAccessGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function MarketplaceAccessGuard({ children }: { children: React.ReactNode }) {
+  const auth = useAuth();
+  if (auth.status === 'loading') {
+    return null;
+  }
+  const access = getStudioAccess(auth);
+  if (!access.canViewMarketplace) {
+    return <ForbiddenPage />;
+  }
+  return <>{children}</>;
+}
+
+const guardedPluginsRoutes = pluginsRoutes.map((route) => {
+  // Keep /marketplace/settings outside the Marketplace admin guard so users can edit
+  // their own userOverridable plugin preferences (ADR-0065 / S-418).
+  if (route.path === '/marketplace/settings' || !route.element) {
+    return route;
+  }
+  return {
+    ...route,
+    element: <MarketplaceAccessGuard>{route.element}</MarketplaceAccessGuard>,
+  };
+});
+
 export const router = createBrowserRouter([
   // Public routes (no auth required)
   {
@@ -747,7 +775,7 @@ export const router = createBrowserRouter([
       ...dashboardRoutes,
       ...activityRoutes,
       ...projectsRoutes,
-      ...pluginsRoutes,
+      ...guardedPluginsRoutes,
       ...observabilityRoutes,
       ...settingsRoutes,
       ...(studioComponentEnabled(getStudioEnv(), 'workflow') ? workflowRoutes : []),

@@ -265,6 +265,7 @@ export function rewriteStaticProxyRequestHeaders(
   rewritePrefix: string,
   upstreamBaseUrl: string,
   headers: Record<string, string | string[] | undefined>,
+  options?: { suppressTrustedOrigin?: boolean },
 ): typeof headers {
   let suppressSecret: boolean;
   try {
@@ -278,14 +279,22 @@ export function rewriteStaticProxyRequestHeaders(
   } catch {
     suppressSecret = true;
   }
+  const suppressOrigin = options?.suppressTrustedOrigin === true;
   const hasStateSecret = Object.keys(headers).some(
     (name) => name.toLowerCase() === "x-state-secret",
   );
-  if (!suppressSecret && !hasStateSecret) {return headers;}
+  const hasOrigin = suppressOrigin && Object.keys(headers).some(
+    (name) => name.toLowerCase() === "origin",
+  );
+  if (!suppressSecret && !hasStateSecret && !hasOrigin) {return headers;}
   const forwarded = { ...headers };
   for (const name of Object.keys(forwarded)) {
     const lower = name.toLowerCase();
-    if (lower === "x-state-secret" || (suppressSecret && lower === "x-internal-secret")) {
+    if (
+      lower === "x-state-secret" ||
+      (suppressSecret && lower === "x-internal-secret") ||
+      (suppressOrigin && lower === "origin")
+    ) {
       delete forwarded[name];
     }
   }

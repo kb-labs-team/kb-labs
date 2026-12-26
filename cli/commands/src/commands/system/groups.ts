@@ -17,7 +17,6 @@ import { webhookProvision, webhookList, webhookRevoke, webhookHistory } from './
 import { configShow, configGet, configSet } from './config';
 import { projectAdd, projectList, projectShow, projectRemove } from './project';
 import { mcpConfig } from './mcp';
-import { adapterBind, adapterList, adapterUnbind } from './adapter';
 import { workspaceAgentGroup } from './workspace-agent';
 import { marketplaceGroup } from './marketplace';
 import { scaffoldGroup } from '@kb-labs/scaffold';
@@ -125,13 +124,6 @@ export const projectGroup = defineSystemCommandGroup('project', 'Project registr
 
 export const mcpGroup = defineSystemCommandGroup('mcp', 'Model Context Protocol commands', [
   mcpConfig,
-]);
-
-/** Adapter commands manage platform-installed adapters and bindings. */
-export const adapterGroup = defineSystemCommandGroup('adapter', 'Adapter installation and binding commands', [
-  adapterList,
-  adapterBind,
-  adapterUnbind,
 ]);
 
 /** Workspace Agent registration and connection commands. */

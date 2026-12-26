@@ -153,7 +153,7 @@ export async function registerManifests(
           available: manifest.unavailablePlugin ? false : availability.available,
           unavailableReason: manifest.unavailablePlugin ? manifest.describe : availability.available ? undefined : availability.reason,
           hint: manifest.unavailablePlugin
-            ? manifest.unavailableDiagnostic?.remediation ?? 'Run `kb marketplace plugins doctor --scope platform` to diagnose this plugin.'
+            ? manifest.unavailableDiagnostic?.remediation ?? 'Run `kb marketplace doctor --scope platform` to diagnose this plugin.'
             : availability.available ? undefined : availability.hint,
           source: result.source,
           shadowed: false,

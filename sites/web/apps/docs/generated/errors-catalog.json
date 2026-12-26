@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 323,
+  "totalCodes": 324,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -1333,7 +1333,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 422,
           "message": "The adapter package manifest could not be loaded.",
-          "hint": "Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace plugins doctor --scope platform` to verify it."
+          "hint": "Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace doctor --scope platform` to verify it."
         },
         {
           "code": "KB_ADAPTER_NOT_CONFIGURED",
@@ -1403,7 +1403,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 200,
           "message": "Analytics history is kept in memory and resets when the host restarts.",
-          "hint": "Run `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, then `kb adapter bind analytics @kb-labs/adapters-analytics-sqlite` to retain analytics history across host restarts."
+          "hint": "Run `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, then `kb marketplace bind analytics @kb-labs/adapters-analytics-sqlite` to retain analytics history across host restarts."
         },
         {
           "code": "KB_ANALYTICS_STATS_UNSUPPORTED",
@@ -1423,7 +1423,7 @@
           "processExitClass": "input-refusal",
           "httpStatus": 409,
           "message": "Adapter {package} is selected for platform slot {slot}.",
-          "hint": "Run `kb adapter unbind {slot}`, then retry the Marketplace uninstall."
+          "hint": "Run `kb marketplace unbind {slot}`, then retry the Marketplace uninstall."
         },
         {
           "code": "KB_MARKETPLACE_IDENTITY_RESERVED",
@@ -1494,6 +1494,16 @@
           "httpStatus": 422,
           "message": "The requested package or one of its dependencies is inside the registry release-age window.",
           "hint": "Wait until the package and its dependencies satisfy the configured minimum release age, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "This install or update expands plugin permissions for {packageId} and requires explicit approval.",
+          "hint": "Review the requested permissions and re-submit with explicit approval (or run `kb marketplace install {packageId} --approve-permissions`)."
         },
         {
           "code": "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING",
@@ -1603,7 +1613,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 500,
           "message": "Command {command} is hidden: plugin {plugin} is shadowed by a built-in command.",
-          "hint": "Run \"kb marketplace plugins doctor\" for details."
+          "hint": "Run \"kb marketplace doctor\" for details."
         },
         {
           "code": "KB_PLUGIN_CONTRACT_VIOLATION",
@@ -1653,7 +1663,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 500,
           "message": "Plugin {plugin} could not be loaded.",
-          "hint": "Run \"kb marketplace plugins doctor\" to see the manifest or dependency problem."
+          "hint": "Run \"kb marketplace doctor\" to see the manifest or dependency problem."
         },
         {
           "code": "KB_PLUGIN_NAMESPACE_RESERVED",
@@ -1683,7 +1693,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 404,
           "message": "Plugin {plugin} was not found in the registry.",
-          "hint": "Check the exact package name and package source. If available, run `kb marketplace install {plugin}`; `kb marketplace plugins list` shows installed plugins."
+          "hint": "Check the exact package name and package source. If available, run `kb marketplace install {plugin}`; `kb marketplace list` shows installed plugins."
         },
         {
           "code": "KB_PLUGIN_NOT_INSTALLED",
@@ -1693,7 +1703,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 404,
           "message": "Plugin is not installed in {scopeDescription}.",
-          "hint": "Run `kb marketplace plugins list --scope {scope}` to discover installed plugins."
+          "hint": "Run `kb marketplace list --scope {scope}` to discover installed plugins."
         },
         {
           "code": "KB_PLUGIN_PERMISSION_DENIED",
@@ -1713,7 +1723,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 500,
           "message": "Plugin {plugin} loads its own copy of the platform package {package}.",
-          "hint": "Make the platform package a peer dependency of the plugin and reinstall it; run \"kb marketplace plugins doctor\" for details."
+          "hint": "Make the platform package a peer dependency of the plugin and reinstall it; run \"kb marketplace doctor\" for details."
         },
         {
           "code": "KB_PLUGIN_SDK_INCOMPATIBLE",
@@ -1948,7 +1958,7 @@
           "processExitClass": "operation-failure",
           "httpStatus": 502,
           "message": "The runtime of project {projectId} could not reload after its plugin set changed.",
-          "hint": "Inspect project runtime logs with `kb logs query` or under the project's `.kb/logs`, then run `kb marketplace plugins doctor --scope project`."
+          "hint": "Inspect project runtime logs with `kb logs query` or under the project's `.kb/logs`, then run `kb marketplace doctor --scope project`."
         },
         {
           "code": "KB_PROJECT_RUNTIME_START_FAILED",

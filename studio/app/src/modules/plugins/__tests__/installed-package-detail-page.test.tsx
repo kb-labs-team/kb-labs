@@ -183,7 +183,8 @@ describe('InstalledPackageDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Bound to active platform slot')).toBeDefined();
-    expect(within(dialog).getByText(/kb adapter unbind/)).toBeDefined();
+    expect(within(dialog).getByText(/Platform → Adapters/i)).toBeDefined();
+    expect(within(dialog).getByRole('button', { name: 'Confirm removal' }).hasAttribute('disabled')).toBe(true);
   });
 
   // case: S-410.1, S-410.3

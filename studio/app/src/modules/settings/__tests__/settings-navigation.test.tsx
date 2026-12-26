@@ -9,6 +9,8 @@ const t = (_key: string, _params?: Readonly<Record<string, string | number>>, fa
 function makeAccess(overrides: Partial<StudioAccess>): StudioAccess {
   return {
     canAdminister: false,
+    canViewMarketplace: false,
+    canManageMarketplaceTrust: false,
     canViewPlatform: false,
     canViewMcp: false,
     canViewUsers: false,

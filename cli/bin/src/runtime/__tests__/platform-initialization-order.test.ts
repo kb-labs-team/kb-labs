@@ -404,7 +404,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     const output: string[] = [];
     vi.spyOn(console, "log").mockImplementation((line) => { output.push(String(line)); });
 
-    const exitCode = await executeCli(["marketplace", "plugins", "doctor", "--scope", "project", "--json"], {
+    const exitCode = await executeCli(["marketplace", "doctor", "--scope", "project", "--json"], {
       cwd,
       env,
       registerBuiltinCommands: () => {},

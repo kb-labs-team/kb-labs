@@ -1,0 +1,724 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { createContextLogger } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
+import { MarketplaceService } from '@kb-labs/marketplace-core';
+import { createServer } from '../server.js';
+
+const SECRET = 'wave2-test-secret';
+
+function signedHeaders(permissions: string[], userId = 'u-test'): Record<string, string> {
+  return forwardedIdentityHeaders(
+    {
+      type: 'user',
+      userId,
+      namespaceId: 'local',
+      tier: 'pro',
+      permissions,
+    },
+    SECRET,
+  );
+}
+
+describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
+  let root: string;
+  let prevSecret: string | undefined;
+
+  beforeEach(() => {
+    prevSecret = process.env.GATEWAY_INTERNAL_SECRET;
+    process.env.GATEWAY_INTERNAL_SECRET = SECRET;
+    root = mkdtempSync(path.join(tmpdir(), 'kb-mkt-trust-api-'));
+  });
+
+  afterEach(() => {
+    if (prevSecret === undefined) {
+      delete process.env.GATEWAY_INTERNAL_SECRET;
+    } else {
+      process.env.GATEWAY_INTERNAL_SECRET = prevSecret;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function buildApp(reloadSources?: () => Promise<{ sources: never[] }>) {
+    const baseLogger = new NoOpLogger();
+    const logger = createContextLogger(baseLogger, {
+      applicationId: 'marketplace-api-test',
+      serviceId: 'marketplace',
+      instanceId: 'test',
+      layer: 'service',
+    });
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [],
+      logger: baseLogger,
+      allowLocalPaths: true,
+      resolveSelectedAdapterSlot: async () => null,
+      ...(reloadSources ? { reloadSources } : {}),
+    });
+    return createServer({ service, logger });
+  }
+
+  // case: S-433.4
+  it('enforces marketplace:trust for grant/revoke and stores grants outside marketplace.lock', async () => {
+    const app = await buildApp();
+    try {
+      const denied = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE, PERMISSIONS.MARKETPLACE_READ]),
+        payload: {
+          id: 'local-tool',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-a',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'a'.repeat(64),
+          source: 'local',
+        },
+      });
+      expect(denied.statusCode).toBe(403);
+
+      const granted = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'local-tool',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-a',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'a'.repeat(64),
+          source: 'local',
+          permissions: { fs: { read: ['**/*'] } },
+        },
+      });
+      expect(granted.statusCode).toBe(200);
+      expect(granted.json().data.grant.id).toBe('local-tool');
+
+      const listed = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/trust',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(listed.statusCode).toBe(200);
+      expect(listed.json().data.grants).toHaveLength(1);
+
+      const revoked = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/revoke',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: { id: 'local-tool', scope: 'project', projectId: 'proj-a' },
+      });
+      expect(revoked.statusCode).toBe(200);
+      expect(revoked.json().data.revoked).toBe(true);
+      expect(revoked.json().data.requiresReload).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-434.1
+  it('manages named multi-registry sources with redacted authToken and triggers hot-reload', async () => {
+    let reloadCalls = 0;
+    const app = await buildApp(async () => {
+      reloadCalls += 1;
+      return { sources: [] };
+    });
+    try {
+      const baseAdded = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'official',
+          tier: 'official',
+          url: 'https://official.example',
+          signingPublicKey: 'ed25519:official-key',
+        },
+      });
+      expect(baseAdded.statusCode).toBe(200);
+
+      const added = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'acme',
+          tier: 'corporate',
+          url: 'https://registry.acme.example',
+          signingPublicKey: 'ed25519:acme-key',
+          authToken: 'secret-token-value',
+        },
+      });
+      expect(added.statusCode).toBe(200);
+      expect(reloadCalls).toBe(2);
+      const body = added.json();
+      expect(body.data.source.name).toBe('acme');
+      expect(body.data.source.hasAuthToken).toBe(true);
+      expect(JSON.stringify(body)).not.toContain('secret-token-value');
+
+      const listed = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(listed.statusCode).toBe(200);
+      expect(listed.json().data.sources).toHaveLength(2);
+
+      const removed = await app.inject({
+        method: 'DELETE',
+        url: '/api/v1/marketplace/sources/acme',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+      });
+      expect(removed.statusCode).toBe(200);
+      expect(removed.json().data.sources).toHaveLength(1);
+      expect(reloadCalls).toBe(3);
+
+      // Refuses removing the last remaining source
+      const lastDelete = await app.inject({
+        method: 'DELETE',
+        url: '/api/v1/marketplace/sources/official',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+      });
+      expect(lastDelete.statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-434.1
+  it('rejects env interpolation or http authToken, local.jsonc conflicts, and rolls back failed reloads', async () => {
+    let failReload = false;
+    const app = await buildApp(async () => {
+      if (failReload) { throw new Error('boom'); }
+      return { sources: [] };
+    });
+    try {
+      const envToken = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'bad-env',
+          url: 'https://corp.example',
+          signingPublicKey: 'k-corp',
+          authToken: '${SECRET_TOKEN}',
+        },
+      });
+      expect(envToken.statusCode).toBe(400);
+
+      const httpToken = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'bad-http',
+          url: 'http://corp.example',
+          signingPublicKey: 'k-corp',
+          authToken: 'plain-token',
+        },
+      });
+      expect(httpToken.statusCode).toBe(400);
+
+      failReload = true;
+      const rolledBack = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'rollback-me',
+          url: 'https://corp.example',
+          signingPublicKey: 'k-corp',
+        },
+      });
+      expect(rolledBack.statusCode).toBe(409);
+      const afterRollback = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(afterRollback.json().data.sources).toHaveLength(0);
+      failReload = false;
+
+      const kbDir = path.join(root, '.kb');
+      mkdirSync(kbDir, { recursive: true });
+      writeFileSync(
+        path.join(kbDir, 'kb.config.local.jsonc'),
+        '{ "marketplace": { "sources": [] } }\n',
+      );
+      const conflict = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'blocked-by-local-jsonc',
+          url: 'https://corp.example',
+          signingPublicKey: 'k-corp',
+        },
+      });
+      expect(conflict.statusCode).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-431.3
+  it('blocks project-bound callers from mutating project scope without explicit projectId', async () => {
+    const app = await buildApp();
+    try {
+      const scopedHeaders = forwardedIdentityHeaders(
+        {
+          type: 'user',
+          userId: 'u-proj',
+          namespaceId: 'local',
+          tier: 'pro',
+          permissions: [PERMISSIONS.PLUGINS_WRITE],
+          patAllowedProjectIds: ['proj-allowed'],
+        },
+        SECRET,
+      );
+      const denied = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/link',
+        headers: scopedHeaders,
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          path: root,
+        },
+      });
+      expect(denied.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-434.1
+  it('reads winning jsonc layer and writes overrides to .kb/kb.config.local.json without touching jsonc comments', async () => {
+    const kbDir = path.join(root, '.kb');
+    mkdirSync(kbDir, { recursive: true });
+    writeFileSync(
+      path.join(kbDir, 'kb.config.json'),
+      JSON.stringify({
+        marketplace: {
+          sources: [{ kind: 'registry', name: 'shadowed', url: 'https://shadowed.example', signingPublicKey: 'k-shadow' }],
+        },
+      }),
+    );
+    const jsoncContent = `// platform config\n{\n  "marketplace": {\n    "sources": [\n      { "kind": "registry", "name": "official", "tier": "official", "url": "https://official.example", "signingPublicKey": "k-official" }\n    ]\n  }\n}\n`;
+    const jsoncPath = path.join(kbDir, 'kb.config.jsonc');
+    writeFileSync(jsoncPath, jsoncContent);
+
+    const app = await buildApp();
+    try {
+      const initial = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json().data.sources.map((s: { name: string }) => s.name)).toEqual(['official']);
+
+      const added = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'corp',
+          tier: 'corporate',
+          url: 'https://corp.example',
+          signingPublicKey: 'k-corp',
+        },
+      });
+      expect(added.statusCode).toBe(200);
+      expect(added.json().data.sources.map((s: { name: string }) => s.name)).toEqual(['official', 'corp']);
+
+      const localPath = path.join(kbDir, 'kb.config.local.json');
+      expect(existsSync(localPath)).toBe(true);
+      expect(statSync(localPath).mode & 0o777).toBe(0o600);
+      expect(readFileSync(jsoncPath, 'utf8')).toBe(jsoncContent);
+
+      const afterAdd = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(afterAdd.json().data.sources.map((s: { name: string }) => s.name)).toEqual(['official', 'corp']);
+
+      const removed = await app.inject({
+        method: 'DELETE',
+        url: '/api/v1/marketplace/sources/corp',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+      });
+      expect(removed.statusCode).toBe(200);
+      expect(removed.json().data.sources.map((s: { name: string }) => s.name)).toEqual(['official']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.6
+  it('computes authoritative permission diff and fingerprint including **/* wildcards', async () => {
+    const app = await buildApp();
+    try {
+      const plan = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/plan',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+        payload: {
+          canonicalId: '@acme/helper',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-a',
+          source: 'registry',
+          targetVersion: '2.0.0',
+          currentPermissions: { fs: { read: ['src/**'] } },
+          nextPermissions: { fs: { read: ['src/**', '**/*'] } },
+        },
+      });
+      expect(plan.statusCode).toBe(200);
+      const data = plan.json().data;
+      expect(data.requiresApproval).toBe(true);
+      expect(data.addedPermissions).toContain('fs.read:**/*');
+      expect(typeof data.permissionsFingerprint).toBe('string');
+      expect(data.targetDigest).toBeUndefined();
+
+      const blocked = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/update',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          packageIds: ['@acme/helper'],
+          currentPermissions: { fs: { read: ['src/**'] } },
+          nextPermissions: { fs: { read: ['src/**', '**/*'] } },
+        },
+      });
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.6
+  it('enforces authoritative Registry permissions on fresh installs, batches, and ignores spoofed currentPermissions', async () => {
+    const baseLogger = new NoOpLogger();
+    const logger = createContextLogger(baseLogger, {
+      applicationId: 'marketplace-api-test',
+      serviceId: 'marketplace',
+      instanceId: 'test',
+      layer: 'service',
+    });
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [],
+      logger: baseLogger,
+      allowLocalPaths: true,
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const digest = 'sha512-demo-integrity';
+    const catalogEntry = {
+      id: '@acme/demo-perm',
+      handle: 'acme',
+      authorHandle: 'acme',
+      name: 'demo-perm',
+      kind: 'plugin' as const,
+      primaryKind: 'plugin' as const,
+      meta: {
+        name: 'Demo Perm',
+        identity: '@acme/demo-perm',
+        description: 'Demo plugin with permissions',
+        version: '1.0.0',
+        permissions: { fs: { read: ['src/**'] }, env: { read: ['HOME'] } },
+      },
+      versions: [
+        {
+          version: '1.0.0',
+          integrity: digest,
+          publishedAt: '2026-12-01T00:00:00Z',
+          primaryKind: 'plugin' as const,
+          meta: {
+            name: 'Demo Perm',
+            identity: '@acme/demo-perm',
+            description: 'Demo plugin with permissions',
+            version: '1.0.0',
+            permissions: { fs: { read: ['src/**'] }, env: { read: ['HOME'] } },
+          },
+        },
+      ],
+    };
+    service.getRegistryCatalogPackage = async (handle: string, name: string) => (
+      handle === 'acme' && name === 'demo-perm' ? (catalogEntry as unknown as Parameters<typeof service.getRegistryCatalogPackage> extends never ? never : NonNullable<Awaited<ReturnType<typeof service.getRegistryCatalogPackage>>>) : null
+    );
+    service.installRegistryPackage = async () => ({
+      installed: [{ id: '@acme/demo-perm', version: '1.0.0', primaryKind: 'plugin', source: 'registry', packageRoot: root, integrity: digest, signatureStatus: 'verified' }],
+      warnings: [],
+      scope: 'project',
+    }) as never;
+    service.install = async () => ({
+      installed: [{ id: '@acme/demo-perm', version: '1.0.0', primaryKind: 'plugin', source: 'registry', packageRoot: root, integrity: digest, signatureStatus: 'verified' }],
+      warnings: [],
+      scope: 'project',
+    }) as never;
+
+    const app = await createServer({ service, logger });
+    try {
+      // Spoofed currentPermissions matching nextPermissions must NOT bypass approval on fresh install.
+      const spoofed = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/registry/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          spec: '@acme/demo-perm@1.0.0',
+          currentPermissions: { fs: { read: ['src/**'] }, env: { read: ['HOME'] } },
+          nextPermissions: [],
+        },
+      });
+      expect(spoofed.statusCode).toBe(409);
+      expect(spoofed.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Batch install with 2 specs must still check catalog permissions for every entry.
+      const batchBlocked = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          specs: ['@acme/other-pkg@1.0.0', '@acme/demo-perm@1.0.0'],
+        },
+      });
+      expect(batchBlocked.statusCode).toBe(409);
+      expect(batchBlocked.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      expect(batchBlocked.json().error.details.packageId).toBe('@acme/demo-perm');
+
+      // Plan returns authoritative fingerprint & digest even if caller sends bogus nextPermissions.
+      const plan = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/plan',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+        payload: {
+          canonicalId: '@acme/demo-perm',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-a',
+          source: 'registry',
+          targetVersion: '1.0.0',
+          nextPermissions: [],
+        },
+      });
+      expect(plan.statusCode).toBe(200);
+      const { permissionsFingerprint, targetDigest, requiresApproval } = plan.json().data;
+      expect(requiresApproval).toBe(true);
+      expect(targetDigest).toBe(digest);
+
+      // Valid approval matching plan succeeds on /packages/registry/install.
+      const approved = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/registry/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          spec: '@acme/demo-perm@1.0.0',
+          permissionApproval: {
+            approved: true,
+            permissionsFingerprint,
+            targetDigest,
+            canonicalId: '@acme/demo-perm',
+            scope: 'project',
+            projectId: 'proj-a',
+          },
+        },
+      });
+      expect(approved.statusCode).toBe(201);
+
+      // Valid batch approval targeting @acme/demo-perm succeeds on /packages/install.
+      const batchApproved = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          specs: ['@acme/other-pkg@1.0.0', '@acme/demo-perm@1.0.0'],
+          permissionApproval: {
+            approved: true,
+            permissionsFingerprint,
+            targetDigest,
+            canonicalId: '@acme/demo-perm',
+            scope: 'project',
+            projectId: 'proj-a',
+          },
+        },
+      });
+      expect(batchApproved.statusCode).toBe(201);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.6
+  it('resolves short Registry identities, fails closed on catalog errors (502), and fails closed on update-all inventory errors', async () => {
+    const baseLogger = new NoOpLogger();
+    const logger = createContextLogger(baseLogger, {
+      applicationId: 'marketplace-api-test',
+      serviceId: 'marketplace',
+      instanceId: 'test',
+      layer: 'service',
+    });
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [],
+      logger: baseLogger,
+      allowLocalPaths: true,
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const digest = 'sha512-short-integrity';
+    const catalogEntry = {
+      id: '@acme/short-perm',
+      handle: 'acme',
+      authorHandle: 'acme',
+      name: 'short-perm',
+      kind: 'plugin' as const,
+      primaryKind: 'plugin' as const,
+      meta: {
+        name: 'Short Perm',
+        identity: '@acme/short-perm',
+        description: 'Demo plugin resolved by short identity',
+        version: '1.0.0',
+        permissions: { shell: { allow: ['git'] } },
+      },
+      versions: [
+        {
+          version: '1.0.0',
+          integrity: digest,
+          publishedAt: '2026-12-01T00:00:00Z',
+          primaryKind: 'plugin' as const,
+          meta: {
+            name: 'Short Perm',
+            identity: '@acme/short-perm',
+            description: 'Demo plugin resolved by short identity',
+            version: '1.0.0',
+            permissions: { shell: { allow: ['git'] } },
+          },
+        },
+      ],
+    };
+    let catalogShouldFail = false;
+    let updateCalled = false;
+    service.listRegistryCatalogPackages = async () => {
+      if (catalogShouldFail) {
+        throw new Error('registry unreachable');
+      }
+      return [
+        {
+          handle: 'acme',
+          name: 'short-perm',
+          fullName: 'acme/short-perm',
+          identity: '@acme/short-perm',
+          version: '1.0.0',
+          primaryKind: 'plugin' as const,
+        },
+      ];
+    };
+    service.getRegistryCatalogPackage = async (handle: string, name: string) => {
+      if (catalogShouldFail) {
+        throw new Error('registry unreachable');
+      }
+      return handle === 'acme' && name === 'short-perm' ? (catalogEntry as unknown as NonNullable<Awaited<ReturnType<typeof service.getRegistryCatalogPackage>>>) : null;
+    };
+    service.list = async () => {
+      throw new Error('inventory unavailable');
+    };
+    service.update = async () => {
+      updateCalled = true;
+      return { installed: [], warnings: [], scope: 'project' };
+    };
+    service.installRegistryPackage = async () => ({
+      installed: [],
+      warnings: [],
+      scope: 'project',
+    }) as never;
+
+    const app = await createServer({ service, logger });
+    try {
+      // Short identity without approval must be blocked with 409 (single & batch).
+      const shortSingle = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/registry/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          spec: 'short-perm@1.0.0',
+        },
+      });
+      expect(shortSingle.statusCode).toBe(409);
+      expect(shortSingle.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const shortBatch = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          specs: ['other-pkg@1.0.0', 'short-perm'],
+        },
+      });
+      expect(shortBatch.statusCode).toBe(409);
+      expect(shortBatch.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Registry catalog failure must fail closed with 502 instead of falling through.
+      catalogShouldFail = true;
+      const transportFail = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/registry/install',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+          spec: '@acme/short-perm@1.0.0',
+        },
+      });
+      expect(transportFail.statusCode).toBe(502);
+      expect(transportFail.json().error.code).toBe('KB_MARKETPLACE_TRANSPORT_FAILED');
+      catalogShouldFail = false;
+
+      // Update-all must fail closed when inventory listing throws.
+      const updateAllFail = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/packages/update',
+        headers: signedHeaders([PERMISSIONS.PLUGINS_WRITE]),
+        payload: {
+          scope: 'project',
+          projectRoot: root,
+          projectId: 'proj-a',
+        },
+      });
+      expect(updateAllFail.statusCode).toBeGreaterThanOrEqual(500);
+      expect(updateCalled).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
+});

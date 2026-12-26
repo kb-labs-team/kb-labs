@@ -2,9 +2,9 @@
 title: "Плагины и MCP"
 description: "Установка официальных плагинов из маркетплейса, подключение Claude Code, Cursor, Codex и Gemini CLI к единому MCP и управление тремя уровнями серверов."
 updatedAt: "2026-12-26"
-sourceHash: "e862b7f03fba"
+sourceHash: "507abd201fdf"
 order: 5
-caseRefs: ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430"]
+caseRefs: ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430", "S-431", "S-432", "S-433", "S-434", "S-435"]
 keywords: ["маркетплейс", "реестр mcp", "streamable http", "activity center", "личные mcp"]
 ---
 
@@ -17,21 +17,28 @@ keywords: ["маркетплейс", "реестр mcp", "streamable http", "act
 
 <Tabs syncKey="interface">
   <Tab label="Studio">
-    Откройте **Маркетплейс** в боковом меню, выберите область **Проект** для нужного репозитория и нажмите **Установить** на любом официальном плагине (например **Commit** или **Mind**). Удаление работает там же и не трогает файлы вашего репозитория.
+    Откройте **Маркетплейс** в боковом меню (раздел виден при наличии права `marketplace:read`). Внутри четыре вкладки: **Установленные**, **Каталог**, **Обновления** и **Источники и доверие**.
+
+    - Нажмите **Установить** на любом плагине из реестра (например **Commit** или **Mind**). Установка из реестра и обновления с расширением прав сначала строят план по авторитетным метаданным сервера и запрашивают явное подтверждение (`PermissionDiffGate` / `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED`).
+    - Кнопка **Установить…** позволяет поставить пакет по спецификации или импортировать локальную папку (только в `local`-топологии).
+    - После включения и одобрения доверия плагин появляется в разделе **Apps** в боковом меню.
+    - Удаление работает там же и не трогает файлы вашего репозитория.
   </Tab>
   <Tab label="CLI">
-    Запускайте команды из корня зарегистрированного проекта:
+    Запускайте команды из корня зарегистрированного проекта через единый плоский CLI `kb marketplace <action>`:
 
     ```bash
-    kb marketplace list
-    kb marketplace install @kb-labs/commit --scope project --json
-    kb marketplace plugins list --scope project --json
+    kb marketplace list --kind plugin --scope project --json
+    kb marketplace info @kb-labs/commit
+    kb marketplace install @kb-labs/commit --scope project --approve-permissions --json
+    kb marketplace trust grant @kb-labs/commit --dev-path
+    kb marketplace sources add https://registry.acme.example --name acme --key ed25519:<public-key> --tier corporate
     ```
 
-    Удалить плагин:
+    Удалить пакет:
 
     ```bash
-    kb marketplace uninstall @kb-labs/commit
+    kb marketplace remove @kb-labs/commit
     ```
   </Tab>
 </Tabs>
@@ -81,6 +88,6 @@ keywords: ["маркетплейс", "реестр mcp", "streamable http", "act
 - Личные серверы не могут перекрывать общие ID (`409 KB_CONFIG_CONFLICT`) и не наследуются делегированными токенами, воркфлоу и cron-задачами.
 - Агенты не меняют конфиг MCP напрямую: предложения (например `kb_mcp_propose_server`) открывают карточку подтверждения для человека в **Activity Center**.
 
-<AgentTask title="Поставить Commit и проверить MCP проекта" verify="kb marketplace plugins list --scope project --json">
-Из корня зарегистрированного проекта установи `@kb-labs/commit` командой `kb marketplace install @kb-labs/commit --scope project --json`, убедись, что он появился в `kb marketplace plugins list --scope project --json`, и выведи `kb mcp config codex --json`, проверив URL `/api/v1/projects/<projectId>/mcp`.
+<AgentTask title="Поставить Commit и проверить MCP проекта" verify="kb marketplace list --kind plugin --scope project --json">
+Из корня зарегистрированного проекта установи `@kb-labs/commit` командой `kb marketplace install @kb-labs/commit --scope project --approve-permissions --json`, убедись, что он появился в `kb marketplace list --kind plugin --scope project --json`, и выведи `kb mcp config codex --json`, проверив URL `/api/v1/projects/<projectId>/mcp`.
 </AgentTask>

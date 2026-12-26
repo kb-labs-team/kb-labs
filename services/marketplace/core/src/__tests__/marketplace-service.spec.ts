@@ -2187,7 +2187,7 @@ describe('MarketplaceService', () => {
         diagnosticCode: 'PLUGIN_POLICY_TYPE_INVALID',
         path: configPath,
         message: expect.stringContaining('plugins.block must be an array'),
-        remediation: expect.stringContaining('kb marketplace plugins doctor --scope project'),
+        remediation: expect.stringContaining('kb marketplace doctor --scope project'),
       }));
     });
 
@@ -2235,7 +2235,7 @@ describe('MarketplaceService', () => {
         packageId: '@kb-labs/missing-handler',
         severity: 'error',
         diagnosticCode: 'COMMAND_HANDLER_MISSING',
-        remediation: expect.stringContaining('kb marketplace plugins doctor'),
+        remediation: expect.stringContaining('kb marketplace doctor'),
       }));
     });
 

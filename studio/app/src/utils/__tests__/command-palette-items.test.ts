@@ -4,7 +4,16 @@ import { getCommands, getPluginPaletteItems } from '../commands';
 
 const config = {
   navigate: vi.fn(), resolvedTheme: 'light' as const, toggleTheme: vi.fn(), refreshRegistry: vi.fn(), invalidateCache: vi.fn(),
-  access: { canAdminister: false, canViewPlatform: false, canViewMcp: false, canViewUsers: false, canViewInvites: false, isMachine: false },
+  access: {
+    canAdminister: false,
+    canViewMarketplace: true,
+    canManageMarketplaceTrust: false,
+    canViewPlatform: false,
+    canViewMcp: false,
+    canViewUsers: false,
+    canViewInvites: false,
+    isMachine: false,
+  },
 };
 
 describe('Command palette destinations', () => {
@@ -37,6 +46,16 @@ describe('Command palette destinations', () => {
     expect(commands.some(command => /open quick search/i.test(command.title))).toBe(false);
     commands.find(command => command.id === 'action-toggle-theme')?.action?.();
     expect(config.toggleTheme).toHaveBeenCalled();
+  });
+
+  // case: S-428.1
+  it('hides Marketplace command when canViewMarketplace is false', () => {
+    const commands = getCommands({
+      ...config,
+      access: { ...config.access, canViewMarketplace: false },
+    });
+    expect(commands.find(command => command.id === 'nav-marketplace')).toBeUndefined();
+    expect(commands.find(command => command.path === '/marketplace')).toBeUndefined();
   });
 
   // case: S-120.14

@@ -1,8 +1,8 @@
 ---
 title: "Mind RAG и код-ревью"
 description: "Локальная индексация и поиск по коду на SQLite, а также эвристическое и LLM-ревью изменений перед коммитом."
-updatedAt: "2026-12-25"
-sourceHash: "99f6b7aa7719"
+updatedAt: "2026-12-26"
+sourceHash: "e99adc5199ca"
 order: 6
 caseRefs: ["S-016", "S-015", "S-199"]
 keywords: ["mind rag", "sqlite vector store", "код-ревью", "эвристический анализ"]
@@ -27,7 +27,7 @@ kb mind search --text "how does authentication work" --json
 kb mind ask --text "explain the plugin system" --agent
 ```
 
-Флаг `--agent` возвращает JSON с полями `answer` и `sources`. Если адаптер LLM не подключён, команда выдаст понятную ошибку с подсказкой для `kb adapter bind llm <installed-adapter-package>`.
+Флаг `--agent` возвращает JSON с полями `answer` и `sources`. Если адаптер LLM не подключён, команда выдаст понятную ошибку с подсказкой для `kb marketplace bind llm <installed-adapter-package>`.
 
 ## Режимы код-ревью
 
@@ -43,7 +43,7 @@ kb review run --mode=heuristic
 kb review run --json
 ```
 
-Каждое замечание ссылается на файл и строку (либо явно сообщает, что проблем нет). При запуске `--mode=llm` без адаптера подмены не происходит: вернётся типизированная ошибка с подсказкой для `kb adapter bind`.
+Каждое замечание ссылается на файл и строку (либо явно сообщает, что проблем нет). При запуске `--mode=llm` без адаптера подмены не происходит: вернётся типизированная ошибка с подсказкой для `kb marketplace bind`.
 
 <AgentTask title="Проиндексировать репозиторий и прогнать эвристическое ревью" verify="kb mind status">
 Проверь, что `@kb-labs/mind` и `@kb-labs/review` установлены в проекте. Выполни `kb mind index update`, сверь счётчики через `kb mind status`, сделай запрос `kb mind search --text "entry point" --json` и запусти `kb review run --mode=heuristic --json`.

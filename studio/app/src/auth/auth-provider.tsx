@@ -144,10 +144,19 @@ interface LoadedPermissionsPayload {
  * Preserves org-level permissions (e.g. `projects:read`, `users:read`) and wildcard `'*'` only if
  * re-confirmed by the incoming response (wildcard is also re-verified by the fresh fetch).
  */
+const PROJECT_SCOPED_MUTATION_PERMISSIONS = new Set<string>([
+  'plugins:write',
+  'marketplace:read',
+  'projects:write',
+  'workflows:write',
+  'project:members:manage',
+  'project:automations:manage',
+]);
+
 function stripStaleProjectPermissions(previous: Set<GrantedPermission>): Set<GrantedPermission> {
   const next = new Set<GrantedPermission>();
   for (const perm of previous) {
-    if (!perm.startsWith('plugin:') && perm !== WILDCARD_PERMISSION) {
+    if (!perm.startsWith('plugin:') && perm !== WILDCARD_PERMISSION && !PROJECT_SCOPED_MUTATION_PERMISSIONS.has(perm)) {
       next.add(perm);
     }
   }

@@ -196,8 +196,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --json
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
@@ -433,15 +432,14 @@ scenarios:
             - KB_AUTH_REQUIRED
           noSecret: true
       - id: authed-marketplace-list
-        name: Run kb marketplace plugins list --json after login
+        name: Run kb marketplace list --json after login
         cases:
           - S-041.12
         cli:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-            - plugins
-            - list
+                        - list
             - --json
         expect:
           notContains:

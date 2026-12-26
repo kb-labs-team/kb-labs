@@ -23,6 +23,7 @@ vi.mock("@kb-labs/core-extension-store", () => ({ createExtensionStore: mocks.cr
 vi.mock("@kb-labs/marketplace-npm", () => ({
   NpmPackageSource: class NpmPackageSource { constructor(public options: unknown) {} },
   RegistryCatalogClient: class RegistryCatalogClient { constructor(public url: string) {} },
+  CompositeRegistryCatalog: class CompositeRegistryCatalog { constructor(public clients: unknown[]) {} },
   RegistryPackageSource: class RegistryPackageSource { constructor(public options: unknown) {} },
 }));
 
@@ -181,6 +182,11 @@ describe("Marketplace image default config", () => {
       "https://registry-two.example.test",
       "https://npm.example.test",
     ]);
-    expect(call.registryCatalog).toMatchObject({ url: "https://registry-one.example.test" });
+    expect(call.registryCatalog).toMatchObject({
+      clients: [
+        expect.objectContaining({ url: "https://registry-one.example.test" }),
+        expect.objectContaining({ url: "https://registry-two.example.test" }),
+      ],
+    });
   });
 });

@@ -216,7 +216,9 @@ function isPrivilegedLocalRoute(routePath: string): boolean {
     routePath === '/api/v1/projects' ||
     routePath.startsWith('/api/v1/projects/') ||
     routePath === '/api/v1/plugins' ||
-    routePath.startsWith('/api/v1/plugins/')
+    routePath.startsWith('/api/v1/plugins/') ||
+    routePath === '/api/v1/marketplace' ||
+    routePath.startsWith('/api/v1/marketplace/')
   );
 }
 

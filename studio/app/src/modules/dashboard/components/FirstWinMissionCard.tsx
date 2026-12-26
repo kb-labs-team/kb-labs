@@ -158,6 +158,7 @@ export function FirstWinMissionCard() {
   const auth = useAuth();
   const access = getStudioAccess(auth);
   const canOpenPlatformApps = access.canViewPlatform && !access.isMachine;
+  const canViewMarketplace = access.canViewMarketplace;
   const [onboarding, setOnboarding] = useState<OnboardingMetadata | null>(null);
   const [dismissed, setDismissed] = useState<boolean>(() => readDismissed());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -278,20 +279,26 @@ export function FirstWinMissionCard() {
       </p>
 
       <div className={styles.steps}>
-        {mission.steps.map((step, index) => {
-          const fallbackStep = mission.key === 'minimal'
-            ? { key: 'openAgent', to: '/p/agent' }
-            : mission.key === 'default'
-              ? { key: 'checkActivity', to: '/p/activity' }
-              : { key: 'browseMarketplace', to: '/marketplace' };
-          const stepHref = step.to === '/admin/platform/apps' && !canOpenPlatformApps
-            ? fallbackStep.to
-            : step.to;
-          const stepKey = step.to === '/admin/platform/apps' && !canOpenPlatformApps
-            ? fallbackStep.key
-            : step.key;
-          return (
-            <div key={step.key} className={styles.step}>
+        {mission.steps
+          .map((step) => {
+            const fallbackStep = mission.key === 'minimal'
+              ? { key: 'openAgent', to: '/p/agent' }
+              : mission.key === 'default'
+                ? { key: 'checkActivity', to: '/p/activity' }
+                : canViewMarketplace
+                  ? { key: 'browseMarketplace', to: '/marketplace' }
+                  : { key: 'checkActivity', to: '/p/activity' };
+            const stepHref = step.to === '/admin/platform/apps' && !canOpenPlatformApps
+              ? fallbackStep.to
+              : step.to;
+            const stepKey = step.to === '/admin/platform/apps' && !canOpenPlatformApps
+              ? fallbackStep.key
+              : step.key;
+            return { key: step.key, stepHref, stepKey };
+          })
+          .filter((item) => canViewMarketplace || item.stepHref !== '/marketplace')
+          .map(({ key, stepHref, stepKey }, index) => (
+            <div key={key} className={styles.step}>
               <div className={styles.stepBody}>
                 <div className={styles.stepHeader}>
                   <span className={styles.stepIndex} aria-hidden="true">{index + 1}</span>
@@ -308,8 +315,7 @@ export function FirstWinMissionCard() {
                 <UIIcon name="arrow-right" size="xs" />
               </Link>
             </div>
-          );
-        })}
+          ))}
       </div>
 
       <div className={styles.promptsSection}>

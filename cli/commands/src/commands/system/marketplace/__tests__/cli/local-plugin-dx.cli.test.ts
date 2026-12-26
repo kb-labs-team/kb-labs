@@ -24,8 +24,8 @@ vi.mock('../../scope.js', () => ({
 import { get, post } from '../../http.js';
 import { resolveCliScope, resolveCliQueryScope, scopeBody } from '../../scope.js';
 import installCommand from '../../commands/install.js';
-import addCommand from '../../commands/plugins/add.js';
-import listCommand from '../../commands/plugins/list.js';
+import addCommand from '../../commands/link.js';
+import listCommand from '../../commands/list.js';
 
 const mockedGet = vi.mocked(get);
 const mockedPost = vi.mocked(post);

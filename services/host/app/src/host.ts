@@ -28,6 +28,7 @@ import {
   catalogEnvironmentVariables,
   createConfiguredActivityService,
   createErrorEnvelope,
+  isPluginExecutionApprovedForRoots,
   resolveServiceListenAddress,
   toErrorEnvelope,
   type IDocumentDatabase,
@@ -800,6 +801,11 @@ export async function createHostConfig(
             sendEnvelope(reply, toErrorEnvelope(error)),
           securedMode: authEnabled,
           denyWidgetsInSecuredMode: authEnabled,
+          isPluginExecutionApproved: (pluginId) =>
+            isPluginExecutionApprovedForRoots(pluginId, {
+              platformRoot: ctx.platformRoot,
+              topology: authEnabled ? 'secured' : 'local',
+            }).approved,
           resolveCaller: async (request) => {
             const reqAuth = (request as typeof request & { authContext?: AuthContext }).authContext;
             const isPatCaller = reqAuth?.source === "api-token";
@@ -1023,6 +1029,14 @@ export async function createHostConfig(
               return Boolean(await registry.getById(projectId));
             } catch {
               return false;
+            }
+          },
+          resolveProjectRoot: async (projectId) => {
+            try {
+              const found = await registry.getById(projectId);
+              return found?.project.path;
+            } catch {
+              return undefined;
             }
           },
           resolveProjectResidency: async (projectId) => {

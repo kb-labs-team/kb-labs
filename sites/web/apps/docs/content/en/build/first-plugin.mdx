@@ -1,7 +1,7 @@
 ---
 title: "First Plugin"
 description: "Scaffold a standalone kb.plugin/3 plugin, read execution-scoped settings with useConfig, call external MCP with useMcp, and link locally."
-updatedAt: "2026-12-25"
+updatedAt: "2026-12-26"
 order: 3
 caseRefs: ["S-003", "S-049", "S-417", "S-428"]
 keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "local plugin"]
@@ -26,12 +26,13 @@ Scaffold, build, link, edit, and run a standalone `kb.plugin/3` plugin locally w
     ```
     Emits the manifest with CLI handler paths under `dist/cli/commands`.
   </Step>
-  <Step title="Link with a relative path">
+  <Step title="Link and trust the local path">
     ```bash
-    kb marketplace plugins add --link .kb/plugins/demo
-    kb marketplace plugins list --json
+    kb marketplace link .kb/plugins/demo
+    kb marketplace trust grant @kb-labs/demo --dev-path
+    kb marketplace list --kind plugin --json
     ```
-    Always pass a relative path to `--link`. Absolute paths are rejected before calling Marketplace.
+    Always pass a relative path to `kb marketplace link`. Absolute paths are rejected before calling Marketplace. Linked local packages start as **Untrusted** — grant trust via CLI (`kb marketplace trust grant @kb-labs/demo --dev-path`) or click **Trust live dev path** on the package page in Studio Marketplace.
   </Step>
   <Step title="Run and iterate">
     ```bash
@@ -57,9 +58,9 @@ Effective authorization is always the intersection:
 ## Sync and cleanup
 
 - After adding a command or changing manifest exports, rebuild and run `kb marketplace sync --scope project`.
-- Remove a linked plugin with `kb marketplace plugins remove <plugin-id>`.
+- Remove a linked plugin with `kb marketplace unlink <plugin-id>`.
 - Export CLI reference inside a plugin workspace with `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
 
 <AgentTask title="Scaffold, link, and test a demo plugin" verify="kb demo hello">
-Run `kb scaffold run plugin demo --mode standalone --yes`, build with `pnpm build`, link via relative path (`kb marketplace plugins add --link .kb/plugins/demo`), and verify `kb demo hello` prints `Hello, World from demo!`.
+Run `kb scaffold run plugin demo --mode standalone --yes`, build with `pnpm build`, link via relative path (`kb marketplace link .kb/plugins/demo`), grant dev trust (`kb marketplace trust grant @kb-labs/demo --dev-path`), and verify `kb demo hello` prints `Hello, World from demo!`.
 </AgentTask>

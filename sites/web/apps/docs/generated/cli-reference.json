@@ -3,62 +3,8 @@
     "cli/commands/src/commands/system",
     "services/workflow/contracts/src/service-commands.ts"
   ],
-  "totalCommands": 80,
+  "totalCommands": 82,
   "groups": [
-    {
-      "group": "adapter",
-      "commands": [
-        {
-          "name": "adapter bind",
-          "description": "Bind an installed adapter to a platform slot",
-          "flags": [
-            {
-              "name": "dry-run",
-              "type": "boolean",
-              "description": "Validate without writing platform config"
-            },
-            {
-              "name": "json",
-              "type": "boolean",
-              "description": "Output machine-readable JSON"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/adapter/bind.ts"
-        },
-        {
-          "name": "adapter list",
-          "description": "List effective platform adapters",
-          "flags": [
-            {
-              "name": "json",
-              "type": "boolean",
-              "description": "Output machine-readable JSON"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/adapter/list.ts"
-        },
-        {
-          "name": "adapter unbind",
-          "description": "Remove an adapter binding from the platform",
-          "flags": [
-            {
-              "name": "dry-run",
-              "type": "boolean",
-              "description": "Validate without writing platform config"
-            },
-            {
-              "name": "json",
-              "type": "boolean",
-              "description": "Output machine-readable JSON"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/adapter/unbind.ts"
-        }
-      ]
-    },
     {
       "group": "auth",
       "commands": [
@@ -874,32 +820,103 @@
       "group": "marketplace",
       "commands": [
         {
-          "name": "marketplace commands",
-          "description": "Show all plugin commands with their real invocation syntax",
+          "name": "marketplace bind",
+          "description": "Bind an installed adapter to a platform slot",
           "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Validate without writing platform config"
+            },
             {
               "name": "json",
               "type": "boolean",
-              "description": "Output in JSON format"
-            },
-            {
-              "name": "plugin",
-              "type": "string",
-              "description": "Filter by plugin ID"
-            },
-            {
-              "name": "sort",
-              "type": "string",
-              "description": "Sort order: alpha (default), count, type"
+              "description": "Output machine-readable JSON"
             }
           ],
           "examples": [],
-          "source": "cli/commands/src/commands/system/plugins/plugins-commands.ts"
+          "source": "cli/commands/src/commands/system/marketplace/commands/bind.ts"
+        },
+        {
+          "name": "marketplace disable",
+          "description": "Disable a package",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/disable.ts"
+        },
+        {
+          "name": "marketplace doctor",
+          "description": "Diagnose marketplace health",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/doctor.ts"
+        },
+        {
+          "name": "marketplace enable",
+          "description": "Enable a package",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/enable.ts"
+        },
+        {
+          "name": "marketplace info",
+          "description": "Inspect package metadata, trust status, and Studio routes",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/info.ts"
         },
         {
           "name": "marketplace install",
           "description": "Install package(s) from marketplace",
           "flags": [
+            {
+              "name": "approve-permissions",
+              "type": "boolean"
+            },
             {
               "name": "dev",
               "type": "boolean"
@@ -929,56 +946,8 @@
           "source": "cli/commands/src/commands/system/marketplace/commands/install.ts"
         },
         {
-          "name": "marketplace list",
-          "description": "List installed marketplace packages across plugins and adapters",
-          "flags": [
-            {
-              "name": "json",
-              "type": "boolean"
-            },
-            {
-              "name": "kind",
-              "type": "string"
-            },
-            {
-              "name": "scope",
-              "type": "string"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/list.ts"
-        },
-        {
-          "name": "marketplace plugin:validate",
-          "description": "Validate plugin manifest and contracts",
-          "flags": [
-            {
-              "name": "contracts",
-              "type": "string",
-              "description": "Path to contracts file for cross-validation"
-            },
-            {
-              "name": "fix",
-              "type": "boolean",
-              "description": "Automatically fix common issues"
-            },
-            {
-              "name": "json",
-              "type": "boolean",
-              "description": "Output machine-readable JSON"
-            },
-            {
-              "name": "manifest",
-              "type": "string",
-              "description": "Path to manifest file (default: manifest.v2.ts)"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/plugins/plugins-validate.ts"
-        },
-        {
-          "name": "marketplace plugins add",
-          "description": "Register a local project plugin",
+          "name": "marketplace link",
+          "description": "Link a local package for development",
           "flags": [
             {
               "name": "dry-run",
@@ -1002,11 +971,31 @@
             }
           ],
           "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/add.ts"
+          "source": "cli/commands/src/commands/system/marketplace/commands/link.ts"
         },
         {
-          "name": "marketplace plugins disable",
-          "description": "Disable a plugin",
+          "name": "marketplace list",
+          "description": "List installed marketplace packages across plugins and adapters",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/list.ts"
+        },
+        {
+          "name": "marketplace remove",
+          "description": "Remove installed package(s) from marketplace",
           "flags": [
             {
               "name": "dry-run",
@@ -1022,105 +1011,7 @@
             }
           ],
           "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/disable.ts"
-        },
-        {
-          "name": "marketplace plugins doctor",
-          "description": "Diagnose marketplace health",
-          "flags": [
-            {
-              "name": "json",
-              "type": "boolean"
-            },
-            {
-              "name": "scope",
-              "type": "string"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/doctor.ts"
-        },
-        {
-          "name": "marketplace plugins enable",
-          "description": "Enable a plugin",
-          "flags": [
-            {
-              "name": "dry-run",
-              "type": "boolean"
-            },
-            {
-              "name": "json",
-              "type": "boolean"
-            },
-            {
-              "name": "scope",
-              "type": "string"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/enable.ts"
-        },
-        {
-          "name": "marketplace plugins list",
-          "description": "List installed plugins",
-          "flags": [
-            {
-              "name": "json",
-              "type": "boolean"
-            },
-            {
-              "name": "scope",
-              "type": "string"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/list.ts"
-        },
-        {
-          "name": "marketplace plugins remove",
-          "description": "Remove a local project plugin registration",
-          "flags": [
-            {
-              "name": "dry-run",
-              "type": "boolean"
-            },
-            {
-              "name": "json",
-              "type": "boolean"
-            },
-            {
-              "name": "scope",
-              "type": "string"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/plugins/remove.ts"
-        },
-        {
-          "name": "marketplace registry",
-          "description": "List all REST API plugin manifests for REST API server",
-          "flags": [
-            {
-              "name": "json",
-              "type": "boolean",
-              "description": "Output in JSON format"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/plugins/plugins-registry.ts"
-        },
-        {
-          "name": "marketplace scaffold",
-          "description": "Generate a new KB CLI plugin template",
-          "flags": [
-            {
-              "name": "format",
-              "type": "string",
-              "description": "Module format: esm or cjs"
-            }
-          ],
-          "examples": [],
-          "source": "cli/commands/src/commands/system/plugins/plugins-scaffold.ts"
+          "source": "cli/commands/src/commands/system/marketplace/commands/remove.ts"
         },
         {
           "name": "marketplace search",
@@ -1137,6 +1028,103 @@
           ],
           "examples": [],
           "source": "cli/commands/src/commands/system/marketplace/commands/search.ts"
+        },
+        {
+          "name": "marketplace slots",
+          "description": "List effective platform adapter slot bindings",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/slots.ts"
+        },
+        {
+          "name": "marketplace sources add",
+          "description": "Add or update a named Marketplace registry source",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "key",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "tier",
+              "type": "'official' | 'corporate' | 'community'"
+            },
+            {
+              "name": "token",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/sources.ts"
+        },
+        {
+          "name": "marketplace sources list",
+          "description": "List configured Marketplace registry sources",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "key",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "tier",
+              "type": "'official' | 'corporate' | 'community'"
+            },
+            {
+              "name": "token",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/sources.ts"
+        },
+        {
+          "name": "marketplace sources remove",
+          "description": "Remove a named Marketplace registry source",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "key",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "tier",
+              "type": "'official' | 'corporate' | 'community'"
+            },
+            {
+              "name": "token",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/sources.ts"
         },
         {
           "name": "marketplace sync",
@@ -1163,8 +1151,158 @@
           "source": "cli/commands/src/commands/system/marketplace/commands/sync.ts"
         },
         {
-          "name": "marketplace uninstall",
-          "description": "Uninstall package(s) from marketplace",
+          "name": "marketplace trust grant",
+          "description": "Grant explicit trust to an installed local package",
+          "flags": [
+            {
+              "name": "dev-path",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "project-id",
+              "type": "string"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            },
+            {
+              "name": "sha256",
+              "type": "string"
+            },
+            {
+              "name": "source",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/trust.ts"
+        },
+        {
+          "name": "marketplace trust list",
+          "description": "List active platform-owned trust grants",
+          "flags": [
+            {
+              "name": "dev-path",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "project-id",
+              "type": "string"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            },
+            {
+              "name": "sha256",
+              "type": "string"
+            },
+            {
+              "name": "source",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/trust.ts"
+        },
+        {
+          "name": "marketplace trust revoke",
+          "description": "Revoke explicit trust for a package",
+          "flags": [
+            {
+              "name": "dev-path",
+              "type": "boolean"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "project-id",
+              "type": "string"
+            },
+            {
+              "name": "scope",
+              "type": "string"
+            },
+            {
+              "name": "sha256",
+              "type": "string"
+            },
+            {
+              "name": "source",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/trust.ts"
+        },
+        {
+          "name": "marketplace unbind",
+          "description": "Remove an adapter binding from the platform",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Validate without writing platform config"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output machine-readable JSON"
+            }
+          ],
+          "examples": [],
+          "source": "cli/commands/src/commands/system/marketplace/commands/unbind.ts"
+        },
+        {
+          "name": "marketplace unlink",
+          "description": "Remove a local linked package registration",
           "flags": [
             {
               "name": "dry-run",
@@ -1180,12 +1318,16 @@
             }
           ],
           "examples": [],
-          "source": "cli/commands/src/commands/system/marketplace/commands/uninstall.ts"
+          "source": "cli/commands/src/commands/system/marketplace/commands/unlink.ts"
         },
         {
           "name": "marketplace update",
           "description": "Update marketplace package(s)",
           "flags": [
+            {
+              "name": "approve-permissions",
+              "type": "boolean"
+            },
             {
               "name": "dry-run",
               "type": "boolean"

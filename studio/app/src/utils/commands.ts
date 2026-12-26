@@ -121,6 +121,7 @@ export function getCommands(config: CommandsConfig): Command[] {
 
   return commands.filter(command => {
     switch (command.id) {
+      case 'nav-marketplace': return Boolean(access.canViewMarketplace);
       case 'nav-administration': return access.canAdminister;
       case 'nav-users': return access.canViewUsers;
       case 'nav-roles': return Boolean(access.canViewRoles);

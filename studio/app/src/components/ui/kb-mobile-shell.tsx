@@ -580,11 +580,18 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   });
 
   // Slot 5: Focused Account & System sheet (no duplicated app/workspace trees).
+  const isMenuRouteActive = React.useMemo(() => {
+    if (!currentPath) { return false; }
+    return ['/marketplace', '/admin', '/observability', '/settings', '/account'].some(
+      (prefix) => currentPath === prefix || currentPath.startsWith(`${prefix}/`),
+    );
+  }, [currentPath]);
+
   tabs.push({
     key: 'menu',
     label: t('nav.short.menu', undefined, 'Menu'),
     icon: <Menu size={19} strokeWidth={1.7} aria-hidden="true" />,
-    active: menuOpen,
+    active: menuOpen || (!appsOpen && !contextOpen && isMenuRouteActive),
     onPress: () => {
       if (menuOpen) {
         setMenuOpen(false);

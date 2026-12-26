@@ -1,0 +1,52 @@
+schema: kb.journey-spec/v1
+name: marketplace-ux-and-adapters
+description: Declarative S-432 Playwright-bridged Studio journeys covering shell Store icon, responsive viewports, three-section Installed inventory, noise-free Discover cards, unified PackageDetailPage, PR #1097 Adapter/Settings integration, and 16 UI states.
+cases:
+  - S-432.1
+  - S-432.2
+  - S-432.3
+  - S-432.4
+  - S-432.5
+  - S-432.6
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: marketplace-unified-studio-ux
+    name: Verify Marketplace shell orientation, three-section Installed, Discover cards, unified detail routing, PR #1097 integration, and complete state honesty
+    cases:
+      - S-432.1
+      - S-432.2
+      - S-432.3
+      - S-432.4
+      - S-432.5
+      - S-432.6
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running Marketplace UX specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: marketplace-ux-playwright
+        name: Run Playwright live Marketplace v2 UX, responsive, Installed, Discover, Detail, and Adapter/Settings specs
+        cases:
+          - S-432.1
+          - S-432.2
+          - S-432.3
+          - S-432.4
+          - S-432.5
+          - S-432.6
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/marketplace-v2.spec.ts
+            - --grep
+            - '@S-432\.(1|2|3|4|5|6)\b'
