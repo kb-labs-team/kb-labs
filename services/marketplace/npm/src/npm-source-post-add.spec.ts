@@ -95,7 +95,9 @@ describe('NpmPackageSource post-add diagnostics', () => {
         const buf = Buffer.from(`archive:${name}`);
         const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
         const integrity = `sha512-${crypto.createHash('sha512').update(buf).digest('base64')}`;
-        await fs.writeFile(path.join(packagesCache, `${sha256}.tgz`), buf);
+        const shaDir = path.join(cacheRoot, 'sha256');
+        await fs.mkdir(shaDir, { recursive: true });
+        await fs.writeFile(path.join(shaDir, `${sha256}.tgz`), buf);
         return { name, sha256, integrity };
       };
       const alpha = await makePkgArchive('@kb-labs/adapters-alpha');
