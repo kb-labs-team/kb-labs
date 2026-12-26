@@ -1,5 +1,12 @@
 import React, { useMemo } from 'react';
-import { UIActionBar, type UIActionBarGroup } from '@kb-labs/sdk/studio';
+import {
+  UIActionBar,
+  UIButton,
+  UISegmented,
+  UISwitch,
+  UITag,
+  type UIActionBarGroup,
+} from '@kb-labs/sdk/studio';
 import {
   ChevronLeft,
   Code2,
@@ -131,16 +138,12 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         ).map(([key, labelKey]) => (
           <label key={key} className={styles.layerRowToggle}>
             <span>{t(labelKey)}</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={layers[key]}
-              className={`${styles.switchTrack} ${layers[key] ? styles.switchTrackOn : ''}`}
-              onClick={() => onToggleLayer(key)}
+            <UISwitch
+              size="sm"
+              checked={layers[key]}
+              onChange={() => onToggleLayer(key)}
               data-testid={`layer-switch-${key}`}
-            >
-              <span className={styles.switchThumb} />
-            </button>
+            />
           </label>
         ))}
       </div>
@@ -388,42 +391,36 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             {displayFile}
           </span>
         </nav>
-        <span
-          className={`${styles.draftPill} ${isDirty ? styles.draftPillDirty : ''}`}
+        <UITag
+          variant={isDirty ? 'warning' : 'neutral'}
+          className={styles.draftTag}
           data-testid="draft-status-pill"
         >
           {draftLabel}
-        </span>
+        </UITag>
       </div>
 
       <div className={styles.headerCenter}>
-        <div role="tablist" aria-label={t('header.modeAria')} className={styles.segmented}>
-          {MODES.map((entry) => {
-            const active = mode === entry.id;
-            return (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`${styles.segmentedBtn} ${active ? styles.segmentedBtnActive : ''}`}
-                onClick={() => onModeChange(entry.id)}
-              >
-                {t(entry.labelKey)}
-              </button>
-            );
-          })}
-        </div>
+        <UISegmented
+          size="sm"
+          value={mode}
+          aria-label={t('header.modeAria')}
+          options={MODES.map((entry) => ({
+            value: entry.id,
+            label: t(entry.labelKey),
+          }))}
+          onChange={(val) => onModeChange(val as StudioMode)}
+          className={styles.modeSegmented}
+        />
 
         {draftDivergedFromRun && (
-          <button
-            type="button"
-            className={styles.toolBtn}
+          <UIButton
+            size="sm"
             onClick={onCompareWithRun}
             data-testid="compare-with-run-btn"
           >
             {t('header.compareWithRun')}
-          </button>
+          </UIButton>
         )}
       </div>
 

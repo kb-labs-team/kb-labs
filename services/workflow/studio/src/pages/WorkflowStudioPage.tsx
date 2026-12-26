@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useProjectScope, useShellBack } from '@kb-labs/sdk/studio';
+import { UIFullscreenContainer, useProjectScope, useShellBack } from '@kb-labs/sdk/studio';
 import type {
   AiProposalWire,
   BuiltinStepSchema,
@@ -346,17 +346,6 @@ export default function WorkflowStudioPage({
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const activeTemplateIdFromUrl = searchParams.get('tpl');
-
-  useEffect(() => {
-    if (!isFullscreen) {
-      return;
-    }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [isFullscreen]);
 
   useEffect(() => {
     if (showGallery) {
@@ -1558,10 +1547,10 @@ export default function WorkflowStudioPage({
     'main';
 
   return (
-    <div
-      className={`${styles.studioRoot} ${isFullscreen ? styles.studioRootFullscreen : ''}`}
-      data-testid="workflow-studio-page"
-      data-fullscreen={isFullscreen ? 'true' : 'false'}
+    <UIFullscreenContainer
+      fullscreen={isFullscreen}
+      className={styles.studioRoot}
+      testId="workflow-studio-page"
     >
       <StudioHeader
         workflowId={state.workflowId}
@@ -1783,6 +1772,6 @@ export default function WorkflowStudioPage({
           onClose={() => setRerunModalOpen(false)}
         />
       )}
-    </div>
+    </UIFullscreenContainer>
   );
 }

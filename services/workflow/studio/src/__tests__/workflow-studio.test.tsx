@@ -1,7 +1,25 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+beforeAll(() => {
+  if (typeof window !== 'undefined' && !window.matchMedia) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  }
+});
 import {
   listBuiltinSchemas,
   type AiProposalWire,
@@ -870,9 +888,12 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
       '${{ trigger.data.repository.full_name }}',
     );
 
-    const ttlSelect = screen.getByTestId('pin-ttl-select') as HTMLSelectElement;
-    expect(ttlSelect.value).toBe('24h');
-    fireEvent.change(ttlSelect, { target: { value: '7d' } });
+    const ttlSelect = screen.getByTestId('pin-ttl-select');
+    expect(ttlSelect.textContent).toContain('24h');
+    const ttlCombobox = ttlSelect.querySelector('[role="combobox"]') ?? ttlSelect;
+    fireEvent.mouseDown(ttlCombobox);
+    await waitFor(() => expect(screen.getByText('7d')).toBeTruthy());
+    fireEvent.click(screen.getByText('7d'));
     fireEvent.click(screen.getByTestId('pin-save-btn'));
 
     await waitFor(() => {

@@ -1,5 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useState } from 'react';
+import {
+  UIAlert,
+  UIButton,
+  UIModal,
+  UITag,
+} from '@kb-labs/sdk/studio';
 import type { RerunMode } from '@kb-labs/workflow-contracts/authoring';
 import {
   AlertTriangle,
@@ -7,10 +12,8 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  X,
 } from 'lucide-react';
 import type { RerunCompatibilityResponse } from '../api/authoring-client';
-import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -62,8 +65,6 @@ export const RerunModal: React.FC<RerunModalProps> = ({
   onClose,
 }) => {
   const [mode, setMode] = useState<RerunMode>('rerun_from_here');
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(open, dialogRef, onClose);
 
   useEffect(() => {
     if (open) {
@@ -73,10 +74,6 @@ export const RerunModal: React.FC<RerunModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, runId, selectedNodeId]);
 
-  if (!open) {
-    return null;
-  }
-
   const handleChooseMode = (nextMode: RerunMode) => {
     setMode(nextMode);
     onSelectMode(nextMode);
@@ -85,174 +82,161 @@ export const RerunModal: React.FC<RerunModalProps> = ({
   const reusable = compatibility?.reusableNodeIds ?? [];
   const invalidated = compatibility?.invalidatedNodeIds ?? [];
 
-  const content = (
-    <div
-      ref={dialogRef}
-      tabIndex={-1}
-      className={styles.overlayBackdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('rerun.title')}
-      data-testid="rerun-modal"
+  return (
+    <UIModal
+      open={open}
+      title={t('rerun.title')}
+      description={t('rerun.sourceRun', { runId })}
+      width={560}
+      destroyOnHidden
+      testId="rerun-modal"
+      onCancel={onClose}
+      footer={[
+        <UIButton key="close" onClick={onClose}>
+          {t('save.close')}
+        </UIButton>,
+        <UIButton
+          key="confirm"
+          variant="primary"
+          loading={submitting}
+          disabled={
+            loading ||
+            submitting ||
+            (mode === 'rerun_from_here' && compatibility?.compatible === false)
+          }
+          onClick={() => onConfirm(mode)}
+          data-testid="rerun-confirm-btn"
+        >
+          {submitting ? t('rerun.starting') : t('rerun.confirm')}
+        </UIButton>,
+      ]}
     >
-      <div className={styles.rerunModal}>
-        <div className={styles.drawerHeader}>
-          <div>
-            <strong className={styles.drawerTitle}>{t('rerun.title')}</strong>
-            <div className={styles.inspectorSubtitle}>
-              {t('rerun.sourceRun', { runId })}
-            </div>
-          </div>
-          <button
-            type="button"
-            className={styles.toolBtn}
-            aria-label={t('save.close')}
-            onClick={onClose}
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
+      <div className={styles.rerunBody}>
+        <div className={styles.rerunModeList} role="radiogroup" aria-label={t('rerun.title')}>
+          {RERUN_MODES.map((entry) => {
+            const active = mode === entry.id;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`${styles.rerunModeCard} ${active ? styles.rerunModeCardActive : ''}`}
+                onClick={() => handleChooseMode(entry.id)}
+                data-testid={`rerun-mode-${entry.id}`}
+              >
+                <div className={styles.rerunModeHeader}>
+                  {entry.id === 'replay_original' && <RotateCcw size={13} aria-hidden="true" />}
+                  {entry.id === 'run_again' && <RefreshCw size={13} aria-hidden="true" />}
+                  {entry.id === 'rerun_from_here' && <Play size={13} aria-hidden="true" />}
+                  <span>{t(entry.titleKey)}</span>
+                </div>
+                <div className={styles.rerunModeDesc}>{t(entry.descKey)}</div>
+              </button>
+            );
+          })}
         </div>
 
-        <div className={styles.rerunBody}>
-          <div className={styles.rerunModeList} role="radiogroup" aria-label={t('rerun.title')}>
-            {RERUN_MODES.map((entry) => {
-              const active = mode === entry.id;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`${styles.rerunModeCard} ${active ? styles.rerunModeCardActive : ''}`}
-                  onClick={() => handleChooseMode(entry.id)}
-                  data-testid={`rerun-mode-${entry.id}`}
-                >
-                  <div className={styles.rerunModeHeader}>
-                    {entry.id === 'replay_original' && <RotateCcw size={13} aria-hidden="true" />}
-                    {entry.id === 'run_again' && <RefreshCw size={13} aria-hidden="true" />}
-                    {entry.id === 'rerun_from_here' && <Play size={13} aria-hidden="true" />}
-                    <span>{t(entry.titleKey)}</span>
-                  </div>
-                  <div className={styles.rerunModeDesc}>{t(entry.descKey)}</div>
-                </button>
-              );
-            })}
+        {loading && (
+          <div className={styles.stepSublabel} data-testid="rerun-compat-loading">
+            {t('rerun.checkingCompatibility')}
           </div>
+        )}
 
-          {loading && (
-            <div className={styles.stepSublabel} data-testid="rerun-compat-loading">
-              {t('rerun.checkingCompatibility')}
-            </div>
-          )}
+        {error && (
+          <UIAlert
+            variant="error"
+            showIcon
+            message={error}
+            testId="rerun-compat-error"
+          />
+        )}
 
-          {error && (
-            <div className={styles.errorBox} role="alert" data-testid="rerun-compat-error">
-              {error}
-            </div>
-          )}
+        {successMessage && (
+          <UIAlert
+            variant="success"
+            showIcon
+            message={successMessage}
+            testId="rerun-success-notice"
+          />
+        )}
 
-          {successMessage && (
-            <div className={styles.noticeBox} role="status" data-testid="rerun-success-notice">
-              <CheckCircle2 size={14} aria-hidden="true" />
-              <span>{successMessage}</span>
-            </div>
-          )}
-
-          {compatibility && mode === 'rerun_from_here' && (
-            <div className={styles.rerunCompatBox} data-testid="rerun-compatibility-preview">
-              <div className={styles.rerunCompatRow}>
-                <div className={styles.rerunCompatCol}>
-                  <div className={styles.rerunCompatLabel}>
-                    <CheckCircle2 size={12} aria-hidden="true" className={styles.textSuccess} />
-                    {t('rerun.reusableNodes', { count: reusable.length })}
-                  </div>
-                  {reusable.length === 0 ? (
-                    <div className={styles.stepSublabel}>{t('rerun.none')}</div>
-                  ) : (
-                    <ul className={styles.nodeIdList} data-testid="rerun-reusable-list">
-                      {reusable.map((id) => (
-                        <li key={id} className={styles.nodeIdPillReusable}>
-                          {id}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+        {compatibility && mode === 'rerun_from_here' && (
+          <div className={styles.rerunCompatBox} data-testid="rerun-compatibility-preview">
+            <div className={styles.rerunCompatRow}>
+              <div className={styles.rerunCompatCol}>
+                <div className={styles.rerunCompatLabel}>
+                  <CheckCircle2 size={12} aria-hidden="true" className={styles.textSuccess} />
+                  {t('rerun.reusableNodes', { count: reusable.length })}
                 </div>
-
-                <div className={styles.rerunCompatCol}>
-                  <div className={styles.rerunCompatLabel}>
-                    <AlertTriangle size={12} aria-hidden="true" className={styles.textWarning} />
-                    {t('rerun.invalidatedNodes', { count: invalidated.length })}
-                  </div>
-                  {invalidated.length === 0 ? (
-                    <div className={styles.stepSublabel}>{t('rerun.none')}</div>
-                  ) : (
-                    <ul className={styles.nodeIdList} data-testid="rerun-invalidated-list">
-                      {invalidated.map((id) => (
-                        <li key={id} className={styles.nodeIdPillInvalidated}>
-                          {id}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                {reusable.length === 0 ? (
+                  <div className={styles.stepSublabel}>{t('rerun.none')}</div>
+                ) : (
+                  <ul className={styles.nodeIdList} data-testid="rerun-reusable-list">
+                    {reusable.map((id) => (
+                      <li key={id}>
+                        <UITag variant="success" className={styles.compactTag}>{id}</UITag>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
-              {compatibility.reasons.length > 0 && (
-                <div className={styles.noticeBox} data-testid="rerun-reasons">
-                  {compatibility.reasons.map((r, i) => (
-                    <div key={i}>{r}</div>
-                  ))}
+              <div className={styles.rerunCompatCol}>
+                <div className={styles.rerunCompatLabel}>
+                  <AlertTriangle size={12} aria-hidden="true" className={styles.textWarning} />
+                  {t('rerun.invalidatedNodes', { count: invalidated.length })}
                 </div>
-              )}
-
-              <div className={styles.rerunCheckGrid}>
-                {(
-                  [
-                    ['upstreamDependencies', 'rerun.check.upstream'],
-                    ['inputsMatch', 'rerun.check.inputs'],
-                    ['pluginVersionsMatch', 'rerun.check.versions'],
-                    ['artifactIntegrityMatch', 'rerun.check.integrity'],
-                    ['executionScopeMatch', 'rerun.check.scope'],
-                    ['authorizationValid', 'rerun.check.auth'],
-                  ] as const
-                ).map(([checkKey, labelKey]) => {
-                  const ok = compatibility.checkedChecks[checkKey];
-                  return (
-                    <span
-                      key={checkKey}
-                      className={ok ? styles.checkChipOk : styles.checkChipFail}
-                    >
-                      {t(labelKey)}
-                    </span>
-                  );
-                })}
+                {invalidated.length === 0 ? (
+                  <div className={styles.stepSublabel}>{t('rerun.none')}</div>
+                ) : (
+                  <ul className={styles.nodeIdList} data-testid="rerun-invalidated-list">
+                    {invalidated.map((id) => (
+                      <li key={id}>
+                        <UITag variant="warning" className={styles.compactTag}>{id}</UITag>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
-          )}
-        </div>
 
-        <div className={styles.drawerFooter}>
-          <button type="button" className={styles.toolBtn} onClick={onClose}>
-            {t('save.close')}
-          </button>
-          <button
-            type="button"
-            className={styles.primaryCta}
-            disabled={
-              loading ||
-              submitting ||
-              (mode === 'rerun_from_here' && compatibility?.compatible === false)
-            }
-            onClick={() => onConfirm(mode)}
-            data-testid="rerun-confirm-btn"
-          >
-            {submitting ? t('rerun.starting') : t('rerun.confirm')}
-          </button>
-        </div>
+            {compatibility.reasons.length > 0 && (
+              <UIAlert
+                variant="info"
+                message={compatibility.reasons.map((r, i) => (
+                  <div key={i}>{r}</div>
+                ))}
+                testId="rerun-reasons"
+              />
+            )}
+
+            <div className={styles.rerunCheckGrid}>
+              {(
+                [
+                  ['upstreamDependencies', 'rerun.check.upstream'],
+                  ['inputsMatch', 'rerun.check.inputs'],
+                  ['pluginVersionsMatch', 'rerun.check.versions'],
+                  ['artifactIntegrityMatch', 'rerun.check.integrity'],
+                  ['executionScopeMatch', 'rerun.check.scope'],
+                  ['authorizationValid', 'rerun.check.auth'],
+                ] as const
+              ).map(([checkKey, labelKey]) => {
+                const ok = compatibility.checkedChecks[checkKey];
+                return (
+                  <UITag
+                    key={checkKey}
+                    variant={ok ? 'success' : 'error'}
+                    className={styles.compactTag}
+                  >
+                    {t(labelKey)}
+                  </UITag>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </UIModal>
   );
-
-  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

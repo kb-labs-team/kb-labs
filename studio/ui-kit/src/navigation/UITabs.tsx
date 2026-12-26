@@ -20,9 +20,11 @@ export interface UITabItem {
   /** Tab key */
   key: string;
   /** Tab label */
-  label: string;
+  label: React.ReactNode;
   /** Tab icon */
   icon?: React.ReactNode;
+  /** Optional data-testid placed on the tab label wrapper */
+  testId?: string;
   /** Tab content */
   children: React.ReactNode;
   /** Disabled tab */
@@ -112,18 +114,27 @@ function UITabsInner({
     onChange?.(key);
   };
 
-  const tabItems = items.map((item) => ({
-    key: item.key,
-    label: item.icon ? (
+  const tabItems = items.map((item) => {
+    const labelContent = item.icon ? (
       <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
         {item.icon}
         <span>{item.label}</span>
       </span>
-    ) : item.label,
-    children: item.children,
-    disabled: item.disabled,
-    closable: item.closable,
-  }));
+    ) : (
+      item.label
+    );
+    return {
+      key: item.key,
+      label: item.testId ? (
+        <span data-testid={item.testId}>{labelContent}</span>
+      ) : (
+        labelContent
+      ),
+      children: item.children,
+      disabled: item.disabled,
+      closable: item.closable,
+    };
+  });
 
   const handleEdit = onEdit
     ? (targetKey: string | React.MouseEvent | React.KeyboardEvent, action: 'add' | 'remove') => {

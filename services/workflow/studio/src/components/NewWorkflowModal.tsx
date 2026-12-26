@@ -1,14 +1,18 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useMemo, useState } from 'react';
+import {
+  UIButton,
+  UIField,
+  UIInput,
+  UIModal,
+  UITag,
+} from '@kb-labs/sdk/studio';
 import {
   Clock,
   FileCode2,
   GitPullRequest,
   Puzzle,
   Rocket,
-  X,
 } from 'lucide-react';
-import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -237,11 +241,8 @@ export const NewWorkflowModal: React.FC<NewWorkflowModalProps> = ({
   onClose,
   onConfirm,
 }) => {
-  const dialogRef = useRef<HTMLDivElement>(null);
   const [selectedTemplate, setSelectedTemplate] = useState<StarterTemplateId>('blank');
   const [nameInput, setNameInput] = useState('');
-
-  useDialogFocus(open, dialogRef, onClose);
 
   const previewSlug = useMemo(() => {
     if (nameInput.trim()) {
@@ -255,12 +256,7 @@ export const NewWorkflowModal: React.FC<NewWorkflowModalProps> = ({
     return selectedTemplate === 'blank' ? 'my-workflow' : selectedTemplate;
   }, [nameInput, selectedTemplate]);
 
-  if (!open) {
-    return null;
-  }
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirm = () => {
     const rawName = nameInput.trim() || previewSlug;
     const workflowId = nameInput.trim()
       ? slugifyWorkflowId(nameInput)
@@ -272,101 +268,76 @@ export const NewWorkflowModal: React.FC<NewWorkflowModalProps> = ({
     });
   };
 
-  const content = (
-    <div
-      ref={dialogRef}
-      tabIndex={-1}
-      className={styles.overlayBackdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('newModal.title')}
-      data-testid="new-workflow-modal"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+  return (
+    <UIModal
+      open={open}
+      title={t('newModal.title')}
+      description={t('newModal.subtitle')}
+      width={560}
+      destroyOnHidden
+      testId="new-workflow-modal"
+      onCancel={onClose}
+      footer={[
+        <UIButton key="cancel" onClick={onClose}>
+          {t('newModal.cancel')}
+        </UIButton>,
+        <UIButton
+          key="create"
+          variant="primary"
+          onClick={handleConfirm}
+          data-testid="create-workflow-confirm-btn"
+        >
+          {t('newModal.create')}
+        </UIButton>,
+      ]}
     >
-      <form className={styles.newWorkflowModal} onSubmit={handleSubmit}>
-        <div className={styles.drawerHeader}>
-          <div>
-            <strong className={styles.drawerTitle}>{t('newModal.title')}</strong>
-            <div className={styles.fieldHint} style={{ marginTop: 2 }}>
-              {t('newModal.subtitle')}
-            </div>
+      <div className={styles.newWorkflowBody}>
+        <UIField
+          label={t('newModal.nameLabel')}
+          htmlFor="new-workflow-name-input"
+          hint={t('newModal.filePreview', { path: `.kb/workflows/${previewSlug}.yaml` })}
+        >
+          <UIInput
+            id="new-workflow-name-input"
+            autoFocus
+            placeholder={t('newModal.namePlaceholder')}
+            value={nameInput}
+            onChange={(value) => setNameInput(value)}
+            onPressEnter={handleConfirm}
+            data-testid="new-workflow-name-input"
+          />
+        </UIField>
+
+        <UIField label={t('newModal.templatesLabel')}>
+          <div className={styles.templateGrid} role="radiogroup" aria-label={t('newModal.templatesLabel')}>
+            {STARTER_TEMPLATES.map((tpl) => {
+              const selected = selectedTemplate === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`${styles.templateCard} ${
+                    selected ? styles.templateCardSelected : ''
+                  }`}
+                  onClick={() => setSelectedTemplate(tpl.id)}
+                  data-testid={`template-card-${tpl.id}`}
+                >
+                  <div className={styles.templateCardHeader}>
+                    <span className={styles.templateCardIcon}>{renderTemplateIcon(tpl.id)}</span>
+                    <span className={styles.templateCardTitle}>{t(tpl.titleKey)}</span>
+                  </div>
+                  <span className={styles.templateCardDesc}>{t(tpl.descKey)}</span>
+                  <UITag variant="neutral" className={styles.compactTag}>
+                    {t(tpl.metaKey)}
+                  </UITag>
+                </button>
+              );
+            })}
           </div>
-          <button
-            type="button"
-            className={styles.toolBtn}
-            aria-label={t('save.close')}
-            onClick={onClose}
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className={styles.newWorkflowBody}>
-          <label className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>{t('newModal.nameLabel')}</span>
-            <input
-              type="text"
-              autoFocus
-              className={styles.input}
-              placeholder={t('newModal.namePlaceholder')}
-              value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-              data-testid="new-workflow-name-input"
-            />
-            <span className={styles.fieldHint}>
-              {t('newModal.filePreview', { path: `.kb/workflows/${previewSlug}.yaml` })}
-            </span>
-          </label>
-
-          <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>{t('newModal.templatesLabel')}</span>
-            <div className={styles.templateGrid} role="radiogroup" aria-label={t('newModal.templatesLabel')}>
-              {STARTER_TEMPLATES.map((tpl) => {
-                const selected = selectedTemplate === tpl.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`${styles.templateCard} ${
-                      selected ? styles.templateCardSelected : ''
-                    }`}
-                    onClick={() => setSelectedTemplate(tpl.id)}
-                    data-testid={`template-card-${tpl.id}`}
-                  >
-                    <div className={styles.templateCardHeader}>
-                      <span className={styles.templateCardIcon}>{renderTemplateIcon(tpl.id)}</span>
-                      <span className={styles.templateCardTitle}>{t(tpl.titleKey)}</span>
-                    </div>
-                    <span className={styles.templateCardDesc}>{t(tpl.descKey)}</span>
-                    <span className={styles.templateCardMeta}>{t(tpl.metaKey)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.drawerFooter}>
-          <button type="button" className={styles.toolBtn} onClick={onClose}>
-            {t('newModal.cancel')}
-          </button>
-          <button
-            type="submit"
-            className={styles.primaryCta}
-            data-testid="create-workflow-confirm-btn"
-          >
-            {t('newModal.create')}
-          </button>
-        </div>
-      </form>
-    </div>
+        </UIField>
+      </div>
+    </UIModal>
   );
-
-  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

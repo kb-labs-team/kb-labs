@@ -1,19 +1,25 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  UIAlert,
+  UIButton,
+  UIDrawer,
+  UIField,
+  UIInputTextArea,
+  UISelect,
+  UITag,
+} from '@kb-labs/sdk/studio';
 import type {
   AiGraphPatchOp,
   AiProposalWire,
   DerivedPermissionsSummary,
 } from '@kb-labs/workflow-contracts/authoring';
 import {
-  AlertTriangle,
   Check,
   Edit3,
   Shield,
   Sparkles,
   X,
 } from 'lucide-react';
-import { useDialogFocus } from '../hooks/use-dialog-focus';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -102,9 +108,6 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
   onReviewChange,
   onApproveAndApply,
 }) => {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(open, dialogRef, onClose);
-
   const activeProposal = useMemo(
     () =>
       proposals.find((p) => p.proposalId === activeProposalId) ??
@@ -297,264 +300,27 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
     ),
   );
 
-  const content = (
-    <div
-      ref={dialogRef}
-      tabIndex={-1}
-      className={styles.saveDrawerBackdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('ai.title')}
-      data-testid="ai-proposal-drawer"
-    >
-      <div className={styles.saveDrawer}>
-        <div className={styles.drawerHeader}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sparkles size={15} aria-hidden="true" />
-            <strong className={styles.drawerTitle}>{t('ai.title')}</strong>
-          </div>
-          <button
-            type="button"
-            className={styles.toolBtn}
-            aria-label={t('save.close')}
-            onClick={onClose}
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className={styles.saveDrawerBody}>
-          {error && (
-            <div className={styles.errorBox} role="alert" data-testid="ai-proposal-error">
-              {error}
-            </div>
-          )}
-
-          {proposals.length === 0 ? (
-            <div className={styles.stepSublabel} data-testid="ai-empty-state">
-              {t('ai.empty')}
-            </div>
-          ) : (
-            <>
-              {proposals.length > 1 && (
-                <div className={styles.fieldGroup}>
-                  <label className={styles.fieldLabel} htmlFor="ai-proposal-select">
-                    {t('ai.selectProposal')}
-                  </label>
-                  <select
-                    id="ai-proposal-select"
-                    className={styles.select}
-                    value={activeProposal?.proposalId ?? ''}
-                    onChange={(e) => onSelectProposal(e.target.value)}
-                  >
-                    {proposals.map((p) => (
-                      <option key={p.proposalId} value={p.proposalId}>
-                        {p.proposalId} · {p.status} · r{p.revision}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {activeProposal && (
-                <>
-                  <div className={styles.aiSummaryBar} data-testid="ai-diff-summary">
-                    <span className={styles.diffCountAdd}>
-                      +{counts.added} {t('ai.badge.added')}
-                    </span>
-                    <span className={styles.diffCountMod}>
-                      ~{counts.modified} {t('ai.badge.modified')}
-                    </span>
-                    <span className={styles.diffCountRem}>
-                      −{counts.removed} {t('ai.badge.removed')}
-                    </span>
-                    <span className={styles.provenancePill} data-testid="ai-proposal-digest">
-                      {activeProposal.proposalDigest.slice(0, 12)}
-                    </span>
-                  </div>
-
-                  {approvalInvalidated && (
-                    <div
-                      className={styles.noticeBox}
-                      role="status"
-                      data-testid="ai-tweak-invalidated-warning"
-                    >
-                      <AlertTriangle size={14} aria-hidden="true" />
-                      <span>{t('ai.tweakInvalidatedWarning')}</span>
-                    </div>
-                  )}
-
-                  {depBlockMessage && (
-                    <div
-                      className={styles.errorBox}
-                      role="alert"
-                      data-testid="ai-dependency-block-error"
-                    >
-                      {depBlockMessage}
-                    </div>
-                  )}
-
-                  <div className={styles.aiOpList}>
-                    {activeProposal.ops.map((op) => {
-                      const diffKind = classifyOpDiffKind(op);
-                      const isAccepted = acceptedNodeIds.includes(op.targetNodeId);
-                      const isRejected = rejectedNodeIds.includes(op.targetNodeId);
-                      const rejectedDeps = getRejectedDepIds(op);
-                      const isBlocked = rejectedDeps.length > 0;
-
-                      return (
-                        <div
-                          key={op.opId}
-                          className={`${styles.aiOpCard} ${
-                            diffKind === 'added'
-                              ? styles.aiOpAdded
-                              : diffKind === 'removed'
-                                ? styles.aiOpRemoved
-                                : styles.aiOpModified
-                          }`}
-                          data-testid={`ai-op-${op.opId}`}
-                        >
-                          <div className={styles.aiOpHeader}>
-                            <span
-                              className={
-                                diffKind === 'added'
-                                  ? styles.diffBadgeAdd
-                                  : diffKind === 'removed'
-                                    ? styles.diffBadgeRem
-                                    : styles.diffBadgeMod
-                              }
-                            >
-                              {diffKind === 'added'
-                                ? `+ ${t('ai.badge.added')}`
-                                : diffKind === 'removed'
-                                  ? `− ${t('ai.badge.removed')}`
-                                  : `~ ${t('ai.badge.modified')}`}
-                            </span>
-                            <span className={styles.inputMono} style={{ fontSize: 11 }}>
-                              {op.targetNodeId}
-                            </span>
-                          </div>
-
-                          <div className={styles.aiOpSummary}>{op.summary}</div>
-
-                          {op.dependsOnOpIds.length > 0 && (
-                            <div className={styles.stepSublabel}>
-                              {t('ai.dependsOn', { deps: op.dependsOnOpIds.join(', ') })}
-                            </div>
-                          )}
-
-                          {tweakingOpId === op.opId && (
-                            <div className={styles.fieldGroup}>
-                              <textarea
-                                className={`${styles.textarea} ${styles.inputMono}`}
-                                rows={4}
-                                value={tweakText}
-                                onChange={(e) => setTweakText(e.target.value)}
-                                data-testid={`ai-tweak-input-${op.opId}`}
-                              />
-                              {tweakError && (
-                                <div className={styles.errorBox} role="alert">
-                                  {tweakError}
-                                </div>
-                              )}
-                              <div style={{ display: 'flex', gap: 6 }}>
-                                <button
-                                  type="button"
-                                  className={styles.toolBtn}
-                                  onClick={() => handleSaveTweak(op)}
-                                  data-testid={`ai-tweak-save-${op.opId}`}
-                                >
-                                  {t('ai.saveTweak')}
-                                </button>
-                                <button
-                                  type="button"
-                                  className={styles.toolBtn}
-                                  onClick={() => {
-                                    setTweakingOpId(null);
-                                    setTweakError(null);
-                                  }}
-                                >
-                                  {t('save.close')}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-
-                          <div className={styles.aiOpActions}>
-                            <button
-                              type="button"
-                              className={`${styles.toolBtn} ${isAccepted ? styles.toolBtnActive : ''}`}
-                              aria-pressed={isAccepted}
-                              aria-disabled={isBlocked ? 'true' : undefined}
-                              onClick={() => handleAccept(op)}
-                              data-testid={`ai-accept-${op.opId}`}
-                            >
-                              <Check size={12} aria-hidden="true" />
-                              {t('ai.accept')}
-                            </button>
-                            <button
-                              type="button"
-                              className={`${styles.toolBtn} ${isRejected ? styles.toolBtnActive : ''}`}
-                              aria-pressed={isRejected}
-                              onClick={() => handleReject(op)}
-                              data-testid={`ai-reject-${op.opId}`}
-                            >
-                              <X size={12} aria-hidden="true" />
-                              {t('ai.reject')}
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.toolBtn}
-                              onClick={() => handleStartTweak(op)}
-                              data-testid={`ai-tweak-${op.opId}`}
-                            >
-                              <Edit3 size={12} aria-hidden="true" />
-                              {t('ai.tweak')}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <section
-                    className={styles.aiPermissionsBox}
-                    aria-label={t('save.permissionsTitle')}
-                    data-testid="ai-recalculated-permissions"
-                  >
-                    <div className={styles.aiPermissionsTitle}>
-                      <Shield size={13} aria-hidden="true" />
-                      {t('save.permissionsTitle')}
-                    </div>
-                    {recalculatedPermissions.length === 0 ? (
-                      <div className={styles.stepSublabel}>{t('save.permissionsNone')}</div>
-                    ) : (
-                      <div className={styles.chipBar}>
-                        {recalculatedPermissions.map((cap) => (
-                          <span key={cap} className={styles.metaBadge}>
-                            {cap}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    <div className={styles.stepSublabel} style={{ marginTop: 6 }}>
-                      {t('ai.draftOnlyHint')}
-                    </div>
-                  </section>
-                </>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className={styles.drawerFooter}>
-          <button type="button" className={styles.toolBtn} onClick={onClose}>
-            {t('save.close')}
-          </button>
+  return (
+    <UIDrawer
+      open={open}
+      onClose={onClose}
+      destroyOnHidden
+      placement="right"
+      width={500}
+      mobileBottomSheet
+      title={
+        <span className={styles.inlineTitle}>
+          <Sparkles size={15} aria-hidden="true" />
+          {t('ai.title')}
+        </span>
+      }
+      footer={
+        <div className={styles.drawerFooterActions}>
+          <UIButton onClick={onClose}>{t('save.close')}</UIButton>
           {activeProposal && (
-            <button
-              type="button"
-              className={styles.primaryCta}
+            <UIButton
+              variant="primary"
+              loading={submitting}
               disabled={
                 submitting ||
                 !hasAccepted ||
@@ -572,12 +338,223 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
               data-testid="ai-approve-apply-btn"
             >
               {t('ai.approveApply')}
-            </button>
+            </UIButton>
           )}
         </div>
-      </div>
-    </div>
-  );
+      }
+    >
+      <div className={styles.saveDrawerBody} data-testid="ai-proposal-drawer">
+        {error && (
+          <UIAlert variant="error" showIcon message={error} testId="ai-proposal-error" />
+        )}
 
-  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
+        {proposals.length === 0 ? (
+          <div className={styles.stepSublabel} data-testid="ai-empty-state">
+            {t('ai.empty')}
+          </div>
+        ) : (
+          <>
+            {proposals.length > 1 && (
+              <UIField label={t('ai.selectProposal')} htmlFor="ai-proposal-select">
+                <UISelect
+                  id="ai-proposal-select"
+                  size="sm"
+                  fullWidth
+                  value={activeProposal?.proposalId ?? ''}
+                  onChange={(value) => onSelectProposal(String(value))}
+                  options={proposals.map((p) => ({
+                    value: p.proposalId,
+                    label: `${p.proposalId} · ${p.status} · r${p.revision}`,
+                  }))}
+                />
+              </UIField>
+            )}
+
+            {activeProposal && (
+              <>
+                <div className={styles.aiSummaryBar} data-testid="ai-diff-summary">
+                  <UITag variant="success" className={styles.compactTag}>
+                    +{counts.added} {t('ai.badge.added')}
+                  </UITag>
+                  <UITag variant="warning" className={styles.compactTag}>
+                    ~{counts.modified} {t('ai.badge.modified')}
+                  </UITag>
+                  <UITag variant="error" className={styles.compactTag}>
+                    −{counts.removed} {t('ai.badge.removed')}
+                  </UITag>
+                  <UITag className={styles.monoTag} data-testid="ai-proposal-digest">
+                    {activeProposal.proposalDigest.slice(0, 12)}
+                  </UITag>
+                </div>
+
+                {approvalInvalidated && (
+                  <UIAlert
+                    variant="warning"
+                    showIcon
+                    message={t('ai.tweakInvalidatedWarning')}
+                    testId="ai-tweak-invalidated-warning"
+                  />
+                )}
+
+                {depBlockMessage && (
+                  <UIAlert
+                    variant="error"
+                    showIcon
+                    message={depBlockMessage}
+                    testId="ai-dependency-block-error"
+                  />
+                )}
+
+                <div className={styles.aiOpList}>
+                  {activeProposal.ops.map((op) => {
+                    const diffKind = classifyOpDiffKind(op);
+                    const isAccepted = acceptedNodeIds.includes(op.targetNodeId);
+                    const isRejected = rejectedNodeIds.includes(op.targetNodeId);
+                    const rejectedDeps = getRejectedDepIds(op);
+                    const isBlocked = rejectedDeps.length > 0;
+
+                    return (
+                      <div
+                        key={op.opId}
+                        className={`${styles.aiOpCard} ${
+                          diffKind === 'added'
+                            ? styles.aiOpAdded
+                            : diffKind === 'removed'
+                              ? styles.aiOpRemoved
+                              : styles.aiOpModified
+                        }`}
+                        data-testid={`ai-op-${op.opId}`}
+                      >
+                        <div className={styles.aiOpHeader}>
+                          <UITag
+                            variant={
+                              diffKind === 'added'
+                                ? 'success'
+                                : diffKind === 'removed'
+                                  ? 'error'
+                                  : 'warning'
+                            }
+                            className={styles.compactTag}
+                          >
+                            {diffKind === 'added'
+                              ? `+ ${t('ai.badge.added')}`
+                              : diffKind === 'removed'
+                                ? `− ${t('ai.badge.removed')}`
+                                : `~ ${t('ai.badge.modified')}`}
+                          </UITag>
+                          <span className={styles.inputMono} style={{ fontSize: 11 }}>
+                            {op.targetNodeId}
+                          </span>
+                        </div>
+
+                        <div className={styles.aiOpSummary}>{op.summary}</div>
+
+                        {op.dependsOnOpIds.length > 0 && (
+                          <div className={styles.stepSublabel}>
+                            {t('ai.dependsOn', { deps: op.dependsOnOpIds.join(', ') })}
+                          </div>
+                        )}
+
+                        {tweakingOpId === op.opId && (
+                          <div className={styles.stackSm}>
+                            <UIInputTextArea
+                              size="sm"
+                              className={styles.inputMono}
+                              rows={4}
+                              value={tweakText}
+                              onChange={(e) => setTweakText(e.target.value)}
+                              data-testid={`ai-tweak-input-${op.opId}`}
+                            />
+                            {tweakError && (
+                              <UIAlert variant="error" showIcon message={tweakError} />
+                            )}
+                            <div className={styles.inlineActions}>
+                              <UIButton
+                                size="sm"
+                                variant="primary"
+                                onClick={() => handleSaveTweak(op)}
+                                data-testid={`ai-tweak-save-${op.opId}`}
+                              >
+                                {t('ai.saveTweak')}
+                              </UIButton>
+                              <UIButton
+                                size="sm"
+                                onClick={() => {
+                                  setTweakingOpId(null);
+                                  setTweakError(null);
+                                }}
+                              >
+                                {t('save.close')}
+                              </UIButton>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className={styles.aiOpActions}>
+                          <UIButton
+                            size="sm"
+                            variant={isAccepted ? 'primary' : 'default'}
+                            icon={<Check size={12} aria-hidden="true" />}
+                            aria-pressed={isAccepted}
+                            aria-disabled={isBlocked ? 'true' : undefined}
+                            onClick={() => handleAccept(op)}
+                            data-testid={`ai-accept-${op.opId}`}
+                          >
+                            {t('ai.accept')}
+                          </UIButton>
+                          <UIButton
+                            size="sm"
+                            danger={isRejected}
+                            icon={<X size={12} aria-hidden="true" />}
+                            aria-pressed={isRejected}
+                            onClick={() => handleReject(op)}
+                            data-testid={`ai-reject-${op.opId}`}
+                          >
+                            {t('ai.reject')}
+                          </UIButton>
+                          <UIButton
+                            size="sm"
+                            icon={<Edit3 size={12} aria-hidden="true" />}
+                            onClick={() => handleStartTweak(op)}
+                            data-testid={`ai-tweak-${op.opId}`}
+                          >
+                            {t('ai.tweak')}
+                          </UIButton>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <section
+                  className={styles.aiPermissionsBox}
+                  aria-label={t('save.permissionsTitle')}
+                  data-testid="ai-recalculated-permissions"
+                >
+                  <div className={styles.aiPermissionsTitle}>
+                    <Shield size={13} aria-hidden="true" />
+                    {t('save.permissionsTitle')}
+                  </div>
+                  {recalculatedPermissions.length === 0 ? (
+                    <div className={styles.stepSublabel}>{t('save.permissionsNone')}</div>
+                  ) : (
+                    <div className={styles.chipBar}>
+                      {recalculatedPermissions.map((cap) => (
+                        <UITag key={cap} variant="neutral" className={styles.compactTag}>
+                          {cap}
+                        </UITag>
+                      ))}
+                    </div>
+                  )}
+                  <div className={styles.stepSublabel} style={{ marginTop: 6 }}>
+                    {t('ai.draftOnlyHint')}
+                  </div>
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </UIDrawer>
+  );
 };
