@@ -3,13 +3,14 @@ import { ChevronDown, ChevronRight, PanelRightOpen } from 'lucide-react';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
 import type { LogRecord } from '@kb-labs/studio-data-client';
+import { formatInlineLogError, normalizeLogError, safeJsonStringify } from '../utils/log-error';
 import styles from './LogRow.module.css';
 
 const LEVEL_COLORS: Record<string, string> = {
-  fatal: 'var(--error)',
-  error: 'var(--error)',
-  warn: 'var(--warning)',
-  info: 'var(--info)',
+  fatal: 'var(--error-text, var(--error))',
+  error: 'var(--error-text, var(--error))',
+  warn: 'var(--warning-text, var(--warning))',
+  info: 'var(--info-text, var(--info))',
   debug: 'var(--text-tertiary)',
   trace: 'var(--text-tertiary)',
 };
@@ -35,14 +36,15 @@ function formatTimeWithMs(timestamp: string): string {
 
 export interface LogRowProps {
   log: LogRecord;
+  active?: boolean;
   onInspect?: (log: LogRecord) => void;
 }
 
 /**
- * Compact log row — click or press Enter to expand inline JSON (S-270.7).
+ * Compact log row — click or press Enter/Space to expand inline JSON (S-270.7).
  * Mutes debug/trace lines so info, warn, and error entries stand out naturally.
  */
-export function LogRow({ log, onInspect }: LogRowProps) {
+export function LogRow({ log, active = false, onInspect }: LogRowProps) {
   const { t } = useLocale();
   const [expanded, setExpanded] = useState(false);
   const levelKey = String(log.level ?? 'info').toLowerCase();
@@ -52,6 +54,8 @@ export function LogRow({ log, onInspect }: LogRowProps) {
   const reasonCode = typeof log.reasonCode === 'string' && log.reasonCode ? log.reasonCode : undefined;
   const isQuietLevel = levelKey === 'debug' || levelKey === 'trace';
   const isErrorLevel = levelKey === 'error' || levelKey === 'fatal';
+  const normalizedError = normalizeLogError(log.err ?? log.error);
+  const inlineError = formatInlineLogError(normalizedError);
 
   const messageClass = [
     styles.message,
@@ -60,34 +64,21 @@ export function LogRow({ log, onInspect }: LogRowProps) {
     .filter(Boolean)
     .join(' ');
 
-  const jsonString = useMemo(() => {
-    try {
-      return JSON.stringify(log, null, 2);
-    } catch {
-      return JSON.stringify(
-        {
-          ...log,
-          err: log.err
-            ? {
-                name: String(log.err.name || 'Error'),
-                message: String(log.err.message || ''),
-                stack: String(log.err.stack || '').split('\n').slice(0, 10).join('\n'),
-              }
-            : undefined,
-        },
-        null,
-        2,
-      );
-    }
-  }, [log]);
+  const jsonString = useMemo(() => safeJsonStringify(log, 2), [log]);
+
+  const handleToggle = () => setExpanded((v) => !v);
 
   return (
-    <div className={styles.rowWrap}>
+    <div
+      className={styles.rowWrap}
+      data-active={active ? 'true' : undefined}
+      data-expanded={expanded ? 'true' : undefined}
+    >
       <div className={styles.rowLine}>
-        <UIButton
-          variant="text"
+        <button
+          type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={handleToggle}
           className={styles.rowButton}
         >
           {expanded ? (
@@ -107,9 +98,9 @@ export function LogRow({ log, onInspect }: LogRowProps) {
           {reasonCode && <span className={styles.reasonBadge}>{reasonCode}</span>}
           <span className={messageClass}>
             {String(log.msg || t('observability.logRow.noMessage', undefined, '(no message)'))}
-            {log.err ? ` (${String(log.err.name || 'Error')})` : ''}
+            {inlineError ? ` (${inlineError})` : ''}
           </span>
-        </UIButton>
+        </button>
 
         {onInspect && (
           <UIButton

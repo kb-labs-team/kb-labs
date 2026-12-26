@@ -29,8 +29,21 @@ import type {
   IncidentsListResponse,
   IncidentDetailResponse,
   IncidentAnalysisResponse,
+  StreamConnectionStatus,
 } from '../contracts/observability';
 import { parsePrometheusMetrics } from './prometheus-metrics-parser';
+
+function extractHttpStatus(error: unknown): number {
+  if (error && typeof error === 'object') {
+    const rec = error as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } };
+    if (typeof rec.status === 'number') return rec.status;
+    if (typeof rec.statusCode === 'number') return rec.statusCode;
+    if (rec.response && typeof rec.response.status === 'number') return rec.response.status;
+  }
+  return 500;
+}
+
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
 
 /**
  * HTTP implementation of ObservabilityDataSource
@@ -112,41 +125,73 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
 
   subscribeToSystemEvents(
     onEvent: (event: SystemEvent) => void,
-    onError: (error: Error) => void
+    onError: (error: Error) => void,
+    onStatus?: (status: StreamConnectionStatus) => void,
   ): () => void {
     if (!this.projectId) {
+      onStatus?.('error');
       onError(new Error('Select a project to view project events.'));
       return () => {};
     }
     const baseUrl = this.client.getGatewayBaseUrl();
-    const eventSource = new EventSource(`${baseUrl}${this.path('/events/registry')}`);
+    const url = `${baseUrl}${this.path('/events/registry')}`;
 
-    eventSource.addEventListener('registry', (e) => {
-      try {
-        const event = JSON.parse(e.data) as SystemEvent;
-        onEvent(event);
-      } catch (err) {
-        console.error('Failed to parse registry event:', err);
-      }
-    });
+    let closed = false;
+    let attempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let eventSource: EventSource | null = null;
 
-    eventSource.addEventListener('health', (e) => {
-      try {
-        const event = JSON.parse(e.data) as SystemEvent;
-        onEvent(event);
-      } catch (err) {
-        console.error('Failed to parse health event:', err);
-      }
-    });
+    const connect = () => {
+      if (closed) {return;}
+      onStatus?.(attempt === 0 ? 'connecting' : 'reconnecting');
+      const source = new EventSource(url);
+      eventSource = source;
 
-    eventSource.onerror = () => {
-      onError(new Error('Connection to event stream failed'));
-      eventSource.close();
+      source.onopen = () => {
+        if (closed) {return;}
+        attempt = 0;
+        onStatus?.('connected');
+      };
+
+      source.addEventListener('registry', (e) => {
+        try {
+          const event = JSON.parse(e.data) as SystemEvent;
+          onEvent(event);
+        } catch (err) {
+          console.error('Failed to parse registry event:', err);
+        }
+      });
+
+      source.addEventListener('health', (e) => {
+        try {
+          const event = JSON.parse(e.data) as SystemEvent;
+          onEvent(event);
+        } catch (err) {
+          console.error('Failed to parse health event:', err);
+        }
+      });
+
+      source.onerror = () => {
+        source.close();
+        if (closed) {return;}
+        const delayMs = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)]!;
+        attempt += 1;
+        onStatus?.(attempt <= 1 ? 'reconnecting' : 'error');
+        onError(new Error('Connection to event stream failed'));
+        retryTimer = setTimeout(connect, delayMs);
+      };
     };
 
-    // Return cleanup function
+    connect();
+
     return () => {
-      eventSource.close();
+      closed = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      eventSource?.close();
+      onStatus?.('closed');
     };
   }
 
@@ -190,8 +235,10 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
     onError: (error: Error) => void,
     filters?: LogQuery,
     onOpen?: () => void,
+    onStatus?: (status: StreamConnectionStatus) => void,
   ): () => void {
     if (!this.projectId) {
+      onStatus?.('error');
       onError(new Error('Select a project to view project logs.'));
       return () => {};
     }
@@ -199,6 +246,7 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
     const params = new URLSearchParams();
     if (filters?.level) {params.append('level', filters.level);}
     if (filters?.plugin) {params.append('plugin', filters.plugin);}
+    if (filters?.service) {params.append('service', filters.service);}
     if (filters?.nodeId) {params.append('nodeId', filters.nodeId);}
     if (filters?.traceId) {params.append('traceId', filters.traceId);}
     if (filters?.requestId) {params.append('requestId', filters.requestId);}
@@ -214,29 +262,69 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       ? `${streamBase}/logs/stream?${queryString}`
       : `${streamBase}/logs/stream`;
 
-    const eventSource = new EventSource(url);
+    let closed = false;
+    let attempt = 0;
+    let lastEventId: string | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let eventSource: EventSource | null = null;
 
-    eventSource.onopen = () => {
-      onOpen?.();
-    };
-
-    eventSource.addEventListener('log', (e) => {
-      try {
-        const log = JSON.parse(e.data) as LogRecord;
-        onLog(log);
-      } catch (err) {
-        console.error('Failed to parse log event:', err);
+    const connect = () => {
+      if (closed) {return;}
+      onStatus?.(attempt === 0 ? 'connecting' : 'reconnecting');
+      const connectParams = new URLSearchParams(params);
+      if (lastEventId) {
+        connectParams.set('lastEventId', lastEventId);
       }
-    });
+      const qs = connectParams.toString();
+      const connectUrl = qs ? `${streamBase}/logs/stream?${qs}` : url;
+      const source = new EventSource(connectUrl);
+      eventSource = source;
 
-    eventSource.onerror = () => {
-      onError(new Error('Connection to log stream failed'));
-      eventSource.close();
+      source.onopen = () => {
+        if (closed) {return;}
+        attempt = 0;
+        onStatus?.('connected');
+        onOpen?.();
+      };
+
+      source.addEventListener('log', (e) => {
+        if (e.lastEventId) {
+          lastEventId = e.lastEventId;
+        }
+        try {
+          const log = JSON.parse(e.data) as LogRecord;
+          onLog(log);
+        } catch (err) {
+          console.error('Failed to parse log event:', err);
+        }
+      });
+
+      source.onerror = () => {
+        if (closed) {return;}
+        if (source.readyState === EventSource.CONNECTING) {
+          // Let native EventSource auto-reconnect with Last-Event-ID preserved.
+          onStatus?.('reconnecting');
+          return;
+        }
+        source.close();
+        const delayMs = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)]!;
+        attempt += 1;
+        onStatus?.(attempt <= 1 ? 'reconnecting' : 'error');
+        onError(new Error('Connection to log stream failed'));
+        retryTimer = setTimeout(connect, delayMs);
+      };
     };
 
-    // Return cleanup function
+    connect();
+
     return () => {
-      eventSource.close();
+      closed = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      eventSource?.close();
+      onStatus?.('closed');
     };
   }
 
@@ -263,15 +351,17 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
         params.append('includeRelated', 'true');
       }
 
+      const encodedId = encodeURIComponent(id);
       const queryString = params.toString();
-      const url = this.path(queryString ? `/logs/${id}?${queryString}` : `/logs/${id}`);
+      const url = this.path(queryString ? `/logs/${encodedId}?${queryString}` : `/logs/${encodedId}`);
 
       return await this.fetch<{ log: LogRecord; related?: LogRecord[] }>(url);
     } catch (error) {
+      const status = extractHttpStatus(error);
       throw new KBError(
-        'LOG_FETCH_FAILED',
-        'Failed to fetch log',
-        500,
+        status === 404 ? 'LOG_NOT_FOUND' : 'LOG_FETCH_FAILED',
+        status === 404 ? 'Log not found' : 'Failed to fetch log',
+        status,
         error
       );
     }
@@ -280,13 +370,14 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
   async getRelatedLogs(id: string): Promise<{ total: number; logs: LogRecord[]; correlationKeys: Record<string, unknown> }> {
     try {
       return await this.fetch<{ total: number; logs: LogRecord[]; correlationKeys: Record<string, unknown> }>(
-        this.path(`/logs/${id}/related`)
+        this.path(`/logs/${encodeURIComponent(id)}/related`)
       );
     } catch (error) {
+      const status = extractHttpStatus(error);
       throw new KBError(
-        'RELATED_LOGS_FETCH_FAILED',
-        'Failed to fetch related logs',
-        500,
+        status === 404 ? 'LOG_NOT_FOUND' : 'RELATED_LOGS_FETCH_FAILED',
+        status === 404 ? 'Log not found' : 'Failed to fetch related logs',
+        status,
         error
       );
     }

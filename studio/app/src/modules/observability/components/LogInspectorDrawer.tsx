@@ -1,19 +1,28 @@
 import * as React from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { useCan } from '@/auth/auth-provider';
 import {
   UIButton,
+  UICodeBlock,
   UICopyButton,
   UIDrawer,
   UIEmptyState,
+  UIErrorState,
   UIInput,
   UISkeleton,
   UITabs,
   UITag,
 } from '@kb-labs/studio-ui-kit';
 import type { LogRecord, ObservabilityDataSource } from '@kb-labs/studio-data-client';
+import {
+  buildMiniTrace,
+  classifyRelatedLogs,
+  normalizeLogError,
+  safeJsonStringify,
+  windowMiniTrace,
+} from '../utils/log-error';
 import styles from './LogInspectorDrawer.module.css';
 
 export type LogFilterKey = 'plugin' | 'service' | 'nodeId' | 'traceId' | 'requestId' | 'executionId' | 'runId' | 'reasonCode';
@@ -34,15 +43,22 @@ function formatExactTime(timestamp: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
 
-const CORRELATION_FIELDS: Array<{ key: LogFilterKey; label: string; read: (log: LogRecord) => unknown }> = [
-  { key: 'nodeId', label: 'nodeId', read: (l) => l.nodeId },
-  { key: 'service', label: 'serviceId', read: (l) => l.serviceId },
-  { key: 'plugin', label: 'plugin', read: (l) => l.plugin },
-  { key: 'reasonCode', label: 'reasonCode', read: (l) => l.reasonCode },
-  { key: 'traceId', label: 'traceId', read: (l) => l.traceId ?? l.trace },
-  { key: 'requestId', label: 'requestId', read: (l) => l.requestId },
-  { key: 'executionId', label: 'executionId', read: (l) => l.executionId },
-  { key: 'runId', label: 'runId', read: (l) => l.runId },
+function formatTimeOnly(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
+const CORRELATION_FIELDS: Array<{ key: LogFilterKey; labelKey: string; fallbackLabel: string; read: (log: LogRecord) => unknown }> = [
+  { key: 'nodeId', labelKey: 'observability.inspector.fieldNodeId', fallbackLabel: 'nodeId', read: (l) => l.nodeId },
+  { key: 'service', labelKey: 'observability.inspector.fieldServiceId', fallbackLabel: 'serviceId', read: (l) => l.serviceId },
+  { key: 'plugin', labelKey: 'observability.inspector.fieldPlugin', fallbackLabel: 'plugin', read: (l) => l.plugin },
+  { key: 'reasonCode', labelKey: 'observability.inspector.fieldReasonCode', fallbackLabel: 'reasonCode', read: (l) => l.reasonCode },
+  { key: 'traceId', labelKey: 'observability.inspector.fieldTraceId', fallbackLabel: 'traceId', read: (l) => l.traceId ?? l.trace },
+  { key: 'requestId', labelKey: 'observability.inspector.fieldRequestId', fallbackLabel: 'requestId', read: (l) => l.requestId },
+  { key: 'executionId', labelKey: 'observability.inspector.fieldExecutionId', fallbackLabel: 'executionId', read: (l) => l.executionId },
+  { key: 'runId', labelKey: 'observability.inspector.fieldRunId', fallbackLabel: 'runId', read: (l) => l.runId },
 ];
 
 export function LogInspectorDrawer({
@@ -54,29 +70,47 @@ export function LogInspectorDrawer({
   onApplyFilter,
 }: LogInspectorDrawerProps) {
   const { t } = useLocale();
+  const navigate = useNavigate();
   const canViewNodes = useCan(PERMISSIONS.PLATFORM_SETTINGS_READ);
   const [fieldSearch, setFieldSearch] = React.useState('');
   const [stackOpen, setStackOpen] = React.useState(true);
+  const [activeTab, setActiveTab] = React.useState('details');
   const [related, setRelated] = React.useState<LogRecord[]>([]);
   const [relatedLoading, setRelatedLoading] = React.useState(false);
+  const [relatedError, setRelatedError] = React.useState<Error | null>(null);
+  const [relatedRetrySeq, setRelatedRetrySeq] = React.useState(0);
+  const [showAllRelated, setShowAllRelated] = React.useState(false);
+
+  // Reset per-log ephemeral UI state when switching rows or closing drawer
+  React.useEffect(() => {
+    setFieldSearch('');
+    setStackOpen(true);
+    setActiveTab('details');
+    setShowAllRelated(false);
+  }, [log?.id, log?.time, open]);
 
   React.useEffect(() => {
     if (!open || !log?.id) {
       setRelated([]);
+      setRelatedError(null);
       return;
     }
     let cancelled = false;
     setRelatedLoading(true);
+    setRelatedError(null);
     source
       .getLog(log.id, true)
       .then((res) => {
         if (!cancelled) {
-          const payload = (res as { data?: { related?: LogRecord[] }; related?: LogRecord[] });
+          const payload = res as { data?: { related?: LogRecord[] }; related?: LogRecord[] };
           setRelated(payload.related ?? payload.data?.related ?? []);
         }
       })
-      .catch(() => {
-        if (!cancelled) setRelated([]);
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setRelated([]);
+          setRelatedError(err instanceof Error ? err : new Error(String(err)));
+        }
       })
       .finally(() => {
         if (!cancelled) setRelatedLoading(false);
@@ -84,16 +118,36 @@ export function LogInspectorDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, log?.id, source]);
+  }, [open, log?.id, source, relatedRetrySeq]);
 
   const jsonString = React.useMemo(() => {
     if (!log) return '';
-    try {
-      return JSON.stringify(log, null, 2);
-    } catch {
-      return String(log.msg ?? '');
-    }
+    return safeJsonStringify(log, 2);
   }, [log]);
+
+  const miniTrace = React.useMemo(() => {
+    if (!log) return [];
+    return buildMiniTrace(log, related);
+  }, [log, related]);
+
+  const relatedClassification = React.useMemo(() => {
+    if (!log || related.length === 0) {
+      return { mode: 'surrounding' as const, sharedService: undefined };
+    }
+    return classifyRelatedLogs(log, related);
+  }, [log, related]);
+
+  const isRelatedWindowable =
+    relatedClassification.mode === 'surrounding'
+      ? miniTrace.length > 11
+      : miniTrace.length > 20;
+
+  const displayedTrace = React.useMemo(() => {
+    if (showAllRelated || !isRelatedWindowable) {
+      return { items: miniTrace, hiddenBefore: 0, hiddenAfter: 0 };
+    }
+    return windowMiniTrace(miniTrace, (m) => m.isAnchor, 4);
+  }, [miniTrace, showAllRelated, isRelatedWindowable]);
 
   if (!log) {
     return (
@@ -113,27 +167,38 @@ export function LogInspectorDrawer({
     );
   }
 
-  const errorDetails = (log.err ?? log.error) as
-    | { name?: string; message?: string; stack?: string; code?: string }
-    | undefined;
+  const errorDetails = normalizeLogError(log.err ?? log.error);
   const levelUpper = String(log.level ?? 'info').toUpperCase();
   const correlationEntries = CORRELATION_FIELDS.map((def) => ({
     ...def,
+    label: t(def.labelKey, undefined, def.fallbackLabel),
     value: def.read(log),
   })).filter((entry): entry is typeof entry & { value: string | number } =>
     entry.value !== undefined && entry.value !== null && String(entry.value).length > 0,
   );
 
   const extraEntries: Array<[string, string]> = [];
-  if (typeof log.operation === 'string' && log.operation) extraEntries.push(['operation', log.operation]);
-  if (typeof log.diagnosticDomain === 'string' && log.diagnosticDomain) extraEntries.push(['diagnosticDomain', log.diagnosticDomain]);
-  if (typeof log.durationMs === 'number') extraEntries.push(['durationMs', `${log.durationMs} ms`]);
-  if (typeof log.statusCode === 'number') extraEntries.push(['statusCode', String(log.statusCode)]);
+  if (typeof log.operation === 'string' && log.operation) {
+    extraEntries.push([t('observability.inspector.contextOperation', undefined, 'operation'), log.operation]);
+  }
+  if (typeof log.diagnosticDomain === 'string' && log.diagnosticDomain) {
+    extraEntries.push([t('observability.inspector.contextDomain', undefined, 'diagnosticDomain'), log.diagnosticDomain]);
+  }
+  if (typeof log.durationMs === 'number') {
+    extraEntries.push([
+      t('observability.inspector.contextDuration', undefined, 'duration'),
+      t('observability.inspector.durationMsValue', { value: log.durationMs }, '{value} ms'),
+    ]);
+  }
+  if (typeof log.statusCode === 'number') {
+    extraEntries.push([t('observability.inspector.contextStatusCode', undefined, 'statusCode'), String(log.statusCode)]);
+  }
 
   const allEntries = Object.entries(log).filter(([k, v]) => {
     if (!fieldSearch.trim()) return true;
     const q = fieldSearch.toLowerCase();
-    return k.toLowerCase().includes(q) || String(typeof v === 'object' ? JSON.stringify(v) : v).toLowerCase().includes(q);
+    const serialized = typeof v === 'object' && v !== null ? safeJsonStringify(v, 0) : String(v);
+    return k.toLowerCase().includes(q) || serialized.toLowerCase().includes(q);
   });
 
   const detailsTab = (
@@ -149,7 +214,7 @@ export function LogInspectorDrawer({
               return (
                 <div key={entry.key} className={styles.fieldRow}>
                   <span className={styles.fieldKey}>{entry.label}</span>
-                  <span className={styles.fieldVal}>{strVal}</span>
+                  <span className={styles.fieldVal} title={strVal}>{strVal}</span>
                   <span className={styles.fieldActions}>
                     <UIButton
                       size="small"
@@ -160,14 +225,16 @@ export function LogInspectorDrawer({
                       {t('observability.inspector.filter', undefined, 'Filter')}
                     </UIButton>
                     {entry.key === 'nodeId' && canViewNodes && (
-                      <Link
-                        to={`/admin/platform/nodes?search=${encodeURIComponent(strVal)}&nodeId=${encodeURIComponent(strVal)}&panel=logs`}
+                      <UIButton
+                        size="small"
+                        variant="text"
                         aria-label={t('observability.inspector.openNodeAria', undefined, 'Open node logs')}
+                        onClick={() =>
+                          navigate(`/admin/platform/nodes?search=${encodeURIComponent(strVal)}&nodeId=${encodeURIComponent(strVal)}&panel=logs`)
+                        }
                       >
-                        <UIButton size="small" variant="text">
-                          {t('observability.inspector.openNode', undefined, 'Node')}
-                        </UIButton>
-                      </Link>
+                        {t('observability.inspector.openNode', undefined, 'Node')}
+                      </UIButton>
                     )}
                     <UICopyButton value={strVal} size="small" />
                   </span>
@@ -207,7 +274,7 @@ export function LogInspectorDrawer({
       />
       <div className={styles.fieldList}>
         {allEntries.map(([k, v]) => {
-          const strVal = typeof v === 'object' ? JSON.stringify(v) : String(v);
+          const strVal = typeof v === 'object' && v !== null ? safeJsonStringify(v, 0) : String(v);
           return (
             <div key={k} className={styles.fieldRow}>
               <span className={styles.fieldKey}>{k}</span>
@@ -216,6 +283,11 @@ export function LogInspectorDrawer({
             </div>
           );
         })}
+        {allEntries.length === 0 && (
+          <div className={styles.emptyFieldMsg}>
+            {t('observability.inspector.noMatchingFields', { query: fieldSearch }, 'No fields match “{query}”.')}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -231,6 +303,15 @@ export function LogInspectorDrawer({
     />
   ) : relatedLoading ? (
     <UISkeleton active lines={5} />
+  ) : relatedError ? (
+    <UIErrorState
+      layout="panel"
+      title={t('observability.inspector.relatedErrorTitle', undefined, 'Could not load related logs')}
+      description={relatedError.message}
+      showRetry
+      retryText={t('observability.inspector.retry', undefined, 'Retry')}
+      onRetry={() => setRelatedRetrySeq((v) => v + 1)}
+    />
   ) : related.length === 0 ? (
     <UIEmptyState
       title={t('observability.inspector.noRelatedTitle', undefined, 'No related logs')}
@@ -242,32 +323,82 @@ export function LogInspectorDrawer({
     />
   ) : (
     <div className={styles.relatedList}>
-      {related.map((item, idx) => (
+      <div className={styles.relatedMetaBar}>
+        <span className={styles.relatedSubtitle}>
+          {relatedClassification.mode === 'correlated'
+            ? t('observability.logDetail.sameCorrelationId', undefined, 'Same correlation ID')
+            : relatedClassification.sharedService
+              ? t(
+                  'observability.logDetail.surroundingSubtitleService',
+                  { service: relatedClassification.sharedService },
+                  '±1 min · {service}',
+                )
+              : t('observability.logDetail.surroundingSubtitle', undefined, '±1 min · same service')}
+        </span>
+        {isRelatedWindowable && (
+          <UIButton size="small" variant="text" onClick={() => setShowAllRelated((v) => !v)}>
+            {showAllRelated
+              ? t('observability.logDetail.showWindowRelated', undefined, 'Show ±4 around current')
+              : t(
+                  'observability.logDetail.showAllRelated',
+                  { count: miniTrace.length },
+                  'Show all {count} entries',
+                )}
+          </UIButton>
+        )}
+      </div>
+
+      {displayedTrace.hiddenBefore > 0 && (
+        <div className={styles.relatedHiddenCue}>
+          {t('observability.logDetail.hiddenEarlier', { count: displayedTrace.hiddenBefore }, '{count} earlier')}
+        </div>
+      )}
+
+      {displayedTrace.items.map(({ record: item, isAnchor, delta }, idx) => (
         <button
           key={item.id ?? `${item.time}-${idx}`}
           type="button"
-          className={styles.relatedItem}
-          onClick={() => onSelectLog(item)}
+          className={`${styles.relatedItem} ${isAnchor ? styles.relatedItemAnchor : ''}`}
+          aria-current={isAnchor ? 'true' : undefined}
+          onClick={() => {
+            if (!isAnchor) onSelectLog(item);
+          }}
         >
           <span className={styles.relatedHead}>
-            <span>{formatExactTime(item.time)}</span>
-            <span>{String(item.level).toUpperCase()}</span>
-            {item.serviceId && <span>{item.serviceId}</span>}
-            {item.plugin && <span>[{item.plugin}]</span>}
+            <span className={styles.relatedMetaLeft}>
+              <span>{formatTimeOnly(item.time)}</span>
+              <span className={styles.relatedLevel}>{String(item.level).toUpperCase()}</span>
+              {item.serviceId && item.serviceId !== relatedClassification.sharedService && (
+                <span className={styles.relatedService}>{item.serviceId}</span>
+              )}
+              {item.plugin && <span className={styles.relatedPlugin}>[{item.plugin}]</span>}
+            </span>
+            <span className={isAnchor ? styles.relatedCurrentBadge : styles.relatedDelta}>
+              {isAnchor ? t('observability.related.current', undefined, 'Current') : delta.label}
+            </span>
           </span>
-          <span>{String(item.msg ?? t('observability.inspector.noMessage', undefined, '(no message)'))}</span>
+          <span className={styles.relatedMessage}>
+            {String(item.msg ?? t('observability.inspector.noMessage', undefined, '(no message)'))}
+          </span>
         </button>
       ))}
+
+      {displayedTrace.hiddenAfter > 0 && (
+        <div className={styles.relatedHiddenCue}>
+          {t('observability.logDetail.hiddenLater', { count: displayedTrace.hiddenAfter }, '{count} later')}
+        </div>
+      )}
     </div>
   );
 
   const rawTab = (
-    <div>
-      <div className={styles.actionsRow}>
-        <UICopyButton value={jsonString} size="small" label={t('observability.inspector.copyJson', undefined, 'Copy JSON')} />
-      </div>
-      <pre className={styles.jsonPre}>{jsonString}</pre>
-    </div>
+    <UICodeBlock
+      code={jsonString}
+      language="json"
+      wrappable
+      copyable={false}
+      maxHeight={520}
+    />
   );
 
   return (
@@ -294,9 +425,10 @@ export function LogInspectorDrawer({
         <div className={styles.errorBox}>
           <div className={styles.errorTitle}>
             {errorDetails?.name ?? t('observability.inspector.diagnosticFallback', undefined, 'Diagnostic')}
+            {errorDetails?.code ? ` · ${errorDetails.code}` : ''}
             {log.reasonCode ? ` · ${log.reasonCode}` : ''}
           </div>
-          {errorDetails?.message && <div>{errorDetails.message}</div>}
+          {errorDetails?.message && <div className={styles.errorMessage}>{errorDetails.message}</div>}
           {errorDetails?.stack && (
             <>
               <div style={{ marginTop: 8 }}>
@@ -315,13 +447,15 @@ export function LogInspectorDrawer({
       <div className={styles.actionsRow}>
         <UICopyButton value={jsonString} size="small" label={t('observability.inspector.copyJson', undefined, 'Copy JSON')} />
         {log.id && (
-          <Link to={`/observability/logs/${log.id}`}>
-            <UIButton size="small">{t('observability.inspector.openFullPage', undefined, 'Open full page')}</UIButton>
-          </Link>
+          <UIButton size="small" onClick={() => navigate(`/observability/logs/${encodeURIComponent(log.id!)}`)}>
+            {t('observability.inspector.openFullPage', undefined, 'Open full page')}
+          </UIButton>
         )}
       </div>
 
       <UITabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           { key: 'details', label: t('observability.inspector.tabDetails', undefined, 'Details'), children: detailsTab },
           {

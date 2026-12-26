@@ -30,8 +30,10 @@ export interface UIFilterBarProps {
   activeFilterCount?: number;
   /** Title for the mobile filters sheet */
   drawerTitle?: string;
-  /** Optional reset handler rendered inside the mobile filters sheet */
+  /** Optional reset handler rendered inside the mobile filters sheet (and on desktop when showDesktopReset is true) */
   onReset?: () => void;
+  /** Render the reset button inline on desktop when activeFilterCount > 0 */
+  showDesktopReset?: boolean;
   /** Optional className */
   className?: string;
 }
@@ -45,6 +47,7 @@ export function UIFilterBar({
   activeFilterCount = 0,
   drawerTitle,
   onReset,
+  showDesktopReset = false,
   className,
 }: UIFilterBarProps) {
   const { messages } = useUIKitLocale();
@@ -115,6 +118,11 @@ export function UIFilterBar({
       {search && <div className={styles.search}>{search}</div>}
       {primary && <div className={styles.group}>{primary}</div>}
       {secondary && <div className={styles.group}>{secondary}</div>}
+      {showDesktopReset && onReset && activeFilterCount > 0 && (
+        <UIButton variant="text" size="small" onClick={onReset} className={styles.desktopReset}>
+          {messages.filters.reset}
+        </UIButton>
+      )}
       {(meta || actions) && (
         <div className={styles.actions}>
           {meta && <span className={styles.meta}>{meta}</span>}

@@ -4,6 +4,7 @@
  */
 
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { formatDuration, UITable, UISpace, UITypographyText, UISelect, UIPage, UIPageHeader, UIStatusMark, type UIStatusMarkTone } from '@kb-labs/studio-ui-kit';
 import { useData, useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import type { JobStatusInfo, JobListFilter } from '@kb-labs/workflow-contracts';
@@ -106,6 +107,22 @@ export default function WorkflowsJobs() {
         <span className={styles.cellTabular}>{job.attempt ?? 0} / {job.maxRetries ?? 3}</span>
       ),
     },
+    ...(projectId
+      ? [{
+          title: '',
+          key: 'logs',
+          width: 84,
+          align: 'right' as const,
+          render: (_: unknown, job: JobStatusInfo) => (
+            <Link
+              to={`/observability/logs?mode=history&projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(job.id)}&range=all`}
+              style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+            >
+              {t('workflow.actions.logsArrow', undefined, 'Logs →')}
+            </Link>
+          ),
+        }]
+      : []),
   ];
 
   return (
@@ -159,6 +176,16 @@ export default function WorkflowsJobs() {
                 <summary>{job.error}</summary>
                 <pre style={{ maxWidth: '100%' }}>{job.error}</pre>
               </details>
+            )}
+            {projectId && (
+              <div className={styles.mobileCardFooter}>
+                <Link
+                  to={`/observability/logs?mode=history&projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(job.id)}&range=all`}
+                  style={{ fontSize: 12 }}
+                >
+                  {t('workflow.actions.inspectJobLogs', undefined, 'Inspect logs →')}
+                </Link>
+              </div>
             )}
           </div>
         )}

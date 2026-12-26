@@ -105,10 +105,128 @@ function isRecordAllowedInScope(record: LogRecord, scope: LogAccessScope): boole
   return true;
 }
 
+function matchesPluginFilter(recordPlugin: unknown, requestedPlugin: string): boolean {
+  if (typeof recordPlugin !== "string" || recordPlugin.length === 0) {
+    return false;
+  }
+  const actual = recordPlugin.trim();
+  const target = requestedPlugin.trim();
+  if (!target) {
+    return true;
+  }
+  if (actual === target) {
+    return true;
+  }
+  // Match short plugin IDs (e.g. "agents") with scoped IDs (e.g. "@kb-labs/agents") and vice versa
+  const actualShort = actual.includes("/") ? actual.slice(actual.lastIndexOf("/") + 1) : actual;
+  const targetShort = target.includes("/") ? target.slice(target.lastIndexOf("/") + 1) : target;
+  if (!target.includes("/") && actualShort === target) {
+    return true;
+  }
+  if (!actual.includes("/") && targetShort === actual) {
+    return true;
+  }
+  return false;
+}
+
+function getRecordPlugin(raw: LogRecord): string | undefined {
+  const val = raw.fields.pluginId ?? raw.fields.plugin;
+  return typeof val === "string" && val.length > 0 ? val : undefined;
+}
+
+type LogQuerySummary = {
+  errors: number;
+  warnings: number;
+  traces: number;
+  executions: number;
+  exact: boolean;
+};
+
+const SUMMARY_CACHE_MAX = 64;
+const SUMMARY_CACHE_TTL_MS = 10_000;
+const summaryCache = new Map<string, { summary: LogQuerySummary; expiresAt: number }>();
+
+function getSummaryCacheKey(scope: LogAccessScope, query: Record<string, string | undefined>): string {
+  return JSON.stringify([
+    scope.secured,
+    scope.tenantId ?? "",
+    scope.projectId ?? "",
+    scope.wildcard,
+    scope.allowedPlugins ? [...scope.allowedPlugins].sort() : null,
+    query.level ?? "",
+    query.plugin ?? "",
+    query.service ?? "",
+    query.nodeId ?? "",
+    query.traceId ?? "",
+    query.requestId ?? "",
+    query.reasonCode ?? "",
+    query.runId ?? "",
+    query.executionId ?? "",
+    query.from ?? "",
+    query.to ?? "",
+    query.search?.trim() ?? "",
+  ]);
+}
+
+function getCachedSummary(key: string): LogQuerySummary | undefined {
+  const entry = summaryCache.get(key);
+  if (!entry) {
+    return undefined;
+  }
+  if (entry.expiresAt <= Date.now()) {
+    summaryCache.delete(key);
+    return undefined;
+  }
+  return entry.summary;
+}
+
+function setCachedSummary(key: string, summary: LogQuerySummary): void {
+  if (summaryCache.size >= SUMMARY_CACHE_MAX) {
+    const oldestKey = summaryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      summaryCache.delete(oldestKey);
+    }
+  }
+  summaryCache.set(key, { summary, expiresAt: Date.now() + SUMMARY_CACHE_TTL_MS });
+}
+
+function computeQuerySummary(
+  records: readonly LogRecord[],
+  exact: boolean,
+): LogQuerySummary {
+  let errors = 0;
+  let warnings = 0;
+  const traces = new Set<string>();
+  const executions = new Set<string>();
+  for (const rec of records) {
+    if (rec.level === "error" || rec.level === "fatal") {
+      errors += 1;
+    } else if (rec.level === "warn") {
+      warnings += 1;
+    }
+    const traceId = rec.fields.traceId ?? rec.fields.trace;
+    if (typeof traceId === "string" && traceId.length > 0) {
+      traces.add(traceId);
+    }
+    const executionId = rec.fields.executionId;
+    if (typeof executionId === "string" && executionId.length > 0) {
+      executions.add(executionId);
+    }
+  }
+  return {
+    errors,
+    warnings,
+    traces: traces.size,
+    executions: executions.size,
+    exact,
+  };
+}
+
 function matchesRequestLogFilters(
   raw: LogRecord,
   levelSet: ReadonlySet<LogLevel> | null,
   queryParams: {
+    plugin?: string;
     service?: string;
     traceId?: string;
     requestId?: string;
@@ -116,6 +234,9 @@ function matchesRequestLogFilters(
   },
 ): boolean {
   if (levelSet && !levelSet.has(raw.level)) {
+    return false;
+  }
+  if (queryParams.plugin && !matchesPluginFilter(getRecordPlugin(raw), queryParams.plugin)) {
     return false;
   }
   if (queryParams.service) {
@@ -311,7 +432,7 @@ function buildLogSummaryPrompt(
 
   // Filter logs based on includeContext
   const relevantLogs = logs.filter((log) => {
-    if (!includeContext.errors && log.level === "error") {
+    if (!includeContext.errors && (log.level === "error" || log.level === "fatal")) {
       return false;
     }
     if (!includeContext.warnings && log.level === "warn") {
@@ -343,9 +464,13 @@ function buildLogSummaryPrompt(
       }
     }
 
-    const logErr = log.err as { stack?: string } | undefined;
-    if (includeContext.stackTraces && logErr?.stack) {
-      prompt += `  stack: ${logErr.stack.split("\n").slice(0, 5).join("\n  ")}\n`;
+    const rawErr = log.err ?? log.error;
+    if (includeContext.stackTraces && rawErr) {
+      if (typeof rawErr === "string") {
+        prompt += `  error: ${rawErr}\n`;
+      } else if (typeof rawErr === "object" && "stack" in rawErr && typeof rawErr.stack === "string") {
+        prompt += `  stack: ${rawErr.stack.split("\n").slice(0, 5).join("\n  ")}\n`;
+      }
     }
   });
 
@@ -537,7 +662,7 @@ export async function registerLogRoutes(
     };
   }>(
     "/api/v1/logs",
-    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, incomplete: { type: 'boolean' }, nextScanCursor: { type: 'integer' }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, nodeId: { type: 'string' }, traceId: { type: 'string' }, requestId: { type: 'string' }, reasonCode: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' }, scanCursor: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
+    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, incomplete: { type: 'boolean' }, nextScanCursor: { type: 'integer' }, summary: { type: 'object', properties: { errors: { type: 'integer' }, warnings: { type: 'integer' }, traces: { type: 'integer' }, executions: { type: 'integer' }, exact: { type: 'boolean' } }, required: ['errors', 'warnings', 'traces', 'executions', 'exact'], additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, nodeId: { type: 'string' }, traceId: { type: 'string' }, requestId: { type: 'string' }, reasonCode: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' }, scanCursor: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
       await requireRestOperatorWhenSecured(request, reply);
       if (reply.sent) {
@@ -564,15 +689,18 @@ export async function registerLogRoutes(
         const levelSet = requestedLevels.length > 0 ? new Set<LogLevel>(requestedLevels) : null;
         // Push nodeId, projectId, tenantId, requestId, traceId, reasonCode, and levels
         // straight into LogQuery so storage handles full pagination without truncation!
-        // Only `service` keeps a fallback post-filter because it matches `serviceId ?? source`.
+        // Only `service` (matches `serviceId ?? source`), short unscoped `plugin` IDs (alias-matched against `@scope/<name>`),
+        // and non-wildcard secured RBAC require a post-filter scan. Canonical scoped plugin IDs push directly to storage.
         const needsRbacFilter = scope.secured && !scope.wildcard;
-        const needsPostFilter = Boolean(request.query.service || needsRbacFilter);
+        const hasShortPluginFilter = Boolean(request.query.plugin && !request.query.plugin.includes("/"));
+        const needsPostFilter = Boolean(request.query.service || hasShortPluginFilter || needsRbacFilter);
 
         // Build query from request params + mandatory server scope
         const query: LogQuery = {
           level: requestedLevels.length === 1 ? requestedLevels[0] : undefined,
           levels: hasMultiLevel ? requestedLevels : undefined,
-          pluginId: request.query.plugin,
+          // Push canonical scoped pluginId directly; omit only for short unscoped IDs so `@kb-labs/<name>` also matches.
+          ...(request.query.plugin && !hasShortPluginFilter ? { pluginId: request.query.plugin } : {}),
           nodeId: request.query.nodeId,
           projectId: scope.projectId,
           tenantId: scope.secured ? scope.tenantId : undefined,
@@ -589,36 +717,88 @@ export async function registerLogRoutes(
             : undefined,
         };
 
-        let frontendLogs: FrontendLogRecord[];
-        let total: number;
-        let hasMore: boolean;
+        const hasScopedPluginFilter = Boolean(request.query.plugin && request.query.plugin.includes("/"));
+        let usePostFilterScan = needsPostFilter;
+        let frontendLogs: FrontendLogRecord[] = [];
+        let total = 0;
+        let hasMore = false;
         let incomplete = false;
         let nextScanCursor: number | undefined;
         let resultSource: string | undefined;
+        let summary: LogQuerySummary = { errors: 0, warnings: 0, traces: 0, executions: 0, exact: true };
 
-        if (!needsPostFilter) {
+        if (!usePostFilterScan) {
           const result = request.query.search
             ? await platform.logs.search(request.query.search, { limit, offset, filters: query })
             : await platform.logs.query(query, { limit, offset });
           const needsDefensiveFilter = result.logs.some(
             (raw) => !matchesRequestLogFilters(raw, levelSet, request.query),
           );
-          if (needsDefensiveFilter) {
-            const filteredRaw = result.logs.filter((raw) =>
-              matchesRequestLogFilters(raw, levelSet, request.query),
-            );
-            frontendLogs = filteredRaw.map(toFrontendLogRecord);
-            total = !result.hasMore && offset === 0 ? filteredRaw.length : result.total;
+          const matchedPage = needsDefensiveFilter
+            ? result.logs.filter((raw) => matchesRequestLogFilters(raw, levelSet, request.query))
+            : result.logs;
+
+          if (hasScopedPluginFilter && result.total === 0 && matchedPage.length === 0) {
+            // Fall back to alias scan so scoped `@kb-labs/agents` also matches records stored with short `agents`.
+            usePostFilterScan = true;
+            delete query.pluginId;
           } else {
-            frontendLogs = result.logs.map(toFrontendLogRecord);
-            total = result.total;
+            frontendLogs = matchedPage.map(toFrontendLogRecord);
+            total = needsDefensiveFilter && !result.hasMore && offset === 0 ? matchedPage.length : result.total;
+            hasMore = result.hasMore;
+            resultSource =
+              "source" in result && typeof result.source === "string"
+                ? result.source
+                : undefined;
+
+            if (!result.hasMore && offset === 0) {
+              summary = computeQuerySummary(matchedPage, true);
+            } else {
+              const cacheKey = getSummaryCacheKey(scope, request.query);
+              const cached = getCachedSummary(cacheKey);
+              if (cached) {
+                summary = cached;
+              } else {
+                const maxSummaryRows = 2_000;
+                const pageSize = 500;
+                let scanned: LogRecord[] = [];
+                if (request.query.search) {
+                  let scanOffset = 0;
+                  while (scanned.length < maxSummaryRows && scanOffset < maxSummaryRows) {
+                    const batch = await platform.logs.search(request.query.search, {
+                      limit: pageSize,
+                      offset: scanOffset,
+                      filters: query,
+                    });
+                    for (const raw of batch.logs) {
+                      if (!isRecordAllowedInScope(raw, scope) || !matchesRequestLogFilters(raw, levelSet, request.query)) {
+                        continue;
+                      }
+                      scanned.push(raw);
+                      if (scanned.length >= maxSummaryRows) {
+                        break;
+                      }
+                    }
+                    if (!batch.hasMore || batch.logs.length === 0) {
+                      break;
+                    }
+                    scanOffset += batch.logs.length;
+                  }
+                } else {
+                  scanned = await scanAuthorizedLogs(query, scope, {
+                    maxAuthorized: maxSummaryRows,
+                    pageSize,
+                    predicate: (raw) => matchesRequestLogFilters(raw, levelSet, request.query),
+                  });
+                }
+                summary = computeQuerySummary(scanned, total <= maxSummaryRows && scanned.length >= total);
+                setCachedSummary(cacheKey, summary);
+              }
+            }
           }
-          hasMore = result.hasMore;
-          resultSource =
-            "source" in result && typeof result.source === "string"
-              ? result.source
-              : undefined;
-        } else {
+        }
+
+        if (usePostFilterScan) {
           // Resumable paginated scan with RBAC applied BEFORE search/slicing so hidden matches
           // never crowd out authorized records, act as a search oracle, or silently truncate.
           const collected: LogRecord[] = [];
@@ -662,6 +842,7 @@ export async function registerLogRoutes(
           total = collected.length;
           frontendLogs = collected.slice(offset, offset + limit).map(toFrontendLogRecord);
           hasMore = incomplete || offset + limit < total;
+          summary = computeQuerySummary(collected, !incomplete);
         }
 
         // Do not leak global cross-tenant/cross-project persistence stats to scoped callers.
@@ -675,6 +856,7 @@ export async function registerLogRoutes(
             total,
             hasMore,
             incomplete,
+            summary,
             ...(nextScanCursor !== undefined ? { nextScanCursor } : {}),
             filters: request.query,
             source: resultSource,
@@ -833,16 +1015,18 @@ export async function registerLogRoutes(
     Querystring: {
       level?: string;
       plugin?: string;
+      service?: string;
       nodeId?: string;
       traceId?: string;
       requestId?: string;
       reasonCode?: string;
       runId?: string;
       executionId?: string;
+      lastEventId?: string;
     };
   }>(
     "/api/v1/logs/stream",
-    { config: { ux: 'raw' }, schema: { hide: true, querystring: { type: 'object', properties: { level: { type: 'string', minLength: 1 }, plugin: { type: 'string', minLength: 1 }, nodeId: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 } }, additionalProperties: false } } },
+    { config: { ux: 'raw' }, schema: { hide: true, querystring: { type: 'object', properties: { level: { type: 'string', minLength: 1 }, plugin: { type: 'string', minLength: 1 }, service: { type: 'string', minLength: 1 }, nodeId: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, lastEventId: { type: 'string', pattern: '^[0-9]+$' } }, additionalProperties: false } } },
     async (request, reply) => {
       await requireRestOperatorWhenSecured(request, reply);
       if (reply.sent) {
@@ -887,10 +1071,10 @@ export async function registerLogRoutes(
               ['trace', 'debug', 'info', 'warn', 'error', 'fatal'].includes(l),
             )
         : [];
+      const streamLevelSet = levelValues.length > 0 ? new Set<LogLevel>(levelValues) : null;
       const streamFilter: LogQuery = {
         level: levelValues.length === 1 ? levelValues[0] : undefined,
         levels: levelValues.length > 1 ? levelValues : undefined,
-        pluginId: request.query.plugin,
         nodeId: request.query.nodeId,
         projectId: scope.projectId,
         tenantId: scope.secured ? scope.tenantId : undefined,
@@ -901,7 +1085,11 @@ export async function registerLogRoutes(
         executionId: request.query.executionId,
       };
       const emitScopedLog = (log: LogRecord): void => {
-        if (seenIds.has(log.id) || !isRecordAllowedInScope(log, scope)) {
+        if (
+          seenIds.has(log.id) ||
+          !isRecordAllowedInScope(log, scope) ||
+          !matchesRequestLogFilters(log, streamLevelSet, request.query)
+        ) {
           return;
         }
         seenIds.add(log.id);
@@ -951,7 +1139,7 @@ export async function registerLogRoutes(
       // Cross-process committed-log tailer (ONLY active while this SSE client is open!)
       const persistence = getLogPersistence();
       if (persistence?.queryAfterSeq) {
-        const lastEventIdHeader = request.headers["last-event-id"];
+        const lastEventIdHeader = request.headers["last-event-id"] ?? request.query.lastEventId;
         const hasLastEventId =
           typeof lastEventIdHeader === "string" && /^\d+$/.test(lastEventIdHeader.trim());
         let cursor = hasLastEventId
@@ -1094,6 +1282,7 @@ export async function registerLogRoutes(
       filters?: {
         level?: string;
         plugin?: string;
+        service?: string;
         nodeId?: string;
         runId?: string;
         traceId?: string;
@@ -1111,7 +1300,7 @@ export async function registerLogRoutes(
     };
   }>(
     "/api/v1/logs/summarize",
-    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "AI-powered log summarization", querystring: { type: 'object', additionalProperties: false }, body: { type: 'object', properties: { timeRange: { type: 'object', properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' } }, additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, nodeId: { type: 'string' }, runId: { type: 'string' }, traceId: { type: 'string' }, executionId: { type: 'string' } }, additionalProperties: false }, groupBy: { enum: ['trace', 'execution', 'plugin', 'node'] }, question: { type: 'string' }, includeContext: { type: 'object', properties: { errors: { type: 'boolean' }, warnings: { type: 'boolean' }, info: { type: 'boolean' }, metadata: { type: 'boolean' }, stackTraces: { type: 'boolean' } }, additionalProperties: false } }, additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { summary: { type: 'object', properties: { question: { type: 'string' }, timeRange: { type: 'object', properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } }, required: ['from', 'to'], additionalProperties: false }, total: { type: 'integer' }, stats: { type: 'object' }, groups: { type: ['object', 'null'] } }, required: ['question', 'timeRange', 'total', 'stats'], additionalProperties: false }, aiSummary: { type: ['string', 'null'] }, message: { type: ['string', 'null'] } }, required: ['summary', 'aiSummary', 'message'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
+    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "AI-powered log summarization", querystring: { type: 'object', additionalProperties: false }, body: { type: 'object', properties: { timeRange: { type: 'object', properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' } }, additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, nodeId: { type: 'string' }, runId: { type: 'string' }, traceId: { type: 'string' }, executionId: { type: 'string' } }, additionalProperties: false }, groupBy: { enum: ['trace', 'execution', 'plugin', 'node'] }, question: { type: 'string' }, includeContext: { type: 'object', properties: { errors: { type: 'boolean' }, warnings: { type: 'boolean' }, info: { type: 'boolean' }, metadata: { type: 'boolean' }, stackTraces: { type: 'boolean' } }, additionalProperties: false } }, additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { summary: { type: 'object', properties: { question: { type: 'string' }, timeRange: { type: 'object', properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } }, required: ['from', 'to'], additionalProperties: false }, total: { type: 'integer' }, stats: { type: 'object' }, groups: { type: ['object', 'null'] } }, required: ['question', 'timeRange', 'total', 'stats'], additionalProperties: false }, aiSummary: { type: ['string', 'null'] }, message: { type: ['string', 'null'] } }, required: ['summary', 'aiSummary', 'message'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
       await requireRestOperatorWhenSecured(request, reply);
       if (reply.sent) {
@@ -1122,10 +1311,19 @@ export async function registerLogRoutes(
         request.body;
 
       try {
+        const levelValues = filters?.level
+          ? filters.level
+              .split(",")
+              .map((l) => l.trim().toLowerCase())
+              .filter((l): l is LogLevel =>
+                ["trace", "debug", "info", "warn", "error", "fatal"].includes(l),
+              )
+          : [];
+        const levelSet = levelValues.length > 0 ? new Set<LogLevel>(levelValues) : null;
         // Build query from request + mandatory server scope
         const query: LogQuery = {
-          level: filters?.level as LogLevel,
-          pluginId: filters?.plugin,
+          level: levelValues.length === 1 ? levelValues[0] : undefined,
+          levels: levelValues.length > 1 ? levelValues : undefined,
           nodeId: filters?.nodeId,
           projectId: scope.projectId,
           tenantId: scope.secured ? scope.tenantId : undefined,
@@ -1142,6 +1340,11 @@ export async function registerLogRoutes(
         const authorizedLogs = await scanAuthorizedLogs(query, scope, {
           maxAuthorized: 1000,
           pageSize: 1000,
+          predicate: (raw) => matchesRequestLogFilters(raw, levelSet, {
+            plugin: filters?.plugin,
+            service: filters?.service,
+            traceId: filters?.traceId,
+          }),
         });
         const frontendLogs = authorizedLogs.map(toFrontendLogRecord);
 
@@ -1172,8 +1375,8 @@ export async function registerLogRoutes(
             stats.byPlugin[log.plugin] = (stats.byPlugin[log.plugin] || 0) + 1;
           }
 
-          // Track error messages
-          if (log.level === "error" && log.msg) {
+          // Track error & fatal messages
+          if ((log.level === "error" || log.level === "fatal") && log.msg) {
             errorMessages.set(log.msg, (errorMessages.get(log.msg) || 0) + 1);
           }
         }

@@ -4,110 +4,51 @@
   gap: 20px;
 }
 
-.topBar {
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.eyebrow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.topLeft {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.backLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  text-decoration: none;
-  padding: 4px 8px 4px 4px;
-  border-radius: 6px;
-  transition: color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
-}
-
-.backLink:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.topSlash {
-  color: var(--border-secondary);
-  font-size: 13px;
-}
-
-.logId {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+.eyebrowDot {
+  color: var(--text-tertiary);
   font-size: 12px;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.topActions {
+.headerMain {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.title {
+  margin: 0;
+  flex: 1 1 320px;
+  min-width: 0;
+  font-family: var(--font-body);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.headerActions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-
-/* Calm surface matching v3 Metrics */
-.surface {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
-  border-radius: 10px;
-  padding: 24px;
-}
-
-.surfaceHeader {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-  flex-wrap: wrap;
-}
-
-.surfaceTitleGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.surfaceTitle {
-  margin: 0;
-  font-family: var(--font-body);
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.surfaceCount {
-  font-size: 12px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.surfaceSubtitle {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-/* Hero meta line */
-.metaLine {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
 }
 
 .levelPill {
@@ -125,6 +66,7 @@
   width: 3px;
   height: 14px;
   border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .timestamp {
@@ -136,7 +78,7 @@
 
 .relative {
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
 }
 
 .serviceBadge {
@@ -148,12 +90,16 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pluginBadge {
   color: var(--info-text, var(--info));
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .reasonBadge {
@@ -164,24 +110,15 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.message {
-  margin: 0;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 500;
-  color: var(--text-primary);
-  word-break: break-word;
-}
-
-/* Error details inside Surface 1 */
 .errorBlock {
-  margin-top: 20px;
-  padding: 16px;
-  border: 1px solid var(--error);
-  border-radius: 8px;
-  background: var(--bg-primary);
+  padding: 16px 20px;
+  border: 1px solid var(--status-error-border, var(--border-primary));
+  border-radius: 10px;
+  background: var(--bg-secondary);
 }
 
 .errorHead {
@@ -190,6 +127,7 @@
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 6px;
+  flex-wrap: wrap;
 }
 
 .errorName {
@@ -200,91 +138,104 @@
 
 .errorMessage {
   font-size: 13px;
+  line-height: 20px;
   color: var(--text-primary);
-  margin-bottom: 10px;
+  overflow-wrap: anywhere;
 }
 
-.stackPre {
-  margin: 8px 0 0;
-  padding: 12px;
-  border-radius: 6px;
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  max-height: 320px;
-  overflow: auto;
+.stackBlock {
+  margin-top: 12px;
 }
 
-/* Correlation rows inside Surface 1 */
-.correlationSection {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-primary);
-}
-
-.correlationGrid {
+.workspace {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px 24px;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 20px;
+  align-items: start;
 }
 
-.corrItem {
+.mainCol {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.payloadSurface {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  padding: 12px 20px 20px;
+  min-width: 0;
+}
+
+.surface {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  padding: 18px 20px;
+  min-width: 0;
+}
+
+.surfaceHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
 
-.corrText {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.corrLabel {
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-}
-
-.corrValue {
-  font-size: 12px;
-  color: var(--text-primary);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.corrActions {
+.surfaceTitleGroup {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  gap: 8px;
 }
 
-.filterLink {
+.surfaceTitle {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.surfaceCount {
   font-size: 12px;
-  color: var(--link);
-  text-decoration: none;
-  padding: 2px 6px;
-  border-radius: 4px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
-.filterLink:hover {
-  text-decoration: underline;
+.surfaceHeaderRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-/* Related logs terminal list inside Surface 2 */
+.surfaceSubtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .relatedScroll {
   border-top: 1px solid var(--border-primary);
-  max-height: 440px;
+  max-height: 460px;
   overflow: auto;
+}
+
+.hiddenCue {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.hiddenCue:last-child {
+  border-bottom: none;
+  border-top: 1px solid var(--border-primary);
 }
 
 .relatedRow {
@@ -298,6 +249,7 @@
   color: var(--text-primary);
   text-decoration: none;
   transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
 }
 
 .relatedRow:last-child {
@@ -308,9 +260,14 @@
   background: var(--bg-hover);
 }
 
+.relatedRow:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--text-primary));
+  outline-offset: -2px;
+}
+
 .relatedRowCurrent {
   background: var(--bg-tertiary);
-  box-shadow: inset 3px 0 0 var(--link);
+  box-shadow: inset 2px 0 0 var(--text-primary);
 }
 
 .relatedTime {
@@ -338,7 +295,28 @@
   color: var(--text-secondary);
 }
 
-/* Fields & Raw JSON inside Surface 3 */
+.relatedDelta {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.relatedCurrentBadge {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-secondary);
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 .fieldList {
   border-top: 1px solid var(--border-primary);
   margin-top: 12px;
@@ -346,11 +324,12 @@
 
 .fieldRow {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 8px 2px;
   border-bottom: 1px solid var(--border-primary);
   font-size: 12px;
+  line-height: 18px;
 }
 
 .fieldRow:last-child {
@@ -361,31 +340,181 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   color: var(--text-tertiary);
   min-width: 150px;
+  max-width: 210px;
   flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .fieldVal {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   color: var(--text-primary);
-  word-break: break-all;
+  overflow-wrap: anywhere;
   flex: 1;
   min-width: 0;
 }
 
-.jsonWrap {
-  position: relative;
+.metaRail {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
 }
 
-.jsonPre {
-  margin: 0;
-  padding: 16px;
-  border-radius: 8px;
-  background: var(--bg-tertiary);
+.railSurface {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.railDividerGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.railSectionHeading {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.railItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.railItemTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.railLabel {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.railActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.railActionLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.railActionLink:hover {
   color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.railActionLink:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--text-primary));
+  outline-offset: 1px;
+}
+
+.railValue {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  max-height: 480px;
-  overflow: auto;
+  line-height: 18px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.railValueLink {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-primary);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.railValueLink:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--border-secondary);
+  text-underline-offset: 2px;
+}
+
+.railValueLink:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--text-primary));
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+@media (max-width: 1024px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metaRail {
+    position: static;
+  }
+}
+
+@media (max-width: 767px) {
+  .title {
+    font-size: 18px;
+    line-height: 24px;
+  }
+
+  .payloadSurface,
+  .surface,
+  .railSurface {
+    padding: 14px 16px;
+  }
+
+  .relatedRow {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .relatedMsg {
+    flex: 1 0 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .fieldRow {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .fieldKey {
+    min-width: auto;
+    max-width: none;
+  }
+
+  .fieldVal {
+    flex: 1 0 100%;
+  }
 }

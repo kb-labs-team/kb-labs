@@ -75,6 +75,7 @@ import { activityRoutes, activityNavigation as activityNavigationItem } from './
 import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
+import { OBSERVABILITY_PATHS } from './modules/observability/paths';
 import { adminNavigation } from './modules/admin/admin-navigation';
 import { buildSettingsNavigation } from './modules/settings/settings-navigation';
 import { Cpu, Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
@@ -188,6 +189,11 @@ function LayoutContent() {
     [access, canManageProjectAccess, t],
   );
 
+  // Suppress idle global /logs/stream SSE while inspecting History logs (S-378.4)
+  const logsSearchParams = React.useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const isLogsHistoryView =
+    location.pathname === OBSERVABILITY_PATHS.LOGS && logsSearchParams.get('mode') !== 'live';
+
   // Notifications hook
   const {
     notifications,
@@ -196,7 +202,7 @@ function LayoutContent() {
     markAllAsRead,
     clearAll,
     clearNotification,
-  } = useNotifications(sources.observability);
+  } = useNotifications(sources.observability, undefined, !isLogsHistoryView);
 
   const handleLogout = React.useCallback(async () => {
     logger.info('User logout initiated');
@@ -633,7 +639,19 @@ function LayoutContent() {
           onClearAllNotifications: clearAll,
           onClearNotification: clearNotification,
           onNotificationClick: (notification) => {
-            navigate(`/observability/logs/${notification.id}`);
+            if (notification.logId) {
+              navigate(`/observability/logs/${encodeURIComponent(notification.logId)}`);
+              return;
+            }
+            const qs = new URLSearchParams({ mode: 'history' });
+            if (notification.executionId) {
+              qs.set('executionId', notification.executionId);
+            } else if (notification.traceId) {
+              qs.set('traceId', notification.traceId);
+            } else {
+              qs.set('level', notification.level === 'warn' ? 'warn,error,fatal' : 'error,fatal');
+            }
+            navigate(`/observability/logs?${qs.toString()}`);
           },
         }}
       >

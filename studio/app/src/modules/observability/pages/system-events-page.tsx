@@ -1,12 +1,14 @@
+import * as React from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
+  UIButton,
   UICard,
-  UIAlert,
-  UITimeline,
-  UIStatusMark,
-  UISkeleton,
+  UIErrorState,
   UIPage,
   UIPageHeader,
+  UISkeleton,
+  UIStatusMark,
+  UITimeline,
 } from '@kb-labs/studio-ui-kit';
 import { useSystemEvents } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -22,15 +24,42 @@ function formatTime(timestamp: string): string {
 /**
  * System Events Live Feed Page
  *
- * Shows real-time system events from /events/registry SSE stream.
+ * Shows real-time health and registry events with honest SSE connection state & reconnect (S-378.7).
  */
 export function SystemEventsPage() {
   const { t } = useLocale();
   const sources = useDataSources();
-  const { events, isConnected, error } = useSystemEvents(sources.observability);
+  const { events, connectionStatus, error, reconnect, clearEvents } = useSystemEvents(sources.observability);
+  const [paused, setPaused] = React.useState(false);
+  const [frozenEvents, setFrozenEvents] = React.useState(events);
 
-  const latestHealth = events.find((e) => e.type === 'health') as HealthEvent | undefined;
-  const latestRegistry = events.find((e) => e.type === 'registry') as RegistryEvent | undefined;
+  React.useEffect(() => {
+    if (!paused) {
+      setFrozenEvents(events);
+    }
+  }, [events, paused]);
+
+  const visibleEvents = paused ? frozenEvents : events;
+  const latestHealth = visibleEvents.find((e) => e.type === 'health') as HealthEvent | undefined;
+  const latestRegistry = visibleEvents.find((e) => e.type === 'registry') as RegistryEvent | undefined;
+
+  const statusTone =
+    connectionStatus === 'connected'
+      ? 'success'
+      : connectionStatus === 'reconnecting'
+        ? 'warning'
+        : connectionStatus === 'error'
+          ? 'error'
+          : 'default';
+
+  const statusLabel =
+    connectionStatus === 'connected'
+      ? t('observability.systemEvents.live', undefined, 'Live')
+      : connectionStatus === 'reconnecting'
+        ? t('observability.systemEvents.reconnecting', undefined, 'Reconnecting…')
+        : connectionStatus === 'error'
+          ? t('observability.systemEvents.disconnected', undefined, 'Disconnected')
+          : t('observability.systemEvents.connecting', undefined, 'Connecting…');
 
   const summaryMetrics = [
     {
@@ -74,34 +103,52 @@ export function SystemEventsPage() {
     },
   ];
 
+  const localizedHealthStatus = (status: string) => {
+    if (status === 'healthy') return t('observability.metrics.statusHealthy', undefined, 'healthy');
+    if (status === 'unhealthy') return t('observability.metrics.statusUnhealthy', undefined, 'unhealthy');
+    return status;
+  };
+
   return (
     <UIPage>
       <UIPageHeader
         title={t('observability.systemEvents.title', undefined, 'System Events')}
         description={t('observability.systemEvents.description', undefined, 'Real-time health and registry event stream')}
         actions={
-          <UIStatusMark
-            tone={error ? 'error' : isConnected ? 'success' : 'default'}
-            label={error
-              ? t('observability.systemEvents.disconnected', undefined, 'Disconnected')
-              : isConnected
-                ? t('observability.systemEvents.live', undefined, 'Live')
-                : t('observability.systemEvents.connecting', undefined, 'Connecting…')}
-          />
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <UIStatusMark tone={statusTone} label={statusLabel} />
+            <UIButton size="small" onClick={() => setPaused((v) => !v)}>
+              {paused
+                ? t('observability.logs.resume', undefined, 'Resume')
+                : t('observability.logs.pause', undefined, 'Pause')}
+            </UIButton>
+            <UIButton
+              size="small"
+              variant="text"
+              onClick={() => {
+                clearEvents();
+                setFrozenEvents([]);
+              }}
+            >
+              {t('observability.logs.clear', undefined, 'Clear')}
+            </UIButton>
+          </div>
         }
       />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {error && (
-          <UIAlert
-            message={t('observability.systemEvents.streamUnavailableTitle', undefined, 'Event stream unavailable')}
+        {error && connectionStatus === 'error' && (
+          <UIErrorState
+            layout="panel"
+            title={t('observability.systemEvents.streamUnavailableTitle', undefined, 'Event stream unavailable')}
             description={t(
               'observability.systemEvents.streamUnavailableDescription',
               { message: error.message },
               '{message} — Check that the selected project runtime is running.',
             )}
-            variant="error"
-            showIcon
+            showRetry
+            retryText={t('observability.logs.reconnect', undefined, 'Reconnect')}
+            onRetry={reconnect}
           />
         )}
 
@@ -113,15 +160,15 @@ export function SystemEventsPage() {
             <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
               {t(
                 'observability.systemEvents.eventCount',
-                { count: events.length },
+                { count: visibleEvents.length },
                 '{count, plural, one {# event} other {# events}}',
               )}
             </span>
           }
         >
-          {events.length > 0 ? (
+          {visibleEvents.length > 0 ? (
             <UITimeline
-              items={events.map((event, index) => {
+              items={visibleEvents.map((event, index) => {
                 if (event.type === 'health') {
                   const healthEvent = event as HealthEvent;
                   const ok = healthEvent.ready && healthEvent.status === 'healthy';
@@ -142,7 +189,11 @@ export function SystemEventsPage() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
-                            {t('observability.systemEvents.healthItemTitle', { status: healthEvent.status }, 'Health · {status}')}
+                            {t(
+                              'observability.systemEvents.healthItemTitle',
+                              { status: localizedHealthStatus(healthEvent.status) },
+                              'Health · {status}',
+                            )}
                           </span>
                           {!healthEvent.ready && healthEvent.reason && (
                             <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>{healthEvent.reason}</span>
@@ -245,11 +296,11 @@ export function SystemEventsPage() {
                 };
               })}
             />
-          ) : error ? (
+          ) : connectionStatus === 'error' ? (
             <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
               {t('observability.systemEvents.emptyDisconnected', undefined, 'No events received while disconnected.')}
             </div>
-          ) : isConnected ? (
+          ) : connectionStatus === 'connected' ? (
             <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
               {t('observability.systemEvents.listening', undefined, 'Listening for health and registry events…')}
             </div>

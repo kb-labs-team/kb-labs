@@ -4,7 +4,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { ObservabilityDataSource } from '../sources/observability-source';
 import type {
   SystemEvent,
@@ -13,6 +13,7 @@ import type {
   MetricsHistoryQuery,
   MetricsHeatmapQuery,
   IncidentQuery,
+  StreamConnectionStatus,
 } from '../contracts/observability';
 
 /**
@@ -86,30 +87,53 @@ export function useProjectRestHealth(source: ObservabilityDataSource) {
  */
 export function useSystemEvents(source: ObservabilityDataSource) {
   const [events, setEvents] = useState<SystemEvent[]>([]);
-  const [isConnected, setIsConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<StreamConnectionStatus>('connecting');
   const [error, setError] = useState<Error | null>(null);
+  const [reconnectSeq, setReconnectSeq] = useState(0);
 
   useEffect(() => {
-    setIsConnected(true);
+    setConnectionStatus('connecting');
     setError(null);
 
     const cleanup = source.subscribeToSystemEvents(
       (event) => {
+        setConnectionStatus('connected');
+        setError(null);
         setEvents((prev) => [event, ...prev].slice(0, 100)); // Keep last 100 events
       },
       (err) => {
-        setIsConnected(false);
         setError(err);
-      }
+      },
+      (status) => {
+        setConnectionStatus(status);
+        if (status === 'connected') {
+          setError(null);
+        }
+      },
     );
 
     return () => {
       cleanup();
-      setIsConnected(false);
+      setConnectionStatus('closed');
     };
-  }, [source]);
+  }, [source, reconnectSeq]);
 
-  return { events, isConnected, error };
+  const reconnect = useCallback(() => {
+    setReconnectSeq((prev) => prev + 1);
+  }, []);
+
+  const clearEvents = useCallback(() => {
+    setEvents([]);
+  }, []);
+
+  return {
+    events,
+    isConnected: connectionStatus === 'connected',
+    connectionStatus,
+    error,
+    reconnect,
+    clearEvents,
+  };
 }
 
 /**
@@ -122,26 +146,23 @@ export function useSystemEvents(source: ObservabilityDataSource) {
  */
 export function useLogStream(source: ObservabilityDataSource, filters?: LogQuery, enabled = true) {
   const [logs, setLogs] = useState<LogRecord[]>([]);
-  const [isConnected, setIsConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<StreamConnectionStatus>(enabled ? 'connecting' : 'closed');
   const [error, setError] = useState<Error | null>(null);
+  const [reconnectSeq, setReconnectSeq] = useState(0);
 
   useEffect(() => {
     if (!enabled) {
-      setIsConnected(false);
+      setConnectionStatus('closed');
       return;
     }
     setLogs([]);
-    setIsConnected(false);
+    setConnectionStatus('connecting');
     setError(null);
 
-    const cleanup = (source.subscribeToLogs as (
-      onLog: (log: LogRecord) => void,
-      onError: (err: Error) => void,
-      filters?: LogQuery,
-      onOpen?: () => void,
-    ) => () => void)(
+    const cleanup = source.subscribeToLogs(
       (log) => {
-        setIsConnected(true);
+        setConnectionStatus('connected');
+        setError(null);
         // Add log to beginning (most recent first), deduplicating by id
         setLogs((prev) => {
           if (log.id && prev.some((item) => item.id === log.id)) {
@@ -151,25 +172,38 @@ export function useLogStream(source: ObservabilityDataSource, filters?: LogQuery
         });
       },
       (err) => {
-        setIsConnected(false);
         setError(err);
       },
       filters,
       () => {
-        setIsConnected(true);
+        setConnectionStatus('connected');
         setError(null);
+      },
+      (status) => {
+        setConnectionStatus(status);
+        if (status === 'connected') {
+          setError(null);
+        }
       },
     );
 
     return () => {
       cleanup();
-      setIsConnected(false);
+      setConnectionStatus('closed');
     };
-  }, [source, filters, enabled]);
+  }, [source, filters, enabled, reconnectSeq]);
 
-  const clearLogs = () => setLogs([]);
+  const clearLogs = useCallback(() => setLogs([]), []);
+  const reconnect = useCallback(() => setReconnectSeq((prev) => prev + 1), []);
 
-  return { logs, isConnected, error, clearLogs };
+  return {
+    logs,
+    isConnected: connectionStatus === 'connected',
+    connectionStatus,
+    error,
+    clearLogs,
+    reconnect,
+  };
 }
 
 /**
