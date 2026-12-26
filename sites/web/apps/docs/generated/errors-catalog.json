@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 314,
+  "totalCodes": 323,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -294,6 +294,96 @@
           "httpStatus": 401,
           "message": "Marketplace could not authenticate with the configured source.",
           "hint": "Check the configured source credential, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MCP_OAUTH_CLIENT_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "MCP OAuth client configuration or registration failed.",
+          "hint": "Check the server's OAuth client configuration and authorization server metadata, then retry."
+        },
+        {
+          "code": "KB_MCP_OAUTH_DISCOVERY_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "Failed to discover MCP OAuth authorization server metadata.",
+          "hint": "Verify that the MCP server URL is reachable and publishes valid OAuth metadata, then retry."
+        },
+        {
+          "code": "KB_MCP_OAUTH_EXCHANGE_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "MCP OAuth token exchange or refresh failed.",
+          "hint": "Reconnect the MCP server via OAuth authorization and verify the authorization server response."
+        },
+        {
+          "code": "KB_MCP_OAUTH_ISSUER_MISMATCH",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "MCP OAuth issuer does not match the expected authorization server.",
+          "hint": "Verify the configured authorization server URL matches the issuer returned by OAuth metadata and callback."
+        },
+        {
+          "code": "KB_MCP_OAUTH_STATE_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "MCP OAuth authorization state is invalid, expired, or already used.",
+          "hint": "Restart the OAuth connection flow from Studio and complete it in the same browser session."
+        },
+        {
+          "code": "KB_MCP_VAULT_CORRUPTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The MCP OAuth token vault file is corrupted or failed integrity validation.",
+          "hint": "Restore the vault from a trusted backup or remove the corrupted grant and re-authorize affected MCP servers."
+        },
+        {
+          "code": "KB_MCP_VAULT_DECRYPT_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Failed to decrypt an MCP OAuth token vault entry.",
+          "hint": "Verify the active and previous vault encryption keys match the key ID stored on the grant, or re-authorize the server."
+        },
+        {
+          "code": "KB_MCP_VAULT_INVALID_KEY",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The configured MCP OAuth vault encryption key is invalid.",
+          "hint": "Provide a base64-encoded 32-byte key in KB_MCP_VAULT_KEY and retry."
+        },
+        {
+          "code": "KB_MCP_VAULT_KEY_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The MCP OAuth vault encryption key is missing.",
+          "hint": "Configure KB_MCP_VAULT_KEY (or restore the local vault key file) before accessing stored MCP OAuth grants."
         }
       ]
     },

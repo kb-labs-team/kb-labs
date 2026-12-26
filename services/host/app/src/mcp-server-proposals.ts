@@ -30,6 +30,7 @@ import {
   hashMcpServerConfig,
   mcpServerConfigSchema,
   platformMcpServersPath,
+  readMcpPolicy,
   readMcpServersFile,
   readPlatformMcpServers,
   withMcpFileLock,
@@ -608,9 +609,15 @@ export class McpServerProposalService {
       let mutationApplied = false;
       try {
         if (existing.config) {
+          const mcpPolicy = await readMcpPolicy(this.options.platformRoot, {
+            securedMode: this.options.securedMode,
+          });
           await assertSafeMcpTarget(existing.config, {
             securedMode: this.options.securedMode,
             trustedBuiltinUrl: this.options.trustedBuiltinUrlFor?.(existing.scope, existing.projectId),
+            ...(mcpPolicy.allowedRemoteDomains.length > 0
+              ? { allowedDomains: mcpPolicy.allowedRemoteDomains }
+              : {}),
           });
         }
 

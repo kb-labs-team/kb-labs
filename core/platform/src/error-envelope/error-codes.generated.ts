@@ -162,6 +162,15 @@ export type CatalogErrorCode =
   | "KB_MARKETPLACE_TRANSPORT_FAILED"
   | "KB_MARKETPLACE_VERSION_IMMUTABLE"
   | "KB_MARKETPLACE_VERSION_NOT_HIGHER"
+  | "KB_MCP_OAUTH_CLIENT_FAILED"
+  | "KB_MCP_OAUTH_DISCOVERY_FAILED"
+  | "KB_MCP_OAUTH_EXCHANGE_FAILED"
+  | "KB_MCP_OAUTH_ISSUER_MISMATCH"
+  | "KB_MCP_OAUTH_STATE_INVALID"
+  | "KB_MCP_VAULT_CORRUPTED"
+  | "KB_MCP_VAULT_DECRYPT_FAILED"
+  | "KB_MCP_VAULT_INVALID_KEY"
+  | "KB_MCP_VAULT_KEY_MISSING"
   | "KB_NODE_VERSION_UNSUPPORTED"
   | "KB_PLUGIN_ABORTED"
   | "KB_PLUGIN_COMMAND_FAILED"
@@ -479,6 +488,15 @@ export interface CatalogTemplateParameters {
   "KB_MARKETPLACE_TRANSPORT_FAILED": { "package": string; "scope": string };
   "KB_MARKETPLACE_VERSION_IMMUTABLE": { "installedVersion": string; "package": string; "scope": string };
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": { "installedVersion": string; "package": string; "scope": string };
+  "KB_MCP_OAUTH_CLIENT_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": Record<never, never>;
+  "KB_MCP_OAUTH_STATE_INVALID": Record<never, never>;
+  "KB_MCP_VAULT_CORRUPTED": Record<never, never>;
+  "KB_MCP_VAULT_DECRYPT_FAILED": Record<never, never>;
+  "KB_MCP_VAULT_INVALID_KEY": Record<never, never>;
+  "KB_MCP_VAULT_KEY_MISSING": Record<never, never>;
   "KB_NODE_VERSION_UNSUPPORTED": { "actualVersion": string; "requiredMajor": string };
   "KB_PLUGIN_ABORTED": Record<never, never>;
   "KB_PLUGIN_COMMAND_FAILED": { "command": string; "correlationId": string; "failureReason": string; "plugin": string };
@@ -796,6 +814,15 @@ export interface CatalogProducerInputFor {
   "KB_MARKETPLACE_TRANSPORT_FAILED": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_VERSION_IMMUTABLE": CatalogProducerCommon & ({ details: { "installedVersion": string; "package": string; "scope": string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "installedVersion": string; "package"?: string; "scope"?: string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "installedVersion"?: string; "package": string; "scope": string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "installedVersion"?: string; "package"?: string; "scope"?: string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": CatalogProducerCommon & ({ details: { "installedVersion": string; "package": string; "scope": string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "installedVersion": string; "package"?: string; "scope"?: string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "installedVersion": string; "package": string; "scope": string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "installedVersion"?: string; "package"?: string; "scope"?: string; "requestedVersion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_OAUTH_CLIENT_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_OAUTH_STATE_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_VAULT_CORRUPTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_VAULT_DECRYPT_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_VAULT_INVALID_KEY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MCP_VAULT_KEY_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_NODE_VERSION_UNSUPPORTED": CatalogProducerCommon & ({ details: { "actualVersion": string; "requiredMajor": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "actualVersion": string; "requiredMajor": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "actualVersion"?: string; "requiredMajor": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actualVersion"?: string; "requiredMajor"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_ABORTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_COMMAND_FAILED": CatalogProducerCommon & ({ details: { "command": string; "failureReason": string; "plugin": string; "sourceCode"?: string; "sourceErrorClass"?: string; "sourceMessage"?: string; "failureMode"?: string }; templateValues?: { "correlationId"?: string }; message?: never; hint?: never } | { details: { "command": string; "failureReason": string; "plugin": string; "sourceCode"?: string; "sourceErrorClass"?: string; "sourceMessage"?: string; "failureMode"?: string }; templateValues?: { "correlationId"?: string }; message?: never; hint: string } | { details?: { "command"?: string; "failureReason"?: string; "plugin"?: string; "sourceCode"?: string; "sourceErrorClass"?: string; "sourceMessage"?: string; "failureMode"?: string }; templateValues?: { "correlationId"?: string }; message: string; hint?: never } | { details?: { "command"?: string; "failureReason"?: string; "plugin"?: string; "sourceCode"?: string; "sourceErrorClass"?: string; "sourceMessage"?: string; "failureMode"?: string }; templateValues?: { "correlationId"?: string }; message: string; hint: string });
@@ -1115,6 +1142,15 @@ export interface CatalogDetailsFor {
   "KB_MARKETPLACE_TRANSPORT_FAILED": { "package": string; "scope": string };
   "KB_MARKETPLACE_VERSION_IMMUTABLE": { "installedVersion": string; "package": string; "scope": string; "requestedVersion"?: string };
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": { "installedVersion": string; "package": string; "scope": string; "requestedVersion"?: string };
+  "KB_MCP_OAUTH_CLIENT_FAILED": Record<string, never>;
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": Record<string, never>;
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": Record<string, never>;
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": Record<string, never>;
+  "KB_MCP_OAUTH_STATE_INVALID": Record<string, never>;
+  "KB_MCP_VAULT_CORRUPTED": Record<string, never>;
+  "KB_MCP_VAULT_DECRYPT_FAILED": Record<string, never>;
+  "KB_MCP_VAULT_INVALID_KEY": Record<string, never>;
+  "KB_MCP_VAULT_KEY_MISSING": Record<string, never>;
   "KB_NODE_VERSION_UNSUPPORTED": { "actualVersion": string; "requiredMajor": string };
   "KB_PLUGIN_ABORTED": Record<string, never>;
   "KB_PLUGIN_COMMAND_FAILED": { "command": string; "failureReason": string; "plugin": string; "sourceCode"?: string; "sourceErrorClass"?: string; "sourceMessage"?: string; "failureMode"?: string };
@@ -1502,6 +1538,15 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_TRANSPORT_FAILED": ["package","scope"],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["installedVersion","package","scope"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["installedVersion","package","scope"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": ["actualVersion","requiredMajor"],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": ["command","failureReason","plugin"],
@@ -1819,6 +1864,15 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_MARKETPLACE_TRANSPORT_FAILED": [],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["installedVersion"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["installedVersion"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": ["actualVersion","requiredMajor"],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": ["command","failureReason","plugin"],
@@ -2136,6 +2190,15 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_MARKETPLACE_TRANSPORT_FAILED": ["package","scope"],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["package","scope"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["installedVersion","package","scope"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": ["requiredMajor"],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": [],
@@ -2453,6 +2516,15 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_TRANSPORT_FAILED": ["package","scope"],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["installedVersion","package","scope"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["installedVersion","package","scope"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": ["actualVersion","requiredMajor"],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": ["command","correlationId","failureReason","plugin"],
@@ -2770,6 +2842,15 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_MARKETPLACE_TRANSPORT_FAILED": [],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["installedVersion"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["installedVersion"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": ["actualVersion","requiredMajor"],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": ["command","failureReason","plugin"],
@@ -3087,6 +3168,15 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_TRANSPORT_FAILED": ["package","scope"],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["package","scope"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["installedVersion","package","scope"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": ["requiredMajor"],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": ["correlationId"],
@@ -3404,6 +3494,15 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_TRANSPORT_FAILED": [],
   "KB_MARKETPLACE_VERSION_IMMUTABLE": ["requestedVersion"],
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": ["requestedVersion"],
+  "KB_MCP_OAUTH_CLIENT_FAILED": [],
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": [],
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": [],
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": [],
+  "KB_MCP_OAUTH_STATE_INVALID": [],
+  "KB_MCP_VAULT_CORRUPTED": [],
+  "KB_MCP_VAULT_DECRYPT_FAILED": [],
+  "KB_MCP_VAULT_INVALID_KEY": [],
+  "KB_MCP_VAULT_KEY_MISSING": [],
   "KB_NODE_VERSION_UNSUPPORTED": [],
   "KB_PLUGIN_ABORTED": [],
   "KB_PLUGIN_COMMAND_FAILED": ["sourceCode","sourceErrorClass","sourceMessage","failureMode"],
@@ -3721,6 +3820,15 @@ export interface CatalogMessageTemplateParameters {
   "KB_MARKETPLACE_TRANSPORT_FAILED": Record<never, never>;
   "KB_MARKETPLACE_VERSION_IMMUTABLE": { "installedVersion": string };
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": { "installedVersion": string };
+  "KB_MCP_OAUTH_CLIENT_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": Record<never, never>;
+  "KB_MCP_OAUTH_STATE_INVALID": Record<never, never>;
+  "KB_MCP_VAULT_CORRUPTED": Record<never, never>;
+  "KB_MCP_VAULT_DECRYPT_FAILED": Record<never, never>;
+  "KB_MCP_VAULT_INVALID_KEY": Record<never, never>;
+  "KB_MCP_VAULT_KEY_MISSING": Record<never, never>;
   "KB_NODE_VERSION_UNSUPPORTED": { "actualVersion": string; "requiredMajor": string };
   "KB_PLUGIN_ABORTED": Record<never, never>;
   "KB_PLUGIN_COMMAND_FAILED": { "command": string; "failureReason": string; "plugin": string };
@@ -4038,6 +4146,15 @@ export interface CatalogHintTemplateParameters {
   "KB_MARKETPLACE_TRANSPORT_FAILED": { "package": string; "scope": string };
   "KB_MARKETPLACE_VERSION_IMMUTABLE": { "package": string; "scope": string };
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": { "installedVersion": string; "package": string; "scope": string };
+  "KB_MCP_OAUTH_CLIENT_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": Record<never, never>;
+  "KB_MCP_OAUTH_STATE_INVALID": Record<never, never>;
+  "KB_MCP_VAULT_CORRUPTED": Record<never, never>;
+  "KB_MCP_VAULT_DECRYPT_FAILED": Record<never, never>;
+  "KB_MCP_VAULT_INVALID_KEY": Record<never, never>;
+  "KB_MCP_VAULT_KEY_MISSING": Record<never, never>;
   "KB_NODE_VERSION_UNSUPPORTED": { "requiredMajor": string };
   "KB_PLUGIN_ABORTED": Record<never, never>;
   "KB_PLUGIN_COMMAND_FAILED": Record<never, never>;
@@ -4355,6 +4472,15 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_MARKETPLACE_TRANSPORT_FAILED": Record<never, never>;
   "KB_MARKETPLACE_VERSION_IMMUTABLE": Record<never, never>;
   "KB_MARKETPLACE_VERSION_NOT_HIGHER": Record<never, never>;
+  "KB_MCP_OAUTH_CLIENT_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_DISCOVERY_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_EXCHANGE_FAILED": Record<never, never>;
+  "KB_MCP_OAUTH_ISSUER_MISMATCH": Record<never, never>;
+  "KB_MCP_OAUTH_STATE_INVALID": Record<never, never>;
+  "KB_MCP_VAULT_CORRUPTED": Record<never, never>;
+  "KB_MCP_VAULT_DECRYPT_FAILED": Record<never, never>;
+  "KB_MCP_VAULT_INVALID_KEY": Record<never, never>;
+  "KB_MCP_VAULT_KEY_MISSING": Record<never, never>;
   "KB_NODE_VERSION_UNSUPPORTED": Record<never, never>;
   "KB_PLUGIN_ABORTED": Record<never, never>;
   "KB_PLUGIN_COMMAND_FAILED": { "correlationId"?: string };

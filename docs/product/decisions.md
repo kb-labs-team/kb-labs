@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Marketplace MCP server catalog, OAuth 2.1 Host token vault, and `mcp.json` import
+
+- **Descriptor-only Marketplace catalog (`kind: 'mcp-server'`):** External MCP servers (curated Figma, Linear, GitHub, Notion, Sentry, Cloudflare, Context7 plus configurable feeds including the official MCP Registry) appear in Marketplace as remote descriptors — not npm packages on disk. Admins can constrain `allowedRemoteDomains`, `allowedCatalogSources`, and `catalogFeeds` in `secured` mode; every outbound URL obeys SSRF policy, DNS pinning, and no-redirect rules.
+- **RBAC reuse & request flow:** Reuses `platform-settings:write` (`platform`), `plugins:write` (`project`), and `mcpPolicy.allowUserMcpServers` (`user`). Users without write permission can submit a project proposal (`Request for project`, ADR-0068) directly from the catalog.
+- **OAuth 2.1 + encrypted Host vault + Host-side execution:** Shared servers default to per-user OAuth grants, with optional explicit admin `service-account` grants governed by `allowSharedOAuthGrants`. Tokens and dynamic client secrets are stored only in Host's AES-256-GCM vault (AAD-bound, versioned keys, fail-closed on missing key, refresh-locked, instant revoke on disconnect); `launcher.ts` strips `KB_MCP_VAULT_*` env vars from child runtimes. OAuth-backed MCP calls execute strictly through Host (`POST /api/v1/platform/mcp/execute`).
+- **`mcp.json` import:** Supports Cursor/Claude (`mcpServers`) and VS Code (`servers`) schemas with preview, secret rejection without echoing values, and ADR-0068 scope/transport enforcement.
+
+Cases: S-436, S-437, S-438. See [ADR-0069](../adr/0069-marketplace-mcp-catalog-and-oauth.md).
+
 ### Observability console navigation, honest metrics, and dead legacy page retirement
 
 - **Single shell back control on `/observability/logs/:id`:** Reconciles `S-378.6` with `design-system.md` §4.5 by using only the shared TopBar `useShellBack` control (`← Logs`) across loading, error, and loaded states — removing duplicate inline `← Logs` links.

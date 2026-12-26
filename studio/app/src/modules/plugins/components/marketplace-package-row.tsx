@@ -20,11 +20,12 @@ export function resolvePackageIcon(...candidates: (string | undefined)[]): strin
   return candidates.find(candidate => candidate !== undefined && Boolean(AVAILABLE_ICONS[candidate]));
 }
 
-export function PackageMark({ kind, name, icon }: { kind: PackageKind; name: string; icon?: string }) {
+export function PackageMark({ kind, name, icon }: { kind: PackageKind | 'mcp-server'; name: string; icon?: string }) {
   const Icon = icon ? AVAILABLE_ICONS[icon] : undefined;
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? [];
   const initials = words.slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-  return <span className={styles.mark} aria-hidden>{Icon ? createElement(Icon) : initials || getKindDescriptor(kind).label[0]}</span>;
+  const fallbackInitial = kind === 'mcp-server' ? 'M' : getKindDescriptor(kind).label[0];
+  return <span className={styles.mark} aria-hidden>{Icon ? createElement(Icon) : initials || fallbackInitial}</span>;
 }
 
 function formatShortIntegrity(integrity: string | undefined): string | null {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext, type AuthState } from '@/auth/auth-provider';
@@ -50,6 +50,7 @@ function renderPage(opts: {
   projectServers?: PlatformMcpServerConfig[];
   proposals?: PlatformMcpProposal[];
   allowUserMcpServers?: boolean;
+  allowSharedOAuthGrants?: boolean;
   saveMcpServer?: ReturnType<typeof vi.fn>;
   testMcpServer?: ReturnType<typeof vi.fn>;
   updateMcpPolicy?: ReturnType<typeof vi.fn>;
@@ -124,7 +125,10 @@ function renderPage(opts: {
     securedMode: false,
     mcpAuthRequired: true,
     canMintTokens: true,
-    mcpPolicy: { allowUserMcpServers: opts.allowUserMcpServers ?? true },
+    mcpPolicy: {
+      allowUserMcpServers: opts.allowUserMcpServers ?? true,
+      allowSharedOAuthGrants: opts.allowSharedOAuthGrants ?? true,
+    },
   }));
 
   const sources = {
@@ -292,6 +296,72 @@ describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Allow personal user MCP servers' }));
     await waitFor(() =>
       expect(updateMcpPolicy).toHaveBeenCalledWith({ allowUserMcpServers: false }),
+    );
+  });
+
+  // case: S-437.1, S-438.1
+  it('renders Import mcp.json button and OAuth authorization controls for OAuth servers', async () => {
+    renderPage({
+      platformServers: [
+        {
+          id: 'figma',
+          name: 'Figma',
+          transport: 'http',
+          url: 'https://mcp.figma.com/mcp',
+          auth: { type: 'oauth', credentialMode: 'shared-optional' },
+          enabled: true,
+          allowedTools: ['get_file'],
+        },
+      ],
+    });
+    await waitFor(() => expect(screen.getByText('Figma')).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Import mcp.json' })).toBeTruthy();
+    expect(screen.getByText('Authorization required')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Authorize' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Authorize shared' })).toBeTruthy();
+  });
+
+  // case: S-437.1
+  it('clamps OAuth credentialMode to per-user in JSON editor mode when shared grants are disabled', async () => {
+    const saveMcpServer = vi.fn(async (input) => ({
+      scope: input.scope,
+      projectId: input.projectId ?? undefined,
+      server: input.config,
+    }));
+    renderPage({
+      allowSharedOAuthGrants: false,
+      saveMcpServer,
+      platformServers: [],
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add server' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Add server' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByText('JSON'));
+    const textarea = await within(dialog).findByRole('textbox');
+    fireEvent.change(textarea, {
+      target: {
+        value: JSON.stringify({
+          id: 'figma-json',
+          name: 'Figma JSON',
+          transport: 'http',
+          url: 'https://mcp.figma.com/mcp',
+          auth: { type: 'oauth', credentialMode: 'shared-optional' },
+          enabled: true,
+          allowedTools: [],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save server' }));
+    await waitFor(() =>
+      expect(saveMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scope: 'platform',
+          config: expect.objectContaining({
+            id: 'figma-json',
+            auth: { type: 'oauth', credentialMode: 'per-user' },
+          }),
+        }),
+      ),
     );
   });
 });

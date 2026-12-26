@@ -18,6 +18,7 @@ import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transpor
 import {
   loadEffectiveConfig,
   readLivePlatformConfigRevision,
+  readMcpPolicy,
   validatePlatformAdapterOptions,
 } from "@kb-labs/core-config";
 import {
@@ -82,8 +83,15 @@ import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes
 import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
-import { authorizeMcpProposalActor, createPlatformMcpRoutes } from "./platform-mcp-routes.js";
+import {
+  authorizeMcpProposalActor,
+  createPlatformMcpRoutes,
+  resolveMultiTenantHostFlag,
+} from "./platform-mcp-routes.js";
+import { McpCatalogService } from "./mcp-catalog-service.js";
+import { McpOAuthService } from "./mcp-oauth-service.js";
 import { McpServerProposalService } from "./mcp-server-proposals.js";
+import { McpTokenVault } from "./mcp-token-vault.js";
 import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
 import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
@@ -857,10 +865,14 @@ export async function createHostConfig(
       const launcherClient =
         options.launcherClient ??
         createLauncherControlClient({ platformRoot: ctx.platformRoot });
+      const multiTenantHost = resolveMultiTenantHostFlag(
+        ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
+      );
       const platformAdaptersRoutes = createPlatformAdaptersRoutes({
         platformRoot: ctx.platformRoot,
         bootId,
         authEnabled,
+        multiTenantHost,
         launcherClient,
         activity: pluginActivity,
         platformConfig: ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
@@ -935,27 +947,59 @@ export async function createHostConfig(
             proposal,
             pdp: hostRbacDeps.pdp,
             bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+            multiTenantHost,
             authEnabled,
           });
         },
       });
       const stopMcpProposalsPoller = mcpServerProposals.startPolling();
 
+      const resolvePublicOAuthOrigin = (): string | undefined => {
+        const explicit = process.env.KB_PUBLIC_URL?.trim() || process.env.KB_GATEWAY_URL?.trim();
+        if (explicit) {
+          return explicit.replace(/\/+$/, "");
+        }
+        return resolveGatewayOrigin();
+      };
+
+      const mcpTokenVault = new McpTokenVault({
+        platformRoot: ctx.platformRoot,
+        securedMode: authEnabled,
+      });
+      const mcpOAuthService = new McpOAuthService({
+        vault: mcpTokenVault,
+        securedMode: authEnabled,
+        getGatewayOrigin: resolvePublicOAuthOrigin,
+        getAllowedDomains: async () =>
+          (await readMcpPolicy(ctx.platformRoot, { securedMode: authEnabled })).allowedRemoteDomains,
+      });
+      const mcpCatalogService = new McpCatalogService({
+        securedMode: authEnabled,
+      });
+
       const platformMcpRoutes = createPlatformMcpRoutes({
         platformRoot: ctx.platformRoot,
         registry,
         authEnabled,
+        multiTenantHost,
         docs: sharedDocs,
         activity: mcpActivity,
         proposalService: mcpServerProposals,
+        tokenVault: mcpTokenVault,
+        oauthService: mcpOAuthService,
+        catalogService: mcpCatalogService,
         getGatewayOrigin: resolveGatewayOrigin,
+        getPluginManifests: () => ctx.runtime.catalog.snapshot().manifests,
         getRbac: () =>
           hostRbacDeps
             ? {
                 pdp: hostRbacDeps.pdp,
+                users: hostRbacDeps.users,
+                ...(hostRbacDeps.sessions ? { sessions: hostRbacDeps.sessions } : {}),
                 bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
               }
             : undefined,
+        verifyProjectRuntimeToken: (projectId, token) => manager.verifyRuntimeToken(projectId, token),
       });
 
       const stopGateway = await startGateway(
@@ -1009,6 +1053,7 @@ export async function createHostConfig(
                 pdp: userAuth.pdp as UnifiedPolicyDecisionPoint,
                 docs: userAuth.docs,
                 users: userAuth.users,
+                sessions: userAuth.sessions,
                 roles: userAuth.roles,
                 roleBindings: userAuth.roleBindings,
                 projectMemberships: userAuth.projectMemberships,

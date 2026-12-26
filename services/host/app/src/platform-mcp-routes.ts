@@ -15,6 +15,7 @@
  *   - `POST   /api/v1/platform/mcp/proposals/:id/decline`
  */
 
+import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   PERMISSIONS,
@@ -24,18 +25,24 @@ import {
 import {
   McpTargetError,
   assertSafeMcpTarget,
+  assertSafeMcpUrl,
+  mcpCatalogFeedSchema,
   mcpServerConfigSchema,
+  mergeEffectiveMcpServers,
   mergePlatformAndProjectMcpServers,
+  parseMcpJsonImport,
   readMcpPolicy,
   readMcpServersFile,
   readPlatformMcpServers,
   removeMcpServerFromFile,
   removePlatformMcpServer,
+  resolveMcpSecretRefs,
   saveMcpPolicy,
   saveMcpServerToFile,
   savePlatformMcpServer,
   userMcpServersPath,
   type BuiltinMcpEndpoint,
+  type McpPolicyConfig,
   type McpScope,
   type McpServerConfig,
 } from "@kb-labs/core-config";
@@ -54,11 +61,27 @@ import type { HostRoutes } from "@kb-labs/gateway-app";
 import {
   GatewayAuthError,
   assertMinimumAssurance,
+  type SessionsStore,
   type UnifiedPolicyDecisionPoint,
+  type UsersStore,
 } from "@kb-labs/gateway-auth";
 import type { AuthContext } from "@kb-labs/gateway-contracts";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
-import { discoverMcpTools } from "./mcp-discovery-client.js";
+import { McpCatalogService } from "./mcp-catalog-service.js";
+import { discoverMcpTools, executeHostMcpRpc, sanitizeMcpValue } from "./mcp-discovery-client.js";
+import {
+  McpOAuthError,
+  McpOAuthService,
+  computeMcpServerFingerprint,
+  sanitizeOAuthReturnPath,
+} from "./mcp-oauth-service.js";
+import {
+  McpTokenVault,
+  McpVaultError,
+  type McpOAuthGrantIdentity,
+  type McpOAuthGrantKind,
+  type McpOAuthGrantStatus,
+} from "./mcp-token-vault.js";
 import {
   McpProposalError,
   McpServerProposalService,
@@ -150,6 +173,52 @@ export async function authorizeMcpProposalActor(input: {
 
 const COOKIE_ACCESS = "kb_access";
 const COOKIE_CSRF = "kb_csrf";
+const COOKIE_OAUTH_TX = "kb_mcp_oauth_tx";
+const OAUTH_CALLBACK_PATH = "/api/v1/platform/mcp/oauth/callback";
+
+export function resolveMultiTenantHostFlag(
+  effectiveConfig: Record<string, unknown> | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.KB_MULTI_TENANT === "true" || env.KB_TENANCY_MODE === "multi") {
+    return true;
+  }
+  const gateway = isRecord(effectiveConfig?.gateway) ? effectiveConfig.gateway : undefined;
+  const tenants = isRecord(gateway?.tenants) ? gateway.tenants : undefined;
+  if (!tenants) {
+    return false;
+  }
+  if (tenants.mode === "multi" || tenants.enabled === true) {
+    return true;
+  }
+  if (typeof tenants.pattern === "string" && tenants.pattern.trim().length > 0) {
+    return true;
+  }
+  if (typeof tenants.subdomainPattern === "string" && tenants.subdomainPattern.trim().length > 0) {
+    return true;
+  }
+  if (Array.isArray(tenants.list) && tenants.list.length > 1) {
+    return true;
+  }
+  if (isRecord(tenants.byId) && Object.keys(tenants.byId).length > 1) {
+    return true;
+  }
+  return false;
+}
+
+export interface PluginMcpCapabilityManifestEntry {
+  readonly pluginId: string;
+  readonly manifest: {
+    readonly permissions?: {
+      readonly platform?: {
+        readonly mcp?: {
+          readonly discover?: boolean;
+          readonly call?: boolean | ReadonlyArray<{ readonly serverId: string; readonly tools?: readonly string[] }>;
+        };
+      };
+    };
+  };
+}
 
 export interface PlatformMcpRoutesOptions {
   readonly platformRoot: string;
@@ -160,11 +229,18 @@ export interface PlatformMcpRoutesOptions {
   readonly docs?: IDocumentDatabase;
   readonly activity?: ActivityService;
   readonly proposalService?: McpServerProposalService;
+  readonly tokenVault?: McpTokenVault;
+  readonly oauthService?: McpOAuthService;
+  readonly catalogService?: McpCatalogService;
   readonly getGatewayOrigin?: () => string | undefined;
+  readonly getPluginManifests?: () => ReadonlyArray<PluginMcpCapabilityManifestEntry>;
   readonly getRbac?: () => {
     readonly pdp?: UnifiedPolicyDecisionPoint;
+    readonly users?: Pick<UsersStore, "getById">;
+    readonly sessions?: Pick<SessionsStore, "hasActiveFamily">;
     readonly bootstrapTenantId?: string;
   } | undefined;
+  readonly verifyProjectRuntimeToken?: (projectId: string, token: string) => boolean;
 }
 
 interface McpWriteBody {
@@ -182,6 +258,31 @@ interface McpTestBody {
 
 interface McpPolicyBody {
   allowUserMcpServers?: unknown;
+  allowSharedOAuthGrants?: unknown;
+  allowedRemoteDomains?: unknown;
+  allowedCatalogSources?: unknown;
+  catalogFeeds?: unknown;
+}
+
+interface McpImportBody {
+  scope?: unknown;
+  projectId?: unknown;
+  json?: unknown;
+}
+
+interface McpOAuthStartBody {
+  scope?: unknown;
+  projectId?: unknown;
+  serverId?: unknown;
+  grantKind?: unknown;
+  returnPath?: unknown;
+}
+
+interface McpExecuteBody {
+  projectId?: unknown;
+  serverId?: unknown;
+  method?: unknown;
+  params?: unknown;
 }
 
 interface McpProposalBody {
@@ -331,6 +432,93 @@ function hasHostSecretRefs(config: McpServerConfig): boolean {
   );
 }
 
+function buildOAuthTxCookie(token: string, request: FastifyRequest, maxAgeSeconds: number): string {
+  const fwdProto = typeof request.headers["x-forwarded-proto"] === "string"
+    ? request.headers["x-forwarded-proto"].split(",")[0]?.trim()
+    : undefined;
+  const isSecure = request.protocol === "https" || fwdProto === "https";
+  return `${COOKIE_OAUTH_TX}=${encodeURIComponent(token)}; Path=${OAUTH_CALLBACK_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isSecure ? "; Secure" : ""}`;
+}
+
+function hashOAuthTxToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+function collectMcpSecrets(
+  config: McpServerConfig,
+  env: NodeJS.ProcessEnv,
+  activeToken?: string,
+): string[] {
+  const out: string[] = [];
+  if (activeToken) {
+    out.push(activeToken);
+  }
+  try {
+    for (const val of Object.values(resolveMcpSecretRefs(config.headerRefs, env))) {
+      if (val) {
+        out.push(val);
+      }
+    }
+  } catch {
+    // Ignore missing env refs when building best-effort redaction set.
+  }
+  try {
+    for (const val of Object.values(resolveMcpSecretRefs(config.envRefs, env))) {
+      if (val) {
+        out.push(val);
+      }
+    }
+  } catch {
+    // Ignore missing env refs when building best-effort redaction set.
+  }
+  return out;
+}
+
+function sanitizeMcpRpcResult(
+  method: "tools/list" | "tools/call",
+  raw: unknown,
+  allowedTools: readonly string[],
+  secrets: readonly string[],
+): unknown {
+  if (!isRecord(raw)) {
+    return method === "tools/list" ? { tools: [] } : { content: [] };
+  }
+  if (method === "tools/list") {
+    const allowedSet = new Set(allowedTools);
+    const tools = Array.isArray(raw.tools)
+      ? raw.tools
+          .filter((entry): entry is Record<string, unknown> => isRecord(entry) && typeof entry.name === "string" && allowedSet.has(entry.name))
+          .map((entry) => sanitizeMcpValue(entry, secrets))
+      : [];
+    return {
+      tools,
+      ...(typeof raw.nextCursor === "string"
+        ? { nextCursor: sanitizeMcpValue(raw.nextCursor, secrets) }
+        : {}),
+    };
+  }
+  const content = Array.isArray(raw.content)
+    ? sanitizeMcpValue(raw.content, secrets)
+    : [];
+  const structured =
+    raw.structuredContent !== undefined
+      ? sanitizeMcpValue(raw.structuredContent, secrets)
+      : undefined;
+  return {
+    content,
+    ...(raw.isError === true ? { isError: true } : {}),
+    ...(structured !== undefined ? { structuredContent: structured } : {}),
+  };
+}
+
+function headerString(request: FastifyRequest, name: string): string | undefined {
+  const raw = request.headers[name];
+  if (Array.isArray(raw)) {
+    return raw[0]?.trim() || undefined;
+  }
+  return typeof raw === "string" ? raw.trim() || undefined : undefined;
+}
+
 export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): HostRoutes {
   const env = options.env ?? process.env;
 
@@ -353,6 +541,86 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
       securedMode: options.authEnabled,
       trustedBuiltinUrlFor,
     });
+
+  const vault =
+    options.tokenVault
+    ?? new McpTokenVault({
+      platformRoot: options.platformRoot,
+      securedMode: options.authEnabled,
+      env,
+    });
+
+  const oauth =
+    options.oauthService
+    ?? new McpOAuthService({
+      vault,
+      securedMode: options.authEnabled,
+      env,
+      getGatewayOrigin: () => options.getGatewayOrigin?.(),
+      getAllowedDomains: async () => (await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled })).allowedRemoteDomains,
+    });
+
+  const catalog =
+    options.catalogService
+    ?? new McpCatalogService({ securedMode: options.authEnabled });
+
+  async function buildOAuthStatusMap(
+    servers: readonly McpServerConfig[],
+    scope: McpScope,
+    tenantId: string,
+    userId: string,
+    projectId: string | undefined,
+  ): Promise<Record<string, { personal?: McpOAuthGrantStatus; shared?: McpOAuthGrantStatus }>> {
+    const out: Record<string, { personal?: McpOAuthGrantStatus; shared?: McpOAuthGrantStatus }> = {};
+    for (const server of servers) {
+      if (server.auth?.type !== "oauth") {
+        continue;
+      }
+      const effectiveSource = (server as { source?: McpScope }).source ?? scope;
+      const grantProjectId = effectiveSource === "platform" ? undefined : projectId;
+      const fingerprint = computeMcpServerFingerprint(server);
+      const entry: { personal?: McpOAuthGrantStatus; shared?: McpOAuthGrantStatus } = {};
+      if (userId) {
+        const personal = await oauth
+          .getGrantStatus(
+            {
+              tenantId,
+              scope: effectiveSource,
+              ...(grantProjectId ? { projectId: grantProjectId } : {}),
+              userId,
+              serverId: server.id,
+              grantKind: "per-user",
+            },
+            fingerprint,
+          )
+          .catch(() => null);
+        if (personal) {
+          entry.personal = personal;
+        }
+      }
+      if (effectiveSource !== "user" && server.auth.credentialMode === "shared-optional") {
+        const shared = await oauth
+          .getGrantStatus(
+            {
+              tenantId,
+              scope: effectiveSource,
+              ...(grantProjectId ? { projectId: grantProjectId } : {}),
+              serverId: server.id,
+              grantKind: "service-account",
+            },
+            fingerprint,
+          )
+          .catch(() => null);
+        if (shared) {
+          entry.shared = shared;
+        }
+      }
+      if (entry.personal || entry.shared) {
+        out[server.id] = entry;
+      }
+    }
+    return out;
+  }
 
   async function checkRbacAction(
     principal: AuthenticatedPrincipal,
@@ -379,7 +647,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
     scope: McpScope,
     projectId: string | undefined,
     write: boolean,
-    opts?: { allowDelegatedProposal?: boolean; strictProposalDecision?: boolean },
+    opts?: { allowDelegatedProposal?: boolean; strictProposalDecision?: boolean; allowProjectMember?: boolean },
   ): Promise<{ principal: AuthenticatedPrincipal; tenantId: string; userId: string } | null> {
     const auth = requestAuthContext(request);
     const rbac = options.getRbac?.();
@@ -520,7 +788,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
       return null;
     }
 
-    if (scope === "user") {
+    if (scope === "user" || opts?.allowProjectMember) {
       if (!userId) {
         sendEnvelope(
           reply,
@@ -599,10 +867,12 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           ]);
           if (scope === "platform") {
             const builtin = projectId ? buildBuiltinEndpoint(projectId, options.getGatewayOrigin?.()) : undefined;
+            const oauthStatus = await buildOAuthStatusMap(platformServers, "platform", authorized.tenantId, authorized.userId, undefined);
             return sendData(reply, {
               scope,
               servers: platformServers,
               inheritedPlatformServers: [],
+              oauthStatus,
               mcpPolicy,
               ...(projectId ? { projectId, ...(builtin ? { builtin } : {}) } : {}),
               securedMode: options.authEnabled,
@@ -618,14 +888,19 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             const userFile = userMcpServersPath(stateDir, authorized.tenantId, authorized.userId);
             const userServers = await readMcpServersFile(userFile);
             const sharedServers = mergePlatformAndProjectMcpServers(platformServers, projectServers);
-            // P1 #3: Never leak shared platform/project server configs (URLs, commands, secret ref names)
+            const oauthStatus = await buildOAuthStatusMap(userServers, "user", authorized.tenantId, authorized.userId, projectId);
+            // P1 #3 & P1-9: Never leak shared server configs or admin catalog feed URLs
             // to personal-scope readers who only hold `projects:read`.
             return sendData(reply, {
               scope,
               projectId,
               servers: userServers,
               sharedServerIds: sharedServers.map((s) => s.id),
-              mcpPolicy,
+              oauthStatus,
+              mcpPolicy: {
+                allowUserMcpServers: mcpPolicy.allowUserMcpServers,
+                allowSharedOAuthGrants: mcpPolicy.allowSharedOAuthGrants,
+              },
               securedMode: options.authEnabled,
               mcpAuthRequired: true,
               canMintTokens: false,
@@ -633,12 +908,14 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           }
 
           const effectiveServers = mergePlatformAndProjectMcpServers(platformServers, projectServers);
+          const oauthStatus = await buildOAuthStatusMap(effectiveServers, "project", authorized.tenantId, authorized.userId, projectId);
           return sendData(reply, {
             scope,
             projectId,
             servers: projectServers,
             inheritedPlatformServers: platformServers,
             effectiveServers,
+            oauthStatus,
             mcpPolicy,
             ...(builtin ? { builtin } : {}),
             securedMode: options.authEnabled,
@@ -683,9 +960,11 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               }),
             );
           }
+          const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
           await assertSafeMcpTarget(parsed.data, {
             securedMode: options.authEnabled,
             trustedBuiltinUrl: trustedBuiltinUrlFor(scope, projectId),
+            ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
           });
           if (scope === "platform") {
             const saved = await savePlatformMcpServer(options.platformRoot, parsed.data);
@@ -830,13 +1109,95 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               }),
             );
           }
+          const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+          let extraHeaders: Record<string, string> | undefined;
+          if (targetConfig.auth?.type === "oauth") {
+            // Only attach stored OAuth credentials when testing a saved server whose
+            // config fingerprint matches the authorized grant (Astra P0-2).
+            let savedConfig: (McpServerConfig & { source: McpScope }) | undefined;
+            if (scope === "platform") {
+              const found = (await readPlatformMcpServers(options.platformRoot)).find((s) => s.id === targetConfig!.id);
+              savedConfig = found ? { ...found, source: "platform" } : undefined;
+            } else {
+              const resolved = await resolveProjectPaths(projectId!);
+              const userServers = scope === "user"
+                ? await readMcpServersFile(userMcpServersPath(resolved.stateDir, authorized.tenantId, authorized.userId))
+                : [];
+              const projectServers = await readMcpServersFile(resolved.filePath);
+              const platformServers = await readPlatformMcpServers(options.platformRoot);
+              const eff = mergeEffectiveMcpServers(platformServers, projectServers, userServers);
+              savedConfig = eff.find((s) => s.id === targetConfig!.id);
+            }
+            const targetFingerprint = computeMcpServerFingerprint(targetConfig);
+            const savedFingerprint = savedConfig ? computeMcpServerFingerprint(savedConfig) : undefined;
+            if (!savedConfig || savedFingerprint !== targetFingerprint) {
+              return sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_REQUIRED", {
+                  details: { gatewayUrl: request.url, reason: "KB_MCP_OAUTH_REQUIRED" },
+                  message: "Save this MCP server configuration and complete OAuth authorization before testing.",
+                }),
+              );
+            }
+            const grantScope: McpScope = savedConfig.source;
+            const grantProjectId = grantScope === "platform" ? undefined : projectId;
+            const personalToken = await oauth
+              .getValidAccessToken(
+                {
+                  tenantId: authorized.tenantId,
+                  scope: grantScope,
+                  ...(grantProjectId ? { projectId: grantProjectId } : {}),
+                  userId: authorized.userId,
+                  serverId: savedConfig.id,
+                  grantKind: "per-user",
+                },
+                savedFingerprint,
+              )
+              .catch(() => null);
+            const sharedAllowed =
+              grantScope !== "user"
+              && mcpPolicy.allowSharedOAuthGrants
+              && savedConfig.auth?.credentialMode === "shared-optional";
+            const sharedToken = !personalToken && sharedAllowed
+              ? await oauth
+                  .getValidAccessToken(
+                    {
+                      tenantId: authorized.tenantId,
+                      scope: grantScope,
+                      ...(grantProjectId ? { projectId: grantProjectId } : {}),
+                      serverId: savedConfig.id,
+                      grantKind: "service-account",
+                    },
+                    savedFingerprint,
+                  )
+                  .catch(() => null)
+              : null;
+            const bearer = personalToken ?? sharedToken;
+            if (!bearer) {
+              return sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_REQUIRED", {
+                  details: { gatewayUrl: request.url, reason: "KB_MCP_OAUTH_REQUIRED" },
+                  message: `OAuth authorization is required before testing "${targetConfig.name}".`,
+                }),
+              );
+            }
+            extraHeaders = { Authorization: `Bearer ${bearer}` };
+          }
           const discovery = await discoverMcpTools(targetConfig, {
             securedMode: options.authEnabled,
             env,
             cwd,
             trustedBuiltinUrl: trustedBuiltinUrlFor(scope, projectId),
+            ...(extraHeaders ? { extraHeaders } : {}),
+            ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
           });
-          return sendData(reply, { discovery });
+          const secrets = collectMcpSecrets(
+            targetConfig,
+            env,
+            extraHeaders?.Authorization?.replace(/^Bearer\s+/i, ""),
+          );
+          return sendData(reply, { discovery: sanitizeMcpValue(discovery, secrets) });
         } catch (error) {
           if (error instanceof McpTargetError) {
             return sendEnvelope(
@@ -850,7 +1211,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           return sendEnvelope(
             reply,
             createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
-              message: error instanceof Error ? error.message : "MCP connection failed.",
+              message: "MCP server connection or discovery failed.",
             }),
           );
         }
@@ -865,15 +1226,918 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           return reply;
         }
         const body = isRecord(request.body) ? request.body : {};
-        if (typeof body.allowUserMcpServers !== "boolean") {
-          return sendEnvelope(reply, invalidBody("allowUserMcpServers", "must be a boolean"));
+        const patch: McpPolicyConfig = {};
+        if (body.allowUserMcpServers !== undefined) {
+          if (typeof body.allowUserMcpServers !== "boolean") {
+            return sendEnvelope(reply, invalidBody("allowUserMcpServers", "must be a boolean"));
+          }
+          patch.allowUserMcpServers = body.allowUserMcpServers;
+        }
+        if (body.allowSharedOAuthGrants !== undefined) {
+          if (typeof body.allowSharedOAuthGrants !== "boolean") {
+            return sendEnvelope(reply, invalidBody("allowSharedOAuthGrants", "must be a boolean"));
+          }
+          patch.allowSharedOAuthGrants = body.allowSharedOAuthGrants;
+        }
+        if (body.allowedRemoteDomains !== undefined) {
+          if (!Array.isArray(body.allowedRemoteDomains) || !body.allowedRemoteDomains.every((d) => typeof d === "string")) {
+            return sendEnvelope(reply, invalidBody("allowedRemoteDomains", "must be an array of domain strings"));
+          }
+          patch.allowedRemoteDomains = body.allowedRemoteDomains;
+        }
+        if (body.allowedCatalogSources !== undefined) {
+          if (!Array.isArray(body.allowedCatalogSources) || !body.allowedCatalogSources.every((s) => typeof s === "string")) {
+            return sendEnvelope(reply, invalidBody("allowedCatalogSources", "must be an array of source ID strings"));
+          }
+          patch.allowedCatalogSources = body.allowedCatalogSources;
+        }
+        if (body.catalogFeeds !== undefined) {
+          if (!Array.isArray(body.catalogFeeds)) {
+            return sendEnvelope(reply, invalidBody("catalogFeeds", "must be an array of feed objects"));
+          }
+          const validatedFeeds = [];
+          for (const entry of body.catalogFeeds) {
+            const parsedFeed = mcpCatalogFeedSchema.safeParse(entry);
+            if (!parsedFeed.success) {
+              return sendEnvelope(
+                reply,
+                invalidBody("catalogFeeds", parsedFeed.error.issues[0]?.message ?? "invalid feed entry"),
+              );
+            }
+            if (parsedFeed.data.enabled) {
+              try {
+                await assertSafeMcpUrl(parsedFeed.data.url, { securedMode: options.authEnabled });
+              } catch (err) {
+                if (err instanceof McpTargetError) {
+                  return sendEnvelope(
+                    reply,
+                    createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                      details: { permission: "catalog feed URL" },
+                      message: err.message,
+                    }),
+                  );
+                }
+                throw err;
+              }
+            }
+            validatedFeeds.push(parsedFeed.data);
+          }
+          patch.catalogFeeds = validatedFeeds;
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendEnvelope(reply, invalidBody("policy", "provide at least one policy field to update"));
         }
         const mcpPolicy = await saveMcpPolicy(
           options.platformRoot,
-          { allowUserMcpServers: body.allowUserMcpServers },
+          patch,
           { securedMode: options.authEnabled },
         );
         return sendData(reply, { mcpPolicy });
+      },
+    );
+
+    // ── Marketplace MCP Server Catalog (ADR-0069 / S-436) ──────────────────
+    app.get<{ Querystring: { q?: string } }>(
+      "/api/v1/platform/mcp/catalog",
+      async (request, reply) => {
+        const auth = requestAuthContext(request);
+        if (!auth && options.authEnabled) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
+        }
+        const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+        const snapshot = await catalog.getCatalog(mcpPolicy, request.query?.q);
+        return sendData(reply, snapshot);
+      },
+    );
+
+    // ── mcp.json Import Preview & Apply (ADR-0069 / S-438) ─────────────────
+    app.post<{ Body: McpImportBody }>(
+      "/api/v1/platform/mcp/import/preview",
+      async (request, reply) => {
+        const body = isRecord(request.body) ? request.body : {};
+        const scope = parseScope(body.scope);
+        if (!scope) {
+          return sendEnvelope(reply, invalidBody("scope", "must be 'platform', 'project', or 'user'"));
+        }
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() || undefined : undefined;
+        const authorized = await authorize(request, reply, scope, projectId, false);
+        if (!authorized) {
+          return reply;
+        }
+        if (typeof body.json !== "string") {
+          return sendEnvelope(reply, invalidBody("json", "must be a JSON string"));
+        }
+        const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+        const preview = parseMcpJsonImport(body.json, {
+          securedMode: options.authEnabled,
+          scope,
+          ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
+        });
+        return sendData(reply, preview);
+      },
+    );
+
+    app.post<{ Body: McpImportBody }>(
+      "/api/v1/platform/mcp/import",
+      async (request, reply) => {
+        const body = isRecord(request.body) ? request.body : {};
+        const scope = parseScope(body.scope);
+        if (!scope) {
+          return sendEnvelope(reply, invalidBody("scope", "must be 'platform', 'project', or 'user'"));
+        }
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() || undefined : undefined;
+        const authorized = await authorize(request, reply, scope, projectId, true);
+        if (!authorized) {
+          return reply;
+        }
+        if (typeof body.json !== "string") {
+          return sendEnvelope(reply, invalidBody("json", "must be a JSON string"));
+        }
+        const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+        const parsed = parseMcpJsonImport(body.json, {
+          securedMode: options.authEnabled,
+          scope,
+          ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
+        });
+        const imported: McpServerConfig[] = [];
+        const issues = [...parsed.issues];
+        const sharedIds = new Set<string>();
+        let projectFile: string | undefined;
+        let stateDir: string | undefined;
+        if (scope !== "platform") {
+          const resolved = await resolveProjectPaths(projectId!);
+          projectFile = resolved.filePath;
+          stateDir = resolved.stateDir;
+          if (scope === "user") {
+            const [platformServers, projectServers] = await Promise.all([
+              readPlatformMcpServers(options.platformRoot),
+              readMcpServersFile(projectFile),
+            ]);
+            for (const s of mergePlatformAndProjectMcpServers(platformServers, projectServers)) {
+              sharedIds.add(s.id);
+            }
+          }
+        }
+        for (const entry of parsed.entries) {
+          try {
+            await assertSafeMcpTarget(entry, {
+              securedMode: options.authEnabled,
+              trustedBuiltinUrl: trustedBuiltinUrlFor(scope, projectId),
+              ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
+            });
+            if (scope === "platform") {
+              imported.push(await savePlatformMcpServer(options.platformRoot, entry));
+            } else if (scope === "user") {
+              if (sharedIds.has(entry.id)) {
+                issues.push({
+                  serverId: entry.id,
+                  code: "INVALID_SERVER_ID",
+                  message: `Personal MCP server ID "${entry.id}" collides with a shared platform or project server.`,
+                });
+                continue;
+              }
+              const userFile = userMcpServersPath(stateDir!, authorized.tenantId, authorized.userId);
+              imported.push(await saveMcpServerToFile(userFile, entry));
+            } else {
+              imported.push(await saveMcpServerToFile(projectFile!, entry));
+            }
+          } catch (err) {
+            issues.push({
+              serverId: entry.id,
+              code: "DOMAIN_BLOCKED",
+              message: err instanceof Error ? err.message : "Target blocked by security policy.",
+            });
+          }
+        }
+        return sendData(reply, { scope, ...(projectId ? { projectId } : {}), format: parsed.format, imported, issues });
+      },
+    );
+
+    // ── MCP OAuth 2.1 Routes (ADR-0069 / S-437) ────────────────────────────
+    app.get(
+      "/api/v1/platform/mcp/oauth/client-metadata.json",
+      async (_request, reply) => {
+        try {
+          return reply.type("application/json").send(oauth.buildClientMetadataDocument());
+        } catch (err) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+              message: err instanceof Error ? err.message : "OAuth client metadata unavailable.",
+            }),
+          );
+        }
+      },
+    );
+
+    app.post<{ Body: McpOAuthStartBody }>(
+      "/api/v1/platform/mcp/oauth/start",
+      async (request, reply) => {
+        const body = isRecord(request.body) ? request.body : {};
+        const scope = parseScope(body.scope);
+        if (!scope) {
+          return sendEnvelope(reply, invalidBody("scope", "must be 'platform', 'project', or 'user'"));
+        }
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() || undefined : undefined;
+        const serverId = typeof body.serverId === "string" ? body.serverId.trim() : "";
+        if (!serverId || !/^[a-zA-Z0-9_-]{1,100}$/.test(serverId)) {
+          return sendEnvelope(reply, invalidBody("serverId", "must be a valid MCP server ID"));
+        }
+        const grantKind: McpOAuthGrantKind = body.grantKind === "service-account" ? "service-account" : "per-user";
+        if (grantKind === "service-account" && scope === "user") {
+          return sendEnvelope(reply, invalidBody("grantKind", "service-account grants are only valid for platform or project scope"));
+        }
+        // Per-user authorization requires project/platform read access + human browser-operator + CSRF;
+        // shared service-account authorization additionally requires write permission + policy opt-in.
+        const authorized = await authorize(
+          request,
+          reply,
+          scope,
+          projectId,
+          grantKind === "service-account",
+          grantKind === "per-user" && scope === "project" ? { allowProjectMember: true } : undefined,
+        );
+        if (!authorized) {
+          return reply;
+        }
+        if (grantKind === "per-user") {
+          const auth = requestAuthContext(request);
+          if (auth && (isDelegatedOrNonHumanSource(auth.source) || (options.authEnabled && auth.type === "machine"))) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "human user session" },
+                message: "Delegated tokens cannot start personal OAuth authorization.",
+              }),
+            );
+          }
+          if (options.authEnabled) {
+            try {
+              assertMinimumAssurance(authorized.principal, "browser-operator");
+            } catch (err) {
+              if (err instanceof GatewayAuthError) {
+                return sendEnvelope(
+                  reply,
+                  createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                    details: { permission: "browser-operator" },
+                    message: err.message,
+                  }),
+                );
+              }
+              throw err;
+            }
+          }
+          if (!verifyBrowserOriginAndCsrf(request, reply)) {
+            return reply;
+          }
+        }
+        if (grantKind === "service-account") {
+          const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+          if (!mcpPolicy.allowSharedOAuthGrants) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "mcpPolicy.allowSharedOAuthGrants" },
+                message: "Shared service-account OAuth grants are disabled by platform policy.",
+              }),
+            );
+          }
+        }
+        // Issue a dedicated SameSite=Lax transaction cookie bound to this browser session
+        // because kb_access is SameSite=Strict and is not sent on cross-site AS redirects.
+        const txToken = randomBytes(32).toString("base64url");
+        const sessionBinding = hashOAuthTxToken(txToken);
+
+        let target: (McpServerConfig & { source: McpScope }) | undefined;
+        if (scope === "platform") {
+          const found = (await readPlatformMcpServers(options.platformRoot)).find((s) => s.id === serverId);
+          target = found ? { ...found, source: "platform" } : undefined;
+        } else {
+          const resolved = await resolveProjectPaths(projectId!);
+          if (scope === "user") {
+            const userServers = await readMcpServersFile(userMcpServersPath(resolved.stateDir, authorized.tenantId, authorized.userId));
+            const found = userServers.find((s) => s.id === serverId);
+            target = found ? { ...found, source: "user" } : undefined;
+          } else {
+            const projectServers = await readMcpServersFile(resolved.filePath);
+            const platformServers = await readPlatformMcpServers(options.platformRoot);
+            target = mergeEffectiveMcpServers(platformServers, projectServers, []).find((s) => s.id === serverId);
+          }
+        }
+        if (!target || target.auth?.type !== "oauth") {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+              message: `OAuth-enabled MCP server "${serverId}" was not found.`,
+            }),
+          );
+        }
+        if (grantKind === "service-account" && target.auth.credentialMode !== "shared-optional") {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "auth.credentialMode" },
+              message: "This MCP server is configured for per-user OAuth only.",
+            }),
+          );
+        }
+
+        const effectiveScope: McpScope = target.source;
+        const effectiveProjectId = effectiveScope === "platform" ? undefined : projectId;
+        if (effectiveScope === "platform" && scope !== "platform") {
+          const platformAuthorized = await authorize(
+            request,
+            reply,
+            "platform",
+            undefined,
+            grantKind === "service-account",
+          );
+          if (!platformAuthorized) {
+            return reply;
+          }
+        }
+        const initiatingSessionFamilyId =
+          (authorized.principal.kind === "human" ? authorized.principal.sessionFamilyId : undefined)
+          ?? requestAuthContext(request)?.sessionFamilyId;
+        const identity: McpOAuthGrantIdentity = {
+          tenantId: authorized.tenantId,
+          scope: effectiveScope,
+          ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+          ...(grantKind === "per-user" ? { userId: authorized.userId } : {}),
+          serverId: target.id,
+          grantKind,
+        };
+        try {
+          const started = await oauth.startAuthorization({
+            server: target,
+            identity,
+            actorId: authorized.userId,
+            sessionBinding,
+            ...(initiatingSessionFamilyId ? { initiatingSessionFamilyId } : {}),
+            initiatingScope: scope,
+            ...(projectId ? { initiatingProjectId: projectId } : {}),
+            returnPath: typeof body.returnPath === "string" ? body.returnPath : undefined,
+          });
+          reply.header("Set-Cookie", buildOAuthTxCookie(txToken, request, 600));
+          return sendData(reply, { authorizationUrl: started.authorizationUrl });
+        } catch (err) {
+          if (err instanceof McpTargetError) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "external MCP target" },
+                message: err.message,
+              }),
+            );
+          }
+          if (err instanceof McpOAuthError) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+                message: err.message,
+              }),
+            );
+          }
+          throw err;
+        }
+      },
+    );
+
+    app.get<{ Querystring: { state?: string; code?: string; iss?: string; error?: string; error_description?: string } }>(
+      "/api/v1/platform/mcp/oauth/callback",
+      async (request, reply) => {
+        const fallbackReturn = "/admin/platform/mcp";
+        const cookieHeader = typeof request.headers.cookie === "string" ? request.headers.cookie : undefined;
+        const txToken = parseCookieValue(cookieHeader, COOKIE_OAUTH_TX);
+        // Always clear the one-shot transaction cookie immediately.
+        reply.header("Set-Cookie", buildOAuthTxCookie("", request, 0));
+
+        const errorParam = request.query?.error;
+        if (errorParam) {
+          const dest = `${fallbackReturn}?oauth=error&reason=${encodeURIComponent(String(errorParam).slice(0, 80))}`;
+          return reply.redirect(dest);
+        }
+        const state = request.query?.state?.trim();
+        const code = request.query?.code?.trim();
+        if (!state || !code) {
+          return reply.redirect(`${fallbackReturn}?oauth=error&reason=missing_params`);
+        }
+        if (!txToken) {
+          return reply.redirect(`${fallbackReturn}?oauth=error&reason=session_required`);
+        }
+        const sessionBinding = hashOAuthTxToken(txToken);
+        const auth = requestAuthContext(request);
+        const actorId = auth?.userId;
+        try {
+          const done = await oauth.handleCallback({
+            state,
+            code,
+            ...(request.query?.iss ? { iss: request.query.iss } : {}),
+            sessionBinding,
+            ...(actorId ? { actorId } : {}),
+            verifyBeforeCommit: async (pending) => {
+              // Revalidate live user, session family, initiating project membership,
+              // effective target-scope RBAC (including installation ownership), policy,
+              // and exact destination fingerprint both before token exchange and right
+              // before vault persistence.
+              const rbac = options.getRbac?.();
+              if (options.authEnabled) {
+                if (!rbac?.pdp || !rbac.users || !rbac.sessions) {
+                  throw new McpOAuthError(
+                    "KB_MCP_OAUTH_UNAUTHORIZED",
+                    "Authoritative authorization, user, and session stores are required.",
+                  );
+                }
+                const liveUser = await rbac.users.getById(pending.actorId);
+                if (
+                  !liveUser
+                  || liveUser.tenantId !== pending.identity.tenantId
+                  || (liveUser.status && liveUser.status !== "active")
+                ) {
+                  throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating user is no longer active.");
+                }
+                const isOwner = Boolean(liveUser.isOwner);
+                if (
+                  !pending.initiatingSessionFamilyId
+                  || !(await rbac.sessions.hasActiveFamily(pending.initiatingSessionFamilyId, pending.actorId))
+                ) {
+                  throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating session has been revoked.");
+                }
+                const pendingPrincipal: AuthenticatedPrincipal = {
+                  kind: "human",
+                  userId: pending.actorId,
+                  tenantId: pending.identity.tenantId,
+                  ...(pending.initiatingSessionFamilyId
+                    ? { sessionFamilyId: pending.initiatingSessionFamilyId }
+                    : {}),
+                  source: "browser-session",
+                  assurance: "browser-operator",
+                  isOwner,
+                };
+                if (pending.initiatingProjectId) {
+                  const initRead = await rbac.pdp.authorize({
+                    principal: pendingPrincipal,
+                    action: PERMISSIONS.PROJECTS_READ,
+                    resource: {
+                      type: "project",
+                      projectId: pending.initiatingProjectId,
+                      scope: "project",
+                    },
+                  });
+                  if (!initRead.allow) {
+                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Actor no longer has initiating project read access.");
+                  }
+                }
+                if (pending.identity.scope === "platform") {
+                  const requiredAction =
+                    pending.identity.grantKind === "service-account"
+                      ? PERMISSIONS.PLATFORM_SETTINGS_WRITE
+                      : PERMISSIONS.PLATFORM_SETTINGS_READ;
+                  const decision = await rbac.pdp.authorize({
+                    principal: pendingPrincipal,
+                    action: requiredAction,
+                    resource: { type: "platform", scope: "organization" },
+                  });
+                  if (!decision.allow) {
+                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Actor no longer has permission to complete OAuth authorization.");
+                  }
+                  if (pending.identity.grantKind === "service-account") {
+                    const isForeignTenant = Boolean(
+                      rbac.bootstrapTenantId && pending.identity.tenantId !== rbac.bootstrapTenantId,
+                    );
+                    if (
+                      (options.multiTenantHost || isForeignTenant)
+                      && !isInstallationOwnerPrincipal(pendingPrincipal, rbac.bootstrapTenantId)
+                    ) {
+                      throw new McpOAuthError(
+                        "KB_MCP_OAUTH_UNAUTHORIZED",
+                        "Tenant-scoped actor cannot commit platform service-account OAuth grants.",
+                      );
+                    }
+                  }
+                } else {
+                  const projectResource = {
+                    type: "project" as const,
+                    projectId: pending.identity.projectId!,
+                    scope: "project" as const,
+                  };
+                  const canRead = await rbac.pdp.authorize({
+                    principal: pendingPrincipal,
+                    action: PERMISSIONS.PROJECTS_READ,
+                    resource: projectResource,
+                  });
+                  if (!canRead.allow) {
+                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Actor no longer has project read access.");
+                  }
+                  if (pending.identity.grantKind === "service-account") {
+                    const canWriteProject = await rbac.pdp.authorize({
+                      principal: pendingPrincipal,
+                      action: PERMISSIONS.PLUGINS_WRITE,
+                      resource: projectResource,
+                    });
+                    const canWritePlatform = canWriteProject.allow
+                      ? { allow: true }
+                      : await rbac.pdp.authorize({
+                          principal: pendingPrincipal,
+                          action: PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+                          resource: { type: "platform", scope: "organization" },
+                        });
+                    if (!canWriteProject.allow && !canWritePlatform.allow) {
+                      throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Actor no longer has permission to commit shared project OAuth grants.");
+                    }
+                  }
+                }
+              }
+              const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+              if (pending.identity.scope === "user" && !mcpPolicy.allowUserMcpServers) {
+                throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Personal MCP servers are disabled by policy.");
+              }
+              if (pending.identity.grantKind === "service-account" && !mcpPolicy.allowSharedOAuthGrants) {
+                throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Shared service-account OAuth grants are disabled.");
+              }
+              let current: McpServerConfig | undefined;
+              if (pending.identity.scope === "platform") {
+                current = (await readPlatformMcpServers(options.platformRoot)).find((s) => s.id === pending.identity.serverId);
+              } else {
+                const resolved = await resolveProjectPaths(pending.identity.projectId!);
+                if (pending.identity.scope === "user") {
+                  const userServers = await readMcpServersFile(
+                    userMcpServersPath(resolved.stateDir, pending.identity.tenantId, pending.actorId),
+                  );
+                  current = userServers.find((s) => s.id === pending.identity.serverId);
+                } else {
+                  current = (await readMcpServersFile(resolved.filePath)).find((s) => s.id === pending.identity.serverId);
+                }
+              }
+              if (!current || current.auth?.type !== "oauth") {
+                throw new McpOAuthError("KB_MCP_OAUTH_CONFIG_CHANGED", "MCP server was removed or OAuth was disabled.");
+              }
+              if (
+                pending.identity.grantKind === "service-account"
+                && current.auth.credentialMode !== "shared-optional"
+              ) {
+                throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Shared service-account mode is no longer enabled for this server.");
+              }
+              if (computeMcpServerFingerprint(current) !== pending.configFingerprint) {
+                throw new McpOAuthError("KB_MCP_OAUTH_CONFIG_CHANGED", "MCP server configuration changed during authorization.");
+              }
+            },
+          });
+          const safeReturn = sanitizeOAuthReturnPath(done.returnPath);
+          return reply.redirect(
+            `${safeReturn}?oauth=connected&serverId=${encodeURIComponent(done.serverId)}&grantKind=${encodeURIComponent(done.grantKind)}`,
+          );
+        } catch (err) {
+          const reason = err instanceof McpOAuthError ? err.code : err instanceof McpVaultError ? err.code : "callback_failed";
+          return reply.redirect(`${fallbackReturn}?oauth=error&reason=${encodeURIComponent(reason)}`);
+        }
+      },
+    );
+
+    app.delete<{ Params: { serverId: string }; Querystring: { scope?: string; projectId?: string; grantKind?: string } }>(
+      "/api/v1/platform/mcp/oauth/grants/:serverId",
+      async (request, reply) => {
+        const scope = parseScope(request.query?.scope);
+        if (!scope) {
+          return sendEnvelope(reply, invalidBody("scope", "must be 'platform', 'project', or 'user'"));
+        }
+        const projectId = request.query?.projectId?.trim() || undefined;
+        const serverId = request.params?.serverId?.trim();
+        if (!serverId || !/^[a-zA-Z0-9_-]{1,100}$/.test(serverId)) {
+          return sendEnvelope(reply, invalidBody("serverId", "must be a valid MCP server ID"));
+        }
+        const grantKind: McpOAuthGrantKind = request.query?.grantKind === "service-account" ? "service-account" : "per-user";
+        const authorized = await authorize(
+          request,
+          reply,
+          scope,
+          projectId,
+          grantKind === "service-account",
+          grantKind === "per-user" && scope === "project" ? { allowProjectMember: true } : undefined,
+        );
+        if (!authorized) {
+          return reply;
+        }
+        if (grantKind === "per-user") {
+          const auth = requestAuthContext(request);
+          if (auth && (isDelegatedOrNonHumanSource(auth.source) || (options.authEnabled && auth.type === "machine"))) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "human user session" },
+                message: "Delegated tokens cannot disconnect personal OAuth grants.",
+              }),
+            );
+          }
+          if (options.authEnabled) {
+            try {
+              assertMinimumAssurance(authorized.principal, "browser-operator");
+            } catch (err) {
+              if (err instanceof GatewayAuthError) {
+                return sendEnvelope(
+                  reply,
+                  createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                    details: { permission: "browser-operator" },
+                    message: err.message,
+                  }),
+                );
+              }
+              throw err;
+            }
+          }
+          if (!verifyBrowserOriginAndCsrf(request, reply)) {
+            return reply;
+          }
+        }
+        // Resolve effective server source consistently with POST /oauth/start so
+        // disconnecting a platform-inherited server from project scope targets the
+        // actual platform grant (and re-authorizes against platform scope).
+        let effectiveScope: McpScope = scope;
+        let effectiveProjectId: string | undefined = scope === "platform" ? undefined : projectId;
+        if (scope === "project" && projectId) {
+          const resolved = await resolveProjectPaths(projectId);
+          const [platformServers, projectServers] = await Promise.all([
+            readPlatformMcpServers(options.platformRoot),
+            readMcpServersFile(resolved.filePath),
+          ]);
+          const target = mergeEffectiveMcpServers(platformServers, projectServers, []).find((s) => s.id === serverId);
+          if (target?.source === "platform") {
+            effectiveScope = "platform";
+            effectiveProjectId = undefined;
+            const platformAuthorized = await authorize(
+              request,
+              reply,
+              "platform",
+              undefined,
+              grantKind === "service-account",
+            );
+            if (!platformAuthorized) {
+              return reply;
+            }
+          }
+        }
+        const removed = await oauth.disconnectGrant({
+          tenantId: authorized.tenantId,
+          scope: effectiveScope,
+          ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+          ...(grantKind === "per-user" ? { userId: authorized.userId } : {}),
+          serverId,
+          grantKind,
+        });
+        return sendData(reply, { serverId, grantKind, scope: effectiveScope, removed });
+      },
+    );
+
+    // ── Host-Side Outbound MCP Execution RPC (ADR-0069 / S-437) ────────────
+    app.post<{ Body: McpExecuteBody }>(
+      "/api/v1/platform/mcp/execute",
+      async (request, reply) => {
+        const auth = requestAuthContext(request);
+        const rbac = options.getRbac?.();
+        if (!auth && (options.authEnabled || rbac?.pdp || !isLoopbackIp(request.ip))) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
+        }
+        const body = isRecord(request.body) ? request.body : {};
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
+        const serverId = typeof body.serverId === "string" ? body.serverId.trim() : "";
+        const method = body.method === "tools/list" || body.method === "tools/call" ? body.method : null;
+        const params = isRecord(body.params) ? body.params : {};
+        if (!projectId || !serverId || !method) {
+          return sendEnvelope(reply, invalidBody("execute", "projectId, serverId, and method ('tools/list' | 'tools/call') are required"));
+        }
+
+        const fallbackTenant = options.authEnabled ? "" : (rbac?.bootstrapTenantId ?? "local");
+        const principal = buildHostPrincipalFromRequest(request, fallbackTenant);
+        const tenantId = principal.tenantId?.trim() || "";
+        const userId = ("userId" in principal ? principal.userId : undefined) ?? auth?.userId ?? (options.authEnabled ? "" : "local-admin");
+        const canRead = await checkRbacAction(principal, auth, rbac?.pdp, PERMISSIONS.PROJECTS_READ, {
+          type: "project",
+          projectId,
+          scope: "project",
+        });
+        if (!canRead) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: PERMISSIONS.PROJECTS_READ },
+              message: `Caller cannot access project "${projectId}".`,
+            }),
+          );
+        }
+
+        const isDelegated = Boolean(auth && (isDelegatedOrNonHumanSource(auth.source) || (options.authEnabled && auth.type === "machine")));
+        const mcpPolicy = await readMcpPolicy(options.platformRoot, { securedMode: options.authEnabled });
+        const resolved = await resolveProjectPaths(projectId);
+        const [platformServers, projectServers] = await Promise.all([
+          readPlatformMcpServers(options.platformRoot),
+          readMcpServersFile(resolved.filePath),
+        ]);
+        const userServers =
+          !isDelegated && mcpPolicy.allowUserMcpServers && tenantId && userId
+            ? await readMcpServersFile(userMcpServersPath(resolved.stateDir, tenantId, userId))
+            : [];
+        const effective = mergeEffectiveMcpServers(platformServers, projectServers, userServers);
+        const server = effective.find((entry) => entry.id === serverId);
+        if (!server || !server.enabled) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "mcp.server" },
+              message: `MCP server "${serverId}" is not enabled for this project.`,
+            }),
+          );
+        }
+        // Host-side execute RPC is strictly for OAuth-backed servers (Astra P1-2).
+        if (server.auth?.type !== "oauth") {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "mcp.oauth" },
+              message: "Host-side MCP execution is restricted to OAuth-backed servers.",
+            }),
+          );
+        }
+        // Enforce authenticated project-runtime delegation in secured mode (and whenever wired).
+        const runtimeToken = headerString(request, "x-kb-project-runtime-token");
+        const pluginId = headerString(request, "x-kb-mcp-plugin-id");
+        const requireRuntimeDelegation = Boolean(options.verifyProjectRuntimeToken || options.authEnabled);
+        let verifiedRuntimeDelegation = false;
+        if (requireRuntimeDelegation) {
+          if (
+            !options.verifyProjectRuntimeToken
+            || !runtimeToken
+            || !pluginId
+            || !options.verifyProjectRuntimeToken(projectId, runtimeToken)
+          ) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "project-runtime" },
+                message: "Host-side MCP execution is restricted to authenticated project runtime plugins.",
+              }),
+            );
+          }
+          verifiedRuntimeDelegation = true;
+        }
+        // Only enforce browser Origin/CSRF when NOT authenticated via unforgeable per-project runtime token.
+        const cookieHeader = typeof request.headers.cookie === "string" ? request.headers.cookie : undefined;
+        if (!verifiedRuntimeDelegation && parseCookieValue(cookieHeader, COOKIE_ACCESS) && !verifyBrowserOriginAndCsrf(request, reply)) {
+          return reply;
+        }
+        // Independently verify originating plugin MCP capability at Host (P1-3).
+        let effectiveAllowedTools: readonly string[] = server.allowedTools;
+        const requirePluginCapability = Boolean(options.getPluginManifests || options.authEnabled);
+        if (requirePluginCapability) {
+          const pluginEntry = pluginId
+            ? options.getPluginManifests?.().find((entry) => entry.pluginId === pluginId)
+            : undefined;
+          if (!options.getPluginManifests || !pluginEntry) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "platform.mcp" },
+                message: "Plugin capability could not be verified for Host-side MCP execution.",
+              }),
+            );
+          }
+          const grant = pluginEntry.manifest.permissions?.platform?.mcp;
+          const serverGrant = Array.isArray(grant?.call)
+            ? grant.call.find((entry) => entry.serverId === serverId)
+            : undefined;
+          if (method === "tools/list") {
+            const canList = grant?.discover === true || grant?.call === true || Boolean(serverGrant);
+            if (!canList) {
+              return sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: `platform.mcp.discover:${serverId}` },
+                  message: `Plugin "${pluginId}" lacks MCP capability to list tools on "${serverId}".`,
+                }),
+              );
+            }
+            if (!grant?.discover && serverGrant?.tools) {
+              const pluginToolSet = new Set(serverGrant.tools);
+              effectiveAllowedTools = server.allowedTools.filter((name) => pluginToolSet.has(name));
+            }
+          } else {
+            const toolName = typeof params.name === "string" ? params.name : "";
+            const canCall =
+              grant?.call === true
+              || Boolean(serverGrant && (!serverGrant.tools || serverGrant.tools.includes(toolName)));
+            if (!toolName || !canCall) {
+              return sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: `platform.mcp.call:${serverId}:${toolName}` },
+                  message: `Plugin "${pluginId}" lacks MCP capability for "${serverId}.${toolName}".`,
+                }),
+              );
+            }
+          }
+        }
+        if (method === "tools/call") {
+          const toolName = typeof params.name === "string" ? params.name : "";
+          if (!toolName || !effectiveAllowedTools.includes(toolName)) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "mcp.tool" },
+                message: `MCP tool "${serverId}.${toolName}" is not in the server allowlist.`,
+              }),
+            );
+          }
+        }
+
+        const grantScope: McpScope = server.source;
+        const grantProjectId = grantScope === "platform" ? undefined : projectId;
+        const expectedFingerprint = computeMcpServerFingerprint(server);
+        let token: string | null = null;
+        if (!isDelegated && userId) {
+          token = await oauth
+            .getValidAccessToken(
+              {
+                tenantId,
+                scope: grantScope,
+                ...(grantProjectId ? { projectId: grantProjectId } : {}),
+                userId,
+                serverId: server.id,
+                grantKind: "per-user",
+              },
+              expectedFingerprint,
+            )
+            .catch(() => null);
+        }
+        const sharedAllowed =
+          grantScope !== "user"
+          && mcpPolicy.allowSharedOAuthGrants
+          && server.auth.credentialMode === "shared-optional";
+        if (!token && sharedAllowed) {
+          token = await oauth
+            .getValidAccessToken(
+              {
+                tenantId,
+                scope: grantScope,
+                ...(grantProjectId ? { projectId: grantProjectId } : {}),
+                serverId: server.id,
+                grantKind: "service-account",
+              },
+              expectedFingerprint,
+            )
+            .catch(() => null);
+        }
+        if (!token) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url, reason: "KB_MCP_OAUTH_REQUIRED" },
+              message: `OAuth authorization is required for MCP server "${server.id}".`,
+            }),
+          );
+        }
+        const extraHeaders = { Authorization: `Bearer ${token}` };
+
+        try {
+          const rawResult = await executeHostMcpRpc(server, method, params, {
+            securedMode: options.authEnabled,
+            env,
+            trustedBuiltinUrl: trustedBuiltinUrlFor("project", projectId),
+            extraHeaders,
+            ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
+          });
+          const secrets = collectMcpSecrets(server, env, token);
+          return sendData(reply, {
+            result: sanitizeMcpRpcResult(method, rawResult, effectiveAllowedTools, secrets),
+          });
+        } catch (err) {
+          if (err instanceof McpTargetError) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "external MCP target" },
+                message: err.message,
+              }),
+            );
+          }
+          // Replace upstream JSON-RPC error details with a safe message so reflected secrets cannot leak (Astra P1-3).
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+              message: "Upstream MCP server call failed.",
+            }),
+          );
+        }
       },
     );
 
@@ -908,8 +2172,12 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           return sendEnvelope(reply, invalidBody("scope", "must be 'platform' or 'project'"));
         }
         const projectId = typeof body.projectId === "string" ? body.projectId.trim() || undefined : undefined;
-        // Proposing is allowed for delegated tokens / agents (approval always requires a human browser-operator!).
-        const authorized = await authorize(request, reply, scope, projectId, true, { allowDelegatedProposal: true });
+        // Proposing is allowed for project members (`projects:read`) and delegated tokens/agents
+        // (approval always requires a human browser-operator with write permission!).
+        const authorized = await authorize(request, reply, scope, projectId, true, {
+          allowDelegatedProposal: true,
+          allowProjectMember: scope === "project",
+        });
         if (!authorized) {
           return reply;
         }

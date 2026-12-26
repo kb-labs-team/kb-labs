@@ -64,6 +64,10 @@ const STRIPPED_ENV = [
   "KB_PROJECT_RUNTIME_TOKEN",
   "KB_RUNTIME_TOKEN",
   "KB_REGISTRY_SIGNING_KEY",
+  "KB_MCP_VAULT_KEY",
+  "KB_MCP_VAULT_KEY_ID",
+  "KB_MCP_VAULT_KEY_PREVIOUS",
+  "KB_MCP_OAUTH_CLIENTS_JSON",
   "NODE_OPTIONS",
   "NODE_REPL_EXTERNAL_MODULE",
   "LD_PRELOAD",
@@ -77,6 +81,29 @@ const STRIPPED_ENV = [
 ] as const;
 
 const STRIPPED_ENV_SET = new Set(STRIPPED_ENV.map((name) => name.toUpperCase()));
+
+/**
+ * Host-only secrets that must never be forwarded into a project runtime even
+ * if a caller passes them through `options.env`.
+ */
+const NEVER_FORWARD_ENV = [
+  "KB_HOST_CONTROL_TOKEN",
+  "GATEWAY_JWT_SECRET",
+  "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD",
+  "KB_AUTH_SECRET",
+  "KB_INTERNAL_SECRET",
+  "KB_PLATFORM_SOCKET_TOKEN",
+  "KB_PLATFORM_SOCKET_PATH",
+  "KB_PROJECT_RUNTIME_TOKEN",
+  "KB_RUNTIME_TOKEN",
+  "KB_REGISTRY_SIGNING_KEY",
+  "KB_MCP_VAULT_KEY",
+  "KB_MCP_VAULT_KEY_ID",
+  "KB_MCP_VAULT_KEY_PREVIOUS",
+  "KB_MCP_OAUTH_CLIENTS_JSON",
+] as const;
+
+const NEVER_FORWARD_ENV_SET = new Set(NEVER_FORWARD_ENV.map((name) => name.toUpperCase()));
 
 export interface ChildProcessLauncherOptions {
   /** The runtime script to run with node (the `kb-project-runtime` bin). */
@@ -310,7 +337,12 @@ export function createChildProcessLauncher(
       const env: NodeJS.ProcessEnv = { ...(options.baseEnv ?? process.env) };
       for (const key of Object.keys(env)) {
         const upper = key.toUpperCase();
-        if (STRIPPED_ENV_SET.has(upper) || upper.startsWith("SOPS_AGE_KEY")) {
+        if (
+          STRIPPED_ENV_SET.has(upper)
+          || upper.startsWith("SOPS_AGE_KEY")
+          || upper.startsWith("KB_MCP_VAULT_")
+          || upper.startsWith("KB_MCP_OAUTH_")
+        ) {
           delete env[key];
         }
       }
@@ -324,6 +356,22 @@ export function createChildProcessLauncher(
         KB_LOG_RETENTION_OWNER: "false",
         ...(previousExitCause ? { KB_RUNTIME_PREVIOUS_EXIT_CAUSE: previousExitCause } : {}),
       });
+      // Apply the final secret/control denylist AFTER merging options.env so
+      // caller overrides can never reintroduce Host-only secrets (Astra P1-10),
+      // while preserving intentionally forwarded runtime settings such as
+      // KB_PROJECT_ROOT, GATEWAY_INTERNAL_SECRET, KB_STATE_DAEMON_SECRET, and
+      // KB_SECURED_MODE.
+      for (const key of Object.keys(env)) {
+        const upper = key.toUpperCase();
+        if (
+          NEVER_FORWARD_ENV_SET.has(upper)
+          || upper.startsWith("SOPS_AGE_KEY")
+          || upper.startsWith("KB_MCP_VAULT_")
+          || upper.startsWith("KB_MCP_OAUTH_")
+        ) {
+          delete env[key];
+        }
+      }
       delete env[RUNTIME_TOKEN_ENV];
       delete env[PROJECT_RUNTIME_REGISTRATION_ENV];
       if (project.registrationId !== undefined) {
