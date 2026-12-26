@@ -6,14 +6,17 @@
  */
 
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIAlert,
   UIButton,
   UIConfirmModal,
   UIEmptyState,
+  UIField,
   UIIcon,
   UIInput,
+  UIModal,
   UIPage,
   UIPageHeader,
   UISelect,
@@ -25,6 +28,9 @@ import {
 import { useAuth } from '@/auth/auth-provider';
 import { RequirePermission } from '@/auth/guards';
 import { getStudioAccess } from '@/auth/studio-access';
+import { useAdminInvitesQuery } from '@/auth/use-auth-queries.js';
+import { useQueryClient } from '@tanstack/react-query';
+import { authQueryKeys } from '@/auth/use-auth-queries.js';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
 
@@ -44,56 +50,48 @@ interface InvitesResponse {
   invites: InviteRecord[];
 }
 
-function InvitesList() {
-  const { t } = useLocale();
-  const [invites, setInvites] = React.useState<InviteRecord[]>([]);
-  const [loading, setLoading] = React.useState(true);
+function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
+  const { locale, t } = useLocale();
+  const queryClient = useQueryClient();
+  const invitesQuery = useAdminInvitesQuery<InviteRecord>();
+  const invites = invitesQuery.data ?? [];
+  const loading = invitesQuery.isLoading;
+  const [inviteModalOpen, setInviteModalOpen] = React.useState(false);
   const [email, setEmail] = React.useState('');
   const [role, setRole] = React.useState<'member' | 'admin'>('member');
   const [authMode, setAuthMode] = React.useState<InviteAuthMode>('password');
   const [creating, setCreating] = React.useState(false);
   const [copyMessage, setCopyMessage] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = React.useState<InviteRecord | null>(null);
   const [revoking, setRevoking] = React.useState(false);
+  const error = actionError ?? (invitesQuery.isError ? t('admin.invites.loadError', undefined, 'Failed to load invites') : null);
 
   const loadInvites = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await authClient.fetch<InvitesResponse>('/auth/invites');
-      setInvites(data.invites);
-    } catch {
-      setError(t('admin.invites.loadError', undefined, 'Failed to load invites'));
-    } finally {
-      setLoading(false);
+    await queryClient.invalidateQueries({ queryKey: authQueryKeys.invites() });
+  }, [queryClient]);
+
+  const handleCreate = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!email.trim()) {
+      setActionError(t('admin.invites.emailPlaceholder', undefined, 'Email address'));
+      return;
     }
-  }, [t]);
-
-  React.useEffect(() => {
-    void loadInvites();
-  }, [loadInvites]);
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
     setCreating(true);
-    setError(null);
+    setActionError(null);
     setCopyMessage(null);
     try {
-      // Preserve exact `{ email, role }` payload when using default password mode
-      // for 100% compatibility with legacy invite endpoints & tests, while sending
-      // `authMode` when passwordless SSO (`sso-only`) or hybrid (`any`) is chosen (S-399.1).
       const payload =
         authMode === 'password'
-          ? { email, role }
-          : { email, role, authMode };
+          ? { email: email.trim(), role }
+          : { email: email.trim(), role, authMode };
 
       const data = await authClient.fetch<{ activationUrl?: string }>('/auth/invites', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       if (data?.activationUrl) {
-        await navigator.clipboard.writeText(data.activationUrl);
+        await navigator.clipboard.writeText(data.activationUrl).catch(() => {});
         setCopyMessage(t('admin.invites.copied', undefined, 'Activation URL copied to clipboard!'));
       } else {
         setCopyMessage(
@@ -105,6 +103,7 @@ function InvitesList() {
         );
       }
       setEmail('');
+      setInviteModalOpen(false);
       await loadInvites();
     } catch (err: unknown) {
       const body = (err as { body?: { error?: string | { message?: string } } }).body;
@@ -114,7 +113,7 @@ function InvitesList() {
           : typeof body?.error?.message === 'string'
             ? body.error.message
             : t('admin.invites.createError', undefined, 'Failed to create invite');
-      setError(errMsg);
+      setActionError(errMsg);
     } finally {
       setCreating(false);
     }
@@ -132,18 +131,17 @@ function InvitesList() {
       setRevokeTarget(null);
       await loadInvites();
     } catch {
-      setError(t('admin.invites.revokeError', undefined, 'Failed to revoke invite'));
+      setActionError(t('admin.invites.revokeError', undefined, 'Failed to revoke invite'));
     } finally {
       setRevoking(false);
     }
   };
 
   const formatInviteStatus = (invite: InviteRecord) => {
-    const roleLabel = invite.orgRoleIds && invite.orgRoleIds.length > 0
-      ? invite.orgRoleIds.join(', ')
-      : invite.groupId === 'tenant-admin'
-        ? t('admin.invites.roleAdmin', undefined, 'Admin')
-        : t('admin.invites.roleMember', undefined, 'Member');
+    const isAdmin = invite.orgRoleIds?.includes('org-admin') || invite.groupId === 'tenant-admin';
+    const roleLabel = isAdmin
+      ? t('admin.invites.roleAdmin', undefined, 'Admin')
+      : t('admin.invites.roleMember', undefined, 'Member');
     const modePrefix = invite.authMode === 'sso-only' ? 'SSO · ' : '';
     const statusLabel = invite.status === 'active'
       ? t('admin.invites.status.active', undefined, 'active')
@@ -155,58 +153,91 @@ function InvitesList() {
 
   return (
     <>
-      <UIPageHeader title={t('admin.invites.title', undefined, 'Invites')} />
+      {!hideHeader ? (
+        <UIPageHeader
+          title={t('admin.invites.title', undefined, 'Invites')}
+          actions={
+            <UIButton variant="primary" icon={<UIIcon name="plus" size="sm" />} onClick={() => setInviteModalOpen(true)}>
+              {t('admin.invites.invite', undefined, 'Invite')}
+            </UIButton>
+          }
+        />
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+          <UIButton variant="primary" icon={<UIIcon name="plus" size="sm" />} onClick={() => setInviteModalOpen(true)}>
+            {locale === 'ru' ? 'Пригласить участника' : 'Invite member'}
+          </UIButton>
+        </div>
+      )}
 
-      {/* Create invite form */}
-      <form
-        aria-label={t('admin.invites.formAriaLabel', undefined, 'create invite form')}
-        onSubmit={(e) => { void handleCreate(e); }}
-        className={styles.inviteForm}
-        noValidate
+      <UIModal
+        open={inviteModalOpen}
+        title={locale === 'ru' ? 'Пригласить участника' : 'Invite member'}
+        onCancel={() => { setInviteModalOpen(false); setActionError(null); }}
+        footer={[
+          <UIButton key="cancel" onClick={() => { setInviteModalOpen(false); setActionError(null); }}>
+            {t('common.cancel', undefined, 'Cancel')}
+          </UIButton>,
+          <UIButton
+            key="submit"
+            variant="primary"
+            loading={creating}
+            disabled={creating || !email.trim()}
+            onClick={() => { void handleCreate(); }}
+          >
+            {creating
+              ? t('admin.invites.inviting', undefined, 'Inviting…')
+              : t('admin.invites.invite', undefined, 'Invite')}
+          </UIButton>,
+        ]}
       >
-        <UIInput
-          id="invite-email"
-          type="email"
-          placeholder={t('admin.invites.emailPlaceholder', undefined, 'Email address')}
-          required
-          value={email}
-          onChange={setEmail}
-          aria-label={t('admin.invites.emailAriaLabel', undefined, 'Invite email')}
-          className={styles.inviteEmail}
-        />
-        <UISelect
-          id="invite-role"
-          aria-label={t('admin.invites.roleAriaLabel', undefined, 'Invite role')}
-          value={role}
-          options={[
-            { value: 'member', label: t('admin.invites.roleMember', undefined, 'Member') },
-            { value: 'admin', label: t('admin.invites.roleAdmin', undefined, 'Admin') },
-          ]}
-          onChange={value => { if (value === 'member' || value === 'admin') { setRole(value); } }}
-          className={styles.inviteRole}
-        />
-        <UISelect
-          id="invite-auth-mode"
-          aria-label={t('admin.invites.authModeAriaLabel', undefined, 'Invite auth mode')}
-          value={authMode}
-          options={[
-            { value: 'password', label: t('admin.invites.authModePassword', undefined, 'Password link') },
-            { value: 'sso-only', label: t('admin.invites.authModeSsoOnly', undefined, 'SSO only (passwordless)') },
-            { value: 'any', label: t('admin.invites.authModeAny', undefined, 'Password or SSO') },
-          ]}
-          onChange={(value) => {
-            if (value === 'password' || value === 'sso-only' || value === 'any') {
-              setAuthMode(value);
-            }
-          }}
-          style={{ minWidth: 176 }}
-        />
-        <UIButton htmlType="submit" variant="primary" loading={creating} disabled={creating}>
-          {creating
-            ? t('admin.invites.inviting', undefined, 'Inviting…')
-            : t('admin.invites.invite', undefined, 'Invite')}
-        </UIButton>
-      </form>
+        <form
+          aria-label={t('admin.invites.formAriaLabel', undefined, 'create invite form')}
+          onSubmit={(e) => { void handleCreate(e); }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+          noValidate
+        >
+          <UIField label={t('admin.invites.emailAriaLabel', undefined, 'Invite email')} htmlFor="invite-email" required>
+            <UIInput
+              id="invite-email"
+              type="email"
+              placeholder={t('admin.invites.emailPlaceholder', undefined, 'Email address')}
+              required
+              value={email}
+              onChange={setEmail}
+            />
+          </UIField>
+          <UIField label={t('admin.invites.roleAriaLabel', undefined, 'Invite role')} htmlFor="invite-role">
+            <UISelect
+              id="invite-role"
+              style={{ width: '100%' }}
+              value={role}
+              options={[
+                { value: 'member', label: t('admin.invites.roleMember', undefined, 'Member') },
+                { value: 'admin', label: t('admin.invites.roleAdmin', undefined, 'Admin') },
+              ]}
+              onChange={value => { if (value === 'member' || value === 'admin') { setRole(value); } }}
+            />
+          </UIField>
+          <UIField label={t('admin.invites.authModeAriaLabel', undefined, 'Invite auth mode')} htmlFor="invite-auth-mode">
+            <UISelect
+              id="invite-auth-mode"
+              style={{ width: '100%' }}
+              value={authMode}
+              options={[
+                { value: 'password', label: t('admin.invites.authModePassword', undefined, 'Password link') },
+                { value: 'sso-only', label: t('admin.invites.authModeSsoOnly', undefined, 'SSO only (passwordless)') },
+                { value: 'any', label: t('admin.invites.authModeAny', undefined, 'Password or SSO') },
+              ]}
+              onChange={(value) => {
+                if (value === 'password' || value === 'sso-only' || value === 'any') {
+                  setAuthMode(value);
+                }
+              }}
+            />
+          </UIField>
+        </form>
+      </UIModal>
 
       {copyMessage && (
         <div role="status" className={styles.statusMessage}>
@@ -230,7 +261,7 @@ function InvitesList() {
           scroll={{ x: 'max-content' }}
           mobileCardRender={(invite) => (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
                 <span style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>
                   {invite.email}
                 </span>
@@ -345,6 +376,9 @@ export function AdminInvitesPage({ embedded = false }: { embedded?: boolean }) {
                   'Sign in with a human administrator account to create or revoke invitations.',
                 )}
           </p>
+          <Link to="/admin/platform/overview" className={styles.noticeBackLink}>
+            {t('admin.common.backToOverview', undefined, 'Back to overview')}
+          </Link>
         </section>
       </>
     );
@@ -355,7 +389,7 @@ export function AdminInvitesPage({ embedded = false }: { embedded?: boolean }) {
 
   return (
     <RequirePermission permission="invites:read">
-      {embedded ? <section aria-label={t('admin.invites.ariaLabel', undefined, 'Invites')}><InvitesList /></section> : <UIPage><InvitesList /></UIPage>}
+      {embedded ? <section aria-label={t('admin.invites.ariaLabel', undefined, 'Invites')}><InvitesList hideHeader /></section> : <UIPage><InvitesList /></UIPage>}
     </RequirePermission>
   );
 }

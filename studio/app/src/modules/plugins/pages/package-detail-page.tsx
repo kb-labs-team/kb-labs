@@ -15,6 +15,7 @@ import {
   UITabs,
   UITag,
   type UITabItem,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import {
   usePlatformAdapters,
@@ -641,7 +642,11 @@ export function PackageDetailPage() {
                       )}
                     </div>
                     <div className={styles.registryVersionMeta}>
-                      {digest && <code title={entry.integrity}>{digest}</code>}
+                      {digest && (
+                        <UITooltip title={entry.integrity}>
+                          <code>{digest}</code>
+                        </UITooltip>
+                      )}
                       <span>{formatVersionDate(entry.publishedAt)}</span>
                     </div>
                   </li>
@@ -867,7 +872,9 @@ export function PackageDetailPage() {
           <h3 className={styles.factsHeading}>{t('plugins.common.details', undefined, 'Details')}</h3>
 
           <div className={styles.cliBox}>
-            <code className={styles.cliCode} title={cliInstallCmd}>{cliInstallCmd}</code>
+            <UITooltip title={cliInstallCmd}>
+              <code className={styles.cliCode}>{cliInstallCmd}</code>
+            </UITooltip>
             <UICopyButton
               value={cliInstallCmd}
               size="small"
@@ -878,7 +885,9 @@ export function PackageDetailPage() {
 
           {cliRunCmd && (
             <div className={styles.cliBox}>
-              <code className={styles.cliCode} title={cliRunCmd}>{cliRunCmd}</code>
+              <UITooltip title={cliRunCmd}>
+                <code className={styles.cliCode}>{cliRunCmd}</code>
+              </UITooltip>
               <UICopyButton
                 value={cliRunCmd}
                 size="small"
@@ -939,7 +948,11 @@ export function PackageDetailPage() {
             {shortIntegrity && (
               <div className={styles.fact}>
                 <dt>{t('plugins.common.integrity', undefined, 'Integrity')}</dt>
-                <dd><code title={installedEntry?.integrity}>{shortIntegrity}</code></dd>
+                <dd>
+                  <UITooltip title={installedEntry?.integrity}>
+                    <code>{shortIntegrity}</code>
+                  </UITooltip>
+                </dd>
               </div>
             )}
 

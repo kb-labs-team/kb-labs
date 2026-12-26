@@ -8,6 +8,7 @@ import {
   UIStatusMark,
   type UIMetricBandItem,
   type UIStatusMarkTone,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useHealthStatus } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -134,9 +135,11 @@ export function SystemResourcesWidget() {
           <div className={styles.titleGroup}>
             <span className={styles.title}>{t('dashboard.resources.title', undefined, 'Gateway Process Resources')}</span>
             {stateLabel && (
-              <span className={styles.collectionState} title={t('dashboard.resources.collectionStateTitle', undefined, 'Resource collection state')}>
-                {stateLabel}
-              </span>
+              <UITooltip title={t('dashboard.resources.collectionStateTitle', undefined, 'Resource collection state')}>
+                <span className={styles.collectionState}>
+                  {stateLabel}
+                </span>
+              </UITooltip>
             )}
           </div>
           {snapshot && (
@@ -165,9 +168,11 @@ export function SystemResourcesWidget() {
             {topOperations.length > 0 ? (
               topOperations.map((operation) => (
                 <div key={operation.operation} className={styles.operationRow}>
-                  <span className={styles.operationName} title={operation.operation}>
-                    {operation.operation.replace(/^http\./, '')}
-                  </span>
+                  <UITooltip title={operation.operation}>
+                    <span className={styles.operationName}>
+                      {operation.operation.replace(/^http\./, '')}
+                    </span>
+                  </UITooltip>
                   <span className={styles.operationStat}>
                     {isFiniteReading(operation.count)
                       ? t('dashboard.units.reqCount', { count: operation.count }, `${operation.count} req`)

@@ -176,7 +176,7 @@
   min-height: 0;
   width: 100%;
   background: var(--bg-primary);
-  padding-bottom: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px));
+  padding-bottom: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px) + 20px);
 }
 
 @media (max-width: 1023px) {

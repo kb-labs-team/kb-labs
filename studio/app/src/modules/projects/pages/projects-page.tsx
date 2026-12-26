@@ -6,6 +6,7 @@ import {
   UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
   UIPage, UIPageHeader, UISkeleton, UIStatusBadge, UITable, UITimestamp,
   formatErrorMessage, useAsyncAction, type UITableColumn,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useManageProject, useProjects, useRemoveProject } from '@kb-labs/studio-data-client';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
@@ -152,7 +153,9 @@ export function ProjectsPage() {
         <FolderIcon size={18} aria-hidden />
         <div>
           <div className={styles.name}>{project.name}</div>
-          <div className={styles.path} title={project.path}>{project.path}</div>
+          <UITooltip title={project.path}>
+            <div className={styles.path}>{project.path}</div>
+          </UITooltip>
           {!project.pathExists && <span className={styles.error}>{t('projects.status.folderMissing', undefined, 'Folder missing')}</span>}
         </div>
       </div>;

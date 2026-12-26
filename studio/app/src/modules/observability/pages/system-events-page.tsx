@@ -117,7 +117,11 @@ export function SystemEventsPage() {
         actions={
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <UIStatusMark tone={statusTone} label={statusLabel} />
-            <UIButton size="small" onClick={() => setPaused((v) => !v)}>
+            <UIButton
+              size="small"
+              disabled={connectionStatus === 'error'}
+              onClick={() => setPaused((v) => !v)}
+            >
               {paused
                 ? t('observability.logs.resume', undefined, 'Resume')
                 : t('observability.logs.pause', undefined, 'Pause')}

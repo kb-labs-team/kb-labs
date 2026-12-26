@@ -7,6 +7,7 @@ import {
   UIIcon,
   UISkeleton,
   UIStatusMark,
+  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { usePluginsRegistry, type PluginManifestEntry } from '@kb-labs/studio-data-client';
 import { useManifestI18nBundle } from '../../../i18n/use-manifest-i18n';
@@ -111,9 +112,11 @@ export function PluginHealthWidget() {
                     title={statusLabel}
                   />
                   <div className={styles.identity}>
-                    <span className={styles.name} title={entry.pluginId}>
-                      {name}
-                    </span>
+                    <UITooltip title={entry.pluginId}>
+                      <span className={styles.name}>
+                        {name}
+                      </span>
+                    </UITooltip>
                     {caps.length > 0 && (
                       <div className={styles.capabilities}>
                         {caps.map((cap) => (

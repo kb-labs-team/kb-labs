@@ -99,11 +99,11 @@ describe('Studio plugin REST project scope', () => {
     try {
       const { result } = renderHook(() => useData('/v1/plugins/commit/scopes'), { wrapper: createWrapper('project-a') });
       await waitFor(() => expect(result.current.data).toEqual({ options: [] }));
-      expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/project-a/rest/plugins/commit/scopes');
+      expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/project-a/rest/plugins/commit/scopes', { credentials: 'include' });
 
       const globalRead = renderHook(() => useData('/v1/projects'), { wrapper: createWrapper('project-a') });
       await waitFor(() => expect(globalRead.result.current.data).toEqual({ options: [] }));
-      expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/projects');
+      expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/projects', { credentials: 'include' });
       globalRead.unmount();
     } finally {
       fetchMock.mockRestore();
@@ -149,7 +149,7 @@ describe('Studio plugin REST project scope', () => {
       activeProjectId = 'project-b';
       rerender();
       await waitFor(() => expect(result.current.data?.projectId).toBe('project-b'));
-      expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/project-b/rest/plugins/commit/scopes');
+      expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/project-b/rest/plugins/commit/scopes', { credentials: 'include' });
     } finally {
       fetchMock.mockRestore();
       queryClient.clear();

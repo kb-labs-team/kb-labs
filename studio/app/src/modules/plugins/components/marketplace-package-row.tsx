@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { AVAILABLE_ICONS } from '@/components/ui';
 import { Link, useNavigate } from 'react-router-dom';
-import { UIButton, UIDropdown, UIIcon, UISwitch, useUIMessage } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIDropdown, UIIcon, UISwitch, UITooltip, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { getKindDescriptor, getMonogramTone, type PackageKind } from '../model/marketplace-catalog';
 import styles from './marketplace.module.css';
@@ -195,7 +195,9 @@ export function PackageRow({
       <PackageMark kind={kind} name={name} identity={identity} {...(icon ? { icon } : {})} {...(iconUrl ? { iconUrl } : {})} />
       <div className={styles.rowIdentity}>
         <div className={styles.rowTitle}>
-          <Link className={styles.name} to={detailPath} title={identity}>{name}</Link>
+          <UITooltip title={identity}>
+            <Link className={styles.name} to={detailPath}>{name}</Link>
+          </UITooltip>
           <span className={styles.version}>{version ? `v${version}` : t('plugins.common.versionUnavailable', undefined, 'Version unavailable')}</span>
           {precedenceBadge}
           {badges}

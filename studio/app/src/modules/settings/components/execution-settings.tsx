@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { UIAlert, UIChoiceGroup, UIConfirmModal, UIMessage, UISelect } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIChoiceGroup, UIConfirmModal, UIMessage, UISelect, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { authClient } from '@/auth/shared-client';
 import { isCloudOutageConfirmError } from '@/auth/cloud-outage';
@@ -394,9 +394,11 @@ export function ExecutionSettings({
                 <div key={project.id} className={styles.overrideRow}>
                   <div className={styles.appRowInfo}>
                     <span className={styles.appRowTitle}>{project.name}</span>
-                    <span className={styles.projectIdMono} title={project.id}>
-                      {formatCompactId(project.id)}
-                    </span>
+                    <UITooltip title={project.id}>
+                      <span className={styles.projectIdMono}>
+                        {formatCompactId(project.id)}
+                      </span>
+                    </UITooltip>
                   </div>
                   <div className={styles.overrideSelect}>
                     <UISelect

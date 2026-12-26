@@ -12,7 +12,7 @@ import {
   usePlatformPlugins,
   useProjectPlugins,
 } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton, UIMessage, UISkeleton, UITag } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIMessage, UISkeleton, UITag, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
@@ -169,9 +169,11 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
               <PackageMark name={item.name} identity={item.id} kind={item.kind} />
               <div className={styles.simpleRowMain}>
                 <div className={styles.simpleRowTitle}>
-                  <Link className={styles.name} to={packageDetailPath(item.id, returnTo)} title={item.id}>
-                    {item.name}
-                  </Link>
+                  <UITooltip title={item.id}>
+                    <Link className={styles.name} to={packageDetailPath(item.id, returnTo)}>
+                      {item.name}
+                    </Link>
+                  </UITooltip>
                   <UITag>{item.scope === 'platform' ? t('plugins.scope.platform', undefined, 'Platform') : t('plugins.scope.project', undefined, 'Project')}</UITag>
                 </div>
                 <div className={styles.simpleRowMeta}>

@@ -61,6 +61,11 @@ export function ApiRoutesPage() {
       <UIPageHeader
         title={t('admin.apiRoutes.title', undefined, 'API routes')}
         description={t('admin.apiRoutes.description', undefined, 'Browse the documented routes for this installation.')}
+        actions={(
+          <a href="/openapi-merged.json" target="_blank" rel="noreferrer" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            OpenAPI JSON ↗
+          </a>
+        )}
       />
       {routes.isLoading ? <UISkeleton active lines={6} /> : routes.isError ? (
         <UIAlert variant="error" showIcon message={t('admin.apiRoutes.loadError', undefined, 'Failed to load API routes')} />

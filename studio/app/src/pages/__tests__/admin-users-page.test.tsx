@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from '../../auth/guards.js';
 import type { AuthState } from '../../auth/auth-provider.js';
 import { AdminUsersPage } from '../admin-users-page.js';
@@ -61,12 +62,17 @@ function mockFetch(responses: Record<string, { status: number; body: unknown }>)
 }
 
 function renderPage(auth = makeAuth()) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
-    <MemoryRouter>
-      <AuthContext.Provider value={auth}>
-        <AdminUsersPage />
-      </AuthContext.Provider>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <AuthContext.Provider value={auth}>
+          <AdminUsersPage />
+        </AuthContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -89,7 +95,7 @@ describe('AdminUsersPage', () => {
   it('keeps user actions and role controls in the matching table row', async () => {
     vi.stubGlobal('fetch', mockFetch({ '/api/auth/users': { status: 200, body: { users: USERS } }, '/api/auth/invites': { status: 200, body: { invites: [] } } }));
     renderPage();
-    const email = await screen.findByRole('cell', { name: 'alice@test.com' });
+    const email = await screen.findByText('alice@test.com');
     const row = email.closest('tr')!;
     expect(within(row).getByRole('combobox', { name: 'Role for alice@test.com' })).toBeDefined();
     expect(within(row).getByRole('button', { name: 'Disable' })).toBeDefined();
@@ -215,7 +221,7 @@ describe('AdminUsersPage', () => {
     const ownerBadge = await screen.findByTestId('owner-badge-u-owner');
     expect(ownerBadge.textContent).toContain('Owner');
 
-    const ownerCell = screen.getByRole('cell', { name: 'owner@acme.test' });
+    const ownerCell = screen.getByText('owner@acme.test');
     const ownerRow = ownerCell.closest('tr')!;
     expect(
       within(ownerRow).getByRole('button', { name: 'Disable' }).hasAttribute('disabled'),

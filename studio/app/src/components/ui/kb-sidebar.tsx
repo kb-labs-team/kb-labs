@@ -203,6 +203,21 @@ export function KBSidebar({
 }: KBSidebarProps) {
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const [profileOpen, setProfileOpen] = React.useState(false);
+  const [helpOpen, setHelpOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!profileOpen && !helpOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProfileOpen(false);
+        setHelpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [profileOpen, helpOpen]);
   const [sectionOverride, setSectionOverride] = React.useState<{ key: string; url?: string }>();
   const [filterQuery, setFilterQuery] = React.useState('');
   const [openActionsKey, setOpenActionsKey] = React.useState<string>();
@@ -360,15 +375,16 @@ export function KBSidebar({
         open={isOpen}
         onOpenChange={(open) => setOpenActionsKey(open ? item.key : undefined)}
       >
-        <button
-          type="button"
-          className={[styles.rowActionsButton, isOpen && styles.rowActionsButtonOpen].filter(Boolean).join(' ')}
-          aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
-          title={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
-        </button>
+        <UITooltip title={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}>
+          <button
+            type="button"
+            className={[styles.rowActionsButton, isOpen && styles.rowActionsButtonOpen].filter(Boolean).join(' ')}
+            aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        </UITooltip>
       </UIDropdown>
     );
   };
@@ -382,21 +398,25 @@ export function KBSidebar({
       return (
         <div key={item.key}>
           <div className={styles.linkRow}>
-            <button
-              type="button"
-              role="menuitem"
-              aria-label={item.label}
+            <UITooltip
               title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
-              aria-expanded={isExpanded}
-              className={styles.panelLink}
-              onClick={() => toggleExpanded(item.key)}
+              placement="right"
             >
-              <span className={styles.panelChevron} aria-hidden="true">
-                {isExpanded ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
-              </span>
-              {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-              <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
-            </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={item.label}
+                aria-expanded={isExpanded}
+                className={styles.panelLink}
+                onClick={() => toggleExpanded(item.key)}
+              >
+                <span className={styles.panelChevron} aria-hidden="true">
+                  {isExpanded ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
+                </span>
+                {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
+                <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
+              </button>
+            </UITooltip>
             {renderActionsButton(item)}
           </div>
           {isExpanded && (
@@ -414,11 +434,17 @@ export function KBSidebar({
         : styles.groupLabel;
       return <div key={item.key} className={styles.linkGroup}>
         {item.path
-          ? <button type="button" role="menuitem" aria-label={item.label}
+          ? (
+            <UITooltip
               title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
-              className={styles.panelLink}
-              aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-              onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.shortLabel ?? item.label}</button>
+              placement="right"
+            >
+              <button type="button" role="menuitem" aria-label={item.label}
+                className={styles.panelLink}
+                aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
+                onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.shortLabel ?? item.label}</button>
+            </UITooltip>
+          )
           : <div className={groupClass}>{item.shortLabel ?? item.label}</div>}
         <div className={depth > 0 ? styles.nestedLinks : undefined}>{renderLinks(item.children ?? [], depth + 1)}</div>
       </div>;
@@ -427,33 +453,117 @@ export function KBSidebar({
     if (item.actions?.length) {
       return (
         <div key={item.key} className={styles.linkRow}>
-          <button type="button" role="menuitem" aria-label={item.label}
+          <UITooltip
             title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
-            className={styles.panelLink}
-            aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-            onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
-            {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-            <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
-          </button>
+            placement="right"
+          >
+            <button type="button" role="menuitem" aria-label={item.label}
+              className={styles.panelLink}
+              aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
+              onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
+              {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
+              <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
+            </button>
+          </UITooltip>
           {renderActionsButton(item)}
         </div>
       );
     }
 
-    return <button key={item.key} type="button" role="menuitem" aria-label={item.label}
-      title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
-      className={styles.panelLink}
-      aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-      onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
-      {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-      <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
-    </button>;
+    return (
+      <UITooltip
+        key={item.key}
+        title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
+        placement="right"
+      >
+        <button type="button" role="menuitem" aria-label={item.label}
+          className={styles.panelLink}
+          aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
+          onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
+          {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
+          <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
+        </button>
+      </UITooltip>
+    );
   });
 
   const profileItems: MenuProps['items'] = profileMenuItems || [
     { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => onNavigate?.('/settings') },
     ...(onLogout ? [{ key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: onLogout }] : []),
   ];
+  const helpItems = [
+    ...(onOpenShortcuts
+      ? [{
+          key: 'shortcuts',
+          label: t('shell.keyboardShortcutsWithHint', undefined, 'Keyboard shortcuts (?)'),
+          onClick: () => { setHelpOpen(false); onOpenShortcuts(); },
+        }]
+      : []),
+    {
+      key: 'docs',
+      label: t('shell.documentation', undefined, 'Documentation'),
+      onClick: () => {
+        setHelpOpen(false);
+        if (hostBridge.isNative) {
+          void hostBridge.openExternal('https://github.com/kb-labs');
+        } else {
+          window.open('https://github.com/kb-labs', '_blank', 'noopener,noreferrer');
+        }
+      },
+    },
+  ];
+  const renderPopoverMenu = (
+    menuItems: MenuProps['items'],
+    opts: { header?: string; ariaLabel: string; onClose: () => void },
+  ) => (
+    <div
+      role="menu"
+      aria-label={opts.ariaLabel}
+      className={styles.popoverMenu}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {opts.header && (
+        <UITooltip title={opts.header} placement="right">
+          <div className={styles.popoverMenuHeader}>
+            {opts.header}
+          </div>
+        </UITooltip>
+      )}
+      {(menuItems ?? []).map((entry, idx) => {
+        if (!entry || typeof entry !== 'object') {
+          return null;
+        }
+        if ('type' in entry && entry.type === 'divider') {
+          return <div key={entry.key ?? `div-${idx}`} role="separator" className={styles.popoverMenuDivider} />;
+        }
+        const label = 'label' in entry ? entry.label : null;
+        const danger = 'danger' in entry && Boolean(entry.danger);
+        const disabled = 'disabled' in entry && Boolean(entry.disabled);
+        const onClick = 'onClick' in entry ? entry.onClick : undefined;
+        return (
+          <button
+            key={String(entry.key ?? idx)}
+            type="button"
+            role="menuitem"
+            disabled={disabled}
+            data-menu-key={String(entry.key ?? idx)}
+            className={`${styles.popoverMenuItem} ${danger ? styles.popoverMenuItemDanger : ''}`}
+            onClick={(event) => {
+              opts.onClose();
+              onClick?.({
+                key: String(entry.key ?? idx),
+                keyPath: [String(entry.key ?? idx)],
+                domEvent: event,
+                item: null as never,
+              });
+            }}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
   const hasNotifications = onMarkNotificationAsRead && onMarkAllNotificationsAsRead &&
     onClearAllNotifications && onClearNotification;
 
@@ -466,10 +576,12 @@ export function KBSidebar({
     >
       <div className={styles.panelHeader}>
         <span>{panelTitle}</span>
-        <button type="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
-          title={t('shell.collapsePanel', undefined, 'Collapse sidebar')} onClick={() => setCollapsed(true)}>
-          <PanelLeftClose size={16} strokeWidth={1.6} />
-        </button>
+        <UITooltip title={t('shell.collapsePanel', undefined, 'Collapse sidebar')}>
+          <button type="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
+            onClick={() => setCollapsed(true)}>
+            <PanelLeftClose size={16} strokeWidth={1.6} />
+          </button>
+        </UITooltip>
       </div>
       {showFilter && (
         <div className={styles.panelFilter}>
@@ -503,26 +615,17 @@ export function KBSidebar({
       <UIDropdown
         trigger={['click']}
         placement="topLeft"
-        menu={{
-          items: [
-            ...(onOpenShortcuts
-              ? [{ key: 'shortcuts', label: t('shell.keyboardShortcutsWithHint', undefined, 'Keyboard shortcuts (?)'), onClick: () => onOpenShortcuts() }]
-              : []),
-            {
-              key: 'docs',
-              label: t('shell.documentation', undefined, 'Documentation'),
-              onClick: () => {
-                if (hostBridge.isNative) {
-                  void hostBridge.openExternal('https://github.com/kb-labs');
-                } else {
-                  window.open('https://github.com/kb-labs', '_blank', 'noopener,noreferrer');
-                }
-              },
-            },
-          ],
-        }}
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+        overlayStyle={{ zIndex: 1300 }}
+        popupRender={() =>
+          renderPopoverMenu(helpItems, {
+            ariaLabel: t('shell.help', undefined, 'Help'),
+            onClose: () => setHelpOpen(false),
+          })
+        }
       >
-        <button type="button" className={styles.helpLink}>
+        <button type="button" className={styles.helpLink} aria-expanded={helpOpen}>
           <CircleHelp size={16} strokeWidth={1.6} aria-hidden="true" /> {t('shell.help', undefined, 'Help')}
         </button>
       </UIDropdown>
@@ -580,10 +683,27 @@ export function KBSidebar({
                   onNotificationClick={onNotificationClick} />
               </div>}
               <div role="menu" aria-label={t('shell.adminAndSettings', undefined, 'Administration and settings')}>{settingsItems.map(railButton)}</div>
-              <UIDropdown menu={{ items: profileItems }} placement="topLeft" trigger={['click']}
-                open={profileOpen} onOpenChange={setProfileOpen}>
-                <UITooltip title={userName} placement="right" trigger={['hover', 'focus']} open={profileOpen ? false : undefined}>
-                  <button type="button" className={styles.avatarButton} aria-label={t('shell.profileMenu', { userName }, 'Profile menu: {userName}')}>
+              <UIDropdown
+                placement="topLeft"
+                trigger={['click']}
+                open={profileOpen}
+                onOpenChange={setProfileOpen}
+                overlayStyle={{ zIndex: 1300 }}
+                popupRender={() =>
+                  renderPopoverMenu(profileItems, {
+                    header: userName || undefined,
+                    ariaLabel: t('shell.profileMenu', { userName }, 'Profile menu: {userName}'),
+                    onClose: () => setProfileOpen(false),
+                  })
+                }
+              >
+                <UITooltip title={userName} placement="right" trigger={['hover']} open={profileOpen ? false : undefined}>
+                  <button
+                    type="button"
+                    className={styles.avatarButton}
+                    aria-expanded={profileOpen}
+                    aria-label={t('shell.profileMenu', { userName }, 'Profile menu: {userName}')}
+                  >
                     {userAvatar ? <img src={userAvatar} alt="" /> : <span>{userName.charAt(0).toUpperCase()}</span>}
                   </button>
                 </UITooltip>

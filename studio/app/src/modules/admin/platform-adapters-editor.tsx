@@ -730,6 +730,18 @@ export function PlatformAdaptersEditor() {
                   )}
                 </p>
               )}
+              {draft.binding === DISABLED_BINDING && (
+                <p className={styles.fieldDesc} style={{ marginTop: 12 }}>
+                  {locale === 'ru'
+                    ? 'Провайдер не выбран. '
+                    : 'No provider selected. '}
+                  <Link to="/marketplace?kind=adapter">
+                    {locale === 'ru'
+                      ? 'Установить адаптер из Маркетплейса →'
+                      : 'Install an adapter from Marketplace →'}
+                  </Link>
+                </p>
+              )}
             </div>
 
             {draft.binding !== DISABLED_BINDING && Object.entries(drawerSchema).map(([key, field]) => {

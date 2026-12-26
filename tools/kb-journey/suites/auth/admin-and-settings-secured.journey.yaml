@@ -1,0 +1,46 @@
+schema: kb.journey-spec/v1
+name: studio-admin-and-settings-secured
+description: Live unmocked Playwright-bridged Studio journey verifying secured-mode sessions rendering (S-102.4), Owner/member user admin flows and UI-kit tooltips (S-106.7), non-admin clean RBAC UX with zero 403 SSE spam (S-108.4), and Platform apps/API tokens lifecycle and responsive craft (S-183.7).
+cases:
+  - S-102.4
+  - S-106.7
+  - S-108.4
+  - S-183.7
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-admin-settings-secured-personas
+    name: Verify secured Owner CRUD, sessions, Platform apps, API tokens, RU responsive layout, and non-admin Developer RBAC
+    cases:
+      - S-102.4
+      - S-106.7
+      - S-108.4
+      - S-183.7
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: verify-gateway-health
+        name: Confirm secured gateway health before running Studio secured Admin & Settings specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: admin-settings-secured-spec
+        name: Run live Playwright Admin & Settings secured specs
+        cases:
+          - S-102.4
+          - S-106.7
+          - S-108.4
+          - S-183.7
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: secured
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/admin-and-settings-secured.spec.ts
+            - --grep
+            - '@S-(102\.4|106\.7|108\.4|183\.7)\b'

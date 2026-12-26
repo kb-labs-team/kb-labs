@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from '../../auth/guards.js';
 import type { AuthState } from '../../auth/auth-provider.js';
 import { AdminInvitesPage } from '../admin-invites-page.js';
@@ -55,12 +56,17 @@ function mockFetch(responses: Record<string, { status: number; body: unknown }>)
 }
 
 function renderPage(auth = makeAuth()) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
-    <MemoryRouter>
-      <AuthContext.Provider value={auth}>
-        <AdminInvitesPage />
-      </AuthContext.Provider>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <AuthContext.Provider value={auth}>
+          <AdminInvitesPage />
+        </AuthContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -112,6 +118,9 @@ describe('AdminInvitesPage', () => {
 
     vi.stubGlobal('fetch', realMockF);
     renderPage();
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Invite/i })).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /Invite/i }));
 
     await waitFor(() => expect(screen.getByLabelText(/invite email/i)).toBeDefined());
 
@@ -175,6 +184,8 @@ describe('AdminInvitesPage', () => {
     vi.stubGlobal('fetch', mockF);
 
     renderPage();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Invite/i })).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /Invite/i }));
     await waitFor(() => expect(screen.getByLabelText(/invite email/i)).toBeDefined());
 
     fireEvent.change(screen.getByLabelText(/invite email/i), {

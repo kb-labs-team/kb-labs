@@ -30,6 +30,8 @@ import {
 import type { NodeGpuPassport, NodeHardwarePassport } from '@kb-labs/core-contracts';
 import { authClient } from '@/auth/shared-client';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
+import { useOptionalSettings } from '@/providers/settings-provider';
+import { ExecutionSettings } from '@/modules/settings/components/execution-settings';
 import { NodeLogsDrawer } from './node-logs-drawer';
 import styles from './platform-views.module.css';
 
@@ -188,6 +190,7 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
   const { locale, t } = useLocale();
   const ru = locale === 'ru';
   const sources = React.useContext(DataSourcesContext);
+  const optionalSettings = useOptionalSettings();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [nodes, setNodes] = React.useState<HostNodeRecord[]>([]);
@@ -680,7 +683,9 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
         description={t(
           'admin.nodes.description',
           undefined,
-          'Manage execution host pool health, hardware passports, and project assignments.',
+          ru
+            ? 'Выберите, где выполняются задачи, и управляйте подключёнными удалёнными машинами.'
+            : 'Choose where runs execute and manage connected remote worker machines.',
         )}
         actions={(
           <>
@@ -690,49 +695,55 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
             >
               {t('admin.nodes.refresh', undefined, 'Refresh')}
             </UIButton>
-            <UIButton
-              variant="primary"
-              icon={<UIIcon name="plus" size="sm" />}
-              onClick={() => setOnboardingOpen(true)}
-            >
-              {t('admin.nodes.connectNode', undefined, 'Connect node')}
-            </UIButton>
+            {nodes.length > 0 && (
+              <UIButton
+                variant="primary"
+                icon={<UIIcon name="plus" size="sm" />}
+                onClick={() => setOnboardingOpen(true)}
+              >
+                {t('admin.nodes.connectNode', undefined, 'Connect node')}
+              </UIButton>
+            )}
           </>
         )}
       />
 
       <div className={styles.nodesStack}>
-        <div aria-label={t('admin.nodes.poolSummaryAria', undefined, 'Node pool summary')}>
-          <UIMetricStrip
-            loading={loading && nodes.length === 0}
-            metrics={[
-              {
-                key: 'total',
-                label: t('admin.nodes.metrics.total', undefined, 'Total nodes'),
-                value: summary.total,
-                tone: summary.total > 0 ? 'default' : 'muted',
-              },
-              {
-                key: 'online',
-                label: t('admin.nodes.metrics.online', undefined, 'Online'),
-                value: summary.online,
-                tone: summary.online > 0 ? 'success' : 'muted',
-              },
-              {
-                key: 'draining',
-                label: t('admin.nodes.metrics.draining', undefined, 'Draining'),
-                value: summary.draining,
-                tone: summary.draining > 0 ? 'warning' : 'muted',
-              },
-              {
-                key: 'offline',
-                label: t('admin.nodes.metrics.offline', undefined, 'Offline'),
-                value: summary.offline,
-                tone: summary.offline > 0 ? 'default' : 'muted',
-              },
-            ]}
-          />
-        </div>
+        {optionalSettings ? <ExecutionSettings /> : null}
+
+        {nodes.length > 0 && (
+          <div aria-label={t('admin.nodes.poolSummaryAria', undefined, 'Node pool summary')}>
+            <UIMetricStrip
+              loading={loading && nodes.length === 0}
+              metrics={[
+                {
+                  key: 'total',
+                  label: t('admin.nodes.metrics.total', undefined, 'Total nodes'),
+                  value: summary.total,
+                  tone: summary.total > 0 ? 'default' : 'muted',
+                },
+                {
+                  key: 'online',
+                  label: t('admin.nodes.metrics.online', undefined, 'Online'),
+                  value: summary.online,
+                  tone: summary.online > 0 ? 'success' : 'muted',
+                },
+                {
+                  key: 'draining',
+                  label: t('admin.nodes.metrics.draining', undefined, 'Draining'),
+                  value: summary.draining,
+                  tone: summary.draining > 0 ? 'warning' : 'muted',
+                },
+                {
+                  key: 'offline',
+                  label: t('admin.nodes.metrics.offline', undefined, 'Offline'),
+                  value: summary.offline,
+                  tone: summary.offline > 0 ? 'default' : 'muted',
+                },
+              ]}
+            />
+          </div>
+        )}
 
         {loading ? (
           <div role="status" aria-label={t('admin.nodes.loading', undefined, 'Loading execution nodes…')}>
