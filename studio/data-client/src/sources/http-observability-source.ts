@@ -36,9 +36,9 @@ import { parsePrometheusMetrics } from './prometheus-metrics-parser';
 function extractHttpStatus(error: unknown): number {
   if (error && typeof error === 'object') {
     const rec = error as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } };
-    if (typeof rec.status === 'number') return rec.status;
-    if (typeof rec.statusCode === 'number') return rec.statusCode;
-    if (rec.response && typeof rec.response.status === 'number') return rec.response.status;
+    if (typeof rec.status === 'number') { return rec.status; }
+    if (typeof rec.statusCode === 'number') { return rec.statusCode; }
+    if (rec.response && typeof rec.response.status === 'number') { return rec.response.status; }
   }
   return 500;
 }
