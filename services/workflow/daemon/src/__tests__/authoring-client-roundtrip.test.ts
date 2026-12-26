@@ -23,7 +23,7 @@ import {
   AuthoringApiError,
   createWorkflowAuthoringClient,
   type WorkflowAuthoringClient,
-} from '../../../studio/dist/index.js';
+} from '../../../studio/dist/index';
 import { JobBroker } from '../job-broker.js';
 import { createServer } from '../server.js';
 
