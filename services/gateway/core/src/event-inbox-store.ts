@@ -126,11 +126,37 @@ export interface ListDeliveriesFilter {
   readonly limit?: number;
 }
 
+export interface FindRecentEventsQuery {
+  readonly tenantId?: string;
+  readonly projectId?: string;
+  readonly eventType: string;
+  readonly correlationKey: string;
+  readonly sinceMs?: number;
+  readonly limit?: number;
+}
+
+export interface RecentEventMatch {
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly eventType: string;
+  readonly correlationKey: string;
+  readonly eventId: string;
+  readonly payload?: Record<string, unknown>;
+  readonly receivedAtMs: number;
+}
+
 interface EventInboxDoc extends BaseDocument {
   eventId: string;
   dedupKey: string;
   source: string;
   bodyHash?: string;
+  /**
+   * Unique index key enforcing cross-instance replay protection when
+   * `requireBodyHashCheck` is enabled and `bodyHash` is present.
+   * For unhashed/unchecked events, stores a unique per-event sentinel so
+   * backends that compare `undefined` values in unique indexes never collide.
+   */
+  bodyHashKey?: string;
   event: PlatformEvent;
   fanoutState: EventFanoutState;
   receivedAt: number;
@@ -186,6 +212,39 @@ function fanoutDeliveryKey(eventId: string, projectId: string, subscriptionId: s
 
 function replayDeliveryKey(deliveryId: string): string {
   return JSON.stringify(['replay', deliveryId]);
+}
+
+function buildBodyHashKey(source: string, bodyHash: string): string {
+  return `hash:${JSON.stringify([source, bodyHash])}`;
+}
+
+export function extractEventCorrelationKey(event: PlatformEvent): string | undefined {
+  if (typeof event.correlationId === 'string' && event.correlationId.trim().length > 0) {
+    return event.correlationId.trim();
+  }
+  const data = event.data as Record<string, unknown> | undefined;
+  const dataCorrelationKey = data?.correlationKey;
+  if (typeof dataCorrelationKey === 'string' && dataCorrelationKey.trim().length > 0) {
+    return dataCorrelationKey.trim();
+  }
+  if (typeof event.subject === 'string' && event.subject.trim().length > 0) {
+    return event.subject.trim();
+  }
+  return undefined;
+}
+
+function eventMatchesCorrelationKey(event: PlatformEvent, correlationKey: string): boolean {
+  if (event.correlationId === correlationKey) {
+    return true;
+  }
+  const data = event.data as Record<string, unknown> | undefined;
+  if (data?.correlationKey === correlationKey) {
+    return true;
+  }
+  if (event.subject === correlationKey) {
+    return true;
+  }
+  return false;
 }
 
 function docToEventRecord(doc: EventInboxDoc): EventInboxRecord {
@@ -271,6 +330,7 @@ export class EventInboxStore {
           indexes: [
             { path: 'eventId', unique: true },
             { path: 'dedupKey', unique: true },
+            { path: 'bodyHashKey', unique: true, sparse: true },
             { path: 'fanoutState' },
             { path: ['source', 'bodyHash'] },
           ],
@@ -301,6 +361,18 @@ export class EventInboxStore {
     const [doc] = await store.find<EventInboxDoc>(
       EVENT_INBOX_COLLECTION,
       { dedupKey: { $eq: dedupKey } },
+      { limit: 1 },
+    );
+    return doc ?? null;
+  }
+
+  private async findEventDocByBodyHashKey(
+    store: IDocumentDatabase | IDocumentTransaction,
+    bodyHashKey: string,
+  ): Promise<EventInboxDoc | null> {
+    const [doc] = await store.find<EventInboxDoc>(
+      EVENT_INBOX_COLLECTION,
+      { bodyHashKey: { $eq: bodyHashKey } },
       { limit: 1 },
     );
     return doc ?? null;
@@ -373,6 +445,11 @@ export class EventInboxStore {
 
       const eventId = `evt_${randomUUID()}`;
       const ts = this.now();
+      const enforcedBodyHashKey =
+        requireBodyHashCheck && bodyHash !== undefined
+          ? buildBodyHashKey(event.source, bodyHash)
+          : undefined;
+      const bodyHashKey = enforcedBodyHashKey ?? `unhashed:${eventId}`;
 
       try {
         await this.docs.insertOne<EventInboxDoc>(EVENT_INBOX_COLLECTION, {
@@ -380,6 +457,7 @@ export class EventInboxStore {
           dedupKey,
           source: event.source,
           ...(bodyHash !== undefined ? { bodyHash } : {}),
+          bodyHashKey,
           event,
           fanoutState: 'pending',
           receivedAt: ts,
@@ -387,8 +465,9 @@ export class EventInboxStore {
         });
         return { status: 'accepted', eventId };
       } catch (err) {
-        // Only treat as duplicate when a concurrent writer actually committed the same dedupKey.
-        // Pre-persist storage errors must propagate so the dedupKey is never burned.
+        // Only treat as duplicate/replay when a concurrent writer actually committed a
+        // conflicting dedupKey or bodyHashKey. Pre-persist storage errors must propagate
+        // so the dedupKey is never burned.
         const raced = await this.findEventDocByDedupKey(this.docs, dedupKey);
         if (raced) {
           if (
@@ -404,6 +483,19 @@ export class EventInboxStore {
             };
           }
           return { status: 'duplicate', eventId: raced.eventId };
+        }
+        if (enforcedBodyHashKey !== undefined) {
+          const replayRaced = await this.findEventDocByBodyHashKey(
+            this.docs,
+            enforcedBodyHashKey,
+          );
+          if (replayRaced) {
+            return {
+              status: 'replay_rejected',
+              existingEventId: replayRaced.eventId,
+              reason: 'body_hash_replay_detected',
+            };
+          }
         }
         throw err;
       }
@@ -1059,5 +1151,51 @@ export class EventInboxStore {
       ...(filter.limit !== undefined ? { limit: filter.limit } : {}),
     });
     return docs.map(docToDeliveryRecord);
+  }
+
+  async findRecentEvents(query: FindRecentEventsQuery): Promise<RecentEventMatch[]> {
+    await this.ensureSchema();
+    const eventType = assertNonEmpty(query.eventType, 'eventType');
+    const correlationKey = assertNonEmpty(query.correlationKey, 'correlationKey');
+    const sinceMs = query.sinceMs ?? 0;
+    const limit =
+      query.limit !== undefined && Number.isInteger(query.limit) && query.limit > 0
+        ? Math.min(query.limit, 500)
+        : 50;
+
+    const docs = await this.docs.find<EventInboxDoc>(
+      EVENT_INBOX_COLLECTION,
+      { receivedAt: { $gte: sinceMs } },
+      { sort: { receivedAt: -1 } },
+    );
+
+    const matches: RecentEventMatch[] = [];
+    for (const doc of docs) {
+      if (doc.event.type !== eventType) {
+        continue;
+      }
+      if (query.tenantId !== undefined && doc.event.tenantId !== query.tenantId) {
+        continue;
+      }
+      if (query.projectId !== undefined && doc.event.projectId !== query.projectId) {
+        continue;
+      }
+      if (!eventMatchesCorrelationKey(doc.event, correlationKey)) {
+        continue;
+      }
+      matches.push({
+        tenantId: doc.event.tenantId,
+        projectId: doc.event.projectId ?? '',
+        eventType: doc.event.type,
+        correlationKey,
+        eventId: doc.eventId,
+        ...(doc.event.data !== undefined ? { payload: doc.event.data } : {}),
+        receivedAtMs: doc.receivedAt,
+      });
+      if (matches.length >= limit) {
+        break;
+      }
+    }
+    return matches;
   }
 }

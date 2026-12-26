@@ -617,9 +617,13 @@ it('rewinds the whole dependency closure after a gate decision', async () => {
   const engine = new WorkflowEngine(options)
   const run = await engine.createRun({
     spec: { name: 'gate-closure', version: '1.0.0', on: { manual: true }, jobs: {
-      build: { runsOn: 'local', steps: [{ id: 'impl', name: 'Build', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+      build: {
+        runsOn: 'local',
+        outputs: { passed: '${{ steps.impl.outputs.outputs.passed }}' },
+        steps: [{ id: 'impl', name: 'Build', uses: 'builtin:shell', with: { run: 'echo fixture' } }],
+      },
       review: { runsOn: 'local', needs: ['build'], steps: [{ id: 'gate', name: 'Gate', uses: 'builtin:gate', with: {
-        decision: 'steps.impl.outputs.outputs.passed', routes: { false: { restartFrom: 'build' } }, default: 'continue', maxIterations: 3,
+        decision: 'jobs.build.outputs.passed', routes: { false: { restartFrom: 'build' } }, default: 'continue', maxIterations: 3,
       } }] },
     } }, trigger: { type: 'manual' },
   })

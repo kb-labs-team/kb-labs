@@ -1,9 +1,11 @@
 import type { BaseDocument, DocumentFilter, IDocumentDatabase } from '@kb-labs/core-platform'
 
 const COLLECTION = 'workflow_wait_events'
+const DEFAULT_SETTLING_LEASE_MS = 30_000
 
-export type WaitEventStatus = 'waiting' | 'matched' | 'timed_out' | 'cancelled'
+export type WaitEventStatus = 'waiting' | 'settling' | 'matched' | 'timed_out' | 'cancelled'
 export type WaitEventOnTimeout = 'fail' | 'continue'
+export type WaitEventPendingOutcome = 'matched' | 'timed_out'
 
 export interface WaitEventOutput {
   matched: boolean
@@ -28,6 +30,9 @@ export interface WaitEventRecord {
   onTimeout: WaitEventOnTimeout
   createdAt: string
   settledAt?: string
+  pendingOutcome?: WaitEventPendingOutcome
+  settlingAtMs?: number
+  settlingLeaseUntilMs?: number
   matchedEventId?: string
   matchedPayload?: Record<string, unknown>
   revision: number
@@ -67,6 +72,7 @@ export interface ResumedWaitEvent {
   waitId: string
   runId: string
   stepId: string
+  revision: number
   output: WaitEventOutput
 }
 
@@ -74,9 +80,14 @@ export interface TimedOutWaitEvent {
   waitId: string
   runId: string
   stepId: string
+  revision: number
   onTimeout: WaitEventOnTimeout
   output: WaitEventOutput
 }
+
+export type ReclaimedWaitEvent =
+  | ({ kind: 'matched' } & ResumedWaitEvent)
+  | ({ kind: 'timed_out' } & TimedOutWaitEvent)
 
 export interface ListWaitingFilter {
   tenantId?: string
@@ -99,6 +110,9 @@ interface WaitEventDocument extends BaseDocument {
   onTimeout: WaitEventOnTimeout
   createdAtIso: string
   settledAt?: string
+  pendingOutcome?: WaitEventPendingOutcome
+  settlingAtMs?: number
+  settlingLeaseUntilMs?: number
   matchedEventId?: string
   matchedPayload?: Record<string, unknown>
   revision: number
@@ -170,6 +184,7 @@ export class WaitEventStore {
         indexes: [
           { path: ['tenantId', 'projectId', 'eventType', 'correlationKey', 'status'] },
           { path: ['status', 'timeoutAtMs'] },
+          { path: ['status', 'settlingLeaseUntilMs'] },
           { path: ['tenantId', 'projectId', 'runId', 'status'] },
         ],
       })
@@ -217,6 +232,11 @@ export class WaitEventStore {
       onTimeout: doc.onTimeout,
       createdAt: doc.createdAtIso,
       ...(doc.settledAt !== undefined ? { settledAt: doc.settledAt } : {}),
+      ...(doc.pendingOutcome !== undefined ? { pendingOutcome: doc.pendingOutcome } : {}),
+      ...(doc.settlingAtMs !== undefined ? { settlingAtMs: doc.settlingAtMs } : {}),
+      ...(doc.settlingLeaseUntilMs !== undefined
+        ? { settlingLeaseUntilMs: doc.settlingLeaseUntilMs }
+        : {}),
       ...(doc.matchedEventId !== undefined ? { matchedEventId: doc.matchedEventId } : {}),
       ...(doc.matchedPayload !== undefined ? { matchedPayload: doc.matchedPayload } : {}),
       revision: doc.revision,
@@ -324,6 +344,7 @@ export class WaitEventStore {
   async deliverEvent(
     candidate: WaitEventCandidate,
     nowMs: number = Date.now(),
+    leaseMs: number = DEFAULT_SETTLING_LEASE_MS,
   ): Promise<ResumedWaitEvent[]> {
     await this.ready()
     const waiting = await this.database.find<WaitEventDocument>(COLLECTION, {
@@ -350,7 +371,10 @@ export class WaitEventStore {
           },
           {
             $set: {
-              status: 'matched',
+              status: 'settling',
+              pendingOutcome: 'matched',
+              settlingAtMs: nowMs,
+              settlingLeaseUntilMs: nowMs + leaseMs,
               settledAt,
               matchedEventId: candidate.eventId,
               ...(candidate.payload !== undefined ? { matchedPayload: candidate.payload } : {}),
@@ -366,6 +390,7 @@ export class WaitEventStore {
         waitId: updated.id,
         runId: updated.runId,
         stepId: updated.stepId,
+        revision: updated.revision,
         output: {
           matched: true,
           timedOut: false,
@@ -379,7 +404,10 @@ export class WaitEventStore {
     return resumed
   }
 
-  async sweepTimeouts(nowMs: number = Date.now()): Promise<TimedOutWaitEvent[]> {
+  async sweepTimeouts(
+    nowMs: number = Date.now(),
+    leaseMs: number = DEFAULT_SETTLING_LEASE_MS,
+  ): Promise<TimedOutWaitEvent[]> {
     await this.ready()
     const expired = await this.database.find<WaitEventDocument>(COLLECTION, {
       status: 'waiting',
@@ -399,7 +427,10 @@ export class WaitEventStore {
           },
           {
             $set: {
-              status: 'timed_out',
+              status: 'settling',
+              pendingOutcome: 'timed_out',
+              settlingAtMs: nowMs,
+              settlingLeaseUntilMs: nowMs + leaseMs,
               settledAt,
             },
             $inc: { revision: 1 },
@@ -413,6 +444,7 @@ export class WaitEventStore {
         waitId: updated.id,
         runId: updated.runId,
         stepId: updated.stepId,
+        revision: updated.revision,
         onTimeout: updated.onTimeout,
         output: {
           matched: false,
@@ -421,6 +453,111 @@ export class WaitEventStore {
       })
     }
     return timedOut
+  }
+
+  async confirmSettled(
+    waitId: string,
+    revision: number,
+    nowMs: number = Date.now(),
+  ): Promise<WaitEventRecord | null> {
+    await this.ready()
+    const updated = await this.withWaitLock(waitId, async () => {
+      const current = await this.database.findById<WaitEventDocument>(COLLECTION, waitId)
+      if (!current || current.status !== 'settling' || current.revision !== revision || !current.pendingOutcome) {
+        return null
+      }
+      const terminalStatus: WaitEventPendingOutcome = current.pendingOutcome
+      return this.database.updateOne<WaitEventDocument>(
+        COLLECTION,
+        {
+          id: waitId,
+          status: 'settling',
+          revision,
+        },
+        {
+          $set: {
+            status: terminalStatus,
+            settledAt: current.settledAt ?? new Date(nowMs).toISOString(),
+          },
+          $unset: {
+            pendingOutcome: 1,
+            settlingAtMs: 1,
+            settlingLeaseUntilMs: 1,
+          },
+          $inc: { revision: 1 },
+        },
+      )
+    })
+    return updated ? this.toRecord(updated) : null
+  }
+
+  async reclaimStuckSettling(
+    nowMs: number = Date.now(),
+    leaseMs: number = DEFAULT_SETTLING_LEASE_MS,
+  ): Promise<ReclaimedWaitEvent[]> {
+    await this.ready()
+    const stuck = await this.database.find<WaitEventDocument>(COLLECTION, {
+      status: 'settling',
+      settlingLeaseUntilMs: { $lte: nowMs },
+    })
+
+    const reclaimed: ReclaimedWaitEvent[] = []
+    for (const doc of stuck) {
+      if (!doc.pendingOutcome) {
+        continue
+      }
+      const updated = await this.withWaitLock(doc.id, async () =>
+        this.database.updateOne<WaitEventDocument>(
+          COLLECTION,
+          {
+            id: doc.id,
+            status: 'settling',
+            revision: doc.revision,
+          },
+          {
+            $set: {
+              settlingAtMs: nowMs,
+              settlingLeaseUntilMs: nowMs + leaseMs,
+            },
+            $inc: { revision: 1 },
+          },
+        ),
+      )
+      if (!updated || !updated.pendingOutcome) {
+        continue
+      }
+      if (updated.pendingOutcome === 'matched') {
+        reclaimed.push({
+          kind: 'matched',
+          waitId: updated.id,
+          runId: updated.runId,
+          stepId: updated.stepId,
+          revision: updated.revision,
+          output: {
+            matched: true,
+            timedOut: false,
+            ...(updated.matchedEventId !== undefined ? { eventId: updated.matchedEventId } : {}),
+            eventType: updated.eventType,
+            ...(updated.matchedPayload !== undefined ? { payload: updated.matchedPayload } : {}),
+            ...(updated.settledAt !== undefined ? { matchedAt: updated.settledAt } : {}),
+          },
+        })
+      } else {
+        reclaimed.push({
+          kind: 'timed_out',
+          waitId: updated.id,
+          runId: updated.runId,
+          stepId: updated.stepId,
+          revision: updated.revision,
+          onTimeout: updated.onTimeout,
+          output: {
+            matched: false,
+            timedOut: true,
+          },
+        })
+      }
+    }
+    return reclaimed
   }
 
   async cancelRunWaits(

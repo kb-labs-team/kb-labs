@@ -450,6 +450,7 @@ export class RunCoordinator {
         blocked: needs.length > 0,
         priority,
         if: jobSpec.if,
+        ...(jobSpec.outputs ? { outputDeclarations: jobSpec.outputs } : {}),
       })
     }
 

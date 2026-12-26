@@ -626,4 +626,221 @@ describe('EventInboxStore', () => {
     expect(admitted.status).toBe('admitted');
     expect(admitted.runId).toBe('run-winner');
   });
+
+  // case: S-431.2
+  it('enforces cross-instance bodyHash replay protection atomically via unique bodyHashKey without colliding unhashed events', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const storeA = new EventInboxStore({ docs });
+    const storeB = new EventInboxStore({ docs });
+
+    // Unhashed events and requireBodyHashCheck: false events must never collide on bodyHashKey
+    const unhashed1 = await storeA.ingestEvent({
+      event: makeEvent({ id: 'evt-unhashed-1' }),
+      dedupKey: 'conn:conn-gh-1:unhashed-1',
+    });
+    const unhashed2 = await storeB.ingestEvent({
+      event: makeEvent({ id: 'evt-unhashed-2' }),
+      dedupKey: 'conn:conn-gh-1:unhashed-2',
+    });
+    const unchecked1 = await storeA.ingestEvent({
+      event: makeEvent({ id: 'evt-unchecked-1' }),
+      dedupKey: 'conn:conn-gh-1:unchecked-1',
+      bodyHash: 'sha256:shared-unchecked',
+      requireBodyHashCheck: false,
+    });
+    const unchecked2 = await storeB.ingestEvent({
+      event: makeEvent({ id: 'evt-unchecked-2' }),
+      dedupKey: 'conn:conn-gh-1:unchecked-2',
+      bodyHash: 'sha256:shared-unchecked',
+      requireBodyHashCheck: false,
+    });
+    expect(unhashed1.status).toBe('accepted');
+    expect(unhashed2.status).toBe('accepted');
+    expect(unchecked1.status).toBe('accepted');
+    expect(unchecked2.status).toBe('accepted');
+
+    // Simulate two separate instances passing their pre-insert read checks simultaneously
+    // before either writes into the shared IDocumentDatabase.
+    const originalFind = docs.find.bind(docs);
+    let preChecksSeen = 0;
+    let releaseBarrier!: () => void;
+    const bothPassedPreCheck = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const findSpy = vi.spyOn(docs, 'find').mockImplementation(async (...args) => {
+      const [collection, filter] = args;
+      if (
+        collection === 'event_inbox' &&
+        filter &&
+        typeof filter === 'object' &&
+        'source' in filter &&
+        'bodyHash' in filter &&
+        preChecksSeen < 2
+      ) {
+        preChecksSeen += 1;
+        if (preChecksSeen === 2) {
+          releaseBarrier();
+        } else {
+          await bothPassedPreCheck;
+        }
+        return [];
+      }
+      return originalFind(...args);
+    });
+
+    try {
+      const [resA, resB] = await Promise.all([
+        storeA.ingestEvent({
+          event: makeEvent({ id: 'evt-race-body-a' }),
+          dedupKey: 'conn:conn-gh-1:race-body-a',
+          bodyHash: 'sha256:race-payload',
+          requireBodyHashCheck: true,
+        }),
+        storeB.ingestEvent({
+          event: makeEvent({ id: 'evt-race-body-b' }),
+          dedupKey: 'conn:conn-gh-1:race-body-b',
+          bodyHash: 'sha256:race-payload',
+          requireBodyHashCheck: true,
+        }),
+      ]);
+
+      const accepted = [resA, resB].filter((r) => r.status === 'accepted');
+      const rejected = [resA, resB].filter((r) => r.status === 'replay_rejected');
+      expect(accepted).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toEqual({
+        status: 'replay_rejected',
+        existingEventId: accepted[0]!.eventId,
+        reason: 'body_hash_replay_detected',
+      });
+    } finally {
+      findSpy.mockRestore();
+    }
+  });
+
+  // case: S-438.5
+  it('queries recent events by eventType, optional tenant/project, sinceMs, and correlationId/data.correlationKey/subject', async () => {
+    let now = 1_700_000_000_000;
+    const docs = createInMemoryDocumentDatabase({ now: () => now });
+    const store = new EventInboxStore({ docs, now: () => now });
+
+    // Too old (before sinceMs)
+    const oldIngest = await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-old',
+        type: 'ci.finished',
+        tenantId: 't1',
+        projectId: 'p1',
+        correlationId: 'corr-1',
+      }),
+      dedupKey: 'q:old',
+    });
+    expect(oldIngest.status).toBe('accepted');
+
+    now += 10_000;
+    const byCorrId = await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-corr-id',
+        type: 'ci.finished',
+        tenantId: 't1',
+        projectId: 'p1',
+        correlationId: 'corr-1',
+        data: { status: 'green' },
+      }),
+      dedupKey: 'q:corr-id',
+    });
+    now += 1_000;
+    const byDataKey = await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-data-key',
+        type: 'ci.finished',
+        tenantId: 't1',
+        projectId: 'p1',
+        data: { correlationKey: 'corr-1', step: 'build' },
+      }),
+      dedupKey: 'q:data-key',
+    });
+    now += 1_000;
+    const bySubject = await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-subject',
+        type: 'ci.finished',
+        tenantId: 't1',
+        projectId: 'p1',
+        subject: 'corr-1',
+        data: { ok: true },
+      }),
+      dedupKey: 'q:subject',
+    });
+    // Non-matching project, tenant, eventType
+    await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-other-proj',
+        type: 'ci.finished',
+        tenantId: 't1',
+        projectId: 'p2',
+        correlationId: 'corr-1',
+      }),
+      dedupKey: 'q:other-proj',
+    });
+    await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-other-tenant',
+        type: 'ci.finished',
+        tenantId: 't2',
+        projectId: 'p1',
+        correlationId: 'corr-1',
+      }),
+      dedupKey: 'q:other-tenant',
+    });
+    await store.ingestEvent({
+      event: makeEvent({
+        id: 'evt-other-type',
+        type: 'ci.started',
+        tenantId: 't1',
+        projectId: 'p1',
+        correlationId: 'corr-1',
+      }),
+      dedupKey: 'q:other-type',
+    });
+
+    if (
+      byCorrId.status !== 'accepted' ||
+      byDataKey.status !== 'accepted' ||
+      bySubject.status !== 'accepted'
+    ) {
+      throw new Error('Expected accepted events');
+    }
+
+    const found = await store.findRecentEvents({
+      tenantId: 't1',
+      projectId: 'p1',
+      eventType: 'ci.finished',
+      correlationKey: 'corr-1',
+      sinceMs: 1_700_000_005_000,
+    });
+    expect(found.map((e) => e.eventId)).toEqual([
+      bySubject.eventId,
+      byDataKey.eventId,
+      byCorrId.eventId,
+    ]);
+    expect(found[0]).toMatchObject({
+      tenantId: 't1',
+      projectId: 'p1',
+      eventType: 'ci.finished',
+      correlationKey: 'corr-1',
+      payload: { ok: true },
+    });
+
+    const limited = await store.findRecentEvents({
+      tenantId: 't1',
+      projectId: 'p1',
+      eventType: 'ci.finished',
+      correlationKey: 'corr-1',
+      sinceMs: 1_700_000_005_000,
+      limit: 2,
+    });
+    expect(limited).toHaveLength(2);
+    expect(limited.map((e) => e.eventId)).toEqual([bySubject.eventId, byDataKey.eventId]);
+  });
 });

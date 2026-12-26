@@ -37,6 +37,7 @@ import {
 import { applyPluginGovernance } from "../platform/pipeline.js";
 import {
   extractSafeCallerAuthHeaders,
+  isAutomationMcpCaller,
   isEligibleForPersonalMcp,
 } from "../platform/mcp-governance.js";
 import type { LoadedMiddleware } from "../platform/pipeline.js";
@@ -249,6 +250,7 @@ export function createPluginContextV3<TConfig = unknown>(
     executionScope,
   });
   const allowPersonalMcp = isEligibleForPersonalMcp(descriptor, descriptor.caller, mode);
+  const isAutomation = isAutomationMcpCaller(descriptor, descriptor.caller);
   const mcpAuthHeaders = extractSafeCallerAuthHeaders(descriptor.hostContext);
   const governedPlatform = applyPluginGovernance(
     scopedPlatform,
@@ -259,7 +261,7 @@ export function createPluginContextV3<TConfig = unknown>(
     undefined,
     options.alreadyGoverned ? undefined : executionScope,
     options.alreadyGoverned === true,
-    { allowPersonalMcp, mcpAuthHeaders },
+    { allowPersonalMcp, isAutomation, mcpAuthHeaders },
   );
 
   // 5.1. Enrich logger with host context (observability fields)

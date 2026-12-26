@@ -13,6 +13,7 @@ import { createErrorEnvelope, type ILogger } from '@kb-labs/core-platform';
 import {
   YamlTriggerSpecSchema,
   type AuthContext,
+  type DeliveryRecord,
   type DeliveryStatus,
   type PlatformEvent,
   type SubscriptionConcurrencyPolicy,
@@ -127,8 +128,17 @@ export interface UpsertAutomationGrantParams {
 
 export interface AutomationGrantSummary {
   readonly grantId: string;
+  readonly projectId?: string;
+  readonly automationId?: string;
+  readonly trigger?: 'cron' | 'webhook' | 'event';
   readonly allowedPluginIds: readonly string[];
   readonly allowedPermissions: readonly string[];
+  readonly shell?: {
+    readonly allow: readonly string[];
+    readonly runtime?: 'sandbox';
+  };
+  readonly configuredByUserId?: string;
+  readonly revision?: number;
 }
 
 export interface IAutomationGrantUpserter {
@@ -218,6 +228,22 @@ const VALID_DELIVERY_STATUSES = new Set<DeliveryStatus>([
   'rejected',
   'expired',
 ]);
+
+const REPLAYABLE_DELIVERY_STATUSES = new Set<DeliveryStatus>([
+  'dead_letter',
+  'expired',
+  'rejected',
+]);
+
+function isDuplicateSubscriptionError(err: unknown): boolean {
+  if (isRevisionConflictError(err)) {
+    return true;
+  }
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  return /unique index violation|UNIQUE constraint failed|already exists/i.test(err.message);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -869,15 +895,23 @@ export function registerTriggerRoutes(
       }
 
       const requestedSubscriptionId = asNonEmptyString(body.subscriptionId);
+      if (requestedSubscriptionId && (await subscriptions.getById(requestedSubscriptionId))) {
+        return sendConflict(reply, `Trigger "${requestedSubscriptionId}" already exists.`);
+      }
       const subscriptionId = requestedSubscriptionId ?? `sub_${randomUUID()}`;
       const requestedGrantId = asNonEmptyString(body.grantId);
       let grantId = requestedGrantId;
       let grant: AutomationGrantSummary | undefined;
+      let createdNewGrant = false;
 
       if (isRecord(body.derivedGrant)) {
         if (!automationGrants) {
           return sendBadRequest(reply, 'derivedGrant requires automationGrants store.');
         }
+        const existingGrant =
+          requestedGrantId && automationGrants.getGrant
+            ? await automationGrants.getGrant(auth.namespaceId, requestedGrantId)
+            : null;
         const allowedPluginIds = asStringArray(body.derivedGrant.allowedPluginIds) ?? [];
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
@@ -900,6 +934,8 @@ export function registerTriggerRoutes(
             : {}),
           configuredByUserId: auth.userId,
         });
+        createdNewGrant =
+          existingGrant === null && (grant.revision === undefined || grant.revision <= 1);
         grantId = grant.grantId;
       }
 
@@ -953,7 +989,7 @@ export function registerTriggerRoutes(
           updatedBy: auth.userId,
         });
       } catch (err) {
-        if (grant && !requestedGrantId && automationGrants?.deleteGrant) {
+        if (grant && createdNewGrant && automationGrants?.deleteGrant) {
           try {
             await automationGrants.deleteGrant(auth.namespaceId, grant.grantId);
           } catch (cleanupErr) {
@@ -963,6 +999,9 @@ export function registerTriggerRoutes(
               error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
             });
           }
+        }
+        if (isDuplicateSubscriptionError(err)) {
+          return sendConflict(reply, err instanceof Error ? err.message : 'Trigger conflict');
         }
         throw err;
       }
@@ -1014,16 +1053,22 @@ export function registerTriggerRoutes(
 
       const ts = now();
       let updatedGrant: AutomationGrantSummary | undefined;
+      let previousGrant: AutomationGrantSummary | null = null;
+      let createdNewGrant = false;
       if (isRecord(body.derivedGrant)) {
         if (!automationGrants) {
           return sendBadRequest(reply, 'derivedGrant requires automationGrants store.');
         }
+        const targetGrantId = asNonEmptyString(body.grantId) ?? existing.grantId;
+        previousGrant = automationGrants.getGrant
+          ? await automationGrants.getGrant(auth.namespaceId, targetGrantId)
+          : null;
         const allowedPluginIds = asStringArray(body.derivedGrant.allowedPluginIds) ?? [];
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
         const shellAllow = shellRaw ? asStringArray(shellRaw.allow) : undefined;
         updatedGrant = await automationGrants.upsertGrant({
-          grantId: asNonEmptyString(body.grantId) ?? existing.grantId,
+          grantId: targetGrantId,
           tenantId: auth.namespaceId,
           projectId,
           automationId: subscriptionId,
@@ -1040,6 +1085,8 @@ export function registerTriggerRoutes(
             : {}),
           configuredByUserId: auth.userId,
         });
+        createdNewGrant =
+          previousGrant === null && (updatedGrant.revision === undefined || updatedGrant.revision <= 1);
       }
 
       const patch: UpdateSubscriptionInput = {
@@ -1116,6 +1163,40 @@ export function registerTriggerRoutes(
           ...(updatedGrant ? { grant: updatedGrant } : {}),
         });
       } catch (err) {
+        if (updatedGrant && automationGrants) {
+          try {
+            if (previousGrant) {
+              await automationGrants.upsertGrant({
+                grantId: previousGrant.grantId,
+                tenantId: auth.namespaceId,
+                projectId: previousGrant.projectId ?? projectId,
+                automationId: previousGrant.automationId ?? subscriptionId,
+                trigger: previousGrant.trigger ?? 'event',
+                allowedPluginIds: previousGrant.allowedPluginIds,
+                allowedPermissions: previousGrant.allowedPermissions,
+                ...(previousGrant.shell !== undefined
+                  ? {
+                      shell: {
+                        allow: previousGrant.shell.allow,
+                        ...(previousGrant.shell.runtime !== undefined
+                          ? { runtime: previousGrant.shell.runtime }
+                          : {}),
+                      },
+                    }
+                  : {}),
+                configuredByUserId: previousGrant.configuredByUserId ?? auth.userId,
+              });
+            } else if (createdNewGrant && automationGrants.deleteGrant) {
+              await automationGrants.deleteGrant(auth.namespaceId, updatedGrant.grantId);
+            }
+          } catch (rollbackErr) {
+            options.logger?.warn('Failed to roll back automation grant after trigger update error', {
+              subscriptionId,
+              grantId: updatedGrant.grantId,
+              error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+            });
+          }
+        }
         if (isRevisionConflictError(err)) {
           return sendConflict(reply, err instanceof Error ? err.message : 'Revision conflict');
         }
@@ -1967,29 +2048,26 @@ export function registerTriggerRoutes(
         return sendBadRequest(reply, 'Delivery replay is not configured.');
       }
 
+      let original: DeliveryRecord | undefined;
       if (eventInbox.listDeliveries) {
         const matches = await eventInbox.listDeliveries({
           tenantId: auth.namespaceId,
           projectId,
         });
-        const original = matches.find((d) => d.deliveryId === deliveryId);
+        original = matches.find((d) => d.deliveryId === deliveryId);
         if (!original) {
           return sendNotFound(reply, `Delivery "${deliveryId}" not found.`);
         }
-      }
-
-      const ts = now();
-      let replayed;
-      try {
-        replayed = await eventInbox.replayDelivery(deliveryId, auth.userId, ts);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (message.includes('not found')) {
-          return sendNotFound(reply, message);
+        if (!REPLAYABLE_DELIVERY_STATUSES.has(original.status)) {
+          return sendConflict(
+            reply,
+            `Delivery "${deliveryId}" in status "${original.status}" cannot be replayed (allowed: dead_letter, expired, rejected)`,
+          );
         }
-        return sendConflict(reply, message);
       }
 
+      // Fail-closed: persist the audit record BEFORE mutating the inbox so an
+      // audit write failure never leaves an unaudited replay delivery behind.
       if (auditLog) {
         await auditLog.append({
           tenantId: auth.namespaceId,
@@ -1999,11 +2077,54 @@ export function registerTriggerRoutes(
           outcome: 'allow',
           details: {
             projectId,
-            subscriptionId: replayed.subscriptionId,
-            eventId: replayed.eventId,
-            replayedDeliveryId: replayed.deliveryId,
+            ...(original
+              ? {
+                  subscriptionId: original.subscriptionId,
+                  eventId: original.eventId,
+                  originalStatus: original.status,
+                }
+              : {}),
           },
         });
+      }
+
+      const ts = now();
+      let replayed;
+      try {
+        replayed = await eventInbox.replayDelivery(deliveryId, auth.userId, ts);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (auditLog) {
+          try {
+            await auditLog.append({
+              tenantId: auth.namespaceId,
+              action: 'trigger.delivery.replay',
+              actorId: auth.userId,
+              targetId: deliveryId,
+              outcome: 'deny',
+              code: message.includes('not found')
+                ? 'KB_RUNTIME_RESOURCE_NOT_FOUND'
+                : 'KB_RUNTIME_WORKFLOW_CONFLICT',
+              details: {
+                projectId,
+                reason: message,
+                compensating: true,
+                ...(original
+                  ? { subscriptionId: original.subscriptionId, eventId: original.eventId }
+                  : {}),
+              },
+            });
+          } catch (auditErr) {
+            options.logger?.warn('Failed to append compensating replay failure audit entry', {
+              deliveryId,
+              error: auditErr instanceof Error ? auditErr.message : String(auditErr),
+            });
+          }
+        }
+        if (message.includes('not found')) {
+          return sendNotFound(reply, message);
+        }
+        return sendConflict(reply, message);
       }
 
       return reply.code(202).send({ ok: true, delivery: replayed });

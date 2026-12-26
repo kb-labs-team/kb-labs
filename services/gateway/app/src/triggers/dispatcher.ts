@@ -186,6 +186,7 @@ export interface TriggerDispatcherOptions {
   readonly loopGuard?: ITriggerLoopGuard;
   readonly submitAutomation: IAutomationSubmitter | AutomationSubmitFn;
   readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
+  readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   readonly eventBus?: IEventBus;
   readonly workerId: string;
   readonly leaseMs?: number;
@@ -470,6 +471,7 @@ export class TriggerDispatcher {
   private readonly loopGuard?: ITriggerLoopGuard;
   private readonly submitFn: AutomationSubmitFn;
   private readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
+  private readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   private readonly eventBus?: IEventBus;
   private readonly workerId: string;
   private readonly leaseMs: number;
@@ -491,6 +493,7 @@ export class TriggerDispatcher {
         ? options.submitAutomation
         : (input) => (options.submitAutomation as IAutomationSubmitter).submitAutomation(input);
     this.onRunAdmitted = options.onRunAdmitted;
+    this.onEventReconciled = options.onEventReconciled;
     this.eventBus = options.eventBus;
     this.workerId = options.workerId;
     this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
@@ -585,6 +588,22 @@ export class TriggerDispatcher {
         );
       },
     });
+
+    if (this.onEventReconciled && swept.reconciledEventIds.length > 0) {
+      for (const eventId of swept.reconciledEventIds) {
+        try {
+          const eventRecord = await this.eventInbox.getEvent(eventId);
+          if (eventRecord) {
+            await this.onEventReconciled(eventRecord.event, eventRecord.eventId);
+          }
+        } catch (reconcileErr) {
+          this.logger?.warn('TriggerDispatcher onEventReconciled callback failed', {
+            eventId,
+            error: reconcileErr instanceof Error ? reconcileErr.message : String(reconcileErr),
+          });
+        }
+      }
+    }
 
     for (const delivery of swept.claimedDeliveries) {
       const leaseOwner = delivery.leaseOwner;

@@ -357,7 +357,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     expect(finishedNoGrant.jobs[0]?.steps[0]?.error?.code).toBe("KB_AUTH_FORBIDDEN");
     expect(executedRequests).toHaveLength(0);
 
-    // 2. With explicit sandbox shell allowlist -> permits exact and safe prefixed commands, denies others
+    // 2. With explicit sandbox shell allowlist on an in-process daemon -> fails closed with KB_SANDBOX_REQUIRED
     const shellGrant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
@@ -369,7 +369,47 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       configuredByUserId: "usr-admin",
     });
 
-    const allowedRun = await engine.runFromInline(shellSpec("pnpm test"), {
+    const hostBlockedRun = await engine.runFromInline(shellSpec("pnpm test"), {
+      activityTenantId: TENANT_ID,
+      trigger: { type: "event" },
+      metadata: {
+        workflowId: "wf-shell-host-blocked",
+        correlationId: "corr-shell-blocked",
+        executionAuthority: {
+          kind: "automation",
+          grantId: shellGrant.grantId,
+          automationId: "auto-sandbox-shell",
+          trigger: "event",
+        },
+      },
+    });
+    const finishedHostBlocked = await waitForTerminalRun(engine, hostBlockedRun.id);
+    expect(finishedHostBlocked.status).toBe("failed");
+    expect(finishedHostBlocked.jobs[0]?.steps[0]?.error?.code).toBe("KB_SANDBOX_REQUIRED");
+    expect(executedRequests).toHaveLength(0);
+
+    // 3. With explicit sandbox shell allowlist AND isolated sandbox target environment -> allowed
+    const isolatedShellSpec = (command: string) => ({
+      name: "Isolated Shell Containment Check",
+      version: "1.0.0",
+      on: { manual: true as const },
+      jobs: {
+        main: {
+          runsOn: "sandbox" as const,
+          target: { environmentId: "env-sandbox-1" },
+          steps: [
+            {
+              id: "sh-1",
+              name: "Run Shell",
+              uses: "builtin:shell" as const,
+              with: { command },
+            },
+          ],
+        },
+      },
+    });
+
+    const allowedRun = await engine.runFromInline(isolatedShellSpec("pnpm test"), {
       activityTenantId: TENANT_ID,
       trigger: { type: "event" },
       metadata: {
@@ -391,7 +431,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       traceId: "corr-shell-1",
     });
 
-    const allowedPrefixRun = await engine.runFromInline(shellSpec("pnpm test --filter @acme/pkg"), {
+    const allowedPrefixRun = await engine.runFromInline(isolatedShellSpec("pnpm test --filter @acme/pkg"), {
       activityTenantId: TENANT_ID,
       trigger: { type: "event" },
       metadata: {
@@ -409,7 +449,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     expect(executedRequests).toHaveLength(2);
 
     for (const disallowedCmd of ["rm -rf /", "pnpm test && rm -rf /"]) {
-      const deniedCmdRun = await engine.runFromInline(shellSpec(disallowedCmd), {
+      const deniedCmdRun = await engine.runFromInline(isolatedShellSpec(disallowedCmd), {
         activityTenantId: TENANT_ID,
         trigger: { type: "event" },
         metadata: {
@@ -686,7 +726,7 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
     expect(finishedDeniedNoRuntime.jobs[0]?.steps[0]?.error?.code).toBe("KB_AUTH_FORBIDDEN");
     expect(executedRequests).toHaveLength(0);
 
-    // Local mode WITH rbac AND explicit sandbox shell grant -> allowed with sandboxRequired: true
+    // Local mode WITH rbac AND explicit sandbox shell grant on in-process daemon -> fails closed with KB_SANDBOX_REQUIRED
     const sandboxGrant = await rbac.automationGrants.upsertGrant({
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
@@ -697,11 +737,11 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       shell: { allow: ["pnpm test"], runtime: "sandbox" },
       configuredByUserId: "usr-admin",
     });
-    const allowedLocal = await engine.runFromInline(shellSpec("pnpm test"), {
+    const blockedLocalHost = await engine.runFromInline(shellSpec("pnpm test"), {
       activityTenantId: TENANT_ID,
       trigger: { type: "event" },
       metadata: {
-        workflowId: "wf-local-shell-allowed",
+        workflowId: "wf-local-shell-host-blocked",
         executionAuthority: {
           kind: "automation",
           grantId: sandboxGrant.grantId,
@@ -710,6 +750,46 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
         },
       },
     });
+    const finishedBlockedLocalHost = await waitForTerminalRun(engine, blockedLocalHost.id);
+    expect(finishedBlockedLocalHost.status).toBe("failed");
+    expect(finishedBlockedLocalHost.jobs[0]?.steps[0]?.error?.code).toBe("KB_SANDBOX_REQUIRED");
+    expect(executedRequests).toHaveLength(0);
+
+    // Local mode WITH rbac AND explicit sandbox shell grant AND isolated target -> allowed with sandboxRequired: true
+    const allowedLocal = await engine.runFromInline(
+      {
+        name: "Local Mode Isolated Shell Check",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          main: {
+            runsOn: "sandbox" as const,
+            target: { environmentId: "env-sandbox-local" },
+            steps: [
+              {
+                id: "sh-local",
+                name: "Run Shell",
+                uses: "builtin:shell" as const,
+                with: { command: "pnpm test" },
+              },
+            ],
+          },
+        },
+      },
+      {
+        activityTenantId: TENANT_ID,
+        trigger: { type: "event" },
+        metadata: {
+          workflowId: "wf-local-shell-allowed",
+          executionAuthority: {
+            kind: "automation",
+            grantId: sandboxGrant.grantId,
+            automationId: "auto-local-sandbox",
+            trigger: "event",
+          },
+        },
+      },
+    );
     const finishedAllowedLocal = await waitForTerminalRun(engine, allowedLocal.id);
     expect(finishedAllowedLocal.status).toBe("success");
     expect(finishedAllowedLocal.jobs[0]?.steps[0]?.metadata?.sandboxRequired).toBe(true);
@@ -744,12 +824,15 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       workflowService,
       waitEventStore,
       onWaitMatched: async (item) => {
-        await settleWaitEventStep({
+        const settled = await settleWaitEventStep({
           engine,
           runId: item.runId,
           stepId: item.stepId,
           output: item.output,
         });
+        if (settled) {
+          await waitEventStore.confirmSettled(item.waitId, item.revision);
+        }
       },
     });
     await server.ready();
@@ -839,12 +922,15 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
       workflowService,
       waitEventStore,
       onWaitMatched: async (item) => {
-        await settleWaitEventStep({
+        const settled = await settleWaitEventStep({
           engine,
           runId: item.runId,
           stepId: item.stepId,
           output: item.output,
         });
+        if (settled) {
+          await waitEventStore.confirmSettled(item.waitId, item.revision);
+        }
       },
     });
     await server.ready();
@@ -924,8 +1010,325 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
         eventType: "ci.check_suite.completed",
         payload: { conclusion: "success", suiteId: 42 },
       });
+      const waitId = finished.jobs[0]?.steps[0]?.metadata?.waitId as string;
+      expect((await waitEventStore.getWait(waitId))?.status).toBe("matched");
     } finally {
       await server.close();
     }
+  });
+
+  // case: S-433.2
+  it("POST /api/v1/automations/submit validates eventData/causation fields and routes concurrency policies through engine.submitAutomation", async () => {
+    const grant = await rbac.automationGrants.upsertGrant({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      automationId: "auto-v201",
+      trigger: "event",
+      allowedPluginIds: [PLUGIN_ID],
+      allowedPermissions: [
+        pluginAccessPermissionId(PLUGIN_ID),
+        `plugin:${PLUGIN_ID}:repair`,
+      ],
+      configuredByUserId: "usr-admin",
+    });
+
+    const server = Fastify({ logger: false });
+    registerAutomationsAPI({
+      server,
+      projectId: PROJECT_ID,
+      rbac,
+      engine,
+      workflowService,
+      waitEventStore,
+    });
+    await server.ready();
+
+    try {
+      const headers = forwardedIdentityHeaders(undefined, INTERNAL_SECRET);
+
+      const badEventData = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers,
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "event",
+          grantId: grant.grantId,
+          automationId: "auto-v201",
+          eventData: ["not", "an", "object"],
+        },
+      });
+      expect(badEventData.statusCode).toBe(400);
+
+      const badDepth = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers,
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "event",
+          grantId: grant.grantId,
+          automationId: "auto-v201",
+          causationDepth: -1,
+        },
+      });
+      expect(badDepth.statusCode).toBe(400);
+
+      const admittedRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers,
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "event",
+          grantId: grant.grantId,
+          automationId: "auto-v201",
+          eventData: { branch: "main", sha: "deadbeef" },
+          causationId: "cause-1",
+          causationDepth: 2,
+          trustedRef: "refs/heads/main",
+          sourceRef: "github:acme/repo",
+          idempotencyKey: "v201-idem-1",
+          concurrencyKey: "v201-group",
+          concurrencyPolicy: "skip",
+        },
+      });
+      expect(admittedRes.statusCode).toBe(201);
+      const admittedBody = admittedRes.json() as {
+        ok: boolean;
+        runId: string;
+        status: string;
+        deduplicated: boolean;
+      };
+      expect(admittedBody.status).toBe("admitted");
+      expect(admittedBody.deduplicated).toBe(false);
+
+      const run = await engine.getRun(admittedBody.runId);
+      expect(run?.trigger.data).toEqual({ branch: "main", sha: "deadbeef" });
+      expect(run?.metadata).toMatchObject({
+        causationId: "cause-1",
+        causationDepth: 2,
+        trustedRef: "refs/heads/main",
+        sourceRef: "github:acme/repo",
+      });
+
+      const suppressedRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers,
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "event",
+          grantId: grant.grantId,
+          automationId: "auto-v201",
+          idempotencyKey: "v201-idem-2",
+          concurrencyKey: "v201-group",
+          concurrencyPolicy: "skip",
+        },
+      });
+      expect(suppressedRes.statusCode).toBe(201);
+      expect(suppressedRes.json()).toMatchObject({
+        ok: true,
+        runId: admittedBody.runId,
+        status: "suppressed",
+        deduplicated: true,
+        reason: "concurrency_skip",
+      });
+
+      const conflictRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/automations/submit",
+        headers,
+        payload: {
+          workflowId: "wf-child-repair",
+          trigger: "event",
+          grantId: grant.grantId,
+          automationId: "auto-v201",
+          idempotencyKey: "v201-idem-3",
+          concurrencyKey: "v201-group",
+          concurrencyPolicy: "error",
+        },
+      });
+      expect(conflictRes.statusCode).toBe(409);
+
+      await waitForTerminalRun(engine, admittedBody.runId);
+    } finally {
+      await server.close();
+    }
+  });
+
+  // case: S-433.4
+  it("worker calls fetchPreArrivalEvents before registering builtin:wait-event and resumes immediately on match", async () => {
+    const fetchPreArrivalEvents = vi.fn(async () => [
+      {
+        eventId: "evt-pre-1",
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        eventType: "ci.check_suite.completed",
+        correlationKey: "sha-pre-1",
+        payload: { conclusion: "success" },
+        receivedAtMs: Date.now() - 1_000,
+      },
+    ]);
+
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+    }
+    worker = await createWorkflowWorker({
+      engine,
+      secretProvider: createDefaultSecretProvider(),
+      cliApi,
+      workflowService,
+      logger: new NoOpLogger(),
+      platform: {
+        executionBackend,
+        hasExecutionBackend: true,
+        documentDatabase: docs,
+        getAdapter: () => undefined,
+      },
+      workspaceRoot,
+      projectRoot: workspaceRoot,
+      projectId: PROJECT_ID,
+      concurrency: 1,
+      rbac,
+      waitEventStore,
+      fetchPreArrivalEvents,
+    });
+    void worker.start();
+
+    const run = await engine.runFromInline(
+      {
+        name: "Pre-Arrival Wait Flow",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          wait: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ci",
+                name: "Wait CI",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.check_suite.completed",
+                  correlationKey: "sha-pre-1",
+                  timeoutMs: 60_000,
+                  lookbackMs: 30_000,
+                },
+              },
+            ],
+          },
+        },
+      },
+      {
+        activityTenantId: TENANT_ID,
+        trigger: { type: "event" },
+        metadata: { workflowId: "wf-pre-arrival" },
+      },
+    );
+
+    const finished = await waitForTerminalRun(engine, run.id);
+    expect(finished.status).toBe("success");
+    expect(fetchPreArrivalEvents).toHaveBeenCalledTimes(1);
+    expect(fetchPreArrivalEvents).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        eventType: "ci.check_suite.completed",
+        correlationKey: "sha-pre-1",
+      }),
+    );
+    expect(finished.jobs[0]?.steps[0]?.outputs).toMatchObject({
+      matched: true,
+      timedOut: false,
+      eventId: "evt-pre-1",
+    });
+  });
+
+  it("isolates step outputs per job and exposes only needs-declared job outputs to downstream jobs", async () => {
+    const grant = await rbac.automationGrants.upsertGrant({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      automationId: "auto-isolation",
+      trigger: "event",
+      allowedPluginIds: [PLUGIN_ID],
+      allowedPermissions: [
+        pluginAccessPermissionId(PLUGIN_ID),
+        `plugin:${PLUGIN_ID}:repair`,
+      ],
+      configuredByUserId: "usr-admin",
+    });
+
+    const backendMock = executionBackend.execute as ReturnType<typeof vi.fn>;
+    let callCount = 0;
+    backendMock.mockImplementation(async (req: ExecutionRequest) => {
+      executedRequests.push(req);
+      callCount += 1;
+      return {
+        ok: true,
+        data: { produced: `from-call-${callCount}`, seen: req.input },
+        executionTimeMs: 1,
+      };
+    });
+
+    const run = await engine.runFromInline(
+      {
+        name: "Job Output Isolation Flow",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          jobA: {
+            runsOn: "local" as const,
+            outputs: {
+              artifact: "${{ steps.s1.outputs.produced }}",
+            },
+            steps: [
+              {
+                id: "s1",
+                name: "Step A1",
+                uses: `plugin:${PLUGIN_ID}/repair-step`,
+              },
+            ],
+          },
+          jobB: {
+            runsOn: "local" as const,
+            needs: ["jobA"],
+            steps: [
+              {
+                id: "s2",
+                name: "Step B1",
+                uses: `plugin:${PLUGIN_ID}/repair-step`,
+                with: {
+                  fromFlatStep: "${{ steps.s1.outputs.produced }}",
+                  fromJobOutput: "${{ jobs.jobA.outputs.artifact }}",
+                  fromUnlistedJob: "${{ jobs.jobC.outputs.secret }}",
+                },
+              },
+            ],
+          },
+        },
+      },
+      {
+        activityTenantId: TENANT_ID,
+        trigger: { type: "event" },
+        metadata: {
+          workflowId: "wf-isolation",
+          executionAuthority: {
+            kind: "automation",
+            grantId: grant.grantId,
+            automationId: "auto-isolation",
+            trigger: "event",
+          },
+        },
+      },
+    );
+
+    const finished = await waitForTerminalRun(engine, run.id);
+    expect(finished.status).toBe("success");
+    const stepB = finished.jobs.find((j) => j.jobName === "jobB")?.steps[0];
+    expect(stepB?.resolvedInputs?.fromFlatStep).toBe("");
+    expect(stepB?.resolvedInputs?.fromJobOutput).toBe("from-call-1");
+    expect(stepB?.resolvedInputs?.fromUnlistedJob).toBe("");
   });
 });

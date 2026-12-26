@@ -148,6 +148,34 @@ describe('resolveValue', () => {
     expect(resolveValue('unknown.path', ctx)).toBe('unknown.path')
   })
 
+  it('resolves trigger.data.*, jobs.<jobId>.outputs.*, and context.*', () => {
+    const scopedCtx: ExpressionContext = {
+      ...ctx,
+      trigger: {
+        ...ctx.trigger,
+        data: { repository: { name: 'kb-labs', id: 7 }, action: 'completed' },
+      },
+      jobs: {
+        build: { outputs: { sha: 'abc123', artifacts: { count: 2 } } },
+      },
+      context: { correlationId: 'corr-1', nested: { flag: true } },
+    }
+    expect(resolveValue('trigger.data.action', scopedCtx)).toBe('completed')
+    expect(resolveValue('trigger.data.repository.name', scopedCtx)).toBe('kb-labs')
+    expect(resolveValue('trigger.data.repository.id', scopedCtx)).toBe(7)
+    expect(resolveValue('trigger.data.missing', scopedCtx)).toBe('')
+    expect(resolveValue('jobs.build.outputs.sha', scopedCtx)).toBe('abc123')
+    expect(resolveValue('jobs.build.outputs.artifacts.count', scopedCtx)).toBe(2)
+    expect(resolveValue('jobs.other.outputs.sha', scopedCtx)).toBe('')
+    expect(resolveValue('jobs.build.invalid', scopedCtx)).toBe('')
+    expect(resolveValue('context.correlationId', scopedCtx)).toBe('corr-1')
+    expect(resolveValue('context.nested.flag', scopedCtx)).toBe(true)
+    expect(resolveValue('context.missing', ctx)).toBe('')
+    expect(resolveValue('jobs.build.outputs.__proto__', scopedCtx)).toBe('')
+    expect(resolveValue('trigger.data.constructor', scopedCtx)).toBe('')
+    expect(resolveValue('context.prototype', scopedCtx)).toBe('')
+  })
+
   // case: S-384.5
   it('blocks prototype-chain lookups and prototype mutation across expression contexts', () => {
     expect(resolveValue('env.__proto__', ctx)).toBe('')

@@ -1,0 +1,592 @@
+schema: kb.journey-spec/v1
+name: async-automation
+description: Declarative linear local journeys for ADR-0069 async automation covering Connection/Subscription lifecycle, CLI trigger/delivery commands, dry-run evaluation, YAML import preview and untrusted-branch guards (S-437.1..4), reserved event namespace blocking (S-433.1), and trigger proposal create/list/reject lifecycle (S-439.3). Dynamic clock, concurrent dispatcher race, crash recovery, HMAC/replay, sandboxed shell, node-routed MCP, and mobile PWA subcases (S-431, S-432, S-434..S-436, S-438, and non-linear parts of S-433/S-437/S-439) belong in integration, Go, and Playwright suites.
+cases:
+  - S-433.1
+  - S-437.1
+  - S-437.2
+  - S-437.3
+  - S-437.4
+  - S-439.3
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:5050"
+  repoPath: async-automation-repo
+  workflowName: async-ci-repair
+  triggerId: sub-async-ci-repair
+  importTriggerId: sub-async-import-preview
+  grantId: grant-async-ci-repair
+scenarios:
+  - id: connection-trigger-lifecycle-and-deliveries
+    name: Create webhook connection and event trigger, run dry-run and CLI lifecycle checks, preview YAML import, reject untrusted branch, and clean up
+    cases:
+      - S-437.1
+      - S-437.2
+      - S-437.3
+      - S-437.4
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before async automation checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: init-repo
+        name: Initialize clean repository for async automation workflow and trigger fixtures
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Async Automation Fixture Repository\n"
+          commitMessage: "chore: initialize async automation fixture repo"
+      - id: register-repo
+        name: Register fixture project for project-scoped trigger API and CLI calls
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: write-workflow-fixture
+        name: Write local workflow fixture targeted by async trigger subscription
+        cases:
+          - S-437.1
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/workflows/${{ vars.workflowName }}.yml"
+          content: |
+            name: async-ci-repair
+            version: 1.0.0
+            on:
+              manual: true
+            jobs:
+              repair:
+                runsOn: local
+                steps:
+                  - name: Emit async automation marker
+                    id: emit
+                    uses: builtin:shell
+                    with:
+                      command: "echo async-ci-repair-ok"
+      - id: lint-workflow-fixture
+        name: Lint local async-ci-repair workflow definition
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - lint
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: create-connection
+        name: Create GitHub webhook connection via REST API
+        cases:
+          - S-437.2
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/connections"
+          json:
+            provider: github
+            enabled: true
+            auth:
+              type: hmac
+              header: x-hub-signature-256
+              prefix: "sha256="
+            sourceBindings:
+              repositoryIds:
+                - "12345"
+        expect:
+          status: 201
+          jsonPath:
+            connection.provider: github
+            connection.enabled: true
+            connection.hasSecret: true
+          noSecret: true
+      - id: list-connections
+        name: Confirm connection list redacts stored secrets
+        cases:
+          - S-437.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/connections"
+        expect:
+          status: 200
+          contains:
+            - github
+          notContains:
+            - currentSecret
+            - previousSecret
+          noSecret: true
+      - id: list-connection-deliveries
+        name: Inspect connection deliveries endpoint before ingress
+        cases:
+          - S-437.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.connection.connectionId }}/deliveries"
+        expect:
+          status: 200
+          noSecret: true
+      - id: create-trigger
+        name: Create event trigger subscription atomically with derived automation grant
+        cases:
+          - S-437.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-repo.out.projectId }}/triggers"
+          json:
+            subscriptionId: "${{ vars.triggerId }}"
+            name: Async CI Repair
+            enabled: true
+            source: github
+            event: workflow_run.completed
+            workflowRef: "${{ vars.workflowName }}"
+            concurrencyPolicy: skip
+            derivedGrant:
+              grantId: "${{ vars.grantId }}"
+              allowedPluginIds: []
+              allowedPermissions: []
+        expect:
+          status: 201
+          jsonPath:
+            ok: true
+            trigger.subscriptionId: "${{ vars.triggerId }}"
+            trigger.enabled: true
+            trigger.source: github
+          noSecret: true
+      - id: list-triggers-cli
+        name: Confirm created trigger appears in kb workflow triggers list
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - list
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.triggerId }}"
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: dry-run-trigger-http
+        name: Run dry-run evaluation against trigger via HTTP API without creating runs
+        cases:
+          - S-437.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-repo.out.projectId }}/triggers/${{ vars.triggerId }}/test"
+          json:
+            payload:
+              conclusion: failure
+              repository:
+                id: "12345"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            dryRun: true
+            matched: true
+            runsCreated: 0
+          noSecret: true
+      - id: dry-run-trigger-cli
+        name: Run dry-run evaluation against trigger via CLI without creating runs
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - test
+            - "${{ vars.triggerId }}"
+            - '--payload={"conclusion":"failure"}'
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            matched: true
+            runsCreated: 0
+          noSecret: true
+      - id: disable-trigger-cli
+        name: Pause enabled trigger subscription via CLI
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - disable
+            - "${{ vars.triggerId }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            enabled: false
+          noSecret: true
+      - id: list-paused-triggers-cli
+        name: Verify paused trigger is returned when filtering enabled=false
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - list
+            - --enabled=false
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.triggerId }}"
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: enable-trigger-cli
+        name: Re-enable paused trigger subscription via CLI
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - enable
+            - "${{ vars.triggerId }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            enabled: true
+          noSecret: true
+      - id: list-deliveries-cli
+        name: List trigger delivery history via CLI
+        cases:
+          - S-437.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - deliveries
+            - list
+            - --trigger
+            - "${{ vars.triggerId }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: write-trigger-yaml
+        name: Write declarative .kb/triggers YAML fixture for operator-confirmed import preview
+        cases:
+          - S-437.3
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/triggers/${{ vars.workflowName }}.yaml"
+          content: |
+            subscriptionId: sub-async-import-preview
+            name: Async Import Preview Trigger
+            enabled: true
+            source: github
+            event: workflow_run.completed
+            workflowRef: async-ci-repair
+            grantId: grant-async-ci-repair
+      - id: preview-trigger-import-cli
+        name: Preview YAML trigger import from trusted master ref via CLI
+        cases:
+          - S-437.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - import
+            - --file
+            - ".kb/triggers/${{ vars.workflowName }}.yaml"
+            - --ref
+            - master
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.importTriggerId }}"
+          jsonPath:
+            ok: true
+            mode: preview
+          noSecret: true
+      - id: preview-trigger-import-http
+        name: Preview YAML trigger import from trusted master ref via REST API
+        cases:
+          - S-437.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-repo.out.projectId }}/triggers/import/preview"
+          json:
+            sourceRef: master
+            triggers:
+              - subscriptionId: "${{ vars.importTriggerId }}"
+                name: Async Import Preview Trigger
+                enabled: true
+                source: github
+                event: workflow_run.completed
+                workflowRef: "${{ vars.workflowName }}"
+                grantId: "${{ vars.grantId }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            sourceRef: master
+            hasConflicts: false
+          noSecret: true
+      - id: reject-untrusted-branch-cli
+        name: Reject YAML trigger import from untrusted pull request branch via CLI
+        cases:
+          - S-437.4
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - triggers
+            - import
+            - --file
+            - ".kb/triggers/${{ vars.workflowName }}.yaml"
+            - --ref
+            - refs/pull/42/head
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: reject-untrusted-branch-http
+        name: Reject YAML trigger import preview from untrusted pull request branch via REST API
+        cases:
+          - S-437.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-repo.out.projectId }}/triggers/import/preview"
+          json:
+            sourceRef: refs/pull/42/head
+            triggers:
+              - subscriptionId: "${{ vars.importTriggerId }}"
+                source: github
+                event: workflow_run.completed
+                workflowRef: "${{ vars.workflowName }}"
+                grantId: "${{ vars.grantId }}"
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: delete-trigger
+        name: Delete trigger subscription cleanly
+        cases:
+          - S-437.2
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-repo.out.projectId }}/triggers/${{ vars.triggerId }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: delete-connection
+        name: Delete webhook connection cleanly
+        cases:
+          - S-437.2
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.connection.connectionId }}"
+        expect:
+          status: 200
+          jsonPath:
+            deleted: true
+          noSecret: true
+
+  - id: event-emit-reserved-namespace-guard
+    name: Accept custom event ingestion and reject reserved system event namespaces with 403 KB_AUTH_FORBIDDEN
+    cases:
+      - S-433.1
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before event emit checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: emit-custom-event
+        name: Accept custom non-reserved event into durable inbox
+        cases:
+          - S-433.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/events/emit"
+          json:
+            type: ops.journey.ping
+            subject: journey-smoke
+            data:
+              source: kb-journey
+        expect:
+          status: 202
+          jsonPath:
+            status: accepted
+          noSecret: true
+      - id: reject-workflow-reserved-topic
+        name: Reject reserved workflow.run.completed topic on public emit endpoint
+        cases:
+          - S-433.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/events/emit"
+          json:
+            type: workflow.run.completed
+            data:
+              runId: spoofed
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: reject-marketplace-reserved-topic
+        name: Reject reserved marketplace.package.published topic on public emit endpoint
+        cases:
+          - S-433.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/events/emit"
+          json:
+            type: marketplace.package.published
+            data:
+              name: "@acme/spoofed"
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: reject-metering-reserved-topic
+        name: Reject reserved metering.budget.threshold_reached topic on public emit endpoint
+        cases:
+          - S-433.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/events/emit"
+          json:
+            type: metering.budget.threshold_reached
+            data:
+              amount: 999
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+
+  - id: trigger-proposal-lifecycle
+    name: Create, list, and reject a project trigger proposal via REST API
+    cases:
+      - S-439.3
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before trigger proposal checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: init-proposal-repo
+        name: Initialize clean repository for trigger proposal lifecycle check
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: async-automation-proposal-repo
+          branch: main
+          readmeContent: "# Async Trigger Proposal Fixture Repository\n"
+          commitMessage: "chore: initialize trigger proposal fixture repo"
+      - id: register-proposal-repo
+        name: Register fixture project for trigger proposal API calls
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: async-automation-proposal-repo
+      - id: create-trigger-proposal
+        name: Create pending trigger proposal for CI repair automation
+        cases:
+          - S-439.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-proposal-repo.out.projectId }}/trigger-proposals"
+          json:
+            operation: create
+            name: Proposed CI Repair
+            source: github
+            event: workflow_run.completed
+            workflowRef: "${{ vars.workflowName }}"
+            derivedPermissions:
+              - "workflow:run"
+            reason: "Propose CI failure repair trigger for operator review"
+        expect:
+          status: 201
+          jsonPath:
+            ok: true
+            proposal.status: pending
+          noSecret: true
+      - id: list-trigger-proposals
+        name: Confirm created proposal appears in project trigger proposals list
+        cases:
+          - S-439.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-proposal-repo.out.projectId }}/trigger-proposals"
+        expect:
+          status: 200
+          contains:
+            - Proposed CI Repair
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: reject-trigger-proposal
+        name: Reject pending trigger proposal as operator
+        cases:
+          - S-439.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-proposal-repo.out.projectId }}/trigger-proposals/${{ steps.create-trigger-proposal.out.json.proposal.proposalId }}/reject"
+          json:
+            reason: "Declined during journey smoke check"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            proposal.status: rejected
+          noSecret: true

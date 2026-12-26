@@ -24,7 +24,13 @@ import {
   type MarketplaceOutboxRecord,
 } from '@kb-labs/marketplace-registry-contracts';
 import type { EntitySignature } from '@kb-labs/plugin-contracts';
-import { MarketplaceOutboxStore, type OutboxDrainResult } from './outbox-store.js';
+import {
+  MarketplaceOutboxStore,
+  type OutboxDrainOptions,
+  type OutboxDrainResult,
+  type OutboxRecordWithRetry,
+  type StagedOutboxReconcileResult,
+} from './outbox-store.js';
 
 const STORAGE_PREFIX = 'marketplace-registry';
 const CACHE_TTL_META = 5 * 60 * 1000;
@@ -280,6 +286,7 @@ export class RegistryService {
     this.siteUrl = opts.siteUrl;
     this.outbox = new MarketplaceOutboxStore({
       storage: this.storage,
+      cache: this.cache,
       storagePrefix: STORAGE_PREFIX,
       logger: this.log,
     });
@@ -479,11 +486,10 @@ export class RegistryService {
           updatedAt: now,
         };
 
-    await this.saveEntry(authorHandle, name, entry);
     const packageId = `${authorHandle}/${name}`;
     const channelRevision = channels[channel]!.revision;
-    await this.outbox.enqueue({
-      eventType: 'marketplace.package.published',
+    const outboxEvent = {
+      eventType: 'marketplace.package.published' as const,
       idempotencyKey: `publish:${packageId}@${version}:${channel}`,
       createdAt: now,
       payload: {
@@ -498,7 +504,10 @@ export class RegistryService {
         authorNamespaceId,
         channelRevision,
       },
-    });
+    };
+    await this.outbox.enqueueStaged(outboxEvent);
+    await this.saveEntry(authorHandle, name, entry);
+    await this.outbox.activateStaged(outboxEvent.idempotencyKey);
     await this.invalidateCaches(existing?.authorHandle ?? authorHandle, existing?.name ?? name);
 
     if (visibility === 'public' && channel === 'stable') {
@@ -636,10 +645,9 @@ export class RegistryService {
             updatedAt: now,
           };
 
-      await this.saveEntry(authorHandle, name, updatedEntry);
       const packageId = `${entry.authorHandle}/${entry.name}`;
-      await this.outbox.enqueue({
-        eventType: 'marketplace.channel.promoted',
+      const outboxEvent = {
+        eventType: 'marketplace.channel.promoted' as const,
         idempotencyKey: `promote:${packageId}@${req.version}:${channel}:rev${nextRevision}`,
         createdAt: now,
         payload: {
@@ -653,7 +661,10 @@ export class RegistryService {
           revision: nextRevision,
           updatedBy: nextPointer.updatedBy,
         },
-      });
+      };
+      await this.outbox.enqueueStaged(outboxEvent);
+      await this.saveEntry(authorHandle, name, updatedEntry);
+      await this.outbox.activateStaged(outboxEvent.idempotencyKey);
       await this.invalidateCaches(entry.authorHandle, entry.name);
       if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
         await this.rebuildIndex();
@@ -673,14 +684,99 @@ export class RegistryService {
 
   // ── Outbox ─────────────────────────────────────────────────────────────────
 
-  async listPendingOutbox(): Promise<MarketplaceOutboxRecord[]> {
-    return this.outbox.listPending();
+  async reconcileStagedOutbox(nowMs: number = Date.now()): Promise<StagedOutboxReconcileResult> {
+    return this.outbox.reconcileStaged(record => this.confirmStagedOutboxRecord(record), nowMs);
+  }
+
+  async listPendingOutbox(nowMs: number = Date.now()): Promise<MarketplaceOutboxRecord[]> {
+    await this.reconcileStagedOutbox(nowMs);
+    return this.outbox.listPending(nowMs);
+  }
+
+  async claimPendingOutbox(
+    limit: number,
+    workerId: string,
+    leaseMs?: number,
+    nowMs: number = Date.now(),
+  ): Promise<OutboxRecordWithRetry[]> {
+    await this.reconcileStagedOutbox(nowMs);
+    return this.outbox.claimPending(limit, workerId, leaseMs, nowMs);
+  }
+
+  async markOutboxDispatched(
+    id: string,
+    workerId?: string,
+    nowIso?: string,
+  ): Promise<OutboxRecordWithRetry> {
+    return this.outbox.markDispatched(id, workerId, nowIso);
+  }
+
+  async markOutboxRetryableFailure(
+    id: string,
+    err: unknown,
+    workerId?: string,
+    nowMs: number = Date.now(),
+  ): Promise<OutboxRecordWithRetry> {
+    return this.outbox.markRetryableFailure(id, err, workerId, nowMs);
   }
 
   async drainOutbox(
     dispatcher: (record: MarketplaceOutboxRecord) => Promise<void>,
+    optsOrNowMs?: number | OutboxDrainOptions,
   ): Promise<OutboxDrainResult> {
-    return this.outbox.drain(dispatcher);
+    const nowMs = typeof optsOrNowMs === 'number' ? optsOrNowMs : optsOrNowMs?.nowMs;
+    await this.reconcileStagedOutbox(nowMs);
+    return this.outbox.drain(async (record) => {
+      await dispatcher({
+        id: record.id,
+        eventType: record.eventType,
+        eventId: record.eventId,
+        idempotencyKey: record.idempotencyKey,
+        payload: record.payload,
+        status: 'pending',
+        attempts: record.attempts,
+        ...(record.lastError !== undefined ? { lastError: record.lastError } : {}),
+        createdAt: record.createdAt,
+        ...(record.dispatchedAt !== undefined ? { dispatchedAt: record.dispatchedAt } : {}),
+      });
+    }, optsOrNowMs);
+  }
+
+  private async confirmStagedOutboxRecord(record: OutboxRecordWithRetry): Promise<boolean> {
+    const { handle, name, version, channel, integrity, revision } = record.payload;
+    if (typeof handle !== 'string' || typeof name !== 'string' || typeof version !== 'string') {
+      return false;
+    }
+    const entry = await this.loadEntry(handle, name);
+    if (!entry) { return false; }
+
+    const versionEntry = entry.versions.find(v => v.version === version);
+    if (!versionEntry) { return false; }
+    if (typeof integrity === 'string' && versionEntry.integrity !== integrity) {
+      return false;
+    }
+
+    if (record.eventType === 'marketplace.package.published') {
+      if (typeof channel === 'string' && (versionEntry.channel ?? 'stable') !== channel) {
+        return false;
+      }
+      return true;
+    }
+
+    if (record.eventType === 'marketplace.channel.promoted') {
+      if (typeof channel !== 'string' || !VALID_CHANNELS.has(channel as RegistryChannel)) {
+        return false;
+      }
+      const pointer = entry.channels?.[channel as RegistryChannel];
+      if (!pointer) { return false; }
+      if (typeof revision === 'number') {
+        if (pointer.revision < revision) { return false; }
+        if (pointer.revision === revision && pointer.version !== version) { return false; }
+      }
+      return true;
+    }
+
+    return false;
   }
 
   // ── Update metadata only ───────────────────────────────────────────────────

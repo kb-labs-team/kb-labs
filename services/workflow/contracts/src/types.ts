@@ -88,10 +88,15 @@ export interface ExpressionContext {
     type: string
     actor?: string
     payload?: Record<string, unknown>
+    data?: Record<string, unknown>
   }
   steps: Record<string, {
     outputs: Record<string, unknown>
   }>
+  jobs?: Record<string, {
+    outputs: Record<string, unknown>
+  }>
+  context?: Record<string, unknown>
   inputs?: Record<string, unknown>
   matrix?: Record<string, unknown>
 }

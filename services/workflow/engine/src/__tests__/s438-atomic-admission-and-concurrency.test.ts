@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { WorkflowSpec } from '@kb-labs/workflow-contracts'
-import { InMemoryCache, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
+import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
 import { NoOpLogger } from '@kb-labs/core-platform/noop'
 import { ConcurrencyManager } from '../concurrency-manager.js'
+import { WorkflowEngine } from '../engine.js'
 import { RunCoordinator } from '../run-coordinator.js'
+import { createDefaultSecretProvider } from '../secrets.js'
 import { StateStore } from '../state-store.js'
 import type { SubmitAutomationInput } from '../types.js'
 
@@ -313,5 +315,49 @@ describe('RunCoordinator.submitAutomation & ConcurrencyManager (ADR-0069)', () =
     ])
     expect(promotedTtls).toEqual([{ key: admissionKey, ttl: 1000 * 60 * 60 * 24 }])
     expect(await cache.get<string>(admissionKey)).toBe(admitted.run?.id)
+  })
+
+  // case: S-433.2
+  it('WorkflowEngine.submitAutomation schedules queued run when active run reaches terminal status', async () => {
+    const engine = new WorkflowEngine({
+      cache,
+      storage,
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: createDefaultSecretProvider(),
+      projectId: PROJECT_ID,
+    })
+
+    const first = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'eng-q-1',
+        concurrencyGroup: 'eng-group',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+    const second = await engine.submitAutomation(
+      makeInput({
+        idempotencyKey: 'eng-q-2',
+        concurrencyGroup: 'eng-group',
+        concurrencyPolicy: 'queue',
+      }),
+    )
+
+    expect(first.status).toBe('admitted')
+    expect(second.status).toBe('queued')
+
+    // Only run #1's job should be scheduled initially
+    const dequeued1 = await engine.nextJob(AbortSignal.timeout(500))
+    expect(dequeued1?.runId).toBe(first.run!.id)
+    const nothingYet = await engine.nextJob(AbortSignal.timeout(100))
+    expect(nothingYet).toBeNull()
+
+    // Finalizing run #1 releases the lock and dequeues + schedules run #2
+    await engine.finalizeRun(first.run!.id, 'success')
+    const dequeued2 = await engine.nextJob(AbortSignal.timeout(500))
+    expect(dequeued2?.runId).toBe(second.run!.id)
+
+    await engine.cancelRun(second.run!.id)
+    await engine.dispose()
   })
 })
