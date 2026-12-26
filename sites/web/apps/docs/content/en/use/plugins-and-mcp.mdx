@@ -1,0 +1,85 @@
+---
+title: "Plugins & MCP"
+description: "Install official plugins from Marketplace, connect Claude Code, Cursor, Codex, or Gemini CLI over one MCP endpoint, and manage shared or personal servers."
+updatedAt: "2026-12-26"
+order: 5
+caseRefs: ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430"]
+keywords: ["marketplace", "mcp registry", "streamable http", "activity center proposals", "personal mcp"]
+---
+
+Official plugins — `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/review`, `@kb-labs/commit`, and `@kb-labs/release` — install from the KB Labs Marketplace Registry and share one MCP setup:
+
+- **Inbound MCP:** coding agents (Claude Code, Codex CLI, Cursor, Gemini CLI, AGY) connect to one project endpoint and see tools from every installed plugin.
+- **Outbound MCP:** Studio and plugins talk to external MCP servers through a platform-owned registry, independent of any single plugin.
+
+## 1. Install official plugins
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    Open **Marketplace** in the sidebar, pick the **Project** scope for your active repository, and click **Install** on any official plugin (for example **Commit** or **Mind**). Removing a plugin works from the same screen without touching your repository files.
+  </Tab>
+  <Tab label="CLI">
+    Run from inside a registered project root:
+
+    ```bash
+    kb marketplace list
+    kb marketplace install @kb-labs/commit --scope project --json
+    kb marketplace plugins list --scope project --json
+    ```
+
+    To uninstall cleanly:
+
+    ```bash
+    kb marketplace uninstall @kb-labs/commit
+    ```
+  </Tab>
+</Tabs>
+
+## 2. Connect an external coding agent over MCP
+
+<StudioScreen
+  id="platform-mcp"
+  route="/admin/platform/mcp"
+  title="Platform & Project MCP Registry"
+  layout="split"
+  highlights="MCP Servers tab with Platform / Project scope switcher|Connect external agent tab: ready snippets for Claude Code, Codex, Cursor, Gemini CLI, AGY|Permission picker, token minting, and Activity Center proposals"
+  caption="Manage shared MCP servers and copy agent configs from Administration → Platform → MCP."
+/>
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    Open **Administration → Platform → MCP → Connect external agent** (`/admin/platform/mcp`). Choose your client (**Claude Code**, **Codex CLI**, **Cursor**, **Gemini CLI**, or **AGY**), pick the permissions for its project token, and copy the ready-to-paste config.
+  </Tab>
+  <Tab label="CLI">
+    Print a ready-to-paste client config from inside the project or any worktree:
+
+    ```bash
+    kb mcp config codex --json
+    ```
+
+    Every registered project exposes `POST /api/v1/projects/<projectId>/mcp`.
+  </Tab>
+</Tabs>
+
+- Plugin tools follow `<sanitized-plugin-id>__<command_path>` (for example `kb-labs-commit__commit_plan_show`).
+- If an agent connects to more than **32 tools**, its MCP client automatically switches to compact `*_search` and `*_call` tools to save context.
+
+<Callout type="warning">
+Isolated git worktree chats omit project MCP tools by design. Use a **project-checkout chat** or an external MCP client when you need project MCP tools.
+</Callout>
+
+## Three MCP scopes
+
+| Scope | Where it lives | Use it for |
+| --- | --- | --- |
+| **Platform** | `<platformRoot>/.kb/mcp-servers.json` | Defaults shared across all projects |
+| **Project** | `<projectStateDir>/agents/mcp-servers.json` | Project-specific overrides keyed by server `id` |
+| **User** | `/account/connections` | Your personal servers (e.g. Figma or Linear) without changing shared configs |
+
+- Store secrets only as `${KB_MCP_<NAME>}` references — never raw tokens.
+- Personal servers cannot shadow shared `platform` or `project` IDs (`409 KB_CONFIG_CONFLICT`), and are never inherited by delegated tokens, workflows, or cron jobs.
+- Agents cannot edit MCP config directly: proposals (such as `kb_mcp_propose_server`) open a human-only confirmation card in **Activity Center**.
+
+<AgentTask title="Install Commit and verify project MCP" verify="kb marketplace plugins list --scope project --json">
+From a registered project root, install `@kb-labs/commit` with `kb marketplace install @kb-labs/commit --scope project --json`, confirm it appears in `kb marketplace plugins list --scope project --json`, and print `kb mcp config codex --json` to verify the URL targets `/api/v1/projects/<projectId>/mcp`.
+</AgentTask>

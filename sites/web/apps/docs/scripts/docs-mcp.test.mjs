@@ -182,14 +182,14 @@ test('get_doc returns valid markdown with canonical URL and truncates long docs'
     jsonrpc: '2.0',
     id: 8,
     method: 'tools/call',
-    params: { name: 'get_doc', arguments: { slug: 'quick-start', locale: 'en' } },
+    params: { name: 'get_doc', arguments: { slug: 'use/quick-start', locale: 'en' } },
   });
 
   assert.equal(res.result.isError, false);
   const payload = parseToolPayload(res);
   assert.equal(payload.found, true);
-  assert.equal(payload.slug, 'quick-start');
-  assert.equal(payload.url, 'https://docs.kblabs.ru/en/quick-start');
+  assert.equal(payload.slug, 'use/quick-start');
+  assert.equal(payload.url, 'https://docs.kblabs.ru/en/use/quick-start');
   assert.equal(payload.truncated, false);
   assert.ok(payload.content.length > 0 && payload.content.length <= MAX_DOC_CHARS);
 

@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
 import { ConfigProvider, theme } from 'antd';
 import { Check, Copy, House, Search, Settings, ShieldCheck } from 'lucide-react';
 import { uiKitCatalog } from '@kb-labs/sdk/studio/catalog';
@@ -22,26 +23,52 @@ function componentSlug(name: string): string {
 }
 
 export function UiKitCategories() {
-  const categories = [...new Set(uiKitCatalog.map((component) => component.category))];
+  const locale = useLocale();
+  const categories = [...new Set(uiKitCatalog.map((component) => component.category))].sort();
   return (
     <ul className="uiKitDocsList">
-      {categories.map((category) => <li key={category}><a href={`/sdk/plugin-api/studio-${category}`}><span className="uiKitDocsList__name">{categoryTitles[category] ?? category}</span><span className="uiKitDocsList__count">{uiKitCatalog.filter((component) => component.category === category).length}</span></a></li>)}
+      {categories.map((category) => {
+        const first = uiKitCatalog.find((component) => component.category === category);
+        const href = first
+          ? `/${locale}/reference/ui-kit/${category}/${componentSlug(first.name)}`
+          : `/${locale}/reference/ui-kit`;
+        return (
+          <li key={category}>
+            <a href={href}>
+              <span className="uiKitDocsList__name">{categoryTitles[category] ?? category}</span>
+              <span className="uiKitDocsList__count">{uiKitCatalog.filter((component) => component.category === category).length}</span>
+            </a>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
+function sanitizeDescription(desc: string | undefined, componentName: string): string {
+  if (!desc) return '';
+  const cleaned = desc.replace(/@demoArgs[\s\S]*$/i, '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.toLowerCase() === componentName.toLowerCase()) return '';
+  return cleaned;
+}
+
 /** Category landing: a standard documentation list, with full pages nested below it. */
 export function UiKitCatalog({ category }: { category?: string }) {
+  const locale = useLocale();
   const components = uiKitCatalog.filter((component) => !category || component.category === category);
   return (
     <ul className="uiKitDocsList">
-      {components.map((component) => (
-        <li key={component.name}>
-          <a href={`/sdk/plugin-api/studio-${component.category}/${componentSlug(component.name)}`}>
-            <span className="uiKitDocsList__name">{component.name}</span><span className="uiKitDocsList__description">{component.description}</span>
-          </a>
-        </li>
-      ))}
+      {components.map((component) => {
+        const cleanDesc = sanitizeDescription(component.description, component.name);
+        return (
+          <li key={component.name}>
+            <a href={`/${locale}/reference/ui-kit/${component.category}/${componentSlug(component.name)}`}>
+              <span className="uiKitDocsList__name">{component.name}</span>
+              {cleanDesc && <span className="uiKitDocsList__description">{cleanDesc}</span>}
+            </a>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -57,6 +84,7 @@ type PropManifest = {
 type Manifest = { name: string; category: string; description: string; props: readonly PropManifest[]; examples: readonly string[]; args: Readonly<Record<string, unknown>> };
 
 export function UiKitComponentPage({ component }: { component: Manifest }) {
+  const t = useTranslations('uiKit');
   const { theme: docsTheme } = useTheme();
   const [isDark, setIsDark] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -81,13 +109,13 @@ export function UiKitComponentPage({ component }: { component: Manifest }) {
     <div className="uiKitPlayground" data-theme={isDark ? 'dark' : 'light'}>
       <div className="uiKitPlayground__surface">
         <header className="uiKitPlayground__toolbar">
-          <div className="uiKitPlayground__viewControls" role="tablist" aria-label="Playground view">
-            <button type="button" role="tab" aria-selected={!showCode} onClick={() => setShowCode(false)}>Preview</button>
-            <button type="button" role="tab" aria-selected={showCode} onClick={() => setShowCode(true)}>Code</button>
+          <div className="uiKitPlayground__viewControls" role="tablist" aria-label={t('viewAria')}>
+            <button type="button" role="tab" aria-selected={!showCode} onClick={() => setShowCode(false)}>{t('preview')}</button>
+            <button type="button" role="tab" aria-selected={showCode} onClick={() => setShowCode(true)}>{t('code')}</button>
           </div>
           <div className="uiKitPlayground__toolbarActions">
-            {hasEditableProps && <button type="button" aria-expanded={showProps} aria-pressed={showProps} onClick={() => setShowProps((open) => !open)}>Props</button>}
-            <button type="button" aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`} onClick={() => setIsDark((value) => !value)}>{isDark ? 'Dark' : 'Light'}</button>
+            {hasEditableProps && <button type="button" aria-expanded={showProps} aria-pressed={showProps} onClick={() => setShowProps((open) => !open)}>{t('props')}</button>}
+            <button type="button" aria-label={isDark ? t('switchToLight') : t('switchToDark')} onClick={() => setIsDark((value) => !value)}>{isDark ? t('dark') : t('light')}</button>
           </div>
         </header>
         <div className="uiKitPlayground__workspace" data-with-props={showProps}>
@@ -97,7 +125,7 @@ export function UiKitComponentPage({ component }: { component: Manifest }) {
                 <div className="uiKitPlayground__stage" data-theme={isDark ? 'dark' : 'light'}>
                   {showCode ? (
                     <div className="uiKitPlayground__codePanel">
-                      <button className="uiKitPlayground__copyCode" type="button" aria-label={copied ? 'Code copied' : 'Copy code'} title={copied ? 'Copied' : 'Copy code'} onClick={() => {
+                      <button className="uiKitPlayground__copyCode" type="button" aria-label={copied ? t('copied') : t('copyCode')} title={copied ? t('copied') : t('copyCode')} onClick={() => {
                         void copyCode();
                       }}>{copied ? <Check size={15} /> : <Copy size={15} />}</button>
                       <HighlightedCode code={code} />
@@ -109,7 +137,7 @@ export function UiKitComponentPage({ component }: { component: Manifest }) {
           </section>
           {showProps && (
             <aside className="uiKitPlayground__editor" aria-label="Component props editor">
-              <header><strong>Props</strong><span>Changes update preview and code</span></header>
+              <header><strong>{t('props')}</strong><span>{t('propsHint')}</span></header>
               <div className="uiKitPlayground__fields">
                 {editableProps.filter((prop) => prop.kind !== 'callback' && prop.name !== 'children').map((prop) => (
                   <PropEditor key={prop.name} prop={prop} value={values[prop.name]} onChange={(value) => setValues((current) => ({ ...current, [prop.name]: value }))} />

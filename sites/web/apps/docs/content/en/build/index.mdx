@@ -1,0 +1,19 @@
+---
+title: "Build on KB Labs"
+description: "Pick one of four extension entry points: YAML workflows, kb.plugin/3 plugins, typed adapters, or Studio UI pages."
+updatedAt: "2026-12-25"
+order: 1
+caseRefs: ["S-002", "S-003", "S-346", "S-428"]
+keywords: ["kb labs sdk", "kb.plugin/3", "useConfig", "useMcp", "custom adapter"]
+---
+
+Extension points stay separate so you only learn the contract your task requires:
+
+| Goal | Guide | Primary contract |
+| --- | --- | --- |
+| Automate repo steps in YAML | [First Workflow](/en/build/first-workflow) | Workflow YAML spec |
+| Ship CLI commands, REST routes, MCP tools, or call external MCP servers | [First Plugin](/en/build/first-plugin) | `@kb-labs/sdk` + `kb.plugin/3` |
+| Swap an LLM, cache, DB, or storage backend | [First Adapter](/en/build/first-adapter) | `@kb-labs/sdk/adapters` |
+| Build a UI page inside Studio | [Studio UI Kit](/en/build/studio-ui-kit) | `@kb-labs/sdk/studio` |
+
+Consume `@kb-labs/sdk`, `@kb-labs/sdk/adapters`, and `@kb-labs/sdk/studio` instead of importing internal `core/*` packages directly. Browse all exported symbols in [SDK Exports](/en/reference/sdk-api).
