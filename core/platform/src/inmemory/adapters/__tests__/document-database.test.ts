@@ -276,6 +276,17 @@ describe('InMemoryDocumentDatabase', () => {
         db.insertOne<User>('users', { name: 'b', age: 2, email: 'x@y' }),
       ).rejects.toThrow(/unique/);
     });
+
+    it('ensureCollection throws on conflicting unique vs non-unique index on same path', async () => {
+      await db.ensureCollection('leases', { indexes: [{ path: 'group' }] });
+      await expect(
+        db.ensureCollection('leases', { indexes: [{ path: 'group', unique: true }] }),
+      ).rejects.toThrow(/Conflicting index/);
+
+      await expect(
+        db.ensureCollection('users', { indexes: [{ path: 'email', unique: false }] }),
+      ).rejects.toThrow(/Conflicting index/);
+    });
   });
 
   describe('bulkWrite', () => {

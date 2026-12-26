@@ -18,9 +18,9 @@
  */
 
 import fs from "fs-extra";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { open } from "node:fs/promises";
+import { link, open, unlink } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
 import {
@@ -223,7 +223,10 @@ export class FilesystemStorageAdapter implements IStorage {
   }
 
   /**
-   * Atomically create a file only if it does not already exist (`O_CREAT | O_EXCL | O_WRONLY`).
+   * Atomically create a file only if it does not already exist.
+   * Writes and fsyncs the full payload to a unique sibling temp file, then publishes it
+   * via POSIX hard link (`link`), which is atomic and fails with `EEXIST` without
+   * replacing an existing file or exposing an empty/partial destination pathname.
    * Returns `true` if created, or `false` if the file already existed without overwriting it.
    */
   async writeIfNotExists(filepath: string, data: Buffer | string): Promise<boolean> {
@@ -234,42 +237,57 @@ export class FilesystemStorageAdapter implements IStorage {
     await fs.ensureDir(directory);
     await this.assertRealpathContained(absolutePath, filepath);
 
+    const baseName = path.basename(absolutePath).slice(0, 80);
+    const tempPath = path.join(
+      directory,
+      `.tmp-${baseName}-${process.pid}-${randomBytes(8).toString("hex")}`,
+    );
     const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
     let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
-    let created = false;
-    let committed = false;
+    let hasTemp = false;
     try {
-      fileHandle = await open(absolutePath, "wx");
-      created = true;
+      fileHandle = await open(tempPath, "wx");
+      hasTemp = true;
       await fileHandle.writeFile(buffer);
       await fileHandle.sync();
       await fileHandle.close();
       fileHandle = undefined;
-      committed = true;
 
+      try {
+        await link(tempPath, absolutePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          return false;
+        }
+        throw error;
+      }
+
+      // Best-effort fsync of the parent directory chain after successful link.
       let currentDirectory = directory;
       while (true) {
-        const directoryHandle = await open(currentDirectory, "r");
+        let directoryHandle: Awaited<ReturnType<typeof open>> | undefined;
         try {
+          directoryHandle = await open(currentDirectory, "r");
           await directoryHandle.sync();
+        } catch {
+          break;
         } finally {
-          await directoryHandle.close();
+          await directoryHandle?.close().catch(() => undefined);
         }
         if (currentDirectory === this.baseDir) { break; }
-        currentDirectory = path.dirname(currentDirectory);
+        const parentDirectory = path.dirname(currentDirectory);
+        if (parentDirectory === currentDirectory) { break; }
+        currentDirectory = parentDirectory;
       }
       return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST" && !created) {
-        return false;
-      }
-      throw error;
     } finally {
       try {
         await fileHandle?.close();
+      } catch {
+        // Preserve the primary error while ensuring temp cleanup always runs.
       } finally {
-        if (created && !committed) {
-          await fs.unlink(absolutePath).catch(() => undefined);
+        if (hasTemp) {
+          await unlink(tempPath).catch(() => undefined);
         }
       }
     }

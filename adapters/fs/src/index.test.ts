@@ -165,6 +165,91 @@ describe("FilesystemStorageAdapter", () => {
     });
   });
 
+  describe("writeIfNotExists (P1-4 atomic no-replace publication)", () => {
+    it("allows exactly one winner under concurrent writers with complete JSON and no leftover temp files", async () => {
+      const target = "promotions/stable/rev-1.json";
+      const contenders = Array.from({ length: 24 }, (_, idx) => {
+        const payload = JSON.stringify({
+          writer: `writer-${idx}`,
+          version: "1.0.0",
+          padding: "x".repeat(4096),
+        });
+        return payload;
+      });
+
+      const stopReaders = { value: false };
+      const readErrors: string[] = [];
+      const readerLoop = async () => {
+        while (!stopReaders.value) {
+          const buf = await storage.read(target);
+          if (buf !== null) {
+            if (buf.length === 0) {
+              readErrors.push("observed 0-byte file");
+              return;
+            }
+            try {
+              const parsed = JSON.parse(buf.toString("utf8")) as { writer?: string; version?: string };
+              if (parsed.version !== "1.0.0" || !parsed.writer?.startsWith("writer-")) {
+                readErrors.push(`unexpected payload: ${buf.toString("utf8").slice(0, 80)}`);
+                return;
+              }
+            } catch (err) {
+              readErrors.push(err instanceof Error ? err.message : String(err));
+              return;
+            }
+          }
+        }
+      };
+
+      const readers = Array.from({ length: 4 }, () => readerLoop());
+      const results = await Promise.all(
+        contenders.map((payload) => storage.writeIfNotExists(target, payload)),
+      );
+      stopReaders.value = true;
+      await Promise.all(readers);
+
+      expect(readErrors).toEqual([]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(results.filter((r) => !r)).toHaveLength(contenders.length - 1);
+
+      const winnerIndex = results.indexOf(true);
+      const stored = await storage.read(target);
+      expect(stored?.toString("utf8")).toBe(contenders[winnerIndex]);
+
+      const files = await readdir(join(tmpDir, "promotions/stable"));
+      expect(files).toEqual(["rev-1.json"]);
+      expect(files.some((f) => f.startsWith(".tmp-"))).toBe(false);
+    });
+
+    it("returns false on EEXIST without replacing existing file contents", async () => {
+      const target = "markers/existing.json";
+      const original = JSON.stringify({ owner: "first", complete: true });
+      expect(await storage.writeIfNotExists(target, original)).toBe(true);
+      expect(await storage.writeIfNotExists(target, JSON.stringify({ owner: "second" }))).toBe(false);
+      expect((await storage.read(target))?.toString("utf8")).toBe(original);
+      expect(await readdir(join(tmpDir, "markers"))).toEqual(["existing.json"]);
+    });
+
+    it("publishes valid long filenames using a bounded temp filename with no leftover temp files", async () => {
+      const longTarget = `${"m".repeat(235)}.json`;
+      const longPayload = Buffer.from(JSON.stringify({ ok: true }));
+      expect(await storage.writeIfNotExists(longTarget, longPayload)).toBe(true);
+      expect(await storage.read(longTarget)).toEqual(longPayload);
+      expect(await readdir(tmpDir)).toEqual([longTarget]);
+    });
+
+    it("leaves destination absent and cleans up temp file when target path is a directory", async () => {
+      const dirTarget = "markers/is-a-dir";
+      await fs.ensureDir(join(tmpDir, dirTarget));
+
+      // On POSIX link(file, existingDir) returns EEXIST — must return false and clean temp.
+      expect(await storage.writeIfNotExists(dirTarget, Buffer.from("data"))).toBe(false);
+      const entries = await readdir(join(tmpDir, "markers"));
+      expect(entries).toEqual(["is-a-dir"]);
+      expect(entries.some((f) => f.startsWith(".tmp-"))).toBe(false);
+    });
+  });
+
   describe("List Operations", () => {
     it("should list files with prefix", async () => {
       await storage.write("docs/file1.txt", Buffer.from("1"));

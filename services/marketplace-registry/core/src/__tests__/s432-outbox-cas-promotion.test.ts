@@ -1085,6 +1085,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
         }
         await backingStorage.write(path, data);
       },
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
       delete: (path) => backingStorage.delete(path),
       list: (prefix) => backingStorage.list(prefix),
       exists: (path) => backingStorage.exists(path),
@@ -1249,6 +1250,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
         }
         await backingStorage.write(path, data);
       },
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
       delete: (path) => backingStorage.delete(path),
       list: (prefix) => backingStorage.list(prefix),
       exists: (path) => backingStorage.exists(path),
@@ -1256,6 +1258,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     const storageB: IStorage = {
       read: (path) => backingStorage.read(path),
       write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
       delete: (path) => backingStorage.delete(path),
       list: (prefix) => backingStorage.list(prefix),
       exists: (path) => backingStorage.exists(path),
@@ -1354,6 +1357,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
         }
         await nearExpiryStorage.write(path, data);
       },
+      writeIfNotExists: (path, data) => nearExpiryStorage.writeIfNotExists(path, data),
       delete: (path) => nearExpiryStorage.delete(path),
       list: (prefix) => nearExpiryStorage.list(prefix),
       exists: (path) => nearExpiryStorage.exists(path),
@@ -1493,53 +1497,19 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(deleteSpy).not.toHaveBeenCalled();
   });
 
-  // case: S-432.4 (Astra v5 P1-2: stale writer stalled INSIDE storage.write(meta.json))
-  it('reconciles authoritative promotions from immutable markers when a stalled writer overwrites meta.json late', async () => {
+  // case: S-432.4 (Astra v5 P1-2: stale meta.json overwrite reconciled from immutable marker)
+  it('reconciles authoritative promotions from immutable markers when a stale meta.json lands late', async () => {
     const backingStorage = new InMemoryStorage();
     const sharedCache = new InMemoryCache();
-
-    let notifyStalledInsideMetaWrite: () => void = () => undefined;
-    const stalledInsideMetaWrite = new Promise<void>((resolve) => {
-      notifyStalledInsideMetaWrite = resolve;
-    });
-    let releaseStalledMetaWrite: () => void = () => undefined;
-    const allowMetaWriteToLand = new Promise<void>((resolve) => {
-      releaseStalledMetaWrite = resolve;
-    });
-
-    let stallNextMetaWrite = false;
-    const storageA: IStorage = {
-      read: (path) => backingStorage.read(path),
-      write: async (path, data) => {
-        if (stallNextMetaWrite && path.endsWith('/meta.json')) {
-          stallNextMetaWrite = false;
-          // Writer A has already passed ALL pre-write checks and stalls inside storage.write(meta.json).
-          notifyStalledInsideMetaWrite();
-          await allowMetaWriteToLand;
-        }
-        await backingStorage.write(path, data);
-      },
-      delete: (path) => backingStorage.delete(path),
-      list: (prefix) => backingStorage.list(prefix),
-      exists: (path) => backingStorage.exists(path),
-    };
-    const storageB: IStorage = {
-      read: (path) => backingStorage.read(path),
-      write: (path, data) => backingStorage.write(path, data),
-      delete: (path) => backingStorage.delete(path),
-      list: (prefix) => backingStorage.list(prefix),
-      exists: (path) => backingStorage.exists(path),
-    };
-
     const replicaA = new RegistryService({
-      storage: storageA,
+      storage: backingStorage,
       cache: sharedCache,
       logger: noopLogger,
       baseUrl: 'http://localhost:5071',
       siteUrl: 'https://kblabs.ru',
     });
     const replicaB = new RegistryService({
-      storage: storageB,
+      storage: backingStorage,
       cache: sharedCache,
       logger: noopLogger,
       baseUrl: 'http://localhost:5071',
@@ -1572,19 +1542,9 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     }
     await replicaA.drainOutbox(async () => undefined);
 
-    // 1. Writer A passes all pre-write checks and stalls INSIDE storage.write(meta.json).
-    stallNextMetaWrite = true;
-    const stalePromote = replicaA.promoteChannel(
-      'acme',
-      'late-meta-pkg',
-      'stable',
-      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
-      'ns-replica-a',
-    );
-    await stalledInsideMetaWrite;
-
-    // 2. Writer A's lock expires; Writer B commits 2.0.0 + immutable promotions/stable/rev-1.json.
-    await sharedCache.delete('registry:write-lock:acme/late-meta-pkg');
+    // Capture pre-promotion meta.json snapshot, then Writer B commits 2.0.0 + immutable marker.
+    const metaPath = 'marketplace-registry/packages/acme/late-meta-pkg/meta.json';
+    const rawBefore = JSON.parse((await backingStorage.read(metaPath))!.toString('utf8')) as Record<string, unknown>;
     const committedB = await replicaB.promoteChannel(
       'acme',
       'late-meta-pkg',
@@ -1594,19 +1554,32 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     );
     expect(committedB).toMatchObject({ version: '2.0.0', channel: 'stable', revision: 1 });
 
-    // 3. Writer A's stalled storage.write(meta.json) finally lands stale 1.0.0 on disk.
-    releaseStalledMetaWrite();
-    await expect(stalePromote).rejects.toMatchObject({
-      code: 'REGISTRY_WRITE_LOCK_LOST',
-      statusCode: 409,
-    });
+    // Simulate a stale meta.json overwrite with 1.0.0 and a stale committedPromotions entry.
+    const staleMeta = {
+      ...rawBefore,
+      channels: {
+        ...((rawBefore.channels as Record<string, unknown>) ?? {}),
+        stable: {
+          channel: 'stable',
+          version: '1.0.0',
+          revision: 1,
+          updatedAt: new Date(0).toISOString(),
+          updatedBy: 'ns-replica-a',
+        },
+      },
+      committedPromotions: [
+        {
+          channel: 'stable',
+          revision: 1,
+          version: '1.0.0',
+          integrity: v1Integrity,
+          updatedBy: 'ns-replica-a',
+          updatedAt: new Date(0).toISOString(),
+        },
+      ],
+    };
+    await backingStorage.write(metaPath, Buffer.from(JSON.stringify(staleMeta, null, 2), 'utf8'));
 
-    // Confirm raw meta.json really was overwritten with stale 1.0.0 (reproducing Astra's probe),
-    // while the immutable marker remains 2.0.0.
-    const rawMetaAfter = JSON.parse(
-      (await backingStorage.read('marketplace-registry/packages/acme/late-meta-pkg/meta.json'))!.toString('utf8'),
-    ) as { channels?: { stable?: { version: string } } };
-    expect(rawMetaAfter.channels?.stable?.version).toBe('1.0.0');
     const markerPath = 'marketplace-registry/packages/acme/late-meta-pkg/promotions/stable/rev-1.json';
     const rawMarkerAfter = JSON.parse((await backingStorage.read(markerPath))!.toString('utf8')) as {
       version: string;
@@ -1614,7 +1587,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     };
     expect(rawMarkerAfter).toMatchObject({ version: '2.0.0', revision: 1 });
 
-    // 4. Every read path must reconcile against the immutable marker and return 2.0.0, NEVER 1.0.0.
+    // Every read path must reconcile against the immutable marker and return 2.0.0, NEVER 1.0.0.
     await sharedCache.clear();
     expect((await replicaA.getEntry('acme', 'late-meta-pkg'))?.channels?.stable).toMatchObject({
       version: '2.0.0',
@@ -1637,13 +1610,13 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     const byAuthor = await replicaA.listByAuthor('ns-acme');
     expect(byAuthor.find(p => p.name === 'late-meta-pkg')?.channels?.stable?.version).toBe('2.0.0');
 
-    // 5. Stale committedPromotions inside overwritten meta.json must NOT activate Writer A's staged event.
+    // Only Writer B's promotion event is in the pending outbox.
     const pending = await replicaB.listPendingOutbox();
     expect(pending.map(r => r.idempotencyKey)).toEqual([
       'promote:acme/late-meta-pkg@2.0.0:stable:rev1',
     ]);
 
-    // 6. Next promotion sees previousVersion === '2.0.0' (reconciled).
+    // Next promotion sees previousVersion === '2.0.0' (reconciled).
     const nextPromote = await replicaB.promoteChannel(
       'acme',
       'late-meta-pkg',
@@ -1658,7 +1631,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
   });
 
-  // case: S-432.4 (Astra v5 P1-2: split-cache writer stalled inside storage.write(meta.json))
+  // case: S-432.4 (Astra v5 P1-2: split-cache writer stalled before atomic marker write)
   it('refuses to overwrite an immutable promotion marker committed by another writer under split cache', async () => {
     const backingStorage = new InMemoryStorage();
     const cacheA = new InMemoryCache();
@@ -1673,16 +1646,18 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       resumeWrite = resolve;
     });
 
-    let stallNextMetaWrite = false;
+    const markerPath = 'marketplace-registry/packages/acme/split-late-pkg/promotions/stable/rev-1.json';
+    let stallNextMarkerInsert = false;
     const storageA: IStorage = {
       read: (path) => backingStorage.read(path),
-      write: async (path, data) => {
-        if (stallNextMetaWrite && path.endsWith('/meta.json')) {
-          stallNextMetaWrite = false;
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: async (path, data) => {
+        if (stallNextMarkerInsert && path === markerPath) {
+          stallNextMarkerInsert = false;
           notifyStalled();
           await allowWrite;
         }
-        await backingStorage.write(path, data);
+        return backingStorage.writeIfNotExists(path, data);
       },
       delete: (path) => backingStorage.delete(path),
       list: (prefix) => backingStorage.list(prefix),
@@ -1691,6 +1666,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     const storageB: IStorage = {
       read: (path) => backingStorage.read(path),
       write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
       delete: (path) => backingStorage.delete(path),
       list: (prefix) => backingStorage.list(prefix),
       exists: (path) => backingStorage.exists(path),
@@ -1739,7 +1715,7 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       'ns-acme',
     );
 
-    stallNextMetaWrite = true;
+    stallNextMarkerInsert = true;
     const stalePromote = replicaA.promoteChannel(
       'acme',
       'split-late-pkg',
@@ -1764,7 +1740,6 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
 
     // Immutable marker remains 2.0.0 and cold reads resolve to 2.0.0.
-    const markerPath = 'marketplace-registry/packages/acme/split-late-pkg/promotions/stable/rev-1.json';
     const marker = JSON.parse((await backingStorage.read(markerPath))!.toString('utf8')) as { version: string };
     expect(marker.version).toBe('2.0.0');
 
@@ -2095,5 +2070,318 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     expect(pending.map(r => r.idempotencyKey)).toEqual([
       'promote:acme/winner-before-meta-pkg@1.0.0:stable:rev1',
     ]);
+  });
+
+  // case: S-432.4 (Astra v7 P1-3: fail closed when storage lacks writeIfNotExists)
+  it('fails closed with CHANNEL_CAS_UNSUPPORTED when storage lacks atomic writeIfNotExists without writing markers, meta, or events', async () => {
+    const backingStorage = new InMemoryStorage();
+    const storageWithoutCas: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const svc = makeService(storageWithoutCas);
+    const v1Bytes = Buffer.from('no-cas-v1');
+    const v1Integrity = sha256Integrity(v1Bytes);
+
+    await svc.publish(
+      v1Bytes,
+      {
+        meta: { name: 'no-cas-pkg', version: '1.0.0', identity: '@acme/no-cas-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await svc.drainOutbox(async () => undefined);
+
+    const metaPath = 'marketplace-registry/packages/acme/no-cas-pkg/meta.json';
+    const metaBefore = (await backingStorage.read(metaPath))!.toString('utf8');
+    const markerPath = 'marketplace-registry/packages/acme/no-cas-pkg/promotions/stable/rev-1.json';
+    const outboxBefore = await backingStorage.list('marketplace-registry/outbox/');
+
+    await expect(
+      svc.promoteChannel(
+        'acme',
+        'no-cas-pkg',
+        'stable',
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        'ns-reviewer',
+      ),
+    ).rejects.toMatchObject({
+      code: 'CHANNEL_CAS_UNSUPPORTED',
+      statusCode: 501,
+    });
+
+    expect(await backingStorage.exists(markerPath)).toBe(false);
+    expect((await backingStorage.read(metaPath))!.toString('utf8')).toBe(metaBefore);
+    expect(await backingStorage.list('marketplace-registry/outbox/')).toEqual(outboxBefore);
+    expect(await svc.listPendingOutbox()).toEqual([]);
+  });
+
+  // case: S-432.4 (Astra v7 P1-2: same-version, different-actor split-cache race)
+  it('binds activated promotion event strictly to winning actor when same-version contenders race under split cache', async () => {
+    const backingStorage = new InMemoryStorage();
+    const cacheA = new InMemoryCache();
+    const cacheB = new InMemoryCache();
+
+    let notifyStalled: () => void = () => undefined;
+    const stalled = new Promise<void>((resolve) => {
+      notifyStalled = resolve;
+    });
+    let resumeA: () => void = () => undefined;
+    const allowA = new Promise<void>((resolve) => {
+      resumeA = resolve;
+    });
+
+    const markerPath = 'marketplace-registry/packages/acme/same-ver-race/promotions/stable/rev-1.json';
+    let stallNextMarkerInsert = false;
+
+    const storageA: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: async (path, data) => {
+        if (stallNextMarkerInsert && path === markerPath) {
+          stallNextMarkerInsert = false;
+          notifyStalled();
+          await allowA;
+        }
+        return backingStorage.writeIfNotExists(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const storageB: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: cacheA,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: cacheB,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('same-ver-race-v1');
+    const v1Integrity = sha256Integrity(v1Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'same-ver-race', version: '1.0.0', identity: '@acme/same-ver-race' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.drainOutbox(async () => undefined);
+
+    // 1. Actor A stages promotion of 1.0.0 and stalls right before marker insertion.
+    stallNextMarkerInsert = true;
+    const promoteA = replicaA.promoteChannel(
+      'acme',
+      'same-ver-race',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'actor-A',
+    );
+    await stalled;
+
+    // 2. Actor B promotes the exact same version & revision and wins atomic marker insertion.
+    const wonB = await replicaB.promoteChannel(
+      'acme',
+      'same-ver-race',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'actor-B',
+    );
+    expect(wonB).toMatchObject({ version: '1.0.0', channel: 'stable', revision: 1 });
+
+    // 3. Actor A resumes and receives 409 CHANNEL_REVISION_CONFLICT.
+    resumeA();
+    await expect(promoteA).rejects.toMatchObject({
+      code: 'CHANNEL_REVISION_CONFLICT',
+      statusCode: 409,
+    });
+
+    // 4. Marker and the single pending event both attribute the promotion to winning actor-B.
+    const rawMarker = JSON.parse((await backingStorage.read(markerPath))!.toString('utf8')) as {
+      version: string;
+      revision: number;
+      updatedBy: string;
+      updatedAt: string;
+    };
+    expect(rawMarker).toMatchObject({ version: '1.0.0', revision: 1, updatedBy: 'actor-B' });
+
+    const pending = await replicaB.listPendingOutbox();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey: 'promote:acme/same-ver-race@1.0.0:stable:rev1',
+      createdAt: rawMarker.updatedAt,
+      payload: {
+        packageId: 'acme/same-ver-race',
+        version: '1.0.0',
+        integrity: v1Integrity,
+        channel: 'stable',
+        revision: 1,
+        updatedBy: 'actor-B',
+      },
+    });
+  });
+
+  // case: S-432.4 (Astra v7 P1-2: same-version different-actor crash before activateStaged)
+  it('reconciles winning actor from committed marker when same-version winner crashes before activateStaged', async () => {
+    const backingStorage = new InMemoryStorage();
+    const cacheA = new InMemoryCache();
+    const cacheB = new InMemoryCache();
+
+    let notifyStalled: () => void = () => undefined;
+    const stalled = new Promise<void>((resolve) => {
+      notifyStalled = resolve;
+    });
+    let resumeA: () => void = () => undefined;
+    const allowA = new Promise<void>((resolve) => {
+      resumeA = resolve;
+    });
+
+    const markerPath = 'marketplace-registry/packages/acme/same-ver-crash/promotions/stable/rev-1.json';
+    let stallNextMarkerInsert = false;
+    let crashNextActivation = false;
+
+    const storageA: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: async (path, data) => {
+        if (stallNextMarkerInsert && path === markerPath) {
+          stallNextMarkerInsert = false;
+          notifyStalled();
+          await allowA;
+        }
+        return backingStorage.writeIfNotExists(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const storageB: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: async (path, data) => {
+        if (crashNextActivation && path.includes('/outbox/') && path.endsWith('.json')) {
+          const parsed = JSON.parse(data.toString('utf8')) as { status?: string };
+          if (parsed.status === 'pending') {
+            crashNextActivation = false;
+            throw new Error('simulated crash before activateStaged');
+          }
+        }
+        await backingStorage.write(path, data);
+      },
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: cacheA,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: cacheB,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('same-ver-crash-v1');
+    const v1Integrity = sha256Integrity(v1Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'same-ver-crash', version: '1.0.0', identity: '@acme/same-ver-crash' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.drainOutbox(async () => undefined);
+
+    stallNextMarkerInsert = true;
+    const promoteA = replicaA.promoteChannel(
+      'acme',
+      'same-ver-crash',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'actor-A',
+    );
+    await stalled;
+
+    // Winner B commits marker + meta.json, then crashes before activateStaged().
+    crashNextActivation = true;
+    await expect(
+      replicaB.promoteChannel(
+        'acme',
+        'same-ver-crash',
+        'stable',
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        'actor-B',
+      ),
+    ).rejects.toThrow('simulated crash before activateStaged');
+
+    resumeA();
+    await expect(promoteA).rejects.toMatchObject({
+      code: 'CHANNEL_REVISION_CONFLICT',
+      statusCode: 409,
+    });
+
+    const rawMarker = JSON.parse((await backingStorage.read(markerPath))!.toString('utf8')) as {
+      updatedBy: string;
+      updatedAt: string;
+    };
+    expect(rawMarker.updatedBy).toBe('actor-B');
+
+    // Outbox reconciliation must rewrite the staged record to actor-B (never actor-A).
+    const pending = await replicaB.listPendingOutbox();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      eventType: 'marketplace.channel.promoted',
+      idempotencyKey: 'promote:acme/same-ver-crash@1.0.0:stable:rev1',
+      createdAt: rawMarker.updatedAt,
+      payload: {
+        packageId: 'acme/same-ver-crash',
+        version: '1.0.0',
+        integrity: v1Integrity,
+        channel: 'stable',
+        revision: 1,
+        updatedBy: 'actor-B',
+      },
+    });
   });
 });

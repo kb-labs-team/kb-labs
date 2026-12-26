@@ -147,6 +147,33 @@ export class S3StorageAdapter implements IStorage {
     );
   }
 
+  /**
+   * Atomically create an object only if it does not already exist (`If-None-Match: *`).
+   * Returns `true` if created, or `false` if the object already existed (HTTP 412 /
+   * `PreconditionFailed` / `ConditionalRequestConflict`) without overwriting it.
+   */
+  async writeIfNotExists(path: string, data: Buffer | string): Promise<boolean> {
+    await this.ensureBucket();
+    const body = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: path,
+          Body: body,
+          ContentLength: body.length,
+          IfNoneMatch: "*",
+        }),
+      );
+      return true;
+    } catch (err: unknown) {
+      if (isConditionalConflictError(err)) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
   async delete(path: string): Promise<void> {
     await this.ensureBucket();
     await this.client.send(
@@ -264,6 +291,26 @@ export class S3StorageAdapter implements IStorage {
 
     return items;
   }
+}
+
+/**
+ * Check if an S3 error indicates a conditional write conflict (object already exists).
+ */
+function isConditionalConflictError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const typed = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const status = typed.$metadata?.httpStatusCode;
+  return (
+    status === 412 ||
+    typed.name === "PreconditionFailed" ||
+    typed.Code === "PreconditionFailed" ||
+    typed.name === "ConditionalRequestConflict" ||
+    typed.Code === "ConditionalRequestConflict"
+  );
 }
 
 /**

@@ -85,41 +85,62 @@ export class RunCoordinator {
     const runId = randomUUID()
     const now = new Date().toISOString()
 
-    if (input.concurrencyGroup) {
-      const acquired = await this.concurrencyManager.acquire(
-        input.concurrencyGroup,
-        runId,
-      )
-
-      if (!acquired) {
-        const active = await this.concurrencyManager.getActiveRun(
+    let attemptedLockAcquire = false
+    let lockAcquired = false
+    let attemptedSaveRun = false
+    let runPersisted = false
+    try {
+      if (input.concurrencyGroup) {
+        attemptedLockAcquire = true
+        const acquired = await this.concurrencyManager.acquire(
           input.concurrencyGroup,
+          runId,
         )
-        const message = active
-          ? `Concurrency group ${input.concurrencyGroup} already locked by run ${active}`
-          : `Failed to acquire concurrency lock for ${input.concurrencyGroup}`
-        this.logger.warn(message, {
-          concurrencyGroup: input.concurrencyGroup,
-          activeRunId: active,
-        })
-        throw new Error(message)
+
+        if (!acquired) {
+          attemptedLockAcquire = false
+          const active = await this.concurrencyManager.getActiveRun(
+            input.concurrencyGroup,
+          )
+          const message = active
+            ? `Concurrency group ${input.concurrencyGroup} already locked by run ${active}`
+            : `Failed to acquire concurrency lock for ${input.concurrencyGroup}`
+          this.logger.warn(message, {
+            concurrencyGroup: input.concurrencyGroup,
+            activeRunId: active,
+          })
+          throw new Error(message)
+        }
+        lockAcquired = true
       }
+
+      const run = this.buildInitialRun(input, runId, now)
+      attemptedSaveRun = true
+      await this.stateStore.saveRun(run)
+      runPersisted = true
+
+      if (input.idempotencyKey) {
+        await this.registerIdempotencyKey(input.idempotencyKey, run.id)
+      }
+
+      this.logger.info('Workflow run created', {
+        runId: run.id,
+        name: run.name,
+        version: run.version,
+      })
+
+      return run
+    } catch (error) {
+      if (!runPersisted && input.concurrencyGroup && (lockAcquired || attemptedLockAcquire)) {
+        const persisted = attemptedSaveRun
+          ? await this.stateStore.getRun(runId).catch(() => null)
+          : null
+        if (!persisted) {
+          await this.releaseConcurrencyConditionally(input.concurrencyGroup, runId)
+        }
+      }
+      throw error
     }
-
-    const run = this.buildInitialRun(input, runId, now)
-    await this.stateStore.saveRun(run)
-
-    if (input.idempotencyKey) {
-      await this.registerIdempotencyKey(input.idempotencyKey, run.id)
-    }
-
-    this.logger.info('Workflow run created', {
-      runId: run.id,
-      name: run.name,
-      version: run.version,
-    })
-
-    return run
   }
 
   async submitAutomation(
@@ -195,7 +216,9 @@ export class RunCoordinator {
         }
       }
 
+      let attemptedLockAcquire = false
       let lockAcquired = false
+      let attemptedSaveRun = false
       let runPersisted = false
       let cancelledRunId: string | undefined
 
@@ -215,12 +238,14 @@ export class RunCoordinator {
         }
 
         if (input.concurrencyGroup) {
+          attemptedLockAcquire = true
           const acquired = await this.concurrencyManager.acquire(
             input.concurrencyGroup,
             runId,
           )
 
           if (!acquired) {
+            attemptedLockAcquire = false
             const activeRunId = await this.concurrencyManager.getActiveRun(
               input.concurrencyGroup,
             )
@@ -242,6 +267,7 @@ export class RunCoordinator {
 
             if (policy === 'queue') {
               const run = this.buildInitialRun(input, runId, now, admissionKey)
+              attemptedSaveRun = true
               await this.stateStore.saveRun(run)
               runPersisted = true
               await this.promoteAdmissionKey(admissionKey, run.id)
@@ -279,6 +305,7 @@ export class RunCoordinator {
             }
 
             if (policy === 'cancel-in-progress') {
+              attemptedLockAcquire = true
               const replaced = await this.replaceActiveRun(
                 input.concurrencyGroup,
                 activeRunId,
@@ -287,6 +314,7 @@ export class RunCoordinator {
                 hooks,
               )
               if ('reusedRun' in replaced) {
+                attemptedLockAcquire = false
                 await this.promoteDurableAdmissionKey(admissionKey!, replaced.reusedRun.id)
                 await this.releaseAdmissionKey(admissionKey, runId)
                 this.logger.info('Duplicate admission avoided cancelling its own winning run', {
@@ -316,6 +344,7 @@ export class RunCoordinator {
         }
 
         const run = this.buildInitialRun(input, runId, now, admissionKey)
+        attemptedSaveRun = true
         await this.stateStore.saveRun(run)
         runPersisted = true
         await this.promoteAdmissionKey(admissionKey, run.id)
@@ -336,30 +365,37 @@ export class RunCoordinator {
         }
       } catch (error) {
         if (!runPersisted) {
-          if (admissionKey && isUniqueConstraintError(error)) {
-            const existing = await this.stateStore.findRunByAdmissionKey(admissionKey)
-            if (existing) {
-              if (lockAcquired && input.concurrencyGroup) {
-                await this.concurrencyManager.release(input.concurrencyGroup, runId)
-                await this.invokeLockReleasedHook(hooks, input.concurrencyGroup, runId)
+          const persisted = attemptedSaveRun
+            ? await this.stateStore.getRun(runId).catch(() => null)
+            : null
+          if (!persisted) {
+            const shouldReleaseLock = Boolean(input.concurrencyGroup && (lockAcquired || attemptedLockAcquire))
+            if (admissionKey && isUniqueConstraintError(error)) {
+              const existing = await this.stateStore.findRunByAdmissionKey(admissionKey)
+              if (existing) {
+                if (shouldReleaseLock && input.concurrencyGroup) {
+                  await this.releaseConcurrencyConditionally(input.concurrencyGroup, runId)
+                  await this.invokeLockReleasedHook(hooks, input.concurrencyGroup, runId)
+                }
+                await this.promoteDurableAdmissionKey(admissionKey, existing.id)
+                this.logger.info('Durable automation admission conflict resolved by reusing existing run', {
+                  runId: existing.id,
+                  discardedRunId: runId,
+                  admissionKey,
+                  projectId: input.projectId,
+                  subscriptionId: input.subscriptionId,
+                })
+                return { status: 'reused', run: existing }
               }
-              await this.promoteDurableAdmissionKey(admissionKey, existing.id)
-              this.logger.info('Durable automation admission conflict resolved by reusing existing run', {
-                runId: existing.id,
-                discardedRunId: runId,
-                admissionKey,
-                projectId: input.projectId,
-                subscriptionId: input.subscriptionId,
-              })
-              return { status: 'reused', run: existing }
             }
-          }
-          if (lockAcquired && input.concurrencyGroup) {
-            await this.concurrencyManager.release(input.concurrencyGroup, runId)
-          }
-          await this.releaseAdmissionKey(admissionKey, runId)
-          if (lockAcquired && input.concurrencyGroup) {
-            await this.invokeLockReleasedHook(hooks, input.concurrencyGroup, runId)
+            let released = false
+            if (shouldReleaseLock && input.concurrencyGroup) {
+              released = await this.releaseConcurrencyConditionally(input.concurrencyGroup, runId)
+            }
+            await this.releaseAdmissionKey(admissionKey, runId)
+            if (shouldReleaseLock && input.concurrencyGroup && (lockAcquired || released)) {
+              await this.invokeLockReleasedHook(hooks, input.concurrencyGroup, runId)
+            }
           }
         }
         throw error
@@ -506,6 +542,23 @@ export class RunCoordinator {
     await withCacheKeyLock(this.cache, admissionKey, async () => {
       await this.cache.set(admissionKey, targetRunId, this.idempotencyTtlMs)
     })
+  }
+
+  private async releaseConcurrencyConditionally(
+    group: string,
+    runId: string,
+  ): Promise<boolean> {
+    try {
+      await this.concurrencyManager.release(group, runId)
+      return true
+    } catch (releaseError) {
+      this.logger.warn('Failed to conditionally release concurrency lock after failure', {
+        concurrencyGroup: group,
+        runId,
+        error: releaseError instanceof Error ? releaseError.message : String(releaseError),
+      })
+      return false
+    }
   }
 
   private async invokeLockReleasedHook(

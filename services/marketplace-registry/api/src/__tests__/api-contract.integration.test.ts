@@ -837,6 +837,11 @@ describe('official signing and channel HTTP integration', () => {
     return {
       read: async (path) => store.get(path) ?? null,
       write: async (path, data) => { store.set(path, Buffer.isBuffer(data) ? data : Buffer.from(data)); },
+      writeIfNotExists: async (path, data) => {
+        if (store.has(path)) { return false; }
+        store.set(path, Buffer.isBuffer(data) ? data : Buffer.from(data));
+        return true;
+      },
       delete: async (path) => { store.delete(path); },
       list: async (prefix) => [...store.keys()].filter(k => k.startsWith(prefix)),
       exists: async (path) => store.has(path),

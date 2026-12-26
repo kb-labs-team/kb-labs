@@ -213,11 +213,17 @@ export class InMemoryDocumentDatabase implements IDocumentDatabase {
     if (options?.indexes) {
       for (const idx of options.indexes) {
         const paths = Array.isArray(idx.path) ? idx.path.join(',') : idx.path;
-        const exists = c.indexes.some((existing) => {
-          const existingPaths = Array.isArray(existing.path) ? existing.path.join(',') : existing.path;
+        const existing = c.indexes.find((candidate) => {
+          const existingPaths = Array.isArray(candidate.path) ? candidate.path.join(',') : candidate.path;
           return existingPaths === paths;
         });
-        if (!exists) { c.indexes.push(idx); }
+        if (!existing) {
+          c.indexes.push(idx);
+        } else if (Boolean(existing.unique) !== Boolean(idx.unique)) {
+          throw new Error(
+            `Conflicting index on collection "${name}" for [${paths}]: existing unique=${Boolean(existing.unique)}, requested unique=${Boolean(idx.unique)}`,
+          );
+        }
       }
     }
   }
