@@ -244,11 +244,11 @@
   letter-spacing: 0.02em;
 }
 
-.tone0 { background: var(--bg-tertiary, #1c1d22); color: var(--text-primary); }
+.tone0 { background: var(--bg-tertiary); color: var(--text-primary); }
 .tone1 { background: color-mix(in srgb, var(--text-secondary) 14%, transparent); color: var(--text-primary); }
 .tone2 { background: color-mix(in srgb, var(--text-tertiary) 18%, transparent); color: var(--text-primary); }
 .tone3 { background: color-mix(in srgb, var(--text-primary) 9%, transparent); color: var(--text-secondary); }
-.tone4 { background: color-mix(in srgb, var(--link, #3b82f6) 10%, var(--bg-tertiary, transparent)); color: var(--text-primary); }
+.tone4 { background: color-mix(in srgb, var(--link) 10%, var(--bg-tertiary, transparent)); color: var(--text-primary); }
 
 .digest {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);

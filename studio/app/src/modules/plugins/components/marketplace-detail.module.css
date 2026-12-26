@@ -288,11 +288,11 @@
 }
 
 .trustGateCard {
-  border-color: color-mix(in srgb, var(--warning, #d97706) 40%, var(--border-hairline, var(--border-primary)));
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--border-hairline, var(--border-primary)));
 }
 
 .trustGateCardTrusted {
-  border-color: color-mix(in srgb, var(--success, #16a34a) 32%, var(--border-hairline, var(--border-primary)));
+  border-color: color-mix(in srgb, var(--success) 32%, var(--border-hairline, var(--border-primary)));
 }
 
 .trustHeader {
@@ -406,7 +406,7 @@
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  color: var(--warning, #d97706);
+  color: var(--warning);
 }
 
 .trustWildcardLabel {
@@ -417,8 +417,8 @@
   padding: 1px 6px;
   border-radius: 4px;
   font-size: 11px;
-  background: color-mix(in srgb, var(--warning, #d97706) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 30%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   color: var(--text-primary);
 }
 

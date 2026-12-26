@@ -986,10 +986,10 @@ export async function registerPluginRegistryRoutes(
       if (options.isPluginExecutionApproved && !(await options.isPluginExecutionApproved(pluginId))) {
         return reply.code(403).send({
           ok: false,
-          error: {
-            code: 'KB_PLUGIN_UNTRUSTED',
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            details: { permission: 'marketplace:trust' },
             message: `Plugin ${pluginId} is untrusted. Approve it in Marketplace or run "kb marketplace trust grant ${pluginId}" before loading Studio UI.`,
-          },
+          }),
         });
       }
       if (!isValidBcp47LocaleTag(locale)) {
@@ -1104,10 +1104,10 @@ export async function registerPluginRegistryRoutes(
       if (options.isPluginExecutionApproved && !(await options.isPluginExecutionApproved(pluginId))) {
         return reply.code(403).send({
           ok: false,
-          error: {
-            code: 'KB_PLUGIN_UNTRUSTED',
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            details: { permission: 'marketplace:trust' },
             message: `Plugin ${pluginId} is untrusted. Approve it in Marketplace or run "kb marketplace trust grant ${pluginId}" before loading Studio UI.`,
-          },
+          }),
         });
       }
 
