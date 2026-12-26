@@ -75,6 +75,8 @@ test('deliver-canary-ci.sh passes --allow-canary-registry and release-deliver-ca
   assert.match(job.steps[verifyRunIdx].run, /head_branch !== 'master'/);
   assert.match(job.steps[verifyRunIdx].run, /\/compare\/\$\{producing_head\}\.\.\.\$\{GITHUB_SHA\}/);
   assert.match(job.steps[verifyRunIdx].run, /\/compare\/\$\{COMMIT_SHA\}\.\.\.\$\{GITHUB_SHA\}/);
+  assert.doesNotMatch(job.steps[verifyRunIdx].run, /--slurp[^\n]*\n?[^\n]*--jq/, 'gh api --slurp cannot be combined with --jq');
+  assert.match(job.steps[verifyRunIdx].run, /--paginate --slurp[\s\S]*\|\s*jq\b/);
   const verifyProvIdx = job.steps.findIndex(step => step.name === 'Verify bundle digest and run provenance (fail closed)');
   assert.ok(verifyProvIdx > downloadIdx, 'provenance check must run after artifact download');
   assert.match(job.steps[verifyProvIdx].run, /prov\.channel !== 'canary'/);

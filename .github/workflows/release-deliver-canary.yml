@@ -104,7 +104,7 @@ jobs:
           gh api "repos/${REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}" \
             --jq '{path,event,status,conclusion,head_branch,head_sha,display_title}' > "$verify_dir/run.json"
           gh api --paginate --slurp "repos/${REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}/jobs?per_page=100" \
-            --jq '[.[] | .jobs[] | {name,status,conclusion}]' > "$verify_dir/jobs.json"
+            | jq '[.[] | .jobs[] | {name,status,conclusion}]' > "$verify_dir/jobs.json"
           node - "$verify_dir/run.json" "$verify_dir/jobs.json" "$CANDIDATE_ID" <<'NODE'
           const fs = require('node:fs');
           const [runPath, jobsPath, candidateId] = process.argv.slice(2);
