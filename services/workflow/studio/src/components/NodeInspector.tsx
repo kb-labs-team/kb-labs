@@ -1,0 +1,1176 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  getBuiltinSchema,
+  type DerivedPermissionsSummary,
+  type GraphValidationIssue,
+  type PinDataTtl,
+  type WorkflowSpec,
+} from '@kb-labs/workflow-contracts';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  FlaskConical,
+  Lock,
+  Pin,
+  Play,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  isRedactedSentinel,
+  type StepContainmentMode,
+  type TestStepResponse,
+  type WorkflowPinRecord,
+  type WorkflowSourcePatch,
+} from '../api/authoring-client';
+import type { ClientGraphProjection, ClientStepNode } from '../graph/layout';
+import type { TranslateFn } from '../i18n/messages';
+import styles from '../styles/studio.module.css';
+
+export type InspectorTab = 'config' | 'pin' | 'test';
+
+export interface NodeInspectorProps {
+  spec: WorkflowSpec | null;
+  projection: ClientGraphProjection | null;
+  selectedNodeId: string | null;
+  validationIssues: readonly GraphValidationIssue[];
+  derivedPermissions: DerivedPermissionsSummary;
+  externalTriggerCount: number;
+  isVisualReadOnly: boolean;
+  pinsByNodeKey?: Readonly<Record<string, WorkflowPinRecord>>;
+  testResultsByNodeId?: Readonly<Record<string, TestStepResponse>>;
+  testingNodeId?: string | null;
+  mobileOpen?: boolean;
+  t: TranslateFn;
+  onCloseMobile?: () => void;
+  onApplyPatches: (patches: readonly WorkflowSourcePatch[]) => void;
+  onSavePin?: (nodeKey: string, payload: Record<string, unknown>, ttl: PinDataTtl) => Promise<void> | void;
+  onDeletePin?: (nodeKey: string) => Promise<void> | void;
+  onTestStep?: (params: {
+    jobKey: string;
+    stepKey: string;
+    nodeId: string;
+    pinnedPayload?: Record<string, unknown>;
+    syntheticApproval?: 'approved' | 'rejected';
+    syntheticEvent?: Record<string, unknown>;
+  }) => Promise<void> | void;
+}
+
+function parseStepSelection(
+  projection: ClientGraphProjection | null,
+  selectedNodeId: string | null,
+): ClientStepNode | null {
+  if (!projection || !selectedNodeId) {
+    return null;
+  }
+  return projection.steps.find((s) => s.id === selectedNodeId) ?? null;
+}
+
+function inferContainmentBadge(uses?: string): StepContainmentMode {
+  if (!uses) {
+    return 'simulated';
+  }
+  const builtin = getBuiltinSchema(uses);
+  if (builtin) {
+    if (builtin.testBehavior === 'sandbox_required') return 'sandbox_required';
+    if (builtin.testBehavior === 'pure') return 'pure';
+    if (builtin.testBehavior === 'synthetic_decision') return 'synthetic_decision';
+  }
+  return 'simulated';
+}
+
+interface RedactedFieldEntry {
+  path: string;
+  sentinel: '[REDACTED · secret]' | '[REDACTED · pii]';
+  kind: 'secret' | 'pii';
+  originalType: string;
+}
+
+function extractRedactedFields(value: unknown, path = ''): RedactedFieldEntry[] {
+  if (isRedactedSentinel(value)) {
+    return [
+      {
+        path: path || '(root)',
+        sentinel: value.sentinel,
+        kind: value.kind,
+        originalType: value.originalType,
+      },
+    ];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, idx) => extractRedactedFields(item, `${path}[${idx}]`));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) =>
+      extractRedactedFields(v, path ? `${path}.${k}` : k),
+    );
+  }
+  return [];
+}
+
+function extractLeafExpressionPaths(
+  value: unknown,
+  prefix: string,
+  out: string[],
+  depth = 0,
+): void {
+  if (depth > 4 || out.length >= 12) {
+    return;
+  }
+  if (isRedactedSentinel(value)) {
+    return;
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const next = prefix ? `${prefix}.${k}` : k;
+      if (isRedactedSentinel(v)) {
+        continue;
+      }
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        extractLeafExpressionPaths(v, next, out, depth + 1);
+      } else {
+        out.push(next);
+      }
+      if (out.length >= 12) return;
+    }
+  }
+}
+
+export const NodeInspector: React.FC<NodeInspectorProps> = ({
+  spec,
+  projection,
+  selectedNodeId,
+  validationIssues,
+  derivedPermissions,
+  externalTriggerCount,
+  isVisualReadOnly,
+  pinsByNodeKey = {},
+  testResultsByNodeId = {},
+  testingNodeId = null,
+  mobileOpen = false,
+  t,
+  onCloseMobile,
+  onApplyPatches,
+  onSavePin,
+  onDeletePin,
+  onTestStep,
+}) => {
+  const [activeTab, setActiveTab] = useState<InspectorTab>('config');
+  const [newOutputKey, setNewOutputKey] = useState('');
+  const [newOutputSource, setNewOutputSource] = useState('');
+  const [activeInputName, setActiveInputName] = useState<string | null>(null);
+
+  // Pin Data local editor state
+  const [pinJsonText, setPinJsonText] = useState('{}');
+  const [pinTtl, setPinTtl] = useState<PinDataTtl>('session');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [copiedChip, setCopiedChip] = useState<string | null>(null);
+
+  // Test tab synthetic input state
+  const [syntheticApproval, setSyntheticApproval] = useState<'approved' | 'rejected'>('approved');
+  const [syntheticEventText, setSyntheticEventText] = useState('{"conclusion": "success"}');
+  const [testInputError, setTestInputError] = useState<string | null>(null);
+
+  const selectedJobKey = useMemo(() => {
+    if (!selectedNodeId || !selectedNodeId.startsWith('job:')) {
+      return null;
+    }
+    return selectedNodeId.slice('job:'.length);
+  }, [selectedNodeId]);
+
+  const selectedStep = useMemo(
+    () => parseStepSelection(projection, selectedNodeId),
+    [projection, selectedNodeId],
+  );
+
+  const activePinKey = selectedNodeId === 'trigger' ? 'trigger' : selectedStep?.id ?? null;
+  const activePin = activePinKey ? pinsByNodeKey[activePinKey] ?? null : null;
+
+  useEffect(() => {
+    if (activePin) {
+      setPinJsonText(JSON.stringify(activePin.payload, null, 2));
+      setPinTtl(activePin.ttl);
+    } else {
+      setPinJsonText('{}');
+      setPinTtl('session');
+    }
+    setPinError(null);
+    setTestInputError(null);
+  }, [activePinKey, activePin?.sampleId, activePin?.ttl]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const availableExpressionChips = useMemo(() => {
+    if (!spec || !selectedStep) {
+      return { trigger: [] as string[], inputs: [] as string[], steps: [] as string[], jobs: [] as string[] };
+    }
+    const job = spec.jobs[selectedStep.jobKey];
+    const inputs = Object.keys(spec.inputs ?? {}).map((k) => `\${{ inputs.${k} }}`);
+    const trigger = ['${{ trigger.data.id }}', '${{ trigger.data.ref }}'];
+
+    const earlierSteps: string[] = [];
+    if (job) {
+      for (let i = 0; i < selectedStep.index; i += 1) {
+        const earlier = job.steps[i];
+        if (!earlier?.id) {
+          continue;
+        }
+        const builtinSchema = earlier.uses ? getBuiltinSchema(earlier.uses) : undefined;
+        if (builtinSchema && builtinSchema.outputs.length > 0) {
+          for (const out of builtinSchema.outputs.slice(0, 3)) {
+            earlierSteps.push(`\${{ steps.${earlier.id}.outputs.${out.name} }}`);
+          }
+        } else {
+          earlierSteps.push(`\${{ steps.${earlier.id}.outputs.result }}`);
+        }
+      }
+    }
+
+    const depJobOutputs: string[] = [];
+    for (const depJobKey of job?.needs ?? []) {
+      const depJob = spec.jobs[depJobKey];
+      for (const outputKey of Object.keys(depJob?.outputs ?? {})) {
+        depJobOutputs.push(`\${{ jobs.${depJobKey}.outputs.${outputKey} }}`);
+      }
+    }
+
+    return { trigger, inputs, steps: earlierSteps, jobs: depJobOutputs };
+  }, [spec, selectedStep]);
+
+  const nodeIssues = useMemo(() => {
+    if (!selectedNodeId) {
+      return validationIssues;
+    }
+    return validationIssues.filter((issue) => issue.nodeId === selectedNodeId);
+  }, [validationIssues, selectedNodeId]);
+
+  const copyExpressionChip = async (chip: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(chip);
+      }
+    } catch {
+      // Clipboard API may be unavailable in headless tests
+    }
+    setCopiedChip(chip);
+    window.setTimeout(() => {
+      setCopiedChip((prev) => (prev === chip ? null : prev));
+    }, 1500);
+  };
+
+  const renderPinDataTab = (nodeKey: string, expressionPrefix: string) => {
+    const redactedEntries = activePin ? extractRedactedFields(activePin.payload) : [];
+    const pinPaths: string[] = [];
+    if (activePin) {
+      extractLeafExpressionPaths(activePin.payload, '', pinPaths);
+    }
+
+    const handleSavePinClick = () => {
+      try {
+        const parsed = JSON.parse(pinJsonText) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          setPinError(t('pin.errorObject'));
+          return;
+        }
+        setPinError(null);
+        void onSavePin?.(nodeKey, parsed as Record<string, unknown>, pinTtl);
+      } catch {
+        setPinError(t('pin.errorJson'));
+      }
+    };
+
+    return (
+      <div className={styles.inspectorBody} data-testid="pin-data-tab">
+        {activePin?.drift?.stale && (
+          <div className={styles.noticeBox} role="status" data-testid="pin-drift-warning">
+            <AlertTriangle size={13} aria-hidden="true" />
+            <div>
+              <strong>{t('pin.driftTitle')}</strong>
+              <div className={styles.stepSublabel}>
+                {t('pin.driftDelta', {
+                  added: activePin.drift.addedFields.length,
+                  removed: activePin.drift.removedFields.length,
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activePin && (
+          <div className={styles.pinMetaRow}>
+            <span className={styles.metaBadge} data-testid="pin-scope-badge">
+              <Lock size={10} aria-hidden="true" />
+              {activePin.scope === 'project' ? t('pin.scopeShared') : t('pin.scopePrivate')}
+            </span>
+            <span className={styles.metaBadge} data-testid="pin-ttl-badge">
+              {t(`pin.ttl.${activePin.ttl}`, undefined, activePin.ttl)}
+            </span>
+            {activePin.isFixture && (
+              <span className={styles.metaBadgeMuted}>{t('pin.fixtureBadge')}</span>
+            )}
+            {activePin.truncated && (
+              <span className={styles.metaBadgeMuted}>{t('pin.truncated')}</span>
+            )}
+          </div>
+        )}
+
+        {redactedEntries.length > 0 && (
+          <div className={styles.fieldGroup} data-testid="pin-redacted-pills">
+            <span className={styles.fieldLabel}>{t('pin.redactedTitle')}</span>
+            <div className={styles.redactedList}>
+              {redactedEntries.map((entry) => (
+                <div
+                  key={entry.path}
+                  className={styles.redactedPill}
+                  data-testid={`redacted-pill-${entry.kind}`}
+                >
+                  <span className={styles.inputMono}>{entry.path}</span>
+                  <span className={styles.redactedSentinel}>{entry.sentinel}</span>
+                  <span className={styles.stepKindLabel}>{entry.originalType}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <label className={styles.fieldGroup}>
+          <span className={styles.fieldLabel}>{t('pin.ttlLabel')}</span>
+          <select
+            className={styles.select}
+            value={pinTtl}
+            onChange={(e) => setPinTtl(e.target.value as PinDataTtl)}
+            data-testid="pin-ttl-select"
+          >
+            <option value="session">{t('pin.ttl.session')}</option>
+            <option value="24h">{t('pin.ttl.24h')}</option>
+            <option value="7d">{t('pin.ttl.7d')}</option>
+          </select>
+        </label>
+
+        <label className={styles.fieldGroup}>
+          <span className={styles.fieldLabel}>{t('pin.jsonLabel')}</span>
+          <textarea
+            className={`${styles.textarea} ${styles.inputMono}`}
+            rows={7}
+            value={pinJsonText}
+            onChange={(e) => setPinJsonText(e.target.value)}
+            placeholder='{"repository": {"full_name": "kb-labs/core"}}'
+            data-testid="pin-json-textarea"
+          />
+        </label>
+
+        {pinError && (
+          <div className={styles.errorBox} role="alert">
+            {pinError}
+          </div>
+        )}
+
+        <div className={styles.pinActionRow}>
+          <button
+            type="button"
+            className={styles.toolBtn}
+            onClick={handleSavePinClick}
+            data-testid="pin-save-btn"
+          >
+            <Pin size={12} aria-hidden="true" />
+            {t('pin.save')}
+          </button>
+          {activePin && (
+            <button
+              type="button"
+              className={styles.toolBtn}
+              onClick={() => void onDeletePin?.(nodeKey)}
+              data-testid="pin-delete-btn"
+            >
+              <Trash2 size={12} aria-hidden="true" />
+              {t('pin.delete')}
+            </button>
+          )}
+        </div>
+
+        {pinPaths.length > 0 && (
+          <div className={styles.fieldGroup} data-testid="pin-expression-chips">
+            <span className={styles.fieldLabel}>{t('pin.copyChipLabel')}</span>
+            <div className={styles.chipBar}>
+              {pinPaths.map((leafPath) => {
+                const expr = `\${{ ${expressionPrefix}.${leafPath} }}`;
+                const isCopied = copiedChip === expr;
+                return (
+                  <button
+                    key={expr}
+                    type="button"
+                    className={styles.exprChip}
+                    onClick={() => void copyExpressionChip(expr)}
+                    data-testid={`pin-chip-${leafPath}`}
+                  >
+                    {isCopied ? <Check size={10} aria-hidden="true" /> : <Copy size={10} aria-hidden="true" />}{' '}
+                    {expr}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderTestTab = (stepNode: ClientStepNode) => {
+    const containment = inferContainmentBadge(stepNode.uses);
+    const result = testResultsByNodeId[stepNode.id];
+    const isTesting = testingNodeId === stepNode.id;
+    const isApproval = stepNode.uses === 'builtin:approval';
+    const isWaitEvent = stepNode.uses === 'builtin:wait-event';
+
+    const handleRunTest = () => {
+      let parsedEvent: Record<string, unknown> | undefined;
+      if (isWaitEvent) {
+        try {
+          const parsed = JSON.parse(syntheticEventText) as unknown;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            setTestInputError(t('test.errorEventJson'));
+            return;
+          }
+          parsedEvent = parsed as Record<string, unknown>;
+        } catch {
+          setTestInputError(t('test.errorEventJson'));
+          return;
+        }
+      }
+      setTestInputError(null);
+      void onTestStep?.({
+        jobKey: stepNode.jobKey,
+        stepKey: stepNode.stepKey,
+        nodeId: stepNode.id,
+        pinnedPayload: activePin?.payload,
+        ...(isApproval ? { syntheticApproval } : {}),
+        ...(parsedEvent ? { syntheticEvent: parsedEvent } : {}),
+      });
+    };
+
+    const effectiveContainment = result?.containment ?? containment;
+
+    return (
+      <div className={styles.inspectorBody} data-testid="test-step-tab">
+        <div className={styles.testHeaderRow}>
+          <span
+            className={styles.containmentBadge}
+            data-testid="test-containment-badge"
+            data-containment={effectiveContainment}
+          >
+            <FlaskConical size={11} aria-hidden="true" />
+            {t(`test.containment.${effectiveContainment}`)}
+          </span>
+          <span className={styles.upstreamZeroBadge} data-testid="test-upstream-zero">
+            {t('test.upstreamExecuted', {
+              count: result?.upstreamStepsExecuted ?? 0,
+            })}
+          </span>
+        </div>
+
+        {isApproval && (
+          <label className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>{t('test.syntheticApprovalLabel')}</span>
+            <select
+              className={styles.select}
+              value={syntheticApproval}
+              onChange={(e) =>
+                setSyntheticApproval(e.target.value as 'approved' | 'rejected')
+              }
+              data-testid="test-synthetic-approval-select"
+            >
+              <option value="approved">{t('test.approvalApproved')}</option>
+              <option value="rejected">{t('test.approvalRejected')}</option>
+            </select>
+          </label>
+        )}
+
+        {isWaitEvent && (
+          <label className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>{t('test.syntheticEventLabel')}</span>
+            <textarea
+              className={`${styles.textarea} ${styles.inputMono}`}
+              rows={4}
+              value={syntheticEventText}
+              onChange={(e) => setSyntheticEventText(e.target.value)}
+              data-testid="test-synthetic-event-input"
+            />
+          </label>
+        )}
+
+        {testInputError && (
+          <div className={styles.errorBox} role="alert">
+            {testInputError}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className={styles.toolBtn}
+          disabled={isTesting}
+          onClick={handleRunTest}
+          data-testid="test-this-step-btn"
+        >
+          <Play size={12} aria-hidden="true" />
+          {isTesting ? t('test.running') : t('test.runButton')}
+        </button>
+
+        {result && (
+          <div className={styles.fieldGroup} data-testid="test-step-output">
+            <div className={styles.fieldLabel}>
+              <span>{t('test.outputTitle')}</span>
+              {result.durationMs !== undefined && (
+                <span className={styles.stepKindLabel}>{result.durationMs}ms</span>
+              )}
+            </div>
+            {result.error ? (
+              <div className={styles.errorBox} role="alert">
+                {result.error}
+              </div>
+            ) : (
+              <pre className={styles.diffPre}>
+                {JSON.stringify(result.output, null, 2)}
+              </pre>
+            )}
+            {result.warnings && result.warnings.length > 0 && (
+              <div className={styles.noticeBox}>
+                {result.warnings.map((w, idx) => (
+                  <div key={idx}>{w}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderInspectorTabs = (showTestTab: boolean) => (
+    <div
+      role="tablist"
+      aria-label={t('inspector.tabsAria')}
+      className={styles.inspectorTabs}
+    >
+      {(
+        [
+          ['config', 'inspector.tabs.config'],
+          ['pin', 'inspector.tabs.pinData'],
+          ...(showTestTab ? ([['test', 'inspector.tabs.test']] as const) : []),
+        ] as const
+      ).map(([tabId, labelKey]) => {
+        const active = activeTab === tabId || (!showTestTab && activeTab === 'test' && tabId === 'config');
+        return (
+          <button
+            key={tabId}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`${styles.inspectorTabBtn} ${active ? styles.inspectorTabBtnActive : ''}`}
+            onClick={() => setActiveTab(tabId)}
+            data-testid={`inspector-tab-${tabId}`}
+          >
+            {t(labelKey)}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const asideClass = `${styles.inspector} ${mobileOpen ? styles.inspectorMobileOpen : ''}`;
+
+  const renderHeader = (title: string, subtitle?: string) => (
+    <div className={styles.inspectorHeader}>
+      <div className={styles.inspectorHeaderTop}>
+        <div>
+          <div className={styles.inspectorTitle}>{title}</div>
+          {subtitle && <div className={styles.inspectorSubtitle}>{subtitle}</div>}
+        </div>
+        {onCloseMobile && (
+          <button
+            type="button"
+            className={`${styles.toolBtn} ${styles.mobileOnlyBtn}`}
+            aria-label={t('save.close')}
+            onClick={onCloseMobile}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  if (!spec) {
+    return (
+      <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
+        {renderHeader(t('inspector.workflowSummary'))}
+        <div className={styles.inspectorBody}>
+          {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
+        </div>
+      </aside>
+    );
+  }
+
+  // ── 1. Trigger Inspector ─────────────────────────────────────────────
+  if (selectedNodeId === 'trigger') {
+    const manualEnabled = spec.on.manual === true;
+    const noActiveTriggers = !manualEnabled && externalTriggerCount === 0;
+
+    return (
+      <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
+        {renderHeader(t('inspector.triggerConfig'), 'on.manual')}
+        {renderInspectorTabs(false)}
+        {activeTab === 'pin' ? (
+          renderPinDataTab('trigger', 'trigger.data')
+        ) : (
+          <div className={styles.inspectorBody}>
+            {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
+
+            <label className={styles.layerRow} style={{ color: 'var(--text-primary, #f4f4f5)' }}>
+              <span>{t('inspector.field.manualTrigger')}</span>
+              <input
+                type="checkbox"
+                checked={manualEnabled}
+                disabled={isVisualReadOnly}
+                data-testid="trigger-manual-toggle"
+                onChange={(e) =>
+                  onApplyPatches([{ op: 'set_on_manual', enabled: e.target.checked }])
+                }
+              />
+            </label>
+
+            {noActiveTriggers && (
+              <div className={styles.noticeBox} role="status" data-testid="no-active-triggers-notice">
+                {t('inspector.noActiveTriggersNotice')}
+              </div>
+            )}
+
+            {spec.inputs && Object.keys(spec.inputs).length > 0 && (
+              <div className={styles.fieldGroup}>
+                <div className={styles.fieldLabel}>{t('inspector.expressionGroup.inputs')}</div>
+                {Object.entries(spec.inputs).map(([inputKey, field]) => (
+                  <div key={inputKey} className={styles.provenancePill}>
+                    <span>{inputKey}</span>
+                    <span>: {field.type}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+    );
+  }
+
+  // ── 2. Job Inspector ─────────────────────────────────────────────────
+  if (selectedJobKey && spec.jobs[selectedJobKey]) {
+    const job = spec.jobs[selectedJobKey]!;
+    const otherJobKeys = Object.keys(spec.jobs).filter((k) => k !== selectedJobKey);
+    const currentNeeds = job.needs ?? [];
+    const currentOutputs = job.outputs ?? {};
+
+    const toggleNeed = (depKey: string) => {
+      const next = currentNeeds.includes(depKey)
+        ? currentNeeds.filter((k) => k !== depKey)
+        : [...currentNeeds, depKey];
+      onApplyPatches([{ op: 'set_job_needs', jobId: selectedJobKey, needs: next }]);
+    };
+
+    const handleAddOutput = () => {
+      const key = newOutputKey.trim();
+      const source = newOutputSource.trim();
+      if (!key || !source) {
+        return;
+      }
+      const nextOutputs: Record<string, string | { source: string }> = {
+        ...currentOutputs,
+        [key]: { source },
+      };
+      onApplyPatches([{ op: 'set_job_outputs', jobId: selectedJobKey, outputs: nextOutputs }]);
+      setNewOutputKey('');
+      setNewOutputSource('');
+    };
+
+    const handleRemoveOutput = (outputKey: string) => {
+      const nextOutputs: Record<string, string | { source: string }> = {};
+      for (const [k, v] of Object.entries(currentOutputs)) {
+        if (k !== outputKey) {
+          nextOutputs[k] = v;
+        }
+      }
+      onApplyPatches([{ op: 'set_job_outputs', jobId: selectedJobKey, outputs: nextOutputs }]);
+    };
+
+    return (
+      <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
+        {renderHeader(
+          t('inspector.jobConfig'),
+          `job:${selectedJobKey} · runsOn: ${job.runsOn}`,
+        )}
+
+        <div className={styles.inspectorBody}>
+          {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
+
+          <div className={styles.fieldGroup}>
+            <div className={styles.fieldLabel}>{t('inspector.field.needs')}</div>
+            {otherJobKeys.length === 0 ? (
+              <div className={styles.stepSublabel}>—</div>
+            ) : (
+              otherJobKeys.map((depKey) => (
+                <label key={depKey} className={styles.layerRow}>
+                  <span className={styles.inputMono}>{depKey}</span>
+                  <input
+                    type="checkbox"
+                    checked={currentNeeds.includes(depKey)}
+                    disabled={isVisualReadOnly}
+                    data-testid={`job-need-checkbox-${depKey}`}
+                    onChange={() => toggleNeed(depKey)}
+                  />
+                </label>
+              ))
+            )}
+          </div>
+
+          <div className={styles.fieldGroup}>
+            <div className={styles.fieldLabel}>{t('inspector.field.outputs')}</div>
+            {Object.entries(currentOutputs).map(([key, value]) => {
+              const source = typeof value === 'string' ? value : value.source;
+              return (
+                <div
+                  key={key}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-primary, #27272a)',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div className={styles.inputMono} style={{ fontSize: 12 }}>
+                      {key}
+                    </div>
+                    <div className={styles.stepSublabel}>{source}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.toolBtn}
+                    disabled={isVisualReadOnly}
+                    aria-label={`${t('inspector.field.remove')} ${key}`}
+                    onClick={() => handleRemoveOutput(key)}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+              <input
+                type="text"
+                className={`${styles.input} ${styles.inputMono}`}
+                placeholder={t('inspector.field.outputKey')}
+                value={newOutputKey}
+                disabled={isVisualReadOnly}
+                onChange={(e) => setNewOutputKey(e.target.value)}
+                data-testid="job-output-key-input"
+              />
+              <input
+                type="text"
+                className={`${styles.input} ${styles.inputMono}`}
+                placeholder="${{ steps.compile.outputs.version }}"
+                value={newOutputSource}
+                disabled={isVisualReadOnly}
+                onChange={(e) => setNewOutputSource(e.target.value)}
+                data-testid="job-output-source-input"
+              />
+              <button
+                type="button"
+                className={styles.toolBtn}
+                disabled={isVisualReadOnly || !newOutputKey.trim() || !newOutputSource.trim()}
+                onClick={handleAddOutput}
+                data-testid="job-output-add-btn"
+              >
+                <Plus size={12} aria-hidden="true" />
+                {t('inspector.field.addOutput')}
+              </button>
+            </div>
+          </div>
+
+          {nodeIssues.length > 0 && (
+            <div className={styles.errorBox} role="alert">
+              {nodeIssues.map((issue, idx) => (
+                <div key={`${issue.code}-${idx}`}>{issue.message}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  // ── 3. Step Inspector ────────────────────────────────────────────────
+  if (selectedStep) {
+    const job = spec.jobs[selectedStep.jobKey];
+    const step = selectedStep.spec;
+    const builtinSchema = step.uses ? getBuiltinSchema(step.uses) : undefined;
+    const basePath: readonly (string | number)[] = [
+      'jobs',
+      selectedStep.jobKey,
+      'steps',
+      selectedStep.index,
+    ];
+
+    const updateStepField = (field: string, value: string) => {
+      if (value === '') {
+        onApplyPatches([{ op: 'delete_key', path: [...basePath, field] }]);
+      } else {
+        onApplyPatches([{ op: 'set_scalar', path: [...basePath, field], value }]);
+      }
+    };
+
+    const updateWithField = (
+      fieldName: string,
+      rawValue: string | number | boolean,
+    ) => {
+      if (rawValue === '') {
+        onApplyPatches([{ op: 'delete_key', path: [...basePath, 'with', fieldName] }]);
+      } else {
+        onApplyPatches([{ op: 'set_scalar', path: [...basePath, 'with', fieldName], value: rawValue }]);
+      }
+    };
+
+    const insertExpressionChip = (token: string) => {
+      const targetInput =
+        activeInputName ??
+        builtinSchema?.inputs.find((f) => f.type === 'string')?.name ??
+        'if';
+
+      if (targetInput === 'if') {
+        const current = step.if ?? '';
+        updateStepField('if', current ? `${current} ${token}` : token);
+      } else {
+        const current = step.with?.[targetInput];
+        const currentStr = typeof current === 'string' ? current : '';
+        updateWithField(targetInput, currentStr ? `${currentStr} ${token}` : token);
+      }
+    };
+
+    const allChips = [
+      ...availableExpressionChips.trigger,
+      ...availableExpressionChips.inputs,
+      ...availableExpressionChips.steps,
+      ...availableExpressionChips.jobs,
+    ];
+
+    return (
+      <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
+        {renderHeader(t('inspector.stepConfig'), selectedStep.id)}
+        {renderInspectorTabs(true)}
+
+        {activeTab === 'pin' ? (
+          renderPinDataTab(
+            selectedStep.id,
+            `steps.${step.id ?? selectedStep.stepKey}.outputs`,
+          )
+        ) : activeTab === 'test' ? (
+          renderTestTab(selectedStep)
+        ) : (
+          <div className={styles.inspectorBody}>
+            {isVisualReadOnly && <div className={styles.noticeBox}>{t('inspector.readOnlyHint')}</div>}
+
+            {nodeIssues.length > 0 && (
+              <div className={styles.errorBox} role="alert" data-testid="step-validation-errors">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                  <AlertCircle size={14} aria-hidden="true" />
+                  {t('inspector.blockingError')}
+                </div>
+                {nodeIssues.map((issue, idx) => (
+                  <div key={`${issue.code}-${idx}`} data-issue-code={issue.code}>
+                    {issue.message}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <label className={styles.fieldGroup}>
+              <span className={styles.fieldLabel}>{t('inspector.field.name')}</span>
+              <input
+                type="text"
+                className={styles.input}
+                value={step.name}
+                disabled={isVisualReadOnly}
+                data-testid="step-name-input"
+                onChange={(e) => updateStepField('name', e.target.value)}
+              />
+            </label>
+
+            <label className={styles.fieldGroup}>
+              <span className={styles.fieldLabel}>{t('inspector.field.id')}</span>
+              <input
+                type="text"
+                className={`${styles.input} ${styles.inputMono}`}
+                value={step.id ?? ''}
+                disabled={isVisualReadOnly}
+                data-testid="step-id-input"
+                onChange={(e) => updateStepField('id', e.target.value)}
+              />
+            </label>
+
+            <label className={styles.fieldGroup}>
+              <span className={styles.fieldLabel}>{t('inspector.field.uses')}</span>
+              <input
+                type="text"
+                className={`${styles.input} ${styles.inputMono}`}
+                value={step.uses ?? ''}
+                disabled={isVisualReadOnly}
+                data-testid="step-uses-input"
+                onChange={(e) => updateStepField('uses', e.target.value)}
+              />
+            </label>
+
+            <label className={styles.fieldGroup}>
+              <span className={styles.fieldLabel}>{t('inspector.field.if')}</span>
+              <input
+                type="text"
+                className={`${styles.input} ${styles.inputMono}`}
+                value={step.if ?? ''}
+                disabled={isVisualReadOnly}
+                onFocus={() => setActiveInputName('if')}
+                data-testid="step-if-input"
+                onChange={(e) => updateStepField('if', e.target.value)}
+              />
+            </label>
+
+            {builtinSchema && builtinSchema.inputs.length > 0 && (
+              <div className={styles.fieldGroup}>
+                <div className={styles.fieldLabel}>{t('inspector.tabs.parameters')}</div>
+                {builtinSchema.inputs.map((field) => {
+                  const rawVal = step.with?.[field.name];
+                  const fieldHasError = nodeIssues.some(
+                    (issue) => issue.fieldPath === `with.${field.name}`,
+                  );
+
+                  if (field.type === 'boolean') {
+                    return (
+                      <label key={field.name} className={styles.layerRow}>
+                        <span>
+                          {field.name}
+                          {field.required ? ' *' : ''}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(rawVal)}
+                          disabled={isVisualReadOnly}
+                          data-testid={`step-with-${field.name}`}
+                          onChange={(e) => updateWithField(field.name, e.target.checked)}
+                        />
+                      </label>
+                    );
+                  }
+
+                  if (field.type === 'number') {
+                    return (
+                      <label key={field.name} className={styles.fieldGroup}>
+                        <span className={styles.fieldLabel}>
+                          <span>
+                            {field.name}
+                            {field.required ? ' *' : ''}
+                          </span>
+                        </span>
+                        <input
+                          type="number"
+                          className={`${styles.input} ${styles.inputMono} ${
+                            fieldHasError ? styles.inputError : ''
+                          }`}
+                          value={typeof rawVal === 'number' ? rawVal : ''}
+                          disabled={isVisualReadOnly}
+                          data-testid={`step-with-${field.name}`}
+                          onChange={(e) => {
+                            const parsed = Number(e.target.value);
+                            if (!Number.isNaN(parsed)) {
+                              updateWithField(field.name, parsed);
+                            }
+                          }}
+                        />
+                      </label>
+                    );
+                  }
+
+                  return (
+                    <label key={field.name} className={styles.fieldGroup}>
+                      <span className={styles.fieldLabel}>
+                        <span>
+                          {field.name}
+                          {field.required ? ' *' : ''}
+                        </span>
+                      </span>
+                      <input
+                        type="text"
+                        className={`${styles.input} ${styles.inputMono} ${
+                          fieldHasError ? styles.inputError : ''
+                        }`}
+                        value={
+                          typeof rawVal === 'string'
+                            ? rawVal
+                            : rawVal !== undefined
+                              ? JSON.stringify(rawVal)
+                              : ''
+                        }
+                        placeholder={t(field.descriptionKey)}
+                        disabled={isVisualReadOnly}
+                        aria-invalid={fieldHasError ? 'true' : undefined}
+                        onFocus={() => setActiveInputName(field.name)}
+                        data-testid={`step-with-${field.name}`}
+                        onChange={(e) => updateWithField(field.name, e.target.value)}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            {allChips.length > 0 && (
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>{t('inspector.insertExpression')}</span>
+                <div className={styles.chipBar}>
+                  {allChips.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      className={styles.exprChip}
+                      disabled={isVisualReadOnly}
+                      onClick={() => insertExpressionChip(chip)}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={styles.toolBtn}
+                disabled={isVisualReadOnly || selectedStep.index === 0}
+                onClick={() =>
+                  onApplyPatches([
+                    {
+                      op: 'reorder_step',
+                      jobId: selectedStep.jobKey,
+                      fromIndex: selectedStep.index,
+                      toIndex: selectedStep.index - 1,
+                    },
+                  ])
+                }
+              >
+                <ArrowUp size={12} aria-hidden="true" />
+                {t('inspector.moveUp')}
+              </button>
+              <button
+                type="button"
+                className={styles.toolBtn}
+                disabled={
+                  isVisualReadOnly || !job || selectedStep.index >= job.steps.length - 1
+                }
+                onClick={() =>
+                  onApplyPatches([
+                    {
+                      op: 'reorder_step',
+                      jobId: selectedStep.jobKey,
+                      fromIndex: selectedStep.index,
+                      toIndex: selectedStep.index + 1,
+                    },
+                  ])
+                }
+              >
+                <ArrowDown size={12} aria-hidden="true" />
+                {t('inspector.moveDown')}
+              </button>
+              <button
+                type="button"
+                className={styles.toolBtn}
+                disabled={isVisualReadOnly || !job || job.steps.length <= 1}
+                onClick={() =>
+                  onApplyPatches([
+                    {
+                      op: 'remove_step',
+                      jobId: selectedStep.jobKey,
+                      stepIndex: selectedStep.index,
+                    },
+                  ])
+                }
+              >
+                <Trash2 size={12} aria-hidden="true" />
+                {t('inspector.removeStep')}
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+    );
+  }
+
+  // ── 4. Default Workflow Summary Inspector ────────────────────────────
+  return (
+    <aside className={asideClass} aria-label={t('inspector.title')} data-testid="node-inspector">
+      {renderHeader(t('inspector.workflowSummary'), `${spec.name} · v${spec.version}`)}
+
+      <div className={styles.inspectorBody}>
+        {spec.description && (
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #a1a1aa)' }}>
+            {spec.description}
+          </div>
+        )}
+
+        {spec.on.manual === false && externalTriggerCount === 0 && (
+          <div className={styles.noticeBox} role="status">
+            {t('inspector.noActiveTriggersNotice')}
+          </div>
+        )}
+
+        <div className={styles.fieldGroup}>
+          <div className={styles.fieldLabel}>{t('save.permissionsTitle')}</div>
+          {derivedPermissions.usesShell && (
+            <div className={styles.stepSublabel}>• {t('save.permissionsShell')}</div>
+          )}
+          {derivedPermissions.usesWorkspacePatch && (
+            <div className={styles.stepSublabel}>• {t('save.permissionsWorkspacePatch')}</div>
+          )}
+          {derivedPermissions.usesApproval && (
+            <div className={styles.stepSublabel}>• {t('save.permissionsApproval')}</div>
+          )}
+          {derivedPermissions.usesWaitEvent && (
+            <div className={styles.stepSublabel}>• {t('save.permissionsWaitEvent')}</div>
+          )}
+          {derivedPermissions.secrets.length > 0 && (
+            <div className={styles.stepSublabel}>
+              • {t('save.permissionsSecrets', { list: derivedPermissions.secrets.join(', ') })}
+            </div>
+          )}
+          {derivedPermissions.plugins.length > 0 && (
+            <div className={styles.stepSublabel}>
+              • {t('save.permissionsPlugins', { list: derivedPermissions.plugins.join(', ') })}
+            </div>
+          )}
+        </div>
+
+        {validationIssues.length > 0 && (
+          <div className={styles.errorBox} role="alert">
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>
+              {t('inspector.validationIssues', { count: validationIssues.length })}
+            </div>
+            {validationIssues.map((issue, idx) => (
+              <div key={`${issue.code}-${idx}`}>{issue.message}</div>
+            ))}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

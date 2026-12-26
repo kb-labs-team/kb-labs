@@ -1,0 +1,228 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Package,
+  Shield,
+  X,
+} from 'lucide-react';
+import type { PublishPreviewResponse } from '../api/authoring-client';
+import type { TranslateFn } from '../i18n/messages';
+import styles from '../styles/studio.module.css';
+
+export interface PublishReviewDrawerProps {
+  open: boolean;
+  preview: PublishPreviewResponse | null;
+  loading: boolean;
+  error?: string | null;
+  t: TranslateFn;
+  onClose: () => void;
+  onPublishCandidate: (artifactDigest: string) => void;
+}
+
+export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
+  open,
+  preview,
+  loading,
+  error,
+  t,
+  onClose,
+  onPublishCandidate,
+}) => {
+  if (!open) {
+    return null;
+  }
+
+  const hasBlocking = Boolean(
+    preview &&
+      (preview.hasBlockingFindings ||
+        preview.hasPermissionMismatch ||
+        preview.findings.some((f) => f.severity === 'blocking') ||
+        preview.permissionDiff.some((p) => p.mismatch)),
+  );
+
+  return (
+    <div
+      className={styles.saveDrawerBackdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('publish.title')}
+      data-testid="publish-review-drawer"
+    >
+      <div className={styles.saveDrawer}>
+        <div className={styles.drawerHeader}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Package size={15} aria-hidden="true" />
+            <strong className={styles.drawerTitle}>{t('publish.title')}</strong>
+          </div>
+          <button
+            type="button"
+            className={styles.toolBtn}
+            aria-label={t('save.close')}
+            onClick={onClose}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className={styles.saveDrawerBody}>
+          {loading && (
+            <div className={styles.stepSublabel} data-testid="publish-loading">
+              {t('publish.scanning')}
+            </div>
+          )}
+
+          {error && (
+            <div className={styles.errorBox} role="alert" data-testid="publish-error">
+              {error}
+            </div>
+          )}
+
+          {preview && (
+            <>
+              <div className={styles.publishMetaGrid}>
+                <div className={styles.metaBadge}>
+                  {preview.packageName}@{preview.version}
+                </div>
+                <div className={styles.metaBadge}>
+                  {t('publish.channel', { channel: preview.channel })}
+                </div>
+                <div className={styles.provenancePill} data-testid="publish-digest">
+                  {preview.artifactDigest.slice(0, 14)}
+                </div>
+              </div>
+
+              {preview.triggersForcedDisabled && (
+                <div className={styles.noticeBox} role="status">
+                  {t('publish.triggersDisabledNotice')}
+                </div>
+              )}
+
+              {hasBlocking && (
+                <div
+                  className={styles.errorBox}
+                  role="alert"
+                  data-testid="publish-blocked-banner"
+                >
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>{t('publish.blockedBanner')}</span>
+                </div>
+              )}
+
+              <section aria-label={t('publish.findingsTitle')} data-testid="publish-findings-section">
+                <div className={styles.sectionHeading}>
+                  <Shield size={13} aria-hidden="true" />
+                  {t('publish.findingsTitle')} ({preview.findings.length})
+                </div>
+                {preview.findings.length === 0 ? (
+                  <div className={styles.cleanScanBadge} data-testid="publish-clean-scan">
+                    <CheckCircle2 size={13} aria-hidden="true" />
+                    {t('publish.noFindings')}
+                  </div>
+                ) : (
+                  <div className={styles.findingList}>
+                    {preview.findings.map((finding) => (
+                      <div
+                        key={finding.id}
+                        className={
+                          finding.severity === 'blocking'
+                            ? styles.findingCardBlocking
+                            : styles.findingCardWarning
+                        }
+                        data-testid={`publish-finding-${finding.category}`}
+                      >
+                        <div className={styles.findingTopRow}>
+                          <span className={styles.findingCategory}>
+                            {t(`publish.category.${finding.category}`, undefined, finding.category)}
+                          </span>
+                          <span className={styles.findingSeverity}>
+                            {finding.severity === 'blocking'
+                              ? t('publish.severity.blocking')
+                              : t('publish.severity.warning')}
+                          </span>
+                        </div>
+                        <div className={styles.findingLocation}>
+                          {finding.file}
+                          {finding.line !== undefined ? `:${finding.line}` : ''}
+                        </div>
+                        <div className={styles.findingMessage}>{finding.message}</div>
+                        {finding.snippet && (
+                          <pre className={styles.diffPre}>{finding.snippet}</pre>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section aria-label={t('publish.permissionDiffTitle')} data-testid="publish-permission-diff">
+                <div className={styles.sectionHeading}>{t('publish.permissionDiffTitle')}</div>
+                {preview.permissionDiff.length === 0 ? (
+                  <div className={styles.stepSublabel}>{t('save.permissionsNone')}</div>
+                ) : (
+                  <div className={styles.tableWrap}>
+                    <table className={styles.permTable}>
+                      <thead>
+                        <tr>
+                          <th>{t('publish.col.capability')}</th>
+                          <th>{t('publish.col.declared')}</th>
+                          <th>{t('publish.col.derived')}</th>
+                          <th>{t('publish.col.status')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {preview.permissionDiff.map((row) => (
+                          <tr
+                            key={`${row.kind}:${row.capability}`}
+                            className={row.mismatch ? styles.permRowMismatch : undefined}
+                          >
+                            <td className={styles.inputMono}>{row.capability}</td>
+                            <td>{row.declared ? t('publish.yes') : t('publish.no')}</td>
+                            <td>{row.derived ? t('publish.yes') : t('publish.no')}</td>
+                            <td>
+                              {row.mismatch
+                                ? t('publish.status.mismatch')
+                                : t('publish.status.ok')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {preview.strippedFields.length > 0 && (
+                <section aria-label={t('publish.strippedTitle')}>
+                  <div className={styles.sectionHeading}>{t('publish.strippedTitle')}</div>
+                  <div className={styles.chipBar}>
+                    {preview.strippedFields.map((f) => (
+                      <span key={f} className={styles.metaBadgeMuted}>
+                        {f}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className={styles.drawerFooter}>
+          <button type="button" className={styles.toolBtn} onClick={onClose}>
+            {t('save.close')}
+          </button>
+          <button
+            type="button"
+            className={styles.primaryCta}
+            disabled={loading || !preview || hasBlocking}
+            onClick={() => preview && onPublishCandidate(preview.artifactDigest)}
+            data-testid="publish-candidate-btn"
+          >
+            {t('publish.confirm')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

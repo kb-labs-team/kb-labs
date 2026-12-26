@@ -383,6 +383,8 @@ export async function setup({
   const admission = new WorkflowAdmission();
   const server = await createServer({
     projectId,
+    workspaceRoot,
+    ...(platform.documentDatabase ? { documentDatabase: platform.documentDatabase } : {}),
     engine,
     jobBroker,
     workflowService,

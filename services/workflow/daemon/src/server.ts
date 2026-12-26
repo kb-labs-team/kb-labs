@@ -18,7 +18,7 @@ import {
   type WorkflowEngine,
   type WorkflowService,
 } from '@kb-labs/workflow-engine';
-import type { ILogger } from '@kb-labs/core-platform';
+import type { IDocumentDatabase, ILogger } from '@kb-labs/core-platform';
 import type { ObservabilityCheck, ServiceHealthStatus, ServiceOperationSample } from '@kb-labs/core-contracts';
 import type { WorkflowHealthResponse } from '@kb-labs/workflow-contracts';
 import type { JobBroker } from './job-broker.js';
@@ -29,6 +29,9 @@ import { registerJobsAPI } from './api/jobs-api.js';
 import { registerCronAPI } from './api/cron-api.js';
 import { registerWorkflowsAPI } from './api/workflows-api.js';
 import { registerApprovalsAPI } from './api/approvals-api.js';
+import { registerAuthoringAPI } from './api/authoring-api.js';
+import { registerPinDataAPI } from './api/pin-data-api.js';
+import { registerAiProposalsAPI } from './api/ai-proposals-api.js';
 import { registerAutomationsAPI } from './api/automations-api.js';
 import { registerStatsAPI } from './api/stats-api.js';
 import type { WorkflowDaemonRbacDeps } from './rbac-deps.js';
@@ -37,6 +40,8 @@ import { settleWaitEventStep } from './worker.js';
 
 export interface CreateServerOptions {
   projectId?: string;
+  workspaceRoot?: string;
+  documentDatabase?: IDocumentDatabase;
   engine: WorkflowEngine;
   jobBroker: JobBroker;
   workflowService?: WorkflowService;
@@ -156,6 +161,35 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         observability,
         projectId: options.projectId,
         rbac: options.rbac,
+      });
+      const resolvedWorkspaceRoot =
+        options.workspaceRoot ?? process.env.KB_PROJECT_ROOT ?? process.cwd();
+      const resolvedDocumentDatabase = options.documentDatabase ?? options.rbac?.docs;
+
+      registerAuthoringAPI({
+        server,
+        workspaceRoot: resolvedWorkspaceRoot,
+        logger,
+        observability,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(workflowService ? { workflowService } : {}),
+        ...(resolvedDocumentDatabase ? { documentDatabase: resolvedDocumentDatabase } : {}),
+      });
+      registerPinDataAPI({
+        server,
+        workspaceRoot: resolvedWorkspaceRoot,
+        logger,
+        observability,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(resolvedDocumentDatabase ? { documentDatabase: resolvedDocumentDatabase } : {}),
+      });
+      registerAiProposalsAPI({
+        server,
+        workspaceRoot: resolvedWorkspaceRoot,
+        logger,
+        observability,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(resolvedDocumentDatabase ? { documentDatabase: resolvedDocumentDatabase } : {}),
       });
       registerStatsAPI({ server, hostService, cronScheduler, logger, projectId: options.projectId });
       const waitEventStore =
