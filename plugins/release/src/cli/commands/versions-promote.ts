@@ -39,7 +39,7 @@ export default defineCommand({
     async execute(
       ctx: PluginCommandContextV3,
       input: CLIInput<VersionsPromoteFlags>,
-    ): Promise<CommandResult<VersionPromoteResponse | { ok: false; error: { code: string; message: string } }>> {
+    ): Promise<CommandResult<VersionPromoteResponse | { ok: false; error: { code: string; message: string; hint: string } }>> {
       const { flags } = input;
       const repoRoot = await findRepoRoot(ctx.cwd || process.cwd());
 
@@ -116,7 +116,8 @@ export default defineCommand({
       } catch (err) {
         const code = err instanceof ReleaseTrainError ? err.code : 'RELEASE_PROMOTE_FAILED';
         const message = err instanceof Error ? err.message : String(err);
-        return { ok: false, error: { code, message } };
+        const hint = 'Verify the candidate run ID, candidate ID, commit SHA, digest, and version with `kb release versions publish --help`, then retry.';
+        return { ok: false, error: { code, message, hint } };
       }
     },
   },

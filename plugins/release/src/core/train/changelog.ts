@@ -484,8 +484,7 @@ export async function generateTrainChangelog(
     const updatedManifest = {
       ...plan,
       changelog: {
-        from: fromRef,
-        to: toRef,
+        ...plan.changelog,
         sha256: changelogSha256,
       },
       state: plan.state === 'planned' ? ('changelog-ready' as const) : plan.state,
