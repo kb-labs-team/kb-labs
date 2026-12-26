@@ -99,12 +99,18 @@ export interface RenderReleasePrBodyInput {
   breakingChanges?: BreakingChangeEntry[];
   changelogMarkdown?: string;
   branding?: ReleaseBrandingConfig;
+  trainId?: string;
+  commit?: string;
+  planSha256?: string;
+  changelogSha256?: string;
+  workflowName?: string;
 }
 
 /**
- * Render a Release PR body including CompatibilityMatrix classification
- * (`compatible` vs `breaking-migration`), breaking-change callouts, and
- * configurable `@kb-labs/release` attribution for PR visibility.
+ * Render a Release PR / GitHub Release body including CompatibilityMatrix
+ * classification (`compatible` vs `breaking-migration`), breaking-change
+ * callouts, provenance digests, and configurable KB Labs / `@kb-labs/release`
+ * attribution for PR and release marketing visibility.
  */
 export function renderReleasePrBody(input: RenderReleasePrBodyInput): string {
   const classification = classifyCompatibilityMatrix(input.compatibilityMatrix);
@@ -116,14 +122,32 @@ export function renderReleasePrBody(input: RenderReleasePrBodyInput): string {
   const toolName = input.branding?.toolName?.trim() || DEFAULT_RELEASE_BRANDING.toolName;
   const toolUrl = input.branding?.toolUrl?.trim() || DEFAULT_RELEASE_BRANDING.toolUrl;
   const productName = input.branding?.productName?.trim() || DEFAULT_RELEASE_BRANDING.productName;
+  const orchestrator = input.workflowName?.trim()
+    ? `[\`${toolName}\`](${toolUrl}) + \`${input.workflowName.trim()}\``
+    : `[\`${toolName}\`](${toolUrl})`;
 
   const sections: string[] = [
     `# Release ${input.version} (${input.channel})`,
+    '',
+    `> Orchestrated by [**${productName}**](${toolUrl}) (${orchestrator}).`,
     '',
     `- **Compatibility:** ${badge}`,
     `- **Version:** \`${input.version}\``,
     `- **Channel:** \`${input.channel}\``,
   ];
+
+  if (input.trainId?.trim()) {
+    sections.push(`- **Train ID:** \`${input.trainId.trim()}\``);
+  }
+  if (input.commit?.trim()) {
+    sections.push(`- **Commit:** \`${input.commit.trim()}\``);
+  }
+  if (input.planSha256?.trim()) {
+    sections.push(`- **Plan SHA-256:** \`${input.planSha256.trim()}\``);
+  }
+  if (input.changelogSha256?.trim()) {
+    sections.push(`- **Changelog SHA-256:** \`${input.changelogSha256.trim()}\``);
+  }
 
   if (input.summary?.trim()) {
     sections.push('', input.summary.trim());

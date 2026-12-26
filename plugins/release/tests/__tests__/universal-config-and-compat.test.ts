@@ -73,7 +73,18 @@ describe('universal release config and CompatibilityMatrix classification (S-408
       version: '2.122.0',
       channel: 'stable',
       compatibilityMatrix: matrix,
+      trainId: 'platform-2.122.0-abcdef1',
+      commit: 'a'.repeat(40),
+      planSha256: 'b'.repeat(64),
+      changelogSha256: 'c'.repeat(64),
+      workflowName: 'release-platform',
     });
+    expect(DEFAULT_RELEASE_BRANDING.toolUrl).toBe('https://kblabs.ru');
+    expect(prBody).toContain('Orchestrated by [**KB Labs Platform**](https://kblabs.ru)');
+    expect(prBody).toContain('release-platform');
+    expect(prBody).toContain('**Train ID:** `platform-2.122.0-abcdef1`');
+    expect(prBody).toContain(`**Plan SHA-256:** \`${'b'.repeat(64)}\``);
+    expect(prBody).toContain(`**Changelog SHA-256:** \`${'c'.repeat(64)}\``);
     expect(prBody).toContain('**Compatible Update** (`compatible`)');
     expect(prBody).toContain('@kb-labs/release');
   });

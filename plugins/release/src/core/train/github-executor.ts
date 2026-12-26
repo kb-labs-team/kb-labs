@@ -495,7 +495,7 @@ export function createGitHubActionsTrackExecutors(
   };
 }
 
-function findMatchingTrainPlan(
+export function findMatchingTrainPlan(
   repoRoot: string,
   planSha256: string,
 ): ReleaseTrainManifest | null {

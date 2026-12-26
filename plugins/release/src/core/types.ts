@@ -323,7 +323,7 @@ export interface ReleaseBrandingConfig {
   productName?: string;
   /** Tool attribution label (default: '@kb-labs/release'). */
   toolName?: string;
-  /** Tool attribution URL (default: 'https://github.com/kb-labs/kb-labs'). */
+  /** Tool attribution URL (default: 'https://kblabs.ru'). */
   toolUrl?: string;
   /** Optional license/copyright footer line. */
   licenseLine?: string;

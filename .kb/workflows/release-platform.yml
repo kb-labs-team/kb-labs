@@ -1,19 +1,20 @@
 # Unified Platform Release workflow.
 #
-# Orchestrates `@kb-labs/release` domain commands with `@kb-labs/github`
-# actions (`create-branch`, `create-pr`, `enable-auto-merge`, `create-tag`,
-# `dispatch-workflow`, `publish-release`) and a `builtin:approval` human gate.
+# End-to-end orchestrator composing `@kb-labs/release` domain commands,
+# `@kb-labs/github` actions (`create-branch`, `create-pr`, `enable-auto-merge`,
+# `create-tag`, `publish-release`), and native `builtin:approval` gates
+# (surfaced in Studio Activity Center).
 #
 # Built-in plugins/adapters continue flowing in platform releases (published to
 # Marketplace AND sealed in `release-index.json`). Isolated RC workflows
 # (`release-prepare-rc.yml` and `.kb/workflows/scripts/*-rc-*.mjs`) remain
 # separate and untouched.
 #
-# Run: kb workflow:run --workflow-id workspace:release-platform --input '{"version":"2.122.0","channel":"stable"}'
+# Run: kb workflow:run --workflow-id workspace:release-platform --input '{"version":"2.123.0","channel":"stable"}'
 
 name: release-platform
 version: 1.0.0
-description: Unified platform release train orchestrated via @kb-labs/release and @kb-labs/github.
+description: Unified platform release train orchestrated end-to-end via @kb-labs/release, @kb-labs/github, and native approvals.
 on:
   manual: true
 
@@ -52,20 +53,30 @@ inputs:
     description: Optional comma-separated breaking override targets (target:reason)
     required: false
     default: ''
+  approvedBy:
+    type: string
+    description: Operator handle recorded in the approval binding
+    required: false
+    default: kb-labs-release-operator
+  waitAndPromote:
+    type: boolean
+    description: Wait for the immutable candidate build and promote via release versions publish
+    required: false
+    default: false
 
 phases:
   plan:
-    label: Plan
-    description: Compute sealed release train plan and CompatibilityMatrix
+    label: Plan & Rehearse
+    description: Compute sealed release train plan, CompatibilityMatrix, branded PR body, and dry-run rehearsal
   pr:
     label: Release PR
-    description: Open release branch and PR with CompatibilityMatrix & @kb-labs/release attribution
+    description: Open release branch and labeled PR with CompatibilityMatrix & KB Labs attribution
   approval:
     label: Approval
-    description: Human approval gate before tagging and CI candidate dispatch
+    description: Native human approval gate in Activity Center before tagging and CI dispatch
   deliver:
-    label: Deliver
-    description: Create tag, dispatch immutable candidate build, release train, and publish GitHub Release
+    label: Deliver & Promote
+    description: Execute release train via @kb-labs/release, optionally promote immutable candidate, reconcile state, and publish GitHub Release
 
 jobs:
   release:
@@ -104,29 +115,21 @@ jobs:
               throw new Error(`Invalid repository input "${repository}": expected owner/repo`);
             }
             const [owner, repo] = parts;
-            const breakingChanges = (plan.breakingChanges ?? [])
-              .filter((b) => b.breaking || b.source === 'explicit')
-              .map(({ target, breaking, reason, migrationHint }) => ({
-                target,
-                breaking,
-                ...(reason ? { reason } : {}),
-                ...(migrationHint ? { migrationHint } : {}),
-              }));
             const out = {
               owner,
               repo,
+              repository,
               trainId: plan.trainId,
               candidateId: plan.platform.candidateId,
               commit: plan.commit,
               version: plan.version,
               planSha256: plan.planSha256,
-              marketplacePackages: JSON.stringify((plan.marketplace?.published ?? []).map((p) => p.package)),
-              breakingChanges: JSON.stringify(breakingChanges),
+              classification: plan.compatibilityMatrix?.classification ?? plan.compatibilityMatrix?.upgradeClass ?? "compatible",
             };
             process.stdout.write(`::kb-output::${JSON.stringify(out)}\n`);
           NODE
 
-      - name: Generate deterministic changelog and compatibility matrix
+      - name: Generate deterministic changelog, compatibility matrix, and branded PR body
         id: changelog
         phase: plan
         timeoutMs: 600000
@@ -134,15 +137,40 @@ jobs:
           set -euo pipefail
           CHANGELOG_JSON="$(KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release train changelog show --plan "${{ steps.plan.outputs.trainId }}" --json)"
           printf '%s\n' "$CHANGELOG_JSON"
-          node -e '
-            const raw = JSON.parse(process.argv[1]);
+          node --input-type=module - "$CHANGELOG_JSON" "${{ steps.plan.outputs.trainId }}" "${{ inputs.channel }}" <<'NODE'
+            import { renderReleasePrBody, loadTrainManifest } from './plugins/release/dist/core/train/index.js';
+            const raw = JSON.parse(process.argv[2]);
             const data = raw && raw.data ? raw.data : raw;
+            const trainId = process.argv[3];
+            const channel = process.argv[4];
+            const manifest = loadTrainManifest(process.cwd(), trainId);
+            const prBody = manifest
+              ? renderReleasePrBody({
+                  version: manifest.version,
+                  channel: manifest.channel ?? channel,
+                  compatibilityMatrix: data.compatibilityMatrix ?? manifest.compatibilityMatrix,
+                  breakingChanges: data.breakingChanges ?? manifest.breakingChanges,
+                  changelogMarkdown: data.markdown ?? "",
+                  trainId: manifest.trainId,
+                  commit: manifest.commit,
+                  planSha256: manifest.planSha256,
+                  changelogSha256: data.changelogSha256 ?? "",
+                  workflowName: "release-platform",
+                })
+              : (data.markdown ?? "");
             const out = {
               markdown: data.markdown ?? "",
+              prBody,
               changelogSha256: data.changelogSha256 ?? "",
             };
             process.stdout.write(`::kb-output::${JSON.stringify(out)}\n`);
-          ' "$CHANGELOG_JSON"
+          NODE
+
+      - name: Dry-run release train rehearsal
+        id: dry-run
+        phase: plan
+        timeoutMs: 300000
+        run: KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release train dry run --plan "${{ steps.plan.outputs.trainId }}" --json
 
       - name: Create release branch
         id: branch
@@ -166,7 +194,9 @@ jobs:
           head: "release/${{ inputs.flow }}-v${{ inputs.version }}"
           base: "${{ inputs.baseBranch }}"
           title: "chore(release): ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})"
-          body: "${{ steps.changelog.outputs.markdown }}"
+          body: "${{ steps.changelog.outputs.prBody }}"
+          labels:
+            - automated-release
 
       - name: Enable auto-merge on Release PR
         id: auto-merge
@@ -185,7 +215,7 @@ jobs:
         uses: builtin:approval
         with:
           title: "Release ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})?"
-          instructions: "Review the compatibility classification (compatible vs breaking-migration), changelog, and sealed train planSha256 before approving immutable candidate dispatch."
+          instructions: "Train ${{ steps.plan.outputs.trainId }} | planSha256: ${{ steps.plan.outputs.planSha256 }} | Compatibility: ${{ steps.plan.outputs.classification }}. Review changelog and matrix before approving CI dispatch."
 
       - name: Create release tag
         id: tag
@@ -199,41 +229,114 @@ jobs:
           sha: "${{ steps.plan.outputs.commit }}"
           message: "Release ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})"
 
-      - name: Dispatch immutable candidate build
-        id: dispatch
+      - name: Execute release train via @kb-labs/release
+        id: train-run
         phase: deliver
-        uses: plugin:@kb-labs/github/dispatch-workflow
-        with:
-          owner: "${{ steps.plan.outputs.owner }}"
-          repo: "${{ steps.plan.outputs.repo }}"
-          workflow: release-build-candidate.yml
-          ref: "${{ inputs.baseBranch }}"
-          waitForRunId: true
-          inputs:
-            flow: "${{ inputs.flow }}"
-            version: "${{ inputs.version }}"
-            channel: "${{ inputs.channel }}"
-            commit_sha: "${{ steps.plan.outputs.commit }}"
-            candidate_id: "${{ steps.plan.outputs.candidateId }}"
-            deliver_canary: "false"
+        timeoutMs: 600000
+        run: |
+          set -euo pipefail
+          TRAIN_ID="${{ steps.plan.outputs.trainId }}"
+          APPROVED_BY="${{ inputs.approvedBy }}"
+          APPROVAL_FILE="$(mktemp "${TMPDIR:-/tmp}/kb-release-approval.XXXXXXXX.json")"
+          trap 'rm -f "$APPROVAL_FILE"' EXIT
+          node --input-type=module - "$TRAIN_ID" "$APPROVED_BY" "$APPROVAL_FILE" <<'NODE'
+            import { writeFileSync } from 'node:fs';
+            import { createApprovalBinding, loadTrainManifest } from './plugins/release/dist/core/train/index.js';
+            const manifest = loadTrainManifest(process.cwd(), process.argv[2]);
+            if (!manifest) throw new Error(`Train manifest not found: ${process.argv[2]}`);
+            const approval = createApprovalBinding(manifest, process.argv[3]);
+            writeFileSync(process.argv[4], JSON.stringify(approval, null, 2));
+          NODE
+          RUN_JSON="$(KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release train run --plan "$TRAIN_ID" --executor github --repo "${{ steps.plan.outputs.repository }}" --approval "$APPROVAL_FILE" --json)"
+          printf '%s\n' "$RUN_JSON"
+          node - "$TRAIN_ID" "${{ steps.plan.outputs.planSha256 }}" "${{ steps.plan.outputs.repository }}" <<'NODE'
+            import { readFileSync } from 'node:fs';
+            import { join } from 'node:path';
+            const [trainId, planSha256, repo] = process.argv.slice(2);
+            const dispatches = JSON.parse(readFileSync(join(process.cwd(), '.kb/release/trains', trainId, 'dispatches.json'), 'utf8'));
+            const candidate = dispatches[`${planSha256}:${repo}:release-build-candidate.yml`];
+            const train = dispatches[`${planSha256}:${repo}:release-train.yml`];
+            process.stdout.write(`::kb-output::${JSON.stringify({
+              candidateRunId: String(candidate?.runId ?? ''),
+              trainRunId: String(train?.runId ?? ''),
+            })}\n`);
+          NODE
 
-      - name: Dispatch release train (images, native assets, changed extensions)
-        id: dispatch-train
+      - name: Wait for immutable candidate bundle
+        id: wait-candidate
         phase: deliver
-        uses: plugin:@kb-labs/github/dispatch-workflow
+        if: ${{ inputs.waitAndPromote == true }}
+        timeoutMs: 3600000
+        run: |
+          set -euo pipefail
+          CANDIDATE_RUN_ID="${{ steps.train-run.outputs.candidateRunId }}"
+          CANDIDATE_ID="${{ steps.plan.outputs.candidateId }}"
+          REPO="${{ steps.plan.outputs.repository }}"
+          if [ -z "$CANDIDATE_RUN_ID" ]; then
+            echo "Missing candidateRunId from train-run output" >&2
+            exit 1
+          fi
+          gh run watch "$CANDIDATE_RUN_ID" -R "$REPO" --interval 30 --exit-status
+          BUNDLE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kb-release-bundle.XXXXXXXX")"
+          trap 'rm -rf "$BUNDLE_DIR"' EXIT
+          gh run download "$CANDIDATE_RUN_ID" -R "$REPO" -n "release-candidate-${CANDIDATE_ID}" -D "$BUNDLE_DIR"
+          BUNDLE_DIGEST="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).bundleDigest ?? ""' "$BUNDLE_DIR/provenance.json")"
+          if ! [[ "$BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Invalid bundleDigest in provenance.json: $BUNDLE_DIGEST" >&2
+            exit 1
+          fi
+          node -e 'process.stdout.write(`::kb-output::${JSON.stringify({ bundleDigest: process.argv[1] })}\n`)' "$BUNDLE_DIGEST"
+
+      - name: Approve stable promotion
+        id: promote-approval
+        phase: deliver
+        if: ${{ inputs.waitAndPromote == true && inputs.channel == 'stable' }}
+        uses: builtin:approval
         with:
-          owner: "${{ steps.plan.outputs.owner }}"
-          repo: "${{ steps.plan.outputs.repo }}"
-          workflow: release-train.yml
-          ref: "${{ inputs.baseBranch }}"
-          waitForRunId: true
-          inputs:
-            version: "${{ steps.plan.outputs.version }}"
-            channel: "${{ inputs.channel }}"
-            source_sha: "${{ steps.plan.outputs.commit }}"
-            marketplace_packages: "${{ steps.plan.outputs.marketplacePackages }}"
-            breaking_changes: "${{ steps.plan.outputs.breakingChanges }}"
-            dry_run: "false"
+          title: "Promote stable v${{ inputs.version }} to public registries?"
+          instructions: "Candidate run #${{ steps.train-run.outputs.candidateRunId }} (${{ steps.plan.outputs.candidateId }}) is green with bundleDigest ${{ steps.wait-candidate.outputs.bundleDigest }}. Approve final promotion."
+
+      - name: Promote immutable candidate via @kb-labs/release
+        id: promote
+        phase: deliver
+        if: ${{ inputs.waitAndPromote == true }}
+        timeoutMs: 1800000
+        run: |
+          set -euo pipefail
+          PROMOTE_JSON="$(KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release versions publish \
+            --version "${{ steps.plan.outputs.version }}" \
+            --target "${{ inputs.channel }}" \
+            --candidate-run-id "${{ steps.train-run.outputs.candidateRunId }}" \
+            --candidate-id "${{ steps.plan.outputs.candidateId }}" \
+            --commit "${{ steps.plan.outputs.commit }}" \
+            --digest "${{ steps.wait-candidate.outputs.bundleDigest }}" \
+            --approved-by "${{ inputs.approvedBy }}" \
+            --plan-sha256 "${{ steps.plan.outputs.planSha256 }}" \
+            --repo "${{ steps.plan.outputs.repository }}" \
+            --json)"
+          printf '%s\n' "$PROMOTE_JSON"
+          DELIVER_RUN_ID="$(node -p 'const r=JSON.parse(process.argv[1]); String((r.data??r).runId ?? "")' "$PROMOTE_JSON")"
+          gh run watch "$DELIVER_RUN_ID" -R "${{ steps.plan.outputs.repository }}" --interval 30 --exit-status
+
+      - name: Reconcile train state and version history
+        id: reconcile
+        phase: deliver
+        if: ${{ inputs.waitAndPromote == true }}
+        timeoutMs: 300000
+        run: |
+          set -euo pipefail
+          TRAIN_ID="${{ steps.plan.outputs.trainId }}"
+          APPROVAL_FILE="$(mktemp "${TMPDIR:-/tmp}/kb-release-approval.XXXXXXXX.json")"
+          trap 'rm -f "$APPROVAL_FILE"' EXIT
+          node --input-type=module - "$TRAIN_ID" "${{ inputs.approvedBy }}" "$APPROVAL_FILE" <<'NODE'
+            import { writeFileSync } from 'node:fs';
+            import { createApprovalBinding, loadTrainManifest } from './plugins/release/dist/core/train/index.js';
+            const manifest = loadTrainManifest(process.cwd(), process.argv[2]);
+            if (!manifest) throw new Error(`Train manifest not found: ${process.argv[2]}`);
+            writeFileSync(process.argv[4], JSON.stringify(createApprovalBinding(manifest, process.argv[3]), null, 2));
+          NODE
+          KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release train resume run --plan "$TRAIN_ID" --executor github --repo "${{ steps.plan.outputs.repository }}" --approval "$APPROVAL_FILE" --json
+          KB_PLATFORM_ADAPTERS=builtin node ./cli/bin/dist/bin.js release versions update --json
 
       - name: Publish GitHub Release notes
         id: release
@@ -245,5 +348,5 @@ jobs:
           repo: "${{ steps.plan.outputs.repo }}"
           tagName: "${{ inputs.flow }}-v${{ inputs.version }}"
           name: "${{ inputs.flow }} v${{ inputs.version }}"
-          body: "${{ steps.changelog.outputs.markdown }}"
+          body: "${{ steps.changelog.outputs.prBody }}"
           prerelease: "${{ inputs.channel == 'canary' }}"
