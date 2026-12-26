@@ -2,43 +2,37 @@ import * as React from 'react';
 import {
   UIAccordion,
   UIAlert,
-  UIBadge,
   UIButton,
-  UICard,
-  UICheckbox,
-  UICol,
-  UIDescriptions,
-  UIDescriptionsItem,
-  UIDivider,
   UIEmptyState,
   UIErrorState,
   UIFilterBar,
   UIIcon,
   UIInput,
-  UIInputTextArea,
+  UIKbd,
   UIList,
   UIListItem,
-  UIMessage,
-  UIModal,
   UIPage,
   UIPageHeader,
+  UIPopover,
   UIRangePicker,
-  UIRow,
   UISegmented,
   UISelect,
   UISkeleton,
   UISpace,
+  UIStatusMark,
+  type UIStatusMarkTone,
   UITag,
-  UITypographyParagraph,
-  UITypographyText,
+  useKeyboardList,
+  useScopedHotkey,
 } from '@kb-labs/studio-ui-kit';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useLocale } from '@kb-labs/studio-hooks';
+import { useLocale, useViewport } from '@kb-labs/studio-hooks';
 import { useLogStream, usePluginsRegistry } from '@kb-labs/studio-data-client';
-import type { LogRecord, LogSummarizeResponse } from '@kb-labs/studio-data-client';
+import type { LogQuerySummary, LogRecord } from '@kb-labs/studio-data-client';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
+import { ArrowDown, SlidersHorizontal } from 'lucide-react';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useProjectContext } from '../../../providers/project-context-provider';
 import { LogRow } from '../components/LogRow';
@@ -48,14 +42,9 @@ import styles from './logs-page.module.css';
 
 const LEVEL_OPTION_KEYS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
 
-const QUESTION_TEMPLATE_KEYS = [
-  { key: 'whatHappened', label: 'What happened?', value: 'What happened in these logs?' },
-  { key: 'showErrors', label: 'Show errors', value: 'What errors occurred and what caused them?' },
-  { key: 'findPatterns', label: 'Find patterns', value: 'Are there any patterns or repeated issues?' },
-  { key: 'performance', label: 'Performance issues', value: 'Are there any performance or latency issues?' },
-  { key: 'timeline', label: 'Timeline', value: 'Give me a timeline of key events' },
-  { key: 'rootCause', label: 'Root cause', value: 'What is the root cause of the errors?' },
-] as const;
+type GroupByMode = 'none' | 'trace' | 'execution' | 'plugin' | 'node';
+
+const VALID_GROUP_BY = new Set<GroupByMode>(['none', 'trace', 'execution', 'plugin', 'node']);
 
 function getLogTraceId(log: LogRecord): string | undefined {
   const val = log.traceId ?? log.trace;
@@ -70,10 +59,11 @@ function getLogServiceId(log: LogRecord): string | undefined {
 function groupLogsByField(
   logs: LogRecord[],
   picker: (log: LogRecord) => string | undefined,
+  emptyGroupKey: string,
 ): Map<string, LogRecord[]> {
   const groups = new Map<string, LogRecord[]>();
   for (const log of logs) {
-    const key = picker(log) ?? 'unknown';
+    const key = picker(log) ?? emptyGroupKey;
     const existing = groups.get(key);
     if (existing) {
       existing.push(log);
@@ -114,6 +104,7 @@ function levelsToPreset(levels: string[]): 'all' | 'warn' | 'error' | 'custom' {
 
 export function LogsPage() {
   const { t } = useLocale();
+  const { isMobile } = useViewport();
   const [searchParams, setSearchParams] = useSearchParams();
   const { projectId: selectedProjectId, setProjectId } = useProjectContext();
   const sources = useDataSources();
@@ -121,6 +112,8 @@ export function LogsPage() {
 
   const requestedProjectId = searchParams.get('projectId');
   const appliedRequestedProjectId = useRef<string | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const logScrollRef = useRef<HTMLDivElement>(null);
 
   const viewMode: 'live' | 'history' = searchParams.get('mode') === 'live' ? 'live' : 'history';
   const selectedLevels = useMemo(
@@ -136,15 +129,27 @@ export function LogsPage() {
   const runIdFilter = searchParams.get('runId');
   const executionIdFilter = searchParams.get('executionId');
   const reasonCodeFilter = searchParams.get('reasonCode');
-  const timeRange = searchParams.get('range') ?? (runIdFilter ? 'all' : '15m');
+  const defaultRange = runIdFilter ? 'all' : '15m';
+  const timeRange = searchParams.get('range') ?? defaultRange;
   const urlSearch = searchParams.get('search') ?? '';
+  const urlGroupBy = searchParams.get('groupBy') as GroupByMode | null;
+  const groupBy: GroupByMode = urlGroupBy && VALID_GROUP_BY.has(urlGroupBy) ? urlGroupBy : 'none';
+  const urlFrom = searchParams.get('from');
+  const urlTo = searchParams.get('to');
+
+  const customTimeRange = useMemo<[Dayjs, Dayjs] | null>(() => {
+    if (!urlFrom || !urlTo) return null;
+    const start = dayjs(urlFrom);
+    const end = dayjs(urlTo);
+    return start.isValid() && end.isValid() ? [start, end] : null;
+  }, [urlFrom, urlTo]);
 
   const [searchInput, setSearchInput] = useState(urlSearch);
-  const [customTimeRange, setCustomTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
-  const [groupBy, setGroupBy] = useState<'none' | 'trace' | 'execution' | 'plugin' | 'node'>('none');
   const [inspectedLog, setInspectedLog] = useState<LogRecord | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [keyboardNavActive, setKeyboardNavActive] = useState(false);
 
-  const updateParams = React.useCallback(
+  const updateParams = useCallback(
     (patch: Record<string, string | null | undefined>) => {
       const next = new URLSearchParams(searchParams);
       for (const [key, value] of Object.entries(patch)) {
@@ -217,7 +222,14 @@ export function LogsPage() {
       reasonCodeFilter,
     ],
   );
-  const { logs: streamLogs, isConnected, error: streamError, clearLogs } = useLogStream(
+
+  const {
+    logs: streamLogs,
+    connectionStatus,
+    error: streamError,
+    clearLogs,
+    reconnect: reconnectStream,
+  } = useLogStream(
     sources.observability,
     streamFilters,
     Boolean(selectedProjectId) && viewMode === 'live',
@@ -232,32 +244,124 @@ export function LogsPage() {
   const [historyLogs, setHistoryLogs] = useState<LogRecord[]>([]);
   const [historyProjectId, setHistoryProjectId] = useState<string | null>(null);
   const [historyTotal, setHistoryTotal] = useState(0);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historySummary, setHistorySummary] = useState<LogQuerySummary | null>(null);
+  // Start true in history mode so initial render never flashes empty state (S-378.4)
+  const [historyLoading, setHistoryLoading] = useState(
+    () => viewMode === 'history' && Boolean(selectedProjectId),
+  );
   const [historyError, setHistoryError] = useState<Error | null>(null);
-  const [historySource, setHistorySource] = useState<string | undefined>(undefined);
-  const [historyStats, setHistoryStats] = useState<{ persistence?: { totalLogs?: number } } | null>(null);
 
   const [isPaused, setIsPaused] = useState(false);
+  const [scrolledAway, setScrolledAway] = useState(false);
   const [frozenLogs, setFrozenLogs] = useState<LogRecord[]>([]);
+  const [pendingNewCount, setPendingNewCount] = useState(0);
+  const lastSeenStreamHeadRef = useRef<LogRecord | null>(null);
+
+  const matchesLiveFilters = useCallback(
+    (log: LogRecord): boolean => {
+      if (selectedLevels.length > 0 && !selectedLevels.includes(log.level)) return false;
+      if (pluginFilter) {
+        if (!log.plugin) return false;
+        if (log.plugin !== pluginFilter) {
+          const targetShort = pluginFilter.includes('/')
+            ? pluginFilter.slice(pluginFilter.lastIndexOf('/') + 1)
+            : pluginFilter;
+          const actualShort = log.plugin.includes('/')
+            ? log.plugin.slice(log.plugin.lastIndexOf('/') + 1)
+            : log.plugin;
+          const aliasMatch =
+            (!pluginFilter.includes('/') && actualShort === pluginFilter) ||
+            (!log.plugin.includes('/') && targetShort === log.plugin);
+          if (!aliasMatch) return false;
+        }
+      }
+      if (serviceFilter && getLogServiceId(log) !== serviceFilter) return false;
+      if (nodeIdFilter && log.nodeId !== nodeIdFilter) return false;
+      if (traceIdFilter && getLogTraceId(log) !== traceIdFilter) return false;
+      if (requestIdFilter && log.requestId !== requestIdFilter) return false;
+      if (runIdFilter && log.runId !== runIdFilter) return false;
+      if (executionIdFilter && log.executionId !== executionIdFilter) return false;
+      if (reasonCodeFilter && log.reasonCode !== reasonCodeFilter) return false;
+      if (urlSearch.trim()) {
+        const q = urlSearch.trim().toLowerCase();
+        const haystack = [
+          String(log.msg ?? ''),
+          String(log.plugin ?? ''),
+          String(log.serviceId ?? ''),
+          String(log.reasonCode ?? ''),
+          getLogTraceId(log) ?? '',
+          String(log.executionId ?? ''),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    },
+    [
+      selectedLevels,
+      pluginFilter,
+      serviceFilter,
+      nodeIdFilter,
+      traceIdFilter,
+      requestIdFilter,
+      runIdFilter,
+      executionIdFilter,
+      reasonCodeFilter,
+      urlSearch,
+    ],
+  );
 
   useEffect(() => {
-    if (!isPaused) {
+    if (viewMode !== 'live' || (!isPaused && !scrolledAway)) {
       setFrozenLogs(streamLogs);
+      setPendingNewCount(0);
+      lastSeenStreamHeadRef.current = streamLogs[0] ?? null;
+      return;
     }
-  }, [streamLogs, isPaused]);
 
-  // AI Summarize Modal state
-  const [summarizeModalOpen, setSummarizeModalOpen] = useState(false);
-  const [customQuestion, setCustomQuestion] = useState('');
-  const [includeContext, setIncludeContext] = useState({
-    errors: true,
-    warnings: true,
-    info: false,
-    metadata: true,
-    stackTraces: true,
-  });
-  const [summarizing, setSummarizing] = useState(false);
-  const [summaryResult, setSummaryResult] = useState<LogSummarizeResponse | null>(null);
+    const prevHead = lastSeenStreamHeadRef.current;
+    const nextHead = streamLogs[0] ?? null;
+    if (nextHead !== prevHead) {
+      let addedMatching = 0;
+      for (const item of streamLogs) {
+        if (prevHead && item === prevHead) break;
+        if (matchesLiveFilters(item)) {
+          addedMatching += 1;
+        }
+      }
+      if (addedMatching > 0) {
+        setPendingNewCount((c) => c + addedMatching);
+      }
+      lastSeenStreamHeadRef.current = nextHead;
+    }
+  }, [viewMode, streamLogs, isPaused, scrolledAway, matchesLiveFilters]);
+
+  const newWhilePausedCount = viewMode === 'live' && (isPaused || scrolledAway) ? pendingNewCount : 0;
+
+  const handleClearLiveLogs = useCallback(() => {
+    clearLogs();
+    setFrozenLogs([]);
+    setPendingNewCount(0);
+    lastSeenStreamHeadRef.current = null;
+  }, [clearLogs]);
+
+  const handleLogScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    if (viewMode !== 'live') return;
+    const away = event.currentTarget.scrollTop > 40;
+    if (away !== scrolledAway) {
+      setScrolledAway(away);
+    }
+  };
+
+  const handleJumpToLatest = () => {
+    setScrolledAway(false);
+    setIsPaused(false);
+    setFrozenLogs(streamLogs);
+    setPendingNewCount(0);
+    lastSeenStreamHeadRef.current = streamLogs[0] ?? null;
+    logScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   useEffect(() => {
     if (viewMode !== 'history' || !selectedProjectId) return;
@@ -275,7 +379,8 @@ export function LogsPage() {
     executionIdFilter,
     reasonCodeFilter,
     timeRange,
-    customTimeRange,
+    urlFrom,
+    urlTo,
     urlSearch,
     selectedProjectId,
   ]);
@@ -318,15 +423,13 @@ export function LogsPage() {
           total?: number;
           incomplete?: boolean;
           nextScanCursor?: number;
-          source?: string;
-          stats?: { persistence?: { totalLogs?: number } };
+          summary?: LogQuerySummary;
           data?: {
             logs?: LogRecord[];
             total?: number;
             incomplete?: boolean;
             nextScanCursor?: number;
-            source?: string;
-            stats?: { persistence?: { totalLogs?: number } };
+            summary?: LogQuerySummary;
           };
         };
         const data = result?.logs ? result : result?.data ?? {};
@@ -336,17 +439,17 @@ export function LogsPage() {
         setHistoryProjectId(requestProjectId);
         setHistoryLogs(nextLogs);
         setHistoryTotal(typeof data.total === 'number' ? data.total : nextLogs.length);
+        setHistorySummary(data.summary ?? null);
         setHistoryIncomplete(Boolean(data.incomplete));
         setHistoryNextScanCursor(
           typeof data.nextScanCursor === 'number' ? data.nextScanCursor : undefined,
         );
-        setHistorySource(typeof data.source === 'string' ? data.source : undefined);
-        setHistoryStats(data.stats ?? null);
       } catch (err: unknown) {
         if (cancelled) return;
         setHistoryError(err instanceof Error ? err : new Error(String(err)));
         setHistoryLogs([]);
         setHistoryTotal(0);
+        setHistorySummary(null);
       } finally {
         if (!cancelled) setHistoryLoading(false);
       }
@@ -380,74 +483,30 @@ export function LogsPage() {
 
   const rawLogs = viewMode === 'history'
     ? (historyProjectId === selectedProjectId ? historyLogs : [])
-    : (isPaused ? frozenLogs : streamLogs);
+    : (isPaused || scrolledAway ? frozenLogs : streamLogs);
 
   const filteredLogs = useMemo(() => {
     if (viewMode === 'history') return rawLogs;
-    let filtered = [...rawLogs];
-    if (selectedLevels.length > 0) {
-      const set = new Set(selectedLevels);
-      filtered = filtered.filter((log) => set.has(log.level));
-    }
-    if (pluginFilter) filtered = filtered.filter((log) => log.plugin === pluginFilter);
-    if (serviceFilter) filtered = filtered.filter((log) => getLogServiceId(log) === serviceFilter);
-    if (nodeIdFilter) filtered = filtered.filter((log) => log.nodeId === nodeIdFilter);
-    if (traceIdFilter) filtered = filtered.filter((log) => getLogTraceId(log) === traceIdFilter);
-    if (requestIdFilter) filtered = filtered.filter((log) => log.requestId === requestIdFilter);
-    if (runIdFilter) filtered = filtered.filter((log) => log.runId === runIdFilter);
-    if (executionIdFilter) filtered = filtered.filter((log) => log.executionId === executionIdFilter);
-    if (reasonCodeFilter) filtered = filtered.filter((log) => log.reasonCode === reasonCodeFilter);
+    return rawLogs.filter(matchesLiveFilters);
+  }, [rawLogs, viewMode, matchesLiveFilters]);
 
-    if (timeRange === 'custom') {
-      if (customTimeRange) {
-        const [start, end] = customTimeRange;
-        filtered = filtered.filter((log) => {
-          const t = dayjs(log.time);
-          return t.isAfter(start) && t.isBefore(end);
-        });
-      }
-    } else if (timeRange !== 'all') {
-      const mins = TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.minutes ?? 15;
-      const cutoff = Date.now() - mins * 60 * 1000;
-      filtered = filtered.filter((log) => new Date(log.time).getTime() >= cutoff);
-    }
-
-    if (urlSearch.trim()) {
-      const q = urlSearch.trim().toLowerCase();
-      filtered = filtered.filter((log) =>
-        [
-          String(log.msg ?? ''),
-          String(log.plugin ?? ''),
-          String(log.serviceId ?? ''),
-          String(log.reasonCode ?? ''),
-          getLogTraceId(log) ?? '',
-          String(log.executionId ?? ''),
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(q),
-      );
-    }
-
-    return filtered;
-  }, [
-    rawLogs,
-    viewMode,
-    selectedLevels,
-    pluginFilter,
-    serviceFilter,
-    nodeIdFilter,
-    traceIdFilter,
-    requestIdFilter,
-    runIdFilter,
-    executionIdFilter,
-    reasonCodeFilter,
-    timeRange,
-    customTimeRange,
-    urlSearch,
-  ]);
-
-  const stats = useMemo(() => calculateLogStats(filteredLogs), [filteredLogs]);
+  const pageStats = useMemo(() => calculateLogStats(filteredLogs), [filteredLogs]);
+  const summaryCounts =
+    viewMode === 'history' && historySummary
+      ? {
+          errors: historySummary.errors,
+          warnings: historySummary.warnings,
+          traces: historySummary.traces,
+          executions: historySummary.executions,
+          exact: historySummary.exact,
+        }
+      : {
+          errors: pageStats.errorCount,
+          warnings: pageStats.warningCount,
+          traces: pageStats.uniqueTraces.size,
+          executions: pageStats.uniqueExecutions.size,
+          exact: true,
+        };
 
   const pluginOptions = useMemo(() => {
     const names = new Set<string>();
@@ -471,89 +530,6 @@ export function LogsPage() {
     return Array.from(names).sort().map((s) => ({ label: s, value: s }));
   }, [streamLogs, historyLogs]);
 
-  const activeChips = useMemo(() => {
-    const chips: Array<{ key: string; label: string }> = [];
-    if (levelParam) chips.push({ key: 'level', label: `level: ${levelParam}` });
-    if (serviceFilter) chips.push({ key: 'service', label: `service: ${serviceFilter}` });
-    if (nodeIdFilter) chips.push({ key: 'nodeId', label: `nodeId: ${nodeIdFilter}` });
-    if (pluginFilter) chips.push({ key: 'plugin', label: `plugin: ${pluginFilter}` });
-    if (traceIdFilter) chips.push({ key: 'traceId', label: `traceId: ${traceIdFilter}` });
-    if (requestIdFilter) chips.push({ key: 'requestId', label: `requestId: ${requestIdFilter}` });
-    if (runIdFilter) chips.push({ key: 'runId', label: `runId: ${runIdFilter}` });
-    if (executionIdFilter) chips.push({ key: 'executionId', label: `executionId: ${executionIdFilter}` });
-    if (reasonCodeFilter) chips.push({ key: 'reasonCode', label: `reasonCode: ${reasonCodeFilter}` });
-    return chips;
-  }, [
-    levelParam,
-    serviceFilter,
-    pluginFilter,
-    traceIdFilter,
-    requestIdFilter,
-    runIdFilter,
-    executionIdFilter,
-    reasonCodeFilter,
-  ]);
-
-  const clearAllFilters = () => {
-    setSearchInput('');
-    updateParams({
-      level: null,
-      service: null,
-      nodeId: null,
-      plugin: null,
-      traceId: null,
-      requestId: null,
-      runId: null,
-      executionId: null,
-      reasonCode: null,
-      search: null,
-    });
-  };
-
-  const handleApplyInspectorFilter = (key: LogFilterKey, value: string) => {
-    updateParams({ [key]: value });
-  };
-
-  const groupedLogs = useMemo(() => {
-    if (groupBy === 'none') return null;
-    if (groupBy === 'trace') return groupLogsByField(filteredLogs, getLogTraceId);
-    if (groupBy === 'execution') return groupLogsByField(filteredLogs, (l) => l.executionId);
-    if (groupBy === 'node') return groupLogsByField(filteredLogs, (l) => l.nodeId);
-    return groupLogsByField(filteredLogs, (l) => l.plugin);
-  }, [filteredLogs, groupBy]);
-
-  const handleSummarize = async () => {
-    setSummarizing(true);
-    setSummaryResult(null);
-    try {
-      const result = await sources.observability.summarizeLogs({
-        question: customQuestion,
-        includeContext,
-        timeRange: resolveLogTimeRange(timeRange, customTimeRange),
-        filters: {
-          level: levelParam || undefined,
-          plugin: pluginFilter || undefined,
-          nodeId: nodeIdFilter || undefined,
-          runId: runIdFilter || undefined,
-          traceId: traceIdFilter || undefined,
-          executionId: executionIdFilter || undefined,
-        },
-        groupBy: groupBy !== 'none' ? groupBy : undefined,
-      });
-      setSummaryResult(result);
-    } catch (err: unknown) {
-      UIMessage.error(
-        t(
-          'observability.logs.summarizeError',
-          { error: err instanceof Error ? err.message : String(err) },
-          'Failed to generate summary: {error}',
-        ),
-      );
-    } finally {
-      setSummarizing(false);
-    }
-  };
-
   const severityPreset = levelsToPreset(selectedLevels);
 
   const levelOptions = useMemo(
@@ -569,6 +545,231 @@ export function LogsPage() {
     [t],
   );
 
+  const levelLabelMap = useMemo(
+    () => new Map(levelOptions.map((item) => [item.value as string, item.label])),
+    [levelOptions],
+  );
+
+  // Suppress redundant chips for base segmented presets (`All`, `Warn+`, `Errors`)
+  const activeChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string }> = [];
+    if (severityPreset === 'custom' && selectedLevels.length > 0) {
+      const formatted = selectedLevels.map((lvl) => levelLabelMap.get(lvl) ?? lvl).join(', ');
+      chips.push({
+        key: 'level',
+        label: `${t('observability.logs.chipLabels.levels', undefined, 'Levels')}: ${formatted}`,
+      });
+    }
+    if (serviceFilter) {
+      chips.push({
+        key: 'service',
+        label: `${t('observability.logs.chipLabels.service', undefined, 'Service')}: ${serviceFilter}`,
+      });
+    }
+    if (nodeIdFilter) {
+      chips.push({
+        key: 'nodeId',
+        label: `${t('observability.logs.chipLabels.nodeId', undefined, 'Node')}: ${nodeIdFilter}`,
+      });
+    }
+    if (pluginFilter) {
+      chips.push({
+        key: 'plugin',
+        label: `${t('observability.logs.chipLabels.plugin', undefined, 'Plugin')}: ${pluginFilter}`,
+      });
+    }
+    if (traceIdFilter) {
+      chips.push({
+        key: 'traceId',
+        label: `${t('observability.logs.chipLabels.traceId', undefined, 'Trace')}: ${traceIdFilter}`,
+      });
+    }
+    if (requestIdFilter) {
+      chips.push({
+        key: 'requestId',
+        label: `${t('observability.logs.chipLabels.requestId', undefined, 'Request')}: ${requestIdFilter}`,
+      });
+    }
+    if (runIdFilter) {
+      chips.push({
+        key: 'runId',
+        label: `${t('observability.logs.chipLabels.runId', undefined, 'Run')}: ${runIdFilter}`,
+      });
+    }
+    if (executionIdFilter) {
+      chips.push({
+        key: 'executionId',
+        label: `${t('observability.logs.chipLabels.executionId', undefined, 'Execution')}: ${executionIdFilter}`,
+      });
+    }
+    if (reasonCodeFilter) {
+      chips.push({
+        key: 'reasonCode',
+        label: `${t('observability.logs.chipLabels.reasonCode', undefined, 'Reason')}: ${reasonCodeFilter}`,
+      });
+    }
+    return chips;
+  }, [
+    severityPreset,
+    selectedLevels,
+    levelLabelMap,
+    serviceFilter,
+    nodeIdFilter,
+    pluginFilter,
+    traceIdFilter,
+    requestIdFilter,
+    runIdFilter,
+    executionIdFilter,
+    reasonCodeFilter,
+    t,
+  ]);
+
+  const activeFilterCount =
+    (selectedLevels.length > 0 ? 1 : 0) +
+    (serviceFilter ? 1 : 0) +
+    (pluginFilter ? 1 : 0) +
+    (nodeIdFilter ? 1 : 0) +
+    (traceIdFilter ? 1 : 0) +
+    (requestIdFilter ? 1 : 0) +
+    (runIdFilter ? 1 : 0) +
+    (executionIdFilter ? 1 : 0) +
+    (reasonCodeFilter ? 1 : 0) +
+    (urlSearch.trim() ? 1 : 0) +
+    (timeRange !== defaultRange ? 1 : 0) +
+    (groupBy !== 'none' ? 1 : 0);
+
+  const moreActiveCount = (severityPreset === 'custom' ? 1 : 0) + (groupBy !== 'none' ? 1 : 0);
+
+  const clearAllFilters = () => {
+    setSearchInput('');
+    updateParams({
+      level: null,
+      service: null,
+      nodeId: null,
+      plugin: null,
+      traceId: null,
+      requestId: null,
+      runId: null,
+      executionId: null,
+      reasonCode: null,
+      search: null,
+      groupBy: null,
+      from: null,
+      to: null,
+      range: null,
+    });
+  };
+
+  const handleApplyInspectorFilter = (key: LogFilterKey, value: string) => {
+    updateParams({ [key]: value });
+  };
+
+  const emptyGroupLabel = useMemo(() => {
+    switch (groupBy) {
+      case 'trace':
+        return t('observability.logs.noGroupValue.trace', undefined, 'No trace ID');
+      case 'execution':
+        return t('observability.logs.noGroupValue.execution', undefined, 'No execution ID');
+      case 'node':
+        return t('observability.logs.noGroupValue.node', undefined, 'No node ID');
+      default:
+        return t('observability.logs.noGroupValue.plugin', undefined, 'No plugin');
+    }
+  }, [groupBy, t]);
+
+  const groupedLogs = useMemo(() => {
+    if (groupBy === 'none') return null;
+    if (groupBy === 'trace') return groupLogsByField(filteredLogs, getLogTraceId, emptyGroupLabel);
+    if (groupBy === 'execution') return groupLogsByField(filteredLogs, (l) => l.executionId, emptyGroupLabel);
+    if (groupBy === 'node') return groupLogsByField(filteredLogs, (l) => l.nodeId, emptyGroupLabel);
+    return groupLogsByField(filteredLogs, (l) => l.plugin, emptyGroupLabel);
+  }, [filteredLogs, groupBy, emptyGroupLabel]);
+
+  // Linear/Raycast keyboard navigation for log rows (active highlight stays keyboard-only)
+  const { activeIndex, onKeyDown: onListKeyDown, getItemProps } = useKeyboardList({
+    count: groupBy === 'none' ? filteredLogs.length : 0,
+    vimKeys: true,
+    enabled: !inspectedLog && !moreOpen,
+    onEscape: () => {
+      if (inspectedLog) setInspectedLog(null);
+      else if (moreOpen) setMoreOpen(false);
+    },
+  });
+
+  const handleListKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'j' || event.key === 'k')
+      ) {
+        setKeyboardNavActive(true);
+      }
+      onListKeyDown(event);
+    },
+    [onListKeyDown],
+  );
+
+  const handleListPointer = useCallback(() => {
+    setKeyboardNavActive(false);
+  }, []);
+
+  // Move DOM focus with activeIndex during keyboard navigation so Enter/Space act on the highlighted row.
+  useEffect(() => {
+    if (!keyboardNavActive || activeIndex < 0 || groupBy !== 'none') return;
+    const targetBtn = logScrollRef.current?.querySelector<HTMLButtonElement>(
+      `[data-log-row-index="${activeIndex}"] button[aria-expanded]`,
+    );
+    if (targetBtn) {
+      targetBtn.focus({ preventScroll: true });
+      targetBtn.scrollIntoView({ block: 'nearest' });
+    }
+  }, [keyboardNavActive, activeIndex, groupBy]);
+
+  useEffect(() => {
+    setKeyboardNavActive(false);
+  }, [historyPage, levelParam, pluginFilter, serviceFilter, urlSearch, timeRange, viewMode]);
+
+  useScopedHotkey(
+    '/',
+    () => {
+      const input = searchContainerRef.current?.querySelector('input');
+      input?.focus();
+    },
+    { enabled: true },
+  );
+
+  useScopedHotkey(
+    'i',
+    () => {
+      if (groupBy !== 'none') return;
+      const target = filteredLogs[activeIndex >= 0 ? activeIndex : 0];
+      if (target) setInspectedLog(target);
+    },
+    { enabled: !inspectedLog && filteredLogs.length > 0 },
+  );
+
+  useScopedHotkey(
+    'r',
+    () => {
+      if (viewMode === 'history') {
+        setHistoryRefreshToken((v) => v + 1);
+      } else {
+        reconnectStream();
+      }
+    },
+    { enabled: true },
+  );
+
+  useScopedHotkey(
+    'Escape',
+    () => {
+      if (moreOpen) setMoreOpen(false);
+    },
+    { enabled: moreOpen },
+  );
+
   const timeRangeOptions = useMemo(
     () =>
       Object.entries(TIME_RANGES).map(([key, { label }]) => ({
@@ -578,20 +779,73 @@ export function LogsPage() {
     [t],
   );
 
-  const timeRangeLabel = (key: string) => {
-    const entry = TIME_RANGES[key as keyof typeof TIME_RANGES];
-    return entry ? t(`observability.timeRange.${key}`, undefined, entry.label) : key;
-  };
-
-  const questionTemplates = useMemo(
-    () =>
-      QUESTION_TEMPLATE_KEYS.map((item) => ({
-        key: item.key,
-        label: t(`observability.logs.questions.${item.key}Label`, undefined, item.label),
-        value: t(`observability.logs.questions.${item.key}Value`, undefined, item.value),
-      })),
+  const groupByOptions = useMemo(
+    () => [
+      { label: t('observability.logs.groupNone', undefined, 'No group'), value: 'none' },
+      { label: t('observability.logs.groupTrace', undefined, 'Trace ID'), value: 'trace' },
+      { label: t('observability.logs.groupExecution', undefined, 'Execution'), value: 'execution' },
+      { label: t('observability.logs.groupNode', undefined, 'Node'), value: 'node' },
+      { label: t('observability.logs.groupPlugin', undefined, 'Plugin'), value: 'plugin' },
+    ],
     [t],
   );
+
+  const liveStatusLabel = useMemo(() => {
+    switch (connectionStatus) {
+      case 'connected':
+        return t('observability.logs.statusLive', undefined, 'Live');
+      case 'reconnecting':
+        return t('observability.logs.statusReconnecting', undefined, 'Reconnecting');
+      case 'error':
+        return t('observability.logs.statusError', undefined, 'Disconnected');
+      default:
+        return t('observability.logs.statusConnecting', undefined, 'Connecting');
+    }
+  }, [connectionStatus, t]);
+
+  const liveStatusTone: UIStatusMarkTone =
+    connectionStatus === 'connected'
+      ? 'success'
+      : connectionStatus === 'reconnecting'
+        ? 'warning'
+        : connectionStatus === 'error'
+          ? 'error'
+          : 'default';
+
+  const morePopoverContent = (
+    <div className={styles.morePopoverBody}>
+      <div>
+        <div className={styles.moreFieldLabel}>
+          {t('observability.logs.levelsPlaceholder', undefined, 'Levels')}
+        </div>
+        <UISelect
+          mode="multiple"
+          className={styles.moreSelect}
+          placeholder={t('observability.logs.levelsPlaceholder', undefined, 'Levels')}
+          allowClear
+          maxTagCount="responsive"
+          value={selectedLevels}
+          onChange={(values) =>
+            updateParams({ level: Array.isArray(values) && values.length ? values.join(',') : null })
+          }
+          options={levelOptions}
+        />
+      </div>
+      <div>
+        <div className={styles.moreFieldLabel}>
+          {t('observability.logs.groupByLabel', undefined, 'Group by')}
+        </div>
+        <UISelect
+          className={styles.moreSelect}
+          value={groupBy}
+          onChange={(v) => updateParams({ groupBy: v === 'none' ? null : (v as string) })}
+          options={groupByOptions}
+        />
+      </div>
+    </div>
+  );
+
+  const hasWidenOption = viewMode === 'history' && (timeRange === '5m' || timeRange === '15m');
 
   return (
     <UIPage>
@@ -602,43 +856,29 @@ export function LogsPage() {
           <div className={styles.headerActions}>
             <UISegmented
               value={viewMode}
-              onChange={(value) => updateParams({ mode: value === 'live' ? 'live' : null })}
+              onChange={(value) => {
+                setScrolledAway(false);
+                setIsPaused(false);
+                updateParams({ mode: value === 'live' ? 'live' : null });
+              }}
               options={[
                 { label: t('observability.logs.modeHistory', undefined, 'History'), value: 'history' },
                 { label: t('observability.logs.modeLive', undefined, 'Live'), value: 'live' },
               ]}
             />
-            <UIButton
-              variant="primary"
-              icon={<UIIcon name="RobotOutlined" />}
-              onClick={() => {
-                setSummarizeModalOpen(true);
-                setSummaryResult(null);
-                setCustomQuestion('');
-              }}
-              disabled={filteredLogs.length === 0}
-            >
-              {t('observability.logs.aiSummarize', undefined, 'AI Summarize')}
-            </UIButton>
           </div>
         }
       />
 
       <div className={styles.stack}>
-        {!isConnected && !streamError && viewMode === 'live' && (
-          <UIAlert
-            message={t('observability.logs.connecting', undefined, 'Connecting to live log stream...')}
-            variant="info"
-            showIcon
-            icon={<UIIcon name="SyncOutlined" spin />}
-          />
-        )}
-
-        {streamError && viewMode === 'live' && (
+        {streamError && viewMode === 'live' && connectionStatus === 'error' && (
           <UIErrorState
             layout="panel"
             title={t('observability.logs.liveUnavailableTitle', undefined, 'Live log stream unavailable')}
             description={streamError.message}
+            showRetry
+            retryText={t('observability.logs.reconnect', undefined, 'Reconnect')}
+            onRetry={reconnectStream}
           />
         )}
 
@@ -647,37 +887,17 @@ export function LogsPage() {
             layout="panel"
             title={t('observability.logs.historyUnavailableTitle', undefined, 'Observability logs unavailable')}
             description={historyError.message}
+            showRetry
             onRetry={() => setHistoryRefreshToken((v) => v + 1)}
           />
         )}
 
         <UIFilterBar
-          activeFilterCount={
-            (selectedLevels.length > 0 ? 1 : 0) +
-            (serviceFilter ? 1 : 0) +
-            (pluginFilter ? 1 : 0) +
-            (timeRange !== (runIdFilter ? 'all' : '15m') ? 1 : 0) +
-            (groupBy !== 'none' ? 1 : 0)
-          }
-          onReset={() => {
-            clearAllFilters();
-            setGroupBy('none');
-          }}
-          primary={
-            <>
-              <UISegmented
-                value={severityPreset}
-                onChange={(value) => {
-                  if (value === 'all') updateParams({ level: null });
-                  else if (value === 'warn') updateParams({ level: 'warn,error,fatal' });
-                  else if (value === 'error') updateParams({ level: 'error,fatal' });
-                }}
-                options={[
-                  { label: t('observability.logs.presetAll', undefined, 'All'), value: 'all' },
-                  { label: t('observability.logs.presetWarn', undefined, 'Warn+'), value: 'warn' },
-                  { label: t('observability.logs.presetError', undefined, 'Errors'), value: 'error' },
-                ]}
-              />
+          className={styles.filterBar}
+          activeFilterCount={activeFilterCount}
+          onReset={clearAllFilters}
+          search={
+            <div ref={searchContainerRef} className={styles.searchWrap}>
               <UIInput
                 value={searchInput}
                 onChange={(value: string) => setSearchInput(value)}
@@ -686,67 +906,178 @@ export function LogsPage() {
                   : t('observability.logs.searchLivePlaceholder', undefined, 'Search live logs…')}
                 allowClear
                 prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
+                suffix={!searchInput && !isMobile ? <UIKbd>/</UIKbd> : undefined}
                 className={styles.searchInput}
               />
-            </>
+            </div>
+          }
+          primary={
+            <UISegmented
+              value={severityPreset === 'custom' ? undefined : severityPreset}
+              onChange={(value) => {
+                if (value === 'all') updateParams({ level: null });
+                else if (value === 'warn') updateParams({ level: 'warn,error,fatal' });
+                else if (value === 'error') updateParams({ level: 'error,fatal' });
+              }}
+              options={[
+                { label: t('observability.logs.presetAll', undefined, 'All'), value: 'all' },
+                { label: t('observability.logs.presetWarn', undefined, 'Warn+'), value: 'warn' },
+                { label: t('observability.logs.presetError', undefined, 'Errors'), value: 'error' },
+              ]}
+            />
           }
           secondary={
-            <>
-              <UISelect
-                mode="multiple"
-                style={{ width: '100%', minWidth: 118 }}
-                placeholder={t('observability.logs.levelsPlaceholder', undefined, 'Levels')}
-                allowClear
-                maxTagCount="responsive"
-                value={selectedLevels}
-                onChange={(values) => updateParams({ level: Array.isArray(values) && values.length ? values.join(',') : null })}
-                options={levelOptions}
-              />
-              <UISelect
-                style={{ width: '100%', minWidth: 132 }}
-                placeholder={t('observability.logs.servicePlaceholder', undefined, 'Service')}
-                allowClear
-                value={serviceFilter ?? undefined}
-                onChange={(v) => updateParams({ service: (v as string) || null })}
-                options={serviceOptions}
-              />
-              <UISelect
-                style={{ width: '100%', minWidth: 140 }}
-                placeholder={t('observability.logs.pluginPlaceholder', undefined, 'Plugin')}
-                allowClear
-                showSearch
-                value={pluginFilter ?? undefined}
-                onChange={(v) => updateParams({ plugin: (v as string) || null })}
-                options={pluginOptions}
-              />
-              <UISelect
-                style={{ width: '100%', minWidth: 118 }}
-                value={timeRange}
-                onChange={(v) => updateParams({ range: (v as string) || null })}
-                options={timeRangeOptions}
-              />
-              <UISelect
-                style={{ width: '100%', minWidth: 124 }}
-                value={groupBy}
-                onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution' | 'node')}
-                options={[
-                  { label: t('observability.logs.groupNone', undefined, 'No group'), value: 'none' },
-                  { label: t('observability.logs.groupTrace', undefined, 'Trace ID'), value: 'trace' },
-                  { label: t('observability.logs.groupExecution', undefined, 'Execution'), value: 'execution' },
-                  { label: t('observability.logs.groupNode', undefined, 'Node'), value: 'node' },
-                  { label: t('observability.logs.groupPlugin', undefined, 'Plugin'), value: 'plugin' },
-                ]}
-              />
-            </>
+            isMobile ? (
+              <>
+                <UISelect
+                  mode="multiple"
+                  placeholder={t('observability.logs.levelsPlaceholder', undefined, 'Levels')}
+                  allowClear
+                  maxTagCount="responsive"
+                  value={selectedLevels}
+                  onChange={(values) =>
+                    updateParams({ level: Array.isArray(values) && values.length ? values.join(',') : null })
+                  }
+                  options={levelOptions}
+                />
+                <UISelect
+                  placeholder={t('observability.logs.servicePlaceholder', undefined, 'Service')}
+                  allowClear
+                  value={serviceFilter ?? undefined}
+                  onChange={(v) => updateParams({ service: (v as string) || null })}
+                  options={serviceOptions}
+                />
+                <UISelect
+                  placeholder={t('observability.logs.pluginPlaceholder', undefined, 'Plugin')}
+                  allowClear
+                  showSearch
+                  value={pluginFilter ?? undefined}
+                  onChange={(v) => updateParams({ plugin: (v as string) || null })}
+                  options={pluginOptions}
+                />
+                {viewMode === 'history' && (
+                  <UISelect
+                    value={timeRange}
+                    onChange={(v) => updateParams({ range: (v as string) || null, from: null, to: null })}
+                    options={timeRangeOptions}
+                  />
+                )}
+                <UISelect
+                  value={groupBy}
+                  onChange={(v) => updateParams({ groupBy: v === 'none' ? null : (v as string) })}
+                  options={groupByOptions}
+                />
+              </>
+            ) : (
+              <>
+                {viewMode === 'history' ? (
+                  <UISelect
+                    className={styles.timeRangeSelect}
+                    value={timeRange}
+                    onChange={(v) => updateParams({ range: (v as string) || null, from: null, to: null })}
+                    options={timeRangeOptions}
+                  />
+                ) : (
+                  <div className={styles.liveControls}>
+                    <span className={styles.liveStatusPill} role="status" aria-live="polite">
+                      <UIStatusMark tone={liveStatusTone} label={liveStatusLabel} />
+                    </span>
+                    <UIButton
+                      size="small"
+                      onClick={() => {
+                        if (isPaused) {
+                          handleJumpToLatest();
+                        } else {
+                          setIsPaused(true);
+                        }
+                      }}
+                    >
+                      {isPaused
+                        ? t('observability.logs.resume', undefined, 'Resume')
+                        : t('observability.logs.pause', undefined, 'Pause')}
+                    </UIButton>
+                    <UIButton size="small" variant="text" onClick={handleClearLiveLogs}>
+                      {t('observability.logs.clear', undefined, 'Clear')}
+                    </UIButton>
+                  </div>
+                )}
+                <UISelect
+                  className={styles.compactSelect}
+                  placeholder={t('observability.logs.servicePlaceholder', undefined, 'Service')}
+                  allowClear
+                  value={serviceFilter ?? undefined}
+                  onChange={(v) => updateParams({ service: (v as string) || null })}
+                  options={serviceOptions}
+                />
+                <UISelect
+                  className={styles.pluginSelect}
+                  placeholder={t('observability.logs.pluginPlaceholder', undefined, 'Plugin')}
+                  allowClear
+                  showSearch
+                  value={pluginFilter ?? undefined}
+                  onChange={(v) => updateParams({ plugin: (v as string) || null })}
+                  options={pluginOptions}
+                />
+                <UIPopover
+                  open={moreOpen}
+                  onOpenChange={setMoreOpen}
+                  trigger="click"
+                  placement="bottomRight"
+                  content={morePopoverContent}
+                >
+                  <UIButton
+                    className={styles.moreBtn}
+                    icon={<SlidersHorizontal size={14} />}
+                    variant={moreActiveCount > 0 ? 'default' : 'default'}
+                  >
+                    {moreActiveCount > 0
+                      ? t('observability.logs.moreFiltersCount', { count: moreActiveCount }, 'More ({count})')
+                      : t('observability.logs.moreFilters', undefined, 'More')}
+                  </UIButton>
+                </UIPopover>
+              </>
+            )
           }
         />
 
-        {timeRange === 'custom' && (
-          <UIRangePicker
-            showTime
-            style={{ width: 340 }}
-            onChange={(dates) => setCustomTimeRange(dates as [Dayjs, Dayjs] | null)}
-          />
+        {viewMode === 'live' && isMobile && (
+          <div className={styles.liveControls}>
+            <span className={styles.liveStatusPill} role="status" aria-live="polite">
+              <UIStatusMark tone={liveStatusTone} label={liveStatusLabel} />
+            </span>
+            <UIButton
+              size="small"
+              onClick={() => (isPaused ? handleJumpToLatest() : setIsPaused(true))}
+            >
+              {isPaused
+                ? t('observability.logs.resume', undefined, 'Resume')
+                : t('observability.logs.pause', undefined, 'Pause')}
+            </UIButton>
+            <UIButton size="small" variant="text" onClick={handleClearLiveLogs}>
+              {t('observability.logs.clear', undefined, 'Clear')}
+            </UIButton>
+          </div>
+        )}
+
+        {viewMode === 'history' && timeRange === 'custom' && (
+          <div className={styles.customRangeWrap}>
+            <UIRangePicker
+              showTime
+              value={customTimeRange}
+              onChange={(dates) => {
+                const pair = dates as [Dayjs, Dayjs] | null;
+                if (pair?.[0] && pair?.[1]) {
+                  updateParams({
+                    range: 'custom',
+                    from: pair[0].toISOString(),
+                    to: pair[1].toISOString(),
+                  });
+                } else {
+                  updateParams({ from: null, to: null });
+                }
+              }}
+            />
+          </div>
         )}
 
         {activeChips.length > 0 && (
@@ -775,40 +1106,33 @@ export function LogsPage() {
               {t('observability.logs.matched', undefined, 'matched')}
             </span>
             <span>·</span>
-            <span className={stats.errorCount > 0 ? styles.summaryError : undefined}>
-              {t('observability.logs.errorCount', { count: stats.errorCount }, '{count, plural, one {# error} other {# errors}}')}
+            <span className={summaryCounts.errors > 0 ? styles.summaryError : undefined}>
+              {summaryCounts.exact ? '' : '~'}
+              {t('observability.logs.errorCount', { count: summaryCounts.errors }, '{count, plural, one {# error} other {# errors}}')}
             </span>
             <span>·</span>
-            <span className={stats.warningCount > 0 ? styles.summaryWarning : undefined}>
-              {t('observability.logs.warningCount', { count: stats.warningCount }, '{count, plural, one {# warning} other {# warnings}}')}
+            <span className={summaryCounts.warnings > 0 ? styles.summaryWarning : undefined}>
+              {summaryCounts.exact ? '' : '~'}
+              {t('observability.logs.warningCount', { count: summaryCounts.warnings }, '{count, plural, one {# warning} other {# warnings}}')}
             </span>
             <span>·</span>
             <span>
-              {t('observability.logs.traceCount', { count: stats.uniqueTraces.size }, '{count, plural, one {# trace} other {# traces}}')}
+              {summaryCounts.exact ? '' : '~'}
+              {t('observability.logs.traceCount', { count: summaryCounts.traces }, '{count, plural, one {# trace} other {# traces}}')}
             </span>
             <span>·</span>
             <span>
-              {t('observability.logs.executionCount', { count: stats.uniqueExecutions.size }, '{count, plural, one {# execution} other {# executions}}')}
+              {summaryCounts.exact ? '' : '~'}
+              {t('observability.logs.executionCount', { count: summaryCounts.executions }, '{count, plural, one {# execution} other {# executions}}')}
             </span>
           </div>
           <div className={styles.summaryRight}>
-            {viewMode === 'live' ? (
-              <>
-                <UIButton
-                  size="small"
-                  icon={isPaused ? <UIIcon name="SyncOutlined" /> : <UIIcon name="ClockCircleOutlined" />}
-                  onClick={() => setIsPaused(!isPaused)}
-                  variant={isPaused ? 'primary' : 'default'}
-                >
-                  {isPaused
-                    ? t('observability.logs.resume', undefined, 'Resume')
-                    : t('observability.logs.pause', undefined, 'Pause')}
-                </UIButton>
-                <UIButton size="small" variant="text" onClick={clearLogs}>
-                  {t('observability.logs.clear', undefined, 'Clear')}
-                </UIButton>
-              </>
-            ) : (
+            <span className={styles.shortcutHints} aria-hidden="true">
+              <span className={styles.shortcutHintItem}><UIKbd>J</UIKbd><UIKbd>K</UIKbd> {t('observability.logs.hintNavigate', undefined, 'move')}</span>
+              <span className={styles.shortcutHintItem}><UIKbd>I</UIKbd> {t('observability.logs.hintInspect', undefined, 'inspect')}</span>
+              <span className={styles.shortcutHintItem}><UIKbd>R</UIKbd> {t('observability.logs.hintRefresh', undefined, 'refresh')}</span>
+            </span>
+            {viewMode === 'history' && (
               <UIButton
                 size="small"
                 variant="text"
@@ -823,166 +1147,206 @@ export function LogsPage() {
         </div>
 
         <div className={styles.logPanel}>
-            {viewMode === 'history' && historyLoading ? (
-              <div style={{ padding: 24 }}>
-                <UISkeleton active lines={5} />
-              </div>
-            ) : filteredLogs.length === 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
-                <UIEmptyState
-                  title={t('observability.logs.emptyTitle', undefined, 'No logs match current filters')}
-                  description={
-                    viewMode === 'history'
-                      ? historyIncomplete && historyNextScanCursor !== undefined
-                        ? t(
-                            'observability.logs.emptyScanWindow',
-                            undefined,
-                            'No matches in the scanned window. Continue searching in older logs.',
-                          )
-                        : t('observability.logs.emptyHistoryDescription', undefined, 'Adjust filters or widen the time range to see more stored records.')
-                      : t('observability.logs.emptyLiveDescription', undefined, 'Waiting for new log records matching the active filters.')
+          {viewMode === 'history' && historyLoading ? (
+            <div className={styles.skeletonWrap}>
+              <UISkeleton active lines={5} />
+            </div>
+          ) : filteredLogs.length === 0 ? (
+            <div className={styles.emptyWrap}>
+              <UIEmptyState
+                title={t('observability.logs.emptyTitle', undefined, 'No logs match current filters')}
+                description={
+                  viewMode === 'history'
+                    ? historyIncomplete && historyNextScanCursor !== undefined
+                      ? t(
+                          'observability.logs.emptyScanWindow',
+                          undefined,
+                          'No matches in the scanned window. Continue searching in older logs.',
+                        )
+                      : t('observability.logs.emptyHistoryDescription', undefined, 'Adjust filters or widen the time range to see more stored records.')
+                    : t('observability.logs.emptyLiveDescription', undefined, 'Waiting for new log records matching the active filters.')
+                }
+              />
+              <UISpace wrap>
+                {activeFilterCount > 0 && (
+                  <UIButton size="small" onClick={clearAllFilters}>
+                    {t('observability.logs.emptyClearFilters', undefined, 'Clear filters')}
+                  </UIButton>
+                )}
+                {hasWidenOption && (
+                  <UIButton
+                    size="small"
+                    onClick={() => updateParams({ range: '1h', from: null, to: null })}
+                  >
+                    {t('observability.logs.emptyWidenRange', undefined, 'Widen to 1h')}
+                  </UIButton>
+                )}
+                {viewMode === 'history' && historyScanCursor !== undefined && (
+                  <UIButton
+                    size="small"
+                    onClick={() => {
+                      setHistoryScanCursor(undefined);
+                      setHistoryPage(1);
+                    }}
+                  >
+                    {t('observability.logs.backToNewest', undefined, 'Back to newest window')}
+                  </UIButton>
+                )}
+                {viewMode === 'history' && historyIncomplete && historyNextScanCursor !== undefined && (
+                  <UIButton
+                    size="small"
+                    variant="primary"
+                    onClick={() => {
+                      setHistoryScanCursor(historyNextScanCursor);
+                      setHistoryPage(1);
+                    }}
+                  >
+                    {t('observability.logs.scanOlder', undefined, 'Scan older logs')}
+                  </UIButton>
+                )}
+              </UISpace>
+            </div>
+          ) : groupBy === 'none' ? (
+            <div
+              ref={logScrollRef}
+              className={styles.logScroll}
+              onScroll={handleLogScroll}
+              onKeyDown={handleListKeyDown}
+              onPointerDown={handleListPointer}
+            >
+              {viewMode === 'history' && ((historyIncomplete && historyNextScanCursor !== undefined) || historyScanCursor !== undefined) && (
+                <UIAlert
+                  variant="info"
+                  showIcon
+                  className={styles.scanAlert}
+                  message={t(
+                    'observability.logs.incompleteScanNotice',
+                    undefined,
+                    'Showing results from a partial scan window. More matching records may exist in older logs.',
+                  )}
+                  action={
+                    <UISpace>
+                      {historyScanCursor !== undefined && (
+                        <UIButton
+                          size="small"
+                          onClick={() => {
+                            setHistoryScanCursor(undefined);
+                            setHistoryPage(1);
+                          }}
+                        >
+                          {t('observability.logs.backToNewest', undefined, 'Back to newest window')}
+                        </UIButton>
+                      )}
+                      {historyIncomplete && historyNextScanCursor !== undefined && (
+                        <UIButton
+                          size="small"
+                          onClick={() => {
+                            setHistoryScanCursor(historyNextScanCursor);
+                            setHistoryPage(1);
+                          }}
+                        >
+                          {t('observability.logs.scanOlder', undefined, 'Scan older logs')}
+                        </UIButton>
+                      )}
+                    </UISpace>
                   }
                 />
-                {viewMode === 'history' && ((historyIncomplete && historyNextScanCursor !== undefined) || historyScanCursor !== undefined) && (
-                  <UISpace>
-                    {historyScanCursor !== undefined && (
-                      <UIButton
-                        size="small"
-                        onClick={() => {
-                          setHistoryScanCursor(undefined);
-                          setHistoryPage(1);
-                        }}
-                      >
-                        {t('observability.logs.backToNewest', undefined, 'Back to newest window')}
-                      </UIButton>
-                    )}
-                    {historyIncomplete && historyNextScanCursor !== undefined && (
-                      <UIButton
-                        size="small"
-                        variant="primary"
-                        onClick={() => {
-                          setHistoryScanCursor(historyNextScanCursor);
-                          setHistoryPage(1);
-                        }}
-                      >
-                        {t('observability.logs.scanOlder', undefined, 'Scan older logs')}
-                      </UIButton>
-                    )}
-                  </UISpace>
-                )}
-              </div>
-            ) : groupBy === 'none' ? (
-              <div className={styles.logScroll}>
-                {viewMode === 'history' && ((historyIncomplete && historyNextScanCursor !== undefined) || historyScanCursor !== undefined) && (
-                  <UIAlert
-                    variant="info"
-                    showIcon
-                    style={{ marginBottom: 12 }}
-                    message={t(
-                      'observability.logs.incompleteScanNotice',
-                      undefined,
-                      'Showing results from a partial scan window. More matching records may exist in older logs.',
-                    )}
-                    action={
-                      <UISpace>
-                        {historyScanCursor !== undefined && (
-                          <UIButton
-                            size="small"
-                            onClick={() => {
-                              setHistoryScanCursor(undefined);
-                              setHistoryPage(1);
-                            }}
-                          >
-                            {t('observability.logs.backToNewest', undefined, 'Back to newest window')}
-                          </UIButton>
-                        )}
-                        {historyIncomplete && historyNextScanCursor !== undefined && (
-                          <UIButton
-                            size="small"
-                            onClick={() => {
-                              setHistoryScanCursor(historyNextScanCursor);
-                              setHistoryPage(1);
-                            }}
-                          >
-                            {t('observability.logs.scanOlder', undefined, 'Scan older logs')}
-                          </UIButton>
-                        )}
-                      </UISpace>
-                    }
-                  />
-                )}
-                <UIList
-                  split={false}
-                  dataSource={filteredLogs}
-                  renderItem={(log, index) => (
-                    <UIListItem style={{ padding: 0, display: 'block' }}>
+              )}
+              <UIList
+                split={false}
+                dataSource={filteredLogs}
+                renderItem={(log, index) => {
+                  const itemProps = getItemProps(index);
+                  return (
+                    <UIListItem
+                      key={log.id ?? `${log.time}-${index}`}
+                      data-log-row-index={index}
+                      style={{ padding: 0, display: 'block' }}
+                      onFocus={itemProps.onFocus}
+                    >
+                      <LogRow
+                        log={log}
+                        active={keyboardNavActive && index === activeIndex}
+                        onInspect={setInspectedLog}
+                      />
+                    </UIListItem>
+                  );
+                }}
+                pagination={
+                  viewMode === 'history'
+                    ? {
+                        current: historyPage,
+                        total: historyTotal,
+                        pageSize: historyPageSize,
+                        showSizeChanger: true,
+                        pageSizeOptions: ['25', '50', '100', '200'],
+                        showTotal: (total: number, range: [number, number]) =>
+                          t(
+                            'observability.logs.showingRange',
+                            { start: range[0], end: range[1], total },
+                            'Showing {start}-{end} of {total} logs',
+                          ),
+                        onChange: (page: number, pageSize: number) => {
+                          if (pageSize !== historyPageSize) {
+                            setHistoryPageSize(pageSize);
+                            setHistoryPage(1);
+                          } else {
+                            setHistoryPage(page);
+                          }
+                        },
+                      }
+                    : filteredLogs.length > 50
+                      ? {
+                          pageSize: 50,
+                          showSizeChanger: true,
+                          showTotal: (total: number) =>
+                            t('observability.logs.totalLogs', { total }, 'Total {total} logs'),
+                          pageSizeOptions: ['25', '50', '100', '200'],
+                        }
+                      : false
+                }
+              />
+              {viewMode === 'live' && (scrolledAway || newWhilePausedCount > 0) && (
+                <div className={styles.jumpLatestWrap}>
+                  <UIButton
+                    size="small"
+                    variant="primary"
+                    className={styles.jumpLatestBtn}
+                    icon={<ArrowDown size={13} />}
+                    onClick={handleJumpToLatest}
+                  >
+                    {newWhilePausedCount > 0
+                      ? t('observability.logs.jumpToLatestCount', { count: newWhilePausedCount }, 'Jump to latest (+{count})')
+                      : t('observability.logs.jumpToLatest', undefined, 'Jump to latest')}
+                  </UIButton>
+                </div>
+              )}
+            </div>
+          ) : (
+            <UIAccordion
+              ghost
+              items={Array.from(groupedLogs?.entries() ?? []).map(([key, groupLogs]) => ({
+                key,
+                label: t(
+                  'observability.logs.groupLabel',
+                  { key, count: groupLogs.length },
+                  '{key} ({count} logs)',
+                ),
+                children: (
+                  <div>
+                    {groupLogs.map((log, index) => (
                       <LogRow
                         key={log.id ?? `${log.time}-${index}`}
                         log={log}
                         onInspect={setInspectedLog}
                       />
-                    </UIListItem>
-                  )}
-                  pagination={
-                    viewMode === 'history'
-                      ? {
-                          current: historyPage,
-                          total: historyTotal,
-                          pageSize: historyPageSize,
-                          showSizeChanger: true,
-                          pageSizeOptions: ['25', '50', '100', '200'],
-                          showTotal: (total: number, range: [number, number]) =>
-                            t(
-                              'observability.logs.showingRange',
-                              { start: range[0], end: range[1], total },
-                              'Showing {start}-{end} of {total} logs',
-                            ),
-                          onChange: (page: number, pageSize: number) => {
-                            if (pageSize !== historyPageSize) {
-                              setHistoryPageSize(pageSize);
-                              setHistoryPage(1);
-                            } else {
-                              setHistoryPage(page);
-                            }
-                          },
-                        }
-                      : filteredLogs.length > 50
-                        ? {
-                            pageSize: 50,
-                            showSizeChanger: true,
-                            showTotal: (total: number) =>
-                              t('observability.logs.totalLogs', { total }, 'Total {total} logs'),
-                            pageSizeOptions: ['25', '50', '100', '200'],
-                          }
-                        : false
-                  }
-                />
-              </div>
-            ) : (
-              <UIAccordion
-                ghost
-                items={Array.from(groupedLogs?.entries() ?? []).map(([key, groupLogs]) => ({
-                  key,
-                  label: t(
-                    'observability.logs.groupLabel',
-                    { key, count: groupLogs.length },
-                    '{key} ({count} logs)',
-                  ),
-                  children: (
-                    <div>
-                      {groupLogs.map((log, index) => (
-                        <LogRow
-                          key={log.id ?? `${log.time}-${index}`}
-                          log={log}
-                          onInspect={setInspectedLog}
-                        />
-                      ))}
-                    </div>
-                  ),
-                }))}
-              />
-            )}
-          </div>
+                    ))}
+                  </div>
+                ),
+              }))}
+            />
+          )}
+        </div>
       </div>
 
       <LogInspectorDrawer
@@ -993,174 +1357,6 @@ export function LogsPage() {
         onSelectLog={setInspectedLog}
         onApplyFilter={handleApplyInspectorFilter}
       />
-
-      <UIModal
-        title={
-          <UISpace>
-            <UIIcon name="RobotOutlined" />
-            <span>{t('observability.logs.modalTitle', undefined, 'AI Log Summarization')}</span>
-          </UISpace>
-        }
-        open={summarizeModalOpen}
-        onCancel={() => setSummarizeModalOpen(false)}
-        width={800}
-        footer={[
-          <UIButton key="cancel" onClick={() => setSummarizeModalOpen(false)}>
-            {t('observability.logs.cancel', undefined, 'Cancel')}
-          </UIButton>,
-          <UIButton
-            key="summarize"
-            variant="primary"
-            icon={<UIIcon name="ThunderboltOutlined" />}
-            loading={summarizing}
-            onClick={handleSummarize}
-            disabled={!customQuestion.trim()}
-          >
-            {t('observability.logs.generateSummary', undefined, 'Generate Summary')}
-          </UIButton>,
-        ]}
-      >
-        <UISpace direction="vertical" style={{ width: '100%' }} size="large">
-          <div
-            style={{
-              backgroundColor: 'var(--bg-tertiary)',
-              borderRadius: 8,
-              border: '1px solid var(--border-hairline, var(--border-primary))',
-              padding: '12px 14px',
-            }}
-          >
-            <UIRow gutter={16}>
-              <UICol span={6}>
-                <UITypographyText type="secondary">{t('observability.logs.logsToAnalyze', undefined, 'Logs to analyze:')}</UITypographyText>
-                <div><UITypographyText strong>{filteredLogs.length}</UITypographyText></div>
-              </UICol>
-              <UICol span={6}>
-                <UITypographyText type="secondary">{t('observability.logs.errorsLabel', undefined, 'Errors:')}</UITypographyText>
-                <div><UITypographyText type="danger" strong>{stats.errorCount}</UITypographyText></div>
-              </UICol>
-              <UICol span={6}>
-                <UITypographyText type="secondary">{t('observability.logs.warningsLabel', undefined, 'Warnings:')}</UITypographyText>
-                <div><UITypographyText type="warning" strong>{stats.warningCount}</UITypographyText></div>
-              </UICol>
-              <UICol span={6}>
-                <UITypographyText type="secondary">{t('observability.logs.timeRangeLabel', undefined, 'Time range:')}</UITypographyText>
-                <div><UITypographyText strong>{timeRangeLabel(timeRange)}</UITypographyText></div>
-              </UICol>
-            </UIRow>
-          </div>
-
-          <div>
-            <UITypographyText strong>{t('observability.logs.quickQuestions', undefined, 'Quick Questions:')}</UITypographyText>
-            <div style={{ marginTop: 8 }}>
-              <UISpace wrap>
-                {questionTemplates.map((template) => (
-                  <UIButton key={template.key} size="small" onClick={() => setCustomQuestion(template.value)}>
-                    {template.label}
-                  </UIButton>
-                ))}
-              </UISpace>
-            </div>
-          </div>
-
-          <UIDivider style={{ margin: '8px 0' }} />
-
-          <div>
-            <UITypographyText strong>{t('observability.logs.yourQuestion', undefined, 'Your Question:')}</UITypographyText>
-            <UIInputTextArea
-              value={customQuestion}
-              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setCustomQuestion(e.target.value)}
-              placeholder={t(
-                'observability.logs.questionPlaceholder',
-                undefined,
-                "Ask anything about these logs... (e.g., 'What went wrong in the last 5 minutes?')",
-              )}
-              rows={3}
-              style={{ marginTop: 8 }}
-            />
-          </div>
-
-          <div>
-            <UITypographyText strong>{t('observability.logs.includeInContext', undefined, 'Include in context:')}</UITypographyText>
-            <div style={{ marginTop: 8 }}>
-              <UISpace direction="vertical">
-                <UICheckbox checked={includeContext.errors} onChange={(checked) => setIncludeContext({ ...includeContext, errors: checked })}>
-                  {t('observability.logs.includeErrors', undefined, 'Error messages and stack traces')}
-                </UICheckbox>
-                <UICheckbox checked={includeContext.warnings} onChange={(checked) => setIncludeContext({ ...includeContext, warnings: checked })}>
-                  {t('observability.logs.includeWarnings', undefined, 'Warning messages')}
-                </UICheckbox>
-                <UICheckbox checked={includeContext.info} onChange={(checked) => setIncludeContext({ ...includeContext, info: checked })}>
-                  {t('observability.logs.includeInfo', undefined, 'Info-level logs')}
-                </UICheckbox>
-                <UICheckbox checked={includeContext.metadata} onChange={(checked) => setIncludeContext({ ...includeContext, metadata: checked })}>
-                  {t('observability.logs.includeMetadata', undefined, 'Metadata (traceId, executionId, etc.)')}
-                </UICheckbox>
-                <UICheckbox checked={includeContext.stackTraces} onChange={(checked) => setIncludeContext({ ...includeContext, stackTraces: checked })}>
-                  {t('observability.logs.includeStackTraces', undefined, 'Full stack traces')}
-                </UICheckbox>
-              </UISpace>
-            </div>
-          </div>
-
-          {summarizing && (
-            <div style={{ padding: '16px 0' }}>
-              <UISkeleton active lines={4} />
-            </div>
-          )}
-
-          {summaryResult && !summarizing && (
-            <UISpace direction="vertical" size="middle" style={{ width: '100%', marginTop: 16 }}>
-              <div
-                style={{
-                  backgroundColor: 'var(--bg-tertiary)',
-                  borderRadius: 8,
-                  border: '1px solid var(--border-hairline, var(--border-primary))',
-                  padding: '12px 14px',
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 500,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    color: 'var(--text-tertiary)',
-                    marginBottom: 8,
-                  }}
-                >
-                  {t('observability.logs.statisticsHeading', undefined, 'Statistics')}
-                </div>
-                <UIDescriptions column={2} size="small">
-                  <UIDescriptionsItem label={t('observability.logs.totalLogsLabel', undefined, 'Total Logs')}>
-                    {summaryResult.summary.total}
-                  </UIDescriptionsItem>
-                  <UIDescriptionsItem label={t('observability.logs.timeRangeSummaryLabel', undefined, 'Time Range')}>
-                    {summaryResult.summary.timeRange.from && summaryResult.summary.timeRange.to
-                      ? t(
-                          'observability.logs.rangeTo',
-                          { from: summaryResult.summary.timeRange.from, to: summaryResult.summary.timeRange.to },
-                          '{from} to {to}',
-                        )
-                      : t('observability.timeRange.all', undefined, 'All time')}
-                  </UIDescriptionsItem>
-                </UIDescriptions>
-              </div>
-              {summaryResult.aiSummary && (
-                <UIAlert
-                  variant="info"
-                  showIcon
-                  icon={<UIIcon name="RobotOutlined" />}
-                  message={t('observability.logs.aiAnalysis', undefined, 'AI Analysis')}
-                  description={summaryResult.aiSummary}
-                />
-              )}
-              {!summaryResult.aiSummary && summaryResult.message && (
-                <UIAlert message={summaryResult.message} variant="info" showIcon />
-              )}
-            </UISpace>
-          )}
-        </UISpace>
-      </UIModal>
     </UIPage>
   );
 }

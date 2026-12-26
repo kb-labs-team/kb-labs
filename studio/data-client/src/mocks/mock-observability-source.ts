@@ -25,6 +25,7 @@ import type {
   IncidentsListResponse,
   IncidentDetailResponse,
   IncidentAnalysisResponse,
+  StreamConnectionStatus,
 } from '../contracts/observability';
 
 function delay(ms: number): Promise<void> {
@@ -274,8 +275,10 @@ export class MockObservabilitySource implements ObservabilityDataSource {
 
   subscribeToSystemEvents(
     onEvent: (event: SystemEvent) => void,
-    _onError: (error: Error) => void
+    _onError: (error: Error) => void,
+    onStatus?: (status: StreamConnectionStatus) => void,
   ): () => void {
+    onStatus?.('connected');
     // Simulate periodic events in mock mode
     const interval = setInterval(() => {
       const now = Date.now();
@@ -319,14 +322,19 @@ export class MockObservabilitySource implements ObservabilityDataSource {
     // Return cleanup function
     return () => {
       clearInterval(interval);
+      onStatus?.('closed');
     };
   }
 
   subscribeToLogs(
     onLog: (log: LogRecord) => void,
     _onError: (error: Error) => void,
-    filters?: LogQuery
+    filters?: LogQuery,
+    onOpen?: () => void,
+    onStatus?: (status: StreamConnectionStatus) => void,
   ): () => void {
+    onStatus?.('connected');
+    onOpen?.();
     // Simulate periodic log events in mock mode
     let counter = 0;
     const interval = setInterval(() => {
@@ -346,6 +354,7 @@ export class MockObservabilitySource implements ObservabilityDataSource {
     // Return cleanup function
     return () => {
       clearInterval(interval);
+      onStatus?.('closed');
     };
   }
 

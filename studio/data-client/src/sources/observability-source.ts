@@ -19,6 +19,7 @@ import type {
   IncidentsListResponse,
   IncidentDetailResponse,
   IncidentAnalysisResponse,
+  StreamConnectionStatus,
 } from '../contracts/observability';
 
 /**
@@ -50,7 +51,11 @@ export interface ObservabilityDataSource {
    * Subscribe to system events SSE stream
    * Returns cleanup function
    */
-  subscribeToSystemEvents(onEvent: (event: SystemEvent) => void, onError: (error: Error) => void): () => void;
+  subscribeToSystemEvents(
+    onEvent: (event: SystemEvent) => void,
+    onError: (error: Error) => void,
+    onStatus?: (status: StreamConnectionStatus) => void,
+  ): () => void;
 
   /**
    * Query logs with filters
@@ -61,7 +66,13 @@ export interface ObservabilityDataSource {
    * Subscribe to live log stream
    * Returns cleanup function
    */
-  subscribeToLogs(onLog: (log: LogRecord) => void, onError: (error: Error) => void, filters?: LogQuery): () => void;
+  subscribeToLogs(
+    onLog: (log: LogRecord) => void,
+    onError: (error: Error) => void,
+    filters?: LogQuery,
+    onOpen?: () => void,
+    onStatus?: (status: StreamConnectionStatus) => void,
+  ): () => void;
 
   /**
    * Get AI-powered log summarization

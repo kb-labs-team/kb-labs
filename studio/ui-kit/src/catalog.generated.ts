@@ -308,8 +308,16 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "onReset",
         "type": "(() => void) | undefined",
         "required": false,
-        "description": "Optional reset handler rendered inside the mobile filters sheet",
+        "description": "Optional reset handler rendered inside the mobile filters sheet (and on desktop when showDesktopReset is true)",
         "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "showDesktopReset",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Render the reset button inline on desktop when activeFilterCount > 0",
+        "kind": "boolean",
         "options": []
       },
       {
