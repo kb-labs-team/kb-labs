@@ -1,11 +1,39 @@
 import { CONCURRENCY_TTL_ENV } from '@kb-labs/workflow-constants'
 import type { ConcurrencyGroup } from '@kb-labs/workflow-contracts'
-import type { ICache } from '@kb-labs/core-platform'
+import type { BaseDocument, ICache, IDocumentDatabase } from '@kb-labs/core-platform'
 import { withLock } from './lock'
 import type { EngineLogger } from './types'
 
 const DEFAULT_TTL_MS = 1000 * 60 * 30 // 30 minutes
+const LEASE_COLLECTION = 'workflow_concurrency_leases'
 const cacheKeyQueues = new WeakMap<ICache, Map<string, Promise<void>>>()
+
+interface ConcurrencyLeaseDocument extends BaseDocument {
+  group: string
+  owner: string
+  expiresAtMs: number
+}
+
+export function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false
+  }
+  const code = 'code' in error ? (error as { code?: unknown }).code : undefined
+  if (
+    code === 11000
+    || code === '23505'
+    || code === 'SQLITE_CONSTRAINT_UNIQUE'
+    || code === 'SQLITE_CONSTRAINT'
+  ) {
+    return true
+  }
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+  return (
+    message.includes('unique')
+    || message.includes('duplicate')
+    || message.includes('e11000')
+  )
+}
 
 /**
  * Serialize in-process async operations on the same (cache, key) pair.
@@ -55,6 +83,17 @@ export interface AcquireOptions {
   ttlMs?: number
 }
 
+export interface ConcurrencyManagerOptions extends AcquireOptions {
+  /**
+   * Optional authoritative document database for atomic cross-replica leases.
+   * When omitted, lease operations fall back to ICache + in-process key locks
+   * (suitable only for single-process callers or tests without a document database).
+   */
+  docs?: IDocumentDatabase
+  /** Optional namespace prefix for lease group keys when multiple engines share `docs`. */
+  scope?: string
+}
+
 export interface ReplaceConcurrencyResult {
   replaced: boolean
   previousRunId: string | null
@@ -63,22 +102,46 @@ export interface ReplaceConcurrencyResult {
 export class ConcurrencyManager {
   private readonly cache: ICache
   private readonly ttlMs: number
+  private readonly docs?: IDocumentDatabase
+  private readonly scope?: string
+  private leaseCollectionReady: Promise<void> | undefined
 
   constructor(
     cache: ICache,
     private readonly logger: EngineLogger,
-    options: AcquireOptions = {},
+    options: ConcurrencyManagerOptions = {},
   ) {
     this.cache = cache
     this.ttlMs = resolveTtlMs(options.ttlMs)
+    this.docs = options.docs
+    this.scope = options.scope
   }
 
   private lockKey(group: ConcurrencyGroup): string {
     return `kb:concurrency:${group}`
   }
 
+  private leaseKey(group: ConcurrencyGroup): string {
+    return this.scope ? `${this.scope}:${group}` : group
+  }
+
   private queueKey(group: ConcurrencyGroup): string {
     return `kb:concurrency:queue:${group}`
+  }
+
+  private ensureLeaseCollection(): Promise<void> {
+    if (!this.docs) {
+      return Promise.resolve()
+    }
+    this.leaseCollectionReady ??= this.docs
+      .ensureCollection(LEASE_COLLECTION, {
+        indexes: [{ path: 'group', unique: true }],
+      })
+      .catch((error: unknown) => {
+        this.leaseCollectionReady = undefined
+        throw error
+      })
+    return this.leaseCollectionReady
   }
 
   async acquire(
@@ -87,6 +150,39 @@ export class ConcurrencyManager {
     options: AcquireOptions = {},
   ): Promise<boolean> {
     const ttl = resolveTtlMs(options.ttlMs ?? this.ttlMs)
+    if (this.docs) {
+      await this.ensureLeaseCollection()
+      const key = this.leaseKey(group)
+      const nowMs = Date.now()
+      const expiresAtMs = nowMs + ttl
+      let acquired = false
+      try {
+        await this.docs.insertOne<ConcurrencyLeaseDocument>(LEASE_COLLECTION, {
+          group: key,
+          owner: runId,
+          expiresAtMs,
+        })
+        acquired = true
+      } catch (error) {
+        if (!isUniqueConstraintError(error)) {
+          throw error
+        }
+        const taken = await this.docs.updateOne<ConcurrencyLeaseDocument>(
+          LEASE_COLLECTION,
+          { group: key, expiresAtMs: { $lte: nowMs } },
+          { $set: { owner: runId, expiresAtMs } },
+        )
+        acquired = taken !== null
+      }
+      this.logger.debug('Concurrency acquire attempt', {
+        group,
+        runId,
+        acquired,
+      })
+      return acquired
+    }
+
+    // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
     const acquired = await withCacheKeyLock(this.cache, key, () =>
       this.cache.setIfNotExists(key, runId, ttl),
@@ -106,6 +202,47 @@ export class ConcurrencyManager {
     options: AcquireOptions = {},
   ): Promise<boolean> {
     const ttl = resolveTtlMs(options.ttlMs ?? this.ttlMs)
+    if (this.docs) {
+      await this.ensureLeaseCollection()
+      const key = this.leaseKey(group)
+      const expiresAtMs = Date.now() + ttl
+      const renewed = await this.docs.updateOne<ConcurrencyLeaseDocument>(
+        LEASE_COLLECTION,
+        { group: key, owner: runId },
+        { $set: { expiresAtMs } },
+      )
+      let refreshed = renewed !== null
+      if (!refreshed) {
+        const existing = await this.docs.find<ConcurrencyLeaseDocument>(
+          LEASE_COLLECTION,
+          { group: key },
+          { limit: 1 },
+        )
+        if (existing.length === 0) {
+          try {
+            await this.docs.insertOne<ConcurrencyLeaseDocument>(LEASE_COLLECTION, {
+              group: key,
+              owner: runId,
+              expiresAtMs,
+            })
+            refreshed = true
+          } catch (error) {
+            if (!isUniqueConstraintError(error)) {
+              throw error
+            }
+            refreshed = false
+          }
+        }
+      }
+      this.logger.debug('Concurrency lease refresh attempt', {
+        group,
+        runId,
+        refreshed,
+      })
+      return refreshed
+    }
+
+    // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
     const refreshed = await withCacheKeyLock(this.cache, key, async () => {
       const current = await this.cache.get<string>(key)
@@ -134,6 +271,70 @@ export class ConcurrencyManager {
     options: AcquireOptions = {},
   ): Promise<ReplaceConcurrencyResult> {
     const ttl = resolveTtlMs(options.ttlMs ?? this.ttlMs)
+    if (this.docs) {
+      await this.ensureLeaseCollection()
+      const key = this.leaseKey(group)
+      const nowMs = Date.now()
+      const expiresAtMs = nowMs + ttl
+      if (expectedRunId === null) {
+        try {
+          await this.docs.insertOne<ConcurrencyLeaseDocument>(LEASE_COLLECTION, {
+            group: key,
+            owner: nextRunId,
+            expiresAtMs,
+          })
+          this.logger.debug('Concurrency lock acquired via replace', { group, nextRunId })
+          return { replaced: true, previousRunId: null }
+        } catch (error) {
+          if (!isUniqueConstraintError(error)) {
+            throw error
+          }
+        }
+        const taken = await this.docs.updateOne<ConcurrencyLeaseDocument>(
+          LEASE_COLLECTION,
+          { group: key, expiresAtMs: { $lte: nowMs } },
+          { $set: { owner: nextRunId, expiresAtMs } },
+        )
+        if (taken !== null) {
+          this.logger.debug('Concurrency lock acquired via replace', { group, nextRunId })
+          return { replaced: true, previousRunId: null }
+        }
+        const [current] = await this.docs.find<ConcurrencyLeaseDocument>(
+          LEASE_COLLECTION,
+          { group: key },
+          { limit: 1 },
+        )
+        return {
+          replaced: false,
+          previousRunId: current && current.expiresAtMs > nowMs ? current.owner : null,
+        }
+      }
+
+      const swapped = await this.docs.updateOne<ConcurrencyLeaseDocument>(
+        LEASE_COLLECTION,
+        { group: key, owner: expectedRunId },
+        { $set: { owner: nextRunId, expiresAtMs } },
+      )
+      if (swapped !== null) {
+        this.logger.debug('Concurrency lock replaced', {
+          group,
+          previousRunId: expectedRunId,
+          nextRunId,
+        })
+        return { replaced: true, previousRunId: expectedRunId }
+      }
+      const [current] = await this.docs.find<ConcurrencyLeaseDocument>(
+        LEASE_COLLECTION,
+        { group: key },
+        { limit: 1 },
+      )
+      return {
+        replaced: false,
+        previousRunId: current && current.expiresAtMs > nowMs ? current.owner : null,
+      }
+    }
+
+    // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
     const guardKey = `kb:concurrency:lock:${group}`
 
@@ -170,6 +371,20 @@ export class ConcurrencyManager {
   }
 
   async release(group: ConcurrencyGroup, runId: string): Promise<void> {
+    if (this.docs) {
+      await this.ensureLeaseCollection()
+      const key = this.leaseKey(group)
+      const deleted = await this.docs.deleteMany<ConcurrencyLeaseDocument>(
+        LEASE_COLLECTION,
+        { group: key, owner: runId },
+      )
+      if (deleted > 0) {
+        this.logger.debug('Concurrency lock released', { group, runId })
+      }
+      return
+    }
+
+    // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
     await withCacheKeyLock(this.cache, key, async () => {
       const current = await this.cache.get<string>(key)
@@ -181,6 +396,19 @@ export class ConcurrencyManager {
   }
 
   async getActiveRun(group: ConcurrencyGroup): Promise<string | null> {
+    if (this.docs) {
+      await this.ensureLeaseCollection()
+      const key = this.leaseKey(group)
+      const nowMs = Date.now()
+      const [lease] = await this.docs.find<ConcurrencyLeaseDocument>(
+        LEASE_COLLECTION,
+        { group: key, expiresAtMs: { $gt: nowMs } },
+        { limit: 1 },
+      )
+      return lease ? lease.owner : null
+    }
+
+    // ICache fallback when no documentDatabase is configured.
     const key = this.lockKey(group)
     return this.cache.get<string>(key)
   }

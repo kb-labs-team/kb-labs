@@ -72,6 +72,19 @@ export interface IStorage {
   // ============================================================================
 
   /**
+   * Atomically write file contents only if the path does not already exist.
+   * Returns `true` if the object was created, or `false` if it already existed
+   * without overwriting it.
+   *
+   * @param path - File path
+   * @param data - File contents (Buffer or UTF-8 string)
+   *
+   * **Optional:** Callers that require insert-only semantics should feature-detect
+   * this method.
+   */
+  writeIfNotExists?(path: string, data: Buffer | string): Promise<boolean>;
+
+  /**
    * Read file as stream (for large files).
    * @param path - File path
    * @returns Readable stream or null if not found

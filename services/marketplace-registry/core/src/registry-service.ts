@@ -1851,8 +1851,59 @@ export class RegistryService {
         }
       }
 
-      // Re-verify write lock right before writing meta.json in case storage reads stalled.
+      // Re-verify write lock right before writing marker/meta.json in case storage reads stalled.
       await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
+    }
+
+    let wrotePromotionMarkerAtomically = false;
+    if (fence?.promotionMarker && typeof this.storage.writeIfNotExists === 'function') {
+      const markerPath = this.promotionMarkerPath(
+        handle,
+        name,
+        fence.promotionMarker.channel,
+        fence.promotionMarker.nextRevision,
+      );
+      const marker: PromotionMarker = {
+        channel: fence.promotionMarker.channel,
+        revision: fence.promotionMarker.nextRevision,
+        version: fence.promotionMarker.version,
+        integrity: fence.promotionMarker.integrity,
+        updatedAt: fence.promotionMarker.updatedAt,
+        updatedBy: fence.promotionMarker.updatedBy,
+        writeFenceToken: entry._writeFenceToken,
+        writerOwner: fence.writeLock.owner,
+      };
+      const markerContent = Buffer.from(JSON.stringify(marker, null, 2), 'utf8');
+      const created = await this.storage.writeIfNotExists(markerPath, markerContent);
+      if (!created) {
+        const existingMarkerRaw = await this.storage.read(markerPath);
+        let existingWriterOwner: string | undefined;
+        if (existingMarkerRaw) {
+          try {
+            const existingMarker = JSON.parse(existingMarkerRaw.toString('utf8')) as Partial<PromotionMarker>;
+            existingWriterOwner = existingMarker.writerOwner;
+          } catch {
+            existingWriterOwner = undefined;
+          }
+        }
+        if (
+          !existingMarkerRaw ||
+          existingWriterOwner !== fence.writeLock.owner ||
+          !existingMarkerRaw.equals(markerContent)
+        ) {
+          throw Object.assign(
+            new Error(
+              `Channel ${fence.promotionMarker.channel} revision ${fence.promotionMarker.nextRevision} already committed by another writer`,
+            ),
+            {
+              code: 'CHANNEL_REVISION_CONFLICT',
+              statusCode: 409,
+              hint: `Re-read the current ${fence.promotionMarker.channel} channel pointer and retry with the latest expectedRevision.`,
+            },
+          );
+        }
+      }
+      wrotePromotionMarkerAtomically = true;
     }
 
     await this.storage.write(this.metaPath(handle, name), Buffer.from(JSON.stringify(entry, null, 2)));
@@ -1861,7 +1912,7 @@ export class RegistryService {
       // Fail closed before recording promotion commit marker or activating outbox if lock was lost mid-write.
       await this.assertWriteLockHeld(fence.writeLock.lockKey, fence.writeLock.owner);
 
-      if (fence.promotionMarker) {
+      if (fence.promotionMarker && !wrotePromotionMarkerAtomically) {
         const markerPath = this.promotionMarkerPath(
           handle,
           name,

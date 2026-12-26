@@ -769,6 +769,15 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       failMetaWrite = false;
       crashNextActivation = false;
 
+      override async writeIfNotExists(path: string, data: Buffer | string): Promise<boolean> {
+        // Atomic promotion marker is now the commit point written before meta.json;
+        // fail it too when simulating an uncommitted saveEntry() failure.
+        if (this.failMetaWrite && path.includes('/promotions/')) {
+          throw new Error('simulated saveEntry failure');
+        }
+        return super.writeIfNotExists(path, data);
+      }
+
       override async write(path: string, data: Buffer): Promise<void> {
         if (this.failMetaWrite && path.endsWith('/meta.json')) {
           throw new Error('simulated saveEntry failure');
@@ -1764,5 +1773,327 @@ describe('ADR-0069: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       version: '2.0.0',
       revision: 1,
     });
+  });
+
+  // case: S-432.4 (Astra v6 P1-2: atomic insert-only promotion marker creation)
+  it('enforces atomic insert-only semantics in InMemoryStorage.writeIfNotExists', async () => {
+    const storage = new InMemoryStorage();
+    const target = 'marketplace-registry/packages/acme/atomic-pkg/promotions/stable/rev-1.json';
+    const firstPayload = Buffer.from(JSON.stringify({ version: '1.0.0', writerOwner: 'owner-a' }), 'utf8');
+    const secondPayload = JSON.stringify({ version: '2.0.0', writerOwner: 'owner-b' });
+
+    const results = await Promise.all([
+      storage.writeIfNotExists(target, firstPayload),
+      storage.writeIfNotExists(target, secondPayload),
+    ]);
+
+    expect(results).toEqual([true, false]);
+    const stored = await storage.read(target);
+    expect(stored?.toString('utf8')).toBe(firstPayload.toString('utf8'));
+  });
+
+  // case: S-432.4 (Astra v6 P1-2: split-cache race on rev-1 promotion marker with writeIfNotExists)
+  it('elects a single atomic winner for rev-1 promotion marker under split cache', async () => {
+    const backingStorage = new InMemoryStorage();
+    const cacheA = new InMemoryCache();
+    const cacheB = new InMemoryCache();
+
+    let notifyStalled: () => void = () => undefined;
+    const stalled = new Promise<void>((resolve) => {
+      notifyStalled = resolve;
+    });
+    let resumeA: () => void = () => undefined;
+    const allowA = new Promise<void>((resolve) => {
+      resumeA = resolve;
+    });
+
+    const markerPath = 'marketplace-registry/packages/acme/atomic-split-pkg/promotions/stable/rev-1.json';
+    let stallNextMarkerWrite = false;
+    let markerWriteCalls = 0;
+
+    const storageA: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: async (path, data) => {
+        if (stallNextMarkerWrite && path === markerPath) {
+          stallNextMarkerWrite = false;
+          markerWriteCalls += 1;
+          notifyStalled();
+          await allowA;
+        }
+        return backingStorage.writeIfNotExists(path, data);
+      },
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const storageB: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: cacheA,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: cacheB,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('atomic-split-v1');
+    const v2Bytes = Buffer.from('atomic-split-v2');
+    const v1Integrity = sha256Integrity(v1Bytes);
+    const v2Integrity = sha256Integrity(v2Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'atomic-split-pkg', version: '1.0.0', identity: '@acme/atomic-split-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.publish(
+      v2Bytes,
+      {
+        meta: { name: 'atomic-split-pkg', version: '2.0.0', identity: '@acme/atomic-split-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.drainOutbox(async () => undefined);
+
+    // Writer A stalls inside writeIfNotExists right before inserting rev-1.json;
+    // Writer B wins the atomic marker insert and commits meta.json for 2.0.0.
+    stallNextMarkerWrite = true;
+    const promoteA = replicaA.promoteChannel(
+      'acme',
+      'atomic-split-pkg',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'ns-replica-a',
+    );
+    await stalled;
+
+    const committedB = await replicaB.promoteChannel(
+      'acme',
+      'atomic-split-pkg',
+      'stable',
+      { version: '2.0.0', expectedRevision: 0, expectedIntegrity: v2Integrity },
+      'ns-replica-b',
+    );
+    expect(committedB).toMatchObject({ version: '2.0.0', channel: 'stable', revision: 1 });
+
+    // Resuming Writer A must fail with 409 CHANNEL_REVISION_CONFLICT without
+    // overwriting rev-1.json, meta.json, or activating Writer A's outbox event.
+    resumeA();
+    await expect(promoteA).rejects.toMatchObject({
+      code: 'CHANNEL_REVISION_CONFLICT',
+      statusCode: 409,
+    });
+    expect(markerWriteCalls).toBe(1);
+
+    const rawMarker = JSON.parse((await backingStorage.read(markerPath))!.toString('utf8')) as {
+      version: string;
+      revision: number;
+    };
+    expect(rawMarker).toMatchObject({ version: '2.0.0', revision: 1 });
+
+    const rawMeta = JSON.parse(
+      (await backingStorage.read('marketplace-registry/packages/acme/atomic-split-pkg/meta.json'))!.toString('utf8'),
+    ) as { channels?: { stable?: { version: string; revision: number } } };
+    expect(rawMeta.channels?.stable).toMatchObject({ version: '2.0.0', revision: 1 });
+
+    // All 4 read paths agree on the single winner (2.0.0).
+    await cacheA.clear();
+    await cacheB.clear();
+    expect((await replicaA.getEntry('acme', 'atomic-split-pkg'))?.channels?.stable).toMatchObject({
+      version: '2.0.0',
+      revision: 1,
+    });
+    expect(await replicaA.getChannel('acme', 'atomic-split-pkg', 'stable')).toMatchObject({
+      version: '2.0.0',
+      revision: 1,
+    });
+    expect((await replicaA.getChannels('acme', 'atomic-split-pkg')).stable).toMatchObject({
+      version: '2.0.0',
+      revision: 1,
+    });
+    expect(await replicaA.resolveIdentity('@acme/atomic-split-pkg')).toMatchObject({
+      status: 'found',
+      package: { version: '2.0.0', integrity: v2Integrity },
+    });
+
+    // Only Writer B's promotion event enters the outbox.
+    const pending = await replicaB.listPendingOutbox();
+    expect(pending.map(r => r.idempotencyKey)).toEqual([
+      'promote:acme/atomic-split-pkg@2.0.0:stable:rev1',
+    ]);
+  });
+
+  // case: S-432.4 (Astra v6 P1-2: direct concurrent marker-write race after stalling A right before meta.json)
+  it('prevents a stalled marker winner from losing rev-1.json or admitting a second promotion under split cache', async () => {
+    const backingStorage = new InMemoryStorage();
+    const cacheA = new InMemoryCache();
+    const cacheB = new InMemoryCache();
+
+    let notifyStalledBeforeMeta: () => void = () => undefined;
+    const stalledBeforeMeta = new Promise<void>((resolve) => {
+      notifyStalledBeforeMeta = resolve;
+    });
+    let resumeMeta: () => void = () => undefined;
+    const allowMeta = new Promise<void>((resolve) => {
+      resumeMeta = resolve;
+    });
+
+    let stallNextMetaWrite = false;
+    const storageA: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: async (path, data) => {
+        if (stallNextMetaWrite && path.endsWith('/meta.json')) {
+          stallNextMetaWrite = false;
+          notifyStalledBeforeMeta();
+          await allowMeta;
+        }
+        await backingStorage.write(path, data);
+      },
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+    const storageB: IStorage = {
+      read: (path) => backingStorage.read(path),
+      write: (path, data) => backingStorage.write(path, data),
+      writeIfNotExists: (path, data) => backingStorage.writeIfNotExists(path, data),
+      delete: (path) => backingStorage.delete(path),
+      list: (prefix) => backingStorage.list(prefix),
+      exists: (path) => backingStorage.exists(path),
+    };
+
+    const replicaA = new RegistryService({
+      storage: storageA,
+      cache: cacheA,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+    const replicaB = new RegistryService({
+      storage: storageB,
+      cache: cacheB,
+      logger: noopLogger,
+      baseUrl: 'http://localhost:5071',
+      siteUrl: 'https://kblabs.ru',
+    });
+
+    const v1Bytes = Buffer.from('winner-before-meta-v1');
+    const v2Bytes = Buffer.from('winner-before-meta-v2');
+    const v1Integrity = sha256Integrity(v1Bytes);
+    const v2Integrity = sha256Integrity(v2Bytes);
+
+    await replicaA.publish(
+      v1Bytes,
+      {
+        meta: { name: 'winner-before-meta-pkg', version: '1.0.0', identity: '@acme/winner-before-meta-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.publish(
+      v2Bytes,
+      {
+        meta: { name: 'winner-before-meta-pkg', version: '2.0.0', identity: '@acme/winner-before-meta-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'candidate',
+      },
+      'acme',
+      'ns-acme',
+    );
+    await replicaA.drainOutbox(async () => undefined);
+
+    // Writer A atomically wins rev-1.json (1.0.0) and stalls right before meta.json.
+    stallNextMetaWrite = true;
+    const promoteA = replicaA.promoteChannel(
+      'acme',
+      'winner-before-meta-pkg',
+      'stable',
+      { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+      'ns-replica-a',
+    );
+    await stalledBeforeMeta;
+
+    // Writer B attempts rev-1 (2.0.0) and is rejected immediately by the atomic marker.
+    await expect(
+      replicaB.promoteChannel(
+        'acme',
+        'winner-before-meta-pkg',
+        'stable',
+        { version: '2.0.0', expectedRevision: 0, expectedIntegrity: v2Integrity },
+        'ns-replica-b',
+      ),
+    ).rejects.toMatchObject({
+      code: 'CHANNEL_REVISION_CONFLICT',
+      statusCode: 409,
+    });
+
+    // Even direct writeIfNotExists by another writer cannot overwrite rev-1.json.
+    const markerPath = 'marketplace-registry/packages/acme/winner-before-meta-pkg/promotions/stable/rev-1.json';
+    expect(await backingStorage.writeIfNotExists(markerPath, JSON.stringify({ version: '2.0.0' }))).toBe(false);
+
+    // Writer A resumes and completes cleanly.
+    resumeMeta();
+    expect(await promoteA).toMatchObject({ version: '1.0.0', channel: 'stable', revision: 1 });
+
+    const rawMarker = JSON.parse((await backingStorage.read(markerPath))!.toString('utf8')) as { version: string };
+    expect(rawMarker.version).toBe('1.0.0');
+    const rawMeta = JSON.parse(
+      (await backingStorage.read('marketplace-registry/packages/acme/winner-before-meta-pkg/meta.json'))!.toString('utf8'),
+    ) as { channels?: { stable?: { version: string; revision: number } } };
+    expect(rawMeta.channels?.stable).toMatchObject({ version: '1.0.0', revision: 1 });
+
+    await cacheA.clear();
+    await cacheB.clear();
+    expect((await replicaA.getEntry('acme', 'winner-before-meta-pkg'))?.channels?.stable).toMatchObject({
+      version: '1.0.0',
+      revision: 1,
+    });
+    expect(await replicaA.getChannel('acme', 'winner-before-meta-pkg', 'stable')).toMatchObject({
+      version: '1.0.0',
+      revision: 1,
+    });
+    expect((await replicaA.getChannels('acme', 'winner-before-meta-pkg')).stable).toMatchObject({
+      version: '1.0.0',
+      revision: 1,
+    });
+    expect(await replicaA.resolveIdentity('@acme/winner-before-meta-pkg')).toMatchObject({
+      status: 'found',
+      package: { version: '1.0.0', integrity: v1Integrity },
+    });
+
+    const pending = await replicaA.listPendingOutbox();
+    expect(pending.map(r => r.idempotencyKey)).toEqual([
+      'promote:acme/winner-before-meta-pkg@1.0.0:stable:rev1',
+    ]);
   });
 });

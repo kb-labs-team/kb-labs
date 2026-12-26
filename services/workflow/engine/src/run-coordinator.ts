@@ -8,7 +8,7 @@ import type {
 } from '@kb-labs/workflow-contracts'
 import type { ICache } from '@kb-labs/core-platform'
 import type { StateStore } from './state-store'
-import { withCacheKeyLock, type ConcurrencyManager } from './concurrency-manager'
+import { isUniqueConstraintError, withCacheKeyLock, type ConcurrencyManager } from './concurrency-manager'
 import type {
   EngineLogger,
   CreateRunInput,
@@ -24,32 +24,13 @@ const ADMISSION_POLL_BASE_MS = 10
 const ADMISSION_POLL_MAX_MS = 100
 const ADMISSION_CLAIM_MAX_RETRIES = 3
 const CANCEL_REPLACE_MAX_ATTEMPTS = 5
+const UNRESOLVED_OWNER_POLL_MAX_ATTEMPTS = 10
+const UNRESOLVED_OWNER_POLL_INTERVAL_MS = 15
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms)
   })
-}
-
-function isUniqueConstraintError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    return false
-  }
-  const code = 'code' in error ? (error as { code?: unknown }).code : undefined
-  if (
-    code === 11000
-    || code === '23505'
-    || code === 'SQLITE_CONSTRAINT_UNIQUE'
-    || code === 'SQLITE_CONSTRAINT'
-  ) {
-    return true
-  }
-  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
-  return (
-    message.includes('unique')
-    || message.includes('duplicate')
-    || message.includes('e11000')
-  )
 }
 
 export interface SubmitAutomationHooks {
@@ -402,23 +383,63 @@ export class RunCoordinator {
 
     for (let attempt = 0; attempt < CANCEL_REPLACE_MAX_ATTEMPTS; attempt += 1) {
       if (targetRunId) {
-        if (admissionKey) {
-          const targetRun = await this.stateStore.getRun(targetRunId)
-          if (targetRun && targetRun.metadata?.admissionKey === admissionKey) {
-            return { reusedRun: targetRun }
+        const activeTargetId = targetRunId
+        let targetRun = await this.stateStore.getRun(activeTargetId)
+        if (!targetRun) {
+          let ownerChanged = false
+          for (let waitAttempt = 0; waitAttempt < UNRESOLVED_OWNER_POLL_MAX_ATTEMPTS; waitAttempt += 1) {
+            if (admissionKey) {
+              const byAdmission = await this.stateStore.findRunByAdmissionKey(admissionKey)
+              if (byAdmission) {
+                return { reusedRun: byAdmission }
+              }
+            }
+            await sleep(UNRESOLVED_OWNER_POLL_INTERVAL_MS)
+            targetRun = await this.stateStore.getRun(activeTargetId)
+            if (targetRun) {
+              break
+            }
+            if (admissionKey) {
+              const byAdmission = await this.stateStore.findRunByAdmissionKey(admissionKey)
+              if (byAdmission) {
+                return { reusedRun: byAdmission }
+              }
+            }
+            const currentOwner = await this.concurrencyManager.getActiveRun(group)
+            if (currentOwner !== activeTargetId) {
+              targetRunId = currentOwner
+              ownerChanged = true
+              break
+            }
+          }
+          if (ownerChanged) {
+            continue
+          }
+          if (!targetRun) {
+            const currentOwner = await this.concurrencyManager.getActiveRun(group)
+            if (currentOwner === activeTargetId) {
+              throw new Error(
+                `Concurrency owner ${activeTargetId} is unresolved; refusing destructive cancel-in-progress`,
+              )
+            }
+            targetRunId = currentOwner
+            continue
           }
         }
-        if (!cancelledIds.has(targetRunId)) {
-          await hooks?.onCancelRun?.(targetRunId)
-          cancelledIds.add(targetRunId)
+        if (admissionKey && targetRun.metadata?.admissionKey === admissionKey) {
+          return { reusedRun: targetRun }
+        }
+        if (!cancelledIds.has(activeTargetId)) {
+          await hooks?.onCancelRun?.(activeTargetId)
+          cancelledIds.add(activeTargetId)
         }
         const replaced = await this.concurrencyManager.replace(
           group,
-          targetRunId,
+          activeTargetId,
           nextRunId,
         )
         if (replaced.replaced) {
-          return { cancelledRunId: replaced.previousRunId ?? targetRunId }
+          return { cancelledRunId: replaced.previousRunId ?? activeTargetId }
         }
         targetRunId = replaced.previousRunId
         continue

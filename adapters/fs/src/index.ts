@@ -222,6 +222,59 @@ export class FilesystemStorageAdapter implements IStorage {
     }
   }
 
+  /**
+   * Atomically create a file only if it does not already exist (`O_CREAT | O_EXCL | O_WRONLY`).
+   * Returns `true` if created, or `false` if the file already existed without overwriting it.
+   */
+  async writeIfNotExists(filepath: string, data: Buffer | string): Promise<boolean> {
+    const absolutePath = this.resolvePath(filepath);
+    await this.assertRealpathContained(absolutePath, filepath);
+    const directory = path.dirname(absolutePath);
+
+    await fs.ensureDir(directory);
+    await this.assertRealpathContained(absolutePath, filepath);
+
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let created = false;
+    let committed = false;
+    try {
+      fileHandle = await open(absolutePath, "wx");
+      created = true;
+      await fileHandle.writeFile(buffer);
+      await fileHandle.sync();
+      await fileHandle.close();
+      fileHandle = undefined;
+      committed = true;
+
+      let currentDirectory = directory;
+      while (true) {
+        const directoryHandle = await open(currentDirectory, "r");
+        try {
+          await directoryHandle.sync();
+        } finally {
+          await directoryHandle.close();
+        }
+        if (currentDirectory === this.baseDir) { break; }
+        currentDirectory = path.dirname(currentDirectory);
+      }
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" && !created) {
+        return false;
+      }
+      throw error;
+    } finally {
+      try {
+        await fileHandle?.close();
+      } finally {
+        if (created && !committed) {
+          await fs.unlink(absolutePath).catch(() => undefined);
+        }
+      }
+    }
+  }
+
   async delete(filepath: string): Promise<void> {
     const absolutePath = this.resolvePath(filepath);
     await this.assertRealpathContained(absolutePath, filepath);
