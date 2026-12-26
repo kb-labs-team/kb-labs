@@ -114,6 +114,9 @@ function PermissionCheck({
   fallback?: ReactNode;
 }) {
   const auth = useAuth();
+  if (auth.status === 'authenticated' && auth.isProjectPermissionsLoading) {
+    return null;
+  }
   const allowed =
     auth.permissions.has(WILDCARD_PERMISSION) || auth.permissions.has(permission as Permission);
 

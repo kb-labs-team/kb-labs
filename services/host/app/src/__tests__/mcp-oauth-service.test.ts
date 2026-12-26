@@ -129,6 +129,7 @@ async function startMockOAuthServer() {
 }
 
 describe("McpOAuthService (ADR-0069 / S-437)", () => {
+  // case: S-437.1, S-437.3
   it("completes PKCE S256 flow with Client ID Metadata Document, enforces single-use state & session/issuer checks, locks refresh, and disconnects cleanly", async () => {
     const root = await makeTempDir();
     const mock = await startMockOAuthServer();

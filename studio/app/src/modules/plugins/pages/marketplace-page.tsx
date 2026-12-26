@@ -4,13 +4,14 @@ import { UIButton, UIIcon, UIInput, UIPage, UIPageHeader, UISegmented, UISelect 
 import { MarketplaceInstalled } from '../components/marketplace-installed';
 import { MarketplaceDiscover } from '../components/marketplace-discover';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { getKindDescriptor, parseKindFilter, type SourceFilter } from '../model/marketplace-catalog';
+import { canManagePackage } from '../model/marketplace-access';
+import { parseKindFilter, type SourceFilter } from '../model/marketplace-catalog';
 import styles from '../components/marketplace.module.css';
 
 export function PluginsPage() {
   const { t } = useLocale();
   const auth = useAuth();
-  const canInstallPlugin = auth.status === 'authenticated' && auth.permissions.has(getKindDescriptor('plugin').writePermission);
+  const canInstallPlugin = canManagePackage(auth, 'plugin');
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const tab = params.get('tab') === 'discover' ? 'discover' : 'installed';

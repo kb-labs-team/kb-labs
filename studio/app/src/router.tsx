@@ -689,7 +689,7 @@ function Layout() {
 
 function McpAccessGuard({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
-  if (auth.status === 'loading') {
+  if (auth.status === 'loading' || (auth.status === 'authenticated' && auth.isProjectPermissionsLoading)) {
     return null;
   }
   const access = getStudioAccess(auth);

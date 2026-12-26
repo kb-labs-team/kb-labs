@@ -23,7 +23,7 @@ import {
   packageDisplayName,
   type KindFilter,
 } from '../model/marketplace-catalog';
-import { PackageRow, resolvePackageIcon } from './marketplace-package-row';
+import { PackageRow, PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import {
   canOpenPluginSettings,
   resolveEffectivePluginSettingsMeta,
@@ -273,15 +273,22 @@ function InstalledMcpServers({ query }: { query: string }) {
       ) : (
         <div className={styles.rows}>
           {servers.map((server) => (
-            <div key={server.id} className={styles.row}>
+            <article key={server.id} className={styles.row}>
+              <PackageMark kind="mcp-server" name={server.name} icon="plug" />
               <div className={styles.rowIdentity}>
                 <span className={styles.name}>{server.name}</span>
-                <code>{server.id} · {server.transport.toUpperCase()}</code>
+                <code>{server.id}</code>
               </div>
-              <Link className={styles.directInstall} to="/admin/platform/mcp">
-                {t('plugins.common.manage', undefined, 'Manage')}
-              </Link>
-            </div>
+              <div className={styles.rowMeta}>
+                <span>{server.transport.toUpperCase()}</span>
+                {server.auth?.type === 'oauth' && <span className={styles.rowSource}>OAuth 2.1</span>}
+              </div>
+              <div className={styles.rowActions}>
+                <Link className={styles.directInstall} to="/admin/platform/mcp">
+                  {t('plugins.common.manage', undefined, 'Manage')}
+                </Link>
+              </div>
+            </article>
           ))}
         </div>
       )}

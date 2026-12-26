@@ -32,6 +32,7 @@ import {
 import {
   useDisconnectMcpOAuth,
   usePlatformMcpServers,
+  useProjects,
   useRemovePlatformMcpServer,
   useSavePlatformMcpServer,
   useStartMcpOAuth,
@@ -90,6 +91,8 @@ export function AccountConnectionsPage() {
   const userScopeKey = auth.user ? `${auth.user.tenantId ?? ''}:${auth.user.userId ?? ''}` : 'anon';
   const sources = useDataSources();
   const { projectId } = useProjectContext();
+  const projectsQuery = useProjects(sources.projects);
+  const currentProject = (projectsQuery.data ?? []).find((p) => p.id === projectId);
   const [searchParams, setSearchParams] = useSearchParams();
   const mcpQuery = usePlatformMcpServers(sources.platform, 'user', projectId, userScopeKey);
   const saveMutation = useSavePlatformMcpServer(sources.platform);
@@ -397,7 +400,7 @@ export function AccountConnectionsPage() {
         )}
         actions={
           projectId && policyAllowed ? (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className={styles.headerActions}>
               <UIButton onClick={() => setImportOpen(true)}>
                 {t('admin.mcp.importButton', undefined, 'Import mcp.json')}
               </UIButton>
@@ -408,6 +411,18 @@ export function AccountConnectionsPage() {
           ) : undefined
         }
       />
+
+      {projectId && (
+        <div className={styles.scopeBar}>
+          <UITag>
+            {t(
+              'admin.mcp.scopeProject',
+              { project: currentProject?.name ?? projectId },
+              `Project: ${currentProject?.name ?? projectId}`,
+            )}
+          </UITag>
+        </div>
+      )}
 
       {!projectId ? (
         <section className={styles.panel}>
@@ -454,16 +469,6 @@ export function AccountConnectionsPage() {
         </section>
       ) : (
         <>
-          {sharedServerIds.length > 0 && (
-            <p className={styles.reservedNote}>
-              {t(
-                'settings.connections.reservedIdsLabel',
-                { ids: sharedServerIds.join(', ') },
-                `Reserved shared IDs (cannot be overridden): ${sharedServerIds.join(', ')}`,
-              )}
-            </p>
-          )}
-
           <section className={styles.panel}>
             {servers.length === 0 ? (
               <div className={styles.emptyState}>
@@ -535,7 +540,12 @@ export function AccountConnectionsPage() {
                           ? t('settings.connections.disable', undefined, 'Disable')
                           : t('settings.connections.enable', undefined, 'Enable')}
                       </UIButton>
-                      <UIButton variant="text" size="small" danger onClick={() => setRemoveTarget(server)}>
+                      <UIButton
+                        variant="text"
+                        size="small"
+                        className={styles.quietDangerBtn}
+                        onClick={() => setRemoveTarget(server)}
+                      >
                         {t('settings.connections.remove', undefined, 'Remove')}
                       </UIButton>
                     </div>
@@ -544,6 +554,21 @@ export function AccountConnectionsPage() {
               </ul>
             )}
           </section>
+
+          {sharedServerIds.length > 0 && (
+            <details className={styles.reservedDetails}>
+              <summary className={styles.reservedSummary}>
+                {t('admin.mcp.reservedIdsToggle', { count: sharedServerIds.length }, `Reserved shared server IDs (${sharedServerIds.length})`)}
+              </summary>
+              <p className={styles.reservedNote}>
+                {t(
+                  'settings.connections.reservedIdsLabel',
+                  { ids: sharedServerIds.join(', ') },
+                  `Reserved shared IDs (cannot be overridden): ${sharedServerIds.join(', ')}`,
+                )}
+              </p>
+            </details>
+          )}
         </>
       )}
 
@@ -561,9 +586,14 @@ export function AccountConnectionsPage() {
             <UIButton variant="default" onClick={handleRequestTest} loading={testMutation.isPending}>
               {t('settings.connections.testConnection', undefined, 'Test connection')}
             </UIButton>
-            <UIButton variant="primary" onClick={() => void handleSave()} loading={saveMutation.isPending}>
-              {t('settings.connections.saveServer', undefined, 'Save server')}
-            </UIButton>
+            <div className={styles.drawerFooterGroup}>
+              <UIButton variant="default" onClick={() => setDrawerOpen(false)}>
+                {t('common.cancel', undefined, 'Cancel')}
+              </UIButton>
+              <UIButton variant="primary" onClick={() => void handleSave()} loading={saveMutation.isPending}>
+                {t('settings.connections.saveServer', undefined, 'Save server')}
+              </UIButton>
+            </div>
           </div>
         }
       >
@@ -599,6 +629,7 @@ export function AccountConnectionsPage() {
           <UIField label={t('settings.connections.transportLabel', undefined, 'Transport')} htmlFor="conn-transport">
             <UISelect
               id="conn-transport"
+              fullWidth
               value={draft.transport}
               onChange={(value) => setDraft((prev) => ({ ...prev, transport: value as PlatformMcpServerConfig['transport'] }))}
               options={[
@@ -641,6 +672,7 @@ export function AccountConnectionsPage() {
               <UIField label={t('admin.mcp.authTypeLabel', undefined, 'Authentication')} htmlFor="conn-auth-type">
                 <UISelect
                   id="conn-auth-type"
+                  fullWidth
                   value={draft.auth?.type ?? 'none'}
                   onChange={(value) =>
                     setDraft((prev) => ({

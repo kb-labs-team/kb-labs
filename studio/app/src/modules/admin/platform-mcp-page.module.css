@@ -377,6 +377,78 @@
   justify-content: space-between;
   gap: 16px;
   padding: 14px 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.domainsRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.domainsInputWrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.enabledControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.enabledLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.quietDangerBtn {
+  color: var(--text-secondary) !important;
+}
+
+.quietDangerBtn:hover,
+.quietDangerBtn:focus-visible {
+  color: var(--error, #ef4444) !important;
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.drawerFooterGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.formErrorBox {
+  margin-bottom: 12px;
+}
+
+.monoTextarea {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.discoverySection {
+  margin-top: 16px;
+}
+
+.discoveryErrorBox {
+  margin-top: 14px;
 }
 
 .proposalItem {
@@ -446,6 +518,25 @@
 
   .endpointChip {
     width: 100%;
+  }
+
+  .headerActions :global(.ant-btn),
+  .drawerFooter :global(.ant-btn) {
+    min-height: 40px;
+  }
+
+  .drawerFooter {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .drawerFooterGroup {
+    justify-content: flex-end;
+  }
+
+  .domainsRow {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .endpointChipUrl {

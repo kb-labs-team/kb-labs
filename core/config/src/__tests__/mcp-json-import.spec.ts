@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMcpJsonImport } from '../mcp-json-import.js';
 
 describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
+  // case: S-438.1
   it('parses Cursor/Claude mcpServers and VS Code servers formats and maps streamable-http', () => {
     const cursorJson = JSON.stringify({
       mcpServers: {
@@ -47,6 +48,7 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
     expect(res2.entries[0]?.id).toBe('context7');
   });
 
+  // case: S-438.2
   it('rejects plaintext secrets without echoing the secret value', () => {
     const secret = 'sk-super-secret-value-1234567890abcdef';
     const raw = JSON.stringify({
@@ -76,6 +78,7 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
     ]);
   });
 
+  // case: S-438.3
   it('enforces securedMode, allowedDomains, and forbids Host refs in user scope', () => {
     const raw = JSON.stringify({
       mcpServers: {

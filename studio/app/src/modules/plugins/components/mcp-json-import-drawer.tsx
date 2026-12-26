@@ -23,6 +23,7 @@ import {
 } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
+import styles from './mcp-json-import-drawer.module.css';
 
 export interface McpJsonImportDrawerProps {
   open: boolean;
@@ -53,8 +54,10 @@ export function McpJsonImportDrawer({
   const sources = useDataSources();
   const previewMutation = usePreviewMcpJsonImport(sources.platform);
   const importMutation = useImportMcpJson(sources.platform);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const [jsonText, setJsonText] = React.useState('');
+  const [selectedFileName, setSelectedFileName] = React.useState<string | null>(null);
   const [preview, setPreview] = React.useState<PlatformMcpJsonImportPreview | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -62,6 +65,10 @@ export function McpJsonImportDrawer({
     if (!open) {
       setPreview(null);
       setError(null);
+      setSelectedFileName(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   }, [open]);
 
@@ -73,10 +80,18 @@ export function McpJsonImportDrawer({
     try {
       const content = await file.text();
       setJsonText(content);
+      setSelectedFileName(file.name);
       setPreview(null);
       setError(null);
     } catch {
       setError(t('admin.mcp.importReadError', undefined, 'Could not read the selected file.'));
+    }
+  };
+
+  const handleClearFile = () => {
+    setSelectedFileName(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
     }
   };
 
@@ -135,7 +150,7 @@ export function McpJsonImportDrawer({
       title={t('admin.mcp.importTitle', undefined, 'Import from mcp.json')}
       width={560}
       footer={
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <div className={styles.footer}>
           <UIButton onClick={onClose}>
             {t('common.cancel', undefined, 'Cancel')}
           </UIButton>
@@ -156,27 +171,50 @@ export function McpJsonImportDrawer({
         </div>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+      <div className={styles.body}>
+        <p className={styles.description}>
           {t(
             'admin.mcp.importDescription',
             undefined,
-            'Supports Cursor/Claude ({ mcpServers }) and VS Code ({ servers }) formats. Plaintext secrets are rejected automatically without being echoed.',
+            'Supports Cursor/Claude (mcpServers) and VS Code (servers) formats. Plaintext secrets are rejected automatically without being echoed.',
           )}
         </p>
 
         <UIField label={t('admin.mcp.importFileLabel', undefined, 'JSON file (optional)')}>
-          <input
-            type="file"
-            accept=".json,application/json"
-            onChange={(e) => void handleFileChange(e)}
-            aria-label={t('admin.mcp.importFileLabel', undefined, 'JSON file (optional)')}
-          />
+          <div className={styles.fileRow}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className={styles.hiddenFileInput}
+              onChange={(e) => void handleFileChange(e)}
+              aria-label={t('admin.mcp.importFileLabel', undefined, 'JSON file (optional)')}
+            />
+            <UIButton
+              size="small"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {t('admin.mcp.importChooseFile', undefined, 'Choose JSON file')}
+            </UIButton>
+            {selectedFileName ? (
+              <>
+                <span className={styles.fileName}>{selectedFileName}</span>
+                <UIButton size="small" variant="text" onClick={handleClearFile}>
+                  {t('admin.mcp.importClearFile', undefined, 'Clear')}
+                </UIButton>
+              </>
+            ) : (
+              <span className={styles.fileEmpty}>
+                {t('admin.mcp.importNoFile', undefined, 'No file selected')}
+              </span>
+            )}
+          </div>
         </UIField>
 
         <UIField label={t('admin.mcp.importTextareaLabel', undefined, 'mcp.json contents')}>
           <UIInputTextArea
             rows={10}
+            className={styles.jsonInput}
             value={jsonText}
             onChange={(e) => {
               setJsonText(e.target.value);
@@ -189,10 +227,10 @@ export function McpJsonImportDrawer({
         {error && <UIAlert variant="error" showIcon message={error} />}
 
         {preview && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className={styles.previewSection} data-testid="mcp-import-preview-list">
             {preview.entries.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
+              <div className={styles.previewGroup}>
+                <div className={styles.previewHeading}>
                   {t(
                     'admin.mcp.importReadyHeading',
                     { count: preview.entries.length, format: preview.format ?? 'json' },
@@ -200,24 +238,14 @@ export function McpJsonImportDrawer({
                   )}
                 </div>
                 {preview.entries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 12px',
-                      border: '1px solid var(--border-primary)',
-                      borderRadius: 8,
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>{entry.name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>
+                  <div key={entry.id} className={styles.previewCard}>
+                    <div className={styles.previewCardInfo}>
+                      <div className={styles.previewCardName}>{entry.name}</div>
+                      <div className={styles.previewCardMeta}>
                         {entry.id} · {entry.url ?? entry.command}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <div className={styles.previewBadges}>
                       <UITag>{entry.transport.toUpperCase()}</UITag>
                       {entry.auth?.type === 'oauth' && <UITag>OAuth 2.1</UITag>}
                     </div>
@@ -236,10 +264,10 @@ export function McpJsonImportDrawer({
                   `${preview.issues.length} issue(s) found`,
                 )}
                 description={
-                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                  <ul className={styles.issuesList}>
                     {preview.issues.map((issue, idx) => (
                       <li key={`${issue.serverId ?? 'root'}-${issue.field ?? idx}`}>
-                        {issue.serverId ? <strong>{issue.serverId}: </strong> : null}
+                        {issue.serverId ? <code className={styles.issueCode}>{issue.serverId}</code> : null}
                         {t(`plugins.mcpImport.issues.${issue.code}`, undefined, issue.message)}
                       </li>
                     ))}

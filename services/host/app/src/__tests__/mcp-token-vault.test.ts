@@ -40,6 +40,7 @@ const bobIdentity: McpOAuthGrantIdentity = {
 const FP = "a".repeat(64);
 
 describe("McpTokenVault (ADR-0069 / S-437)", () => {
+  // case: S-437.2
   it("encrypts grants at rest, supports versioned key rotation, and fails on tampered AAD or slot swap", async () => {
     const root = await makeTempDir();
     const keyV1 = randomBytes(32).toString("base64");
@@ -115,6 +116,7 @@ describe("McpTokenVault (ADR-0069 / S-437)", () => {
     });
   });
 
+  // case: S-437.2
   it("fails closed in secured mode without key, refuses missing local key regeneration, and rejects corrupt schema", async () => {
     const root = await makeTempDir();
     const securedNoKey = new McpTokenVault({ platformRoot: root, securedMode: true, env: {} });
@@ -168,6 +170,7 @@ describe("McpTokenVault (ADR-0069 / S-437)", () => {
     ).rejects.toMatchObject({ code: "KB_MCP_VAULT_KEY_MISSING" });
   });
 
+  // case: S-437.3
   it("prevents refresh -> disconnect -> reconnect ABA race via generation+revision checks (Astra P1-6)", async () => {
     const root = await makeTempDir();
     const key = randomBytes(32).toString("base64");

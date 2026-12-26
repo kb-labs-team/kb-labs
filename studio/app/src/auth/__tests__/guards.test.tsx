@@ -131,6 +131,22 @@ describe('RequirePermission', () => {
     expect(screen.queryByTestId('login-page')).toBeNull();
   });
 
+  it('renders null while project permissions are loading (no false 403 flash on cold load)', () => {
+    const auth = makeAuth({
+      status: 'authenticated',
+      permissions: new Set(),
+      isProjectPermissionsLoading: true,
+    });
+    renderWithAuth(
+      <RequirePermission permission="platform-settings:read">
+        <div data-testid="child">Admin area</div>
+      </RequirePermission>,
+      auth,
+    );
+    expect(screen.queryByTestId('child')).toBeNull();
+    expect(screen.queryByTestId('forbidden-page')).toBeNull();
+  });
+
   it('redirects to /login when anonymous (RequireAuth wraps RequirePermission)', async () => {
     const auth = makeAuth({ status: 'anonymous', user: undefined, permissions: new Set() });
     renderWithAuth(

@@ -11,6 +11,7 @@ afterEach(async () => {
 });
 
 describe("createChildProcessLauncher env stripping (ADR-0069 / S-437.4)", () => {
+  // case: S-437.4
   it("strips KB_MCP_VAULT_* and KB_MCP_OAUTH_CLIENTS_JSON from child project-runtime env", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "kb-launcher-env-"));
     tempDirs.push(dir);

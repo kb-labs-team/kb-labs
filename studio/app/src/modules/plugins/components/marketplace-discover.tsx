@@ -25,6 +25,7 @@ import {
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
 import { McpCatalogConnectDrawer } from './mcp-catalog-connect-drawer';
 import { permissionLabels } from '../model/marketplace-permissions';
+import { canManagePackage, canWritePlatformMcp, canWriteProjectMcp } from '../model/marketplace-access';
 import { PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import styles from './marketplace.module.css';
 
@@ -154,7 +155,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     const registered = item.kind === 'plugin' ? studioRegistry.plugins.find(plugin => plugin.pluginId === item.identity) : undefined;
     const page = entry?.enabled ? registered?.pages.find(page => !page.route.includes(':')) : undefined;
     const icon = resolvePackageIcon(item.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
-    const permitted = auth.status === 'authenticated' && auth.permissions.has(descriptor.writePermission);
+    const permitted = canManagePackage(auth, item.kind);
     const available = item.kind === 'plugin'
       ? installedPlugins.isSuccess || installedPlatformPlugins.isSuccess
       : installedAdapters.isSuccess;
@@ -254,25 +255,28 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
         </div>
       )}
       {mcpEntries.length > 0 && (
-        <div className={styles.grid} aria-label={t('plugins.mcpCatalog.regionAria', undefined, 'MCP servers catalog')}>
+        <div className={`${styles.grid} ${items.length > 0 ? styles.mcpGridSpacing : ''}`} aria-label={t('plugins.mcpCatalog.regionAria', undefined, 'MCP servers catalog')}>
           {mcpEntries.map((entry) => {
-            const canWrite =
-              auth.status === 'authenticated'
-              && (auth.permissions.has('plugins:write') || auth.permissions.has('platform-settings:write'));
+            const canWrite = canWriteProjectMcp(auth) || canWritePlatformMcp(auth);
+            const localizedDesc = t(`plugins.mcpCatalog.curated.${entry.id}`, undefined, entry.description);
+            const sourceLabel = entry.sourceId === 'curated'
+              ? t('plugins.mcpCatalog.sourceCurated', undefined, entry.sourceLabel)
+              : entry.sourceLabel;
             return (
               <article className={styles.card} key={`mcp:${entry.id}`}>
                 <div className={styles.cardHeader}>
+                  <PackageMark kind="mcp-server" name={entry.name} icon="plug" />
                   <div className={styles.rowIdentity}>
                     <span className={styles.name}>{entry.name}</span>
                     <code>{entry.publisher} · {entry.transport.toUpperCase()}</code>
                   </div>
                 </div>
-                <p className={styles.description}>{entry.description}</p>
+                <p className={styles.description}>{localizedDesc}</p>
                 <div className={styles.cardFooter}>
                   <div className={styles.meta}>
                     <span>{t('plugins.kind.mcpServer', undefined, 'MCP server')}</span>
                     {entry.auth.type === 'oauth' && <span>OAuth 2.1</span>}
-                    <span>{entry.sourceLabel}</span>
+                    <span>{sourceLabel}</span>
                   </div>
                   <UIButton
                     size="small"

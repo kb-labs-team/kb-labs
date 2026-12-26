@@ -28,8 +28,10 @@ import {
 } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useAuth } from '@/auth/auth-provider';
+import { canWritePlatformMcp, canWriteProjectMcp } from '../model/marketplace-access';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
+import styles from './mcp-catalog-connect-drawer.module.css';
 
 export interface McpCatalogConnectDrawerProps {
   entry: PlatformMcpCatalogEntry | null;
@@ -45,8 +47,8 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
   const proposalMutation = useCreatePlatformMcpProposal(sources.platform);
   const startOAuthMutation = useStartMcpOAuth(sources.platform);
 
-  const canWritePlatform = auth.status === 'authenticated' && auth.permissions.has('platform-settings:write');
-  const canWriteProject = auth.status === 'authenticated' && auth.permissions.has('plugins:write');
+  const canWritePlatform = canWritePlatformMcp(auth);
+  const canWriteProject = canWriteProjectMcp(auth);
   const userScopeKey = auth.status === 'authenticated' ? auth.user?.userId : undefined;
   const userMcpQuery = usePlatformMcpServers(
     sources.platform,
@@ -194,6 +196,13 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
   };
 
   const busy = saveMutation.isPending || proposalMutation.isPending || startOAuthMutation.isPending;
+  const localizedDescription = t(`plugins.mcpCatalog.curated.${entry.id}`, undefined, entry.description);
+  const scopeLabel = (s: PlatformMcpScope) =>
+    s === 'project'
+      ? t('admin.mcp.scopeProjectShort', undefined, 'Project')
+      : s === 'platform'
+        ? t('admin.mcp.scopePlatform', undefined, 'Platform')
+        : t('plugins.mcpCatalog.scopePersonal', undefined, 'Personal');
 
   return (
     <UIDrawer
@@ -202,7 +211,7 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
       title={t('plugins.mcpCatalog.connectTitle', { name: entry.name }, `Connect ${entry.name}`)}
       width={460}
       footer={
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <div className={styles.footer}>
           <UIButton onClick={onClose}>
             {t('common.cancel', undefined, 'Cancel')}
           </UIButton>
@@ -239,55 +248,62 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
         </div>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      <div className={styles.body}>
+        <div className={styles.header}>
+          <div className={styles.badges}>
             <UITag>{entry.transport.toUpperCase()}</UITag>
             {isOAuth && <UITag>OAuth 2.1</UITag>}
             {entry.verified && <UITag>{t('plugins.mcpCatalog.verified', undefined, 'Verified')}</UITag>}
           </div>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>{entry.description}</p>
-          <code style={{ fontSize: 12, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>{entry.url}</code>
+          <p className={styles.description}>{localizedDescription}</p>
+          <code className={styles.url}>{entry.url}</code>
         </div>
 
         {availableScopes.length > 0 && (
           <UIField label={t('plugins.mcpCatalog.scopeLabel', undefined, 'Connection scope')}>
-            <UISegmented
-              value={scope}
-              onChange={(val) => setScope(val as PlatformMcpScope)}
-              options={availableScopes.map((s) => ({
-                value: s,
-                label:
-                  s === 'project'
-                    ? t('admin.mcp.scopeProjectShort', undefined, 'Project')
-                    : s === 'platform'
-                      ? t('admin.mcp.scopePlatform', undefined, 'Platform')
-                      : t('plugins.mcpCatalog.scopePersonal', undefined, 'Personal'),
-              }))}
-            />
+            {availableScopes.length === 1 ? (
+              <div className={styles.singleScope}>
+                <UITag>{scopeLabel(availableScopes[0]!)}</UITag>
+              </div>
+            ) : (
+              <div className={styles.segmentedScroll}>
+                <UISegmented
+                  value={scope}
+                  onChange={(val) => setScope(val as PlatformMcpScope)}
+                  options={availableScopes.map((s) => ({
+                    value: s,
+                    label: scopeLabel(s),
+                  }))}
+                />
+              </div>
+            )}
           </UIField>
         )}
 
         {isOAuth && scope !== 'user' && canDirectConnect && allowSharedOAuthGrants && (
-          <UIField label={t('plugins.mcpCatalog.oauthModeLabel', undefined, 'OAuth credential ownership')}>
-            <UISegmented
-              value={effectiveCredentialMode}
-              onChange={(val) => setCredentialMode(val as 'per-user' | 'shared-optional')}
-              options={[
-                { value: 'per-user', label: t('plugins.mcpCatalog.oauthPerUser', undefined, 'Per-user (default)') },
-                { value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') },
-              ]}
-            />
-            {effectiveCredentialMode === 'shared-optional' && (
-              <UIAlert
-                variant="warning"
-                showIcon
-                message={t(
-                  'plugins.mcpCatalog.oauthSharedWarning',
-                  undefined,
-                  'A shared service-account token lets authorized members and delegated automations access this server using the account you authorize.',
-                )}
+          <UIField label={t('plugins.mcpCatalog.oauthModeLabel', undefined, 'OAuth access')}>
+            <div className={styles.segmentedScroll}>
+              <UISegmented
+                value={effectiveCredentialMode}
+                onChange={(val) => setCredentialMode(val as 'per-user' | 'shared-optional')}
+                options={[
+                  { value: 'per-user', label: t('plugins.mcpCatalog.oauthPerUser', undefined, 'Per-user (default)') },
+                  { value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') },
+                ]}
               />
+            </div>
+            {effectiveCredentialMode === 'shared-optional' && (
+              <div className={styles.oauthWarning}>
+                <UIAlert
+                  variant="warning"
+                  showIcon
+                  message={t(
+                    'plugins.mcpCatalog.oauthSharedWarning',
+                    undefined,
+                    'A shared service-account token lets authorized members and delegated automations access this server using the account you authorize.',
+                  )}
+                />
+              </div>
             )}
           </UIField>
         )}

@@ -967,7 +967,7 @@ export function PlatformMcpPage() {
         )}
         actions={
           activeTab === 'servers' ? (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className={styles.headerActions}>
               <UIButton onClick={() => setImportOpen(true)}>
                 {t('admin.mcp.importButton', undefined, 'Import mcp.json')}
               </UIButton>
@@ -1024,103 +1024,6 @@ export function PlatformMcpPage() {
           )}
 
           <p className={styles.scopeNote}>{activeScopeLabel}</p>
-
-          {queryScope === 'platform' && canManagePlatform && snapshot && (
-            <section className={styles.panel}>
-              <div className={styles.policyRow}>
-                <div className={styles.panelTitleBlock}>
-                  <h2 className={styles.panelTitle}>
-                    {t('admin.mcp.policyTitle', undefined, 'Personal user MCP connections')}
-                  </h2>
-                  <p className={styles.panelDesc}>
-                    {t(
-                      'admin.mcp.policyDesc',
-                      undefined,
-                      'Allow individual developers to connect their own personal MCP servers additively in Account → My connections. Personal servers never override platform or project servers, and default to off in secured mode.',
-                    )}
-                  </p>
-                </div>
-                <UISwitch
-                  aria-label={t('admin.mcp.policyToggleLabel', undefined, 'Allow personal user MCP servers')}
-                  checked={snapshot.mcpPolicy?.allowUserMcpServers !== false}
-                  loading={policyMutation.isPending}
-                  onChange={(checked: boolean) => void handleToggleUserMcpPolicy(checked)}
-                />
-              </div>
-              <div className={styles.policyRow}>
-                <div className={styles.panelTitleBlock}>
-                  <h2 className={styles.panelTitle}>
-                    {t('admin.mcp.sharedOAuthPolicyTitle', undefined, 'Shared service-account OAuth grants')}
-                  </h2>
-                  <p className={styles.panelDesc}>
-                    {t(
-                      'admin.mcp.sharedOAuthPolicyDesc',
-                      undefined,
-                      'Allow administrators to explicitly authorize a shared OAuth grant for a platform or project server.',
-                    )}
-                  </p>
-                </div>
-                <UISwitch
-                  aria-label={t('admin.mcp.sharedOAuthPolicyToggle', undefined, 'Allow shared service-account OAuth grants')}
-                  checked={snapshot.mcpPolicy?.allowSharedOAuthGrants !== false}
-                  loading={policyMutation.isPending}
-                  onChange={(checked: boolean) => void handleToggleSharedOAuthPolicy(checked)}
-                />
-              </div>
-              <div className={styles.policyRow}>
-                <div className={styles.panelTitleBlock}>
-                  <h2 className={styles.panelTitle}>
-                    {t('admin.mcp.officialRegistryTitle', undefined, 'Official MCP Registry feed')}
-                  </h2>
-                  <p className={styles.panelDesc}>
-                    {t(
-                      'admin.mcp.officialRegistryDesc',
-                      undefined,
-                      'Include remote HTTPS servers from registry.modelcontextprotocol.io in Marketplace discovery.',
-                    )}
-                  </p>
-                </div>
-                <UISwitch
-                  aria-label={t('admin.mcp.officialRegistryToggle', undefined, 'Enable official MCP Registry feed')}
-                  checked={Boolean(
-                    snapshot.mcpPolicy?.catalogFeeds?.some(
-                      (f) => (f.id === 'official-registry' || f.url === OFFICIAL_MCP_REGISTRY_FEED_URL) && f.enabled,
-                    ),
-                  )}
-                  loading={policyMutation.isPending}
-                  onChange={(checked: boolean) => void handleToggleOfficialRegistryFeed(checked)}
-                />
-              </div>
-              <div className={styles.panelBody}>
-                <UIField
-                  label={t('admin.mcp.allowedDomainsLabel', undefined, 'Allowed remote domains (optional)')}
-                  htmlFor="mcp-allowed-domains"
-                >
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <UIInput
-                      id="mcp-allowed-domains"
-                      value={domainsInput}
-                      onChange={setDomainsInput}
-                      placeholder="mcp.figma.com, *.linear.app"
-                    />
-                    <UIButton
-                      loading={policyMutation.isPending}
-                      onClick={() => void handleSaveAllowedDomains()}
-                    >
-                      {t('admin.mcp.saveDomains', undefined, 'Save')}
-                    </UIButton>
-                  </div>
-                </UIField>
-                <p className={styles.fieldHint}>
-                  {t(
-                    'admin.mcp.allowedDomainsHint',
-                    undefined,
-                    'Leave empty to permit any HTTPS domain passing SSRF checks. Supports exact domains and *.example.com wildcards.',
-                  )}
-                </p>
-              </div>
-            </section>
-          )}
 
           {pendingProposals.length > 0 && (
             <section className={styles.panel} aria-label={t('admin.mcp.proposalsTitle', undefined, 'Pending MCP proposals')}>
@@ -1453,7 +1356,7 @@ export function PlatformMcpPage() {
                           <UIButton
                             variant="text"
                             size="small"
-                            danger={!isRestore}
+                            className={!isRestore ? styles.quietDangerBtn : undefined}
                             onClick={() => setRemoveTarget({ server, isRestore })}
                           >
                             {isRestore
@@ -1468,6 +1371,105 @@ export function PlatformMcpPage() {
               </ul>
             )}
           </section>
+
+          {queryScope === 'platform' && canManagePlatform && snapshot && (
+            <section className={styles.panel}>
+              <div className={styles.policyRow}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>
+                    {t('admin.mcp.policyTitle', undefined, 'Personal user MCP connections')}
+                  </h2>
+                  <p className={styles.panelDesc}>
+                    {t(
+                      'admin.mcp.policyDesc',
+                      undefined,
+                      'Allow individual developers to connect their own personal MCP servers additively in Settings → My connections. Personal servers never override platform or project servers, and default to off in secured mode.',
+                    )}
+                  </p>
+                </div>
+                <UISwitch
+                  aria-label={t('admin.mcp.policyToggleLabel', undefined, 'Allow personal user MCP servers')}
+                  checked={snapshot.mcpPolicy?.allowUserMcpServers !== false}
+                  loading={policyMutation.isPending}
+                  onChange={(checked: boolean) => void handleToggleUserMcpPolicy(checked)}
+                />
+              </div>
+              <div className={styles.policyRow}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>
+                    {t('admin.mcp.sharedOAuthPolicyTitle', undefined, 'Shared service-account OAuth grants')}
+                  </h2>
+                  <p className={styles.panelDesc}>
+                    {t(
+                      'admin.mcp.sharedOAuthPolicyDesc',
+                      undefined,
+                      'Allow administrators to explicitly authorize a shared OAuth grant for a platform or project server.',
+                    )}
+                  </p>
+                </div>
+                <UISwitch
+                  aria-label={t('admin.mcp.sharedOAuthPolicyToggle', undefined, 'Allow shared service-account OAuth grants')}
+                  checked={snapshot.mcpPolicy?.allowSharedOAuthGrants !== false}
+                  loading={policyMutation.isPending}
+                  onChange={(checked: boolean) => void handleToggleSharedOAuthPolicy(checked)}
+                />
+              </div>
+              <div className={styles.policyRow}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>
+                    {t('admin.mcp.officialRegistryTitle', undefined, 'Official MCP Registry feed')}
+                  </h2>
+                  <p className={styles.panelDesc}>
+                    {t(
+                      'admin.mcp.officialRegistryDesc',
+                      undefined,
+                      'Include remote HTTPS servers from registry.modelcontextprotocol.io in Marketplace discovery.',
+                    )}
+                  </p>
+                </div>
+                <UISwitch
+                  aria-label={t('admin.mcp.officialRegistryToggle', undefined, 'Enable official MCP Registry feed')}
+                  checked={Boolean(
+                    snapshot.mcpPolicy?.catalogFeeds?.some(
+                      (f) => (f.id === 'official-registry' || f.url === OFFICIAL_MCP_REGISTRY_FEED_URL) && f.enabled,
+                    ),
+                  )}
+                  loading={policyMutation.isPending}
+                  onChange={(checked: boolean) => void handleToggleOfficialRegistryFeed(checked)}
+                />
+              </div>
+              <div className={styles.panelBody}>
+                <UIField
+                  label={t('admin.mcp.allowedDomainsLabel', undefined, 'Allowed remote domains (optional)')}
+                  htmlFor="mcp-allowed-domains"
+                >
+                  <div className={styles.domainsRow}>
+                    <div className={styles.domainsInputWrap}>
+                      <UIInput
+                        id="mcp-allowed-domains"
+                        value={domainsInput}
+                        onChange={setDomainsInput}
+                        placeholder="mcp.figma.com, *.linear.app"
+                      />
+                    </div>
+                    <UIButton
+                      loading={policyMutation.isPending}
+                      onClick={() => void handleSaveAllowedDomains()}
+                    >
+                      {t('admin.mcp.saveDomains', undefined, 'Save')}
+                    </UIButton>
+                  </div>
+                </UIField>
+                <p className={styles.fieldHint}>
+                  {t(
+                    'admin.mcp.allowedDomainsHint',
+                    undefined,
+                    'Leave empty to permit any HTTPS domain passing SSRF checks. Supports exact domains and *.example.com wildcards.',
+                  )}
+                </p>
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         <div className={styles.tabBody}>
@@ -1477,6 +1479,7 @@ export function PlatformMcpPage() {
                 <div className={styles.connectProjectSelect}>
                   <UISelect
                     id="mcp-connect-project"
+                    fullWidth
                     aria-label={t('admin.mcp.connectProjectLabel', undefined, 'Project')}
                     value={effectiveConnectProjectId ?? undefined}
                     onChange={(value) => setConnectProjectId(String(value))}
@@ -1594,6 +1597,7 @@ export function PlatformMcpPage() {
                         title={generated.configPathHint}
                         language={generated.format}
                         code={generated.config}
+                        defaultWrap
                         maxHeight={220}
                         wrappable={false}
                         copyable
@@ -1753,6 +1757,21 @@ export function PlatformMcpPage() {
             : t('admin.mcp.addServerTitle', undefined, 'Add MCP server')
         }
         width={620}
+        footer={
+          <div className={styles.drawerFooter}>
+            <UIButton variant="default" loading={testMutation.isPending} onClick={handleRequestTest}>
+              {t('admin.mcp.testConnection', undefined, 'Test connection')}
+            </UIButton>
+            <div className={styles.drawerFooterGroup}>
+              <UIButton variant="default" onClick={() => setDrawerOpen(false)}>
+                {t('admin.platform.cancel', undefined, 'Cancel')}
+              </UIButton>
+              <UIButton variant="primary" loading={saveMutation.isPending} onClick={() => void handleSave()}>
+                {t('admin.mcp.saveServer', undefined, 'Save server')}
+              </UIButton>
+            </div>
+          </div>
+        }
       >
         <div className={styles.editorModeRow}>
           <UISegmented
@@ -1764,27 +1783,32 @@ export function PlatformMcpPage() {
               { value: 'json', label: 'JSON' },
             ]}
           />
-          <UISwitch
-            checked={draft.enabled}
-            onChange={(checked) => {
-              setDraft((prev) => ({ ...prev, enabled: checked }));
-              if (editorMode === 'json') {
-                try {
-                  const parsed = JSON.parse(jsonText) as Record<string, unknown>;
-                  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                    setJsonText(JSON.stringify({ ...parsed, enabled: checked }, null, 2));
+          <div className={styles.enabledControl}>
+            <span className={styles.enabledLabel}>
+              {t('admin.mcp.enabledLabel', undefined, 'Enabled')}
+            </span>
+            <UISwitch
+              checked={draft.enabled}
+              onChange={(checked) => {
+                setDraft((prev) => ({ ...prev, enabled: checked }));
+                if (editorMode === 'json') {
+                  try {
+                    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                      setJsonText(JSON.stringify({ ...parsed, enabled: checked }, null, 2));
+                    }
+                  } catch {
+                    // Keep user's unparsed JSON text until fixed.
                   }
-                } catch {
-                  // Keep user's unparsed JSON text until fixed.
                 }
-              }
-            }}
-            aria-label={t('admin.mcp.enabledLabel', undefined, 'Enabled')}
-          />
+              }}
+              aria-label={t('admin.mcp.enabledLabel', undefined, 'Enabled')}
+            />
+          </div>
         </div>
 
         {formError && (
-          <div style={{ marginBottom: 12 }}>
+          <div className={styles.formErrorBox}>
             <UIAlert variant="error" message={formError} />
           </div>
         )}
@@ -1795,7 +1819,7 @@ export function PlatformMcpPage() {
               rows={14}
               value={jsonText}
               onChange={(e) => setJsonText(e.target.value)}
-              style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12 }}
+              className={styles.monoTextarea}
             />
           </UIField>
         ) : (
@@ -1816,8 +1840,10 @@ export function PlatformMcpPage() {
                 placeholder="linear"
               />
             </UIField>
-            <UIField label={t('admin.mcp.transportLabel', undefined, 'Transport')}>
+            <UIField label={t('admin.mcp.transportLabel', undefined, 'Transport')} htmlFor="mcp-server-transport">
               <UISelect
+                id="mcp-server-transport"
+                fullWidth
                 value={draft.transport}
                 onChange={(value) => {
                   const nextTransport = value as 'stdio' | 'sse' | 'http';
@@ -1859,23 +1885,11 @@ export function PlatformMcpPage() {
                 </div>
               </>
             ) : (
-              <div className={styles.formFull}>
-                <UIField label={t('admin.mcp.urlLabel', undefined, 'Endpoint URL')} htmlFor="mcp-server-url">
-                  <UIInput
-                    id="mcp-server-url"
-                    value={draft.url ?? ''}
-                    onChange={(val) => setDraft((prev) => ({ ...prev, url: val }))}
-                    placeholder="https://mcp.example.com/mcp"
-                  />
-                </UIField>
-              </div>
-            )}
-
-            {draft.transport !== 'stdio' && (
               <>
                 <UIField label={t('admin.mcp.authTypeLabel', undefined, 'Authentication')} htmlFor="mcp-auth-type">
                   <UISelect
                     id="mcp-auth-type"
+                    fullWidth
                     value={draft.auth?.type ?? (refsText.trim() ? 'envRef' : 'none')}
                     onChange={(value) => {
                       const nextType = value as 'none' | 'envRef' | 'oauth';
@@ -1894,37 +1908,50 @@ export function PlatformMcpPage() {
                     ]}
                   />
                 </UIField>
+                <div className={styles.formFull}>
+                  <UIField label={t('admin.mcp.urlLabel', undefined, 'Endpoint URL')} htmlFor="mcp-server-url">
+                    <UIInput
+                      id="mcp-server-url"
+                      value={draft.url ?? ''}
+                      onChange={(val) => setDraft((prev) => ({ ...prev, url: val }))}
+                      placeholder="https://mcp.example.com/mcp"
+                    />
+                  </UIField>
+                </div>
                 {draft.auth?.type === 'oauth' && (
                   <>
-                    <UIField label={t('admin.mcp.oauthModeLabel', undefined, 'OAuth credential ownership')} htmlFor="mcp-oauth-mode">
-                      <UISelect
-                        id="mcp-oauth-mode"
-                        value={
-                          snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
-                            ? (draft.auth.credentialMode ?? 'per-user')
-                            : 'per-user'
-                        }
-                        onChange={(value) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            auth: {
-                              type: 'oauth',
-                              credentialMode:
-                                value === 'shared-optional' && snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
-                                  ? 'shared-optional'
-                                  : 'per-user',
-                              ...(prev.auth?.scopes ? { scopes: prev.auth.scopes } : {}),
-                            },
-                          }))
-                        }
-                        options={[
-                          { value: 'per-user', label: t('plugins.mcpCatalog.oauthPerUser', undefined, 'Per-user (default)') },
-                          ...(snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
-                            ? [{ value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') }]
-                            : []),
-                        ]}
-                      />
-                    </UIField>
+                    <div className={styles.formFull}>
+                      <UIField label={t('admin.mcp.oauthModeLabel', undefined, 'OAuth access')} htmlFor="mcp-oauth-mode">
+                        <UISelect
+                          id="mcp-oauth-mode"
+                          fullWidth
+                          value={
+                            snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                              ? (draft.auth.credentialMode ?? 'per-user')
+                              : 'per-user'
+                          }
+                          onChange={(value) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              auth: {
+                                type: 'oauth',
+                                credentialMode:
+                                  value === 'shared-optional' && snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                                    ? 'shared-optional'
+                                    : 'per-user',
+                                ...(prev.auth?.scopes ? { scopes: prev.auth.scopes } : {}),
+                              },
+                            }))
+                          }
+                          options={[
+                            { value: 'per-user', label: t('plugins.mcpCatalog.oauthPerUser', undefined, 'Per-user (default)') },
+                            ...(snapshot?.mcpPolicy?.allowSharedOAuthGrants === true
+                              ? [{ value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') }]
+                              : []),
+                          ]}
+                        />
+                      </UIField>
+                    </div>
                     <div className={styles.formFull}>
                       <UIField label={t('admin.mcp.oauthScopesLabel', undefined, 'OAuth scopes (optional)')} htmlFor="mcp-oauth-scopes">
                         <UIInput
@@ -1934,6 +1961,13 @@ export function PlatformMcpPage() {
                           placeholder="files:read issues:write"
                         />
                       </UIField>
+                      <p className={styles.fieldHint}>
+                        {t(
+                          'admin.mcp.oauthScopesHint',
+                          undefined,
+                          "Space-separated. Leave empty to use the server's default scopes.",
+                        )}
+                      </p>
                     </div>
                   </>
                 )}
@@ -1972,22 +2006,8 @@ export function PlatformMcpPage() {
           </div>
         )}
 
-        <div className={styles.formActions}>
-          <UIButton variant="default" loading={testMutation.isPending} onClick={handleRequestTest}>
-            {t('admin.mcp.testConnection', undefined, 'Test connection')}
-          </UIButton>
-          <div className={styles.formActionGroup}>
-            <UIButton variant="text" onClick={() => setDrawerOpen(false)}>
-              {t('admin.platform.cancel', undefined, 'Cancel')}
-            </UIButton>
-            <UIButton variant="primary" loading={saveMutation.isPending} onClick={() => void handleSave()}>
-              {t('admin.mcp.saveServer', undefined, 'Save server')}
-            </UIButton>
-          </div>
-        </div>
-
         {discoveryError && (
-          <div style={{ marginTop: 14 }}>
+          <div className={styles.discoveryErrorBox}>
             <UIAlert
               variant="error"
               message={t('admin.mcp.testFailed', undefined, 'Connection failed')}
@@ -1997,7 +2017,7 @@ export function PlatformMcpPage() {
         )}
 
         {discovery && (
-          <div style={{ marginTop: 16 }}>
+          <div className={styles.discoverySection}>
             <div className={styles.discoveryHeader}>
               <UIStatusMark
                 tone="success"

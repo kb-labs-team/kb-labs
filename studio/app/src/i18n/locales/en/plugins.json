@@ -76,7 +76,7 @@
   },
   "marketplace": {
     "title": "Marketplace",
-    "description": "Discover, inspect, and manage Studio plugins and adapters",
+    "description": "Discover, inspect, and manage Studio plugins, adapters, and MCP servers",
     "searchPlaceholder": "Search packages",
     "packageKindAria": "Package kind",
     "packageSourceAria": "Package source",
@@ -507,11 +507,21 @@
     "requestReasonPlaceholder": "Why does this project need this MCP server?",
     "scopeLabel": "Connection scope",
     "scopePersonal": "Personal",
-    "oauthModeLabel": "OAuth credential ownership",
+    "oauthModeLabel": "OAuth access",
     "oauthPerUser": "Per-user (default)",
     "oauthShared": "Shared service account",
     "oauthSharedWarning": "A shared service-account token lets authorized members and delegated automations access this server using the account you authorize.",
-    "verified": "Verified"
+    "verified": "Verified",
+    "sourceCurated": "Curated",
+    "curated": {
+      "figma": "Inspect design files, variables, layout metadata, and components directly from Figma.",
+      "linear": "Search, create, and update issues, projects, and cycles in Linear.",
+      "github": "Access repositories, pull requests, issues, workflows, and code search via GitHub MCP.",
+      "notion": "Search and read workspace pages, databases, and team documentation in Notion.",
+      "sentry": "Inspect production errors, stack traces, releases, and performance issues in Sentry.",
+      "cloudflare": "Query Cloudflare documentation, Workers, KV, R2, and observability telemetry.",
+      "context7": "Fetch up-to-date, version-specific documentation and code examples for libraries."
+    }
   },
   "mcpImport": {
     "issues": {
