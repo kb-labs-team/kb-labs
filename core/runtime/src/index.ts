@@ -95,6 +95,19 @@ export type {
 export { PlatformMcpClient } from "./adapters/mcp-client-adapter.js";
 export type { PlatformMcpClientOptions } from "./adapters/mcp-client-adapter.js";
 
+// Private node-routed MCP governance guard (ADR-0069 / S-433.3).
+export { NodeRoutedMcpGuard } from "./adapters/node-routed-mcp-guard.js";
+export type {
+  NodeLeaseState,
+  NodeLeaseVerifier,
+  NodeRoutedMcpServerBinding,
+  NodeRoutedMcpCallRequest,
+  NodeRoutedMcpDenyCode,
+  NodeRoutedMcpDecision,
+  NodeRoutedMcpAuditEntry,
+  NodeRoutedMcpGuardOptions,
+} from "./adapters/node-routed-mcp-guard.js";
+
 // Zod schemas for platform config sections (used by `kb config set`, ADR-0047).
 export {
   AdapterValueSchema,

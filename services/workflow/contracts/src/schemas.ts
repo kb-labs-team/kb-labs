@@ -96,6 +96,18 @@ export const ApprovalReviewItemSchema = z.object({
   decisions: z.boolean().optional(),
 })
 
+/** Input schema for `builtin:wait-event` step (`spec.with`, ADR-0069). */
+export const WaitEventStepInputSchema = z.object({
+  event: z.string().min(1),
+  match: z.record(z.string(), z.unknown()).optional(),
+  correlationKey: z.string().min(1),
+  timeoutMs: z.number().int().positive(),
+  lookbackMs: z.number().int().nonnegative().optional(),
+  onTimeout: z.enum(['fail', 'continue']).default('fail'),
+})
+
+export type WaitEventStepInput = z.infer<typeof WaitEventStepInputSchema>
+
 // ─── Step spec ───────────────────────────────────────────────────────────────
 
 export const StepSpecSchema = z
@@ -107,6 +119,7 @@ export const StepSpecSchema = z
         z.literal('builtin:approval'),
         z.literal('builtin:gate'),
         z.literal('builtin:workspace-patch'),
+        z.literal('builtin:wait-event'),
         // CLI command form — the resolver matches the part after `command:`
         // verbatim against a manifest command path (e.g. `review run`,
         // `agent trace stats show`), which contains spaces. Allow them here.

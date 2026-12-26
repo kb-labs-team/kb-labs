@@ -22,6 +22,7 @@ import runsView from './commands/runs-view.js';
 import runsWatch from './commands/runs-watch.js';
 import jobStatus from './commands/status.js';
 import workflowRun from './commands/workflow-run.js';
+import { triggerAndDeliveryCommands } from './manifest.js';
 
 export const workflowCommands = {
   create,
@@ -47,6 +48,7 @@ export const workflowCommands = {
   runsWatch,
   jobStatus,
   workflowRun,
+  ...triggerAndDeliveryCommands,
 };
 
 export {
@@ -64,7 +66,26 @@ export {
   runsViewFlags,
   runsWatchFlags,
   runFlags,
+  triggersListFlags,
+  triggersToggleFlags,
+  triggersTestFlags,
+  triggersImportFlags,
+  deliveriesListFlags,
+  deliveriesReplayFlags,
   workflowRunFlags,
 } from '@kb-labs/workflow-contracts';
 export { workflowServiceCommands } from '@kb-labs/workflow-contracts/service-commands';
-export type { CreateFlags, JobStatusFlags, JobListFlags, LogShowFlags, CronsListFlags, CronsToggleFlags } from '@kb-labs/workflow-contracts';
+export type {
+  CreateFlags,
+  JobStatusFlags,
+  JobListFlags,
+  LogShowFlags,
+  CronsListFlags,
+  CronsToggleFlags,
+  TriggersListFlags,
+  TriggersToggleFlags,
+  TriggersTestFlags,
+  TriggersImportFlags,
+  DeliveriesListFlags,
+  DeliveriesReplayFlags,
+} from '@kb-labs/workflow-contracts';
