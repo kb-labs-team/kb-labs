@@ -345,8 +345,17 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       });
     }
 
+    const scopeCtx = {
+      scope: body.scope,
+      ...(body.projectRoot ? { projectRoot: body.projectRoot } : {}),
+    };
+    const permissions = body.permissions !== undefined
+      ? body.permissions
+      : body.permissionsFingerprint === undefined
+        ? await resolveAuthoritativeInstalledPermissions(server.marketplace, scopeCtx, body.id)
+        : undefined;
     const permissionsFingerprint = body.permissionsFingerprint
-      ?? computePermissionsFingerprint(body.permissions);
+      ?? computePermissionsFingerprint(permissions);
 
     const platformRoot = server.marketplace.getPlatformRoot();
     const relativeBase = body.scope === 'project' && body.projectRoot

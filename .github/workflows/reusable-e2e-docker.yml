@@ -422,6 +422,10 @@ jobs:
                 echo "Platform did not become ready after installing the Studio fixture" >&2
                 exit 1
               fi
+              # Under S-433.3, unsigned npm plugins stay hidden from /studio/registry
+              # until explicitly trusted. Grant pinned trust after restart so the CLI
+              # can resolve @kb-labs/commit's manifest permissions from the registry.
+              docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace trust grant @kb-labs/commit --scope platform
               ;;
             plugins)
               for plugin in @kb-labs/commit @kb-labs/review @kb-labs/quality; do
