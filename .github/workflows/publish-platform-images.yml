@@ -351,6 +351,11 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ env.IMAGE_TAG }}
             org.opencontainers.image.revision=${{ env.SOURCE_COMMIT }}
+            org.opencontainers.image.vendor=KB Labs
+            org.opencontainers.image.url=https://kblabs.ru
+            io.kblabs.release.orchestrator=kb-labs
+            io.kblabs.release.tool=@kb-labs/release
+            io.kblabs.release.channel=${{ inputs.channel || 'stable' }}
       - name: Record image digest
         if: needs.prepare.outputs.push_images == 'true'
         env:
