@@ -1937,4 +1937,209 @@ describe("ADR-0069 ExecutionAuthority continuity, builtin:shell containment, and
 
     await engine.cancelRun(run.id);
   });
+
+  // case: V2-01-C
+  it("settleWaitEventStep honors boolean false from ensureConcurrencyLease on both initial and replay settlement without enqueueing", async () => {
+    if (worker) {
+      await worker.stop();
+      await worker.waitForDrain();
+      worker = undefined;
+    }
+
+    const admission = await engine.submitAutomation({
+      projectId: PROJECT_ID,
+      subscriptionId: "sub-lease-deny",
+      idempotencyKey: "lease-deny-1",
+      concurrencyGroup: "lease-deny-grp",
+      concurrencyPolicy: "queue",
+      trigger: { type: "event" },
+      metadata: { workflowId: "wf-lease-deny" },
+      spec: {
+        name: "Lease Deny Flow",
+        version: "1.0.0",
+        on: { manual: true as const },
+        jobs: {
+          waitJob: {
+            runsOn: "local" as const,
+            steps: [
+              {
+                id: "await-ci",
+                name: "Wait CI",
+                uses: "builtin:wait-event" as const,
+                with: {
+                  event: "ci.done",
+                  correlationKey: "sha-lease-deny",
+                  timeoutMs: 60_000,
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(admission.status).toBe("admitted");
+    const run = admission.run!;
+    const waitStep = run.jobs[0]!.steps[0]!;
+    await engine.nextJob(AbortSignal.timeout(100));
+
+    const registered = await waitEventStore.registerWait({
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      runId: run.id,
+      stepId: waitStep.id,
+      eventType: "ci.done",
+      correlationKey: "sha-lease-deny",
+      timeoutMs: 60_000,
+    });
+    await engine.getStateStore().updateRunIfRetrying(run.id, (draft) => {
+      draft.status = "running";
+      const j = draft.jobs[0]!;
+      const s = j.steps[0]!;
+      j.status = "waiting_child";
+      s.status = "waiting_child";
+      s.metadata = { waitId: registered.record.id, waitReason: "wait-event" };
+      return true;
+    });
+
+    // Another active run takes over the concurrency group so refresh() returns false
+    const engineConcurrency = (
+      engine as unknown as {
+        concurrency: {
+          replace: (g: string, expected: string | null, next: string) => Promise<{ replaced: boolean }>;
+          release: (g: string, id: string) => Promise<void>;
+          getActiveRun: (g: string) => Promise<string | null>;
+        };
+      }
+    ).concurrency;
+    const replaced = await engineConcurrency.replace("lease-deny-grp", run.id, "other-owner-run");
+    expect(replaced.replaced).toBe(true);
+
+    const matched = await waitEventStore.deliverEvent({
+      eventId: "evt-lease-deny",
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      eventType: "ci.done",
+      correlationKey: "sha-lease-deny",
+    });
+    expect(matched).toHaveLength(1);
+
+    const enqueueSpy = vi.spyOn(engine.getScheduler(), "enqueueJob");
+
+    // 1. Initial settlement branch: lease denied -> returns false, enqueueJob called 0 times
+    const initialSettled = await settleWaitEventStep({
+      engine,
+      runId: matched[0]!.runId,
+      stepId: matched[0]!.stepId,
+      waitId: matched[0]!.waitId,
+      output: matched[0]!.output,
+    });
+    expect(initialSettled).toBe(false);
+    expect(enqueueSpy).toHaveBeenCalledTimes(0);
+
+    // 2. Replay settlement branch (step already success, job queued): lease still denied -> returns false, enqueueJob called 0 times
+    const replaySettledDenied = await settleWaitEventStep({
+      engine,
+      runId: matched[0]!.runId,
+      stepId: matched[0]!.stepId,
+      waitId: matched[0]!.waitId,
+      output: matched[0]!.output,
+    });
+    expect(replaySettledDenied).toBe(false);
+    expect(enqueueSpy).toHaveBeenCalledTimes(0);
+
+    // 3. Once other owner releases the lock, replay settlement succeeds and enqueues exactly once
+    await engineConcurrency.release("lease-deny-grp", "other-owner-run");
+    const replaySettledOk = await settleWaitEventStep({
+      engine,
+      runId: matched[0]!.runId,
+      stepId: matched[0]!.stepId,
+      waitId: matched[0]!.waitId,
+      output: matched[0]!.output,
+    });
+    expect(replaySettledOk).toBe(true);
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(await engineConcurrency.getActiveRun("lease-deny-grp")).toBe(run.id);
+
+    enqueueSpy.mockRestore();
+    await engine.cancelRun(run.id);
+  });
+
+  // case: P0-5-B
+  it("POST /api/v1/events/wait-deliver propagates receivedAtMs so lookback windows are honored", async () => {
+    const server = Fastify({ logger: false });
+    registerAutomationsAPI({
+      server,
+      projectId: PROJECT_ID,
+      rbac,
+      engine,
+      workflowService,
+      waitEventStore,
+    });
+    await server.ready();
+
+    try {
+      const nowMs = Date.now();
+      const waitLong = await waitEventStore.registerWait({
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        runId: "run-lookback-long",
+        stepId: "step-lookback-long",
+        eventType: "ci.lookback.test",
+        correlationKey: "sha-lookback-1",
+        timeoutMs: 60_000,
+        lookbackMs: 10_000,
+        nowMs,
+      });
+      const waitShort = await waitEventStore.registerWait({
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        runId: "run-lookback-short",
+        stepId: "step-lookback-short",
+        eventType: "ci.lookback.test",
+        correlationKey: "sha-lookback-1",
+        timeoutMs: 60_000,
+        lookbackMs: 100,
+        nowMs,
+      });
+
+      const invalidRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/events/wait-deliver",
+        headers: forwardedIdentityHeaders(undefined, INTERNAL_SECRET),
+        payload: {
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          eventType: "ci.lookback.test",
+          correlationKey: "sha-lookback-1",
+          eventId: "evt-lookback-invalid",
+          receivedAtMs: -5,
+        },
+      });
+      expect(invalidRes.statusCode).toBe(400);
+
+      const deliverRes = await server.inject({
+        method: "POST",
+        url: "/api/v1/events/wait-deliver",
+        headers: forwardedIdentityHeaders(undefined, INTERNAL_SECRET),
+        payload: {
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          eventType: "ci.lookback.test",
+          correlationKey: "sha-lookback-1",
+          eventId: "evt-lookback-5s",
+          receivedAtMs: nowMs - 5_000,
+        },
+      });
+      expect(deliverRes.statusCode).toBe(200);
+      expect(deliverRes.json()).toMatchObject({
+        ok: true,
+        matched: 1,
+        resumedRunIds: ["run-lookback-long"],
+      });
+      expect((await waitEventStore.getWait(waitLong.record.id))?.status).toBe("settling");
+      expect((await waitEventStore.getWait(waitShort.record.id))?.status).toBe("waiting");
+    } finally {
+      await server.close();
+    }
+  });
 });

@@ -793,6 +793,16 @@ function sendBadRequest(reply: FastifyReply, message: string): FastifyReply {
   });
 }
 
+function sendNotImplemented(reply: FastifyReply, message: string): FastifyReply {
+  return reply.code(501).send({
+    ok: false,
+    error: createErrorEnvelope('KB_RUNTIME_UNEXPECTED', {
+      message,
+      hint: 'Configure an automation grants store that supports insert-only createGrantOnly.',
+    }),
+  });
+}
+
 export function registerTriggerRoutes(
   app: FastifyInstance,
   options: RegisterTriggerRoutesOptions,
@@ -940,12 +950,13 @@ export function registerTriggerRoutes(
         if (!automationGrants) {
           return sendBadRequest(reply, 'derivedGrant requires automationGrants store.');
         }
-        const generatedGrantId = requestedGrantId ? undefined : `grant_${randomUUID()}`;
-        const targetGrantId = requestedGrantId ?? generatedGrantId!;
-        const existingGrant =
-          requestedGrantId && automationGrants.getGrant
-            ? await automationGrants.getGrant(auth.namespaceId, requestedGrantId)
-            : null;
+        if (!automationGrants.createGrantOnly) {
+          return sendNotImplemented(
+            reply,
+            'automationGrants.createGrantOnly is required to create derived grants on POST.',
+          );
+        }
+        const targetGrantId = requestedGrantId ?? `grant_${randomUUID()}`;
         const allowedPluginIds = asStringArray(body.derivedGrant.allowedPluginIds) ?? [];
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
@@ -969,20 +980,14 @@ export function registerTriggerRoutes(
           configuredByUserId: auth.userId,
         };
         try {
-          grant =
-            !requestedGrantId && automationGrants.createGrantOnly
-              ? await automationGrants.createGrantOnly(grantInput)
-              : await automationGrants.upsertGrant(grantInput);
+          grant = await automationGrants.createGrantOnly(grantInput);
         } catch (err) {
           if (isDuplicateSubscriptionError(err)) {
             return sendConflict(reply, err instanceof Error ? err.message : 'Trigger grant conflict');
           }
           throw err;
         }
-        createdNewGrant =
-          existingGrant === null &&
-          grant.grantId === targetGrantId &&
-          (grant.revision === undefined || grant.revision <= 1);
+        createdNewGrant = true;
         grantId = grant.grantId;
       }
 
@@ -1140,29 +1145,44 @@ export function registerTriggerRoutes(
             : {}),
           configuredByUserId: auth.userId,
         };
-        if (
-          previousGrant &&
-          previousGrant.revision !== undefined &&
-          automationGrants.updateGrantIfRevision
-        ) {
-          const fenced = await automationGrants.updateGrantIfRevision(
-            auth.namespaceId,
-            targetGrantId,
-            previousGrant.revision,
-            grantInput,
-          );
-          if (!fenced) {
-            return sendConflict(
+        if (previousGrant) {
+          if (previousGrant.revision !== undefined && automationGrants.updateGrantIfRevision) {
+            const fenced = await automationGrants.updateGrantIfRevision(
+              auth.namespaceId,
+              targetGrantId,
+              previousGrant.revision,
+              grantInput,
+            );
+            if (!fenced) {
+              return sendConflict(
+                reply,
+                `Revision conflict for trigger grant "${targetGrantId}": expected revision ${previousGrant.revision}.`,
+              );
+            }
+            updatedGrant = fenced;
+          } else {
+            updatedGrant = await automationGrants.upsertGrant(grantInput);
+          }
+        } else {
+          if (!automationGrants.createGrantOnly) {
+            return sendNotImplemented(
               reply,
-              `Revision conflict for trigger grant "${targetGrantId}": expected revision ${previousGrant.revision}.`,
+              'automationGrants.createGrantOnly is required to create derived grants on PATCH.',
             );
           }
-          updatedGrant = fenced;
-        } else {
-          updatedGrant = await automationGrants.upsertGrant(grantInput);
+          try {
+            updatedGrant = await automationGrants.createGrantOnly(grantInput);
+          } catch (err) {
+            if (isDuplicateSubscriptionError(err)) {
+              return sendConflict(
+                reply,
+                err instanceof Error ? err.message : `Trigger grant conflict for "${targetGrantId}".`,
+              );
+            }
+            throw err;
+          }
+          createdNewGrant = true;
         }
-        createdNewGrant =
-          previousGrant === null && (updatedGrant.revision === undefined || updatedGrant.revision <= 1);
       }
 
       const patch: UpdateSubscriptionInput = {

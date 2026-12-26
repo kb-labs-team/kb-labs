@@ -471,6 +471,22 @@ describe('ADR-0069 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
           allowedPluginIds: [...input.allowedPluginIds],
         };
       },
+      async createGrantOnly(input) {
+        const grantId = input.grantId ?? `grant_${randomUUID().slice(0, 8)}`;
+        if (grants.has(grantId)) {
+          throw Object.assign(new Error(`AutomationGrant "${grantId}" already exists`), {
+            statusCode: 409,
+            code: 'AUTOMATION_GRANT_CONFLICT',
+          });
+        }
+        const record = {
+          grantId,
+          allowedPermissions: [...input.allowedPermissions],
+          allowedPluginIds: [...input.allowedPluginIds],
+        };
+        grants.set(grantId, record);
+        return record;
+      },
       async getGrant(_tenantId, grantId) {
         return grants.get(grantId) ?? null;
       },

@@ -80,6 +80,7 @@ export interface FanoutOptions {
   readonly beforeMarkReconciled?: (
     event: PlatformEvent,
     eventId: string,
+    receivedAtMs: number,
   ) => void | Promise<void>;
 }
 
@@ -114,6 +115,7 @@ export interface SweepInput {
   readonly beforeMarkReconciled?: (
     event: PlatformEvent,
     eventId: string,
+    receivedAtMs: number,
   ) => void | Promise<void>;
   readonly limit?: number;
   readonly now?: number;
@@ -601,7 +603,7 @@ export class EventInboxStore {
     }
 
     if (options?.beforeMarkReconciled) {
-      await options.beforeMarkReconciled(eventRecord.event, id);
+      await options.beforeMarkReconciled(eventRecord.event, id, eventRecord.receivedAt);
     }
 
     await this.docs.updateOne<EventInboxDoc>(

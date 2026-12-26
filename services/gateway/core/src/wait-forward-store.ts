@@ -26,6 +26,7 @@ export interface WaitForwardObligation {
   readonly eventType: string;
   readonly correlationKey: string;
   readonly payload?: Record<string, unknown>;
+  readonly receivedAtMs?: number;
   readonly status: WaitForwardObligationStatus;
   readonly attempts: number;
   readonly maxAttempts: number;
@@ -52,6 +53,7 @@ export interface EnqueueWaitForwardInput {
   readonly eventType: string;
   readonly correlationKey: string;
   readonly payload?: Record<string, unknown>;
+  readonly receivedAtMs?: number;
   readonly maxAttempts?: number;
   readonly ttlMs?: number;
   readonly now?: number;
@@ -71,6 +73,7 @@ interface WaitForwardObligationDoc extends BaseDocument {
   eventType: string;
   correlationKey: string;
   payload?: Record<string, unknown>;
+  receivedAtMs?: number;
   status: WaitForwardObligationStatus;
   attempts: number;
   maxAttempts: number;
@@ -101,6 +104,7 @@ function docToObligation(doc: WaitForwardObligationDoc): WaitForwardObligation {
     eventType: doc.eventType,
     correlationKey: doc.correlationKey,
     ...(doc.payload !== undefined ? { payload: doc.payload } : {}),
+    ...(doc.receivedAtMs !== undefined ? { receivedAtMs: doc.receivedAtMs } : {}),
     status: doc.status,
     attempts: doc.attempts,
     maxAttempts: doc.maxAttempts,
@@ -191,6 +195,7 @@ export class WaitForwardStore {
           eventType,
           correlationKey,
           ...(input.payload !== undefined ? { payload: input.payload } : {}),
+          ...(input.receivedAtMs !== undefined ? { receivedAtMs: input.receivedAtMs } : {}),
           status: 'pending',
           attempts: 0,
           maxAttempts,

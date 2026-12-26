@@ -88,6 +88,7 @@ export interface IEventInboxForTriggers {
     beforeMarkReconciled?: (
       event: PlatformEvent,
       eventId: string,
+      receivedAtMs: number,
     ) => Promise<void> | void;
     limit?: number;
     now?: number;
@@ -190,7 +191,11 @@ export interface TriggerDispatcherOptions {
   readonly loopGuard?: ITriggerLoopGuard;
   readonly submitAutomation: IAutomationSubmitter | AutomationSubmitFn;
   readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
-  readonly onPersistWaitObligations?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
+  readonly onPersistWaitObligations?: (
+    event: PlatformEvent,
+    eventId: string,
+    receivedAtMs: number,
+  ) => Promise<void> | void;
   readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   readonly onDrainWaitObligations?: (now: number) => Promise<void> | void;
   readonly eventBus?: IEventBus;
@@ -477,7 +482,11 @@ export class TriggerDispatcher {
   private readonly loopGuard?: ITriggerLoopGuard;
   private readonly submitFn: AutomationSubmitFn;
   private readonly onRunAdmitted?: (info: RunAdmittedInfo) => Promise<void> | void;
-  private readonly onPersistWaitObligations?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
+  private readonly onPersistWaitObligations?: (
+    event: PlatformEvent,
+    eventId: string,
+    receivedAtMs: number,
+  ) => Promise<void> | void;
   private readonly onEventReconciled?: (event: PlatformEvent, eventId: string) => Promise<void> | void;
   private readonly onDrainWaitObligations?: (now: number) => Promise<void> | void;
   private readonly eventBus?: IEventBus;

@@ -302,8 +302,21 @@ export class RunCoordinator {
                 input.concurrencyGroup,
                 activeRunId,
                 runId,
+                admissionKey,
                 hooks,
               )
+              if ('reusedRun' in replaced) {
+                await this.promoteDurableAdmissionKey(admissionKey!, replaced.reusedRun.id)
+                await this.releaseAdmissionKey(admissionKey, runId)
+                this.logger.info('Duplicate admission avoided cancelling its own winning run', {
+                  runId: replaced.reusedRun.id,
+                  discardedRunId: runId,
+                  admissionKey,
+                  projectId: input.projectId,
+                  subscriptionId: input.subscriptionId,
+                })
+                return { status: 'reused', run: replaced.reusedRun }
+              }
               lockAcquired = true
               cancelledRunId = replaced.cancelledRunId
             } else {
@@ -381,13 +394,20 @@ export class RunCoordinator {
     group: string,
     initialActiveRunId: string | null,
     nextRunId: string,
+    admissionKey: string | undefined,
     hooks?: SubmitAutomationHooks,
-  ): Promise<{ cancelledRunId?: string }> {
+  ): Promise<{ reusedRun: WorkflowRun } | { cancelledRunId?: string }> {
     let targetRunId = initialActiveRunId
     const cancelledIds = new Set<string>()
 
     for (let attempt = 0; attempt < CANCEL_REPLACE_MAX_ATTEMPTS; attempt += 1) {
       if (targetRunId) {
+        if (admissionKey) {
+          const targetRun = await this.stateStore.getRun(targetRunId)
+          if (targetRun && targetRun.metadata?.admissionKey === admissionKey) {
+            return { reusedRun: targetRun }
+          }
+        }
         if (!cancelledIds.has(targetRunId)) {
           await hooks?.onCancelRun?.(targetRunId)
           cancelledIds.add(targetRunId)
