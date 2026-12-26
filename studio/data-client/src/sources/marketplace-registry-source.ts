@@ -2,7 +2,7 @@ export interface MarketplacePackageSummary {
   handle: string;
   name: string;
   fullName: string;
-  identity: string;
+  identity?: string;
   version: string;
   description?: string;
   primaryKind: 'plugin' | 'adapter' | string;

@@ -493,4 +493,106 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
       });
     }
   });
+
+  // case: S-437.1
+  it("uses DCR instead of CIMD on loopback HTTP origins when both are advertised, and prefers CIMD on public HTTPS origins", async () => {
+    const root = await makeTempDir();
+    let dcrBodies: Array<Record<string, unknown>> = [];
+    let baseUrl = "";
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? "/", baseUrl || "http://127.0.0.1");
+      if (reqUrl.pathname === "/.well-known/oauth-protected-resource/mcp") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ resource: `${baseUrl}/mcp`, authorization_servers: [baseUrl], scopes_supported: ["read"] }));
+        return;
+      }
+      if (reqUrl.pathname === "/.well-known/oauth-authorization-server") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          issuer: baseUrl,
+          authorization_endpoint: `${baseUrl}/authorize`,
+          token_endpoint: `${baseUrl}/token`,
+          registration_endpoint: `${baseUrl}/register`,
+          client_id_metadata_document_supported: true,
+          code_challenge_methods_supported: ["S256"],
+        }));
+        return;
+      }
+      if (reqUrl.pathname === "/register" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          dcrBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+          res.writeHead(201, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ client_id: "dcr_linear_client_123" }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => {
+      server.listen(0, "127.0.0.1", r);
+    });
+    servers.push(server);
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const vault = new McpTokenVault({
+      platformRoot: root,
+      securedMode: false,
+      env: { KB_MCP_VAULT_KEY: randomBytes(32).toString("base64") },
+    });
+    const identity = {
+      tenantId: "local",
+      scope: "project" as const,
+      projectId: "prj_1",
+      userId: "alice",
+      serverId: "linear",
+      grantKind: "per-user" as const,
+    };
+    const linearServer = {
+      id: "linear",
+      name: "Linear",
+      transport: "http" as const,
+      url: `${baseUrl}/mcp`,
+      auth: { type: "oauth" as const, credentialMode: "per-user" as const },
+      enabled: true,
+      allowedTools: [],
+    };
+
+    // Local loopback HTTP origin must skip CIMD and use DCR with callbackOrigin redirect_uri.
+    const localOAuth = new McpOAuthService({
+      vault,
+      securedMode: false,
+      getGatewayOrigin: () => "http://127.0.0.1:4100",
+    });
+    const localStarted = await localOAuth.startAuthorization({
+      server: linearServer,
+      identity,
+      actorId: "alice",
+      sessionBinding: "s_local",
+      callbackOrigin: "http://localhost:4100",
+    });
+    const localUrl = new URL(localStarted.authorizationUrl);
+    expect(localUrl.searchParams.get("client_id")).toBe("dcr_linear_client_123");
+    expect(localUrl.searchParams.get("redirect_uri")).toBe("http://localhost:4100/api/v1/platform/mcp/oauth/callback");
+    expect(dcrBodies).toHaveLength(1);
+    expect(dcrBodies[0]?.redirect_uris).toEqual(["http://localhost:4100/api/v1/platform/mcp/oauth/callback"]);
+
+    // Public HTTPS origin continues preferring CIMD.
+    dcrBodies = [];
+    const publicOAuth = new McpOAuthService({
+      vault,
+      securedMode: false,
+      getGatewayOrigin: () => "https://app.example.com",
+    });
+    const publicStarted = await publicOAuth.startAuthorization({
+      server: linearServer,
+      identity,
+      actorId: "alice",
+      sessionBinding: "s_public",
+    });
+    const publicUrl = new URL(publicStarted.authorizationUrl);
+    expect(publicUrl.searchParams.get("client_id")).toBe("https://app.example.com/api/v1/platform/mcp/oauth/client-metadata.json");
+    expect(dcrBodies).toHaveLength(0);
+  });
 });

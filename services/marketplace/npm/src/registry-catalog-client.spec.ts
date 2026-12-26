@@ -116,4 +116,33 @@ describe('RegistryCatalogClient', () => {
     expect(String(fetchMock.mock.calls[1]?.[0])).toBe('https://api.kblabs.ru/api/v1/registry/packages');
     expect(String(fetchMock.mock.calls[2]?.[0])).toBe('https://registry.example.test/api/v1/packages');
   });
+
+  // case: S-432.7
+  it('derives canonical identity when Registry catalog summaries omit identity', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify([
+      {
+        handle: 'kb-labs',
+        name: '@kb-labs/agents',
+        fullName: 'kb-labs/@kb-labs/agents',
+        version: '2.121.0',
+        primaryKind: 'plugin',
+      },
+      {
+        handle: 'acme',
+        name: 'widget',
+        fullName: 'acme/widget',
+        version: '1.0.0',
+        primaryKind: 'adapter',
+      },
+    ]), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RegistryCatalogClient('https://api.example.test/api/v1/registry');
+
+    const summaries = await client.listPackages();
+    expect(summaries[0]?.identity).toBe('@kb-labs/agents');
+    expect(summaries[1]?.identity).toBe('acme/widget');
+  });
 });

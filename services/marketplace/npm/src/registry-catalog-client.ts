@@ -156,13 +156,20 @@ function toSummary(value: unknown, index: number): RegistryCatalogSummary {
     typeof value.fullName !== 'string' || typeof value.version !== 'string' || typeof value.primaryKind !== 'string') {
     throw new RegistryCatalogClientError(`Registry catalog package at index ${index} is invalid.`);
   }
+  const resolvedIdentity = typeof value.identity === 'string' && value.identity.trim()
+    ? value.identity.trim()
+    : value.name.startsWith('@')
+      ? value.name
+      : value.fullName.startsWith('@')
+        ? value.fullName
+        : value.fullName || `${value.handle}/${value.name}`;
   return {
     handle: value.handle,
     name: value.name,
     fullName: value.fullName,
+    identity: resolvedIdentity,
     version: value.version,
     primaryKind: value.primaryKind,
-    ...(typeof value.identity === 'string' ? { identity: value.identity } : {}),
     ...(typeof value.description === 'string' ? { description: value.description } : {}),
     ...(typeof value.featured === 'boolean' ? { featured: value.featured } : {}),
     ...(Array.isArray(value.badges) && value.badges.every(item => typeof item === 'string') ? { badges: value.badges } : {}),

@@ -158,17 +158,27 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
           projectId: scope === 'platform' ? null : projectId,
           serverId: config.id,
           grantKind: effectiveCredentialMode === 'shared-optional' ? 'service-account' : 'per-user',
-          returnPath: scope === 'user' ? '/account/connections' : '/admin/platform/mcp',
+          returnPath: scope === 'user' ? '/account/connections' : '/marketplace',
         });
-        window.location.assign(started.authorizationUrl);
+        const authUrl = typeof started?.authorizationUrl === 'string' ? started.authorizationUrl.trim() : '';
+        if (!/^https?:\/\//i.test(authUrl)) {
+          throw new Error(
+            t('plugins.mcpCatalog.oauthUrlMissingError', undefined, 'OAuth provider did not return a valid authorization URL.'),
+          );
+        }
+        window.location.assign(authUrl);
         return;
       }
       UIMessage.success(
-        t('plugins.mcpCatalog.connectedToast', { name: entry.name }, `${entry.name} connected.`),
+        isOAuth
+          ? t('plugins.mcpCatalog.savedPendingAuthToast', { name: entry.name }, `${entry.name} saved. Authorize when ready.`)
+          : t('plugins.mcpCatalog.connectedToast', { name: entry.name }, `${entry.name} connected.`),
       );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('plugins.mcpCatalog.connectError', undefined, 'Failed to connect MCP server.'));
+      const msg = err instanceof Error ? err.message : t('plugins.mcpCatalog.connectError', undefined, 'Failed to connect MCP server.');
+      setError(msg);
+      void UIMessage.error(msg);
     }
   };
 
@@ -191,7 +201,9 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
       );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('plugins.mcpCatalog.requestError', undefined, 'Failed to submit request.'));
+      const msg = err instanceof Error ? err.message : t('plugins.mcpCatalog.requestError', undefined, 'Failed to submit request.');
+      setError(msg);
+      void UIMessage.error(msg);
     }
   };
 
@@ -216,25 +228,34 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
             {t('common.cancel', undefined, 'Cancel')}
           </UIButton>
           {canDirectConnect ? (
-            <>
-              <UIButton
-                loading={saveMutation.isPending && !startOAuthMutation.isPending}
-                disabled={busy}
-                onClick={() => void handleConnect(false)}
-              >
-                {t('plugins.mcpCatalog.connectOnly', undefined, 'Connect')}
-              </UIButton>
-              {isOAuth && (
+            isOAuth ? (
+              <>
+                <UIButton
+                  loading={saveMutation.isPending && !startOAuthMutation.isPending}
+                  disabled={busy}
+                  onClick={() => void handleConnect(false)}
+                >
+                  {t('plugins.mcpCatalog.saveWithoutAuth', undefined, 'Save without authorizing')}
+                </UIButton>
                 <UIButton
                   variant="primary"
                   loading={startOAuthMutation.isPending}
                   disabled={busy}
                   onClick={() => void handleConnect(true)}
                 >
-                  {t('plugins.mcpCatalog.connectAndAuth', { name: entry.name }, `Authorize with ${entry.name}`)}
+                  {t('plugins.mcpCatalog.connectAndAuthorize', undefined, 'Connect & authorize')}
                 </UIButton>
-              )}
-            </>
+              </>
+            ) : (
+              <UIButton
+                variant="primary"
+                loading={saveMutation.isPending}
+                disabled={busy}
+                onClick={() => void handleConnect(false)}
+              >
+                {t('plugins.mcpCatalog.connectOnly', undefined, 'Connect')}
+              </UIButton>
+            )
           ) : (
             <UIButton
               variant="primary"
@@ -249,6 +270,7 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
       }
     >
       <div className={styles.body}>
+        {error && <UIAlert variant="error" showIcon message={error} />}
         <div className={styles.header}>
           <div className={styles.badges}>
             <UITag>{entry.transport.toUpperCase()}</UITag>
@@ -317,8 +339,6 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
             />
           </UIField>
         )}
-
-        {error && <UIAlert variant="error" showIcon message={error} />}
       </div>
     </UIDrawer>
   );

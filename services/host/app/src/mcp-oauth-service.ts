@@ -418,6 +418,43 @@ function parseResourceMetadataHint(wwwAuthenticate: string | undefined): string 
   return match?.[1];
 }
 
+function isPublicHttpsOrigin(rawOrigin: string): boolean {
+  try {
+    const parsed = new URL(rawOrigin);
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      host === "localhost"
+      || host.endsWith(".localhost")
+      || host === "::1"
+      || host.startsWith("127.")
+      || host.startsWith("10.")
+      || host.startsWith("192.168.")
+      || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLoopbackHttpOrigin(rawOrigin: string): boolean {
+  try {
+    const parsed = new URL(rawOrigin);
+    if (parsed.protocol !== "http:" || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 export class McpOAuthService {
   private readonly states = new Map<string, PendingOAuthState>();
   private readonly env: NodeJS.ProcessEnv;
@@ -697,6 +734,7 @@ export class McpOAuthService {
       registrationEndpoint?: string;
     },
     redirectUri: string,
+    effectiveOrigin?: string,
   ): Promise<{ clientId: string; clientSecret?: string }> {
     const preRegistered = parsePreRegisteredClients(this.env);
     // Confidential pre-registered clients MUST match a Host-owned trusted issuer
@@ -731,8 +769,11 @@ export class McpOAuthService {
     if (server.auth?.clientMetadataUrl) {
       return { clientId: server.auth.clientMetadataUrl };
     }
-    // 2026 MCP Authorization spec: prefer Client ID Metadata Document over DCR.
-    if (meta.clientIdMetadataSupported) {
+    const origin = effectiveOrigin ?? this.requirePublicOrigin();
+    // 2026 MCP Authorization spec: prefer Client ID Metadata Document when the
+    // gateway is reachable over a public HTTPS origin. On local/loopback HTTP
+    // origins, prefer RFC 7591 DCR so real OAuth providers accept registration.
+    if (meta.clientIdMetadataSupported && isPublicHttpsOrigin(origin)) {
       return { clientId: this.getClientMetadataUrl() };
     }
     // Fallback to RFC 7591 Dynamic Client Registration (secret stored encrypted in Vault).
@@ -769,6 +810,9 @@ export class McpOAuthService {
           : {}),
       };
     }
+    if (meta.clientIdMetadataSupported) {
+      return { clientId: this.getClientMetadataUrl() };
+    }
     throw new McpOAuthError(
       "KB_MCP_OAUTH_CLIENT_FAILED",
       "No OAuth client_id is configured and the authorization server does not support Client ID Metadata Documents or DCR.",
@@ -784,11 +828,19 @@ export class McpOAuthService {
     readonly initiatingScope?: McpScope;
     readonly initiatingProjectId?: string;
     readonly returnPath?: string;
+    /** Optional loopback HTTP origin used in local mode so OAuth cookies match localhost vs 127.0.0.1. */
+    readonly callbackOrigin?: string;
   }): Promise<{ authorizationUrl: string; state: string }> {
     this.pruneExpiredStates();
     const meta = await this.discoverMetadata(input.server);
-    const redirectUri = this.getCallbackUri();
-    const client = await this.resolveClientCredentials(input.server, meta, redirectUri);
+    const defaultOrigin = this.requirePublicOrigin();
+    const effectiveOrigin = !this.options.securedMode
+      && input.callbackOrigin
+      && isLoopbackHttpOrigin(input.callbackOrigin)
+      ? new URL(input.callbackOrigin).origin
+      : defaultOrigin;
+    const redirectUri = `${effectiveOrigin}/api/v1/platform/mcp/oauth/callback`;
+    const client = await this.resolveClientCredentials(input.server, meta, redirectUri, effectiveOrigin);
 
     const state = randomBytes(32).toString("base64url");
     const codeVerifier = randomBytes(32).toString("base64url");
