@@ -3983,15 +3983,6 @@ importers:
       '@fastify/websocket':
         specifier: ^11.0.1
         version: 11.2.0
-      '@kb-labs/adapters-service-transport-http':
-        specifier: workspace:*
-        version: link:../../../adapters/service-transport-http
-      '@kb-labs/adapters-sqlite':
-        specifier: workspace:*
-        version: link:../../../adapters/sqlite
-      '@kb-labs/adapters-state-broker':
-        specifier: workspace:*
-        version: link:../../../adapters/state-broker
       '@kb-labs/core-config':
         specifier: workspace:*
         version: link:../../../core/config
@@ -4056,6 +4047,12 @@ importers:
       '@kb-labs/adapters-log-document':
         specifier: workspace:*
         version: link:../../../adapters/log-document
+      '@kb-labs/adapters-service-transport-http':
+        specifier: workspace:*
+        version: link:../../../adapters/service-transport-http
+      '@kb-labs/adapters-sqlite':
+        specifier: workspace:*
+        version: link:../../../adapters/sqlite
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
@@ -4473,18 +4470,6 @@ importers:
 
   services/marketplace-registry/app:
     dependencies:
-      '@kb-labs/adapters-fs':
-        specifier: workspace:*
-        version: link:../../../adapters/fs
-      '@kb-labs/adapters-redis':
-        specifier: workspace:*
-        version: link:../../../adapters/redis
-      '@kb-labs/adapters-s3':
-        specifier: workspace:*
-        version: link:../../../adapters/s3
-      '@kb-labs/adapters-state-broker':
-        specifier: workspace:*
-        version: link:../../../adapters/state-broker
       '@kb-labs/marketplace-registry-api':
         specifier: workspace:*
         version: link:../api
@@ -4497,9 +4482,6 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../../core/plugin-runtime
-      '@kb-labs/sdk':
-        specifier: workspace:*
-        version: link:../../../sdk/sdk
       '@kb-labs/shared-daemon':
         specifier: workspace:*
         version: link:../../../shared/daemon
