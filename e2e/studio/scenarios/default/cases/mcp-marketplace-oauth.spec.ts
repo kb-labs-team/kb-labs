@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { test, expect, type Page } from '@playwright/test';
+import { connectToInstalledStudio } from '../../installed-studio';
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
 const STUDIO = (process.env.STUDIO_URL ?? GATEWAY).replace(/\/+$/, '');
@@ -138,6 +139,7 @@ async function startMockOAuthMcpServer() {
 
 // case: S-436.1, S-436.3
 test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, and opens Connect drawer', async ({ page }) => {
+  await connectToInstalledStudio(page.request);
   const request = page.request;
   const initialRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
   expect(initialRes.status(), 'GET /api/v1/platform/mcp/servers must succeed').toBe(200);
@@ -231,6 +233,7 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
 
 // case: S-437.1
 test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens', async ({ page }) => {
+  await connectToInstalledStudio(page.request);
   const request = page.request;
   const mock = await startMockOAuthMcpServer();
   const serverId = `e2e-oauth-${crypto.randomBytes(3).toString('hex')}`;
@@ -322,6 +325,7 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
 
 // case: S-438.1, S-438.2
 test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing and persists valid imported servers', async ({ page }) => {
+  await connectToInstalledStudio(page.request);
   const request = page.request;
   const validId = `e2e-imp-${crypto.randomBytes(3).toString('hex')}`;
   const secretVal = ['e2e', 'never', 'echo', crypto.randomBytes(4).toString('hex')].join('_');
