@@ -39,7 +39,9 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => {
+      server.listen(0, "127.0.0.1", r);
+    });
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
     try {
@@ -62,11 +64,17 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
         executeHostMcpRpc(config, "tools/list", {}, { securedMode: false, env: {} }),
       ).rejects.toThrow(/500/);
 
-      await new Promise<void>((r) => setTimeout(r, 120));
+      await new Promise<void>((r) => {
+        setTimeout(r, 120);
+      });
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
-      await new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => {
+        server.close(() => {
+          r();
+        });
+      });
     }
   });
 
@@ -76,7 +84,9 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end("x".repeat(2 * 1024 * 1024 + 1024));
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => {
+      server.listen(0, "127.0.0.1", r);
+    });
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
     try {
@@ -89,7 +99,11 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
         ),
       ).rejects.toThrow(/maximum allowed size/i);
     } finally {
-      await new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => {
+        server.close(() => {
+          r();
+        });
+      });
     }
   });
 
@@ -116,7 +130,9 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
         }),
       );
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => {
+      server.listen(0, "127.0.0.1", r);
+    });
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
     try {
@@ -143,7 +159,11 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
       expect(afterTighten.entries.some((e) => e.id === "feed-srv")).toBe(false);
       expect(afterTighten.errors.some((err) => err.sourceId === "local-feed")).toBe(true);
     } finally {
-      await new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => {
+        server.close(() => {
+          r();
+        });
+      });
     }
   });
 });

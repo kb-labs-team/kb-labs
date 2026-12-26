@@ -17,7 +17,16 @@ async function makeTempDir(): Promise<string> {
 }
 
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  await Promise.all(
+    servers.splice(0).map(
+      (s) =>
+        new Promise<void>((resolve) => {
+          s.close(() => {
+            resolve();
+          });
+        }),
+    ),
+  );
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -112,7 +121,9 @@ async function startMockOAuthServer() {
     res.writeHead(404).end();
   });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
   servers.push(server);
   const addr = server.address();
   if (!addr || typeof addr === "string") {
@@ -324,7 +335,9 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => {
+      server.listen(0, "127.0.0.1", r);
+    });
     serverBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
     try {
@@ -472,7 +485,11 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
         }),
       ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
     } finally {
-      await new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => {
+        server.close(() => {
+          r();
+        });
+      });
     }
   });
 });

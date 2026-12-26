@@ -1228,7 +1228,9 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => {
+      mockServer.listen(0, '127.0.0.1', r);
+    });
     const addr = mockServer.address() as { port: number };
     mockBaseUrl = `http://127.0.0.1:${addr.port}`;
 
@@ -1364,7 +1366,11 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(patExec.json().error.details.reason).toBe('KB_MCP_OAUTH_REQUIRED');
       await patApp.close();
     } finally {
-      await new Promise<void>((r) => mockServer.close(() => r()));
+      await new Promise<void>((r) => {
+        mockServer.close(() => {
+          r();
+        });
+      });
     }
   });
 
@@ -1410,7 +1416,9 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => {
+      mockServer.listen(0, '127.0.0.1', r);
+    });
     const addr = mockServer.address() as { port: number };
     mockBaseUrl = `http://127.0.0.1:${addr.port}`;
 
@@ -1664,7 +1672,11 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       })).toBeNull();
       await projAdminApp.close();
     } finally {
-      await new Promise<void>((r) => mockServer.close(() => r()));
+      await new Promise<void>((r) => {
+        mockServer.close(() => {
+          r();
+        });
+      });
     }
   });
 
@@ -1735,7 +1747,9 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => {
+      mockServer.listen(0, '127.0.0.1', r);
+    });
     mockBaseUrl = `http://127.0.0.1:${(mockServer.address() as { port: number }).port}`;
 
     try {
@@ -2130,7 +2144,11 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(nsCb.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
       await missingStoresApp.close();
     } finally {
-      await new Promise<void>((r) => mockServer.close(() => r()));
+      await new Promise<void>((r) => {
+        mockServer.close(() => {
+          r();
+        });
+      });
     }
   });
 
