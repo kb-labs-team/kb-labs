@@ -102,7 +102,7 @@ describe("McpTokenVault (ADR-0069 / S-437)", () => {
     swapped.grants[bobKey] = swapped.grants[aliceKey];
     await writeFile(mcpVaultPath(root), JSON.stringify(swapped, null, 2));
     await expect(vaultV1.getGrant(bobIdentity)).rejects.toMatchObject({
-      code: "KB_MCP_VAULT_DECRYPT_FAILED",
+      code: "KB_MCP_VAULT_CORRUPTED",
     });
 
     // Tampered resource AAD fails GCM authentication.
@@ -209,5 +209,57 @@ describe("McpTokenVault (ADR-0069 / S-437)", () => {
     });
     expect(committed).toBe(false);
     expect((await vault.getGrant(aliceIdentity))?.secret.accessToken).toBe("at_reconnected");
+  });
+
+  // case: S-437.3
+  it("reports expired non-refreshable grants as disconnected, rejects invalid grant entries, and deletes unreadable grants with removed=true", async () => {
+    const root = await makeTempDir();
+    const key = randomBytes(32).toString("base64");
+    const vault = new McpTokenVault({
+      platformRoot: root,
+      securedMode: true,
+      env: { KB_MCP_VAULT_KEY: key },
+    });
+
+    await vault.putGrant({
+      identity: aliceIdentity,
+      issuer: "https://auth.example.com",
+      resource: "https://mcp.example.com/mcp",
+      configFingerprint: FP,
+      secret: {
+        accessToken: ["at", "expired"].join("_"),
+        expiresAt: Date.now() - 1_000,
+        clientId: "c1",
+        tokenEndpoint: "https://auth.example.com/token",
+      },
+    });
+    const status = await vault.getGrantStatus(aliceIdentity, FP);
+    expect(status?.connected).toBe(false);
+    expect(status?.degradedReason).toBe("expired");
+
+    // Unreadable grant (different key) still deletes locally with removed=true.
+    const wrongKeyVault = new McpTokenVault({
+      platformRoot: root,
+      securedMode: true,
+      env: { KB_MCP_VAULT_KEY: randomBytes(32).toString("base64") },
+    });
+    const deleted = await wrongKeyVault.deleteGrant(aliceIdentity);
+    expect(deleted.removed).toBe(true);
+    expect(deleted.grant).toBeNull();
+    expect(await vault.getGrant(aliceIdentity)).toBeNull();
+
+    // Corrupted individual grant entry fails closed with KB_MCP_VAULT_CORRUPTED.
+    await writeFile(
+      mcpVaultPath(root),
+      JSON.stringify({
+        schema: "kb.mcp.oauth-vault/1",
+        grants: {
+          "bad-key": { grantKey: "bad-key", tenantId: "t1" },
+        },
+      }),
+    );
+    await expect(vault.getGrant(aliceIdentity)).rejects.toMatchObject({
+      code: "KB_MCP_VAULT_CORRUPTED",
+    });
   });
 });

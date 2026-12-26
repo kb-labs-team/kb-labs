@@ -103,9 +103,14 @@ export function isReservedMcpEnvVar(varName: string): boolean {
   return RESERVED_MCP_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
+const RESERVED_PLACEHOLDER_RE = /\$\{\s*KB_MCP_(?:VAULT|OAUTH)_[A-Z0-9_]*\s*\}/i;
+const SAFE_PLACEHOLDER_RE = /^\$\{KB_MCP_[A-Z0-9_]+\}$/;
+
 const PLAINTEXT_ARG_SECRET_FLAGS = new Set([
   '-h',
   '--header',
+  '-u',
+  '--user',
   '--authorization',
   '--auth',
   '--token',
@@ -119,14 +124,20 @@ const PLAINTEXT_ARG_SECRET_FLAGS = new Set([
 ]);
 
 const PLAINTEXT_ARG_VALUE_RE =
-  /(?:^|[\s"'=:])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}|(?:authorization\s*:\s*)\S|(?:token|password|passwd|secret|api[-_]?key|client[-_]?secret)(?:=|$)/i;
+  /(?:^|[\s"'=:])(?:bearer|basic)\s+\S|(?:^|[\s"'=])(?:proxy-authorization|authorization|x-api-key)\s*:\s*(?!\$\{KB_MCP_[A-Z0-9_]+\}$)\S|(?:^|[\s"'&?;])(?:access_token|token|password|passwd|client_secret|secret|api[-_]?key|auth)\s*=\s*(?!\$\{KB_MCP_[A-Z0-9_]+\}(?:$|[&"'\s]))\S|https?:\/\/[^/\s:@]+:[^/\s@]+@/i;
 
 const KNOWN_ARG_TOKEN_RE =
-  /^(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.)/;
+  /(?:^|[\s"'=:])(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.)/;
+
+function isSafeMcpPlaceholder(value: string): boolean {
+  const trimmed = value.trim();
+  return SAFE_PLACEHOLDER_RE.test(trimmed) && !isReservedMcpEnvVar(trimmed.slice(2, -1));
+}
 
 /**
  * Checks whether a stdio `args` array appears to contain literal credentials
- * (embedded flags, `Authorization: Bearer/Basic`, adjacent flag/value pairs, or
+ * (embedded flags, inline `--flag=value`, `Authorization: Bearer/Basic`,
+ * adjacent flag/value pairs, URL credentials, reserved Host placeholders, or
  * known token shapes). Returns boolean only so callers never echo secrets.
  */
 export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): boolean {
@@ -139,18 +150,40 @@ export function hasPlaintextSecretInArgs(args: readonly string[] | undefined): b
     if (!trimmed) {
       continue;
     }
-    const lower = trimmed.toLowerCase();
-    // Skip pure env-ref placeholders `${KB_MCP_*}`
-    if (/^\$\{KB_MCP_[A-Z0-9_]+\}$/.test(trimmed) && !isReservedMcpEnvVar(trimmed.slice(2, -1))) {
+    if (RESERVED_PLACEHOLDER_RE.test(trimmed)) {
+      return true;
+    }
+    if (isSafeMcpPlaceholder(trimmed)) {
       continue;
     }
+    const lower = trimmed.toLowerCase();
     if (PLAINTEXT_ARG_VALUE_RE.test(trimmed) || KNOWN_ARG_TOKEN_RE.test(trimmed)) {
       return true;
     }
+    // Check inline --flag=value form.
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx > 0) {
+      const flag = lower.slice(0, eqIdx);
+      const val = trimmed.slice(eqIdx + 1).trim();
+      if (PLAINTEXT_ARG_SECRET_FLAGS.has(flag) && val && !isSafeMcpPlaceholder(val)) {
+        return true;
+      }
+    }
+    // Check separate flag + next arg value pair.
     if (PLAINTEXT_ARG_SECRET_FLAGS.has(lower)) {
       const next = (args[i + 1] ?? '').trim();
-      if (next && !/^\$\{KB_MCP_[A-Z0-9_]+\}$/.test(next)) {
+      if (next && !isSafeMcpPlaceholder(next)) {
         return true;
+      }
+    }
+    // Check adjacent pair joined (e.g. ["Authorization:", "Bearer ..."]).
+    if (i + 1 < args.length) {
+      const next = (args[i + 1] ?? '').trim();
+      if (next && !isSafeMcpPlaceholder(next)) {
+        const joined = `${trimmed} ${next}`;
+        if (PLAINTEXT_ARG_VALUE_RE.test(joined) || RESERVED_PLACEHOLDER_RE.test(joined)) {
+          return true;
+        }
       }
     }
   }
@@ -182,11 +215,26 @@ function isCleanHttpUrl(raw: string): boolean {
   }
 }
 
+function isCleanFeedUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && !parsed.username
+      && !parsed.password
+      && !parsed.search
+      && !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const mcpCatalogFeedSchema = z
   .object({
     id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, 'Invalid catalog feed ID'),
     name: z.string().min(1).max(100),
-    url: z.string().refine(isCleanHttpUrl, 'Feed URL must be a valid HTTP(S) URL without credentials'),
+    url: z.string().refine(isCleanFeedUrl, 'Feed URL must be a valid HTTP(S) URL without credentials, query strings, or fragments'),
     enabled: z.boolean(),
   })
   .strict();

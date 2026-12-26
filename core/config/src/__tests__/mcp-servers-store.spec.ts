@@ -270,4 +270,25 @@ describe('mcp-servers-store (ADR-0067)', () => {
       }),
     ).toThrow();
   });
+
+  // case: S-436.1
+  it('rejects catalog feed URLs containing query strings or embedded credentials', async () => {
+    const { mcpCatalogFeedSchema } = await import('../mcp-servers-store.js');
+    expect(
+      mcpCatalogFeedSchema.safeParse({
+        id: 'signed-feed',
+        name: 'Signed Feed',
+        url: 'https://feeds.example.com/catalog.json?key=abc',
+        enabled: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      mcpCatalogFeedSchema.safeParse({
+        id: 'clean-feed',
+        name: 'Clean Feed',
+        url: 'https://feeds.example.com/catalog.json',
+        enabled: true,
+      }).success,
+    ).toBe(true);
+  });
 });

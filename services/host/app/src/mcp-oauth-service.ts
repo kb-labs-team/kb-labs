@@ -67,12 +67,18 @@ interface AuthorizationServerMetadata {
 interface PreRegisteredClientEntry {
   clientId: string;
   clientSecret?: string;
+  issuer?: string;
+  tokenEndpoint?: string;
+  revocationEndpoint?: string;
 }
 
 export interface PendingOAuthState {
   readonly state: string;
   readonly sessionBinding: string;
   readonly actorId: string;
+  readonly initiatingSessionFamilyId?: string;
+  readonly initiatingScope: McpScope;
+  readonly initiatingProjectId?: string;
   readonly identity: McpOAuthGrantIdentity;
   readonly configFingerprint: string;
   readonly issuer: string;
@@ -125,8 +131,79 @@ function sha256Base64Url(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("base64url");
 }
 
-function normalizeOriginUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, "");
+/**
+ * Canonical HTTP(S) resource identity preserving exact pathname (including
+ * trailing slashes) and search parameters, stripping only URL fragments.
+ */
+export function canonicalizeResourceUrl(raw: string): string {
+  const parsed = new URL(raw.trim());
+  return `${parsed.origin}${parsed.pathname}${parsed.search}`;
+}
+
+function isResourceCoveringServerUrl(resourceUrl: URL, serverUrl: URL): boolean {
+  if (resourceUrl.origin !== serverUrl.origin) {
+    return false;
+  }
+  if (resourceUrl.pathname === "/") {
+    return true;
+  }
+  if (serverUrl.pathname === resourceUrl.pathname) {
+    return true;
+  }
+  const prefix = resourceUrl.pathname.endsWith("/")
+    ? resourceUrl.pathname
+    : `${resourceUrl.pathname}/`;
+  return serverUrl.pathname.startsWith(prefix);
+}
+
+function validateConfidentialBinding(
+  entry: PreRegisteredClientEntry,
+  meta: {
+    issuer: string;
+    tokenEndpoint: string;
+    revocationEndpoint?: string;
+  },
+): void {
+  if (entry.issuer !== undefined && entry.issuer !== meta.issuer) {
+    throw new McpOAuthError(
+      "KB_MCP_OAUTH_ISSUER_MISMATCH",
+      "Pre-registered OAuth client issuer does not match discovered issuer.",
+    );
+  }
+  if (entry.tokenEndpoint !== undefined && entry.tokenEndpoint !== meta.tokenEndpoint) {
+    throw new McpOAuthError(
+      "KB_MCP_OAUTH_ISSUER_MISMATCH",
+      "Pre-registered OAuth client token endpoint does not match discovered endpoint.",
+    );
+  }
+  if (
+    entry.revocationEndpoint !== undefined
+    && meta.revocationEndpoint !== entry.revocationEndpoint
+  ) {
+    throw new McpOAuthError(
+      "KB_MCP_OAUTH_ISSUER_MISMATCH",
+      "Pre-registered OAuth client revocation endpoint does not match discovered endpoint.",
+    );
+  }
+  if (entry.clientSecret) {
+    const issuerOrigin = new URL(meta.issuer).origin;
+    if (!entry.tokenEndpoint && new URL(meta.tokenEndpoint).origin !== issuerOrigin) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_ISSUER_MISMATCH",
+        "Confidential OAuth token endpoint must share origin with issuer unless explicitly pinned.",
+      );
+    }
+    if (
+      meta.revocationEndpoint
+      && !entry.revocationEndpoint
+      && new URL(meta.revocationEndpoint).origin !== issuerOrigin
+    ) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_ISSUER_MISMATCH",
+        "Confidential OAuth revocation endpoint must share origin with issuer unless explicitly pinned.",
+      );
+    }
+  }
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -163,23 +240,38 @@ export function sanitizeOAuthReturnPath(raw: string | undefined): string {
  * reuse of previously issued tokens.
  */
 export function computeMcpServerFingerprint(config: McpServerConfig): string {
-  const normalizedUrl = config.url ? config.url.trim().replace(/\/+$/, "") : "";
+  let canonicalUrl = "";
+  if (config.url) {
+    try {
+      canonicalUrl = canonicalizeResourceUrl(config.url);
+    } catch {
+      canonicalUrl = config.url.trim();
+    }
+  }
+  let canonicalResource = "";
+  if (config.auth?.resource) {
+    try {
+      canonicalResource = canonicalizeResourceUrl(config.auth.resource);
+    } catch {
+      canonicalResource = config.auth.resource.trim();
+    }
+  }
   return createHash("sha256")
     .update(
       JSON.stringify({
         id: config.id,
         transport: config.transport,
-        url: normalizedUrl,
+        url: canonicalUrl,
         auth: config.auth
           ? {
               type: config.auth.type,
               credentialMode: config.auth.credentialMode ?? "per-user",
               authorizationServer: config.auth.authorizationServer
-                ? normalizeOriginUrl(config.auth.authorizationServer)
+                ? config.auth.authorizationServer.trim()
                 : "",
               clientId: config.auth.clientId ?? "",
               clientMetadataUrl: config.auth.clientMetadataUrl ?? "",
-              resource: config.auth.resource ? normalizeOriginUrl(config.auth.resource) : "",
+              resource: canonicalResource,
               scopes: [...(config.auth.scopes ?? [])].sort(),
             }
           : null,
@@ -244,13 +336,15 @@ async function pinnedHttpRequest(
         (res) => {
           const status = res.statusCode ?? 0;
           if (status >= 300 && status < 400) {
-            res.resume();
+            res.destroy();
+            req.destroy();
             reject(new McpOAuthError("KB_MCP_OAUTH_DISCOVERY_FAILED", `OAuth HTTP redirect (${status}) rejected.`));
             return;
           }
           const chunks: Buffer[] = [];
           let totalBytes = 0;
           let failed = false;
+          let ended = false;
           res.on("data", (chunk: Buffer) => {
             if (failed) {
               return;
@@ -271,7 +365,14 @@ async function pinnedHttpRequest(
               reject(err);
             }
           });
+          res.once("close", () => {
+            if (!ended && !failed) {
+              failed = true;
+              reject(new McpOAuthError("KB_MCP_OAUTH_DISCOVERY_FAILED", "OAuth HTTP response closed prematurely."));
+            }
+          });
           res.once("end", () => {
+            ended = true;
             if (!failed) {
               resolve({
                 status,
@@ -306,9 +407,16 @@ function parsePreRegisteredClients(env: NodeJS.ProcessEnv): Map<string, PreRegis
     }
     for (const [key, val] of Object.entries(parsed)) {
       if (isRecord(val) && typeof val.clientId === "string" && val.clientId.trim()) {
-        map.set(normalizeOriginUrl(key), {
+        map.set(key.trim(), {
           clientId: val.clientId.trim(),
           ...(typeof val.clientSecret === "string" && val.clientSecret ? { clientSecret: val.clientSecret } : {}),
+          ...(typeof val.issuer === "string" && val.issuer.trim() ? { issuer: val.issuer.trim() } : {}),
+          ...(typeof val.tokenEndpoint === "string" && val.tokenEndpoint.trim()
+            ? { tokenEndpoint: val.tokenEndpoint.trim() }
+            : {}),
+          ...(typeof val.revocationEndpoint === "string" && val.revocationEndpoint.trim()
+            ? { revocationEndpoint: val.revocationEndpoint.trim() }
+            : {}),
         });
       }
     }
@@ -410,11 +518,20 @@ export class McpOAuthService {
     const allowedDomains = await this.options.getAllowedDomains?.();
     const domainOpt = allowedDomains && allowedDomains.length > 0 ? allowedDomains : undefined;
     const serverUrl = new URL(server.url);
-    const canonicalResource = normalizeOriginUrl(
-      server.auth?.resource ?? `${serverUrl.origin}${serverUrl.pathname}`,
+    const canonicalResource = canonicalizeResourceUrl(
+      server.auth?.resource ?? `${serverUrl.origin}${serverUrl.pathname}${serverUrl.search}`,
     );
+    if (server.auth?.resource) {
+      const resourceUrl = new URL(canonicalResource);
+      if (!isResourceCoveringServerUrl(resourceUrl, serverUrl)) {
+        throw new McpOAuthError(
+          "KB_MCP_OAUTH_ISSUER_MISMATCH",
+          "Configured OAuth resource does not match MCP server destination.",
+        );
+      }
+    }
     let authServerBase = server.auth?.authorizationServer
-      ? normalizeOriginUrl(server.auth.authorizationServer)
+      ? server.auth.authorizationServer.trim()
       : undefined;
     let suggestedScopes = server.auth?.scopes ?? [];
 
@@ -461,12 +578,18 @@ export class McpOAuthService {
           if (!doc) {
             continue;
           }
-          // Verify declared resource matches canonical resource (Astra P0-3).
-          if (doc.resource && normalizeOriginUrl(doc.resource) !== canonicalResource) {
+          // RFC 9728 §3.3: require explicit non-empty resource matching canonical resource.
+          if (typeof doc.resource !== "string" || !doc.resource.trim()) {
+            continue;
+          }
+          if (canonicalizeResourceUrl(doc.resource) !== canonicalResource) {
             continue;
           }
           if (Array.isArray(doc.authorization_servers) && typeof doc.authorization_servers[0] === "string") {
-            const candidateAs = normalizeOriginUrl(doc.authorization_servers[0]);
+            const candidateAs = doc.authorization_servers[0].trim();
+            if (!candidateAs) {
+              continue;
+            }
             await resolveAndValidateMcpUrl(candidateAs, {
               securedMode: this.options.securedMode,
               allowedDomains: domainOpt,
@@ -483,11 +606,22 @@ export class McpOAuthService {
       }
     }
 
-    const issuerOrigin = normalizeOriginUrl(authServerBase ?? serverUrl.origin);
-    const asCandidates = [
-      `${issuerOrigin}/.well-known/oauth-authorization-server`,
-      `${issuerOrigin}/.well-known/openid-configuration`,
-    ];
+    const expectedIssuer = authServerBase ?? serverUrl.origin;
+    const parsedIssuer = new URL(expectedIssuer);
+    const asCandidates =
+      parsedIssuer.pathname === "/"
+        ? [
+            `${parsedIssuer.origin}/.well-known/oauth-authorization-server`,
+            `${parsedIssuer.origin}/.well-known/openid-configuration`,
+          ]
+        : (() => {
+            const cleanPath = parsedIssuer.pathname.replace(/\/+$/, "");
+            return [
+              `${parsedIssuer.origin}/.well-known/oauth-authorization-server${cleanPath}`,
+              `${parsedIssuer.origin}/.well-known/openid-configuration${cleanPath}`,
+              `${parsedIssuer.origin}${cleanPath}/.well-known/openid-configuration`,
+            ];
+          })();
 
     let asMeta: AuthorizationServerMetadata | null = null;
     for (const candidate of asCandidates) {
@@ -499,11 +633,11 @@ export class McpOAuthService {
           && typeof doc.authorization_endpoint === "string"
           && typeof doc.token_endpoint === "string"
         ) {
-          // Exact RFC 8414 §3.3 issuer verification (Astra P0-3).
-          if (normalizeOriginUrl(doc.issuer) !== issuerOrigin) {
+          // Exact RFC 8414 §3.3 issuer verification (no trailing-slash stripping).
+          if (doc.issuer !== expectedIssuer) {
             throw new McpOAuthError(
               "KB_MCP_OAUTH_ISSUER_MISMATCH",
-              "Authorization server metadata issuer does not match discovered issuer origin.",
+              "Authorization server metadata issuer does not match discovered issuer.",
             );
           }
           asMeta = doc as unknown as AuthorizationServerMetadata;
@@ -552,7 +686,7 @@ export class McpOAuthService {
     }
 
     return {
-      issuer: normalizeOriginUrl(asMeta.issuer),
+      issuer: asMeta.issuer,
       issParamRequired: asMeta.authorization_response_iss_parameter_supported === true,
       resource: canonicalResource,
       authorizationEndpoint: asMeta.authorization_endpoint,
@@ -568,26 +702,39 @@ export class McpOAuthService {
     server: McpServerConfig,
     meta: {
       issuer: string;
+      tokenEndpoint: string;
+      revocationEndpoint?: string;
       clientIdMetadataSupported: boolean;
       registrationEndpoint?: string;
     },
     redirectUri: string,
   ): Promise<{ clientId: string; clientSecret?: string }> {
     const preRegistered = parsePreRegisteredClients(this.env);
-    // Only send pre-registered confidential client_secret when keyed by the verified issuer
-    // (never by an untrusted serverId alone unless authorizationServer is explicitly pinned to issuer).
-    const byIssuer = preRegistered.get(normalizeOriginUrl(meta.issuer));
+    // Confidential pre-registered clients MUST match a Host-owned trusted issuer
+    // and approved token/revocation endpoints — never editable server config alone.
+    const byIssuer = preRegistered.get(meta.issuer);
     if (byIssuer) {
-      return byIssuer;
+      validateConfidentialBinding(byIssuer, meta);
+      return {
+        clientId: byIssuer.clientId,
+        ...(byIssuer.clientSecret ? { clientSecret: byIssuer.clientSecret } : {}),
+      };
     }
-    const pinnedAs = server.auth?.authorizationServer
-      ? normalizeOriginUrl(server.auth.authorizationServer)
-      : undefined;
-    if (pinnedAs && pinnedAs === normalizeOriginUrl(meta.issuer)) {
-      const byServerId = preRegistered.get(server.id);
-      if (byServerId) {
-        return byServerId;
+    const byServerId = preRegistered.get(server.id);
+    if (byServerId) {
+      if (byServerId.clientSecret) {
+        if (typeof byServerId.issuer !== "string" || byServerId.issuer !== meta.issuer) {
+          throw new McpOAuthError(
+            "KB_MCP_OAUTH_ISSUER_MISMATCH",
+            "Confidential pre-registered OAuth client requires a matching Host-owned issuer binding.",
+          );
+        }
       }
+      validateConfidentialBinding(byServerId, meta);
+      return {
+        clientId: byServerId.clientId,
+        ...(byServerId.clientSecret ? { clientSecret: byServerId.clientSecret } : {}),
+      };
     }
     if (server.auth?.clientId) {
       return { clientId: server.auth.clientId };
@@ -644,6 +791,9 @@ export class McpOAuthService {
     readonly identity: McpOAuthGrantIdentity;
     readonly actorId: string;
     readonly sessionBinding: string;
+    readonly initiatingSessionFamilyId?: string;
+    readonly initiatingScope?: McpScope;
+    readonly initiatingProjectId?: string;
     readonly returnPath?: string;
   }): Promise<{ authorizationUrl: string; state: string }> {
     this.pruneExpiredStates();
@@ -662,6 +812,13 @@ export class McpOAuthService {
       state,
       sessionBinding: input.sessionBinding,
       actorId: input.actorId,
+      ...(input.initiatingSessionFamilyId
+        ? { initiatingSessionFamilyId: input.initiatingSessionFamilyId }
+        : {}),
+      initiatingScope: input.initiatingScope ?? input.identity.scope,
+      ...(input.initiatingProjectId ?? input.identity.projectId
+        ? { initiatingProjectId: input.initiatingProjectId ?? input.identity.projectId }
+        : {}),
       identity: input.identity,
       configFingerprint,
       issuer: meta.issuer,
@@ -720,7 +877,7 @@ export class McpOAuthService {
     if (pending.issParamRequired && !input.iss) {
       throw new McpOAuthError("KB_MCP_OAUTH_ISSUER_MISMATCH", "OAuth callback is missing required issuer parameter.");
     }
-    if (input.iss && normalizeOriginUrl(input.iss) !== pending.issuer) {
+    if (input.iss && input.iss !== pending.issuer) {
       throw new McpOAuthError("KB_MCP_OAUTH_ISSUER_MISMATCH", "OAuth callback issuer mismatch.");
     }
     if (input.verifyBeforeCommit) {
@@ -756,6 +913,10 @@ export class McpOAuthService {
     const tokenPayload = JSON.parse(res.text) as Record<string, unknown>;
     if (typeof tokenPayload.access_token !== "string" || !tokenPayload.access_token) {
       throw new McpOAuthError("KB_MCP_OAUTH_EXCHANGE_FAILED", "OAuth token response is missing access_token.");
+    }
+    // Revalidate actor, session, policy, and destination fingerprint immediately BEFORE persisting tokens.
+    if (input.verifyBeforeCommit) {
+      await input.verifyBeforeCommit(pending);
     }
     const expiresIn = typeof tokenPayload.expires_in === "number" ? tokenPayload.expires_in : undefined;
     await this.options.vault.putGrant({
@@ -892,18 +1053,18 @@ export class McpOAuthService {
 
   async disconnectGrant(identity: McpOAuthGrantIdentity): Promise<boolean> {
     // Delete locally FIRST so concurrent refreshes cannot resurrect the grant.
-    const removed = await this.options.vault.deleteGrant(identity);
+    const { removed, grant } = await this.options.vault.deleteGrant(identity);
     if (!removed) {
       return false;
     }
-    const revokeUrl = removed.secret.revocationEndpoint;
-    if (revokeUrl) {
+    const revokeUrl = grant?.secret.revocationEndpoint;
+    if (grant && revokeUrl) {
       const form = new URLSearchParams({
-        token: removed.secret.refreshToken ?? removed.secret.accessToken,
-        client_id: removed.secret.clientId,
+        token: grant.secret.refreshToken ?? grant.secret.accessToken,
+        client_id: grant.secret.clientId,
       });
-      if (removed.secret.clientSecret) {
-        form.set("client_secret", removed.secret.clientSecret);
+      if (grant.secret.clientSecret) {
+        form.set("client_secret", grant.secret.clientSecret);
       }
       const allowedDomains = await this.options.getAllowedDomains?.();
       await pinnedHttpRequest(revokeUrl, {

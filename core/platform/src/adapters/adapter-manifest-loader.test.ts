@@ -201,6 +201,15 @@ describe('loadAdapterManifest', () => {
         .toBe(path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-escape'));
       expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-local-link', tempRoot))
         .toBe(localLinkedRoot);
+
+      // Mismatched package.json name on an external local link must be rejected.
+      await fs.writeFile(path.join(localLinkedRoot, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-impostor',
+        version: '1.0.0',
+      }));
+      expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-local-link', tempRoot))
+        .toBe(path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-local-link'));
+
       await fs.rm(localLinkedRoot, { recursive: true, force: true });
     } finally {
       await fs.rm(outsideRoot, { recursive: true, force: true });

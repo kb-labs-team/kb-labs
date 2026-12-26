@@ -61,7 +61,7 @@ function resolveLockfileAdapterPackageRoot(name: string, platformRoot: string): 
         : typeof entry.link === 'string'
           ? entry.link
           : undefined;
-    if (!rel) {return undefined;}
+    if (!rel || rel.includes('\0')) {return undefined;}
     const root = path.resolve(platformRoot);
     const candidate = path.resolve(root, rel);
     if (!isLocalLink) {
@@ -70,7 +70,12 @@ function resolveLockfileAdapterPackageRoot(name: string, platformRoot: string): 
         return undefined;
       }
     }
-    if (existsSync(path.join(candidate, 'package.json'))) {
+    const pkgPath = path.join(candidate, 'package.json');
+    if (existsSync(pkgPath)) {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as unknown;
+      if (!isRecord(pkg) || pkg.name !== name) {
+        return undefined;
+      }
       return candidate;
     }
   } catch {

@@ -23,7 +23,7 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
     expect(res1.entries[0]).toMatchObject({
       id: 'figma',
       transport: 'http',
-      url: 'https://mcp.figma.com/mcp',
+      url: 'https://mcp.figma.com/mcp/',
       auth: { type: 'oauth', credentialMode: 'per-user', scopes: ['files:read'] },
     });
     expect(res1.entries[1]).toMatchObject({
@@ -126,5 +126,48 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
     expect(res.entries).toEqual([]);
     expect(res.issues.length).toBe(3);
     expect(JSON.stringify(res.issues)).not.toContain(bearer);
+  });
+
+  // case: S-438.2
+  it('rejects embedded reserved placeholders, split/inline auth args, URL creds, and preserves trailing slashes', () => {
+    const splitVal = ['X-Api', 'Key: val_99'].join('-');
+    const basicVal = ['Basic', 'dXNlcjpwYXNz'].join(' ');
+    const tokVal = ['tok', 'short'].join('_');
+    const userCredUrl = ['https://', 'alice', ':', 'pw99', '@example.com/mcp'].join('');
+    const raw = JSON.stringify({
+      mcpServers: {
+        embeddedReserved: {
+          command: 'mcp-proxy',
+          args: ['--header=Authorization: ${KB_MCP_VAULT_KEY}'],
+        },
+        splitHeader: {
+          command: 'mcp-proxy',
+          args: ['-H', splitVal],
+        },
+        inlineBasic: {
+          command: 'mcp-proxy',
+          args: [`--header=Authorization: ${basicVal}`],
+        },
+        flagToken: {
+          command: 'mcp-proxy',
+          args: ['--token', tokVal],
+        },
+        urlCredArg: {
+          command: 'mcp-proxy',
+          args: [userCredUrl],
+        },
+        trailingSlash: {
+          url: 'https://mcp.example.com/mcp/',
+        },
+      },
+    });
+    const res = parseMcpJsonImport(raw, { securedMode: false, scope: 'project' });
+    expect(res.entries.map((e) => e.id)).toEqual(['trailingSlash']);
+    expect(res.entries[0]?.url).toBe('https://mcp.example.com/mcp/');
+    expect(res.issues).toHaveLength(5);
+    expect(JSON.stringify(res)).not.toContain(splitVal);
+    expect(JSON.stringify(res)).not.toContain(basicVal);
+    expect(JSON.stringify(res)).not.toContain(tokVal);
+    expect(JSON.stringify(res)).not.toContain('pw99');
   });
 });

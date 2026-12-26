@@ -247,4 +247,215 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
     expect(sanitizeOAuthReturnPath("//evil.example.com")).toBe("/admin/platform/mcp");
     expect(sanitizeOAuthReturnPath("/arbitrary/path")).toBe("/admin/platform/mcp");
   });
+
+  // case: S-437.1, S-437.2
+  it("preserves trailing slashes in fingerprints, rejects divergent resource, blocks untrusted confidential serverId fallback, and handles path-based RFC 8414 issuers", async () => {
+    const { computeMcpServerFingerprint } = await import("../mcp-oauth-service.js");
+    const fpNoSlash = computeMcpServerFingerprint({
+      id: "srv",
+      name: "Srv",
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+      auth: { type: "oauth" },
+      enabled: true,
+      allowedTools: [],
+    });
+    const fpWithSlash = computeMcpServerFingerprint({
+      id: "srv",
+      name: "Srv",
+      transport: "http",
+      url: "https://mcp.example.com/mcp/",
+      auth: { type: "oauth" },
+      enabled: true,
+      allowedTools: [],
+    });
+    expect(fpNoSlash).not.toBe(fpWithSlash);
+
+    // Path-based issuer + PRM without resource + confidential serverId fallback tests
+    const requestedPaths: string[] = [];
+    let prmMode: "missing-resource" | "valid" = "valid";
+    let issuerSuffix = "";
+    let tokenPath = "/tenant-1/token";
+    let serverBaseUrl = "";
+    const server = http.createServer((req, res) => {
+      const u = new URL(req.url ?? "/", serverBaseUrl || "http://127.0.0.1");
+      requestedPaths.push(u.pathname);
+      if (u.pathname === "/.well-known/oauth-protected-resource/mcp") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify(
+            prmMode === "missing-resource"
+              ? { authorization_servers: [`${serverBaseUrl}/tenant-1`] }
+              : {
+                  resource: `${serverBaseUrl}/mcp`,
+                  authorization_servers: [`${serverBaseUrl}/tenant-1`],
+                },
+          ),
+        );
+        return;
+      }
+      if (u.pathname === "/.well-known/oauth-authorization-server/tenant-1") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            issuer: `${serverBaseUrl}/tenant-1${issuerSuffix}`,
+            authorization_endpoint: `${serverBaseUrl}/tenant-1/authorize`,
+            token_endpoint: `${serverBaseUrl}${tokenPath}`,
+            client_id_metadata_document_supported: true,
+            code_challenge_methods_supported: ["S256"],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    serverBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    try {
+      const root = await makeTempDir();
+      const vault = new McpTokenVault({
+        platformRoot: root,
+        securedMode: false,
+        env: { KB_MCP_VAULT_KEY: randomBytes(32).toString("base64") },
+      });
+      const identity = {
+        tenantId: "t1",
+        scope: "project" as const,
+        projectId: "prj_0123456789abcdef",
+        userId: "alice",
+        serverId: "conf-srv",
+        grantKind: "per-user" as const,
+      };
+
+      // 1) Divergent auth.resource rejected
+      const oauthBasic = new McpOAuthService({
+        vault,
+        securedMode: false,
+        getGatewayOrigin: () => "http://127.0.0.1:4000",
+      });
+      await expect(
+        oauthBasic.startAuthorization({
+          server: {
+            id: "conf-srv",
+            name: "Conf",
+            transport: "http",
+            url: `${serverBaseUrl}/mcp`,
+            auth: { type: "oauth", resource: `${serverBaseUrl}/other` },
+            enabled: true,
+            allowedTools: [],
+          },
+          identity,
+          actorId: "alice",
+          sessionBinding: "s1",
+        }),
+      ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
+
+      // 2) Missing resource in PRM is ignored -> discovery fails
+      prmMode = "missing-resource";
+      await expect(
+        oauthBasic.startAuthorization({
+          server: {
+            id: "conf-srv",
+            name: "Conf",
+            transport: "http",
+            url: `${serverBaseUrl}/mcp`,
+            auth: { type: "oauth" },
+            enabled: true,
+            allowedTools: [],
+          },
+          identity,
+          actorId: "alice",
+          sessionBinding: "s1",
+        }),
+      ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_DISCOVERY_FAILED" });
+
+      // 3) Valid PRM + exact issuer trailing-slash mismatch rejected
+      prmMode = "valid";
+      issuerSuffix = "/";
+      await expect(
+        oauthBasic.startAuthorization({
+          server: {
+            id: "conf-srv",
+            name: "Conf",
+            transport: "http",
+            url: `${serverBaseUrl}/mcp`,
+            auth: { type: "oauth" },
+            enabled: true,
+            allowedTools: [],
+          },
+          identity,
+          actorId: "alice",
+          sessionBinding: "s1",
+        }),
+      ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
+      expect(requestedPaths).toContain("/.well-known/oauth-authorization-server/tenant-1");
+
+      // 4) Confidential serverId fallback WITHOUT Host-owned issuer binding MUST be rejected
+      issuerSuffix = "";
+      const fakeClientsNoIssuer = JSON.stringify({
+        "conf-srv": {
+          clientId: "cid-1",
+          [["client", "Secret"].join("")]: ["cs", "never", "send"].join("_"),
+        },
+      });
+      const oauthNoIssuerPin = new McpOAuthService({
+        vault,
+        securedMode: false,
+        env: { KB_MCP_OAUTH_CLIENTS_JSON: fakeClientsNoIssuer },
+        getGatewayOrigin: () => "http://127.0.0.1:4000",
+      });
+      await expect(
+        oauthNoIssuerPin.startAuthorization({
+          server: {
+            id: "conf-srv",
+            name: "Conf",
+            transport: "http",
+            url: `${serverBaseUrl}/mcp`,
+            auth: { type: "oauth", authorizationServer: `${serverBaseUrl}/tenant-1` },
+            enabled: true,
+            allowedTools: [],
+          },
+          identity,
+          actorId: "alice",
+          sessionBinding: "s1",
+        }),
+      ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
+
+      // 5) Confidential client with mismatched tokenEndpoint pin MUST be rejected
+      tokenPath = "/tenant-1/other-token";
+      const fakeClientsBadToken = JSON.stringify({
+        [`${serverBaseUrl}/tenant-1`]: {
+          clientId: "cid-1",
+          [["client", "Secret"].join("")]: ["cs", "pinned"].join("_"),
+          issuer: `${serverBaseUrl}/tenant-1`,
+          tokenEndpoint: `${serverBaseUrl}/tenant-1/token`,
+        },
+      });
+      const oauthBadToken = new McpOAuthService({
+        vault,
+        securedMode: false,
+        env: { KB_MCP_OAUTH_CLIENTS_JSON: fakeClientsBadToken },
+        getGatewayOrigin: () => "http://127.0.0.1:4000",
+      });
+      await expect(
+        oauthBadToken.startAuthorization({
+          server: {
+            id: "conf-srv",
+            name: "Conf",
+            transport: "http",
+            url: `${serverBaseUrl}/mcp`,
+            auth: { type: "oauth", authorizationServer: `${serverBaseUrl}/tenant-1` },
+            enabled: true,
+            allowedTools: [],
+          },
+          identity,
+          actorId: "alice",
+          sessionBinding: "s1",
+        }),
+      ).rejects.toMatchObject({ code: "KB_MCP_OAUTH_ISSUER_MISMATCH" });
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
 });

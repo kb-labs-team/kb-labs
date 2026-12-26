@@ -455,7 +455,7 @@ export function parseMcpJsonImport(
       id: serverId,
       name,
       transport,
-      url: parsedUrl.href.replace(/\/+$/, ''),
+      url: parsedUrl.href,
       ...(headerRefs ? { headerRefs } : {}),
       ...(inferredAuth ? { auth: inferredAuth } : {}),
       ...(description ? { description } : {}),

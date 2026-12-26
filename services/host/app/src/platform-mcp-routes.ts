@@ -36,6 +36,7 @@ import {
   readPlatformMcpServers,
   removeMcpServerFromFile,
   removePlatformMcpServer,
+  resolveMcpSecretRefs,
   saveMcpPolicy,
   saveMcpServerToFile,
   savePlatformMcpServer,
@@ -60,12 +61,14 @@ import type { HostRoutes } from "@kb-labs/gateway-app";
 import {
   GatewayAuthError,
   assertMinimumAssurance,
+  type SessionsStore,
   type UnifiedPolicyDecisionPoint,
+  type UsersStore,
 } from "@kb-labs/gateway-auth";
 import type { AuthContext } from "@kb-labs/gateway-contracts";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { McpCatalogService } from "./mcp-catalog-service.js";
-import { discoverMcpTools, executeHostMcpRpc } from "./mcp-discovery-client.js";
+import { discoverMcpTools, executeHostMcpRpc, sanitizeMcpValue } from "./mcp-discovery-client.js";
 import {
   McpOAuthError,
   McpOAuthService,
@@ -188,8 +191,11 @@ export interface PlatformMcpRoutesOptions {
   readonly getGatewayOrigin?: () => string | undefined;
   readonly getRbac?: () => {
     readonly pdp?: UnifiedPolicyDecisionPoint;
+    readonly users?: Pick<UsersStore, "getById">;
+    readonly sessions?: Pick<SessionsStore, "hasActiveFamily">;
     readonly bootstrapTenantId?: string;
   } | undefined;
+  readonly verifyProjectRuntimeToken?: (projectId: string, token: string) => boolean;
 }
 
 interface McpWriteBody {
@@ -393,35 +399,41 @@ function hashOAuthTxToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-function redactTokenFromValue(value: unknown, activeToken: string | undefined, depth = 0): unknown {
-  if (depth > 16) {
-    return "[TRUNCATED]";
+function collectMcpSecrets(
+  config: McpServerConfig,
+  env: NodeJS.ProcessEnv,
+  activeToken?: string,
+): string[] {
+  const out: string[] = [];
+  if (activeToken) {
+    out.push(activeToken);
   }
-  if (typeof value === "string") {
-    let out = value;
-    if (activeToken && activeToken.length >= 6 && out.includes(activeToken)) {
-      out = out.split(activeToken).join("[REDACTED]");
+  try {
+    for (const val of Object.values(resolveMcpSecretRefs(config.headerRefs, env))) {
+      if (val) {
+        out.push(val);
+      }
     }
-    return out;
+  } catch {
+    // Ignore missing env refs when building best-effort redaction set.
   }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactTokenFromValue(item, activeToken, depth + 1));
-  }
-  if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, nested] of Object.entries(value)) {
-      out[key] = redactTokenFromValue(nested, activeToken, depth + 1);
+  try {
+    for (const val of Object.values(resolveMcpSecretRefs(config.envRefs, env))) {
+      if (val) {
+        out.push(val);
+      }
     }
-    return out;
+  } catch {
+    // Ignore missing env refs when building best-effort redaction set.
   }
-  return value;
+  return out;
 }
 
 function sanitizeMcpRpcResult(
   method: "tools/list" | "tools/call",
   raw: unknown,
   allowedTools: readonly string[],
-  activeToken: string | undefined,
+  secrets: readonly string[],
 ): unknown {
   if (!isRecord(raw)) {
     return method === "tools/list" ? { tools: [] } : { content: [] };
@@ -431,25 +443,35 @@ function sanitizeMcpRpcResult(
     const tools = Array.isArray(raw.tools)
       ? raw.tools
           .filter((entry): entry is Record<string, unknown> => isRecord(entry) && typeof entry.name === "string" && allowedSet.has(entry.name))
-          .map((entry) => redactTokenFromValue(entry, activeToken))
+          .map((entry) => sanitizeMcpValue(entry, secrets))
       : [];
     return {
       tools,
-      ...(typeof raw.nextCursor === "string" ? { nextCursor: raw.nextCursor } : {}),
+      ...(typeof raw.nextCursor === "string"
+        ? { nextCursor: sanitizeMcpValue(raw.nextCursor, secrets) }
+        : {}),
     };
   }
   const content = Array.isArray(raw.content)
-    ? redactTokenFromValue(raw.content, activeToken)
+    ? sanitizeMcpValue(raw.content, secrets)
     : [];
   const structured =
     raw.structuredContent !== undefined
-      ? redactTokenFromValue(raw.structuredContent, activeToken)
+      ? sanitizeMcpValue(raw.structuredContent, secrets)
       : undefined;
   return {
     content,
     ...(raw.isError === true ? { isError: true } : {}),
     ...(structured !== undefined ? { structuredContent: structured } : {}),
   };
+}
+
+function headerString(request: FastifyRequest, name: string): string | undefined {
+  const raw = request.headers[name];
+  if (Array.isArray(raw)) {
+    return raw[0]?.trim() || undefined;
+  }
+  return typeof raw === "string" ? raw.trim() || undefined : undefined;
 }
 
 export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): HostRoutes {
@@ -822,7 +844,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             const userServers = await readMcpServersFile(userFile);
             const sharedServers = mergePlatformAndProjectMcpServers(platformServers, projectServers);
             const oauthStatus = await buildOAuthStatusMap(userServers, "user", authorized.tenantId, authorized.userId, projectId);
-            // P1 #3: Never leak shared platform/project server configs (URLs, commands, secret ref names)
+            // P1 #3 & P1-9: Never leak shared server configs or admin catalog feed URLs
             // to personal-scope readers who only hold `projects:read`.
             return sendData(reply, {
               scope,
@@ -830,7 +852,10 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               servers: userServers,
               sharedServerIds: sharedServers.map((s) => s.id),
               oauthStatus,
-              mcpPolicy,
+              mcpPolicy: {
+                allowUserMcpServers: mcpPolicy.allowUserMcpServers,
+                allowSharedOAuthGrants: mcpPolicy.allowSharedOAuthGrants,
+              },
               securedMode: options.authEnabled,
               mcpAuthRequired: true,
               canMintTokens: false,
@@ -1122,7 +1147,12 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             ...(extraHeaders ? { extraHeaders } : {}),
             ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
           });
-          return sendData(reply, { discovery });
+          const secrets = collectMcpSecrets(
+            targetConfig,
+            env,
+            extraHeaders?.Authorization?.replace(/^Bearer\s+/i, ""),
+          );
+          return sendData(reply, { discovery: sanitizeMcpValue(discovery, secrets) });
         } catch (error) {
           if (error instanceof McpTargetError) {
             return sendEnvelope(
@@ -1136,7 +1166,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
           return sendEnvelope(
             reply,
             createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
-              message: error instanceof Error ? error.message : "MCP connection failed.",
+              message: "MCP server connection or discovery failed.",
             }),
           );
         }
@@ -1475,6 +1505,21 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
 
         const effectiveScope: McpScope = target.source;
         const effectiveProjectId = effectiveScope === "platform" ? undefined : projectId;
+        if (effectiveScope === "platform" && scope !== "platform") {
+          const platformAuthorized = await authorize(
+            request,
+            reply,
+            "platform",
+            undefined,
+            grantKind === "service-account",
+          );
+          if (!platformAuthorized) {
+            return reply;
+          }
+        }
+        const initiatingSessionFamilyId =
+          (authorized.principal.kind === "human" ? authorized.principal.sessionFamilyId : undefined)
+          ?? requestAuthContext(request)?.sessionFamilyId;
         const identity: McpOAuthGrantIdentity = {
           tenantId: authorized.tenantId,
           scope: effectiveScope,
@@ -1489,6 +1534,9 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             identity,
             actorId: authorized.userId,
             sessionBinding,
+            ...(initiatingSessionFamilyId ? { initiatingSessionFamilyId } : {}),
+            initiatingScope: scope,
+            ...(projectId ? { initiatingProjectId: projectId } : {}),
             returnPath: typeof body.returnPath === "string" ? body.returnPath : undefined,
           });
           reply.header("Set-Cookie", buildOAuthTxCookie(txToken, request, 600));
@@ -1549,16 +1597,60 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             sessionBinding,
             ...(actorId ? { actorId } : {}),
             verifyBeforeCommit: async (pending) => {
-              // Revalidate initiating actor RBAC, policy, and exact destination fingerprint before persisting grant (Astra P0-2, P1-5).
+              // Revalidate live user, session family, initiating project membership,
+              // effective target-scope RBAC (including installation ownership), policy,
+              // and exact destination fingerprint both before token exchange and right
+              // before vault persistence.
               const rbac = options.getRbac?.();
-              if (options.authEnabled && rbac?.pdp) {
+              if (options.authEnabled) {
+                if (!rbac?.pdp) {
+                  throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Authorization provider unavailable.");
+                }
+                let isOwner = false;
+                if (rbac.users) {
+                  const liveUser = await rbac.users.getById(pending.actorId);
+                  if (
+                    !liveUser
+                    || liveUser.tenantId !== pending.identity.tenantId
+                    || (liveUser.status && liveUser.status !== "active")
+                  ) {
+                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating user is no longer active.");
+                  }
+                  isOwner = Boolean(liveUser.isOwner);
+                }
+                if (rbac.sessions) {
+                  if (
+                    !pending.initiatingSessionFamilyId
+                    || !(await rbac.sessions.hasActiveFamily(pending.initiatingSessionFamilyId, pending.actorId))
+                  ) {
+                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Initiating session has been revoked.");
+                  }
+                }
                 const pendingPrincipal: AuthenticatedPrincipal = {
                   kind: "human",
                   userId: pending.actorId,
                   tenantId: pending.identity.tenantId,
+                  ...(pending.initiatingSessionFamilyId
+                    ? { sessionFamilyId: pending.initiatingSessionFamilyId }
+                    : {}),
                   source: "browser-session",
                   assurance: "browser-operator",
+                  isOwner,
                 };
+                if (pending.initiatingProjectId) {
+                  const initRead = await rbac.pdp.authorize({
+                    principal: pendingPrincipal,
+                    action: PERMISSIONS.PROJECTS_READ,
+                    resource: {
+                      type: "project",
+                      projectId: pending.initiatingProjectId,
+                      scope: "project",
+                    },
+                  });
+                  if (!initRead.allow) {
+                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Actor no longer has initiating project read access.");
+                  }
+                }
                 if (pending.identity.scope === "platform") {
                   const requiredAction =
                     pending.identity.grantKind === "service-account"
@@ -1572,12 +1664,19 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
                   if (!decision.allow) {
                     throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Actor no longer has permission to complete OAuth authorization.");
                   }
-                  if (
-                    pending.identity.grantKind === "service-account"
-                    && rbac.bootstrapTenantId
-                    && pending.identity.tenantId !== rbac.bootstrapTenantId
-                  ) {
-                    throw new McpOAuthError("KB_MCP_OAUTH_UNAUTHORIZED", "Tenant-scoped actor cannot commit platform service-account OAuth grants.");
+                  if (pending.identity.grantKind === "service-account") {
+                    const isForeignTenant = Boolean(
+                      rbac.bootstrapTenantId && pending.identity.tenantId !== rbac.bootstrapTenantId,
+                    );
+                    if (
+                      (options.multiTenantHost || isForeignTenant)
+                      && !isInstallationOwnerPrincipal(pendingPrincipal, rbac.bootstrapTenantId)
+                    ) {
+                      throw new McpOAuthError(
+                        "KB_MCP_OAUTH_UNAUTHORIZED",
+                        "Tenant-scoped actor cannot commit platform service-account OAuth grants.",
+                      );
+                    }
                   }
                 } else {
                   const projectResource = {
@@ -1827,9 +1926,31 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             }),
           );
         }
-        // Enforce CSRF/Origin when cookie-authenticated (Astra P1-2).
+        // Enforce authenticated project-runtime delegation in secured mode (and whenever wired).
+        const runtimeToken = headerString(request, "x-kb-project-runtime-token");
+        const pluginId = headerString(request, "x-kb-mcp-plugin-id");
+        const requireRuntimeDelegation = Boolean(options.verifyProjectRuntimeToken || options.authEnabled);
+        let verifiedRuntimeDelegation = false;
+        if (requireRuntimeDelegation) {
+          if (
+            !options.verifyProjectRuntimeToken
+            || !runtimeToken
+            || !pluginId
+            || !options.verifyProjectRuntimeToken(projectId, runtimeToken)
+          ) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                details: { permission: "project-runtime" },
+                message: "Host-side MCP execution is restricted to authenticated project runtime plugins.",
+              }),
+            );
+          }
+          verifiedRuntimeDelegation = true;
+        }
+        // Only enforce browser Origin/CSRF when NOT authenticated via unforgeable per-project runtime token.
         const cookieHeader = typeof request.headers.cookie === "string" ? request.headers.cookie : undefined;
-        if (parseCookieValue(cookieHeader, COOKIE_ACCESS) && !verifyBrowserOriginAndCsrf(request, reply)) {
+        if (!verifiedRuntimeDelegation && parseCookieValue(cookieHeader, COOKIE_ACCESS) && !verifyBrowserOriginAndCsrf(request, reply)) {
           return reply;
         }
         if (method === "tools/call") {
@@ -1901,8 +2022,9 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             extraHeaders,
             ...(mcpPolicy.allowedRemoteDomains.length > 0 ? { allowedDomains: mcpPolicy.allowedRemoteDomains } : {}),
           });
+          const secrets = collectMcpSecrets(server, env, token);
           return sendData(reply, {
-            result: sanitizeMcpRpcResult(method, rawResult, server.allowedTools, token),
+            result: sanitizeMcpRpcResult(method, rawResult, server.allowedTools, secrets),
           });
         } catch (err) {
           if (err instanceof McpTargetError) {

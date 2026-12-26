@@ -284,6 +284,41 @@ function decryptSecret(
   }
 }
 
+function isValidEncryptedBlob(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return false;
+  }
+  const b = raw as Record<string, unknown>;
+  return (
+    typeof b.keyId === "string" && b.keyId.length > 0
+    && typeof b.iv === "string" && b.iv.length > 0
+    && typeof b.tag === "string" && b.tag.length > 0
+    && typeof b.ciphertext === "string" && b.ciphertext.length > 0
+  );
+}
+
+function isValidVaultEntry(key: string, raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return false;
+  }
+  const e = raw as Record<string, unknown>;
+  return (
+    e.grantKey === key
+    && typeof e.tenantId === "string" && e.tenantId.length > 0
+    && (e.scope === "platform" || e.scope === "project" || e.scope === "user")
+    && typeof e.serverId === "string" && e.serverId.length > 0
+    && (e.grantKind === "per-user" || e.grantKind === "service-account")
+    && typeof e.issuer === "string" && e.issuer.length > 0
+    && typeof e.resource === "string" && e.resource.length > 0
+    && typeof e.generation === "string" && e.generation.length > 0
+    && typeof e.revision === "number" && Number.isInteger(e.revision) && e.revision >= 1
+    && typeof e.connectedAt === "string" && e.connectedAt.length > 0
+    && typeof e.updatedAt === "string" && e.updatedAt.length > 0
+    && typeof e.hasRefreshToken === "boolean"
+    && isValidEncryptedBlob(e.secret)
+  );
+}
+
 export class McpTokenVault {
   private readonly vaultFile: string;
   private readonly localKeyFile: string;
@@ -389,6 +424,15 @@ export class McpTokenVault {
         "KB_MCP_VAULT_CORRUPTED",
         "MCP OAuth vault file has an unsupported or corrupted schema. Refusing to overwrite existing vault.",
       );
+    }
+    const grants = (raw as { grants: Record<string, unknown> }).grants;
+    for (const [key, entry] of Object.entries(grants)) {
+      if (!isValidVaultEntry(key, entry)) {
+        throw new McpVaultError(
+          "KB_MCP_VAULT_CORRUPTED",
+          `MCP OAuth vault contains an invalid grant entry for "${key}". Refusing to overwrite existing vault.`,
+        );
+      }
     }
     return raw as VaultFileDocument;
   }
@@ -526,7 +570,7 @@ export class McpTokenVault {
     let degradedReason: string | undefined;
     try {
       const keyring = await this.loadKeyring(false);
-      decryptSecret(
+      const decrypted = decryptSecret(
         entry.secret,
         buildGrantAad(identity, {
           issuer: entry.issuer,
@@ -535,6 +579,13 @@ export class McpTokenVault {
         }),
         keyring,
       );
+      if (
+        decrypted.expiresAt !== undefined
+        && decrypted.expiresAt <= Date.now()
+        && !decrypted.refreshToken
+      ) {
+        degradedReason = "expired";
+      }
     } catch {
       degradedReason = "unreadable";
     }
@@ -555,13 +606,13 @@ export class McpTokenVault {
     };
   }
 
-  async deleteGrant(identity: McpOAuthGrantIdentity): Promise<DecryptedVaultGrant | null> {
+  async deleteGrant(identity: McpOAuthGrantIdentity): Promise<{ removed: boolean; grant: DecryptedVaultGrant | null }> {
     const grantKey = buildMcpGrantKey(identity);
     return withMcpFileLock(this.vaultFile, async () => {
       const doc = await this.readVault();
       const entry = doc.grants[grantKey];
       if (!entry) {
-        return null;
+        return { removed: false, grant: null };
       }
       let decrypted: DecryptedVaultGrant | null = null;
       if (entryMatchesIdentity(entry, identity)) {
@@ -594,7 +645,7 @@ export class McpTokenVault {
       }
       delete doc.grants[grantKey];
       await this.writeVault(doc);
-      return decrypted;
+      return { removed: true, grant: decrypted };
     });
   }
 

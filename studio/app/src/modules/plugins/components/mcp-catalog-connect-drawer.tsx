@@ -54,11 +54,20 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
     entry ? projectId : null,
     userScopeKey,
   );
+  const adminMcpQuery = usePlatformMcpServers(
+    sources.platform,
+    canWritePlatform ? 'platform' : 'project',
+    entry && !canWritePlatform && canWriteProject ? projectId : null,
+    userScopeKey,
+  );
   const allowPersonalScope = Boolean(
     projectId
     && !userMcpQuery.isError
     && userMcpQuery.data?.mcpPolicy?.allowUserMcpServers === true,
   );
+  const allowSharedOAuthGrants =
+    adminMcpQuery.data?.mcpPolicy?.allowSharedOAuthGrants === true
+    || userMcpQuery.data?.mcpPolicy?.allowSharedOAuthGrants === true;
 
   // Always show `project` first so regular members default straight to "Request for project" (S-436.4).
   const availableScopes: PlatformMcpScope[] = React.useMemo(() => {
@@ -95,16 +104,25 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
     }
   }, [availableScopes, entry, scope]);
 
+  React.useEffect(() => {
+    if (!allowSharedOAuthGrants && credentialMode === 'shared-optional') {
+      setCredentialMode('per-user');
+    }
+  }, [allowSharedOAuthGrants, credentialMode]);
+
   if (!entry) {
     return null;
   }
 
   const canDirectConnect =
     (scope === 'platform' && canWritePlatform)
-    || (scope === 'project' && canWriteProject && Boolean(projectId))
-    || (scope === 'user' && Boolean(projectId));
+    || (scope === 'project' && (canWriteProject || canWritePlatform) && Boolean(projectId))
+    || (scope === 'user' && allowPersonalScope);
 
   const isOAuth = entry.auth.type === 'oauth';
+
+  const effectiveCredentialMode =
+    scope !== 'user' && allowSharedOAuthGrants ? credentialMode : ('per-user' as const);
 
   const buildConfig = () => ({
     id: entry.id,
@@ -114,7 +132,7 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
     auth: isOAuth
       ? {
           ...entry.auth,
-          credentialMode: scope === 'user' ? ('per-user' as const) : credentialMode,
+          credentialMode: effectiveCredentialMode,
         }
       : entry.auth,
     catalogId: entry.id,
@@ -137,7 +155,7 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
           scope,
           projectId: scope === 'platform' ? null : projectId,
           serverId: config.id,
-          grantKind: scope !== 'user' && credentialMode === 'shared-optional' ? 'service-account' : 'per-user',
+          grantKind: effectiveCredentialMode === 'shared-optional' ? 'service-account' : 'per-user',
           returnPath: scope === 'user' ? '/account/connections' : '/admin/platform/mcp',
         });
         window.location.assign(started.authorizationUrl);
@@ -250,17 +268,17 @@ export function McpCatalogConnectDrawer({ entry, onClose }: McpCatalogConnectDra
           </UIField>
         )}
 
-        {isOAuth && scope !== 'user' && canDirectConnect && (
+        {isOAuth && scope !== 'user' && canDirectConnect && allowSharedOAuthGrants && (
           <UIField label={t('plugins.mcpCatalog.oauthModeLabel', undefined, 'OAuth credential ownership')}>
             <UISegmented
-              value={credentialMode}
+              value={effectiveCredentialMode}
               onChange={(val) => setCredentialMode(val as 'per-user' | 'shared-optional')}
               options={[
                 { value: 'per-user', label: t('plugins.mcpCatalog.oauthPerUser', undefined, 'Per-user (default)') },
                 { value: 'shared-optional', label: t('plugins.mcpCatalog.oauthShared', undefined, 'Shared service account') },
               ]}
             />
-            {credentialMode === 'shared-optional' && (
+            {effectiveCredentialMode === 'shared-optional' && (
               <UIAlert
                 variant="warning"
                 showIcon

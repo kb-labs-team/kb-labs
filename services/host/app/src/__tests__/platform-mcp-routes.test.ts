@@ -1652,4 +1652,396 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       await new Promise<void>((r) => mockServer.close(() => r()));
     }
   });
+
+  // case: S-437.2, S-437.4, S-436.1
+  it('enforces Round 2 hardening: minimal user policy, start platform reauth, session/exchange revocation, runtime-token execute, and full redaction', async () => {
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const { saveMcpPolicy } = await import('@kb-labs/core-config');
+    const { McpTokenVault } = await import('../mcp-token-vault.js');
+    const { McpOAuthService, computeMcpServerFingerprint } = await import('../mcp-oauth-service.js');
+
+    const shortTok = ['q', 'z', '9'].join('');
+    let lastChallenge = '';
+    let mockBaseUrl = '';
+    let revokeDuringExchange = () => undefined as void;
+
+    const mockServer = http.createServer((req, res) => {
+      const u = new URL(req.url ?? '/', mockBaseUrl || 'http://127.0.0.1');
+      if (u.pathname === '/.well-known/oauth-authorization-server') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          issuer: mockBaseUrl,
+          authorization_endpoint: `${mockBaseUrl}/authorize`,
+          token_endpoint: `${mockBaseUrl}/token`,
+          client_id_metadata_document_supported: true,
+          code_challenge_methods_supported: ['S256'],
+        }));
+        return;
+      }
+      if (u.pathname === '/token' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+          const chal = crypto.createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+          if (chal !== lastChallenge) {
+            res.writeHead(400).end();
+            return;
+          }
+          revokeDuringExchange();
+          const issuedTok = shortTok;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ access_token: issuedTok, token_type: 'Bearer', expires_in: 3600 }));
+        });
+        return;
+      }
+      if (u.pathname === '/mcp' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method: string };
+          if (rpc.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: rpc.method === 'initialize'
+              ? { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'mock', version: '1' } }
+              : rpc.method === 'tools/list'
+                ? { tools: [{ name: 'ping', description: `desc ${shortTok}` }], nextCursor: `cur_${shortTok}` }
+                : { content: [{ type: 'text', text: 'ok' }], structuredContent: { [`k_${shortTok}`]: `v_${shortTok}` } },
+          }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', r));
+    mockBaseUrl = `http://127.0.0.1:${(mockServer.address() as { port: number }).port}`;
+
+    try {
+      const platformRoot = await makeTempDir();
+      const projectRoot = await makeTempDir();
+      await mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      const projectId = 'prj_0123456789abcdef';
+      const registry = {
+        getById: async (id: string) => {
+          if (id !== projectId) {
+            throw new Error('not found');
+          }
+          return {
+            project: { id: projectId, name: 'Demo', status: 'active', path: projectRoot },
+            pathExists: true,
+            stateDir: path.join(platformRoot, 'state', projectId),
+          };
+        },
+        list: async () => [{ id: projectId, name: 'Demo', status: 'active', path: projectRoot }],
+      } as unknown as IProjectRegistry;
+
+      await saveMcpPolicy(
+        platformRoot,
+        {
+          allowUserMcpServers: true,
+          allowSharedOAuthGrants: true,
+          allowedRemoteDomains: ['mcp.example.com', '127.0.0.1'],
+          catalogFeeds: [{ id: 'f1', name: 'Private Feed', url: 'https://mcp.example.com/feed.json', enabled: true }],
+        },
+        { securedMode: true },
+      );
+
+      const vault = new McpTokenVault({
+        platformRoot,
+        securedMode: false,
+        env: { KB_MCP_VAULT_KEY: crypto.randomBytes(32).toString('base64') },
+      });
+      const oauthService = new McpOAuthService({
+        vault,
+        securedMode: false,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+      });
+      const platServerConfig = {
+        id: 'plat-r2',
+        name: 'Platform R2',
+        transport: 'http' as const,
+        url: `${mockBaseUrl}/mcp`,
+        auth: { type: 'oauth' as const, credentialMode: 'shared-optional' as const, authorizationServer: mockBaseUrl },
+        enabled: true,
+        allowedTools: ['ping'],
+      };
+
+      const setupApp = Fastify();
+      setupApp.addHook('onRequest', async (request) => {
+        (request as typeof request & { authContext?: AuthContext }).authContext = {
+          type: 'user',
+          source: 'browser-session',
+          namespaceId: 'tenant-a',
+          tier: 'enterprise',
+          userId: 'owner-1',
+          permissions: ['*'],
+        };
+        (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+          kind: 'human',
+          tenantId: 'tenant-a',
+          userId: 'owner-1',
+          isOwner: true,
+          assurance: 'browser-operator',
+        };
+      });
+      await setupApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: false,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+      }));
+      const saveRes = await setupApp.inject({
+        method: 'PUT',
+        url: '/api/v1/platform/mcp/servers',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'platform', config: platServerConfig },
+      });
+      expect(saveRes.statusCode).toBe(200);
+      await setupApp.close();
+
+      // 1) GET ?scope=user returns minimal policy projection (no catalogFeeds / allowedRemoteDomains)
+      let sessionActive = true;
+      let allowWrite = true;
+      const runtimeToken = ['rt', 'valid', '123456'].join('_');
+      const app = Fastify();
+      app.addHook('onRequest', async (request) => {
+        if (request.url.startsWith('/api/v1/platform/mcp/oauth/callback')) {
+          return;
+        }
+        (request as typeof request & { authContext?: AuthContext }).authContext = {
+          type: 'user',
+          source: 'browser-session',
+          namespaceId: 'tenant-a',
+          tier: 'pro',
+          userId: 'proj-admin',
+          sessionFamilyId: 'fam_1',
+          permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE, PERMISSIONS.PLATFORM_SETTINGS_READ],
+        };
+        (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+          kind: 'human',
+          tenantId: 'tenant-a',
+          userId: 'proj-admin',
+          sessionFamilyId: 'fam_1',
+          isOwner: false,
+          assurance: 'browser-operator',
+        };
+      });
+      await app.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: true,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+        verifyProjectRuntimeToken: (pid, tok) => pid === projectId && tok === runtimeToken,
+        getRbac: () => ({
+          bootstrapTenantId: 'tenant-a',
+          users: {
+            getById: async () => ({ userId: 'proj-admin', tenantId: 'tenant-a', status: 'active', isOwner: false } as never),
+          },
+          sessions: {
+            hasActiveFamily: async () => sessionActive,
+          },
+          pdp: {
+            authorize: vi.fn(async ({ action }: { action: string }) => ({
+              allow: allowWrite && (action === PERMISSIONS.PROJECTS_READ || action === PERMISSIONS.PLUGINS_WRITE || action === PERMISSIONS.PLATFORM_SETTINGS_READ),
+              reason: 'r2 test',
+            })),
+          } as never,
+        }),
+      }));
+
+      const userGet = await app.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/servers?scope=user&projectId=${projectId}`,
+      });
+      expect(userGet.statusCode).toBe(200);
+      expect(userGet.json().data.mcpPolicy).toEqual({
+        allowUserMcpServers: true,
+        allowSharedOAuthGrants: true,
+      });
+
+      // 2) Project-only admin calling POST /oauth/start with service-account on inherited platform server -> 403
+      const startDenied = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/oauth/start',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId, serverId: 'plat-r2', grantKind: 'service-account' },
+      });
+      expect(startDenied.statusCode).toBe(403);
+
+      // 3) Revoked session fails callback
+      const start1 = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/oauth/start',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId, serverId: 'plat-r2', grantKind: 'per-user' },
+      });
+      expect(start1.statusCode).toBe(200);
+      const tx1 = String(start1.headers['set-cookie']).split(';')[0]!;
+      const u1 = new URL(start1.json().data.authorizationUrl);
+      lastChallenge = u1.searchParams.get('code_challenge')!;
+      sessionActive = false;
+      const cb1 = await app.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/oauth/callback?state=${encodeURIComponent(u1.searchParams.get('state')!)}&code=c1&iss=${encodeURIComponent(mockBaseUrl)}`,
+        headers: { cookie: tx1 },
+      });
+      expect(cb1.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
+
+      // 4) Permission revoked DURING token exchange aborts persistence
+      sessionActive = true;
+      allowWrite = true;
+      const start2 = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/oauth/start',
+        headers: { origin: 'http://localhost' },
+        payload: { scope: 'project', projectId, serverId: 'plat-r2', grantKind: 'per-user' },
+      });
+      const tx2 = String(start2.headers['set-cookie']).split(';')[0]!;
+      const u2 = new URL(start2.json().data.authorizationUrl);
+      lastChallenge = u2.searchParams.get('code_challenge')!;
+      revokeDuringExchange = () => {
+        allowWrite = false;
+      };
+      const cb2 = await app.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/oauth/callback?state=${encodeURIComponent(u2.searchParams.get('state')!)}&code=c2&iss=${encodeURIComponent(mockBaseUrl)}`,
+        headers: { cookie: tx2 },
+      });
+      expect(cb2.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
+      expect(await vault.getGrant({
+        tenantId: 'tenant-a',
+        scope: 'platform',
+        userId: 'proj-admin',
+        serverId: 'plat-r2',
+        grantKind: 'per-user',
+      })).toBeNull();
+
+      // 5) Direct /execute without runtime token -> 403; cookie + valid runtime token (no Origin) -> 200 with full key/cursor/short-token redaction
+      allowWrite = true;
+      revokeDuringExchange = () => undefined;
+      await vault.putGrant({
+        identity: { tenantId: 'tenant-a', scope: 'platform', userId: 'proj-admin', serverId: 'plat-r2', grantKind: 'per-user' },
+        issuer: mockBaseUrl,
+        resource: `${mockBaseUrl}/mcp`,
+        configFingerprint: computeMcpServerFingerprint(platServerConfig),
+        secret: { accessToken: shortTok, tokenType: 'Bearer', clientId: 'cid', tokenEndpoint: `${mockBaseUrl}/token` },
+      });
+
+      const directExec = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/execute',
+        payload: { projectId, serverId: 'plat-r2', method: 'tools/list', params: {} },
+      });
+      expect(directExec.statusCode).toBe(403);
+      await app.close();
+
+      // Use authEnabled:false only so loopback mock MCP server is reachable; verifyProjectRuntimeToken
+      // still forces strict runtime-token delegation (and skips browser Origin/CSRF for runtime calls).
+      const execApp = Fastify();
+      execApp.addHook('onRequest', async (request) => {
+        (request as typeof request & { authContext?: AuthContext }).authContext = {
+          type: 'user',
+          source: 'browser-session',
+          namespaceId: 'tenant-a',
+          tier: 'pro',
+          userId: 'proj-admin',
+          sessionFamilyId: 'fam_1',
+          permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE, PERMISSIONS.PLATFORM_SETTINGS_READ],
+        };
+        (request as typeof request & { principal?: AuthenticatedPrincipal }).principal = {
+          kind: 'human',
+          tenantId: 'tenant-a',
+          userId: 'proj-admin',
+          sessionFamilyId: 'fam_1',
+          isOwner: false,
+          assurance: 'browser-operator',
+        };
+      });
+      await execApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: false,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+        verifyProjectRuntimeToken: (pid, tok) => pid === projectId && tok === runtimeToken,
+      }));
+
+      const missingTokExec = await execApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/execute',
+        headers: { cookie: 'kb_access=opaque_cookie' },
+        payload: { projectId, serverId: 'plat-r2', method: 'tools/list', params: {} },
+      });
+      expect(missingTokExec.statusCode).toBe(403);
+
+      const runtimeList = await execApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/execute',
+        headers: {
+          cookie: 'kb_access=opaque_cookie',
+          'x-kb-project-runtime-token': runtimeToken,
+          'x-kb-mcp-plugin-id': '@kb-labs/test-plugin',
+        },
+        payload: { projectId, serverId: 'plat-r2', method: 'tools/list', params: {} },
+      });
+      expect(runtimeList.statusCode, runtimeList.body).toBe(200);
+      expect(runtimeList.body).not.toContain(shortTok);
+      expect(runtimeList.json().data.result.nextCursor).toBe('cur_[REDACTED]');
+
+      const runtimeCall = await execApp.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/execute',
+        headers: {
+          cookie: 'kb_access=opaque_cookie',
+          'x-kb-project-runtime-token': runtimeToken,
+          'x-kb-mcp-plugin-id': '@kb-labs/test-plugin',
+        },
+        payload: { projectId, serverId: 'plat-r2', method: 'tools/call', params: { name: 'ping', arguments: {} } },
+      });
+      expect(runtimeCall.statusCode, runtimeCall.body).toBe(200);
+      expect(runtimeCall.body).not.toContain(shortTok);
+      expect(runtimeCall.json().data.result.structuredContent).toEqual({ 'k_[REDACTED]': 'v_[REDACTED]' });
+      await execApp.close();
+
+      // 6) Secured callback with missing PDP fails closed
+      const noPdpApp = Fastify();
+      await noPdpApp.register(createPlatformMcpRoutes({
+        platformRoot,
+        registry,
+        authEnabled: true,
+        tokenVault: vault,
+        oauthService,
+        getGatewayOrigin: () => 'http://127.0.0.1:4000',
+      }));
+      const fakeStarted = await oauthService.startAuthorization({
+        server: platServerConfig,
+        identity: { tenantId: 'tenant-a', scope: 'platform', userId: 'proj-admin', serverId: 'plat-r2', grantKind: 'per-user' },
+        actorId: 'proj-admin',
+        sessionBinding: crypto.createHash('sha256').update('tx_nopdp', 'utf8').digest('hex'),
+      });
+      const nopdpState = new URL(fakeStarted.authorizationUrl).searchParams.get('state')!;
+      const nopdpCb = await noPdpApp.inject({
+        method: 'GET',
+        url: `/api/v1/platform/mcp/oauth/callback?state=${encodeURIComponent(nopdpState)}&code=c3&iss=${encodeURIComponent(mockBaseUrl)}`,
+        headers: { cookie: 'kb_mcp_oauth_tx=tx_nopdp' },
+      });
+      expect(nopdpCb.headers.location).toContain('KB_MCP_OAUTH_UNAUTHORIZED');
+      await noPdpApp.close();
+    } finally {
+      await new Promise<void>((r) => mockServer.close(() => r()));
+    }
+  });
 });

@@ -70,53 +70,84 @@ async function fetchFeedJson(
     securedMode,
     ...(allowedDomains && allowedDomains.length > 0 ? { allowedDomains } : {}),
   });
-  return new Promise((resolve, reject) => {
-    const isHttps = validated.url.protocol === "https:";
-    const transport = isHttps ? https : http;
-    const req = transport.request(
-      validated.url,
-      {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        lookup: makePinnedLookup(validated.pinnedAddresses),
-        ...(isHttps ? { servername: validated.url.hostname } : {}),
-        timeout: FEED_FETCH_TIMEOUT_MS,
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400) {
-          res.resume();
-          reject(new Error(`Feed redirect (HTTP ${status}) rejected.`));
-          return;
-        }
-        if (status < 200 || status >= 300) {
-          res.resume();
-          reject(new Error(`Feed responded with HTTP ${status}.`));
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        res.on("data", (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes > MAX_FEED_BYTES) {
-            req.destroy(new Error("Feed response exceeded maximum allowed size."));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Feed request timed out.")), FEED_FETCH_TIMEOUT_MS);
+  try {
+    return await new Promise((resolve, reject) => {
+      const isHttps = validated.url.protocol === "https:";
+      const transport = isHttps ? https : http;
+      const req = transport.request(
+        validated.url,
+        {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          lookup: makePinnedLookup(validated.pinnedAddresses),
+          ...(isHttps ? { servername: validated.url.hostname } : {}),
+          signal: controller.signal,
+        },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400) {
+            res.destroy();
+            req.destroy();
+            reject(new Error(`Feed redirect (HTTP ${status}) rejected.`));
             return;
           }
-          chunks.push(chunk);
-        });
-        res.once("end", () => {
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-          } catch {
-            reject(new Error("Feed returned invalid JSON."));
+          if (status < 200 || status >= 300) {
+            res.destroy();
+            req.destroy();
+            reject(new Error(`Feed responded with HTTP ${status}.`));
+            return;
           }
-        });
-      },
-    );
-    req.once("timeout", () => req.destroy(new Error("Feed request timed out.")));
-    req.once("error", reject);
-    req.end();
-  });
+          const chunks: Buffer[] = [];
+          let bytes = 0;
+          let failed = false;
+          let ended = false;
+          res.on("data", (chunk: Buffer) => {
+            if (failed) {
+              return;
+            }
+            bytes += chunk.length;
+            if (bytes > MAX_FEED_BYTES) {
+              failed = true;
+              res.destroy();
+              req.destroy();
+              reject(new Error("Feed response exceeded maximum allowed size."));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.once("error", (err) => {
+            if (!failed) {
+              failed = true;
+              reject(err);
+            }
+          });
+          res.once("close", () => {
+            if (!ended && !failed) {
+              failed = true;
+              reject(new Error("Feed response closed prematurely."));
+            }
+          });
+          res.once("end", () => {
+            ended = true;
+            if (failed) {
+              return;
+            }
+            try {
+              resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+            } catch {
+              reject(new Error("Feed returned invalid JSON."));
+            }
+          });
+        },
+      );
+      req.once("error", reject);
+      req.end();
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export class McpCatalogService {
@@ -165,6 +196,20 @@ export class McpCatalogService {
       if (allowedSources && !allowedSources.has(feed.id)) {
         sources.push({ id: feed.id, label: feed.name, enabled: false });
         continue;
+      }
+      if (allowedDomains) {
+        let feedAllowed = false;
+        try {
+          feedAllowed = matchesAllowedMcpDomains(new URL(feed.url).hostname, allowedDomains);
+        } catch {
+          feedAllowed = false;
+        }
+        if (!feedAllowed) {
+          const message = "Feed origin is blocked by allowedRemoteDomains policy.";
+          errors.push({ sourceId: feed.id, sourceLabel: feed.name, message });
+          sources.push({ id: feed.id, label: feed.name, enabled: true, error: message });
+          continue;
+        }
       }
       const cacheKey = `${feed.id}:${feed.url}`;
       const cached = this.cache.get(cacheKey);

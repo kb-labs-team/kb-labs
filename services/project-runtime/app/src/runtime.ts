@@ -253,6 +253,8 @@ export async function createProjectRuntimeConfig(
             method: "POST",
             headers: {
               "content-type": "application/json",
+              "x-kb-project-runtime-token": options.token,
+              "x-kb-mcp-plugin-id": input.pluginId,
               ...input.authHeaders,
             },
             body: JSON.stringify({

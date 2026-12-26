@@ -35,9 +35,66 @@ import {
 const DISCOVERY_TIMEOUT_MS = 10_000;
 const MAX_DISCOVERY_PAGES = 20;
 const MAX_DISCOVERY_TOOLS = 2_000;
+const MAX_MCP_HTTP_BYTES = 2 * 1024 * 1024;
+const MAX_MCP_SSE_FRAME_BYTES = 512 * 1024;
+const MAX_MCP_SSE_FRAMES = 2_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Recursively redact all resolved credential values (any non-empty string,
+ * longest-first, including Bearer/Basic token extracts) from both object keys
+ * and string values.
+ */
+export function sanitizeMcpValue(
+  value: unknown,
+  secrets: readonly string[],
+  depth = 0,
+): unknown {
+  const expanded = new Set<string>();
+  for (const raw of secrets) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+    expanded.add(trimmed);
+    const schemeMatch = /^(?:bearer|basic)\s+(.+)$/i.exec(trimmed);
+    if (schemeMatch?.[1]) {
+      expanded.add(schemeMatch[1].trim());
+    }
+  }
+  const ordered = [...expanded].sort((a, b) => b.length - a.length);
+  const redactString = (input: string): string => {
+    let out = input;
+    for (const secret of ordered) {
+      if (secret && out.includes(secret)) {
+        out = out.split(secret).join("[REDACTED]");
+      }
+    }
+    return out;
+  };
+  const walk = (node: unknown, level: number): unknown => {
+    if (level > 16) {
+      return "[TRUNCATED]";
+    }
+    if (typeof node === "string") {
+      return redactString(node);
+    }
+    if (Array.isArray(node)) {
+      return node.map((item) => walk(item, level + 1));
+    }
+    if (isRecord(node)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        out[redactString(k)] = walk(v, level + 1);
+      }
+      return out;
+    }
+    return node;
+  };
+  return walk(value, depth);
 }
 
 function makePinnedLookup(
@@ -81,7 +138,8 @@ function requestPinned(
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
-          res.resume();
+          res.destroy();
+          req.destroy();
           reject(new Error(`MCP server redirect (HTTP ${status}) rejected.`));
           return;
         }
@@ -96,10 +154,27 @@ function requestPinned(
   });
 }
 
-async function readStreamText(stream: http.IncomingMessage): Promise<string> {
+async function readStreamText(
+  stream: http.IncomingMessage,
+  maxBytes = MAX_MCP_HTTP_BYTES,
+): Promise<string> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let ended = false;
+  stream.once("end", () => {
+    ended = true;
+  });
   for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      stream.destroy();
+      throw new Error("MCP HTTP response exceeded maximum allowed size.");
+    }
+    chunks.push(buf);
+  }
+  if (!ended && !stream.readableEnded) {
+    throw new Error("MCP HTTP response closed prematurely.");
   }
   return Buffer.concat(chunks).toString("utf8");
 }
@@ -251,11 +326,11 @@ async function discoverHttpMcp(
         sessionId = returnedSession;
       }
       if (id === null) {
-        res.body.resume();
+        res.body.destroy();
         return undefined;
       }
       if (res.status < 200 || res.status >= 300) {
-        res.body.resume();
+        res.body.destroy();
         throw new Error(`MCP server responded with HTTP ${res.status}.`);
       }
       const text = await readStreamText(res.body);
@@ -310,7 +385,7 @@ async function discoverSseMcp(
       signal: controller.signal,
     });
     if (res.status < 200 || res.status >= 300) {
-      res.body.resume();
+      res.body.destroy();
       throw new Error(`SSE MCP server responded with HTTP ${res.status}.`);
     }
 
@@ -357,11 +432,28 @@ async function discoverSseMcp(
 
     pump = (async () => {
       try {
+        let totalBytes = 0;
+        let frameCount = 0;
         res.body.setEncoding("utf8");
         for await (const chunk of res.body) {
-          buffer += String(chunk);
+          const textChunk = String(chunk);
+          totalBytes += Buffer.byteLength(textChunk);
+          if (totalBytes > MAX_MCP_HTTP_BYTES) {
+            res.body.destroy();
+            throw new Error("SSE MCP stream exceeded maximum allowed size.");
+          }
+          buffer += textChunk;
+          if (Buffer.byteLength(buffer) > MAX_MCP_SSE_FRAME_BYTES) {
+            res.body.destroy();
+            throw new Error("SSE MCP frame exceeded maximum allowed size.");
+          }
           let idx = buffer.indexOf("\n\n");
           while (idx >= 0) {
+            frameCount += 1;
+            if (frameCount > MAX_MCP_SSE_FRAMES) {
+              res.body.destroy();
+              throw new Error("SSE MCP stream exceeded maximum allowed frames.");
+            }
             handleFrame(buffer.slice(0, idx));
             buffer = buffer.slice(idx + 2);
             idx = buffer.indexOf("\n\n");
@@ -417,7 +509,7 @@ async function discoverSseMcp(
         body: bodyStr,
         signal: controller.signal,
       });
-      postRes.body.resume();
+      postRes.body.destroy();
       if (postRes.status < 200 || postRes.status >= 300) {
         if (id !== null) {
           pending.delete(id);
@@ -632,7 +724,7 @@ export async function executeHostMcpRpc(
         signal: controller.signal,
       });
       if (sseRes.status < 200 || sseRes.status >= 300) {
-        sseRes.body.resume();
+        sseRes.body.destroy();
         throw new Error(`SSE MCP server responded with HTTP ${sseRes.status}.`);
       }
       const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -647,11 +739,28 @@ export async function executeHostMcpRpc(
       };
       const pump = (async () => {
         try {
+          let totalBytes = 0;
+          let frameCount = 0;
           sseRes.body.setEncoding("utf8");
           for await (const chunk of sseRes.body) {
-            buffer += String(chunk);
+            const textChunk = String(chunk);
+            totalBytes += Buffer.byteLength(textChunk);
+            if (totalBytes > MAX_MCP_HTTP_BYTES) {
+              sseRes.body.destroy();
+              throw new Error("SSE MCP stream exceeded maximum allowed size.");
+            }
+            buffer += textChunk;
+            if (Buffer.byteLength(buffer) > MAX_MCP_SSE_FRAME_BYTES) {
+              sseRes.body.destroy();
+              throw new Error("SSE MCP frame exceeded maximum allowed size.");
+            }
             let idx = buffer.indexOf("\n\n");
             while (idx >= 0) {
+              frameCount += 1;
+              if (frameCount > MAX_MCP_SSE_FRAMES) {
+                sseRes.body.destroy();
+                throw new Error("SSE MCP stream exceeded maximum allowed frames.");
+              }
               const frame = buffer.slice(0, idx);
               buffer = buffer.slice(idx + 2);
               let ev = "message";
@@ -772,11 +881,11 @@ export async function executeHostMcpRpc(
         sessionId = returnedSession;
       }
       if (id === null) {
-        res.body.resume();
+        res.body.destroy();
         return undefined;
       }
       if (res.status < 200 || res.status >= 300) {
-        res.body.resume();
+        res.body.destroy();
         throw new Error(`MCP server responded with HTTP ${res.status}.`);
       }
       const text = await readStreamText(res.body);

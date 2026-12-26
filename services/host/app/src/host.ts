@@ -983,9 +983,12 @@ export async function createHostConfig(
           hostRbacDeps
             ? {
                 pdp: hostRbacDeps.pdp,
+                users: hostRbacDeps.users,
+                ...(hostRbacDeps.sessions ? { sessions: hostRbacDeps.sessions } : {}),
                 bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
               }
             : undefined,
+        verifyProjectRuntimeToken: (projectId, token) => manager.verifyRuntimeToken(projectId, token),
       });
 
       const stopGateway = await startGateway(
@@ -1039,6 +1042,7 @@ export async function createHostConfig(
                 pdp: userAuth.pdp as UnifiedPolicyDecisionPoint,
                 docs: userAuth.docs,
                 users: userAuth.users,
+                sessions: userAuth.sessions,
                 roles: userAuth.roles,
                 roleBindings: userAuth.roleBindings,
                 projectMemberships: userAuth.projectMemberships,
