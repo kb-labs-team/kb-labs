@@ -1,10 +1,10 @@
 ---
 title: "First Adapter"
 description: "Scaffold a standalone adapter implementing ILLM or another platform interface, build it, bind it locally, and apply staged config."
-updatedAt: "2026-12-25"
+updatedAt: "2026-12-26"
 order: 4
 caseRefs: ["S-346", "S-048", "S-292", "S-419"]
-keywords: ["kb scaffold run adapter", "kb adapter bind", "ILLM", "custom adapter"]
+keywords: ["kb scaffold run adapter", "kb marketplace bind", "ILLM", "custom adapter"]
 ---
 
 Adapters decouple plugins and Platform Apps from specific vendors (LLM, embeddings, cache, database, vector store, storage, logger). Implement the contract once from `@kb-labs/sdk/adapters`, bind it to a slot, and consumers pick it up automatically.
@@ -29,12 +29,13 @@ Adapters decouple plugins and Platform Apps from specific vendors (LLM, embeddin
   <Step title="Implement provider logic">
     Edit `src/llm.ts` so `complete()` returns an `ILLM` response with content and usage fields, then run `pnpm build`.
   </Step>
-  <Step title="Link, bind, and restart">
+  <Step title="Link, trust, bind, and restart">
     ```bash
-    kb marketplace plugins add --scope platform --link adapters/demo-adapter
-    kb adapter bind llm @acme/demo-adapter
+    kb marketplace link adapters/demo-adapter --scope platform
+    kb marketplace trust grant @acme/demo-adapter --scope platform --dev-path
+    kb marketplace bind llm @acme/demo-adapter
     kb-create restart --platform-root "$PLATFORM_ROOT"
-    kb adapter list --json
+    kb marketplace slots --json
     ```
     Confirm the `llm` slot reports `@acme/demo-adapter` with `mode: "real"`.
   </Step>
@@ -54,6 +55,6 @@ kb commit commit --dry-run --json
 
 `plan.metadata.llmUsed: true` with `applied: false` confirms the plugin invoked your bound adapter. See all exported adapter interfaces in [SDK Exports](/en/reference/sdk-api).
 
-<AgentTask title="Scaffold and bind a local ILLM adapter" verify="kb adapter list --json">
-Scaffold `demo-adapter` with `kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes`, verify `pnpm install && pnpm build`, link at platform scope (`kb marketplace plugins add --scope platform --link adapters/demo-adapter`), bind `llm`, and check `kb adapter list --json`.
+<AgentTask title="Scaffold and bind a local ILLM adapter" verify="kb marketplace slots --json">
+Scaffold `demo-adapter` with `kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes`, verify `pnpm install && pnpm build`, link at platform scope (`kb marketplace link adapters/demo-adapter --scope platform`), grant dev trust (`kb marketplace trust grant @acme/demo-adapter --scope platform --dev-path`), bind `llm` (`kb marketplace bind llm @acme/demo-adapter`), and check `kb marketplace slots --json`.
 </AgentTask>

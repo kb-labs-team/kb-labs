@@ -1,8 +1,8 @@
 ---
 title: "Первый плагин"
 description: "Шаблон standalone-плагина kb.plugin/3, настройки через useConfig, вызов внешнего MCP через useMcp и локальное подключение."
-updatedAt: "2026-12-25"
-sourceHash: "d8c7e4a42433"
+updatedAt: "2026-12-26"
+sourceHash: "d9c1e5b42e82"
 order: 3
 caseRefs: ["S-003", "S-049", "S-417", "S-428"]
 keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "плагин kb labs"]
@@ -27,12 +27,13 @@ keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "пл
     ```
     Сборка выпускает манифест с путями CLI-обработчиков внутри `dist/cli/commands`.
   </Step>
-  <Step title="Подключите относительным путём">
+  <Step title="Подключите и доверьте локальный путь">
     ```bash
-    kb marketplace plugins add --link .kb/plugins/demo
-    kb marketplace plugins list --json
+    kb marketplace link .kb/plugins/demo
+    kb marketplace trust grant @kb-labs/demo --dev-path
+    kb marketplace list --kind plugin --json
     ```
-    Во флаг `--link` передавайте только относительный путь: абсолютный отклоняется до обращения к Marketplace.
+    Передавайте в `kb marketplace link` только относительный путь: абсолютный отклоняется до обращения к Marketplace. Локально подключённые пакеты стартуют в статусе **Untrusted** — одобрите доверие через `kb marketplace trust grant @kb-labs/demo --dev-path` или нажмите **Доверять dev-пути** на странице пакета в Studio.
   </Step>
   <Step title="Запускайте и правьте">
     ```bash
@@ -58,9 +59,9 @@ keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "пл
 ## Синхронизация и удаление
 
 - После добавления команды или правки манифеста пересоберите пакет и выполните `kb marketplace sync --scope project`.
-- Отключить локальный плагин: `kb marketplace plugins remove <plugin-id>`.
+- Отключить локальный плагин: `kb marketplace unlink <plugin-id>`.
 - Выгрузить CLI-справку внутри репозитория плагина: `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
 
 <AgentTask title="Собрать и подключить демо-плагин" verify="kb demo hello">
-Выполни `kb scaffold run plugin demo --mode standalone --yes`, собери пакет командой `pnpm build`, подключи относительным путём (`kb marketplace plugins add --link .kb/plugins/demo`) и проверь, что `kb demo hello` выводит `Hello, World from demo!`.
+Выполни `kb scaffold run plugin demo --mode standalone --yes`, собери пакет командой `pnpm build`, подключи относительным путём (`kb marketplace link .kb/plugins/demo`), доверь dev-путь (`kb marketplace trust grant @kb-labs/demo --dev-path`) и проверь, что `kb demo hello` выводит `Hello, World from demo!`.
 </AgentTask>

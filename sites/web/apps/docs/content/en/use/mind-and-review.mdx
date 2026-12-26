@@ -1,7 +1,7 @@
 ---
 title: "Mind RAG & Code Review"
 description: "Index repositories locally for semantic code search and run heuristic or LLM-powered diff reviews before committing."
-updatedAt: "2026-12-25"
+updatedAt: "2026-12-26"
 order: 6
 caseRefs: ["S-016", "S-015", "S-199"]
 keywords: ["mind rag", "sqlite vector store", "code review", "heuristic review"]
@@ -26,7 +26,7 @@ To generate a grounded answer with source citations (requires a bound LLM adapte
 kb mind ask --text "explain the plugin system" --agent
 ```
 
-The `--agent` flag emits JSON with `answer` and `sources`. If no LLM adapter is configured, the command fails cleanly with a hint pointing to `kb adapter bind llm <installed-adapter-package>`.
+The `--agent` flag emits JSON with `answer` and `sources`. If no LLM adapter is configured, the command fails cleanly with a hint pointing to `kb marketplace bind llm <installed-adapter-package>`.
 
 ## Choosing a code review mode
 
@@ -42,7 +42,7 @@ kb review run --mode=heuristic
 kb review run --json
 ```
 
-Findings point to exact files and lines (or explicitly report no issues). Running `--mode=llm` without an LLM adapter never falls back silently — it returns a typed error suggesting `kb adapter bind`.
+Findings point to exact files and lines (or explicitly report no issues). Running `--mode=llm` without an LLM adapter never falls back silently — it returns a typed error suggesting `kb marketplace bind`.
 
 <AgentTask title="Index the repo and run a heuristic review" verify="kb mind status">
 Confirm `@kb-labs/mind` and `@kb-labs/review` are installed for this project. Run `kb mind index update`, verify counts with `kb mind status`, query `kb mind search --text "entry point" --json`, and run `kb review run --mode=heuristic --json`.

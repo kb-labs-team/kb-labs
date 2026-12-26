@@ -2,7 +2,7 @@
 title: "Контролируемый агент в Studio"
 description: "Проектные чаты с агентом в Studio: изолированные worktree, явные подтверждения, Skills, белый список команд и каскад AGENTS.md."
 updatedAt: "2026-12-26"
-sourceHash: "e209a4613b1c"
+sourceHash: "5918fe22dc51"
 order: 7
 caseRefs: ["S-364", "S-369", "S-374"]
 keywords: ["агент в studio", "worktree чат", "skills", "AGENTS.md", "mcp allowlist"]
@@ -42,6 +42,6 @@ keywords: ["агент в studio", "worktree чат", "skills", "AGENTS.md", "mc
 - Во время стриминга ответа агента можно сразу скорректировать или поставить следующее сообщение в очередь.
 - При переключении проекта предыдущий поток событий закрывается чисто — контексты разных репозиториев никогда не смешиваются.
 
-<AgentTask title="Проверить контекст агента в проекте" verify="kb marketplace plugins list --scope project --json">
+<AgentTask title="Проверить контекст агента в проекте" verify="kb marketplace list --kind plugin --scope project --json">
 Убедись, что `@kb-labs/agents` установлен в текущем проекте. Перечисли корневой и вложенные `AGENTS.md`, кратко опиши включённые навыки и посоветуй, запускать ли следующую задачу в isolated worktree или в project-checkout чате.
 </AgentTask>

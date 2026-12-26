@@ -41,6 +41,6 @@ For shared MCP servers and snippets for external coding agents (Claude Code, Cod
 - While a run is streaming, you can steer the agent immediately or queue a follow-up message.
 - Switching projects closes the previous event stream cleanly so chats from different repositories never mix.
 
-<AgentTask title="Audit project agent context" verify="kb marketplace plugins list --scope project --json">
+<AgentTask title="Audit project agent context" verify="kb marketplace list --kind plugin --scope project --json">
 Confirm `@kb-labs/agents` is installed in this project. List root and nested `AGENTS.md` files, summarize enabled skills, and recommend whether the next edit should run in an isolated worktree chat or a project-checkout chat.
 </AgentTask>

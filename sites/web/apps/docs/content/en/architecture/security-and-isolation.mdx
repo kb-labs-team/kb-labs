@@ -3,7 +3,7 @@ title: "Security & Isolation"
 description: "C3 component diagrams for the 3-axis trust boundary, execution backends, platform MCP governance, and the C4 inbound/outbound MCP call sequence."
 updatedAt: "2026-12-26"
 order: 4
-caseRefs: ["S-270", "S-369", "S-428"]
+caseRefs: ["S-270", "S-369", "S-428", "S-433"]
 keywords: ["kb.plugin/3", "kbl_pat", "execution modes", "mcp security", "c3 diagram", "c4 sequence"]
 ---
 
@@ -39,6 +39,12 @@ Containers isolate a filesystem. They do not stop a valid token inside the conta
 ## C4 — Inbound & Outbound MCP Tool Call Sequence
 
 <C4Diagram id="c4-mcp-sequence" />
+
+## Marketplace trust & permission approval
+
+- **Key-bound trust tiers:** Marketplace assigns `Official`, `Verified Org`, `Community`, `Trusted (local)`, and `Untrusted` tiers from verified signing keys rather than package name prefixes. Explicit local grants live outside `.kb/marketplace.lock` in `.kb/marketplace-trust.json` and automatically invalidate on version, digest, key, or permission drift.
+- **Execution gating:** Untrusted packages are blocked from `in-process` and `worker-pool` execution (`403 KB_AUTH_FORBIDDEN`) until explicitly trusted with `marketplace:trust` or executed inside verified `container` isolation.
+- **Permission diff approval:** Registry installs and permission-expanding updates plan against authoritative server metadata (`POST /api/v1/plugins/plan` for project scope, `/api/v1/marketplace/packages/plan` for platform scope) and fail closed with `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` until explicitly approved.
 
 ## Secret redaction
 

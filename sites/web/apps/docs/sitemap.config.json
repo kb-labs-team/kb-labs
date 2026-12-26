@@ -118,7 +118,7 @@
             "services/host/app/src/platform-mcp-routes.ts",
             "services/host/app/src/mcp-server-proposals.ts"
           ],
-          "caseRefs": ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430"]
+          "caseRefs": ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430", "S-431", "S-432", "S-433", "S-434", "S-435"]
         },
         {
           "slug": "use/mind-and-review",
@@ -214,7 +214,7 @@
             "services/gateway/app/src/access.ts",
             "docs/adr/0063-pluggable-auth-adapters-and-project-rbac.md"
           ],
-          "caseRefs": ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430"]
+          "caseRefs": ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433"]
         },
         {
           "slug": "deploy/storage-and-adapters",
@@ -351,7 +351,7 @@
             "docs/adr/0067-platform-owned-mcp-registry-and-external-connect.md",
             "docs/adr/0068-governed-outbound-mcp-capabilities-and-proposals.md"
           ],
-          "caseRefs": ["S-270", "S-369", "S-428"]
+          "caseRefs": ["S-270", "S-369", "S-428", "S-433"]
         },
         {
           "slug": "architecture/licensing-and-roadmap",

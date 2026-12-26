@@ -3,7 +3,7 @@ title: "Team Mode & Access (secured)"
 description: "Turn on secured mode, invite teammates, lock down private repositories, connect OIDC SSO, and issue scoped agent tokens in Studio or CLI."
 updatedAt: "2026-12-26"
 order: 3
-caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430"]
+caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433"]
 keywords: ["secured mode", "team mode", "rbac", "oidc", "invites", "kbl_pat", "owner recovery"]
 ---
 
@@ -110,7 +110,8 @@ External adapters (SAML 2.0, LDAP/AD, Trusted Proxy) plug into the same `provide
 | Outbound MCP | `stdio` and local HTTP allowed | **`stdio` blocked**; HTTPS only; private/metadata IPs blocked |
 | Personal MCP servers | Enabled by default | Off by default (toggle in `/admin/platform/mcp`) |
 | Plugin UI bundles | Static public assets | Authenticated (`plugin:<id>:access`) |
-| Local-path plugin install | Allowed | Blocked outside `local` topology |
+| Local-path plugin install | Allowed | Blocked outside `local` topology (`403` on `/api/v1/plugins/link`) |
+| Marketplace visibility & trust | Auto-owner | `marketplace:read` to view UI/API, `marketplace:trust` to grant/revoke trust, `platform-settings:write` for Registry sources |
 | Per-tenant rate limit | Off | On (`600 rpm`) |
 
 ## Owner recovery
