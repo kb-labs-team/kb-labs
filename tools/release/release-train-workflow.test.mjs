@@ -224,3 +224,18 @@ test('release-train.yml and publish-platform-images.yml have zero Yandex Cloud r
   assertWorkflowSecurityAndPinning('publish-platform-images.yml', publishImagesRaw);
   assertWorkflowSecurityAndPinning('release-train.yml', releaseTrainRaw);
 });
+
+test('publish-platform-images.yml preserves .pnpm via tar artifact and smoke-tests before push', () => {
+  const prepareJob = extractYamlBlock(publishImagesRaw, '\n  prepare:\n', '\n  images:\n');
+  assert.match(prepareJob, /tar -cf \.kb\/platform-deploy-artifacts\.tar -C \.kb deploy/);
+  assert.match(prepareJob, /path:\s*\.kb\/platform-deploy-artifacts\.tar/);
+  assert.doesNotMatch(prepareJob, /path:\s*\.kb\/deploy\/?/);
+
+  const imagesJob = extractYamlBlock(publishImagesRaw, '\n  images:\n', '\n  manifest:\n');
+  assert.match(imagesJob, /tar -xf \.kb\/platform-deploy-artifacts\.tar -C \.kb/);
+  const smokeIdx = imagesJob.indexOf('tools/release/smoke-test-platform-image.sh');
+  const pushIdx = imagesJob.indexOf('- name: Build and push image');
+  assert.notEqual(smokeIdx, -1, 'images job must run smoke-test-platform-image.sh');
+  assert.notEqual(pushIdx, -1, 'images job must have Build and push image step');
+  assert.ok(smokeIdx < pushIdx, 'smoke test must run before Build and push image');
+});

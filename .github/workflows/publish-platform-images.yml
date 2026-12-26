@@ -262,13 +262,18 @@ jobs:
 
       # Dockerfiles intentionally consume pnpm deploy output. Preparing all
       # eight outputs once avoids rebuilding the monorepo once per image.
+      # Archive via tar because actions/upload-artifact drops hidden dirs (.pnpm)
+      # and breaks pnpm symlinks.
       - name: Prepare production image artifacts
-        run: tools/release/prepare-platform-image-deploys.sh all
+        run: |
+          set -euo pipefail
+          tools/release/prepare-platform-image-deploys.sh all
+          tar -cf .kb/platform-deploy-artifacts.tar -C .kb deploy
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: platform-deploy-artifacts
-          path: .kb/deploy/
+          path: .kb/platform-deploy-artifacts.tar
           retention-days: 7
 
   images:
@@ -313,7 +318,12 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: platform-deploy-artifacts
-          path: .kb/deploy/
+          path: .kb
+      - name: Extract production image artifacts
+        run: |
+          set -euo pipefail
+          tar -xf .kb/platform-deploy-artifacts.tar -C .kb
+          rm -f .kb/platform-deploy-artifacts.tar
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
       - name: Login to GHCR
         if: needs.prepare.outputs.push_images == 'true'
@@ -339,6 +349,20 @@ jobs:
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
+      - name: Build local image for smoke check
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: kb-smoke/${{ matrix.image }}:verify
+      - name: Smoke-test container module resolution
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          bash tools/release/smoke-test-platform-image.sh "$IMAGE_NAME" "kb-smoke/${IMAGE_NAME}:verify"
       - name: Build and push image
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
