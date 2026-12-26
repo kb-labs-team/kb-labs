@@ -42,7 +42,7 @@ on:
         default: canary
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 concurrency:
@@ -239,6 +239,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
           CANARY_RELEASES_SSH_KEY: ${{ secrets.CANARY_RELEASES_SSH_KEY }}
           CANARY_RELEASES_KNOWN_HOSTS: ${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}
+          CANARY_STAGED_EXPORT_DIR: .kb/release/github-staged
           CANDIDATE_ID: ${{ inputs.candidate_id }}
           RUN_ID: ${{ inputs.candidate_run_id }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
@@ -246,3 +247,50 @@ jobs:
           CHANNEL: canary
           VERSION: ${{ inputs.version }}
         run: bash scripts/deliver-canary-ci.sh
+
+      - name: Publish canary binaries to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          binary_tag="v${VERSION}-binaries"
+          staged_root=".kb/release/github-staged"
+          asset_dir="${staged_root}/${binary_tag}"
+          channel_file="${staged_root}/binaries-canary/channel.json"
+          test -d "$asset_dir"
+          test -f "$channel_file"
+          mapfile -t assets < <(find "$asset_dir" -maxdepth 1 -type f -print | sort)
+          test "${#assets[@]}" -gt 0
+          if gh release view "$binary_tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            # Immutable canary tag: accept re-runs only when every byte matches.
+            mkdir -p .kb/release/existing-canary-assets
+            for asset in "${assets[@]}"; do
+              filename="$(basename "$asset")"
+              gh release download "$binary_tag" --repo "$REPOSITORY" --pattern "$filename" --dir .kb/release/existing-canary-assets
+              cmp --silent "$asset" ".kb/release/existing-canary-assets/$filename" || {
+                echo "immutable canary binary asset differs: $filename" >&2
+                exit 1
+              }
+            done
+          else
+            gh release create "$binary_tag" "${assets[@]}" \
+              --repo "$REPOSITORY" \
+              --target "$COMMIT_SHA" \
+              --prerelease \
+              --title "KB Labs Binaries $binary_tag" \
+              --notes "Immutable canary prerelease candidate ${CANDIDATE_ID} (released via KB Labs \`@kb-labs/release\`)."
+          fi
+          if gh release view binaries-canary --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh release upload binaries-canary "$channel_file" --clobber --repo "$REPOSITORY"
+          else
+            gh release create binaries-canary "$channel_file" \
+              --repo "$REPOSITORY" \
+              --target "$COMMIT_SHA" \
+              --prerelease \
+              --title "KB Labs Canary Binaries Channel" \
+              --notes "Mutable pointer for the canary binaries channel (updated by \`release-deliver-canary.yml\`)."
+          fi

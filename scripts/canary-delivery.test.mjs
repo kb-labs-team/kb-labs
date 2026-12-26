@@ -86,8 +86,19 @@ test('deliver-canary-ci.sh passes --allow-canary-registry and release-deliver-ca
   assert.equal(delivery.env.NPM_TOKEN, '${{ secrets.CANARY_NPM_TOKEN }}');
   assert.equal(delivery.env.CANARY_RELEASES_SSH_KEY, '${{ secrets.CANARY_RELEASES_SSH_KEY }}');
   assert.equal(delivery.env.CANARY_RELEASES_KNOWN_HOSTS, '${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}');
+  assert.equal(delivery.env.CANARY_STAGED_EXPORT_DIR, '.kb/release/github-staged');
   assert.equal(delivery.env.RUN_ID, '${{ inputs.candidate_run_id }}');
   assert.equal(delivery.run, 'bash scripts/deliver-canary-ci.sh');
+
+  assert.equal(workflow.permissions.contents, 'write');
+  const deliverIdx = job.steps.findIndex(step => step.name === 'Deliver canary');
+  const publishIdx = job.steps.findIndex(step => step.name === 'Publish canary binaries to GitHub Releases');
+  assert.ok(publishIdx > deliverIdx, 'GitHub Releases prerelease publish must run after Deliver canary');
+  const publishStep = job.steps[publishIdx];
+  assert.match(publishStep.run, /--prerelease/);
+  assert.match(publishStep.run, /immutable canary binary asset differs/);
+  assert.match(publishStep.run, /gh release upload binaries-canary "\$channel_file" --clobber/);
+  assert.doesNotMatch(publishStep.run, /gh release upload "\$binary_tag"[^\n]*--clobber/);
 });
 
 // case: S-375.10
