@@ -36,22 +36,32 @@ export async function loginAdmin(request: APIRequestContext): Promise<void> {
 }
 
 /**
+ * Read the `kb_csrf` cookie from a Playwright `APIRequestContext` and return
+ * the matching `X-CSRF-Token` header for cookie-authenticated unsafe mutations.
+ */
+export async function csrfHeadersFromContext(
+  request: APIRequestContext,
+): Promise<Record<string, string>> {
+  const state = await request.storageState().catch(() => ({ cookies: [] }))
+  const csrf = state.cookies.find((c) => c.name === 'kb_csrf')?.value
+  return csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}
+}
+
+/**
  * Register a new machine agent via the admin user session.
- * Flow: login as bootstrap admin → POST /auth/register with admin cookies.
+ * Flow: login as bootstrap admin via CLI Bearer → POST /auth/register.
  * The registration session is isolated from later machine-token requests.
  */
 export async function registerAgent(
   _request: APIRequestContext,
   name = 'e2e-test-agent',
 ): Promise<AuthCredentials> {
-  // Keep the admin cookie in a short-lived context. A shared Playwright
-  // request fixture would send that cookie alongside later machine Bearer
-  // tokens, and Gateway correctly gives the user cookie precedence.
   const adminRequest = await playwrightRequest.newContext()
   try {
-    await loginAdmin(adminRequest)
+    const adminToken = await getAdminAccessToken(adminRequest)
 
     const regRes = await adminRequest.post(`${GATEWAY}/auth/register`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
       data: { name, capabilities: [] },
     })
     if (!regRes.ok()) {

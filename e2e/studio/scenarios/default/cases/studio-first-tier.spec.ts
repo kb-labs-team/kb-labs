@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 import { runKbCommand, runProcessSync } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
@@ -662,7 +663,10 @@ test('manage a disposable project from Studio @S-124.15 @S-124.16 @S-124.17', as
   const name = folder.split('/').at(-1)!
   let id: string | undefined
   try {
-    const response = await page.request.post(`${GATEWAY}/api/v1/projects`, { data: { path: folder, name } })
+    const response = await page.request.post(`${GATEWAY}/api/v1/projects`, {
+      headers: await buildStudioMutationHeaders(page, GATEWAY),
+      data: { path: folder, name },
+    })
     expect(response.ok()).toBeTruthy()
     id = (await response.json()).data.id
     await page.goto(`${GATEWAY}/projects`)
@@ -690,7 +694,11 @@ test('manage a disposable project from Studio @S-124.15 @S-124.16 @S-124.17', as
     const entry = await page.request.get(`${GATEWAY}/api/v1/projects/${id}`)
     expect((await entry.json()).data).toMatchObject({ id, name: name + '-edited', runtime: { state: 'ready' } })
   } finally {
-    if (id) await page.request.delete(`${GATEWAY}/api/v1/projects/${id}`)
+    if (id) {
+      await page.request.delete(`${GATEWAY}/api/v1/projects/${id}`, {
+        headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }),
+      })
+    }
     await rm(folder, { recursive: true, force: true })
   }
 })

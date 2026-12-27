@@ -30,7 +30,7 @@ import type {
   LLMCapability,
 } from '../adapters/llm-types.js';
 import type { IPIIDetector, PIIDetectorConfig } from './pii-detector.js';
-import { RegexPIIDetector } from './pii-detector.js';
+import { IRREVERSIBLE_SECRET_PATTERN_NAMES, RegexPIIDetector } from './pii-detector.js';
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
@@ -211,44 +211,69 @@ export class PIIRedactionLLM implements ILLM {
   // ── Private helpers ────────────────────────────────────────────────────
 
   private redactText(text: string): { text: string; map: Map<string, string> } {
-    const prefix = this.mode === 'reversible' ? 'PII' : 'REDACTED';
-    const result = this.detector.redact(text, prefix);
-    return { text: result.redacted, map: result.placeholderMap };
+    const map = new Map<string, string>();
+    const redacted = this.redactIntoMap(text, map);
+    return { text: redacted, map };
   }
 
   /**
    * Redact text reusing an existing shared placeholder map.
-   * New PII values get new placeholders appended to the shared map.
+   * Secret-category matches are always replaced one-way with `[REDACTED:<name>]`
+   * and never stored in `sharedMap`, even when `mode === 'reversible'`.
    */
   private redactTextShared(text: string, sharedMap: Map<string, string>): string {
+    return this.redactIntoMap(text, sharedMap);
+  }
+
+  private redactIntoMap(text: string, sharedMap: Map<string, string>): string {
+    const matches = this.detector.detect(text);
+    if (matches.length === 0) {
+      return text;
+    }
+
     const prefix = this.mode === 'reversible' ? 'PII' : 'REDACTED';
-    const result = this.detector.redact(text, prefix);
-
-    // Merge new placeholders into shared map (offset counter)
-    const existingValues = new Map<string, string>();
+    const valueToPlaceholder = new Map<string, string>();
     for (const [placeholder, original] of sharedMap) {
-      existingValues.set(original, placeholder);
+      valueToPlaceholder.set(original, placeholder);
     }
 
-    let merged = result.redacted;
-    for (const [placeholder, original] of result.placeholderMap) {
-      const existing = existingValues.get(original);
-      if (existing) {
-        // Reuse existing placeholder for same value
-        const escaped = placeholder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        merged = merged.replace(new RegExp(escaped, 'g'), existing);
-      } else {
-        // Renumber: use sharedMap.size + 1 as next counter
-        const newNum = sharedMap.size + 1;
-        const newPlaceholder = `[${prefix}_${String(newNum).padStart(3, '0')}]`;
-        const escaped = placeholder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        merged = merged.replace(new RegExp(escaped, 'g'), newPlaceholder);
-        sharedMap.set(newPlaceholder, original);
-        existingValues.set(original, newPlaceholder);
+    let result = '';
+    let lastEnd = 0;
+
+    for (const match of matches) {
+      if (match.start < lastEnd) {
+        continue;
       }
+
+      if (IRREVERSIBLE_SECRET_PATTERN_NAMES.has(match.name)) {
+        result += text.slice(lastEnd, match.start) + `[REDACTED:${match.name}]`;
+        lastEnd = match.end;
+        continue;
+      }
+
+      let placeholder = valueToPlaceholder.get(match.value);
+      if (this.mode === 'one-way') {
+        if (!placeholder) {
+          placeholder = `[${prefix}_${String(valueToPlaceholder.size + 1).padStart(3, '0')}]`;
+          valueToPlaceholder.set(match.value, placeholder);
+        }
+        result += text.slice(lastEnd, match.start) + placeholder;
+        lastEnd = match.end;
+        continue;
+      }
+
+      if (!placeholder) {
+        placeholder = `[${prefix}_${String(sharedMap.size + 1).padStart(3, '0')}]`;
+        valueToPlaceholder.set(match.value, placeholder);
+        sharedMap.set(placeholder, match.value);
+      }
+
+      result += text.slice(lastEnd, match.start) + placeholder;
+      lastEnd = match.end;
     }
 
-    return merged;
+    result += text.slice(lastEnd);
+    return result;
   }
 
   private restoreText(text: string, map: Map<string, string>): string {

@@ -247,4 +247,83 @@ describe('PIIRedactionLLM', () => {
       expect(calledOptions.systemPrompt).toContain('[PII_001]');
     });
   });
+
+  describe('irreversible secret redaction in reversible mode', () => {
+    const syntheticKbToken = ['kbl', 'pat', 'abcdefghijklmnop1234'].join('_');
+    const syntheticRuntimeToken = ['kbrt', 'abcdefghijklmnopqrstuv'].join('_');
+    const syntheticJwt = [
+      ['eyJ', 'hbGciOiJIUzI1NiJ9'].join(''),
+      ['eyJ', 'zdWIiOiIxMjM0NTY3ODkwIn0'].join(''),
+      'signature_segment_123456',
+    ].join('.');
+    const syntheticBearer = ['Bearer', syntheticJwt].join(' ');
+    const syntheticDbUri = ['postgres://', 'admin:secret', '@db.internal.com:5432/app'].join('');
+
+    it('keeps email reversible while redacting secrets one-way in complete()', async () => {
+      const mockLLM = createMockLLM({
+        complete: vi.fn(async () => ({
+          content: 'User [PII_001], token [REDACTED:kb-labs-token], attempt [PII_002]',
+          usage: { promptTokens: 10, completionTokens: 5 },
+          model: 'gpt-4o-mini',
+        })),
+      });
+      const wrapper = new PIIRedactionLLM(mockLLM, { mode: 'reversible' });
+
+      const response = await wrapper.complete(
+        `Email john@example.com token ${syntheticKbToken} db ${syntheticDbUri}`,
+        { systemPrompt: `Runtime ${syntheticRuntimeToken} auth ${syntheticBearer}` },
+      );
+
+      const [sentPrompt, sentOptions] = (mockLLM.complete as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(sentPrompt).toContain('[PII_001]');
+      expect(sentPrompt).toContain('[REDACTED:kb-labs-token]');
+      expect(sentPrompt).toContain('[REDACTED:postgres-uri]');
+      expect(sentPrompt).not.toContain(syntheticKbToken);
+      expect(sentPrompt).not.toContain(syntheticDbUri);
+      expect(sentOptions.systemPrompt).toContain('[REDACTED:kb-runtime-token]');
+      expect(sentOptions.systemPrompt).toContain('[REDACTED:auth-header-token]');
+      expect(sentOptions.systemPrompt).not.toContain(syntheticRuntimeToken);
+      expect(sentOptions.systemPrompt).not.toContain(syntheticJwt);
+
+      expect(response.content).toBe('User john@example.com, token [REDACTED:kb-labs-token], attempt [PII_002]');
+      expect(response.content).not.toContain(syntheticKbToken);
+      expect(response.content).not.toContain(syntheticDbUri);
+    });
+
+    it('never stores secrets in placeholderMap across stream() or chatWithTools()', async () => {
+      const streamLLM = createMockLLM({
+        stream: vi.fn(async function* () {
+          yield 'Secret [REDACTED:kb-labs-token]';
+        }),
+      });
+      const streamWrapper = new PIIRedactionLLM(streamLLM, { mode: 'reversible' });
+      const chunks: string[] = [];
+      for await (const chunk of streamWrapper.stream(`Use ${syntheticKbToken}`)) {
+        chunks.push(chunk);
+      }
+      expect(chunks.join('')).toBe('Secret [REDACTED:kb-labs-token]');
+      expect(chunks.join('')).not.toContain(syntheticKbToken);
+
+      const toolLLM = createMockLLM({
+        chatWithTools: vi.fn(async () => ({
+          content: 'Found [PII_001] with [REDACTED:kb-runtime-token]',
+          usage: { promptTokens: 10, completionTokens: 5 },
+          model: 'gpt-4o-mini',
+        })),
+      });
+      const toolWrapper = new PIIRedactionLLM(toolLLM, { mode: 'reversible' });
+      const toolRes = await toolWrapper.chatWithTools(
+        [
+          { role: 'user', content: `alice@example.com used ${syntheticRuntimeToken}` },
+          { role: 'assistant', content: `Bearer ${syntheticJwt}` },
+        ],
+        { tools: [] },
+      );
+
+      const sentMessages = (toolLLM.chatWithTools as ReturnType<typeof vi.fn>).mock.calls[0]![0] as LLMMessage[];
+      expect(sentMessages[0]!.content).toBe('[PII_001] used [REDACTED:kb-runtime-token]');
+      expect(sentMessages[1]!.content).toBe('[REDACTED:auth-header-token]');
+      expect(toolRes.content).toBe('Found alice@example.com with [REDACTED:kb-runtime-token]');
+    });
+  });
 });

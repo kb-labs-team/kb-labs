@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 import { runProcessSync } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
@@ -144,7 +145,9 @@ test('workspace dev stand serves Studio, runs a project workflow, and preserves 
   } finally {
     try {
       if (projectId) {
-        const unregisterResponse = await page.request.delete(`${GATEWAY}/api/v1/projects/${encodeURIComponent(projectId)}`)
+        const unregisterResponse = await page.request.delete(`${GATEWAY}/api/v1/projects/${encodeURIComponent(projectId)}`, {
+          headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }),
+        })
         expect(unregisterResponse.status()).toBe(200)
         const remainingResponse = await page.request.get(`${GATEWAY}/api/v1/projects`)
         expect(remainingResponse.status()).toBe(200)

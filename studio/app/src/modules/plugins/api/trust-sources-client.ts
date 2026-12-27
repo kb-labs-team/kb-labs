@@ -3,6 +3,8 @@
  * and authoritative PermissionDiffGate preflight (`S-433`, `S-434.1`).
  */
 
+import { getCsrfHeaders } from '@/auth/http-client';
+
 export type TrustTier = 'official' | 'verified-org' | 'community' | 'trusted-local' | 'untrusted';
 
 export interface MarketplaceTrustGrantRecord {
@@ -77,7 +79,7 @@ export async function grantPackageTrust(input: {
   const res = await fetch(`${API_BASE}/trust/grant`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
     body: JSON.stringify(input),
   });
   return readJsonEnvelope(res);
@@ -92,7 +94,7 @@ export async function revokePackageTrust(input: {
   const res = await fetch(`${API_BASE}/trust/revoke`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
     body: JSON.stringify(input),
   });
   return readJsonEnvelope(res);
@@ -113,7 +115,7 @@ export async function addMarketplaceSource(input: {
   const res = await fetch(`${API_BASE}/sources`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
     body: JSON.stringify(input),
   });
   return readJsonEnvelope(res);
@@ -123,6 +125,7 @@ export async function removeMarketplaceSource(name: string): Promise<{ removed: 
   const res = await fetch(`${API_BASE}/sources/${encodeURIComponent(name)}`, {
     method: 'DELETE',
     credentials: 'same-origin',
+    headers: getCsrfHeaders(),
   });
   return readJsonEnvelope(res);
 }
@@ -141,7 +144,7 @@ export async function planPackageChange(input: {
   const res = await fetch(`${API_BASE}/packages/plan`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
     body: JSON.stringify(input),
   });
   return readJsonEnvelope(res);

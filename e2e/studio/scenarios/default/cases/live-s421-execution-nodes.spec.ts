@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
 import { unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 
 const gatewayBase = GATEWAY.replace(/\/+$/, '')
 const enabled =
@@ -30,7 +31,9 @@ test('admin inspects execution nodes, onboarding prompt, CSP, and correlated nod
   await signInIfSecured(page)
 
   // Enroll a disposable execution node and emit a closed-schema lifecycle log against the live Gateway.
+  const mutationHeaders = await buildStudioMutationHeaders(page, gatewayBase)
   const enrollRes = await page.request.post(`${gatewayBase}/hosts/enrollments`, {
+    headers: mutationHeaders,
     data: {},
   })
   expect(enrollRes.status()).toBe(201)
@@ -105,6 +108,8 @@ test('admin inspects execution nodes, onboarding prompt, CSP, and correlated nod
       await expect(page.getByText(/Host agent connected to Gateway/i)).toBeVisible()
     }
   } finally {
-    await page.request.delete(`${gatewayBase}/hosts/${encodeURIComponent(regPayload.hostId)}`)
+    await page.request.delete(`${gatewayBase}/hosts/${encodeURIComponent(regPayload.hostId)}`, {
+      headers: await buildStudioMutationHeaders(page, gatewayBase, { json: false }),
+    })
   }
 })

@@ -25,6 +25,10 @@ import {
 } from './mcp-target-policy.js';
 import { looksLikeSecretValue } from './user-config/secrets.js';
 
+export const MAX_MCP_JSON_IMPORT_BYTES = 256 * 1024;
+export const MAX_MCP_JSON_IMPORT_DEPTH = 32;
+export const MAX_MCP_JSON_IMPORT_SERVERS = 128;
+
 export type McpJsonImportFormat = 'mcpServers' | 'servers';
 
 export interface McpJsonImportIssue {
@@ -33,6 +37,9 @@ export interface McpJsonImportIssue {
   code:
     | 'INVALID_JSON'
     | 'UNSUPPORTED_SCHEMA'
+    | 'PAYLOAD_TOO_LARGE'
+    | 'NESTING_TOO_DEEP'
+    | 'TOO_MANY_SERVERS'
     | 'INVALID_SERVER_ID'
     | 'INVALID_ENTRY'
     | 'PLAINTEXT_SECRET'
@@ -200,6 +207,38 @@ function normalizeTransport(raw: Record<string, unknown>): 'http' | 'sse' | 'std
   return null;
 }
 
+function exceedsJsonNestingDepth(rawText: string, maxDepth: number): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < rawText.length; i += 1) {
+    const ch = rawText.charCodeAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === 92) {
+        escaped = true;
+      } else if (ch === 34) {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === 34) {
+      inString = true;
+    } else if (ch === 123 || ch === 91) {
+      depth += 1;
+      if (depth > maxDepth) {
+        return true;
+      }
+    } else if (ch === 125 || ch === 93) {
+      if (depth > 0) {
+        depth -= 1;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Parses and validates an `mcp.json` payload (Cursor/Claude `mcpServers` or
  * VS Code `servers`) without writing to disk or echoing secret values.
@@ -208,6 +247,31 @@ export function parseMcpJsonImport(
   rawText: string,
   opts: McpJsonImportOptions,
 ): McpJsonImportResult {
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_MCP_JSON_IMPORT_BYTES) {
+    return {
+      format: null,
+      entries: [],
+      issues: [
+        {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: `Input exceeds maximum allowed size of ${MAX_MCP_JSON_IMPORT_BYTES} bytes.`,
+        },
+      ],
+    };
+  }
+  if (exceedsJsonNestingDepth(rawText, MAX_MCP_JSON_IMPORT_DEPTH)) {
+    return {
+      format: null,
+      entries: [],
+      issues: [
+        {
+          code: 'NESTING_TOO_DEEP',
+          message: `Input exceeds maximum allowed JSON nesting depth of ${MAX_MCP_JSON_IMPORT_DEPTH}.`,
+        },
+      ],
+    };
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -255,6 +319,19 @@ export function parseMcpJsonImport(
         {
           code: 'UNSUPPORTED_SCHEMA',
           message: 'Expected a JSON object with "mcpServers" (Cursor/Claude) or "servers" (VS Code).',
+        },
+      ],
+    };
+  }
+
+  if (Object.keys(container).length > MAX_MCP_JSON_IMPORT_SERVERS) {
+    return {
+      format: null,
+      entries: [],
+      issues: [
+        {
+          code: 'TOO_MANY_SERVERS',
+          message: `Input exceeds maximum allowed count of ${MAX_MCP_JSON_IMPORT_SERVERS} servers.`,
         },
       ],
     };

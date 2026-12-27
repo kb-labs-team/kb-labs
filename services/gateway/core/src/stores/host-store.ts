@@ -27,11 +27,9 @@ import type { IHostStore, HostDescriptor } from '@kb-labs/gateway-contracts';
 const HOSTS_COLLECTION = 'hosts';
 const TOKENS_COLLECTION = 'host_tokens';
 export const HOST_TOKEN_HASH_PREFIX = 'sha256:';
+const HOST_TOKEN_VERIFIER_RE = /^sha256:[0-9a-f]{64}$/;
 
 export function hashHostToken(token: string): string {
-  if (token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
-    return token;
-  }
   return `${HOST_TOKEN_HASH_PREFIX}${createHash('sha256').update(token).digest('hex')}`;
 }
 
@@ -191,6 +189,9 @@ export class HostStore implements IHostStore {
 
   async saveToken(token: string, hostId: string, namespaceId: string): Promise<void> {
     await this.ensureSchema();
+    if (!token || token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+      throw new Error('Host tokens must be raw tokens, not pre-hashed verifiers.');
+    }
     const verifier = hashHostToken(token);
     await this.docs.updateOne<TokenDoc>(
       TOKENS_COLLECTION,
@@ -202,40 +203,29 @@ export class HostStore implements IHostStore {
 
   async resolveToken(token: string): Promise<{ hostId: string; namespaceId: string } | null> {
     await this.ensureSchema();
+    if (!token || token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+      return null;
+    }
     const verifier = hashHostToken(token);
+    if (!HOST_TOKEN_VERIFIER_RE.test(verifier)) {
+      return null;
+    }
     const [hashedDoc] = await this.docs.find<TokenDoc>(
       TOKENS_COLLECTION,
       { token: { $eq: verifier } },
       { limit: 1 },
     );
-    if (hashedDoc) {
+    if (hashedDoc && HOST_TOKEN_VERIFIER_RE.test(hashedDoc.token)) {
       return { hostId: hashedDoc.hostId, namespaceId: hashedDoc.namespaceId };
-    }
-    if (!token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
-      const [legacyDoc] = await this.docs.find<TokenDoc>(
-        TOKENS_COLLECTION,
-        { token: { $eq: token } },
-        { limit: 1 },
-      );
-      if (legacyDoc) {
-        await this.docs.updateOne<TokenDoc>(
-          TOKENS_COLLECTION,
-          { token: { $eq: verifier } },
-          { $set: { token: verifier, hostId: legacyDoc.hostId, namespaceId: legacyDoc.namespaceId } },
-          { upsert: true },
-        );
-        await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
-        return { hostId: legacyDoc.hostId, namespaceId: legacyDoc.namespaceId };
-      }
     }
     return null;
   }
 
   async deleteToken(token: string): Promise<void> {
     await this.ensureSchema();
-    await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: hashHostToken(token) } });
-    if (!token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
-      await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
+    if (!token || token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+      return;
     }
+    await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: hashHostToken(token) } });
   }
 }
