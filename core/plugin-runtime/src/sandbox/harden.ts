@@ -14,6 +14,11 @@
 
 import type { PermissionSpec } from '@kb-labs/plugin-contracts';
 import { selectPermittedEnvironment } from './environment.js';
+import {
+  HTTP_FETCH_PROTOCOLS,
+  WEBSOCKET_PROTOCOLS,
+  matchesNetworkUrlPattern,
+} from '../runtime/network-url-pattern.js';
 import { createRequire } from 'node:module';
 
 export type SandboxMode = 'warn' | 'enforce' | 'compat';
@@ -264,7 +269,13 @@ function patchFetch(
         : input instanceof URL
         ? input.href
         : input.url;
-    const urlObj = new URL(url);
+    let urlObj: URL | undefined;
+    try {
+      urlObj = new URL(url);
+    } catch {
+      urlObj = undefined;
+    }
+    const targetHost = urlObj?.hostname || url;
 
     // Check if network access is allowed
     const allowedPatterns = permissions?.network?.fetch ?? [];
@@ -274,7 +285,7 @@ function patchFetch(
 
       emitViolation({
         kind: 'fetch',
-        target: urlObj.hostname,
+        target: targetHost,
         decision: 'block',
         message,
       });
@@ -283,32 +294,21 @@ function patchFetch(
         throw new Error(`[SANDBOX] ${message}`);
       }
     } else {
-      const allowed = allowedPatterns.some((pattern: string) => {
-        if (pattern === '*') {return true;}
-        // Simple pattern matching: 'api.github.com' or '*.github.com'
-        if (pattern.startsWith('*.')) {
-          return urlObj.hostname.endsWith(pattern.slice(1));
-        }
-        // Support full URL patterns
-        if (pattern.includes('://')) {
-          return url.startsWith(pattern) || url.includes(pattern);
-        }
-        // Hostname matching
-        return (
-          urlObj.hostname === pattern ||
-          urlObj.hostname.endsWith('.' + pattern)
+      const allowed =
+        urlObj !== undefined &&
+        allowedPatterns.some((pattern: string) =>
+          matchesNetworkUrlPattern(url, pattern, HTTP_FETCH_PROTOCOLS)
         );
-      });
 
       if (!allowed) {
         const message =
-          `Fetch to "${urlObj.hostname}" is not allowed.\n` +
+          `Fetch to "${targetHost}" is not allowed.\n` +
           `Allowed patterns: ${allowedPatterns.join(', ')}\n` +
           `Add to manifest: permissions.network.fetch`;
 
         emitViolation({
           kind: 'fetch',
-          target: urlObj.hostname,
+          target: targetHost,
           decision: 'block',
           message,
         });
@@ -409,34 +409,7 @@ function patchProcessExit(
  *   'api.openai.com'       – any protocol, exact hostname
  */
 function matchesWsPattern(pattern: string, url: string): boolean {
-  if (pattern === '*') {return true;}
-
-  try {
-    const urlObj = new URL(url);
-    const hostname = urlObj.hostname;
-    const protocol = urlObj.protocol.replace(':', ''); // 'wss' | 'ws'
-
-    if (pattern.includes('://')) {
-      const sepIdx = pattern.indexOf('://');
-      const patternProtocol = pattern.slice(0, sepIdx);
-      const patternHost = pattern.slice(sepIdx + 3); // after '://'
-
-      if (patternProtocol !== protocol) {return false;}
-
-      if (patternHost.startsWith('*.')) {
-        return hostname.endsWith(patternHost.slice(1)); // *.slack.com → .slack.com
-      }
-      return hostname === patternHost;
-    }
-
-    // Hostname-only pattern
-    if (pattern.startsWith('*.')) {
-      return hostname.endsWith(pattern.slice(1));
-    }
-    return hostname === pattern || hostname.endsWith('.' + pattern);
-  } catch {
-    return false;
-  }
+  return matchesNetworkUrlPattern(url, pattern, WEBSOCKET_PROTOCOLS);
 }
 
 /**

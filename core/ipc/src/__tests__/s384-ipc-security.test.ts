@@ -8,6 +8,7 @@ import type { SerializableValue } from '@kb-labs/core-platform/serializable';
 import { IPC_PROTOCOL_VERSION, deserialize, serialize } from '@kb-labs/core-platform/serializable';
 import { UnixSocketServer } from '../ipc/unix-socket-server';
 import { PlatformRPCDispatcher } from '../ipc/platform-rpc-dispatcher';
+import { resolveIPCMethod } from '../ipc/adapter-route';
 import { BulkTransferHelper } from '../transport/bulk-transfer';
 
 interface MockEventBus {
@@ -526,5 +527,68 @@ describe('S-384.3 IPC security hardening', () => {
     expect(mode).toBe(0o600);
     await expect(BulkTransferHelper.deserialize(transfer)).resolves.toEqual({ payload: 'x'.repeat(32) });
     expect(fs.existsSync(transfer.payload)).toBe(false);
+  });
+
+  // case: S-384.6
+  it('blocks Object.prototype and undocumented IPC methods while keeping class and Proxy adapters intact', async () => {
+    const { platform, cache, storage, llm } = createMockPlatform();
+    const forbidden = [
+      'constructor',
+      '__proto__',
+      'prototype',
+      '__defineGetter__',
+      '__defineSetter__',
+      '__lookupGetter__',
+      '__lookupSetter__',
+      'toString',
+      'valueOf',
+      'hasOwnProperty',
+    ];
+
+    for (const method of forbidden) {
+      expect(() => resolveIPCMethod('cache', cache, method)).toThrow(/not exposed/i);
+      expect(() => resolveIPCMethod('storage', storage, method)).toThrow(/not exposed/i);
+      expect(() => resolveIPCMethod('llm', llm, method)).toThrow(/not exposed/i);
+    }
+
+    expect(() => resolveIPCMethod('cache', cache, 'undocumentedMethod')).toThrow(/not exposed/i);
+
+    class SubclassLLM {
+      complete(prompt: string): string {
+        return `ok:${prompt}`;
+      }
+    }
+    const subclassAdapter = new SubclassLLM();
+    expect(resolveIPCMethod('llm', subclassAdapter, 'complete').call(subclassAdapter, 'hi')).toBe('ok:hi');
+
+    const deniedProxy = new Proxy({} as object, {
+      get(_target, prop) {
+        throw new Error(`Denied access to ${String(prop)}`);
+      },
+    });
+    expect(() => resolveIPCMethod('cache', deniedProxy, 'get')).toThrow(/Denied access to get/);
+    expect(() => resolveIPCMethod('cache', deniedProxy, 'constructor')).toThrow(/not exposed/i);
+
+    const sent: Array<Record<string, unknown>> = [];
+    const dispatcher = new PlatformRPCDispatcher(
+      platform,
+      (msg) => { sent.push(msg); },
+      { allowedAdapters: ['cache'] },
+    );
+
+    await dispatcher.dispatch({
+      type: 'adapter:call',
+      requestId: 'proto-attack',
+      version: IPC_PROTOCOL_VERSION,
+      adapter: 'cache',
+      method: 'constructor',
+      args: [serialize('{"__proto__":{"polluted":true}}')],
+      context: {
+        permissions: { adapters: ['cache'] },
+      },
+    });
+    expect(sent[0]?.error).toBeDefined();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    dispatcher.close();
   });
 });
