@@ -448,7 +448,7 @@ function ScopeSettingsEditor({
       {useJsonFallback ? (
         <section className={styles.section}>
           {doc.schemaMode === 'zod-json-editor' && (
-            <p className={styles.fieldDescription} style={{ marginBottom: 12 }}>
+            <p className={`${styles.fieldDescription} ${styles.zodNotice}`}>
               {t(
                 'plugins.settings.zodFallbackNotice',
                 undefined,

@@ -35,7 +35,7 @@ export function ResourceQuotas({ quotas }: ResourceQuotasProps) {
       <div className={styles.quotaStrip}>
         {items.map((item) => (
           <div key={item.label} className={styles.quotaCell}>
-            <span className={styles.sectionLabel} style={{ marginBottom: 4 }}>
+            <span className={`${styles.sectionLabel} ${styles.quotaLabel}`}>
               {item.label}
             </span>
             <div className={styles.quotaValueRow}>

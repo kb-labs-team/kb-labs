@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom';
-import { FolderOpen } from 'lucide-react';
 import { useHealthStatus, useProjects } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
@@ -67,7 +66,7 @@ export function ProjectOverviewStrip() {
       >
         <div className={styles.projectIdentity}>
           <span className={styles.projectIcon} aria-hidden="true">
-            <FolderOpen size={18} strokeWidth={1.7} />
+            <UIIcon name="folder-open" size="lg" />
           </span>
           <div className={styles.projectText}>
             {projectsQuery.isLoading ? (
