@@ -49,7 +49,6 @@ func TestCLIShardsCommands(t *testing.T) {
 		"plugin-mind",
 		"plugin-commit",
 		"plugin-agents",
-		"plugin-review",
 		"plugin-release",
 		"plugin-analytics",
 		"plugin-ops",
@@ -83,7 +82,6 @@ func TestCLIShardsCommands(t *testing.T) {
 		"plugin-mind",
 		"plugin-commit",
 		"plugin-agents",
-		"plugin-review",
 		"plugin-release",
 		"plugin-analytics",
 		"plugin-ops",
@@ -121,7 +119,7 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count      int `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 16 || valAllEnv.Data.Count != 38 {
+	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 15 || valAllEnv.Data.Count != 37 {
 		t.Fatalf("unexpected validate-all payload: %s (err=%v)", stdout.String(), err)
 	}
 

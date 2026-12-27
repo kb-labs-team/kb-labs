@@ -430,7 +430,7 @@ jobs:
               docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace trust grant @kb-labs/workflow-studio --scope platform
               ;;
             plugins)
-              for plugin in @kb-labs/commit @kb-labs/review @kb-labs/quality; do
+              for plugin in @kb-labs/commit @kb-labs/quality; do
                 docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace install "$plugin" --scope project
               done
               ;;

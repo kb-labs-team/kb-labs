@@ -31,7 +31,6 @@ import (
 	authsuites "github.com/kb-labs/kb-journey/suites/auth"
 	"github.com/kb-labs/kb-journey/suites/installer"
 	"github.com/kb-labs/kb-journey/suites/mcp"
-	"github.com/kb-labs/kb-journey/suites/plugins"
 	"github.com/kb-labs/kb-journey/suites/projects"
 	"github.com/kb-labs/kb-journey/suites/workflows"
 )
@@ -229,11 +228,6 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		RepoRoot:       cfg.WorkspaceRoot,
 		Env:            cfg.Env,
 	})
-	pluginsSuite := plugins.NewReviewFindingsSuite(plugins.Config{
-		CLIBin:     cfg.CLIBin,
-		ProjectDir: cfg.ProjectDir,
-		Env:        cfg.Env,
-	})
 	installerCorepackSuite := installer.NewExploreCorepackSuite(installer.ExploreCorepackConfig{
 		PlatformRoot: installRoot,
 		RepoRoot:     cfg.WorkspaceRoot,
@@ -281,7 +275,6 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		activitySuite.Name:                 activitySuite,
 		mcpSuite.Name:                      mcpSuite,
 		projectsSuite.Name:                 projectsSuite,
-		pluginsSuite.Name:                  pluginsSuite,
 		installerCorepackSuite.Name:        installerCorepackSuite,
 		p0CoreSuite.Name:                   p0CoreSuite,
 		authCLISSOAndProxySuite.Name:       authCLISSOAndProxySuite,

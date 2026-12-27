@@ -80,12 +80,6 @@ shards:
     description: Agents plugin session REST lifecycle and error envelope journey
     specs:
       - suites/plugins/plugin-agents.journey.yaml
-  - name: plugin-review
-    tier: plugin
-    plugin: "@kb-labs/review"
-    description: Review plugin heuristic findings inspection journey
-    specs:
-      - suites/plugins/plugin-review.journey.yaml
   - name: plugin-release
     tier: plugin
     plugin: "@kb-labs/release"

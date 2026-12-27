@@ -146,7 +146,6 @@ func TestBuiltinSuitesWiringAndEnvPrecedence(t *testing.T) {
 		"activity",
 		"project-mcp",
 		"projects-identity-scope",
-		"plugins-review-findings",
 		"installer-explore-corepack",
 		"installer-p0-core",
 	}

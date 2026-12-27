@@ -58,8 +58,8 @@ vars:
   baseUrl: "http://127.0.0.1:4700"
   registryUrl: "${{ env.KB_TEST_REGISTRY_URL }}"
   releaseIndexPath: release-index.json
-  targetPluginPkg: "@kb-labs/review"
-  targetPluginCmd: review
+  targetPluginPkg: "@kb-labs/ops"
+  targetPluginCmd: ops
   unrelatedPluginPkg: "@kb-labs/commit"
   snapshotId: "${{ env.KB_ROLLBACK_SNAPSHOT_ID }}"
   candidateId: "${{ env.KB_CANDIDATE_ID }}"

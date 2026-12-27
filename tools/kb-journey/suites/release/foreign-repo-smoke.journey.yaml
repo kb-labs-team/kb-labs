@@ -1,6 +1,6 @@
 schema: kb.journey-spec/v1
 name: foreign-repo-smoke
-description: Release 1 local-mode Foreign-Repo Smoke Gate covering WOW-1 through WOW-5, S-199.1/2/3/4 cross-project isolation, and the 5 clean Release 1 plugins (agents, mind, review, commit, release) on plain TS/JS Git repos without devkit.yaml or .kb/.
+description: Release 1 local-mode Foreign-Repo Smoke Gate covering WOW-1 through WOW-5, S-199.1/2/3/4 cross-project isolation, and the 5 clean Release 1 plugins (agents, mind, ops, commit, release) on plain TS/JS Git repos without devkit.yaml or .kb/.
 cases:
   - S-348.2
   - S-348.3
@@ -11,8 +11,6 @@ cases:
   - S-045.3
   - S-045.4
   - S-045.13
-  - S-015.1
-  - S-015.3
   - S-015.4
   - S-199.2
   - S-199.3
@@ -196,13 +194,13 @@ scenarios:
           pluginRef: "@kb-labs/mind"
           expectedPluginId: "@kb-labs/mind"
           cwd: "${{ vars.repoAPath }}"
-      - id: install-review
-        name: Install @kb-labs/review
+      - id: install-ops
+        name: Install @kb-labs/ops
         uses: steps/install-plugin
         with:
           kbBin: "${{ vars.kbBin }}"
-          pluginRef: "@kb-labs/review"
-          expectedPluginId: "@kb-labs/review"
+          pluginRef: "@kb-labs/ops"
+          expectedPluginId: "@kb-labs/ops"
           cwd: "${{ vars.repoAPath }}"
       - id: install-commit
         name: Install @kb-labs/commit
@@ -234,7 +232,7 @@ scenarios:
         expect:
           exitCode: 0
           notContains:
-            - "@kb-labs/review"
+            - "@kb-labs/ops"
             - "@kb-labs/mind"
           noSecret: true
 
@@ -409,7 +407,7 @@ scenarios:
             - workflow__workflow_run
             - kb-labs-agents__
             - kb-labs-commit__
-            - kb-labs-review__
+            - kb-labs-ops__
             - kb-labs-mind__
             - kb-labs-release__
           noSecret: true
@@ -431,7 +429,7 @@ scenarios:
             - loaded cleanly
           noSecret: true
       - id: mcp-tools-list-b
-        name: Confirm project B MCP catalog excludes project A review tool
+        name: Confirm project B MCP catalog excludes project A ops tool
         cases:
           - S-045.13
           - S-199.3
@@ -443,7 +441,7 @@ scenarios:
         expect:
           status: 200
           notContains:
-            - kb-labs-review__review_run
+            - kb-labs-ops__ops_status
           noSecret: true
       - id: mcp-call-isolated-b
         name: Confirm calling an A-only tool via project B fails with typed KB_RUNTIME_MCP_UNKNOWN_TOOL error
@@ -456,7 +454,7 @@ scenarios:
           headers:
             Authorization: "Bearer ${{ steps.mint-local-mcp-token.out.token }}"
           params:
-            name: kb-labs-review__review_run
+            name: kb-labs-ops__ops_status
             arguments: {}
         expect:
           status: 200
@@ -468,57 +466,11 @@ scenarios:
             result.structuredContent.error.code: KB_RUNTIME_MCP_UNKNOWN_TOOL
           noSecret: true
 
-  - id: wow3-mind-rag-review-and-isolation
-    name: WOW-3 Verify Review heuristic/LLM modes, configured Mind RAG provider, and S-199.2 isolation
+  - id: wow3-mind-rag-and-isolation
+    name: WOW-3 Verify configured Mind RAG provider and S-199.2 isolation
     cases:
-      - S-015.1
-      - S-015.3
-      - S-015.4
       - S-199.2
     steps:
-      - id: review-heuristic
-        name: Run code review in heuristic mode
-        cases:
-          - S-015.1
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - review
-            - run
-            - --mode=heuristic
-          cwd: "${{ vars.repoAPath }}"
-        expect:
-          exitCode: 0
-          noSecret: true
-      - id: review-json
-        name: Run code review in JSON mode
-        cases:
-          - S-015.3
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - review
-            - run
-            - --json
-          cwd: "${{ vars.repoAPath }}"
-        expect:
-          exitCode: 0
-          noSecret: true
-      - id: review-llm-missing-adapter
-        name: Confirm review LLM mode reports typed error when no LLM adapter is bound
-        cases:
-          - S-015.4
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - review
-            - run
-            - --mode=llm
-          cwd: "${{ vars.repoAPath }}"
-        expect:
-          contains:
-            - kb marketplace bind
-          noSecret: true
       - id: configure-mind-llm-fixture
         name: Point platform LLM adapter at KB_JOURNEY_LLM_URL mock/fixture endpoint for Mind RAG
         cases:
