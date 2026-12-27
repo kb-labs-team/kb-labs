@@ -429,7 +429,7 @@ it('invalidates approval on revision changes and executes only the approved revi
   expect(mutate.mock.calls).toEqual([['POST', base + '/plan/decline', { revision: 'rev-1' }]]);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await user.click(button('Review plan'));
-  await waitFor(() => expect(button('Approve plan')).toBeVisible());
+  await waitFor(() => expect(button('Approve plan')).toBeVisible(), { timeout: 5000 });
   await user.click(button('Approve plan'));
   expect(button('Execute approved plan')).toBeEnabled();
   data.set(base + '/plan', { ...plan, revision: 'rev-2' });

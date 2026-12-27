@@ -164,14 +164,14 @@ describe('agent run Activity entrypoints', () => {
     const execute = (command as unknown as {
       execute(ctx: unknown, input: unknown): Promise<unknown>;
     }).execute;
-    await execute({ cwd: root }, { task: 'unrelated original prompt', sessionId: 'session', json: true });
+    await execute({ cwd: root, host: 'cli' }, { task: 'unrelated original prompt', sessionId: 'session', json: true });
     expect(harness.execute).toHaveBeenCalledWith(expect.stringContaining('Approved specification'));
     expect(harness.execute).not.toHaveBeenCalledWith('unrelated original prompt');
 
     harness.execute.mockClear();
     await writeFile(planPath, JSON.stringify(approved));
     await writeFile(specPath, JSON.stringify({ ...spec, markdown: 'Changed specification' }));
-    await execute({ cwd: root }, { task: 'original', sessionId: 'session', json: true });
+    await execute({ cwd: root, host: 'cli' }, { task: 'original', sessionId: 'session', json: true });
     expect(harness.execute).not.toHaveBeenCalled();
   });
 
@@ -218,7 +218,7 @@ describe('agent run Activity entrypoints', () => {
     const execute = (command as unknown as {
       execute(ctx: unknown, input: unknown): Promise<{ sessionId: string }>;
     }).execute;
-    const result = await execute({ cwd: root }, { task: 'private prompt', json: true });
+    const result = await execute({ cwd: root, host: 'cli' }, { task: 'private prompt', json: true });
     expect(harness.execute).toHaveBeenCalledTimes(1);
     expect(harness.create).toHaveBeenCalledWith(expect.objectContaining({
       references: [{ label: 'Open agent session', entityRef: { kind: 'agent-session', id: result.sessionId } }],
@@ -252,7 +252,7 @@ describe('agent run Activity entrypoints', () => {
     const execute = (command as unknown as {
       execute(ctx: unknown, input: unknown): Promise<unknown>;
     }).execute;
-    const result = await execute({ cwd: root }, { task: 'private prompt', json: true });
+    const result = await execute({ cwd: root, host: 'cli' }, { task: 'private prompt', json: true });
     expect(result).toMatchObject({ success: true });
     expect(harness.execute).toHaveBeenCalledTimes(1);
     expect(harness.create).toHaveBeenCalledTimes(1);
