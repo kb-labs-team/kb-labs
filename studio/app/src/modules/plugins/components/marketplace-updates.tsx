@@ -17,6 +17,7 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useAuth } from '@/auth/auth-provider';
+import { getCsrfHeaders } from '@/auth/http-client';
 import { canManageInstalledPackage } from '../model/marketplace-access';
 import {
   isUpdateAvailable,
@@ -191,7 +192,7 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
                         void fetch('/api/v1/marketplace/packages/update', {
                           method: 'POST',
                           credentials: 'same-origin',
-                          headers: { 'content-type': 'application/json' },
+                          headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
                           body: JSON.stringify({ scope: 'platform', packageIds: [item.id] }),
                         }).then(async (res) => {
                           if (!res.ok) {

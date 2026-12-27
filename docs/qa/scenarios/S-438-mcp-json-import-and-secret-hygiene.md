@@ -29,7 +29,7 @@ As a developer or admin I can paste or upload an existing Cursor, Claude, or VS 
 
 | # | Action | Expected |
 |---|---|---|
-| S-438.1 | Preview and import valid Cursor/Claude `{ "mcpServers": ... }` and VS Code `{ "servers": ... }` JSON payloads containing remote HTTP/SSE servers (mapping `streamable-http` to `http`). | Preview detects format and lists normalized entries cleanly; import persists valid servers into the selected scope (`platform`, `project`, or `user`). |
+| S-438.1 | Preview and import valid Cursor/Claude `{ "mcpServers": ... }` and VS Code `{ "servers": ... }` JSON payloads containing remote HTTP/SSE servers (mapping `streamable-http` to `http`). | Preview detects format and lists normalized entries cleanly; import persists valid servers into the selected scope (`platform`, `project`, or `user`). Payloads exceeding 256 KiB, JSON nesting depth 32, or 128 servers fail closed with `PAYLOAD_TOO_LARGE`, `NESTING_TOO_DEEP`, or `TOO_MANY_SERVERS` without echoing payload contents (size and depth checks run before `JSON.parse`). |
 | S-438.2 | Submit an `mcp.json` payload containing a literal bearer token / API key in `headers`, `env`, `args`, or embedded URL credentials. | Parser rejects the offending entry with a clear field-level issue that **never echoes** the literal secret value. |
 | S-438.3 | Submit a `stdio` server or `http://` URL in `secured` mode, or Host `${KB_MCP_*}` env/header refs in `user` scope. | Each policy-violating entry is blocked with a clear reason and never persisted. |
 

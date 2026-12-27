@@ -3,7 +3,25 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { RegexPIIDetector } from './pii-detector.js';
+import {
+  IRREVERSIBLE_SECRET_CATEGORIES,
+  IRREVERSIBLE_SECRET_PATTERN_NAMES,
+  RegexPIIDetector,
+  redactSecretsOneWay,
+} from './pii-detector.js';
+
+const syntheticKbToken = ['kbl', 'pat', 'abcdefghijklmnop1234'].join('_');
+const syntheticRuntimeToken = ['kbrt', 'abcdefghijklmnopqrstuv'].join('_');
+const syntheticJwt = [
+  ['eyJ', 'hbGciOiJIUzI1NiJ9'].join(''),
+  ['eyJ', 'zdWIiOiIxMjM0NTY3ODkwIn0'].join(''),
+  'signature_segment_123456',
+].join('.');
+const syntheticBearer = ['Bearer', syntheticJwt].join(' ');
+const syntheticBasic = ['Basic', 'dXNlcjpwYXNzd29yZA=='].join(' ');
+const syntheticOpenAiKey = ['sk', 'abcdefghijklmnopqrstuvwxyz12345678'].join('-');
+const syntheticGithubToken = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij'].join('_');
+const syntheticDbUri = ['postgres://', 'admin:secret', '@db.internal.com:5432/app'].join('');
 
 describe('RegexPIIDetector', () => {
   const detector = new RegexPIIDetector();
@@ -33,13 +51,21 @@ describe('RegexPIIDetector', () => {
     });
 
     it('should detect OpenAI API keys', () => {
-      const matches = detector.detect('key: sk-abcdefghijklmnopqrstuvwxyz12345678');
+      const matches = detector.detect(`key: ${syntheticOpenAiKey}`);
       expect(matches.some((m) => m.name === 'openai-key')).toBe(true);
     });
 
     it('should detect GitHub tokens', () => {
-      const matches = detector.detect('token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij');
+      const matches = detector.detect(`token: ${syntheticGithubToken}`);
       expect(matches.some((m) => m.name === 'github-token')).toBe(true);
+    });
+
+    it('should detect KB Labs tokens, runtime tokens, auth headers, and JWTs', () => {
+      expect(detector.detect(`token=${syntheticKbToken}`).some((m) => m.name === 'kb-labs-token')).toBe(true);
+      expect(detector.detect(`token=${syntheticRuntimeToken}`).some((m) => m.name === 'kb-runtime-token')).toBe(true);
+      expect(detector.detect(`Authorization: ${syntheticBearer}`).some((m) => m.name === 'auth-header-token')).toBe(true);
+      expect(detector.detect(`Authorization: ${syntheticBasic}`).some((m) => m.name === 'auth-header-token' && m.value.endsWith('=='))).toBe(true);
+      expect(detector.detect(`jwt=${syntheticJwt}`).some((m) => m.name === 'jwt')).toBe(true);
     });
 
     it('should detect SSH keys', () => {
@@ -178,6 +204,55 @@ describe('RegexPIIDetector', () => {
       // Restore should give back original
       const restored = detector.restore(redacted, placeholderMap);
       expect(restored).toBe(original);
+    });
+  });
+
+  // ── redactSecretsOneWay() ────────────────────────────────────────────────
+
+  describe('redactSecretsOneWay()', () => {
+    it('exports irreversible secret categories and derived pattern names without PII categories', () => {
+      expect(IRREVERSIBLE_SECRET_CATEGORIES).toEqual([
+        'api-key',
+        'ssh-key',
+        'connection-string',
+        'password',
+      ]);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('kb-labs-token')).toBe(true);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('kb-runtime-token')).toBe(true);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('auth-header-token')).toBe(true);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('jwt')).toBe(true);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('postgres-uri')).toBe(true);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('email')).toBe(false);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('phone')).toBe(false);
+      expect(IRREVERSIBLE_SECRET_PATTERN_NAMES.has('ipv4')).toBe(false);
+    });
+
+    it('replaces secrets one-way including overlapping auth header + JWT and preserves non-secret PII', () => {
+      const input = [
+        'user=john@example.com',
+        'ip=192.168.1.10',
+        `pat=${syntheticKbToken}`,
+        `rt=${syntheticRuntimeToken}`,
+        `hdr=${syntheticBearer}`,
+        `basic=${syntheticBasic}`,
+        `jwt=${syntheticJwt}`,
+        `db=${syntheticDbUri}`,
+      ].join(' ');
+
+      const redacted = redactSecretsOneWay(input);
+      expect(redacted).toContain('user=john@example.com');
+      expect(redacted).toContain('ip=192.168.1.10');
+      expect(redacted).toContain('[REDACTED:kb-labs-token]');
+      expect(redacted).toContain('[REDACTED:kb-runtime-token]');
+      expect(redacted).toContain('[REDACTED:auth-header-token]');
+      expect(redacted).toContain('[REDACTED:jwt]');
+      expect(redacted).toContain('[REDACTED:postgres-uri]');
+      expect(redacted).not.toContain(syntheticKbToken);
+      expect(redacted).not.toContain(syntheticRuntimeToken);
+      expect(redacted).not.toContain(syntheticJwt);
+      expect(redacted).not.toContain('dXNlcjpwYXNzd29yZA==');
+      expect(redacted).not.toContain('admin:secret');
+      expect(redacted).not.toContain('==');
     });
   });
 });

@@ -652,7 +652,7 @@ describe('POST /auth/refresh (user cookie path)', () => {
   });
 
   it('rotates the refresh cookie and issues new access + refresh cookies', async () => {
-    const { cookieHeader } = await loginAndGetCookies(ctx.app, {
+    const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
       password: 'Password123!',
     });
@@ -660,7 +660,7 @@ describe('POST /auth/refresh (user cookie path)', () => {
     const r = await ctx.app.inject({
       method: 'POST',
       url: '/auth/refresh',
-      headers: { host: HOST, cookie: cookieHeader },
+      headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
     });
 
     expect(r.statusCode).toBe(200);

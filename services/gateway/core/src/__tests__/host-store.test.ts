@@ -84,6 +84,7 @@ describe('HostStore', () => {
     expect(storedRows[0]?.token.startsWith(HOST_TOKEN_HASH_PREFIX)).toBe(true);
     expect(storedRows[0]?.token).not.toContain(rawToken);
 
+    await expect(store.resolveToken(storedRows[0]!.token)).resolves.toBeNull();
     await expect(store.resolveToken(rawToken)).resolves.toEqual({
       hostId: 'host-1',
       namespaceId: 'ns-1',
@@ -94,7 +95,7 @@ describe('HostStore', () => {
   });
 
   // case: S-383.5
-  it('resolves legacy N-1 plaintext host_tokens rows and migrates them in place to sha256:<hex>', async () => {
+  it('rejects legacy plaintext host_tokens rows fail-closed without migrating them', async () => {
     const docs = createInMemoryDocumentDatabase();
     const store = new HostStore(docs);
     const legacyToken = ['kbl', 'host', 'fixture', 'legacy'].join('_');
@@ -106,26 +107,11 @@ describe('HostStore', () => {
       namespaceId: 'ns-1',
     });
 
-    await expect(store.resolveToken(legacyToken)).resolves.toEqual({
-      hostId: 'h-legacy',
-      namespaceId: 'ns-1',
-    });
-
-    const migratedRows = await docs.find<StoredTokenDoc>('host_tokens', {});
-    expect(migratedRows).toHaveLength(1);
-    expect(migratedRows[0]?.token).toBe(hashHostToken(legacyToken));
-    expect(migratedRows[0]?.token).not.toBe(legacyToken);
-
-    await store.save({
-      hostId: 'h-legacy',
-      name: 'Legacy Node',
-      namespaceId: 'ns-1',
-      capabilities: [],
-      status: 'offline',
-      lastSeen: 1,
-      connections: [],
-    });
-    expect(await store.delete('h-legacy', 'ns-1')).toBe(true);
     await expect(store.resolveToken(legacyToken)).resolves.toBeNull();
+    await expect(store.resolveToken(`${HOST_TOKEN_HASH_PREFIX}not-a-64-hex-digest`)).resolves.toBeNull();
+
+    const storedRows = await docs.find<StoredTokenDoc>('host_tokens', {});
+    expect(storedRows).toHaveLength(1);
+    expect(storedRows[0]?.token).toBe(legacyToken);
   });
 });

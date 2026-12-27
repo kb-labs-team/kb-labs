@@ -346,13 +346,119 @@ it('marks a verified cookie session and leaves bearer sessions shared', async ()
 });
 
 // case: S-369.10
-it('requires double-submit CSRF before marking browser mutations as human', async () => {
+it('fails closed with 403 on cookie mutations missing or failing CSRF, Origin, or Sec-Fetch-Site checks', async () => {
   const { token } = await seedUserAndToken({ userId: 'u1', tenantId: 'kblabs-cloud', status: 'active', surface: 'browser' });
   const cookie = `${COOKIE_ACCESS}=${token}; ${COOKIE_CSRF}=csrf-token`;
-  const missing = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'sec-fetch-site': 'same-origin' } });
-  const valid = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'sec-fetch-site': 'same-origin', 'x-csrf-token': 'csrf-token' } });
-  expect(missing.json().source).toBeUndefined();
+  const missing = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', cookie, 'sec-fetch-site': 'same-origin' },
+  });
+  const mismatched = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', cookie, 'sec-fetch-site': 'same-origin', 'x-csrf-token': 'wrong-token' },
+  });
+  const foreignOrigin = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', origin: 'https://evil.example', cookie, 'x-csrf-token': 'csrf-token' },
+  });
+  const crossSite = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', cookie, 'sec-fetch-site': 'cross-site', 'x-csrf-token': 'csrf-token' },
+  });
+  const apiClientWithoutOrigin = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', cookie, 'x-csrf-token': 'csrf-token' },
+  });
+  const valid = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', cookie, 'sec-fetch-site': 'same-origin', 'x-csrf-token': 'csrf-token' },
+  });
+
+  for (const rejected of [missing, mismatched, foreignOrigin, crossSite]) {
+    expect(rejected.statusCode).toBe(403);
+    expect(rejected.json()).toMatchObject({
+      ok: false,
+      error: { code: 'KB_AUTH_FORBIDDEN', details: { permission: 'csrf' } },
+    });
+  }
+  expect(apiClientWithoutOrigin.statusCode).toBe(200);
+  expect(apiClientWithoutOrigin.json().source).toBeUndefined();
+  expect(valid.statusCode).toBe(200);
   expect(valid.json().source).toBe('browser-session');
+});
+
+// case: S-369.10
+it('rejects a CLI JWT presented as a cookie on POST without valid CSRF with 403', async () => {
+  const { token } = await seedUserAndToken({ userId: 'u-cli-cookie', tenantId: 'kblabs-cloud', status: 'active', surface: 'cli', email: 'cli-cookie@x.com' });
+  const cookie = `${COOKIE_ACCESS}=${token}; ${COOKIE_CSRF}=csrf-token`;
+  const missing = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', cookie, 'sec-fetch-site': 'same-origin' },
+  });
+  expect(missing.statusCode).toBe(403);
+  expect(missing.json()).toMatchObject({
+    ok: false,
+    error: { code: 'KB_AUTH_FORBIDDEN', details: { permission: 'csrf' } },
+  });
+});
+
+// case: S-369.10
+it('uses x-forwarded-proto https when verifying Origin on cookie mutations behind TLS proxy', async () => {
+  const { token } = await seedUserAndToken({ userId: 'u-proxy-csrf', tenantId: 'kblabs-cloud', status: 'active', surface: 'browser', email: 'proxy-csrf@x.com' });
+  const cookie = `${COOKIE_ACCESS}=${token}; ${COOKIE_CSRF}=csrf-token`;
+  const matching = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: {
+      host: 'kblabs-cloud.kblabs.ru',
+      cookie,
+      'x-forwarded-proto': 'https',
+      origin: 'https://kblabs-cloud.kblabs.ru',
+      'sec-fetch-site': 'same-origin',
+      'x-csrf-token': 'csrf-token',
+    },
+  });
+  const downgraded = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: {
+      host: 'kblabs-cloud.kblabs.ru',
+      cookie,
+      'x-forwarded-proto': 'https',
+      origin: 'http://kblabs-cloud.kblabs.ru',
+      'sec-fetch-site': 'same-origin',
+      'x-csrf-token': 'csrf-token',
+    },
+  });
+  const foreign = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: {
+      host: 'kblabs-cloud.kblabs.ru',
+      cookie,
+      'x-forwarded-proto': 'https',
+      origin: 'https://evil.example',
+      'sec-fetch-site': 'same-origin',
+      'x-csrf-token': 'csrf-token',
+    },
+  });
+
+  expect(matching.statusCode).toBe(200);
+  expect(matching.json().source).toBe('browser-session');
+  for (const rejected of [downgraded, foreign]) {
+    expect(rejected.statusCode).toBe(403);
+    expect(rejected.json()).toMatchObject({
+      ok: false,
+      error: { code: 'KB_AUTH_FORBIDDEN', details: { permission: 'csrf' } },
+    });
+  }
 });
 
 // case: S-103.6

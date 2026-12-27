@@ -725,7 +725,10 @@
       "HTTP_FORBIDDEN": "Remote MCP servers must use HTTPS in secured mode.",
       "DOMAIN_BLOCKED": "Target domain is blocked by security policy or allowedRemoteDomains.",
       "USER_HOST_REF_FORBIDDEN": "Personal MCP connections cannot reference Host environment variables or header secret refs.",
-      "URL_CREDENTIALS_FORBIDDEN": "Remote URLs must not contain embedded credentials, query strings, or fragments."
+      "URL_CREDENTIALS_FORBIDDEN": "Remote URLs must not contain embedded credentials, query strings, or fragments.",
+      "PAYLOAD_TOO_LARGE": "mcp.json payload exceeds the maximum allowed size (256 KiB).",
+      "NESTING_TOO_DEEP": "mcp.json nesting depth exceeds the maximum allowed limit (32).",
+      "TOO_MANY_SERVERS": "mcp.json contains more than the maximum allowed 128 servers."
     }
   }
 }

@@ -27,10 +27,16 @@ function signedHeaders(permissions: string[], userId = 'u-test'): Record<string,
 describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
   let root: string;
   let prevSecret: string | undefined;
+  let prevSecuredMode: string | undefined;
+  let prevTopology: string | undefined;
 
   beforeEach(() => {
     prevSecret = process.env.GATEWAY_INTERNAL_SECRET;
+    prevSecuredMode = process.env.KB_SECURED_MODE;
+    prevTopology = process.env.KB_TOPOLOGY;
     process.env.GATEWAY_INTERNAL_SECRET = SECRET;
+    delete process.env.KB_SECURED_MODE;
+    delete process.env.KB_TOPOLOGY;
     root = mkdtempSync(path.join(tmpdir(), 'kb-mkt-trust-api-'));
   });
 
@@ -39,6 +45,16 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       delete process.env.GATEWAY_INTERNAL_SECRET;
     } else {
       process.env.GATEWAY_INTERNAL_SECRET = prevSecret;
+    }
+    if (prevSecuredMode === undefined) {
+      delete process.env.KB_SECURED_MODE;
+    } else {
+      process.env.KB_SECURED_MODE = prevSecuredMode;
+    }
+    if (prevTopology === undefined) {
+      delete process.env.KB_TOPOLOGY;
+    } else {
+      process.env.KB_TOPOLOGY = prevTopology;
     }
     rmSync(root, { recursive: true, force: true });
   });
@@ -759,6 +775,173 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       expect(granted.json().data.grant.permissionsFingerprint).toBe(
         computePermissionsFingerprint(manifestPermissions),
       );
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('fails closed with 503 in secured topology when GATEWAY_INTERNAL_SECRET is unset', async () => {
+    delete process.env.GATEWAY_INTERNAL_SECRET;
+    const app = await buildApp();
+    try {
+      for (const envPatch of [
+        { KB_TOPOLOGY: 'secured', KB_SECURED_MODE: undefined },
+        { KB_TOPOLOGY: undefined, KB_SECURED_MODE: 'true' },
+      ] as const) {
+        if (envPatch.KB_TOPOLOGY === undefined) {
+          delete process.env.KB_TOPOLOGY;
+        } else {
+          process.env.KB_TOPOLOGY = envPatch.KB_TOPOLOGY;
+        }
+        if (envPatch.KB_SECURED_MODE === undefined) {
+          delete process.env.KB_SECURED_MODE;
+        } else {
+          process.env.KB_SECURED_MODE = envPatch.KB_SECURED_MODE;
+        }
+
+        const readRes = await app.inject({
+          method: 'GET',
+          url: '/api/v1/marketplace/trust',
+        });
+        expect(readRes.statusCode).toBe(503);
+        expect(readRes.json().error.code).toBe('KB_SERVICE_UNAVAILABLE');
+
+        const mutatingRes = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/packages/link',
+          payload: {
+            scope: 'project',
+            projectRoot: root,
+            path: root,
+          },
+        });
+        expect(mutatingRes.statusCode).toBe(503);
+        expect(mutatingRes.json().error.code).toBe('KB_SERVICE_UNAVAILABLE');
+
+        const trustRes = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          payload: {
+            id: 'local-tool',
+            kind: 'plugin',
+            scope: 'project',
+            projectId: 'proj-a',
+            mode: 'pinned',
+            version: '1.0.0',
+            artifactSha256: 'a'.repeat(64),
+            source: 'local',
+            permissions: { fs: { read: ['src/**'] } },
+          },
+        });
+        expect(trustRes.statusCode).toBe(503);
+        expect(trustRes.json().error.code).toBe('KB_SERVICE_UNAVAILABLE');
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.5
+  it('rejects forged permissions or fingerprint overrides on /trust/grant for installed plugins with 409', async () => {
+    const pkgDir = path.join(root, 'node_modules', '@acme', 'guarded-plugin');
+    mkdirSync(pkgDir, { recursive: true });
+    const manifestPermissions = { fs: { read: ['src/**', '**/*'] } };
+    writeFileSync(path.join(pkgDir, 'manifest.json'), JSON.stringify({
+      id: '@acme/guarded-plugin',
+      permissions: manifestPermissions,
+    }));
+
+    const app = await buildApp();
+    const svc = app.marketplace as unknown as {
+      getEntry?: (ctx: unknown, id: string) => Promise<Record<string, unknown> | null>;
+    };
+    svc.getEntry = async (_ctx, id) => (id === '@acme/guarded-plugin'
+      ? { id, version: '1.0.0', resolvedPath: pkgDir }
+      : null);
+
+    try {
+      const forgedPerms = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/guarded-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'd'.repeat(64),
+          source: 'local',
+          permissions: { fs: { read: ['src/**'] } },
+        },
+      });
+      expect(forgedPerms.statusCode).toBe(409);
+      expect(forgedPerms.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const forgedFingerprint = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/guarded-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'd'.repeat(64),
+          source: 'local',
+          permissionsFingerprint: '0'.repeat(64),
+        },
+      });
+      expect(forgedFingerprint.statusCode).toBe(409);
+      expect(forgedFingerprint.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const matching = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/guarded-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'd'.repeat(64),
+          source: 'local',
+          permissions: manifestPermissions,
+        },
+      });
+      expect(matching.statusCode).toBe(200);
+      expect(matching.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(manifestPermissions),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('rejects /trust/grant for uninstalled packages when both permissions and permissionsFingerprint are omitted', async () => {
+    const app = await buildApp();
+    try {
+      const missing = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'uninstalled-tool',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-a',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'e'.repeat(64),
+          source: 'local',
+        },
+      });
+      expect(missing.statusCode).toBe(400);
+      expect(missing.json().error.code).toBe('KB_RUNTIME_INPUT_INVALID');
     } finally {
       await app.close();
     }

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 
 const gateway = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FRESH_HOST_JOURNEY === '1'
@@ -156,7 +157,8 @@ test('install and manage Commit in Project A @S-182.3 @S-182.6 @S-182.9 @S-182.1
   } finally {
     release()
     if (installed) {
-      await page.request.post(`${gateway}/api/v1/plugins/uninstall`, { data: { projectId: projectAId, packageId: '@kb-labs/commit' } })
+      const headers = await buildStudioMutationHeaders(page, gateway)
+      await page.request.post(`${gateway}/api/v1/plugins/uninstall`, { headers, data: { projectId: projectAId, packageId: '@kb-labs/commit' } })
     }
   }
 })
@@ -264,10 +266,13 @@ test('install Registry packages at their declared scopes @S-342.3 @S-342.4', asy
     await expect(row.getByRole('switch')).toHaveCount(0)
     await expect(row.getByRole('button', { name: /More actions/ })).toHaveCount(0)
   } finally {
+    const headers = await buildStudioMutationHeaders(page, gateway)
     if (pluginInstalled) await page.request.post(`${gateway}/api/v1/plugins/uninstall`, {
+      headers,
       data: { projectId: projectAId, packageId: '@kb-labs/commit' },
     })
     if (adapterInstalled) await page.request.post(`${gateway}/api/v1/marketplace/packages/uninstall`, {
+      headers,
       data: { scope: 'platform', packageIds: ['@kb-labs/adapters-vibeproxy'] },
     })
   }
@@ -304,6 +309,7 @@ test('Host project plugin inventory accepts only the registered project ID @S-19
   expect(await unknownId.json()).toMatchObject({ ok: false, error: { code: 'KB_PROJECT_UNKNOWN' } })
 
   const installByName = await page.request.post(`${gateway}/api/v1/plugins/install`, {
+    headers: await buildStudioMutationHeaders(page, gateway),
     data: { projectId: project!.name, spec: '@kb-labs/commit@1.0.0' },
   })
   expect(installByName.status()).toBe(404)
