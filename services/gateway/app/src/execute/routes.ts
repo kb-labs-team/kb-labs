@@ -517,8 +517,8 @@ export function registerExecuteRoutes(
           platformRoot,
           ...(projectRoot ? { projectRoot } : {}),
           ...(projectId ? { projectId } : {}),
-          topology: process.env.KB_SECURED_MODE === 'true' ? 'secured' : 'local',
-          failClosedWithoutProjectRoot: Boolean(options.resolveProjectRoot) || process.env.KB_SECURED_MODE === 'true',
+          topology: process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured' ? 'secured' : 'local',
+          failClosedWithoutProjectRoot: Boolean(options.resolveProjectRoot) || process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured',
           ...(pluginManifest?.permissions !== undefined ? { permissions: pluginManifest.permissions } : {}),
         });
         if (!approval.approved) {
