@@ -2100,9 +2100,6 @@ importers:
       '@kb-labs/plugin-contracts':
         specifier: workspace:*
         version: link:../plugin-contracts
-      '@kb-labs/plugin-execution':
-        specifier: workspace:*
-        version: link:../plugin-execution
       '@kb-labs/plugin-execution-factory':
         specifier: workspace:*
         version: link:../plugin-execution-factory

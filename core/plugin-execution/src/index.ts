@@ -141,4 +141,4 @@ export {
   type GatewayDispatchTransportOptions,
   type GatewayHostResolverOptions,
   type RetryOn503Options,
-} from "./transport/dispatch-transport.js";
+} from "@kb-labs/plugin-execution-factory";

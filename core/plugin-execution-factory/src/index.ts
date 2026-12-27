@@ -119,6 +119,13 @@ export {
 export { StdioExecutionTransport } from './backends/stdio-execution-transport.js';
 export { RemoteBackend, type RemoteBackendOptions } from './backends/remote.js';
 export {
+  GatewayDispatchTransport,
+  GatewayHostResolver,
+  type GatewayDispatchTransportOptions,
+  type GatewayHostResolverOptions,
+  type RetryOn503Options,
+} from './transport/dispatch-transport.js';
+export {
   assertContainerNetworkPermissionsSupported,
   createContainerExecutionSpec,
 } from './container-spec.js';
