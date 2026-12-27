@@ -35,10 +35,14 @@ async function openProjectStudio(page: import('@playwright/test').Page) {
       const project = { id: 'project-a', name: 'Project A', status: 'active', declaration: 'present', pathExists: true, addedAt: '2026-01-01T00:00:00Z', lastUsedAt: null, path: '/workspace/project-a', stateDir: '/state/project-a', runtime: { state: 'ready', restarts: 0, keptRunningSchedules: 0 } }
       return route.fulfill({ json: { ok: true, data: [project] } })
     }
-    if (path.startsWith('/api/v1/projects/project-a/rest/') && realProjectId) {
+    if ((path === '/api/v1/projects/project-a/rest/studio/registry' || path.startsWith('/api/v1/projects/project-a/rest/plugins/')) && realProjectId) {
       const realUrl = request.url().replace('/projects/project-a/', `/projects/${encodeURIComponent(realProjectId)}/`)
-      const upstream = await route.fetch({ url: realUrl })
-      return route.fulfill({ response: upstream })
+      try {
+        const upstream = await route.fetch({ url: realUrl })
+        return route.fulfill({ response: upstream })
+      } catch {
+        return
+      }
     }
     if (!request.url().includes('/projects/project-a/workflow/')) return route.continue()
     const data = path.endsWith('/workflows') ? { workflows }
@@ -79,10 +83,10 @@ test('background jobs expose readable identity and expandable full diagnostics w
   await openProjectStudio(page)
   await page.goto(`${studio}/p/workflows/jobs`)
   await expect(page.getByRole('heading', { name: 'Background Jobs' })).toBeVisible()
-  const row = page.getByRole('row').filter({ hasText: 'Release Publish' })
+  const row = page.getByRole('row').filter({ hasText: 'release:publish' })
   await expect(row).toBeVisible()
   await expect(row).toContainText('Failed')
-  await row.getByRole('button', { name: 'Release Publish' }).click()
+  await row.getByRole('button', { name: 'release:publish' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('Request ID: req-123')

@@ -23,10 +23,14 @@ async function setup(page: Page, launch: (attempt: number) => Promise<{ status: 
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (path === '/api/v1/projects') return route.fulfill({ json: { ok: true, data: [project] } })
-    if (path.startsWith('/api/v1/projects/project-a/rest/') && realProjectId) {
+    if ((path === '/api/v1/projects/project-a/rest/studio/registry' || path.startsWith('/api/v1/projects/project-a/rest/plugins/')) && realProjectId) {
       const realUrl = request.url().replace('/projects/project-a/', `/projects/${encodeURIComponent(realProjectId)}/`)
-      const upstream = await route.fetch({ url: realUrl })
-      return route.fulfill({ response: upstream })
+      try {
+        const upstream = await route.fetch({ url: realUrl })
+        return route.fulfill({ response: upstream })
+      } catch {
+        return
+      }
     }
     if (!path.includes('/projects/project-a/workflow/')) return route.continue()
     if (request.method() !== 'GET') {
@@ -55,7 +59,7 @@ async function openForm(page: Page, origin: 'runs' | 'definitions' | 'detail') {
     await page.getByRole('dialog').getByRole('combobox').click()
     await page.getByText('Launch Check', { exact: true }).last().click()
   } else {
-    await page.getByRole('button', { name: /Run$/ }).click()
+    await page.getByRole('button', { name: /Run$/ }).first().click()
   }
   await page.getByLabel('message').fill('hello')
 }
