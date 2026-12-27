@@ -34,8 +34,8 @@ Review the implementation for:
 2. Abstractions — are new abstractions justified or over-engineered?
 3. Coupling — does it introduce tight coupling or circular deps?
 4. Naming — are names clear and consistent with codebase conventions?
-5. Test coverage — are critical paths tested?
-6. Edge cases — are obvious failure modes handled?
+5. Test coverage & zero-theater rules (.agents/skills/kb-labs-testing/SKILL.md & docs/standards/protective-testing-and-zero-mock-e2e.md) — are critical paths tested? REJECT any new mock in e2e/** (page.route/routeWebSocket/vi.mock/MSW), any vi.mock of own core/ or HTTP client in CLI/REST tests, any UI-button fetch() bypass, trivial expect(true).toBe(true), loose status() < 500, mock-call-only assertions, or copy-pasted test helpers that belong in @kb-labs/sdk/testing or @kb-labs/e2e-shared (2-Use Extraction Law).
+6. Edge cases — are obvious failure modes and dead-click visible errors handled?
 
 Output a structured Markdown review:
 

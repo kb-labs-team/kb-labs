@@ -45,8 +45,14 @@ PART 1 — Test coverage audit:
 2. Check: do tests cover the happy path? edge cases? failure modes?
 3. Run the tests: pnpm --filter <affected-package> run test:cli 2>/dev/null
 4. Check if tests actually fail when you break the code (mutation check — comment out
-   a key line and run tests, see if they catch it, then revert)
-5. Flag: missing tests, tests that always pass regardless, tests that test nothing real
+   a key line / onClick handler and run tests, see if they catch it, then revert)
+5. Flag: missing tests, tests that always pass regardless, tests that test nothing real,
+   ANY mock in e2e/** (page.route/context.route/routeWebSocket/vi.mock/MSW), UI-button
+   bypasses (page.evaluate(fetch) or request.* instead of .click()), dead clicks (no
+   visible outcome or in-viewport error), loose status() < 500, expect(true).toBe(true),
+   overly permissive 3rd-party protocol stubs (e.g. accepting http:// CIMD in OAuth),
+   vi.mock of own core/ or HTTP client in CLI/REST tests, and copy-pasted helpers
+   that should live in @kb-labs/sdk/testing or @kb-labs/e2e-shared (2-Use Extraction Law).
 
 PART 2 — Adversarial attacks:
 1. Read the changed files to understand exactly what was implemented

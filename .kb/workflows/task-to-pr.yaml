@@ -195,7 +195,7 @@ jobs:
 
       # Legacy inline quality phases are retained for audit history during the
       # migration, but are no longer executable: quality-assurance owns this
-      # contract and hands off directly to delivery.
+      # contract and hands off directly to delivery. (Legacy AI Review retired per D-07.)
       - name: Continue to Delivery
         uses: builtin:gate
         with:
@@ -204,87 +204,6 @@ jobs:
             'true':
               skipTo: commit
           default: fail
-
-      # ═══════════════════════════════════════════════════════════════════════
-      # PHASE 3 — CODE REVIEW LOOP
-      # Independent auditor. Agent self-verifies fixes before handing back.
-      # Deadlock detection: same code hash + same findings twice → escalate.
-      # ═══════════════════════════════════════════════════════════════════════
-
-      - name: AI Review
-        id: review
-        timeoutMs: 3600000
-        env:
-          ISSUE_NUMBER: '${{ steps.prepare.outputs.issueNumber }}'
-          ISSUE_TITLE: '${{ steps.issue.outputs.title }}'
-        artifacts:
-          reviewReport:
-            type: markdown
-            source: outputs.summary
-            label: Code Review
-            showInSummary: true
-        run: node .kb/workflows/scripts/ai-review.mjs
-
-      - name: Post AI Review
-        env:
-          OWNER: '${{ inputs.owner }}'
-          REPO: '${{ inputs.repo }}'
-          PR_NUMBER: '${{ steps.pr.outputs.prNumber }}'
-          REVIEW_PASSED: '${{ steps.review.outputs.passed }}'
-          REVIEW_ISSUES_COUNT: '${{ steps.review.outputs.issues_count }}'
-          REVIEW_SUMMARY: '${{ steps.review.outputs.summary }}'
-        run: node .kb/workflows/scripts/post-ai-review.mjs
-
-      - name: Agent Fixes Review
-        id: review_fix
-        timeoutMs: 7200000
-        if: ${{ steps.review.outputs.passed == 'false' }}
-        env:
-          ISSUE_NUMBER: '${{ steps.prepare.outputs.issueNumber }}'
-          ISSUE_TITLE: '${{ steps.issue.outputs.title }}'
-          REVIEW_ISSUES: '${{ steps.review.outputs.issues }}'
-          IMPL_SESSION_ID: '${{ steps.impl.outputs.sessionId }}'
-          PREV_CODE_HASH: '${{ trigger.payload.prevCodeHash }}'
-        run: node .kb/workflows/scripts/agent-fixes-review.mjs
-
-      - name: AI Review Re-run
-        id: review_rerun
-        timeoutMs: 3600000
-        if: ${{ steps.review.outputs.passed == 'false' }}
-        env:
-          ISSUE_NUMBER: '${{ steps.prepare.outputs.issueNumber }}'
-          ISSUE_TITLE: '${{ steps.issue.outputs.title }}'
-          PREV_CODE_HASH: '${{ trigger.payload.prevCodeHash }}'
-          PREV_FINDINGS_HASH: '${{ trigger.payload.prevFindingsHash }}'
-        run: node .kb/workflows/scripts/ai-review-rerun.mjs
-
-      - name: Post Review Delta
-        if: ${{ steps.review.outputs.passed == 'false' }}
-        env:
-          OWNER: '${{ inputs.owner }}'
-          REPO: '${{ inputs.repo }}'
-          PR_NUMBER: '${{ steps.pr.outputs.prNumber }}'
-          AUDIT_TYPE: 'Code Review'
-          PREV_COUNT: '${{ steps.review.outputs.issues_count }}'
-          CURR_COUNT: '${{ steps.review_rerun.outputs.issues_count }}'
-          CURR_VERDICT: '${{ steps.review_rerun.outputs.decision }}'
-          CURR_SUMMARY: '${{ steps.review_rerun.outputs.summary }}'
-        run: node .kb/workflows/scripts/post-audit-delta.mjs
-
-      - name: Review Loop Gate
-        if: ${{ steps.review.outputs.passed == 'false' }}
-        uses: builtin:gate
-        with:
-          decision: ${{ steps.review_rerun.outputs.decision }}
-          routes:
-            passed: continue
-            still_issues:
-              restartFrom: review_fix
-              context:
-                prevCodeHash: ${{ steps.review_rerun.outputs.codeHash }}
-                prevFindingsHash: ${{ steps.review_rerun.outputs.findingsHash }}
-            deadlock: fail
-          maxIterations: 20
 
       # ═══════════════════════════════════════════════════════════════════════
       # PHASE 4 — ARCHITECTURE REVIEW LOOP
@@ -587,8 +506,6 @@ jobs:
           OWNER: '${{ inputs.owner }}'
           REPO: '${{ inputs.repo }}'
           PR_NUMBER: '${{ steps.pr.outputs.prNumber }}'
-          REVIEW_PASSED: '${{ steps.review.outputs.passed }}'
-          REVIEW_ISSUES_COUNT: '${{ steps.review.outputs.issues_count }}'
           ARCHITECT_VERDICT: '${{ steps.architect.outputs.verdict }}'
           ARCHITECT_BLOCKERS_COUNT: '${{ steps.architect.outputs.blockers_count }}'
           QA_VERDICT: '${{ steps.qa_adversarial.outputs.verdict }}'

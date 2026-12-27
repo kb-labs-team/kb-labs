@@ -292,7 +292,7 @@ function LayoutContent() {
         },
         {
           key: 'move',
-          label: locale === 'ru' ? 'Переместить в раздел' : 'Move to section',
+          label: t('shell.moveToSection', undefined, 'Move to section'),
           children: [
             ...orderedSections.map((sec) => ({
               key: `move-${sec.id}`,
@@ -303,7 +303,7 @@ function LayoutContent() {
             { type: 'divider' as const, key: 'move-divider' },
             {
               key: 'move-default',
-              label: locale === 'ru' ? `По умолчанию (${declaredLabel})` : `Default (${declaredLabel})`,
+              label: t('shell.moveToDefaultSection', { section: declaredLabel }, `Default (${declaredLabel})`),
               disabled: !hasOverride,
               onClick: () => setPlacement(undefined),
             },
@@ -311,7 +311,7 @@ function LayoutContent() {
         },
         {
           key: 'hide',
-          label: locale === 'ru' ? 'Скрыть' : 'Hide',
+          label: t('shell.hideApp', undefined, 'Hide'),
           onClick: hideApp,
         },
         { type: 'divider' as const, key: 'customize-divider' },
@@ -537,7 +537,7 @@ function LayoutContent() {
         <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
           <span className={sidebarStyles.panelLinkIcon}><EyeOff size={15} strokeWidth={1.6} aria-hidden="true" /></span>
           <span className={sidebarStyles.panelLinkLabel}>
-            {locale === 'ru' ? `Скрытые приложения (${hiddenAvailableCount})` : `Hidden apps (${hiddenAvailableCount})`}
+            {t('shell.hiddenAppsCount', { count: hiddenAvailableCount }, `Hidden apps (${hiddenAvailableCount})`)}
           </span>
         </button>
       )}
@@ -601,26 +601,26 @@ function LayoutContent() {
           profileMenuItems: access.isMachine
             ? [
                 ...(access.canManageApiTokens
-                  ? [{ key: 'tokens', label: locale === 'ru' ? 'API-токены' : 'API tokens', onClick: () => navigate('/account/tokens') }]
+                  ? [{ key: 'tokens', label: t('shell.apiTokens', undefined, 'API tokens'), onClick: () => navigate('/account/tokens') }]
                   : []),
                 ...(!isMobile
                   ? [{ key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) }]
                   : []),
                 ...(hostBridge.openServerSwitcher
-                  ? [{ key: 'switch-server', label: locale === 'ru' ? 'Сменить сервер…' : 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
+                  ? [{ key: 'switch-server', label: t('shell.switchServer', undefined, 'Switch server…'), onClick: () => hostBridge.openServerSwitcher?.() }]
                   : []),
                 { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigate('/settings') },
               ]
             : [
                 { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigate('/settings') },
-                { key: 'sessions', label: locale === 'ru' ? 'Сессии' : 'Sessions', onClick: () => navigate('/account/sessions') },
-                { key: 'password', label: locale === 'ru' ? 'Сменить пароль' : 'Change password', onClick: () => navigate('/account/password') },
-                { key: 'tokens', label: locale === 'ru' ? 'API-токены' : 'API tokens', onClick: () => navigate('/account/tokens') },
+                { key: 'sessions', label: t('shell.accountSessions', undefined, 'Sessions'), onClick: () => navigate('/account/sessions') },
+                { key: 'password', label: t('shell.changePassword', undefined, 'Change password'), onClick: () => navigate('/account/password') },
+                { key: 'tokens', label: t('shell.apiTokens', undefined, 'API tokens'), onClick: () => navigate('/account/tokens') },
                 ...(!isMobile
                   ? [{ key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) }]
                   : []),
                 ...(hostBridge.openServerSwitcher
-                  ? [{ key: 'switch-server', label: locale === 'ru' ? 'Сменить сервер…' : 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
+                  ? [{ key: 'switch-server', label: t('shell.switchServer', undefined, 'Switch server…'), onClick: () => hostBridge.openServerSwitcher?.() }]
                   : []),
                 { key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: () => { void handleLogout(); } },
               ],

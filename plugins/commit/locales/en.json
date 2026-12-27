@@ -63,7 +63,7 @@
     "plan.regenerateSuccess": "Commit regenerated",
     "plan.regenerateError": "Regenerate failed: {error}",
     "plan.llmRequiredTitle": "LLM adapter required",
-    "plan.llmRequiredDescription": "Commit plan generation needs an LLM adapter. Install and bind one with: kb marketplace install @kb-labs/adapters-openai --scope platform; kb adapter bind llm @kb-labs/adapters-openai",
+    "plan.llmRequiredDescription": "Commit plan generation needs an LLM adapter. Install and bind one with: kb marketplace install @kb-labs/adapters-openai --scope platform; kb marketplace bind llm @kb-labs/adapters-openai",
     "plan.generating.analyzing": "Analyzing changed files…",
     "plan.generating.grouping": "Grouping into logical commits…",
     "plan.generating.writing": "Writing commit messages…",

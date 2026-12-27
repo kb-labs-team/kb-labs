@@ -158,32 +158,93 @@
       "themeDark": "тёмная",
       "themeLight": "светлая",
       "commands": {
-        "nav-dashboard": { "title": "Дашборд", "description": "Основной обзор" },
-        "nav-activity": { "title": "Активность" },
-        "nav-projects": { "title": "Проекты" },
-        "nav-marketplace": { "title": "Маркетплейс" },
-        "nav-administration": { "title": "Администрирование", "description": "Управление установкой платформы" },
-        "nav-platform-overview": { "title": "Обзор платформы" },
-        "nav-platform-adapters": { "title": "Адаптеры" },
-        "nav-platform-configuration": { "title": "Конфигурация платформы" },
-        "nav-api-routes": { "title": "Маршруты API" },
-        "nav-users": { "title": "Пользователи" },
-        "nav-roles": { "title": "Роли и права" },
-        "nav-project-access": { "title": "Доступ к проекту", "description": "Управление видимостью проекта, участниками и исключениями" },
-        "nav-invites": { "title": "Приглашения" },
-        "nav-state-broker": { "title": "State Broker" },
-        "nav-system-events": { "title": "Системные события" },
-        "nav-logs": { "title": "Логи" },
-        "nav-metrics": { "title": "Метрики" },
-        "nav-settings": { "title": "Настройки" },
-        "nav-settings-navigation": { "title": "Настройки навигации" },
-        "setting-privacy": { "title": "Данные и приватность" },
-        "nav-settings-experimental": { "title": "Экспериментальные функции" },
-        "action-toggle-theme": { "titleLight": "Переключиться на светлую тему", "titleDark": "Переключиться на тёмную тему", "description": "Изменить оформление Studio" },
-        "action-shortcuts-help": { "title": "Горячие клавиши", "description": "Список сочетаний клавиш и правил раскладки Studio" },
-        "action-refresh-registry": { "title": "Обновить реестр", "description": "Загрузить актуальные данные реестра" },
-        "action-invalidate-cache": { "title": "Сбросить кэш и переобнаружить", "description": "Выполнить полное переобнаружение плагинов" },
-        "action-copy-registry-url": { "title": "Копировать URL реестра", "description": "Скопировать адрес REST API реестра" }
+        "nav-dashboard": {
+          "title": "Дашборд",
+          "description": "Основной обзор"
+        },
+        "nav-activity": {
+          "title": "Активность"
+        },
+        "nav-projects": {
+          "title": "Проекты"
+        },
+        "nav-marketplace": {
+          "title": "Маркетплейс"
+        },
+        "nav-administration": {
+          "title": "Администрирование",
+          "description": "Управление установкой платформы"
+        },
+        "nav-platform-overview": {
+          "title": "Обзор платформы"
+        },
+        "nav-platform-adapters": {
+          "title": "Адаптеры"
+        },
+        "nav-platform-configuration": {
+          "title": "Конфигурация платформы"
+        },
+        "nav-api-routes": {
+          "title": "Маршруты API"
+        },
+        "nav-users": {
+          "title": "Пользователи"
+        },
+        "nav-roles": {
+          "title": "Роли и права"
+        },
+        "nav-project-access": {
+          "title": "Доступ к проекту",
+          "description": "Управление видимостью проекта, участниками и исключениями"
+        },
+        "nav-invites": {
+          "title": "Приглашения"
+        },
+        "nav-state-broker": {
+          "title": "State Broker"
+        },
+        "nav-system-events": {
+          "title": "Системные события"
+        },
+        "nav-logs": {
+          "title": "Логи"
+        },
+        "nav-metrics": {
+          "title": "Метрики"
+        },
+        "nav-settings": {
+          "title": "Настройки"
+        },
+        "nav-settings-navigation": {
+          "title": "Настройки навигации"
+        },
+        "setting-privacy": {
+          "title": "Данные и приватность"
+        },
+        "nav-settings-experimental": {
+          "title": "Экспериментальные функции"
+        },
+        "action-toggle-theme": {
+          "titleLight": "Переключиться на светлую тему",
+          "titleDark": "Переключиться на тёмную тему",
+          "description": "Изменить оформление Studio"
+        },
+        "action-shortcuts-help": {
+          "title": "Горячие клавиши",
+          "description": "Список сочетаний клавиш и правил раскладки Studio"
+        },
+        "action-refresh-registry": {
+          "title": "Обновить реестр",
+          "description": "Загрузить актуальные данные реестра"
+        },
+        "action-invalidate-cache": {
+          "title": "Сбросить кэш и переобнаружить",
+          "description": "Выполнить полное переобнаружение плагинов"
+        },
+        "action-copy-registry-url": {
+          "title": "Копировать URL реестра",
+          "description": "Скопировать адрес REST API реестра"
+        }
       }
     },
     "shortcuts": {
@@ -218,7 +279,15 @@
       "emptyNoMatch": "Нет событий по текущему фильтру.",
       "missingDefaultExport": "Отсутствует экспорт по умолчанию — добавьте export default к компоненту",
       "attempt": "попытка {count}"
-    }
+    },
+    "moveToSection": "Переместить в раздел",
+    "moveToDefaultSection": "По умолчанию ({section})",
+    "hideApp": "Скрыть",
+    "hiddenAppsCount": "Скрытые приложения ({count})",
+    "apiTokens": "API-токены",
+    "switchServer": "Сменить сервер…",
+    "accountSessions": "Сессии",
+    "changePassword": "Сменить пароль"
   },
   "nav": {
     "home": "Главная",

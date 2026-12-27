@@ -6,6 +6,9 @@
  * identifiers as primary UI headings.
  */
 
+import enAdmin from '@/i18n/locales/en/admin.json';
+import ruAdmin from '@/i18n/locales/ru/admin.json';
+
 const FIELD_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
   apiKey: 'API key',
   baseURL: 'Base URL',
@@ -401,10 +404,12 @@ export function formatConfigValueWithUnit(
   const leaf = path.includes('.') ? path.slice(path.lastIndexOf('.') + 1) : path;
   if (/^\d+(\.\d+)?$/.test(value)) {
     if (leaf === 'flushInterval' || leaf === 'timeout' || leaf === 'timeoutMs') {
-      return locale === 'ru' ? `${value} мс` : `${value} ms`;
+      const template = (locale === 'ru' ? ruAdmin : enAdmin).humanize.milliseconds;
+      return template.replace('{value}', value);
     }
     if (leaf === 'retentionDays') {
-      return locale === 'ru' ? `${value} дн.` : `${value} d`;
+      const template = (locale === 'ru' ? ruAdmin : enAdmin).humanize.retentionDays;
+      return template.replace('{value}', value);
     }
   }
   return value;
@@ -419,11 +424,12 @@ export function humanizeHealthCheckId(id: string, locale: string = 'en'): string
   if (colon > 0) {
     const scope = id.slice(0, colon);
     const name = splitIdentifier(id.slice(colon + 1));
+    const humanizeDict = (locale === 'ru' ? ruAdmin : enAdmin).humanize;
     if (scope === 'adapter') {
-      return locale === 'ru' ? `Адаптер: ${name}` : `${name} adapter`;
+      return humanizeDict.adapterScope.replace('{name}', name);
     }
     if (scope === 'upstream') {
-      return locale === 'ru' ? `Сервис: ${name}` : `${name} service`;
+      return humanizeDict.serviceScope.replace('{name}', name);
     }
   }
   return id;

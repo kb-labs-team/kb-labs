@@ -63,7 +63,7 @@
     "plan.regenerateSuccess": "Коммит перегенерирован",
     "plan.regenerateError": "Ошибка перегенерации: {error}",
     "plan.llmRequiredTitle": "Требуется LLM-адаптер",
-    "plan.llmRequiredDescription": "Для генерации плана коммитов нужен LLM-адаптер. Установите и подключите его: kb marketplace install @kb-labs/adapters-openai --scope platform; kb adapter bind llm @kb-labs/adapters-openai",
+    "plan.llmRequiredDescription": "Для генерации плана коммитов нужен LLM-адаптер. Установите и подключите его: kb marketplace install @kb-labs/adapters-openai --scope platform; kb marketplace bind llm @kb-labs/adapters-openai",
     "plan.generating.analyzing": "Анализ изменённых файлов…",
     "plan.generating.grouping": "Группировка в логические коммиты…",
     "plan.generating.writing": "Формирование сообщений коммитов…",

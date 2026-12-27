@@ -1,6 +1,6 @@
 name: quality-assurance
 version: 1.0.0
-description: Reusable independent review, adversarial QA, functional verification and static gates for a prepared change.
+description: Reusable independent architect review, adversarial QA, functional verification and static gates for a prepared change.
 
 on:
   manual: true
@@ -16,7 +16,6 @@ inputs:
   baseBranch: { type: string, default: main }
 
 outputs:
-  reviewPassed: { source: '${{ steps.review.outputs.passed }}' }
   architectureVerdict: { source: '${{ steps.architect.outputs.verdict }}' }
   qaVerdict: { source: '${{ steps.qa_adversarial.outputs.verdict }}' }
   verificationVerdict: { source: '${{ steps.functional_verify.outputs.verdict }}' }
@@ -25,25 +24,6 @@ jobs:
   assurance:
     runsOn: local
     steps:
-      - name: AI Review
-        id: review
-        timeoutMs: 3600000
-        env:
-          ISSUE_NUMBER: '${{ inputs.issueNumber }}'
-          ISSUE_TITLE: '${{ inputs.issueTitle }}'
-        run: node .kb/workflows/scripts/ai-review.mjs
-
-      - name: Agent Fixes Review
-        id: review_fix
-        timeoutMs: 7200000
-        if: ${{ steps.review.outputs.passed == 'false' }}
-        env:
-          ISSUE_NUMBER: '${{ inputs.issueNumber }}'
-          ISSUE_TITLE: '${{ inputs.issueTitle }}'
-          REVIEW_ISSUES: '${{ steps.review.outputs.issues }}'
-          IMPL_SESSION_ID: '${{ inputs.implSessionId }}'
-        run: node .kb/workflows/scripts/agent-fixes-review.mjs
-
       - name: Architect Review
         id: architect
         timeoutMs: 3600000
@@ -60,7 +40,7 @@ jobs:
           ISSUE_NUMBER: '${{ inputs.issueNumber }}'
           ISSUE_TITLE: '${{ inputs.issueTitle }}'
           ARCHITECT_REVIEW: '${{ steps.architect.outputs.review }}'
-          IMPL_SESSION_ID: '${{ inputs.implSessionId }}'
+          IMPL_SESSION_ID: '${{ steps.impl.outputs.sessionId }}'
         run: node .kb/workflows/scripts/agent-fixes-architect.mjs
 
       - name: Adversarial QA
@@ -79,7 +59,7 @@ jobs:
           ISSUE_NUMBER: '${{ inputs.issueNumber }}'
           ISSUE_TITLE: '${{ inputs.issueTitle }}'
           QA_REPORT: '${{ steps.qa_adversarial.outputs.report }}'
-          IMPL_SESSION_ID: '${{ inputs.implSessionId }}'
+          IMPL_SESSION_ID: '${{ steps.impl.outputs.sessionId }}'
         run: node .kb/workflows/scripts/agent-fixes-qa.mjs
 
       - name: Functional Verification

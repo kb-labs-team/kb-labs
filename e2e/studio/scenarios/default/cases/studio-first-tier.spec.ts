@@ -593,7 +593,7 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   const errorEnvelope = await errorResponse.json() as { error?: { code?: string } }
   expect(errorEnvelope.error?.code).toBe('KB_ADAPTER_NOT_CONFIGURED')
   await expect(page.getByText('LLM adapter required', { exact: true })).toBeVisible()
-  await expect(page.getByText('kb adapter bind llm @kb-labs/adapters-openai', { exact: false })).toBeVisible()
+  await expect(page.getByText('kb marketplace bind llm @kb-labs/adapters-openai', { exact: false })).toBeVisible()
   expect(runProcessSync('git', ['rev-parse', 'HEAD'], processOptions).trim()).toBe(baselineCommit)
 
   runKbCommand(['marketplace', 'install', '@kb-labs/e2e-llm-deterministic', '--scope', 'platform', '--json'], processOptions, kb!)

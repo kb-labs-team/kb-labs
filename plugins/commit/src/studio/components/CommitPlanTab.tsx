@@ -456,7 +456,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
           description={t(
             'plan.llmRequiredDescription',
             undefined,
-            'Commit plan generation needs an LLM adapter. Install and bind one with: kb marketplace install @kb-labs/adapters-openai --scope platform; kb adapter bind llm @kb-labs/adapters-openai',
+            'Commit plan generation needs an LLM adapter. Install and bind one with: kb marketplace install @kb-labs/adapters-openai --scope platform; kb marketplace bind llm @kb-labs/adapters-openai',
           )}
         />
       )}

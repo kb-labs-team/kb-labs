@@ -165,14 +165,14 @@ function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
       ) : (
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
           <UIButton variant="primary" icon={<UIIcon name="plus" size="sm" />} onClick={() => setInviteModalOpen(true)}>
-            {locale === 'ru' ? 'Пригласить участника' : 'Invite member'}
+            {t('admin.invites.inviteMember', undefined, 'Invite member')}
           </UIButton>
         </div>
       )}
 
       <UIModal
         open={inviteModalOpen}
-        title={locale === 'ru' ? 'Пригласить участника' : 'Invite member'}
+        title={t('admin.invites.inviteMember', undefined, 'Invite member')}
         onCancel={() => { setInviteModalOpen(false); setActionError(null); }}
         footer={[
           <UIButton key="cancel" onClick={() => { setInviteModalOpen(false); setActionError(null); }}>

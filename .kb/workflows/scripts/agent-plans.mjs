@@ -40,7 +40,7 @@ const prompt = [
   '(numbered list: file paths, what to add/change; or empty if already done)',
   '',
   '## Tests / verification',
-  '(how to verify the fix works)',
+  '(how to verify the fix works — follow .agents/skills/kb-labs-testing/SKILL.md and docs/standards/protective-testing-and-zero-mock-e2e.md: reuse @kb-labs/sdk/testing and @kb-labs/e2e-shared (2-Use Extraction Law), ZERO mocks in e2e/**, no vi.mock of own core/ or HTTP client in CLI/REST tests, real DOM clicks with no fetch() UI bypass, exact status/error assertions, strict 3rd-party protocol doubles, and sabotage check)',
 ].join('\n');
 
 // claude may exit 1 on first invocation in daemon context (init/warmup race) — retry

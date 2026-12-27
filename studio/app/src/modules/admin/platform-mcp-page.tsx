@@ -1874,7 +1874,7 @@ export function PlatformMcpPage() {
                 options={[
                   { value: 'http', label: 'Streamable HTTP' },
                   { value: 'sse', label: 'SSE' },
-                  { value: 'stdio', label: t('admin.mcp.transportStdio', undefined, locale === 'ru' ? 'Локальный процесс (stdio)' : 'Stdio (local)'), disabled: securedMode },
+                  { value: 'stdio', label: t('admin.mcp.transportStdio', undefined, 'Stdio (local)'), disabled: securedMode },
                 ]}
               />
             </UIField>

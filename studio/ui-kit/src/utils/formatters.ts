@@ -8,6 +8,25 @@ const fullDateFormatCache = new Map<string, Intl.DateTimeFormat>();
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
 
+const DURATION_AND_SIZE_UNITS = {
+  en: {
+    justNow: 'Just now',
+    ms: 'ms',
+    s: 's',
+    m: 'm',
+    h: 'h',
+    bytes: ['B', 'KB', 'MB', 'GB', 'TB'],
+  },
+  ru: {
+    justNow: 'Только что',
+    ms: ' мс',
+    s: ' с',
+    m: ' м',
+    h: ' ч',
+    bytes: ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'],
+  },
+} as const;
+
 function isRussianLocale(locale?: string): boolean {
   return Boolean(locale && locale.toLowerCase().startsWith('ru'));
 }
@@ -169,23 +188,22 @@ export function formatDuration(ms: number | null | undefined, locale?: string): 
     return '—';
   }
   const ru = isRussianLocale(locale);
+  const units = DURATION_AND_SIZE_UNITS[ru ? 'ru' : 'en'];
   if (ms < 1000) {
-    return ru ? `${Math.round(ms)} мс` : `${Math.round(ms)}ms`;
+    return `${Math.round(ms)}${units.ms}`;
   }
   const totalSeconds = Math.floor(ms / 1000);
   if (totalSeconds < 60) {
-    return ru ? `${totalSeconds} с` : `${totalSeconds}s`;
+    return `${totalSeconds}${units.s}`;
   }
   const totalMinutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   if (totalMinutes < 60) {
-    return ru ? `${totalMinutes} м ${seconds} с` : `${totalMinutes}m ${seconds}s`;
+    return `${totalMinutes}${units.m} ${seconds}${units.s}`;
   }
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return ru
-    ? `${hours} ч ${String(minutes).padStart(2, '0')} м`
-    : `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  return `${hours}${units.h} ${String(minutes).padStart(2, '0')}${units.m}`;
 }
 
 /**
@@ -195,8 +213,7 @@ export function formatBytes(bytes: number | null | undefined, locale?: string): 
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
     return '—';
   }
-  const ru = isRussianLocale(locale);
-  const units = ru ? ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'] : ['B', 'KB', 'MB', 'GB', 'TB'];
+  const units = DURATION_AND_SIZE_UNITS[isRussianLocale(locale) ? 'ru' : 'en'].bytes;
   if (bytes === 0) {
     return `0 ${units[0]}`;
   }
