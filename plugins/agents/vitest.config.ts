@@ -12,7 +12,9 @@ export default defineConfig({
     ...baseConfig.test,
     globals: true,
     environment: 'node',
-    include: ['tests/**/*.{test,spec}.ts']
+    testTimeout: 60_000,
+    setupFiles: ['./tests/vitest-setup.ts'],
+    include: ['tests/**/*.{test,spec}.ts', 'src/studio/**/__tests__/*.{test,spec}.tsx']
   },
   resolve: {
     alias: {

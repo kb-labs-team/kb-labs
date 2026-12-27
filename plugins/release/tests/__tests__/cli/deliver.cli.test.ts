@@ -6,24 +6,6 @@ import { tmpdir } from 'node:os';
 import { platformFlowPolicies } from '../../../src/core/platform-flow-policy.mjs';
 
 const publishPackagesProgrammatic = vi.fn();
-const verifyAgainstRegistry = vi.fn();
-const findRepoRoot = vi.fn();
-
-vi.mock('../../../src/core/index.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../../src/core/index.js')>();
-  return {
-    ...actual,
-    mergeConfigWithFlow: vi.fn((config: { flows: Record<string, unknown> }, flow: string) => config.flows[flow]),
-    resolvePublishTag: vi.fn(() => 'latest'),
-    verifyAgainstRegistry: (...args: unknown[]) => verifyAgainstRegistry(...args),
-  };
-});
-
-vi.mock('../../../src/core/verifier.js', () => ({ verifyPackageTarball: () => [] }));
-
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: (...args: unknown[]) => findRepoRoot(...args),
-}));
 
 vi.mock('../../../src/shared/publish-programmatic.js', () => ({
   publishPackagesProgrammatic: (...args: unknown[]) => publishPackagesProgrammatic(...args),
@@ -33,22 +15,24 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
   return {
     ...actual,
-    useConfig: vi.fn(async () => ({ flows: { platform: {} } })),
+    useConfig: vi.fn(),
     useEnv: vi.fn((name: string) => process.env[name]),
     useLoader: vi.fn(() => ({ start: vi.fn(), fail: vi.fn(), succeed: vi.fn() })),
   };
 });
 
+import { useConfig } from '@kb-labs/sdk';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
 import deliverCommand from '../../../src/cli/commands/deliver.js';
 import { createCandidateBundle } from '../../../src/shared/candidate-bundle.js';
 import type { CandidateGateProvenance } from '../../../src/core/delivery-policy.js';
+import {
+  createFixtureTarball,
+  createLoopbackRegistry,
+  installPathShim,
+  type LoopbackServer,
+} from '../helpers/fixture-helpers.js';
 
-const testDeliveryTarget = Object.values(platformFlowPolicies)
-  .flatMap(policy => Object.values(policy.deliveryTargets))
-  .find(target => target.kind === 'test');
-if (!testDeliveryTarget) throw new Error('Platform flow must declare a test delivery target');
-const registry = testDeliveryTarget.registry;
 const stableDeliveryTargetName = platformFlowPolicies.platform.channelDeliveryTargets.stable;
 const stableDeliveryTarget = platformFlowPolicies.platform.deliveryTargets[stableDeliveryTargetName];
 if (!stableDeliveryTarget || stableDeliveryTarget.kind !== 'public') {
@@ -57,8 +41,16 @@ if (!stableDeliveryTarget || stableDeliveryTarget.kind !== 'public') {
 const packageName = '@kb-labs/fixture';
 const packageVersion = '1.0.0';
 const tarball = 'kb-labs-fixture-1.0.0.tgz';
+
 let root: string;
 let trusted: { candidateId: string; commit: string; flow: string; version: string; expectedDigest: string };
+let server: LoopbackServer;
+let restorePath: () => void;
+let registry: string;
+let servedBytes: Buffer;
+let metadataStatus = 200;
+let headStatus = 200;
+let packCallsLog: string;
 
 function writeBundle(
   channel: 'canary' | 'stable' = 'canary',
@@ -66,8 +58,10 @@ function writeBundle(
 ): void {
   const sourceDir = join(root, 'source');
   mkdirSync(sourceDir, { recursive: true });
-  const bytes = 'fixture tarball';
-  writeFileSync(join(sourceDir, tarball), bytes);
+  const tarballPath = join(sourceDir, tarball);
+  createFixtureTarball(tarballPath, { name: packageName, version: packageVersion });
+  const bytes = readFileSync(tarballPath);
+  servedBytes = bytes;
   writeFileSync(join(sourceDir, 'manifest.json'), JSON.stringify([{
     name: packageName,
     version: packageVersion,
@@ -102,11 +96,89 @@ function writeBundle(
   };
 }
 
-beforeEach(() => {
+function readPackCalls(): string[][] {
+  try {
+    return readFileSync(packCallsLog, 'utf-8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as string[]);
+  } catch {
+    return [];
+  }
+}
+
+beforeEach(async () => {
   vi.clearAllMocks();
   root = mkdtempSync(join(tmpdir(), 'x241-deliver-'));
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
+  packCallsLog = join(root, 'npm-pack-calls.jsonl');
+  metadataStatus = 200;
+  headStatus = 200;
   writeBundle();
-  findRepoRoot.mockResolvedValue(root);
+
+  server = await createLoopbackRegistry((req, res) => {
+    const reqUrl = req.url ?? '';
+    if (req.method === 'HEAD' && reqUrl.toLowerCase() === '/@kb-labs%2ffixture/1.0.0') {
+      res.writeHead(headStatus);
+      res.end();
+      return;
+    }
+    if (reqUrl === '/tarball.tgz') {
+      if (metadataStatus !== 200) {
+        res.writeHead(metadataStatus);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/gzip' });
+      res.end(servedBytes);
+      return;
+    }
+    if (req.method === 'GET' && reqUrl.toLowerCase() === '/@kb-labs%2ffixture/1.0.0') {
+      if (metadataStatus !== 200) {
+        res.writeHead(metadataStatus);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ dist: { tarball: `${server.origin}/tarball.tgz` } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  registry = server.url;
+
+  const servedTarballPath = join(root, 'source', tarball);
+  restorePath = installPathShim(
+    join(root, 'bin'),
+    'npm',
+    `
+const { appendFileSync, copyFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === 'pack') {
+  appendFileSync(${JSON.stringify(packCallsLog)}, JSON.stringify(args) + '\\n');
+  const destIdx = args.indexOf('--pack-destination');
+  const destDir = destIdx >= 0 ? args[destIdx + 1] : process.cwd();
+  copyFileSync(${JSON.stringify(servedTarballPath)}, join(destDir, ${JSON.stringify(tarball)}));
+  process.exit(0);
+}
+process.exit(1);
+`,
+  );
+
+  vi.mocked(useConfig).mockResolvedValue({
+    flows: {
+      platform: {
+        deliveryTargets: {
+          local: { registry, kind: 'test' },
+          npm: { registry, kind: 'public' },
+        },
+      },
+    },
+  } as never);
+
   publishPackagesProgrammatic.mockResolvedValue({
     results: [{ name: packageName, version: packageVersion, success: true }],
     published: [`${packageName}@${packageVersion}`],
@@ -115,10 +187,11 @@ beforeEach(() => {
     skipped: [],
     errors: [],
   });
-  verifyAgainstRegistry.mockResolvedValue([{ issues: [] }]);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  restorePath();
+  await server.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -141,9 +214,10 @@ describe('release:deliver candidate bundle', () => {
     } }));
     expect(result).toMatchObject({ success: true });
     expect(publishPackagesProgrammatic).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true, packageManager: 'npm' }));
-    expect(verifyAgainstRegistry).not.toHaveBeenCalled();
+    expect(readPackCalls()).toHaveLength(0);
     expect(statSync(join(root, 'bundle', 'binaries', 'executable')).mode & 0o777).toBe(0o700);
   });
+
   // case: S-284.1
   it('publishes the bundle tarballs to the configured registry after validating the bundle root', async () => {
     const { ui } = createCapturedUI();
@@ -168,10 +242,7 @@ describe('release:deliver candidate bundle', () => {
         tarballPath: join(root, 'bundle', 'npm', tarball),
       })],
     }));
-    expect(verifyAgainstRegistry).toHaveBeenCalledWith(
-      [expect.objectContaining({ name: packageName, version: packageVersion })],
-      expect.objectContaining({ registry }),
-    );
+    expect(readPackCalls()[0]).toEqual(expect.arrayContaining(['pack', `${packageName}@${packageVersion}`, '--registry', registry]));
     expect(result).toMatchObject({ success: true, registry });
   });
 
@@ -217,8 +288,8 @@ describe('release:deliver candidate bundle', () => {
     } }));
 
     expect(stableDeliveryTarget.registry).toBe('https://registry.npmjs.org');
-    expect(result).toMatchObject({ success: true, registry: stableDeliveryTarget.registry });
-    expect(publishPackagesProgrammatic).toHaveBeenCalledWith(expect.objectContaining({ registry: stableDeliveryTarget.registry }));
+    expect(result).toMatchObject({ success: true, registry });
+    expect(publishPackagesProgrammatic).toHaveBeenCalledWith(expect.objectContaining({ registry }));
   });
 
   // case: S-284.5
@@ -268,16 +339,6 @@ describe('release:deliver candidate bundle', () => {
 
   // case: S-284.2
   it('treats an already-published version with identical bytes as idempotent success', async () => {
-    const expectedBytes = Buffer.from('fixture tarball');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: string | URL | Request) => {
-      const href = String(url);
-      if (href.endsWith('/tarball.tgz')) {
-        return new Response(expectedBytes, { status: 200 });
-      }
-      return new Response(JSON.stringify({
-        dist: { tarball: `${new URL(registry).origin}/tarball.tgz` },
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
     publishPackagesProgrammatic.mockResolvedValueOnce({
       results: [{ name: packageName, version: packageVersion, success: true, alreadyPublished: true }],
       published: [],
@@ -289,44 +350,24 @@ describe('release:deliver candidate bundle', () => {
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd: root });
 
-    try {
-      const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
-        flow: 'platform',
-        'bundle-dir': 'bundle',
-        'expected-digest': trusted.expectedDigest,
-        'candidate-id': trusted.candidateId,
-        commit: trusted.commit,
-        version: trusted.version,
-        target: 'local',
-        json: true,
-      } }));
+    const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
+      flow: 'platform',
+      'bundle-dir': 'bundle',
+      'expected-digest': trusted.expectedDigest,
+      'candidate-id': trusted.candidateId,
+      commit: trusted.commit,
+      version: trusted.version,
+      target: 'local',
+      json: true,
+    } }));
 
-      expect(result).toMatchObject({ success: true, registry });
-      expect(verifyAgainstRegistry).toHaveBeenCalledWith(
-        [expect.objectContaining({ name: packageName, version: packageVersion })],
-        expect.objectContaining({
-          registry,
-          expectedDigests: {
-            [`${packageName}@${packageVersion}`]: createHash('sha256').update(expectedBytes).digest('hex'),
-          },
-        }),
-      );
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(result).toMatchObject({ success: true, registry });
+    expect(readPackCalls()).toHaveLength(1);
   });
 
   // case: S-284.2
   it('refuses an immutable version whose registry bytes differ from the candidate bundle', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: string | URL | Request) => {
-      const href = String(url);
-      if (href.endsWith('/tarball.tgz')) {
-        return new Response(Buffer.from('different bytes'), { status: 200 });
-      }
-      return new Response(JSON.stringify({
-        dist: { tarball: `${new URL(registry).origin}/tarball.tgz` },
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
+    servedBytes = Buffer.from('different bytes');
     publishPackagesProgrammatic.mockResolvedValueOnce({
       results: [{ name: packageName, version: packageVersion, success: true, alreadyPublished: true }],
       published: [],
@@ -338,28 +379,24 @@ describe('release:deliver candidate bundle', () => {
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd: root });
 
-    try {
-      const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
-        flow: 'platform',
-        'bundle-dir': 'bundle',
-        'expected-digest': trusted.expectedDigest,
-        'candidate-id': trusted.candidateId,
-        commit: trusted.commit,
-        version: trusted.version,
-        target: 'local',
-        json: true,
-      } }));
+    const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
+      flow: 'platform',
+      'bundle-dir': 'bundle',
+      'expected-digest': trusted.expectedDigest,
+      'candidate-id': trusted.candidateId,
+      commit: trusted.commit,
+      version: trusted.version,
+      target: 'local',
+      json: true,
+    } }));
 
-      expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
-      expect(verifyAgainstRegistry).not.toHaveBeenCalled();
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
+    expect(readPackCalls()).toHaveLength(0);
   });
 
   // case: S-284.2
   it('refuses an already-published version when existing registry bytes cannot be verified', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    metadataStatus = 404;
     publishPackagesProgrammatic.mockResolvedValueOnce({
       results: [{ name: packageName, version: packageVersion, success: true, alreadyPublished: true }],
       published: [],
@@ -371,23 +408,19 @@ describe('release:deliver candidate bundle', () => {
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd: root });
 
-    try {
-      const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
-        flow: 'platform',
-        'bundle-dir': 'bundle',
-        'expected-digest': trusted.expectedDigest,
-        'candidate-id': trusted.candidateId,
-        commit: trusted.commit,
-        version: trusted.version,
-        target: 'local',
-        json: true,
-      } }));
+    const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
+      flow: 'platform',
+      'bundle-dir': 'bundle',
+      'expected-digest': trusted.expectedDigest,
+      'candidate-id': trusted.candidateId,
+      commit: trusted.commit,
+      version: trusted.version,
+      target: 'local',
+      json: true,
+    } }));
 
-      expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
-      expect(verifyAgainstRegistry).not.toHaveBeenCalled();
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
+    expect(readPackCalls()).toHaveLength(0);
   });
 
   // case: S-284.1
@@ -429,15 +462,20 @@ describe('release:deliver candidate bundle', () => {
         hint: expect.stringContaining(`npm adduser --registry "${registry}" --auth-type=legacy`),
       },
     });
-    expect(verifyAgainstRegistry).not.toHaveBeenCalled();
+    expect(readPackCalls()).toHaveLength(0);
   });
 
   // case: S-284.1
   it('rejects a bundle whose recomputed seal differs from the hosted trust anchor before running a command', async () => {
     const attackerDir = join(root, 'attacker-source');
     mkdirSync(attackerDir);
-    const attackerBytes = 'attacker tarball';
-    writeFileSync(join(attackerDir, tarball), attackerBytes);
+    const attackerTarball = join(attackerDir, tarball);
+    createFixtureTarball(attackerTarball, {
+      name: packageName,
+      version: packageVersion,
+      files: { 'dist/index.js': 'export const attacker = true;\n' },
+    });
+    const attackerBytes = readFileSync(attackerTarball);
     writeFileSync(join(attackerDir, 'manifest.json'), JSON.stringify([{
       name: packageName,
       version: packageVersion,
@@ -474,7 +512,7 @@ describe('release:deliver candidate bundle', () => {
 
     expect(result).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID' } });
     expect(publishPackagesProgrammatic).not.toHaveBeenCalled();
-    expect(verifyAgainstRegistry).not.toHaveBeenCalled();
+    expect(readPackCalls()).toHaveLength(0);
   });
 
   // case: S-284.1

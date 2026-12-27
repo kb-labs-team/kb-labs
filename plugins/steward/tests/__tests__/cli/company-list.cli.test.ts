@@ -1,22 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  listCompanies: vi.fn(),
-}));
-
-import { listCompanies } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { addCompany } from '../../../src/core/index.js';
 import command from '../../../src/commands/company-list.js';
 
-const mockedListCompanies = vi.mocked(listCompanies);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedListCompanies.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:company.list', () => {
   it('lists companies', async () => {
-    mockedListCompanies.mockResolvedValue([{ id: 'co_1', name: 'Acme Corp', createdAt: 1, updatedAt: 1 }]);
+    await addCompany({ name: 'Acme Corp' });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
@@ -27,8 +31,6 @@ describe('steward:company.list', () => {
   });
 
   it('prints a friendly message with no companies', async () => {
-    mockedListCompanies.mockResolvedValue([]);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     await command.execute(ctx, mockCLIInput({ flags: {} }));

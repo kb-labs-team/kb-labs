@@ -105,6 +105,16 @@ indexes are refused. An explicit local `--index` can still be used for
 unpublished builds when no key is set. With a key, it also requires a
 matching `.sig` file.
 
+Release delivery can set the `RELEASE_INDEX_SIGNING_KEY` GitHub Actions secret
+to the standard-base64 PKCS#8 DER encoding of an Ed25519 private key. The
+workflow derives the raw public key, signs the exact index bytes, and compares
+it with the optional `KB_CREATE_RELEASE_INDEX_PUBLIC_KEY` repository variable
+when that variable is configured. Setting the variable requires a matching
+signing secret. To pin a standalone launcher build, set
+`KB_CREATE_RELEASE_INDEX_PUBLIC_KEY` in the build environment. The standalone
+GoReleaser config and `make build` pass that value through the linker, while an
+unset value keeps local builds usable without a signing key.
+
 Secret input uses `--secret-env requirement.id=ENV_VAR`, so CI/agents pass a
 reference to process environment rather than secret text through argv/JSON.
 V2 stores secret values and bootstrap lifecycle facts together in

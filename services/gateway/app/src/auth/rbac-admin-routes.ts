@@ -253,6 +253,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
   if (rbacPluginCatalog) {
     app.get('/api/v1/admin/rbac/catalog', {
       schema: { tags: ['RBAC'], summary: 'Read tenant RBAC platform and plugin permission catalog' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -439,6 +440,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
 
     app.get('/auth/roles', {
       schema: { tags: ['RBAC'], summary: 'List built-in and custom roles for the tenant' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -479,6 +481,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       };
     }>('/auth/roles', {
       schema: { tags: ['RBAC'], summary: 'Create a custom organization or project role' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply, { mutating: true });
       if (!principal) {
@@ -597,6 +600,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       };
     }>('/auth/roles/:roleId', {
       schema: { tags: ['RBAC'], summary: 'Update a mutable built-in or custom role' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply, { mutating: true });
       if (!principal) {
@@ -728,6 +732,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
 
     app.delete<{ Params: { roleId: string } }>('/auth/roles/:roleId', {
       schema: { tags: ['RBAC'], summary: 'Delete a custom role and detach bindings' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply, { mutating: true });
       if (!principal) {
@@ -854,6 +859,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
   if (idpGroupMappings && roles) {
     app.get('/auth/idp-mappings', {
       schema: { tags: ['RBAC'], summary: 'List IdP group-to-role mappings for the tenant' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -891,6 +897,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       };
     }>('/auth/idp-mappings', {
       schema: { tags: ['RBAC'], summary: 'Create an IdP group-to-role mapping within caller ceiling' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -1015,6 +1022,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       };
     }>('/auth/idp-mappings/:mappingId', {
       schema: { tags: ['RBAC'], summary: 'Update an IdP group-to-role mapping' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -1117,6 +1125,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
 
     app.delete<{ Params: { mappingId: string } }>('/auth/idp-mappings/:mappingId', {
       schema: { tags: ['RBAC'], summary: 'Delete an IdP group-to-role mapping and detach synced bindings' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -1217,6 +1226,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       Body: { roleIds?: string[]; expectedPolicyRevision?: number };
     }>('/auth/users/:id/roles', {
       schema: { tags: ['RBAC'], summary: 'Replace manual organization role bindings for a tenant user' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -1550,16 +1560,19 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
 
   app.delete<{ Params: { id: string } }>('/auth/users/:id', {
     schema: { tags: ['RBAC'], summary: 'Disable and detach a non-Owner user account' },
+    config: { authScope: 'organization' },
   }, handleDeleteUser);
 
   app.post<{ Params: { id: string } }>('/auth/users/:id/delete', {
     schema: { tags: ['RBAC'], summary: 'Disable and detach a non-Owner user account' },
+    config: { authScope: 'organization' },
   }, handleDeleteUser);
 
   // ── External Identity Link / Unlink (`/auth/users/:id/identities*`, `S-400.1`, `S-400.8`) ──
   if (userIdentities) {
     app.get<{ Params: { id: string } }>('/auth/users/:id/identities', {
       schema: { tags: ['RBAC'], summary: 'List external identities linked to a user' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -1602,6 +1615,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       };
     }>('/auth/users/:id/identities', {
       schema: { tags: ['RBAC'], summary: 'Link a verified external identity to the authenticated user account' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {
@@ -1739,6 +1753,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       '/auth/users/:id/identities/:identityId',
       {
         schema: { tags: ['RBAC'], summary: 'Unlink an external identity from a user account' },
+        config: { authScope: 'organization' },
       },
       async (request, reply) => {
         const principal = await resolveCallerPrincipal(request, reply);
@@ -1844,6 +1859,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
   if (setProviders && providerDeps) {
     app.put<{ Body: { providers?: ProvidersConfig } }>('/api/v1/admin/auth/providers', {
       schema: { tags: ['RBAC'], summary: 'Verify and activate auth provider configuration (Owner reauthenticated only)' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const principal = await resolveCallerPrincipal(request, reply);
       if (!principal) {

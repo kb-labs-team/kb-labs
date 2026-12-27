@@ -560,6 +560,8 @@ export async function registerWebhookRoutes(
     // callers: '@scope%2Fname' → Fastify decodes back to '@scope/name' in params.
     scope.post<{ Params: { pluginId: string; event: string } }>(
       '/webhooks/:pluginId/:event',
+      // External HMAC-verified webhook ingress; verified by handleWebhook signature check.
+      { config: { authScope: 'public' } },
       async (request, reply) => {
         const { pluginId, event } = request.params;
         const entry = declMap.get(`${pluginId}:${event}:single`);
@@ -573,6 +575,8 @@ export async function registerWebhookRoutes(
 
     scope.post<{ Params: { pluginId: string; event: string; instanceId: string } }>(
       '/webhooks/:pluginId/:event/:instanceId',
+      // External HMAC-verified webhook ingress; verified by handleWebhook signature check.
+      { config: { authScope: 'public' } },
       async (request, reply) => {
         const { pluginId, event, instanceId } = request.params;
         const entry = declMap.get(`${pluginId}:${event}:multi`);
@@ -592,6 +596,8 @@ export async function registerWebhookRoutes(
 
     scope.post<{ Params: { connectionId: string } }>(
       '/webhooks/v1/:connectionId',
+      // External HMAC-verified webhook ingress; verified by connection signature check.
+      { config: { authScope: 'public' } },
       async (request, reply) => {
         const { connectionId } = request.params;
         const headers = request.headers as Record<string, string | string[] | undefined>;

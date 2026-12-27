@@ -51,7 +51,7 @@ Workspace Utilities
 ## 4. Data Flow
 
 ```
-resolveWorkspaceRoot({ startDir, stopDir })
+resolveProjectRoot({ startDir, env })
     │
     ├──► Walk up directory tree
     ├──► Check for markers

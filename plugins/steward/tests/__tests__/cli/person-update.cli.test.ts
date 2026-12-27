@@ -1,68 +1,63 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  updatePerson: vi.fn(),
-}));
-
-import { updatePerson } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { addPerson, getPerson } from '../../../src/core/index.js';
 import command from '../../../src/commands/person-update.js';
 
-const mockedUpdatePerson = vi.mocked(updatePerson);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedUpdatePerson.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:person.update', () => {
   it('updates a contact and forwards parsed topics', async () => {
-    mockedUpdatePerson.mockResolvedValue({
-      id: 'per_1',
-      name: 'Ivanov',
-      contacts: [],
-      globalTopics: ['backend'],
-      createdAt: 1,
-      updatedAt: 2,
-    });
+    const { person } = await addPerson({ name: 'Ivanov', contacts: [], globalTopics: ['frontend'] });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
-    const result = await command.execute(ctx, mockCLIInput({ argv: ['per_1'], flags: { topics: 'backend' } }));
+    const result = await command.execute(
+      ctx,
+      mockCLIInput({ argv: [person.id], flags: { topics: 'backend' } }),
+    );
 
     expect(result).not.toHaveProperty('ok');
-    expect(mockedUpdatePerson).toHaveBeenCalledWith({
-      id: 'per_1',
-      name: undefined,
-      globalTopics: ['backend'],
-      companyId: undefined,
-    });
+    expect(result).toMatchObject({ id: person.id, name: 'Ivanov', globalTopics: ['backend'] });
     expect(captured.infos[0]?.message).toContain('Ivanov');
+
+    const updated = await getPerson(person.id);
+    expect(updated?.globalTopics).toEqual(['backend']);
   });
 
   it('not found — NOT_FOUND', async () => {
-    mockedUpdatePerson.mockResolvedValue(null);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ argv: ['missing'], flags: { name: 'X' } }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
+      expect(result.error.hint).toBeTruthy();
     }
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
   });
 
   it('missing id is a validation error', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ argv: [] }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedUpdatePerson).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
   });
 });

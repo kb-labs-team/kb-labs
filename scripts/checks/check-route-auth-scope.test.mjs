@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   INTENTIONAL_PUBLIC_ROUTES,
   checkRouteAuthCoverage,
+  checkWorkspaceRouteAuthScopes,
   extractRoutesFromSource,
   validateRouteAuthScopes,
 } from './check-route-auth-scope.mjs';
@@ -26,6 +27,82 @@ test('an auth preHandler does not replace explicit route scope metadata', () => 
   assert.equal(result.issues.length, 1);
   assert.equal(result.issues[0].code, 'MISSING_ROUTE_AUTH_SCOPE');
   assert.match(result.issues[0].message, /POST \/api\/v1\/private/);
+});
+
+test('inline config.authScope stays service-local for duplicate paths and rejects invalid scopes', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'kb-inline-route-scopes-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gatewayFile = path.join(root, 'services', 'gateway', 'app', 'src', 'routes.ts');
+  const hostFile = path.join(root, 'services', 'host', 'app', 'src', 'routes.ts');
+  await Promise.all([
+    mkdir(path.dirname(gatewayFile), { recursive: true }),
+    mkdir(path.dirname(hostFile), { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(gatewayFile, `app.get('/shared', { config: { authScope: 'public' } }, handler);`),
+    writeFile(hostFile, `app.get('/shared', { config: { authScope: 'internal-service' } }, handler);`),
+  ]);
+
+  const covered = await checkRouteAuthCoverage(root, { files: [gatewayFile, hostFile] });
+  assert.equal(covered.checkedRoutes, 2);
+  assert.deepEqual(covered.issues, []);
+
+  const canonical = await checkWorkspaceRouteAuthScopes(root);
+  assert.deepEqual(canonical.issues.map(issue => issue.code), ['EMPTY_ROUTE_SCOPE_REGISTRIES']);
+
+  await writeFile(hostFile, "app.get('/shared', handler);");
+  const missing = await checkRouteAuthCoverage(root, { files: [gatewayFile, hostFile] });
+  assert.deepEqual(missing.issues.map(issue => issue.file), [hostFile]);
+
+  const invalid = extractRoutesFromSource(
+    `app.get('/shared', { config: { authScope: 'admin' } }, handler);`,
+    gatewayFile,
+  );
+  const validation = validateRouteAuthScopes(invalid.fastifyRoutes);
+  assert.equal(validation.valid, false);
+  assert.equal(validation.issues[0].code, 'INVALID_ROUTE_AUTH_SCOPE');
+});
+
+test('nested Fastify scopes require explicit annotations on each route', () => {
+  const { fastifyRoutes } = extractRoutesFromSource(`
+    app.register(async function routes(scope) {
+      scope.get('/hosts', handler);
+      scope.register(async function callback(postScope) {
+        postScope.post('/auth/oauth/:id/callback', { config: { authScope: 'public' } }, handler);
+      });
+    });
+  `);
+  assert.equal(fastifyRoutes.length, 2);
+  assert.equal(fastifyRoutes[1].scope, 'public');
+  assert.deepEqual(validateRouteAuthScopes(fastifyRoutes).issues.map(i => i.code), ['MISSING_ROUTE_AUTH_SCOPE']);
+});
+
+test('route paths declared as local string constants retain inline scope metadata', () => {
+  const { fastifyRoutes } = extractRoutesFromSource(`
+    const adapterCatalogPath = '/platform/v1/adapters';
+    app.get(adapterCatalogPath, { config: { authScope: 'project' } }, handler);
+  `, 'services/gateway/app/src/platform/routes.ts');
+  assert.equal(fastifyRoutes.length, 1);
+  assert.equal(fastifyRoutes[0].url, '/platform/v1/adapters');
+  assert.equal(fastifyRoutes[0].scope, 'project');
+});
+
+test('expands literal prefix loops without borrowing constants from other plugins', () => {
+  const { fastifyRoutes } = extractRoutesFromSource(`
+    const prefixes = ['/outer'];
+    function register(app) {
+      const prefixes = ['/one', '/two'] as const;
+      for (const prefix of prefixes) {
+        app.get(\`\${prefix}/triggers\`, handler);
+        app.post(\`\${prefix}/triggers\`, { config: { authScope: 'project' } }, handler);
+      }
+    }
+  `);
+  assert.deepEqual(fastifyRoutes.map(r => [r.url, r.scope]), [
+    ['/one/triggers', undefined], ['/two/triggers', undefined],
+    ['/one/triggers', 'project'], ['/two/triggers', 'project'],
+  ]);
+  assert.equal(validateRouteAuthScopes(fastifyRoutes).issues.filter(i => i.code === 'MISSING_ROUTE_AUTH_SCOPE').length, 2);
 });
 
 test('auth coverage accepts route metadata and recognized guards, and uses exact service-scoped public exceptions', async () => {

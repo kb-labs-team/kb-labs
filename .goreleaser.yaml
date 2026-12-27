@@ -29,11 +29,12 @@ builds:
     binary: kb-create
     env: &env
       - CGO_ENABLED=0
-    ldflags: &ldflags
+    ldflags:
       - -s -w
       - -X main.version={{.Version}}
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
+      - -X github.com/kb-labs/create/v2/catalog.pinnedReleaseIndexKey={{ index .Env "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" }}
     goos: &goos [darwin, linux]
     goarch: &goarch [amd64, arm64]
 
@@ -42,7 +43,11 @@ builds:
     main: .
     binary: kb-dev
     env: *env
-    ldflags: *ldflags
+    ldflags: &ldflags
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.Commit}}
+      - -X main.date={{.Date}}
     goos: *goos
     goarch: *goarch
 

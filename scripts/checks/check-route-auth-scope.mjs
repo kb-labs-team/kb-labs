@@ -46,7 +46,7 @@ const FASTIFY_HTTP_METHODS = new Set([
   'all',
 ]);
 
-const FASTIFY_RECEIVER_PATTERN = /^(?:app|server|fastify|router|instance|srv)$/i;
+const FASTIFY_RECEIVER_PATTERN = /^(?:app|server|fastify|router|instance|srv|scope|postScope)$/i;
 
 /** Exact, reviewable exceptions for intentionally public routes pending inline metadata. */
 export const INTENTIONAL_PUBLIC_ROUTES = Object.freeze([
@@ -54,8 +54,6 @@ export const INTENTIONAL_PUBLIC_ROUTES = Object.freeze([
   Object.freeze({ service: 'state/daemon', method: 'GET', url: '/ready' }),
   Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/health' }),
   Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/ready' }),
-  Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login' }),
-  Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login/cli' }),
 ]);
 
 const INTENTIONAL_PUBLIC_ROUTE_SET = new Set(
@@ -438,6 +436,44 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
   const registryByRouteKey = new Map();
   const declaredRegistryRoutes = [];
   const fastifyRoutes = [];
+
+  // Only fold literal constants visible at the registration. A sibling
+  // plugin's declaration must never supply a path for this plugin.
+  function constantValue(node) {
+    if (!ts.isIdentifier(node)) return node;
+    const matches = declaration => ts.isIdentifier(declaration.name) && declaration.name.text === node.text;
+    for (let scope = node.parent; scope; scope = scope.parent) {
+      if (ts.isFunctionLike(scope) && scope.parameters.some(matches)) return undefined;
+      if (ts.isForOfStatement(scope) && scope.expression !== node && ts.isVariableDeclarationList(scope.initializer) &&
+          scope.initializer.declarations.some(matches)) {
+        return scope.initializer.flags & ts.NodeFlags.Const ? constantValue(scope.expression) : undefined;
+      }
+      if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
+      for (const statement of scope.statements) {
+        if (!ts.isVariableStatement(statement)) continue;
+        const list = statement.declarationList;
+        const declaration = list.declarations.find(matches);
+        if (!declaration) continue;
+        if (!(list.flags & ts.NodeFlags.Const) || declaration.end > node.pos) return undefined;
+        const value = declaration.initializer;
+        return value && ts.isAsExpression(value) ? value.expression : value;
+      }
+    }
+    return undefined;
+  }
+
+  function readRoutePaths(node) {
+    const literal = readStringLiteral(constantValue(node));
+    if (literal !== undefined) return [literal];
+    if (!ts.isTemplateExpression(node) || node.templateSpans.length !== 1) return [];
+    const [span] = node.templateSpans;
+    const prefix = constantValue(span.expression);
+    if (!prefix) return [];
+    const values = ts.isArrayLiteralExpression(prefix) ? prefix.elements : [prefix];
+    return values.map(readStringLiteral).filter(value => value !== undefined)
+      .map(value => node.head.text + value + span.literal.text);
+  }
+
   // A hook only covers following registrations on the same receiver in the
   // same block. Two unrelated plugins frequently both call their server "app".
   const hooksByBlock = new WeakMap();
@@ -530,8 +566,8 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
         }
       }
       if (FASTIFY_HTTP_METHODS.has(propName) && node.arguments.length >= 2) {
-        const url = readStringLiteral(node.arguments[0]);
-        if (url && url.startsWith('/')) {
+        for (const url of readRoutePaths(node.arguments[0])) {
+          if (!url.startsWith('/')) continue;
           const method = propName.toUpperCase();
           const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
           const optionsMeta =
@@ -690,6 +726,12 @@ async function discoverServiceRouteSourceFiles(workspaceRoot, options = {}) {
   return discovered.sort();
 }
 
+function routeService(workspaceRoot, file) {
+  const parts = path.relative(path.join(workspaceRoot, 'services'), file).split(path.sep);
+  const srcIndex = parts.indexOf('src');
+  return srcIndex > 0 ? parts.slice(0, srcIndex).join('/') : parts[0];
+}
+
 /**
  * Check every recognized HTTP route registration under service source trees for explicit
  * auth/public metadata or an inline auth guard. This is separate from the canonical
@@ -710,10 +752,7 @@ export async function checkRouteAuthCoverage(workspaceRoot, options = {}) {
   }
   for (const route of routes) {
     const key = `${route.method} ${route.url}`;
-    const relativeFile = path.relative(path.join(workspaceRoot, 'services'), route.file);
-    const fileParts = relativeFile.split(path.sep);
-    const srcIndex = fileParts.indexOf('src');
-    const service = srcIndex > 0 ? fileParts.slice(0, srcIndex).join('/') : fileParts[0];
+    const service = routeService(workspaceRoot, route.file);
     const serviceRouteKey = `${service} ${key}`;
     if (route.hasAuthMetadata || route.hasAuthGuard || SCOPE_SET.has(route.scope)) continue;
     if (INTENTIONAL_PUBLIC_ROUTE_SET.has(serviceRouteKey) && !foundPublicRoutes.has(serviceRouteKey)) {
@@ -850,6 +889,7 @@ export async function checkWorkspaceRouteAuthScopes(workspaceRoot, options = {})
       const regMatch = globalRegistryMap.get(key);
       const merged = {
         ...route,
+        service: routeService(workspaceRoot, route.file),
         ...(route.scope === undefined && regMatch?.scope !== undefined
           ? { scope: regMatch.scope }
           : {}),

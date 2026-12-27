@@ -307,7 +307,7 @@ export function registerConnectionRoutes(
 
   // ── GET /api/v1/connections ─────────────────────────────────────────────────
 
-  app.get('/api/v1/connections', async (request, reply) => {
+  app.get('/api/v1/connections', { config: { authScope: 'project' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!requireConnectionOperator(auth, reply, securedMode)) {
       return;
@@ -329,7 +329,7 @@ export function registerConnectionRoutes(
 
   // ── POST /api/v1/connections ────────────────────────────────────────────────
 
-  app.post('/api/v1/connections', async (request, reply) => {
+  app.post('/api/v1/connections', { config: { authScope: 'project' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!requireConnectionOperator(auth, reply, securedMode)) {
       return;
@@ -489,7 +489,7 @@ export function registerConnectionRoutes(
 
   app.get<{ Params: { connectionId: string } }>(
     '/api/v1/connections/:connectionId',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const auth = request.authContext;
       if (!requireConnectionOperator(auth, reply, securedMode)) {
         return;
@@ -516,7 +516,7 @@ export function registerConnectionRoutes(
 
   app.post<{ Params: { connectionId: string } }>(
     '/api/v1/connections/:connectionId/rotate',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const auth = request.authContext;
       if (!requireConnectionOperator(auth, reply, securedMode)) {
         return;
@@ -586,7 +586,7 @@ export function registerConnectionRoutes(
 
   app.patch<{ Params: { connectionId: string } }>(
     '/api/v1/connections/:connectionId',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const auth = request.authContext;
       if (!requireConnectionOperator(auth, reply, securedMode)) {
         return;
@@ -701,7 +701,7 @@ export function registerConnectionRoutes(
 
   app.delete<{ Params: { connectionId: string } }>(
     '/api/v1/connections/:connectionId',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const auth = request.authContext;
       if (!requireConnectionOperator(auth, reply, securedMode)) {
         return;
@@ -735,7 +735,7 @@ export function registerConnectionRoutes(
 
   app.get<{ Params: { connectionId: string }; Querystring: { limit?: string } }>(
     '/api/v1/connections/:connectionId/deliveries',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const auth = request.authContext;
       if (!requireConnectionOperator(auth, reply, securedMode)) {
         return;

@@ -1,25 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { CommandFailure } from '@kb-labs/sdk/contracts';
-
-vi.mock('../../../src/core/index.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/core/index.js')>();
-  return {
-    ...actual,
-    SnapshotStore: class SnapshotStoreMock {
-      loadE2eFlakyHistory() {
-        return mockLoadHistory();
-      }
-
-      saveE2eFlaky(...args: Parameters<InstanceType<typeof actual.SnapshotStore>['saveE2eFlaky']>) {
-        return mockSaveE2eFlaky(...args);
-      }
-    },
-    captureGit: vi.fn().mockResolvedValue({ commit: 'abc123', branch: 'main', message: 'test' }),
-  };
-});
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -30,9 +13,10 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
 });
 
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
+import { SnapshotStore } from '../../../src/core/index.js';
 import e2eFlakyCommand from '../../../src/cli/commands/qa-e2e-flaky.js';
 import type { QaE2eFlakyFlags } from '../../../src/cli/commands/flags.js';
-import type { E2eFlakySnapshot } from '@kb-labs/qa/contracts';
+import { PATHS, type E2eFlakySnapshot } from '../../../src/contracts/index.js';
 
 function snap(ts: string, cases: E2eFlakySnapshot['cases']): E2eFlakySnapshot {
   return { kind: 'e2e-flaky', id: ts, timestamp: ts, durationMs: 1000, cases };
@@ -53,19 +37,48 @@ const HISTORY: E2eFlakySnapshot[] = [
   ]),
 ];
 
-let mockLoadHistory = vi.fn(() => HISTORY);
-let mockSaveE2eFlaky = vi.fn();
+const roots: string[] = [];
+
+function makeRoot(seedHistory = false): string {
+  const root = mkdtempSync(join(tmpdir(), 'qa-e2e-flaky-'));
+  roots.push(root);
+  if (seedHistory) {
+    const file = join(root, PATHS.SNAPSHOTS_E2E_FLAKY);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(HISTORY, null, 2), 'utf-8');
+  }
+  return root;
+}
+
+function stubGit(execMock: ReturnType<typeof vi.fn>) {
+  execMock.mockImplementation(async (cmd: string, args: string[]) => {
+    if (cmd === 'git' && args[0] === 'show') {
+      return { ok: true, code: 0, stdout: '[]', stderr: '' };
+    }
+    if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === '--short') {
+      return { ok: true, code: 0, stdout: 'abc123\n', stderr: '' };
+    }
+    if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
+      return { ok: true, code: 0, stdout: 'main\n', stderr: '' };
+    }
+    if (cmd === 'git' && args[0] === 'log') {
+      return { ok: true, code: 0, stdout: 'test\n', stderr: '' };
+    }
+    return { ok: true, code: 0, stdout: '', stderr: '' };
+  });
+}
 
 afterEach(() => {
-  vi.resetAllMocks();
-  mockLoadHistory = vi.fn(() => HISTORY);
-  mockSaveE2eFlaky = vi.fn();
+  while (roots.length > 0) {
+    rmSync(roots.pop()!, { recursive: true, force: true });
+  }
 });
 
 describe('qa:e2e-flaky', () => {
   it('QEF-01: --agent returns a compact overview, not full per-attempt detail', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const cwd = makeRoot(true);
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
 
     const result = await e2eFlakyCommand.execute(ctx as never, mockCLIInput<QaE2eFlakyFlags>({ flags: { agent: true } }));
 
@@ -77,8 +90,9 @@ describe('qa:e2e-flaky', () => {
   });
 
   it('QEF-02: --case drills into full attempt history for one case', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const cwd = makeRoot(true);
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
 
     const result = await e2eFlakyCommand.execute(
       ctx as never,
@@ -92,8 +106,9 @@ describe('qa:e2e-flaky', () => {
   });
 
   it('QEF-03: --case for an unknown case errors with exitCode 1', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const cwd = makeRoot(true);
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
 
     const result = await e2eFlakyCommand.execute(
       ctx as never,
@@ -104,9 +119,10 @@ describe('qa:e2e-flaky', () => {
   });
 
   it('QEF-04: --ingest merges shard flaky-report.json files and saves a snapshot', async () => {
+    const cwd = makeRoot();
     // Mirrors `actions/download-artifact` with merge-multiple: false — each shard's
     // flaky-report.json lands in its own artifact-named subdirectory.
-    const dir = mkdtempSync(join(tmpdir(), 'qa-e2e-flaky-ingest-'));
+    const dir = makeRoot();
     mkdirSync(join(dir, 'flaky-report-gateway-12345'));
     writeFileSync(
       join(dir, 'flaky-report-gateway-12345', 'flaky-report.json'),
@@ -118,74 +134,72 @@ describe('qa:e2e-flaky', () => {
       JSON.stringify([{ suite: 'mcp', spec: 'b.spec.ts', testId: 'B-1', title: 'B-1', outcome: 'passed', attempts: [] }]),
     );
 
-    try {
-      const { ui } = createCapturedUI();
-      const ctx = createMockContext({ ui, cwd: '/project' });
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
+    stubGit(vi.mocked(ctx.api.shell.exec));
 
-      const result = await e2eFlakyCommand.execute(ctx as never, mockCLIInput<QaE2eFlakyFlags>({ flags: { ingest: dir } }));
+    const result = await e2eFlakyCommand.execute(ctx as never, mockCLIInput<QaE2eFlakyFlags>({ flags: { ingest: dir } }));
 
-      expect(result).toBeUndefined();
-      expect(mockSaveE2eFlaky).toHaveBeenCalledOnce();
-      const [cases] = mockSaveE2eFlaky.mock.calls[0] as [Array<{ testId: string }>];
-      expect(cases.map(c => c.testId).sort()).toEqual(['A-1', 'B-1']);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(result).toMatchObject({ kind: 'e2e-flaky', cases: expect.any(Array) });
+    const history = new SnapshotStore(cwd).loadE2eFlakyHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0]!.cases.map(c => c.testId).sort()).toEqual(['A-1', 'B-1']);
   });
 
   it('QEF-05: --sync surfaces a clear error when the ci-data branch does not exist yet', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const cwd = makeRoot();
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
     vi.mocked(ctx.api.shell.exec).mockResolvedValueOnce({ ok: false, code: 1, stdout: '', stderr: 'unknown ref' } as never);
 
     const result = await e2eFlakyCommand.execute(ctx as never, mockCLIInput<QaE2eFlakyFlags>({ flags: { sync: true } }));
 
-    expect(result as CommandFailure).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: 'Flaky report sync failed.', hint: expect.any(String) } });
+    expect(result as CommandFailure).toMatchObject({
+      ok: false,
+      error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: 'Flaky report sync failed.', hint: expect.any(String) },
+    });
   });
 
   it('QEF-06: --sync and --ingest compose — sync runs instead of being silently skipped by ingest', async () => {
-    // --sync performs real mkdirSync/writeFileSync under cwd, so cwd must be a real dir.
-    const cwd = mkdtempSync(join(tmpdir(), 'qa-e2e-flaky-cwd-'));
-    const dir = mkdtempSync(join(tmpdir(), 'qa-e2e-flaky-ingest-'));
+    const cwd = makeRoot();
+    const dir = makeRoot();
     mkdirSync(join(dir, 'flaky-report-gateway-1'));
     writeFileSync(
       join(dir, 'flaky-report-gateway-1', 'flaky-report.json'),
       JSON.stringify([{ suite: 'gw', spec: 'a.spec.ts', testId: 'A-1', title: 'A-1', outcome: 'passed', attempts: [] }]),
     );
 
-    try {
-      const { ui } = createCapturedUI();
-      const ctx = createMockContext({ ui, cwd });
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
+    stubGit(vi.mocked(ctx.api.shell.exec));
 
-      const result = await e2eFlakyCommand.execute(
-        ctx as never,
-        mockCLIInput<QaE2eFlakyFlags>({ flags: { sync: true, ingest: dir } }),
-      );
+    const result = await e2eFlakyCommand.execute(
+      ctx as never,
+      mockCLIInput<QaE2eFlakyFlags>({ flags: { sync: true, ingest: dir } }),
+    );
 
-      expect(result).toBeUndefined();
-      // Both must have run: sync (git fetch) and ingest (saveE2eFlaky) — sync
-      // must not be silently dropped just because --ingest was also passed.
-      expect(ctx.api.shell.exec).toHaveBeenCalledWith('git', ['fetch', 'origin', 'ci-data'], expect.anything());
-      expect(mockSaveE2eFlaky).toHaveBeenCalledOnce();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(cwd, { recursive: true, force: true });
-    }
+    expect(result).toMatchObject({ kind: 'e2e-flaky', cases: expect.any(Array) });
+    // Both must have run: sync (git fetch) and ingest (saved snapshot) — sync
+    // must not be silently dropped just because --ingest was also passed.
+    expect(ctx.api.shell.exec).toHaveBeenCalledWith('git', ['fetch', 'origin', 'ci-data'], expect.anything());
+    const history = new SnapshotStore(cwd).loadE2eFlakyHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0]!.cases.map(c => c.testId)).toEqual(['A-1']);
   });
 
   it('QEF-07: --ingest with no shard files found errors instead of saving an empty snapshot', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'qa-e2e-flaky-ingest-empty-'));
+    const cwd = makeRoot();
+    const dir = makeRoot();
 
-    try {
-      const { ui, captured } = createCapturedUI();
-      const ctx = createMockContext({ ui, cwd: '/project' });
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd });
 
-      const result = await e2eFlakyCommand.execute(ctx as never, mockCLIInput<QaE2eFlakyFlags>({ flags: { ingest: dir } }));
+    const result = await e2eFlakyCommand.execute(ctx as never, mockCLIInput<QaE2eFlakyFlags>({ flags: { ingest: dir } }));
 
-      expect(result as CommandFailure).toMatchObject({ ok: false, error: { message: expect.stringContaining('No flaky-report.json files were found') } });
-      expect(mockSaveE2eFlaky).not.toHaveBeenCalled();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(result as CommandFailure).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('No flaky-report.json files were found') },
+    });
+    expect(new SnapshotStore(cwd).loadE2eFlakyHistory()).toHaveLength(0);
   });
 });

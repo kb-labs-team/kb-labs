@@ -184,7 +184,8 @@ describe('tool approvals and project command permissions', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Allow for project' }));
     await waitFor(() => expect(within(panel).queryByText('git status', { exact: true })).toBeNull());
     fireEvent.click(within(panel).getByRole('button', { name: 'Deny' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Tool approval' })).toBeNull());
+    await waitFor(() => expect(within(panel).queryByText('pwd', { exact: true })).toBeNull());
+    expect(screen.getByRole('region', { name: 'Tool approval' }).className).toContain('containerHidden');
     expect(approvalsFixture.answers.map(answer => (answer.input as { id: string }).id)).toEqual(['first', 'first', 'second']);
   });
 

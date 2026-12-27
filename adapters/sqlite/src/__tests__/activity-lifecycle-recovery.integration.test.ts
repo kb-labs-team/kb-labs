@@ -8,7 +8,7 @@ import {
   ActivityService,
   type ActivityContext,
   type ActivityRecord,
-} from '../../../../core/platform/src/activity.js';
+} from '@kb-labs/sdk/testing';
 import { SqliteDocumentDatabase } from '../document-database.js';
 
 const COLLECTION = 'platform_activity_v1';

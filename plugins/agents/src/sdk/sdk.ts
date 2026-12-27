@@ -220,8 +220,12 @@ export class AgentSDK implements IAgentSDK {
 
   // ── Static factory injection ────────────────────────────────────────────
 
-  static setRunnerFactory(factory: RunnerFactory): void {
+  static setRunnerFactory(factory: RunnerFactory | null): void {
     _runnerFactory = factory;
+  }
+
+  static getRunnerFactory(): RunnerFactory | null {
+    return _runnerFactory;
   }
 
   // ── Extension points ────────────────────────────────────────────────────

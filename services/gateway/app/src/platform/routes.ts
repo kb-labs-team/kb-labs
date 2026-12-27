@@ -245,7 +245,7 @@ export function registerPlatformRoutes(
   app.get(
     ADAPTER_CATALOG_PATH,
     {
-      config: { uxFixture: { validResult: 'error-envelope' } },
+      config: { uxFixture: { validResult: 'error-envelope' }, authScope: 'project' },
       schema: {
         tags: ['Platform'],
         summary: 'List callable platform adapter methods',
@@ -285,7 +285,7 @@ export function registerPlatformRoutes(
   app.post<{ Params: { adapter: string; method: string }; Body: PlatformCallRequest }>(
     '/platform/v1/:adapter/:method',
     {
-      config: { uxFixture: { validResult: 'error-envelope' } },
+      config: { uxFixture: { validResult: 'error-envelope' }, authScope: 'project' },
       schema: {
         tags: ['Platform'],
         summary: 'Invoke a platform adapter method',

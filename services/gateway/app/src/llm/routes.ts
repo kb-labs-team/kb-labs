@@ -74,7 +74,7 @@ export function registerLLMGatewayRoutes(
     : undefined;
 
   // hide: true — can stream SSE (text/event-stream), incompatible with OpenAPI response schema
-  app.post('/api/v1/llm/chat/completions', { config: { ux: 'raw' }, schema: { tags: ['LLM'], summary: 'OpenAI-compatible chat completions', hide: true } }, async (request, reply) => {
+  app.post('/api/v1/llm/chat/completions', { config: { ux: 'raw', authScope: 'project' }, schema: { tags: ['LLM'], summary: 'OpenAI-compatible chat completions', hide: true } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);

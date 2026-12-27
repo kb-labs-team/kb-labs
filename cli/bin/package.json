@@ -60,6 +60,7 @@
   },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",
+    "@kb-labs/marketplace-api": "workspace:*",
     "@kb-labs/marketplace-core": "workspace:*",
     "@types/node": "^24.3.3",
     "esbuild": "^0.28.1",

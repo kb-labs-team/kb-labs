@@ -31,7 +31,7 @@ describe('quality:check-types', () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  it('runs real TypeScript analysis on refresh and returns typed failure with per-package diagnostics', async () => {
+  it('runs real TypeScript analysis on refresh and returns typed failure with per-package diagnostics', { timeout: 30_000 }, async () => {
     ws = createTempWorkspace('kb-quality-check-types-');
     ws.addPackage({
       relDir: 'kb-labs-fixture/packages/sdk',

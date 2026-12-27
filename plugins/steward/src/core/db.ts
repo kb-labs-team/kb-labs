@@ -17,10 +17,10 @@ export async function getDb(): Promise<IDocumentDatabase> {
   return docs;
 }
 
-let ensured = false;
+const ensuredDatabases = new WeakSet<IDocumentDatabase>();
 
 async function ensureCollections(docs: IDocumentDatabase): Promise<void> {
-  if (ensured) {return;}
+  if (ensuredDatabases.has(docs)) {return;}
   await Promise.all([
     docs.ensureCollection(COLLECTIONS.projects, {
       indexes: [{ path: 'name' }, { path: 'status' }],
@@ -47,5 +47,5 @@ async function ensureCollections(docs: IDocumentDatabase): Promise<void> {
       indexes: [{ path: 'name' }],
     }),
   ]);
-  ensured = true;
+  ensuredDatabases.add(docs);
 }

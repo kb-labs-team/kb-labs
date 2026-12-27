@@ -324,7 +324,6 @@ export type {
   JobHandlerDecl,
   JobsConfig,
   CronDecl,
-  JobDecl,
   SetupSpec,
   ErrorSpec,
   PluginRbacDefaultGrant,

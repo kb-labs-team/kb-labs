@@ -78,10 +78,6 @@ const roots = await resolveRoots({ moduleUrl: import.meta.url, startDir: process
 This mode does not require project registration. It looks up project identity
 when available, but never substitutes `platformRoot` for `projectRoot`.
 
-#### `resolveWorkspaceRoot(options)` — deprecated alias
-
-Resolves through the same project registry as `resolveProjectRoot`.
-
 ## 🚀 Quick Start
 
 ### Installation

@@ -1,24 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  listPeople: vi.fn(),
-}));
-
-import { listPeople } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { addPerson } from '../../../src/core/index.js';
 import command from '../../../src/commands/person-list.js';
 
-const mockedListPeople = vi.mocked(listPeople);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedListPeople.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:person.list', () => {
   it('lists every contact', async () => {
-    mockedListPeople.mockResolvedValue([
-      { id: 'per_1', name: 'Ivanov', contacts: [], globalTopics: [], createdAt: 1, updatedAt: 1 },
-    ]);
+    await addPerson({ name: 'Ivanov', contacts: [], globalTopics: [] });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
@@ -29,9 +31,7 @@ describe('steward:person.list', () => {
   });
 
   it('--json emits the raw array', async () => {
-    mockedListPeople.mockResolvedValue([]);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ flags: { json: true } }));
 
@@ -39,11 +39,9 @@ describe('steward:person.list', () => {
   });
 
   it('prints a friendly message with no contacts', async () => {
-    mockedListPeople.mockResolvedValue([]);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
-    const result = await command.execute(ctx, mockCLIInput({ flags: {} }));
+    await command.execute(ctx, mockCLIInput({ flags: {} }));
 
     expect(captured.infos[0]?.message).toMatch(/no contacts/i);
   });

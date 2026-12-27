@@ -1,33 +1,37 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  listEvents: vi.fn(),
-}));
-
-import { listEvents } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { addEvent } from '../../../src/core/index.js';
 import command from '../../../src/commands/event-list.js';
 
-const mockedListEvents = vi.mocked(listEvents);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedListEvents.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:event.list', () => {
   it('reads the history log for a subject', async () => {
-    mockedListEvents.mockResolvedValue([
-      {
-        id: 'evt_1',
-        at: 1700000000000,
-        kind: 'note',
-        subjectType: 'project',
-        subjectId: 'prj_1',
-        text: 'hi',
-        createdAt: 1,
-        updatedAt: 1,
-      },
-    ]);
+    await addEvent({
+      subjectType: 'project',
+      subjectId: 'prj_1',
+      kind: 'note',
+      text: 'hi',
+    });
+    await addEvent({
+      subjectType: 'person',
+      subjectId: 'per_1',
+      kind: 'note',
+      text: 'other',
+    });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
@@ -37,17 +41,11 @@ describe('steward:event.list', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(mockedListEvents).toHaveBeenCalledWith({
-      subjectType: 'project',
-      subjectId: 'prj_1',
-      kind: undefined,
-    });
+    expect(result).toMatchObject([{ subjectType: 'project', subjectId: 'prj_1', text: 'hi' }]);
     expect(captured.chain[0]).toHaveLength(1);
   });
 
   it('prints a friendly message with no events', async () => {
-    mockedListEvents.mockResolvedValue([]);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     await command.execute(ctx, mockCLIInput({ flags: {} }));

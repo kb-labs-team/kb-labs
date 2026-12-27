@@ -199,6 +199,7 @@ export function registerCliAndRecoveryRoutes(
     Body: { code?: string; tenantId?: string; surface?: 'browser' | 'cli' };
   }>('/auth/recover', {
     schema: { tags: ['Auth'], summary: 'Exchange a single-use offline Owner recovery code' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     if (!recoveryTokens) {
       return reply.code(503).send({
@@ -495,10 +496,12 @@ export function registerCliAndRecoveryRoutes(
 
   app.post('/auth/reauthenticate', {
     schema: { tags: ['Auth'], summary: 'Elevate active human session via step-up reauthentication' },
+    config: { authScope: 'self' },
   }, handleReauthenticate);
 
   app.post('/auth/reauthenticate/cli', {
     schema: { tags: ['Auth'], summary: 'Elevate active CLI human session via step-up reauthentication' },
+    config: { authScope: 'self' },
   }, handleReauthenticate);
 
   if (!authTransactions) {
@@ -520,6 +523,7 @@ export function registerCliAndRecoveryRoutes(
     };
   }>('/auth/cli/sso/start', {
     schema: { tags: ['Auth'], summary: 'Initialize RFC 8252 CLI loopback SSO authorization' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     try {
       const body = request.body ?? {};
@@ -619,7 +623,7 @@ export function registerCliAndRecoveryRoutes(
   app.get<{ Querystring: { consentId?: string } }>(
     '/auth/cli/sso/consent',
     {
-      config: { ux: 'raw' },
+      config: { ux: 'raw', authScope: 'self' },
       schema: { tags: ['Auth'], summary: 'Render explicit browser confirmation for CLI SSO', hide: true },
     },
     async (request, reply) => {
@@ -655,6 +659,7 @@ export function registerCliAndRecoveryRoutes(
     '/auth/cli/sso/consent',
     {
       schema: { tags: ['Auth'], summary: 'Approve or deny pending CLI loopback SSO session' },
+      config: { authScope: 'self' },
     },
     async (request, reply) => {
       const authCtx = request.authContext;
@@ -746,6 +751,7 @@ export function registerCliAndRecoveryRoutes(
     };
   }>('/auth/cli/sso/exchange', {
     schema: { tags: ['Auth'], summary: 'Exchange RFC 8252 one-time CLI loopback code + PKCE verifier' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     const body = request.body ?? {};
     const exchangeCode = typeof (body.code ?? body.exchangeCode) === 'string'
@@ -792,6 +798,7 @@ export function registerCliAndRecoveryRoutes(
     '/auth/device/start',
     {
       schema: { tags: ['Auth'], summary: 'Start RFC 8628 headless CLI device authorization' },
+      config: { authScope: 'public' },
     },
     async (request, reply) => {
       if (rateLimiter) {
@@ -857,6 +864,7 @@ export function registerCliAndRecoveryRoutes(
     '/auth/device/approve',
     {
       schema: { tags: ['Auth'], summary: 'Approve or deny an RFC 8628 CLI device code from browser session' },
+      config: { authScope: 'self' },
     },
     async (request, reply) => {
       const authCtx = request.authContext;
@@ -963,6 +971,7 @@ export function registerCliAndRecoveryRoutes(
     '/auth/device/poll',
     {
       schema: { tags: ['Auth'], summary: 'Poll RFC 8628 CLI device authorization status' },
+      config: { authScope: 'public' },
     },
     async (request, reply) => {
       const rawCode = request.body?.deviceCode ?? request.body?.device_code ?? '';
