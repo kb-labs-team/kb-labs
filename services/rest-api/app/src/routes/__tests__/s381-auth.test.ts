@@ -48,8 +48,36 @@ const sampleLog: LogRecord = {
   level: 'info',
   message: 'hello',
   source: 'rest',
+  fields: { requestId: 'req-1', tenantId: 'tenant-a' },
+};
+
+const untaggedLog: LogRecord = {
+  id: 'log-untagged',
+  timestamp: 1700000000010,
+  level: 'info',
+  message: 'untagged secret',
+  source: 'rest',
   fields: { requestId: 'req-1' },
 };
+
+const tenantBLog: LogRecord = {
+  id: 'log-tenant-b',
+  timestamp: 1700000000020,
+  level: 'info',
+  message: 'tenant b secret',
+  source: 'rest',
+  fields: { requestId: 'req-1', tenantId: 'tenant-b' },
+};
+
+const syntheticKbToken = ['kbl', 'pat', 'abcdefghijklmnop1234'].join('_');
+const syntheticRuntimeToken = ['kbrt', 'abcdefghijklmnopqrstuv'].join('_');
+const syntheticJwt = [
+  ['eyJ', 'hbGciOiJIUzI1NiJ9'].join(''),
+  ['eyJ', 'zdWIiOiIxMjM0NTY3ODkwIn0'].join(''),
+  'signature_segment_123456',
+].join('.');
+const syntheticBearer = ['Bearer', syntheticJwt].join(' ');
+const syntheticDbUri = ['postgres://', 'admin:secret', '@db.internal.com:5432/app'].join('');
 
 describe('REST platform config and logs auth guards (S-381.2)', () => {
   let app: FastifyInstance;
@@ -207,5 +235,198 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
       headers: ownerHeaders,
     });
     expect(res.statusCode).toBe(200);
+  });
+
+  // case: S-381.2
+  it('excludes untagged and cross-tenant logs across all secured log endpoints', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    const mixedLogs = [sampleLog, untaggedLog, tenantBLog];
+    mockLogs.query = vi.fn().mockResolvedValue({
+      logs: mixedLogs,
+      total: mixedLogs.length,
+      hasMore: false,
+      source: 'buffer',
+    });
+    mockLogs.getById = vi.fn(async (id: string) => mixedLogs.find((rec) => rec.id === id) ?? null);
+
+    let streamCallback: ((log: LogRecord) => void) | undefined;
+    mockLogs.subscribe = vi.fn((cb: (log: LogRecord) => void) => {
+      streamCallback = cb;
+      return () => {};
+    });
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs',
+      headers: operatorHeaders,
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['log-1']);
+    expect(listRes.json().data.total).toBe(1);
+
+    const untaggedById = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs/log-untagged',
+      headers: operatorHeaders,
+    });
+    expect(untaggedById.statusCode).toBe(404);
+
+    const crossTenantById = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs/log-tenant-b',
+      headers: operatorHeaders,
+    });
+    expect(crossTenantById.statusCode).toBe(404);
+
+    const untaggedRelated = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs/log-untagged/related',
+      headers: operatorHeaders,
+    });
+    expect(untaggedRelated.statusCode).toBe(404);
+
+    const crossTenantRelated = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs/log-tenant-b/related',
+      headers: operatorHeaders,
+    });
+    expect(crossTenantRelated.statusCode).toBe(404);
+
+    const ownRelated = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs/log-1/related',
+      headers: operatorHeaders,
+    });
+    expect(ownRelated.statusCode).toBe(200);
+    expect(ownRelated.json().data.logs).toHaveLength(0);
+
+    const sumRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/logs/summarize',
+      headers: operatorHeaders,
+      payload: {},
+    });
+    expect(sumRes.statusCode).toBe(200);
+    expect(sumRes.json().data.summary.total).toBe(1);
+
+    const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    const abort = new AbortController();
+    try {
+      const response = await fetch(`${origin}/api/v1/logs/stream`, {
+        headers: operatorHeaders,
+        signal: abort.signal,
+      });
+      expect(response.status).toBe(200);
+      expect(mockLogs.subscribe).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({ tenantId: 'tenant-a' }),
+      );
+      streamCallback?.(untaggedLog);
+      streamCallback?.(tenantBLog);
+      streamCallback?.(sampleLog);
+
+      const reader = response.body!.getReader();
+      const { value } = await reader.read();
+      const chunk = new TextDecoder().decode(value);
+      expect(chunk).toContain('log-1');
+      expect(chunk).not.toContain('log-untagged');
+      expect(chunk).not.toContain('log-tenant-b');
+    } finally {
+      abort.abort();
+    }
+  });
+
+  // case: S-381.2
+  it('clamps GET /api/v1/logs?limit=99999 to 1000', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/logs?limit=99999',
+      headers: operatorHeaders,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(mockLogs.query).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'tenant-a' }),
+      expect.objectContaining({ limit: 1000 }),
+    );
+  });
+
+  // case: S-381.2
+  it('redacts secrets one-way in /api/v1/logs/summarize prompt, topErrors, fallback summary, and aiSummary', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    const secretLogs: LogRecord[] = [
+      {
+        id: 'err-1',
+        timestamp: 1700000000000,
+        level: 'error',
+        message: `Auth failed token=${syntheticKbToken} db=${syntheticDbUri}`,
+        source: 'rest',
+        fields: {
+          tenantId: 'tenant-a',
+          err: `Header ${syntheticBearer}`,
+        },
+      },
+      {
+        id: 'err-2',
+        timestamp: 1700000000001,
+        level: 'error',
+        message: `Auth failed token=${syntheticRuntimeToken} db=${syntheticDbUri}`,
+        source: 'rest',
+        fields: {
+          tenantId: 'tenant-a',
+          error: { stack: `Error: boom ${syntheticJwt}\n at fn (a.ts:1:1)` },
+        },
+      },
+    ];
+    mockLogs.query = vi.fn().mockResolvedValue({
+      logs: secretLogs,
+      total: secretLogs.length,
+      hasMore: false,
+      source: 'buffer',
+    });
+
+    const llmSpy = vi.fn().mockResolvedValue({
+      content: `Echoed ${syntheticKbToken} and ${syntheticJwt} and ${syntheticDbUri}`,
+    });
+    vi.spyOn(platform, 'llm', 'get').mockReturnValue({ complete: llmSpy } as unknown as typeof platform.llm);
+
+    const llmRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/logs/summarize',
+      headers: operatorHeaders,
+      payload: { question: `Why did ${syntheticKbToken} fail?` },
+    });
+    expect(llmRes.statusCode).toBe(200);
+    const sentPrompt = String(llmSpy.mock.calls[0]?.[0] ?? '');
+    for (const secret of [syntheticKbToken, syntheticRuntimeToken, syntheticJwt, 'admin:secret']) {
+      expect(sentPrompt).not.toContain(secret);
+      expect(llmRes.body).not.toContain(secret);
+    }
+    expect(sentPrompt).toContain('[REDACTED:kb-labs-token]');
+    expect(sentPrompt).toContain('[REDACTED:kb-runtime-token]');
+    expect(sentPrompt).toContain('[REDACTED:auth-header-token]');
+    expect(sentPrompt).toContain('[REDACTED:jwt]');
+    expect(sentPrompt).toContain('[REDACTED:postgres-uri]');
+    expect(llmRes.json().data.summary.stats.topErrors).toEqual([
+      { message: 'Auth failed token=[REDACTED:kb-labs-token] db=[REDACTED:postgres-uri]', count: 1 },
+      { message: 'Auth failed token=[REDACTED:kb-runtime-token] db=[REDACTED:postgres-uri]', count: 1 },
+    ]);
+    expect(llmRes.json().data.aiSummary).toBe(
+      'Echoed [REDACTED:kb-labs-token] and [REDACTED:jwt] and [REDACTED:postgres-uri]',
+    );
+
+    vi.spyOn(platform, 'llm', 'get').mockReturnValue(undefined as unknown as typeof platform.llm);
+    const fallbackRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/logs/summarize',
+      headers: operatorHeaders,
+      payload: { question: `Fallback ${syntheticRuntimeToken}` },
+    });
+    expect(fallbackRes.statusCode).toBe(200);
+    for (const secret of [syntheticKbToken, syntheticRuntimeToken, syntheticJwt, 'admin:secret']) {
+      expect(fallbackRes.body).not.toContain(secret);
+    }
+    expect(fallbackRes.json().data.aiSummary).toContain('[REDACTED:kb-labs-token]');
+    expect(fallbackRes.json().data.aiSummary).toContain('[REDACTED:postgres-uri]');
   });
 });
