@@ -3984,11 +3984,6 @@
 
 #### Unit tests
 
-**`plugins/commit/src/core/contained-path.test.ts`**
-
-- **contained-path**
-  - allows normal relative files inside scope and rejects traversal, symlinks, and .git/
-
 **`plugins/commit/tests/build-layout.test.ts`**
 
 - **commit build inputs**
@@ -4046,6 +4041,11 @@
   - CR-06: --dry-run with no changes returns an empty preview
   - missing LLM adapter fails with the typed adapter error
   - propagates AdapterCredentialsMissingError from LLM adapter
+
+**`plugins/commit/tests/contained-path.test.ts`**
+
+- **contained-path**
+  - allows normal relative files inside scope and rejects traversal, symlinks, and .git/
 
 **`plugins/commit/tests/contracts/contracts.manifest.test.ts`**
 
