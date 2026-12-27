@@ -1,0 +1,118 @@
+{
+  "schema": "kb.test-pyramid-baseline/1",
+  "note": "Shrink-only baseline of pre-existing uncovered plugin CLI command files. Never add new entries; remove entries as handler tests are added.",
+  "entries": {
+    "plugins/agents": [
+      "diff.ts",
+      "history.ts",
+      "rollback.ts",
+      "run.ts",
+      "slash.ts",
+      "trace-context.ts",
+      "trace-event-normalizer.ts",
+      "trace-filter.ts",
+      "trace-iteration.ts",
+      "trace-stats.ts"
+    ],
+    "plugins/analytics": [
+      "events.ts",
+      "overview.ts",
+      "project-flags.ts"
+    ],
+    "plugins/commit": [
+      "generate.ts",
+      "push.ts"
+    ],
+    "plugins/devlink": [
+      "backups.ts",
+      "plan.ts",
+      "status.ts"
+    ],
+    "plugins/finops": [
+      "anomalies.ts",
+      "ci.ts",
+      "due.ts",
+      "paid.ts",
+      "status.ts",
+      "sync.ts"
+    ],
+    "plugins/infra-worker": [
+      "capture-snapshot.ts",
+      "prepare-infra.ts",
+      "restore-snapshot.ts"
+    ],
+    "plugins/marketplace-registry": [
+      "auth-login.ts",
+      "auth-logout.ts",
+      "auth-status.ts"
+    ],
+    "plugins/mind": [
+      "reindex.ts",
+      "status.ts",
+      "sync-add.ts",
+      "sync-list.ts",
+      "sync-status.ts",
+      "sync-update.ts"
+    ],
+    "plugins/ops": [
+      "backup-inspect.ts",
+      "collect.ts",
+      "container-inspect.ts",
+      "container-list.ts",
+      "container-logs.ts",
+      "diagnose.ts",
+      "diff.ts",
+      "history.ts",
+      "resources-breakdown.ts",
+      "status.ts"
+    ],
+    "plugins/preview": [
+      "list.ts",
+      "start.ts",
+      "stop.ts"
+    ],
+    "plugins/qa": [
+      "baseline-diff.ts",
+      "baseline-status.ts",
+      "qa-cases-list.ts",
+      "qa-cases-utils.ts",
+      "qa-check.ts",
+      "qa-ci-evidence-capture.ts",
+      "qa-ci-evidence-sync.ts",
+      "qa-gate.ts",
+      "qa-history.ts",
+      "qa-regressions.ts",
+      "qa-run.ts",
+      "qa-stats.ts",
+      "qa-trends.ts"
+    ],
+    "plugins/quality": [
+      "build-order.ts",
+      "check-builds.ts",
+      "check-tests.ts",
+      "check-types.ts",
+      "context.ts",
+      "coupling.ts",
+      "cycles.ts",
+      "dead-code.ts",
+      "gate.ts",
+      "health.ts",
+      "history.ts",
+      "visualize.ts"
+    ],
+    "plugins/release": [
+      "plan.ts",
+      "publish.ts",
+      "run.ts",
+      "runs-list.ts",
+      "train/dry-run.ts",
+      "train/plan.ts",
+      "train/resume.ts",
+      "train/run.ts",
+      "verify.ts",
+      "versions-list.ts",
+      "versions-smoke.ts",
+      "versions-sync.ts"
+    ]
+  }
+}
