@@ -21,6 +21,7 @@ import {
   type TrustGrantMode,
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import type { RegistryCatalogPackage, ScopeContext } from '@kb-labs/marketplace-contracts';
 import {
   requireMarketplaceReadIdentity,
   requireMarketplaceTrustIdentity,
@@ -345,17 +346,98 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       });
     }
 
-    const scopeCtx = {
+    const scopeCtx: ScopeContext = {
       scope: body.scope,
       ...(body.projectRoot ? { projectRoot: body.projectRoot } : {}),
     };
-    const permissions = body.permissions !== undefined
-      ? body.permissions
-      : body.permissionsFingerprint === undefined
-        ? await resolveAuthoritativeInstalledPermissions(server.marketplace, scopeCtx, body.id)
-        : undefined;
-    const permissionsFingerprint = body.permissionsFingerprint
-      ?? computePermissionsFingerprint(permissions);
+    const svc = server.marketplace as unknown as {
+      getEntry?: (ctx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
+      list?: (ctx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
+    };
+    let installedEntry: Record<string, unknown> | null = null;
+    if (typeof svc.getEntry === 'function') {
+      installedEntry = await svc.getEntry(scopeCtx, body.id).catch(() => null);
+    } else if (typeof svc.list === 'function') {
+      const entries = await svc.list(scopeCtx).catch(() => []);
+      installedEntry = entries.find((item) => item.id === body.id) ?? null;
+    }
+
+    let catalogPkg: RegistryCatalogPackage | null = null;
+    let catalogPermissions: unknown = undefined;
+    if (body.source === 'registry') {
+      const specForLookup = body.version ? `${body.id}@${body.version}` : body.id;
+      const lookup = await lookupCatalogPackageForSpec(server.marketplace, specForLookup);
+      if (lookup.status === 'transport-error') {
+        return reply.code(502).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_TRANSPORT_FAILED', {
+            details: { package: body.id, scope: body.scope },
+          }),
+        });
+      }
+      if (lookup.status === 'ambiguous') {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'id', candidates: lookup.matches.join(', ') },
+            message: `Package identity "${body.id}" is ambiguous in the Registry. Specify a scoped identity.`,
+          }),
+        });
+      }
+      if (lookup.status === 'found') {
+        catalogPkg = lookup.pkg;
+        const targetVer = catalogPkg.versions.find((v) => v.version === body.version);
+        if (!targetVer) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'version' },
+              message: `Version "${body.version}" of "${body.id}" was not found in the Registry.`,
+            }),
+          });
+        }
+        catalogPermissions = targetVer.meta?.permissions ?? catalogPkg.meta.permissions;
+      }
+    }
+
+    let permissionsFingerprint: string;
+    const isRequestedVersionInstalled = installedEntry !== null
+      && (body.source !== 'registry' || installedEntry.version === body.version);
+    if (isRequestedVersionInstalled || catalogPermissions !== undefined) {
+      const authoritativePermissions = isRequestedVersionInstalled
+        ? await resolveAuthoritativeInstalledPermissions(server.marketplace, scopeCtx, body.id, catalogPkg)
+        : catalogPermissions;
+      const authoritativeFingerprint = computePermissionsFingerprint(authoritativePermissions);
+      const fingerprintMismatch = body.permissionsFingerprint !== undefined
+        && body.permissionsFingerprint !== authoritativeFingerprint;
+      const permissionsMismatch = body.permissions !== undefined
+        && computePermissionsFingerprint(body.permissions) !== authoritativeFingerprint;
+      if (fingerprintMismatch || permissionsMismatch) {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+            details: {
+              packageId: body.id,
+              permissionsFingerprint: authoritativeFingerprint,
+            },
+            message: 'Requested trust permissions do not match the authoritative package permissions.',
+          }),
+        });
+      }
+      permissionsFingerprint = authoritativeFingerprint;
+    } else {
+      if (body.permissions === undefined && body.permissionsFingerprint === undefined) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'permissions' },
+            message: 'Trust grants for uninstalled packages require explicit permissions or permissionsFingerprint.',
+          }),
+        });
+      }
+      permissionsFingerprint = body.permissionsFingerprint
+        ?? computePermissionsFingerprint(body.permissions);
+    }
 
     const platformRoot = server.marketplace.getPlatformRoot();
     const relativeBase = body.scope === 'project' && body.projectRoot

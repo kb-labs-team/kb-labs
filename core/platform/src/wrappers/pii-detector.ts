@@ -80,6 +80,10 @@ const BUILTIN_PATTERNS: Record<PIIPatternCategory, PIIPatternDef[]> = {
     { name: 'anthropic-key', pattern: /sk-ant-[A-Za-z0-9_-]{20,}/g },
     { name: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/g },
     { name: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{36}\b/g },
+    { name: 'kb-labs-token', pattern: /\bkbl_[a-z0-9]+_[A-Za-z0-9_-]{12,}\b/g },
+    { name: 'kb-runtime-token', pattern: /\bkbrt_[A-Za-z0-9_-]{16,}\b/g },
+    { name: 'auth-header-token', pattern: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}(?![A-Za-z0-9._~+/=-])/gi },
+    { name: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
     { name: 'generic-token', pattern: /(?:api[_-]?key|access[_-]?token|auth[_-]?token|bearer[_-]?token|secret[_-]?key)[^\n"']{0,20}["'\s=:]+([A-Za-z0-9_\-./+]{32,})/gi },
   ],
   'connection-string': [
@@ -95,6 +99,19 @@ const BUILTIN_PATTERNS: Record<PIIPatternCategory, PIIPatternDef[]> = {
 const DEFAULT_CATEGORIES: PIIPatternCategory[] = [
   'email', 'phone', 'ip', 'ssh-key', 'api-key', 'connection-string', 'password',
 ];
+
+export const IRREVERSIBLE_SECRET_CATEGORIES: readonly PIIPatternCategory[] = [
+  'api-key',
+  'ssh-key',
+  'connection-string',
+  'password',
+];
+
+export const IRREVERSIBLE_SECRET_PATTERN_NAMES: ReadonlySet<string> = new Set(
+  IRREVERSIBLE_SECRET_CATEGORIES.flatMap((category) =>
+    BUILTIN_PATTERNS[category].map((def) => def.name),
+  ),
+);
 
 // ── RegexPIIDetector ─────────────────────────────────────────────────────────
 
@@ -155,8 +172,8 @@ export class RegexPIIDetector implements IPIIDetector {
       }
     }
 
-    // Sort by position (for stable replacement order)
-    matches.sort((a, b) => a.start - b.start);
+    // Sort by position (longest match first on ties for stable replacement order)
+    matches.sort((a, b) => a.start - b.start || b.end - a.end);
     return matches;
   }
 
@@ -205,4 +222,39 @@ export class RegexPIIDetector implements IPIIDetector {
     }
     return result;
   }
+}
+
+// ── One-way secret redaction ─────────────────────────────────────────────────
+
+const SECRET_REDACTION_DETECTOR = new RegexPIIDetector({
+  patterns: [...IRREVERSIBLE_SECRET_CATEGORIES],
+});
+
+/**
+ * Replace secret-category matches one-way with `[REDACTED:<pattern-name>]`.
+ * Non-secret PII (email, phone, ip) is left untouched.
+ */
+export function redactSecretsOneWay(text: string): string {
+  if (!text) {
+    return text;
+  }
+
+  const matches = SECRET_REDACTION_DETECTOR.detect(text);
+  if (matches.length === 0) {
+    return text;
+  }
+
+  let result = '';
+  let lastEnd = 0;
+
+  for (const match of matches) {
+    if (match.start < lastEnd) {
+      continue;
+    }
+    result += text.slice(lastEnd, match.start) + `[REDACTED:${match.name}]`;
+    lastEnd = match.end;
+  }
+
+  result += text.slice(lastEnd);
+  return result;
 }

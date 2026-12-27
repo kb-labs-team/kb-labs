@@ -152,6 +152,11 @@ export type {
   PIIRedactionConfig,
   PIIRedactionMode,
 } from "./wrappers/pii-redaction-llm.js";
+export {
+  IRREVERSIBLE_SECRET_CATEGORIES,
+  IRREVERSIBLE_SECRET_PATTERN_NAMES,
+  redactSecretsOneWay,
+} from "./wrappers/pii-detector.js";
 
 // Analytics wrappers
 export { AnalyticsLLM } from "./wrappers/analytics-llm.js";

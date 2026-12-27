@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 
 const gateway = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FRESH_HOST_JOURNEY === '1'
@@ -132,7 +133,9 @@ test('supports explicit Trust this version, live dev path, and Revoke lifecycle 
   await openMarketplace(page)
   const testId = '@kb-labs/e2e-trust-check'
   const sha = 'a'.repeat(64)
+  const headers = await buildStudioMutationHeaders(page, gateway)
   const grantRes = await page.request.post(`${gateway}/api/v1/marketplace/trust/grant`, {
+    headers,
     data: {
       id: testId,
       kind: 'plugin',
@@ -156,6 +159,7 @@ test('supports explicit Trust this version, live dev path, and Revoke lifecycle 
     await expect(page.getByText(testId).first()).toBeVisible()
   } finally {
     const revokeRes = await page.request.post(`${gateway}/api/v1/marketplace/trust/revoke`, {
+      headers,
       data: { id: testId, kind: 'plugin', scope: 'project', projectId: projectAId },
     })
     expect(revokeRes.status()).toBe(200)
@@ -164,7 +168,9 @@ test('supports explicit Trust this version, live dev path, and Revoke lifecycle 
 
 test('blocks permission expansion until approved via authoritative PermissionDiffGate @S-433.6', async ({ page }) => {
   await openMarketplace(page)
+  const headers = await buildStudioMutationHeaders(page, gateway)
   const planRes = await page.request.post(`${gateway}/api/v1/marketplace/packages/plan`, {
+    headers,
     data: {
       canonicalId: '@kb-labs/e2e-perm-check',
       kind: 'plugin',
@@ -182,6 +188,7 @@ test('blocks permission expansion until approved via authoritative PermissionDif
   expect(plan.data.addedPermissions).toContain('fs.read:**/*')
 
   const blocked = await page.request.post(`${gateway}/api/v1/marketplace/packages/update`, {
+    headers,
     data: {
       scope: 'platform',
       packageIds: ['@kb-labs/e2e-perm-check'],

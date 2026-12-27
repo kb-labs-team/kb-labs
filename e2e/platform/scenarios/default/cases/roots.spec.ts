@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { projectRest } from '@kb-labs/e2e-shared/project-rest.js'
-import { loginAdmin } from '@kb-labs/e2e-shared/auth.js'
+import { csrfHeadersFromContext, loginAdmin } from '@kb-labs/e2e-shared/auth.js'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
 
 const analyticsPluginId = '@kb-labs/e2e-analytics-emitter'
@@ -43,7 +43,9 @@ async function unregisterProjectAtPath(request: Parameters<typeof loginAdmin>[0]
   const body = await listed.json() as { data?: Array<{ id?: string; path?: string }> }
   const ids = (body.data ?? []).flatMap(project => project.path === path && project.id ? [project.id] : [])
   for (const id of ids) {
-    const removed = await request.delete(`${GATEWAY}/api/v1/projects/${encodeURIComponent(id)}`)
+    const removed = await request.delete(`${GATEWAY}/api/v1/projects/${encodeURIComponent(id)}`, {
+      headers: await csrfHeadersFromContext(request),
+    })
     expect(removed.status()).toBe(200)
   }
 }
@@ -67,7 +69,10 @@ test('ROOT-03: project-local plugin overrides the platform Marketplace copy', as
 
   await unregisterProjectAtPath(request, projectPath)
   try {
-    const added = await request.post(`${GATEWAY}/api/v1/projects`, { data: { path: projectPath } })
+    const added = await request.post(`${GATEWAY}/api/v1/projects`, {
+      headers: await csrfHeadersFromContext(request),
+      data: { path: projectPath },
+    })
     expect(added.status()).toBe(201)
     const addedBody = await added.json() as { data?: { id?: string; path?: string } }
     expect(typeof addedBody.data?.id).toBe('string')
