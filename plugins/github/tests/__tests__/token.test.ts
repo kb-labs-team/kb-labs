@@ -177,7 +177,7 @@ describe('resolveGithubToken', () => {
         method: 'POST',
         headers: expect.objectContaining({
           Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
+          'X-GitHub-Api-Version': '2026-03-10',
           Authorization: expect.stringMatching(/^Bearer eyJ/),
         }),
       }),
@@ -239,7 +239,7 @@ describe('resolveGithubToken', () => {
     const hdrs = await buildGithubHeaders({ json: true });
     expect(hdrs).toEqual({
       Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
+      'X-GitHub-Api-Version': '2026-03-10',
       'Content-Type': 'application/json',
       Authorization: 'Bearer bot-tok',
     });

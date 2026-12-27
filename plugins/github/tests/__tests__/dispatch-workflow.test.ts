@@ -43,7 +43,7 @@ describe('dispatch-workflow handler', () => {
       'https://api.github.com/repos/acme/myrepo/actions/workflows/release.yml/dispatches',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ ref: 'master', inputs: { version: '2.122.0' } }),
+        body: JSON.stringify({ ref: 'master', return_run_details: true, inputs: { version: '2.122.0' } }),
       }),
     );
   });
