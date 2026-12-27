@@ -24,7 +24,8 @@
     },
     "./sandbox/esm-loader-hooks": {
       "types": "./dist/sandbox/esm-loader-hooks.d.ts",
-      "import": "./dist/sandbox/esm-loader-hooks.js"
+      "import": "./dist/sandbox/esm-loader-hooks.js",
+      "require": "./dist/sandbox/esm-loader-hooks.js"
     }
   },
   "files": [
