@@ -32,7 +32,9 @@ interface LogAccessScope {
 }
 
 function resolveLogAccessScope(request: FastifyRequest): LogAccessScope {
-  const secured = Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === "true";
+  const secured = Boolean(process.env.GATEWAY_INTERNAL_SECRET)
+    || process.env.KB_SECURED_MODE === "true"
+    || process.env.KB_TOPOLOGY === "secured";
   const runtimeProjectId = process.env.KB_PROJECT_ID?.trim() || undefined;
   if (!secured) {
     return {
@@ -1416,6 +1418,31 @@ export async function registerLogRoutes(
             node: "nodeId",
           };
 
+          const redactLogForSummary = (log: FrontendLogRecord): FrontendLogRecord => {
+            const redacted: FrontendLogRecord = {
+              ...log,
+              msg: redactSecretsOneWay(log.msg),
+            };
+            for (const key of ["err", "error"] as const) {
+              const rawErr = redacted[key];
+              if (typeof rawErr === "string") {
+                redacted[key] = redactSecretsOneWay(rawErr);
+              } else if (rawErr && typeof rawErr === "object" && !Array.isArray(rawErr)) {
+                const errObj = rawErr as Record<string, unknown>;
+                redacted[key] = {
+                  ...errObj,
+                  ...(typeof errObj.message === "string"
+                    ? { message: redactSecretsOneWay(errObj.message) }
+                    : {}),
+                  ...(typeof errObj.stack === "string"
+                    ? { stack: redactSecretsOneWay(errObj.stack) }
+                    : {}),
+                };
+              }
+            }
+            return redacted;
+          };
+
           const groupMap = new Map<string, FrontendLogRecord[]>();
           for (const log of filteredLogs) {
             const fieldName = fieldMap[groupBy] || groupBy;
@@ -1423,7 +1450,7 @@ export async function registerLogRoutes(
             if (!groupMap.has(key)) {
               groupMap.set(key, []);
             }
-            groupMap.get(key)!.push(log);
+            groupMap.get(key)!.push(redactLogForSummary(log));
           }
           groups = Object.fromEntries(groupMap.entries());
         }

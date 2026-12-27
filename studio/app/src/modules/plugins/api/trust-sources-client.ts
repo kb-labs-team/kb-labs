@@ -3,6 +3,8 @@
  * and authoritative PermissionDiffGate preflight (`S-433`, `S-434.1`).
  */
 
+import { getCsrfHeaders } from '@/auth/http-client';
+
 export type TrustTier = 'official' | 'verified-org' | 'community' | 'trusted-local' | 'untrusted';
 
 export interface MarketplaceTrustGrantRecord {
@@ -44,8 +46,6 @@ export interface PermissionPlanResult {
   permissionsFingerprint: string;
   requiresApproval: boolean;
 }
-
-import { getCsrfHeaders } from '@/auth/http-client';
 
 const API_BASE = '/api/v1/marketplace';
 

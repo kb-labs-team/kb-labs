@@ -386,16 +386,25 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       }
       if (lookup.status === 'found') {
         catalogPkg = lookup.pkg;
-        const targetVer = catalogPkg.versions.find((v) => v.version === body.version)
-          ?? catalogPkg.versions.find((v) => v.version === catalogPkg!.meta.version)
-          ?? catalogPkg.versions[0];
-        catalogPermissions = targetVer?.meta?.permissions ?? catalogPkg.meta.permissions;
+        const targetVer = catalogPkg.versions.find((v) => v.version === body.version);
+        if (!targetVer) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              details: { field: 'version' },
+              message: `Version "${body.version}" of "${body.id}" was not found in the Registry.`,
+            }),
+          });
+        }
+        catalogPermissions = targetVer.meta?.permissions ?? catalogPkg.meta.permissions;
       }
     }
 
     let permissionsFingerprint: string;
-    if (installedEntry !== null || catalogPermissions !== undefined) {
-      const authoritativePermissions = installedEntry !== null
+    const isRequestedVersionInstalled = installedEntry !== null
+      && (body.source !== 'registry' || installedEntry.version === body.version);
+    if (isRequestedVersionInstalled || catalogPermissions !== undefined) {
+      const authoritativePermissions = isRequestedVersionInstalled
         ? await resolveAuthoritativeInstalledPermissions(server.marketplace, scopeCtx, body.id, catalogPkg)
         : catalogPermissions;
       const authoritativeFingerprint = computePermissionsFingerprint(authoritativePermissions);

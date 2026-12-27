@@ -84,6 +84,7 @@ describe('HostStore', () => {
     expect(storedRows[0]?.token.startsWith(HOST_TOKEN_HASH_PREFIX)).toBe(true);
     expect(storedRows[0]?.token).not.toContain(rawToken);
 
+    await expect(store.resolveToken(storedRows[0]!.token)).resolves.toBeNull();
     await expect(store.resolveToken(rawToken)).resolves.toEqual({
       hostId: 'host-1',
       namespaceId: 'ns-1',

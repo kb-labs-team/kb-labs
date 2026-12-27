@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 
 const gateway = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FRESH_HOST_JOURNEY === '1'
@@ -27,12 +28,6 @@ async function openMarketplace(page: Page) {
   await page.goto(`${gateway}/marketplace`)
   await page.evaluate(id => localStorage.setItem('kb-studio-active-project', id), projectAId!)
   await page.reload()
-}
-
-async function csrfHeaders(page: Page): Promise<Record<string, string>> {
-  const cookies = await page.context().cookies()
-  const csrf = cookies.find(c => c.name === 'kb_csrf')?.value
-  return csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}
 }
 
 test('hides Marketplace from ordinary users while preserving personal plugin settings @S-431.1', async ({ page }) => {
@@ -138,7 +133,7 @@ test('supports explicit Trust this version, live dev path, and Revoke lifecycle 
   await openMarketplace(page)
   const testId = '@kb-labs/e2e-trust-check'
   const sha = 'a'.repeat(64)
-  const headers = await csrfHeaders(page)
+  const headers = await buildStudioMutationHeaders(page, gateway)
   const grantRes = await page.request.post(`${gateway}/api/v1/marketplace/trust/grant`, {
     headers,
     data: {
@@ -173,7 +168,7 @@ test('supports explicit Trust this version, live dev path, and Revoke lifecycle 
 
 test('blocks permission expansion until approved via authoritative PermissionDiffGate @S-433.6', async ({ page }) => {
   await openMarketplace(page)
-  const headers = await csrfHeaders(page)
+  const headers = await buildStudioMutationHeaders(page, gateway)
   const planRes = await page.request.post(`${gateway}/api/v1/marketplace/packages/plan`, {
     headers,
     data: {

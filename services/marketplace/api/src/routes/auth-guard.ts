@@ -44,7 +44,12 @@ export function requirePlatformSettingsWrite(
 ): boolean {
   if (rejectCrossOrigin(headers, reply)) { return false; }
   const permission = PERMISSIONS.PLATFORM_SETTINGS_WRITE;
-  const identity = readForwardedIdentity(headers, process.env.GATEWAY_INTERNAL_SECRET);
+  const secret = process.env.GATEWAY_INTERNAL_SECRET;
+  if (!secret && isSecuredTopology()) {
+    rejectMissingInternalSecret(reply);
+    return false;
+  }
+  const identity = readForwardedIdentity(headers, secret);
   if (
     identity.kind === 'identity' &&
     !isDisallowedSource(identity.auth.source) &&

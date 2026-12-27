@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 import { access, mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
@@ -53,7 +54,8 @@ async function cleanupProjects(page: import('@playwright/test').Page, root: stri
       const rel = relative(root, project.path)
       return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith(sep))
     }).map((project) => project.id)
-    await Promise.all(ownedIds.map((id) => page.request.delete(`${GATEWAY}/api/v1/projects/${encodeURIComponent(id)}`).catch(() => undefined)))
+    const headers = await buildStudioMutationHeaders(page, GATEWAY, { json: false })
+    await Promise.all(ownedIds.map((id) => page.request.delete(`${GATEWAY}/api/v1/projects/${encodeURIComponent(id)}`, { headers }).catch(() => undefined)))
   }
 }
 

@@ -394,7 +394,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
       method: 'POST',
       url: '/api/v1/logs/summarize',
       headers: operatorHeaders,
-      payload: { question: `Why did ${syntheticKbToken} fail?` },
+      payload: { question: `Why did ${syntheticKbToken} fail?`, groupBy: 'plugin' },
     });
     expect(llmRes.statusCode).toBe(200);
     const sentPrompt = String(llmSpy.mock.calls[0]?.[0] ?? '');

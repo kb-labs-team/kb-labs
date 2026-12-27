@@ -496,11 +496,11 @@ export class McpOAuthService {
     let actorCount = 0;
     let tenantCount = 0;
     for (const entry of this.states.values()) {
-      if (entry.actorId === actorId) {
-        actorCount += 1;
-      }
       if (entry.identity.tenantId === tenantId) {
         tenantCount += 1;
+        if (entry.actorId === actorId) {
+          actorCount += 1;
+        }
       }
     }
     if (actorCount >= maxPerActor) {
