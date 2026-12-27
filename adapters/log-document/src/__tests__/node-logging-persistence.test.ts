@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSqliteDocumentDatabase } from '@kb-labs/adapters-sqlite';
 import { DocumentLogPersistence, encodeLogDedupKey } from '../index.js';
 import type { LogRecord } from '@kb-labs/sdk/adapters';
@@ -127,5 +127,67 @@ describe('DocumentLogPersistence node logging, commitSeq & idempotency', () => {
     });
     expect(res.total).toBe(1);
     expect(res.logs[0]!.id).toBe('c2');
+  });
+
+  it('short-circuits queryAfterSeq when caught up and returns newly committed rows immediately', async () => {
+    const initial = await persistence.ingestCommittedBatch([
+      {
+        record: makeRecord({ id: 'sc-1', message: 'One', fields: { projectId: 'p-sc' } }),
+        tenantId: 'ns1',
+        nodeId: 'host_sc',
+        clientEventId: 'sc-1',
+        payloadFingerprint: 'sc-1',
+      },
+    ]);
+    const latestSeq = initial.accepted[0]!.fields._commitSeq as number;
+
+    const findSpy = vi.spyOn(docs, 'find');
+    const idleResult = await persistence.queryAfterSeq(latestSeq, { projectId: 'p-sc' }, 50);
+    expect(idleResult).toEqual([]);
+    // Only log_meta counter lookup should execute; doc_logs must not be queried.
+    const logTableCalls = findSpy.mock.calls.filter(([coll]) => coll === 'node_logs_test');
+    expect(logTableCalls).toHaveLength(0);
+    findSpy.mockRestore();
+
+    await persistence.ingestCommittedBatch([
+      {
+        record: makeRecord({ id: 'sc-2', message: 'Two', fields: { projectId: 'p-sc' } }),
+        tenantId: 'ns1',
+        nodeId: 'host_sc',
+        clientEventId: 'sc-2',
+        payloadFingerprint: 'sc-2',
+      },
+    ]);
+    const nextResult = await persistence.queryAfterSeq(latestSeq, { projectId: 'p-sc' }, 50);
+    expect(nextResult.map((r) => r.id)).toEqual(['sc-2']);
+  });
+
+  it('registers composite indexes for log stream and retention queries', async () => {
+    const localDocs = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    const ensureSpy = vi.spyOn(localDocs, 'ensureCollection');
+    const localPersistence = new DocumentLogPersistence({
+      documentDatabase: localDocs,
+      collection: 'idx_logs_test',
+      batchSize: 10,
+      flushInterval: 60_000,
+      retentionOwner: false,
+    });
+    try {
+      await localPersistence.getLatestCommitSeq();
+      expect(ensureSpy).toHaveBeenCalledWith(
+        'idx_logs_test',
+        expect.objectContaining({
+          indexes: expect.arrayContaining([
+            { path: ['fields.projectId', 'commitSeq'] },
+            { path: ['fields.nodeId', 'commitSeq'] },
+            { path: ['fields.projectId', 'timestamp'] },
+            { path: ['level', 'timestamp'] },
+          ]),
+        }),
+      );
+    } finally {
+      await localPersistence.close();
+      await localDocs.close();
+    }
   });
 });

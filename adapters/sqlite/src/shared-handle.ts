@@ -73,6 +73,11 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
   const handle = new Database(key, { readonly: opts.readonly ?? false });
   if (!opts.readonly && opts.wal !== false) {
     handle.pragma('journal_mode = WAL');
+    handle.pragma('synchronous = NORMAL');
+  }
+  if (!opts.readonly) {
+    handle.pragma('temp_store = MEMORY');
+    handle.pragma('cache_size = -16000');
   }
   handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
   handle.pragma('foreign_keys = ON');

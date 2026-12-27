@@ -3,7 +3,7 @@ import { StateStore } from '../state-store.js';
 import { withLock } from '../lock.js';
 import type { WorkflowRun, JobRun } from '@kb-labs/workflow-contracts';
 import type { ICache } from '@kb-labs/core-platform';
-import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
+import { InMemoryDocumentDatabase, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
 
 // case: S-188.8
@@ -549,5 +549,80 @@ describe('StateStore', () => {
       { status: 'cancelled', blocked: false },
       { status: 'cancelled', blocked: false },
     ]);
+  });
+
+  it('uses indexed active-work query instead of scanning every document run', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const docStore = new StateStore(new MockCache(), new InMemoryStorage(), mockLogger(), projectId, docs);
+    await docStore.saveRun(makeRun({
+      id: 'run-done',
+      status: 'success',
+      jobs: [{
+        id: 'run-done:build', jobName: 'build', status: 'success', eventSequence: 0, runId: 'run-done',
+        runsOn: 'local', queuedAt: '2026-01-01T00:00:00.000Z', attempt: 0, steps: [],
+      } as JobRun],
+    }));
+    await docStore.saveRun(makeRun({
+      id: 'run-live',
+      status: 'running',
+      jobs: [{
+        id: 'run-live:build', jobName: 'build', status: 'running', eventSequence: 0, runId: 'run-live',
+        runsOn: 'local', queuedAt: '2026-01-01T00:00:00.000Z', attempt: 0, steps: [],
+      } as JobRun],
+    }));
+
+    const findSpy = vi.spyOn(docs, 'find');
+    await expect(docStore.listActiveWork()).resolves.toEqual({
+      runs: ['run-live'],
+      jobs: ['run-live:build'],
+    });
+    expect(findSpy).toHaveBeenCalledWith(
+      'workflow_run_records_v1',
+      { projectId, hasActiveWork: true },
+    );
+    expect(findSpy).not.toHaveBeenCalledWith('workflow_run_records_v1', { projectId });
+  });
+
+  it('backfills legacy document runs missing hasActiveWork without bumping revision', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    await docs.ensureCollection('workflow_run_records_v1', {
+      indexes: [
+        { path: ['projectId', 'runId'], unique: true },
+        { path: ['projectId', 'hasActiveWork'] },
+      ],
+    });
+    const legacyActive = makeRun({
+      id: 'run-legacy-active',
+      status: 'running',
+      jobs: [{
+        id: 'run-legacy-active:build', jobName: 'build', status: 'running', eventSequence: 0, runId: 'run-legacy-active',
+        runsOn: 'local', queuedAt: '2026-01-01T00:00:00.000Z', attempt: 0, steps: [],
+      } as JobRun],
+    });
+    await docs.insertOne('workflow_run_records_v1', {
+      projectId,
+      runId: legacyActive.id,
+      revision: 3,
+      registrationId: null,
+      admissionKey: null,
+      admissionDedupKey: `unscoped:${projectId}:${legacyActive.id}`,
+      nextRetryAt: null,
+      hasStartedRetry: false,
+      payload: JSON.stringify(legacyActive),
+    });
+
+    const docStore = new StateStore(new MockCache(), new InMemoryStorage(), mockLogger(), projectId, docs);
+    await expect(docStore.listActiveWork()).resolves.toEqual({
+      runs: ['run-legacy-active'],
+      jobs: ['run-legacy-active:build'],
+    });
+
+    const [stored] = await docs.find<{ revision: number; hasActiveWork?: boolean }>(
+      'workflow_run_records_v1',
+      { projectId, runId: legacyActive.id },
+      { limit: 1 },
+    );
+    expect(stored?.hasActiveWork).toBe(true);
+    expect(stored?.revision).toBe(3);
   });
 });

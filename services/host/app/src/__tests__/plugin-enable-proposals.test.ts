@@ -582,4 +582,46 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
     expect(r2.alreadyResolved).toBe(true);
     expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
   });
+
+  it("ensures proposals collection exists before rehydrating on a fresh database", async () => {
+    const docs = new InMemoryDocumentDatabase();
+    let ensured = false;
+    const origEnsure = docs.ensureCollection.bind(docs);
+    const ensureSpy = vi.spyOn(docs, "ensureCollection").mockImplementation(async (name, opts) => {
+      if (name === "host_plugin_enable_proposals_v1") {
+        ensured = true;
+      }
+      return origEnsure(name, opts);
+    });
+    const origFind = docs.find.bind(docs);
+    vi.spyOn(docs, "find").mockImplementation(async (name, filter, opts) => {
+      if (name === "host_plugin_enable_proposals_v1" && !ensured) {
+        throw new Error("no such table: doc_host_plugin_enable_proposals_v1");
+      }
+      return origFind(name, filter, opts);
+    });
+    const warn = vi.fn();
+    const service = createPluginEnableProposalService({
+      activity: new ActivityService(new InMemoryDocumentDatabase()),
+      marketplace: stubMarketplace() as unknown as MarketplaceClient,
+      getCatalogManifests: () => [],
+      docs,
+      logger: { info: vi.fn(), warn, error: vi.fn() },
+    });
+
+    await service.rehydrate();
+    await service.reconcilePendingAnswers();
+
+    expect(ensureSpy).toHaveBeenCalledWith(
+      "host_plugin_enable_proposals_v1",
+      expect.objectContaining({
+        indexes: expect.arrayContaining([
+          { path: ["proposalId"], unique: true },
+          { path: ["status"] },
+          { path: ["interactionId"] },
+        ]),
+      }),
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
