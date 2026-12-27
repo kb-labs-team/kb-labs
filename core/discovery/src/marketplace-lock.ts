@@ -186,6 +186,7 @@ export async function writeMarketplaceLockAtPath(
           : {
             version: entry.version,
             integrity: entry.integrity,
+            ...(entry.treeIntegrity ? { treeIntegrity: entry.treeIntegrity } : {}),
             package: entry.package,
             ...(entry.artifactSha256 ? { artifactSha256: entry.artifactSha256 } : {}),
             ...(entry.resolvedPath && !entry.resolvedPath.startsWith('store:') ? { resolvedPath: entry.resolvedPath } : {}),
@@ -216,6 +217,7 @@ export async function writeMarketplaceLockAtPath(
       } : {
         version: entry.version,
         integrity: entry.integrity,
+        ...(entry.source === 'marketplace' && entry.treeIntegrity ? { treeIntegrity: entry.treeIntegrity } : {}),
         ...(entry.source === 'marketplace' && entry.package ? { package: entry.package } : {}),
         ...(entry.source === 'marketplace' && entry.artifactSha256 ? { artifactSha256: entry.artifactSha256 } : {}),
         resolvedPath: entry.resolvedPath,
@@ -318,6 +320,7 @@ export async function addToMarketplaceLockAtPath(
         source: 'marketplace',
         version: entry.version,
         integrity: entry.integrity,
+        ...(entry.treeIntegrity ? { treeIntegrity: entry.treeIntegrity } : {}),
         package: entry.package,
         artifactSha256: entry.artifactSha256,
         resolvedPath: entry.resolvedPath,
@@ -402,7 +405,7 @@ export function createMarketplaceEntry(opts: {
   signature?: EntitySignature;
   trust?: 'trusted' | 'untrusted';
 } & (
-  | { source: 'marketplace'; package: string; artifactSha256: string; managedBy?: 'release-default'; resolvedPath?: string; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; marketplaceSignatureSubject?: string; signatureStatus: 'verified' | 'unsigned' }
+  | { source: 'marketplace'; package: string; artifactSha256: string; treeIntegrity?: string; managedBy?: 'release-default'; resolvedPath?: string; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; marketplaceSignatureSubject?: string; signatureStatus: 'verified' | 'unsigned' }
   | { source: 'platform'; package: string; resolvedPath: string }
   | { source: 'local'; package?: never; resolvedPath: string; artifactSha256?: string }
 )): MarketplaceEntry {
@@ -427,7 +430,7 @@ export function createMarketplaceEntry(opts: {
     };
   }
   if (opts.source === 'marketplace') {
-    return { ...metadata, source: 'marketplace', version: opts.version, integrity: opts.integrity, package: opts.package, artifactSha256: opts.artifactSha256, managedBy: opts.managedBy, resolvedPath: opts.resolvedPath === undefined ? undefined : toInstallOwnedRelativePath(opts.resolvedPath), marketplaceSource: opts.marketplaceSource, marketplaceSourceUrl: opts.marketplaceSourceUrl, marketplaceSourceChannel: opts.marketplaceSourceChannel, marketplaceSourceKeyFingerprint: opts.marketplaceSourceKeyFingerprint, marketplaceSignatureSubject: opts.marketplaceSignatureSubject, signatureStatus: opts.signatureStatus };
+    return { ...metadata, source: 'marketplace', version: opts.version, integrity: opts.integrity, ...(opts.treeIntegrity ? { treeIntegrity: opts.treeIntegrity } : {}), package: opts.package, artifactSha256: opts.artifactSha256, managedBy: opts.managedBy, resolvedPath: opts.resolvedPath === undefined ? undefined : toInstallOwnedRelativePath(opts.resolvedPath), marketplaceSource: opts.marketplaceSource, marketplaceSourceUrl: opts.marketplaceSourceUrl, marketplaceSourceChannel: opts.marketplaceSourceChannel, marketplaceSourceKeyFingerprint: opts.marketplaceSourceKeyFingerprint, marketplaceSignatureSubject: opts.marketplaceSignatureSubject, signatureStatus: opts.signatureStatus };
   }
   return { ...metadata, source: 'platform', version: opts.version, integrity: opts.integrity, package: opts.package, resolvedPath: toInstallOwnedRelativePath(opts.resolvedPath) };
 }
@@ -542,7 +545,7 @@ function pluginEntryError(id: string, raw: unknown, scope: MarketplaceLockScope)
   if (entry.source === 'marketplace' && entry.marketplaceSourceKeyFingerprint !== undefined && typeof entry.marketplaceSourceKeyFingerprint !== 'string') {return invalidLock('marketplaceSourceKeyFingerprint must be a string');}
   if (entry.source === 'marketplace' && entry.marketplaceSignatureSubject !== undefined && (typeof entry.marketplaceSignatureSubject !== 'string' || entry.marketplaceSignatureSubject.trim() === '' || entry.marketplaceSignatureSubject.length > 2048)) {return invalidLock('marketplaceSignatureSubject must be a non-empty string of at most 2048 characters');}
   if (scope === 'project' && !['marketplace', 'local'].includes(String(entry.source))) {return invalidLock('source must be marketplace or local in project locks');}
-  const allowed = entry.source === 'marketplace' ? ['version', 'integrity', 'package', 'artifactSha256', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'marketplaceSignatureSubject', 'signatureStatus', 'signature', 'trust', 'primaryKind', 'provides']
+  const allowed = entry.source === 'marketplace' ? ['version', 'integrity', 'treeIntegrity', 'package', 'artifactSha256', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'marketplaceSignatureSubject', 'signatureStatus', 'signature', 'trust', 'primaryKind', 'provides']
     : entry.source === 'local' ? ['link', 'version', 'integrity', 'artifactSha256', 'enabled', 'source']
       : ['version', 'integrity', 'package', 'resolvedPath', 'enabled', 'source'];
   const unknownKey = Object.keys(entry).find((key) => !allowed.includes(key));
@@ -559,6 +562,7 @@ function pluginEntryError(id: string, raw: unknown, scope: MarketplaceLockScope)
   if (typeof entry.package !== 'string' || !VALID_PACKAGE.test(entry.package)) {return invalidLock('package must be a valid npm package name');}
   if (entry.source === 'marketplace' && entry.artifactSha256 === undefined) {return missingArtifactDigest();}
   if (entry.source === 'marketplace' && (typeof entry.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.artifactSha256))) {return invalidLock('artifactSha256 must be a lowercase SHA-256 hex digest');}
+  if (entry.source === 'marketplace' && entry.treeIntegrity !== undefined && (typeof entry.treeIntegrity !== 'string' || !/^sha256-[A-Za-z0-9+/=]+$/.test(entry.treeIntegrity))) {return invalidLock('treeIntegrity must be a valid sha256 SRI value');}
   if (entry.source === 'platform' && typeof entry.resolvedPath !== 'string') {return invalidLock('resolvedPath must be a string');}
   if (entry.resolvedPath !== undefined && (typeof entry.resolvedPath !== 'string' || !isPortableRelativePath(entry.resolvedPath))) {return invalidLock('resolvedPath must be a relative path');}
   return undefined;
@@ -579,7 +583,7 @@ function adapterEntryError(id: string, raw: unknown): LockValidationFailure | un
     return undefined;
   }
   const allowed = entry.source === 'marketplace'
-      ? ['version', 'integrity', 'package', 'artifactSha256', 'managedBy', 'signature', 'trust', 'primaryKind', 'provides', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'marketplaceSignatureSubject', 'signatureStatus']
+      ? ['version', 'integrity', 'treeIntegrity', 'package', 'artifactSha256', 'managedBy', 'signature', 'trust', 'primaryKind', 'provides', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'marketplaceSignatureSubject', 'signatureStatus']
     : ['version', 'integrity', 'resolvedPath', 'enabled', 'source'];
   const unknownKey = Object.keys(entry).find((key) => !allowed.includes(key));
   if (unknownKey) {return invalidLock(`field "${unknownKey}" is not allowed for adapter entries`);}
@@ -599,6 +603,7 @@ function adapterEntryError(id: string, raw: unknown): LockValidationFailure | un
   if (!validIntegrity(entry.integrity)) {return invalidLock('integrity must be a valid sha256 or sha512 SRI value');}
   if (entry.package !== undefined && (typeof entry.package !== 'string' || !VALID_PACKAGE.test(entry.package))) {return invalidLock('package must be a valid npm package name');}
   if (entry.source === 'marketplace' && (typeof entry.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.artifactSha256))) {return invalidLock('artifactSha256 must be a lowercase SHA-256 hex digest');}
+  if (entry.source === 'marketplace' && entry.treeIntegrity !== undefined && (typeof entry.treeIntegrity !== 'string' || !/^sha256-[A-Za-z0-9+/=]+$/.test(entry.treeIntegrity))) {return invalidLock('treeIntegrity must be a valid sha256 SRI value');}
   if (typeof entry.resolvedPath !== 'string' || !isPortableRelativePath(entry.resolvedPath)) {return invalidLock('resolvedPath must be a relative path');}
   if (typeof entry.enabled !== 'boolean') {return invalidLock('enabled must be a boolean');}
   return undefined;

@@ -382,4 +382,78 @@ describe('marketplace-lock v3', () => {
     expect(lock?.plugins.demo?.enabled).toBe(false);
     expect(await removeFromMarketplaceLock(tmpDir, 'demo')).toBe(true);
   });
+
+  it('round-trips treeIntegrity for marketplace plugins and adapters and rejects non-sha256 values', async () => {
+    const validTree = `sha256-${Buffer.alloc(32, 7).toString('base64')}`;
+    const tarballSri = `sha256-${Buffer.alloc(32, 9).toString('base64')}`;
+    await addToMarketplaceLock(tmpDir, '@kb-labs/commit', {
+      version: '2.123.0',
+      integrity: tarballSri,
+      treeIntegrity: validTree,
+      artifactSha256: 'a'.repeat(64),
+      package: '@kb-labs/commit',
+      resolvedPath: createInstallOwnedRelativePath('node_modules/@kb-labs/commit'),
+      source: 'marketplace',
+      marketplaceSource: 'registry',
+      signatureStatus: 'verified',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+      enabled: true,
+    }, 'platform');
+    await addToMarketplaceLock(tmpDir, 'filesystem-storage', {
+      version: '2.123.0',
+      integrity: tarballSri,
+      treeIntegrity: validTree,
+      artifactSha256: 'b'.repeat(64),
+      package: '@kb-labs/adapters-fs',
+      resolvedPath: createInstallOwnedRelativePath('node_modules/@kb-labs/adapters-fs'),
+      source: 'marketplace',
+      marketplaceSource: 'registry',
+      signatureStatus: 'verified',
+      primaryKind: 'adapter',
+      provides: ['adapter'],
+      enabled: true,
+    }, 'platform');
+
+    const diag = new DiagnosticCollector();
+    const lock = await readMarketplaceLock(tmpDir, diag, 'platform');
+    expect(diag.getEvents()).toEqual([]);
+    expect(lock?.plugins['@kb-labs/commit']?.treeIntegrity).toBe(validTree);
+    expect(lock?.adapters?.['filesystem-storage']?.treeIntegrity).toBe(validTree);
+
+    expect(validateMarketplaceLock({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/commit': {
+          version: '2.123.0',
+          integrity: tarballSri,
+          treeIntegrity: 'sha512-NOTSHA256==',
+          artifactSha256: 'a'.repeat(64),
+          package: '@kb-labs/commit',
+          source: 'marketplace',
+          marketplaceSource: 'registry',
+          signatureStatus: 'verified',
+          enabled: true,
+        },
+      },
+    }, 'platform')).toMatchObject({ valid: false, reasonCode: 'invalid-lock', entry: '@kb-labs/commit' });
+    expect(validateMarketplaceLock({
+      schema: 'kb.marketplace/3',
+      plugins: {},
+      adapters: {
+        'filesystem-storage': {
+          version: '2.123.0',
+          integrity: tarballSri,
+          treeIntegrity: 'sha512-NOTSHA256==',
+          artifactSha256: 'b'.repeat(64),
+          package: '@kb-labs/adapters-fs',
+          resolvedPath: 'node_modules/@kb-labs/adapters-fs',
+          source: 'marketplace',
+          marketplaceSource: 'registry',
+          signatureStatus: 'verified',
+          enabled: true,
+        },
+      },
+    }, 'platform')).toMatchObject({ valid: false, reasonCode: 'invalid-lock', entry: 'filesystem-storage' });
+  });
 });
