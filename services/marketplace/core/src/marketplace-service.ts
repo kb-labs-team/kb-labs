@@ -569,6 +569,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               ...(preinstalled ? { preinstalled } : {}),
               ...(item.preferCachedArchive ? { preferCachedArchive: true } : {}),
               ...(item.preservedSourceUrl ? { preservedSourceUrl: item.preservedSourceUrl } : {}),
+              ...(item.pin.expectedEntry ? { expectedEntry: item.pin.expectedEntry } : {}),
             },
           );
           stagedPackages.push({ pin: item.pin, install });
@@ -852,7 +853,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     sourceChannel: 'ordered' | 'catalog' = 'ordered',
     updatePins?: Map<string, { id: string; entry: MarketplaceLock['plugins'][string] }>,
     resolvedLockPath?: string,
-    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts']; runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean; preinstalled?: InstalledPackage; preferCachedArchive?: boolean; preservedSourceUrl?: string },
+    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts']; runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean; preinstalled?: InstalledPackage; preferCachedArchive?: boolean; preservedSourceUrl?: string; expectedEntry?: MarketplaceLock['plugins'][string] | NonNullable<MarketplaceLock['adapters']>[string] },
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -1176,8 +1177,12 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       };
       const packagePath = relativeToRoot(scopeRoot, result.packageRoot);
       const entrySource = resolved.source;
+      const treeIntegrity = entrySource === 'marketplace'
+        && !(bootstrap?.expectedEntry && bootstrap.expectedEntry.treeIntegrity === undefined)
+        ? await computePackageIntegrity(result.packageRoot)
+        : undefined;
       const entry = entrySource === 'marketplace'
-        ? createMarketplaceEntry({ ...entryOptions, source: 'marketplace', package: result.id, resolvedPath: usesExtensionStore ? undefined : packagePath })
+        ? createMarketplaceEntry({ ...entryOptions, ...(treeIntegrity ? { treeIntegrity } : {}), source: 'marketplace', package: result.id, resolvedPath: usesExtensionStore ? undefined : packagePath })
         : createMarketplaceEntry({ ...entryOptions, source: 'local', resolvedPath: packagePath });
 
       await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
