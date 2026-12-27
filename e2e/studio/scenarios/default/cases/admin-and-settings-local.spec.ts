@@ -228,17 +228,14 @@ test('local Russian i18n pluralization, labels, tablet, narrow header, mobile la
     await page.goto(`${gateway}/admin/platform/mcp`);
     await settle(page);
     const addMcpBtn = page.getByRole('button', { name: /Добавить сервер|Add server/i });
-    if (await addMcpBtn.isVisible().catch(() => false)) {
-      await addMcpBtn.click();
-      await page.waitForTimeout(300);
-      const dialog = page.getByRole('dialog');
-      if (await dialog.isVisible().catch(() => false)) {
-        const dialogText = await dialog.innerText();
-        expect(dialogText).not.toContain('Stdio (local)');
-        await page.keyboard.press('Escape');
-        await page.waitForTimeout(200);
-      }
-    }
+    await expect(addMcpBtn).toBeVisible();
+    await addMcpBtn.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const dialogText = await dialog.innerText();
+    expect(dialogText).not.toContain('Stdio (local)');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
 
     // Tablet 834x1194 overflow checks
     await page.setViewportSize({ width: 834, height: 1194 });

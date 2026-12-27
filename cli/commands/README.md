@@ -244,17 +244,17 @@ exposing values. JSON includes every runtime slot and marks provider-backed
 slots that need explicit configuration.
 
 ```bash
-kb adapter list --json
+kb marketplace slots --json
 ```
 
-`kb adapter bind <slot> <package-id>` writes a platform binding at
+`kb marketplace bind <slot> <package-id>` writes a platform binding at
 `platform.adapters.<slot>`. Adapter options are also platform scoped. Run these
 commands from the platform root:
 
 ```bash
 kb config set --scope platform platform.adapterOptions.storage '{"baseDir":"override-data"}'
-kb adapter bind storage @kb-labs/adapters-fs
-kb adapter unbind storage
+kb marketplace bind storage @kb-labs/adapters-fs
+kb marketplace unbind storage
 ```
 
 The platform includes `@kb-labs/adapters-fs` for storage. Other adapter

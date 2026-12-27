@@ -123,5 +123,26 @@
     "description": "You are leaving Studio. Check the destination before continuing.",
     "cancel": "Cancel",
     "confirm": "Open external link"
+  },
+  "asyncEvidence": {
+    "statusSucceeded": "Succeeded",
+    "statusFailed": "Failed",
+    "statusRunning": "Running",
+    "statusWaitingApproval": "Waiting approval",
+    "statusWaitingEvent": "Waiting event",
+    "statusCancelled": "Cancelled",
+    "statusQueued": "Queued",
+    "decisionError": "Could not complete decision.",
+    "needsDecisionHeading": "Needs decision",
+    "defaultProposalTitle": "Automation proposal",
+    "pausedBudgetGuard": "Paused by budget guard",
+    "openPreview": "Open Preview",
+    "permissionsLabel": "Permissions:",
+    "approve": "Approve",
+    "reject": "Reject",
+    "resolvedOvernightHeading": "Resolved overnight",
+    "rollupSucceeded": "{succeeded} / {total} succeeded",
+    "rollupFailed": "{failed} failed",
+    "campaignProgressAria": "Campaign progress"
   }
 }

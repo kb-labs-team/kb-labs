@@ -52,13 +52,7 @@ test('workspace dev stand serves Studio, runs a project workflow, and preserves 
     await expect(page.getByRole('menuitem')).toHaveCount(0)
     await page.getByText('Connect existing', { exact: true }).click()
     await expect(page.getByRole('radio', { name: 'Connect existing', exact: true })).toBeChecked()
-    // The stand E2E doesn't open a native OS dialog; register its known fixture path.
-    await page.route('**/api/v1/projects/pick-folder', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { path: fixturePath } }),
-    }))
-    await page.getByRole('button', { name: 'Choose project folder', exact: true }).click()
+    await page.getByLabel('Project folder').fill(fixturePath)
     await expect(page.getByLabel('Project folder')).toHaveValue(fixturePath)
     await page.getByRole('button', { name: 'Connect project', exact: true }).click()
     await expect(page.getByRole('button', { name: /Active project:/ })).toBeVisible()

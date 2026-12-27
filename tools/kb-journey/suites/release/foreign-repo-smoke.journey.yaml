@@ -17,7 +17,6 @@ cases:
   - S-199.2
   - S-199.3
   - S-199.4
-  - S-374.4
   - S-374.8
   - S-374.9
   - S-322.1
@@ -627,7 +626,6 @@ scenarios:
   - id: wow4-agent-mcp-settings-boundary
     name: WOW-4 Verify project MCP settings preserve explicit human confirmation invariant and CLI MCP config output
     cases:
-      - S-374.4
       - S-374.8
       - S-374.9
       - S-413.1
@@ -641,13 +639,16 @@ scenarios:
       - id: mcp-settings-initial
         name: Verify built-in kb-labs MCP is not silently auto-enabled on a fresh project
         cases:
-          - S-374.4
           - S-374.9
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/rest/plugins/agents/settings/mcp/servers"
         expect:
           status: 200
+          contains:
+            - '"servers":[]'
+          notContains:
+            - '"enabled":true'
           noSecret: true
       - id: mint-local-mcp-token-w4
         name: Mint local MCP token for WOW-4 catalog recovery check

@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { discoverDefaultForAdapters } from './resolve-workspace-cli-roots.mjs';
 
 export const CORE_STAND_PACKAGES = Object.freeze([
   '@kb-labs/host-app',
@@ -211,6 +212,15 @@ export function collectLocalMarketplacePlugins(rootDir, lock) {
   return [...found];
 }
 
+/**
+ * Include workspace adapter packages that declare `defaultFor` in their
+ * manifest source so clean checkouts build catalogue defaults required at
+ * Host startup (for example `@kb-labs/adapters-openai` for `embeddings`).
+ */
+export function collectDefaultAdapterPackages(rootDir) {
+  return [...discoverDefaultForAdapters(rootDir).keys()];
+}
+
 function unquoteYamlScalar(raw) {
   const trimmed = raw.trim();
   if (
@@ -397,6 +407,7 @@ export function resolveDevStandPackages(rootDir = DEFAULT_ROOT) {
   const candidates = new Set([
     ...CORE_STAND_PACKAGES,
     ...collectAdapterPackages(config),
+    ...collectDefaultAdapterPackages(rootDir),
     ...collectLocalMarketplacePlugins(rootDir, lock),
   ]);
 

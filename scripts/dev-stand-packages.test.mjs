@@ -266,3 +266,47 @@ test('merges adapters declared in .kb/kb.config.local.jsonc over base config', (
     '@kb-labs/studio-app',
   ]);
 });
+
+// case: S-345.1, S-345.8
+test('includes unconfigured workspace adapters declaring defaultFor in manifest sources', (t) => {
+  const root = makeFixtureRoot(t);
+  createMinimalWorkspace(root);
+  writePackage(root, 'adapters/default-embeddings', '@kb-labs/adapters-default-embeddings');
+  writeFile(
+    root,
+    'adapters/default-embeddings/src/manifest.ts',
+    `export const manifest = { defaultFor: { embeddings: ['embeddings'] } };\n`,
+  );
+  writePackage(root, 'adapters/non-default', '@kb-labs/adapters-non-default');
+  writeFile(
+    root,
+    'adapters/non-default/src/manifest.ts',
+    `export const manifest = { id: 'non-default' };\n`,
+  );
+  writePackage(root, 'adapters/empty-default', '@kb-labs/adapters-empty-default');
+  writeFile(
+    root,
+    'adapters/empty-default/src/manifest.ts',
+    `export const manifest = { defaultFor: {} };\n`,
+  );
+  writePackage(root, 'adapters/test-only', '@kb-labs/adapters-test-only');
+  writeFile(
+    root,
+    'adapters/test-only/src/manifest.test.ts',
+    `export const fixture = { defaultFor: { cache: [] } };\n`,
+  );
+
+  assert.deepEqual(resolveDevStandPackages(root), [
+    '@kb-labs/adapters-default-embeddings',
+    '@kb-labs/cli-bin',
+    '@kb-labs/host-app',
+    '@kb-labs/studio-app',
+  ]);
+});
+
+// case: S-345.1, S-345.8
+test('real workspace stand closure includes catalogue default embeddings and vectorStore adapters', () => {
+  const packages = resolveDevStandPackages();
+  assert.ok(packages.includes('@kb-labs/adapters-openai'), 'expected @kb-labs/adapters-openai in stand closure');
+  assert.ok(packages.includes('@kb-labs/adapters-sqlite'), 'expected @kb-labs/adapters-sqlite in stand closure');
+});

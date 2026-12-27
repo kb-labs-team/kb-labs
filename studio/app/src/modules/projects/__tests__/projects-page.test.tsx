@@ -324,4 +324,119 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Active project/ }).textContent).toContain('connected-project'));
     expect(window.localStorage.getItem('kb-studio-active-project')).toBe(connected.id);
   });
+
+  // case: S-124.15
+  it('switches the active project and persists selection across remount', async () => {
+    const projectA = makeEntry({ id: 'prj_a', name: 'Studio', path: '/work/project-a', runtime: { state: 'ready', restarts: 0, keptRunningSchedules: 2 } });
+    const projectB = makeEntry({ id: 'prj_b', name: 'Docs', path: '/work/project-b', pathExists: false, runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } });
+    const projectC = makeEntry({ id: 'prj_c', name: 'Manual', path: '/work/project-c', runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } });
+    const listProjects = vi.fn().mockResolvedValue([projectA, projectB, projectC]);
+    const sources = { projects: { listProjects } as never };
+
+    const first = renderPage(sources, true);
+    await waitFor(() => expect(screen.getByRole('table', { name: 'Registered projects' })).toBeDefined());
+    expect(screen.getByText('Folder missing')).toBeDefined();
+    expect(screen.getByText('2 schedules keep it running')).toBeDefined();
+
+    const rows = screen.getAllByRole('row');
+    const manualRow = rows.find(row => row.textContent?.includes('/work/project-c'))!;
+    const switchBtn = Array.from(manualRow.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Switch')!;
+    fireEvent.click(switchBtn);
+
+    await waitFor(() => expect(window.localStorage.getItem('kb-studio-active-project')).toBe('prj_c'));
+    expect(manualRow.textContent).toContain('Current');
+    first.unmount();
+
+    renderPage(sources, true);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active project/ }).textContent).toContain('Manual'));
+  });
+
+  // case: S-124.16
+  it('rejects blank rename input and saves a valid rename', async () => {
+    const entry = makeEntry({ id: 'prj_b', name: 'Docs', path: '/work/project-b', runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } });
+    let currentName = entry.name;
+    const listProjects = vi.fn().mockImplementation(async () => [{ ...entry, name: currentName }]);
+    const manageProject = vi.fn().mockImplementation(async (_id: string, action: { type: string; name?: string }) => {
+      if (action.type === 'rename' && action.name) {
+        currentName = action.name;
+      }
+      return { ...entry, name: currentName };
+    });
+    renderPage({ projects: { listProjects, manageProject } as never }, true);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /actions for docs/i })).toBeDefined());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /actions for docs/i }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Rename'));
+    });
+
+    const input = await screen.findByLabelText(/project name/i);
+    const saveBtn = screen.getByRole('button', { name: /^save$/i }) as HTMLButtonElement;
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.getByText(/use 1–64 letters/i)).toBeDefined();
+
+    fireEvent.change(input, { target: { value: 'Manual' } });
+    expect(saveBtn.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+
+    await waitFor(() => expect(manageProject).toHaveBeenCalledWith('prj_b', { type: 'rename', name: 'Manual' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active project: Manual/i })).toBeDefined());
+    expect(screen.getByRole('table', { name: 'Registered projects' }).textContent).toContain('Manual');
+  });
+
+  // case: S-124.17
+  it('starts a stopped project and requires confirmation before restarting a running project', async () => {
+    const entry = makeEntry({ id: 'prj_rt', name: 'Alpha', path: '/work/alpha', runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } });
+    let state: 'stopped' | 'ready' = 'stopped';
+    const listProjects = vi.fn().mockImplementation(async () => [{ ...entry, runtime: { ...entry.runtime, state } }]);
+    const manageProject = vi.fn().mockImplementation(async (_id: string, action: { type: string }) => {
+      if (action.type === 'start' || action.type === 'restart') {
+        state = 'ready';
+      }
+      return { ...entry, runtime: { ...entry.runtime, state } };
+    });
+    renderPage({ projects: { listProjects, manageProject } as never });
+
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeDefined());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /actions for alpha/i }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Start'));
+    });
+
+    await waitFor(() => expect(manageProject).toHaveBeenCalledWith('prj_rt', { type: 'start' }));
+    await waitFor(() => expect(screen.getByText('Running')).toBeDefined());
+
+    // Open Restart dialog and cancel — must NOT send a restart call.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /actions for alpha/i }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Restart'));
+    });
+    expect(await screen.findByText(/may interrupt active work/i)).toBeDefined();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    });
+    expect(manageProject).toHaveBeenCalledTimes(1);
+
+    // Re-open Restart dialog and confirm — sends restart call once.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /actions for alpha/i }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Restart'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^restart$/i }));
+    });
+    await waitFor(() => expect(manageProject).toHaveBeenCalledWith('prj_rt', { type: 'restart' }));
+    expect(manageProject).toHaveBeenCalledTimes(2);
+  });
 });

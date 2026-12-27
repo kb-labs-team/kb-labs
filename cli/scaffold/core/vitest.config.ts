@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     ...baseConfig.test,
     globals: true,
-    include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],
+    include: ['tests/**/*.{test,spec}.ts', 'src/**/*.{test,spec}.ts'],
     environment: 'node',
   },
 });

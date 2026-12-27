@@ -348,12 +348,8 @@ function UsersList() {
   return (
     <UIPage>
       <UIPageHeader
-        title={locale === 'ru' ? 'Участники' : 'People'}
-        description={
-          locale === 'ru'
-            ? 'Управляйте аккаунтами команды, ролями и приглашениями.'
-            : 'Manage team members, roles, and pending invitations.'
-        }
+        title={t('admin.users.peopleTitle', undefined, 'People')}
+        description={t('admin.users.peopleDescription', undefined, 'Manage team members, roles, and pending invitations.')}
       />
       {access.canViewInvites && (
         <UITabs
@@ -368,8 +364,8 @@ function UsersList() {
             }
           }}
           items={[
-            { key: 'members', label: locale === 'ru' ? 'Участники' : 'Members', children: null },
-            { key: 'invites', label: locale === 'ru' ? 'Приглашения' : 'Invites', children: null },
+            { key: 'members', label: t('admin.users.tabMembers', undefined, 'Members'), children: null },
+            { key: 'invites', label: t('admin.users.tabInvites', undefined, 'Invites'), children: null },
           ]}
         />
       )}
@@ -442,7 +438,7 @@ function UsersList() {
                   <UITooltip
                     title={
                       isOwner
-                        ? (locale === 'ru' ? 'Аккаунт владельца нельзя отключить' : 'Owner account cannot be disabled')
+                        ? t('admin.users.ownerCannotDisable', undefined, 'Owner account cannot be disabled')
                         : undefined
                     }
                   >
@@ -465,13 +461,9 @@ function UsersList() {
                     const isSelf = auth.status === 'authenticated' && auth.user.userId === user.userId;
                     const resetDisabled = isOwner || isSelf;
                     const resetTip = isOwner
-                      ? (locale === 'ru'
-                        ? 'Владелец меняет пароль в разделе «Настройки → Пароль»'
-                        : 'Owner changes password in Settings → Password')
+                      ? t('admin.users.ownerPasswordTip', undefined, 'Owner changes password in Settings → Password')
                       : isSelf
-                        ? (locale === 'ru'
-                          ? 'Смените свой пароль в разделе «Настройки → Пароль»'
-                          : 'Use Settings → Password to change your own password')
+                        ? t('admin.users.selfPasswordTip', undefined, 'Use Settings → Password to change your own password')
                         : undefined;
                     return (
                       <UITooltip title={resetTip}>
@@ -592,16 +584,12 @@ function UsersList() {
                 const isSelf = auth.status === 'authenticated' && auth.user.userId === user.userId;
                 const resetDisabled = isOwner || isSelf;
                 const resetTip = isOwner
-                  ? (locale === 'ru'
-                    ? 'Владелец меняет пароль в разделе «Настройки → Пароль»'
-                    : 'Owner changes password in Settings → Password')
+                  ? t('admin.users.ownerPasswordTip', undefined, 'Owner changes password in Settings → Password')
                   : isSelf
-                    ? (locale === 'ru'
-                      ? 'Смените свой пароль в разделе «Настройки → Пароль»'
-                      : 'Use Settings → Password to change your own password')
+                    ? t('admin.users.selfPasswordTip', undefined, 'Use Settings → Password to change your own password')
                     : undefined;
                 const disableTip = isOwner
-                  ? (locale === 'ru' ? 'Аккаунт владельца нельзя отключить' : 'Owner account cannot be disabled')
+                  ? t('admin.users.ownerCannotDisable', undefined, 'Owner account cannot be disabled')
                   : undefined;
                 return (
                   <div

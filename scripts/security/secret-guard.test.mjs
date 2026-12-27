@@ -25,6 +25,9 @@ const FAKE_ANTHROPIC = ['sk', 'ant', 'api03', 'Y'.repeat(32)].join('-');
 const FAKE_AWS = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
 const FAKE_AGE = ['AGE', 'SECRET', 'KEY', '1' + 'q'.repeat(58)].join('-');
 const FAKE_KB = ['kb', 'app', 'k9m2p5q8r1s4t7u0v3w6x9y2'].join('_');
+const FAKE_KBL_PAT = ['kbl', 'pat', 'a1b2c3d4e5f6g7h8i9j0k1l2'].join('_');
+const FAKE_KBL_HOST = ['kbl', 'host', 'm1n2o3p4q5r6s7t8u9v0w1x2'].join('_');
+const FAKE_KBRT = ['kbrt', 'z1y2x3w4v5u6t7s8r9q0p1o2'].join('_');
 const FAKE_JWT = [
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
   'eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlRlc3QifQ',
@@ -65,6 +68,9 @@ test('sanitizeSecrets and scanTextForSecrets detect and redact provider and non-
     ['aws-access-key', FAKE_AWS],
     ['sops-age-secret-key', FAKE_AGE],
     ['kb-labs-token', FAKE_KB],
+    ['kb-labs-token', FAKE_KBL_PAT],
+    ['kb-labs-token', FAKE_KBL_HOST],
+    ['kb-labs-token', FAKE_KBRT],
     ['jwt-token', FAKE_JWT],
     ['pem-private-key-header', `${FAKE_PEM_HEADER}\nabc\n${FAKE_PEM_FOOTER}`],
     ['credentialed-url', FAKE_DB_URL],

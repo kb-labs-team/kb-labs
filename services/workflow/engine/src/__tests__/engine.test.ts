@@ -814,10 +814,27 @@ describe('WorkflowEngine', () => {
 
 
   describe('Dispose', () => {
-    it('should cleanup resources on dispose', async () => {
-      await engine.dispose();
-      // Currently no-op, but test structure is here for future cleanup logic
-      expect(true).toBe(true);
+    it('prevents retry scheduling after dispose and stays idempotent', async () => {
+      const spec: WorkflowSpec = {
+        name: 'Dispose retry guard', version: '1.0.0', on: { manual: true },
+        jobs: {
+          main: {
+            runsOn: 'local',
+            retries: { max: 2, backoff: 'exp', initialIntervalMs: 100 },
+            steps: [{ name: 'Step', uses: 'builtin:shell' }],
+          },
+        },
+      };
+      const run = await engine.createRun({ spec, trigger: { type: 'manual' } });
+      const job = run.jobs[0]!;
+      await engine.markJobStarted(run.id, job.id);
+      await expect(engine.dispose()).resolves.toBeUndefined();
+      await expect(engine.dispose()).resolves.toBeUndefined();
+      await engine.markJobFailed(run.id, job.id, new Error('post-dispose failure'));
+      await expect(engine.getRun(run.id)).resolves.toMatchObject({
+        status: 'failed',
+        jobs: [{ status: 'failed' }],
+      });
     });
   });
 

@@ -175,23 +175,25 @@ function runStatusVariant(status: string): 'success' | 'warning' | 'error' | 'in
   }
 }
 
-function runStatusLabel(status: string, ru: boolean): string {
+type TranslateFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
+
+function runStatusLabel(status: string, t: TranslateFn): string {
   switch (status.toLowerCase()) {
     case 'succeeded':
     case 'completed':
-      return ru ? 'Успешно' : 'Succeeded';
+      return t('activity.asyncEvidence.statusSucceeded', undefined, 'Succeeded');
     case 'failed':
-      return ru ? 'Ошибка' : 'Failed';
+      return t('activity.asyncEvidence.statusFailed', undefined, 'Failed');
     case 'running':
-      return ru ? 'Выполняется' : 'Running';
+      return t('activity.asyncEvidence.statusRunning', undefined, 'Running');
     case 'waiting_approval':
-      return ru ? 'Ждёт одобрения' : 'Waiting approval';
+      return t('activity.asyncEvidence.statusWaitingApproval', undefined, 'Waiting approval');
     case 'waiting_event':
-      return ru ? 'Ждёт события' : 'Waiting event';
+      return t('activity.asyncEvidence.statusWaitingEvent', undefined, 'Waiting event');
     case 'cancelled':
-      return ru ? 'Отменено' : 'Cancelled';
+      return t('activity.asyncEvidence.statusCancelled', undefined, 'Cancelled');
     default:
-      return ru ? 'В очереди' : 'Queued';
+      return t('activity.asyncEvidence.statusQueued', undefined, 'Queued');
   }
 }
 
@@ -210,8 +212,7 @@ function readApiError(err: unknown, fallback: string): string {
 }
 
 export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
-  const { locale } = useLocale();
-  const ru = locale === 'ru';
+  const { t } = useLocale();
 
   const [cards, setCards] = React.useState<AsyncDecisionCard[]>([]);
   const [rollups, setRollups] = React.useState<CampaignRollupItem[]>([]);
@@ -286,7 +287,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
       setError(
         readApiError(
           err,
-          ru ? 'Не удалось выполнить действие.' : 'Could not complete decision.',
+          t('activity.asyncEvidence.decisionError', undefined, 'Could not complete decision.'),
         ),
       );
     } finally {
@@ -323,8 +324,8 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
       )}
 
       {cards.length > 0 && (
-        <section className={styles.section} aria-label={ru ? 'Требуется решение' : 'Needs decision'}>
-          <h2 className={styles.sectionHeading}>{ru ? 'Требуется решение' : 'Needs decision'}</h2>
+        <section className={styles.section} aria-label={t('activity.asyncEvidence.needsDecisionHeading', undefined, 'Needs decision')}>
+          <h2 className={styles.sectionHeading}>{t('activity.asyncEvidence.needsDecisionHeading', undefined, 'Needs decision')}</h2>
           <div className={styles.cardGrid}>
             {cards.map((card) => {
               const summaryChips = (card.artifacts ?? []).filter((artifact) => artifact.showInSummary !== false);
@@ -337,11 +338,11 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                 <article key={card.proposalId} className={styles.card} data-testid="evidence-decision-card">
                   <div className={styles.cardHeader}>
                     <h3 className={styles.cardTitle}>
-                      {card.title || card.name || card.workflowRef || (ru ? 'Предложение автоматизации' : 'Automation proposal')}
+                      {card.title || card.name || card.workflowRef || t('activity.asyncEvidence.defaultProposalTitle', undefined, 'Automation proposal')}
                     </h3>
                     {card.pausedByBudgetGuard && (
                       <UITag variant="warning">
-                        {ru ? 'На паузе (лимит бюджета)' : 'Paused by budget guard'}
+                        {t('activity.asyncEvidence.pausedBudgetGuard', undefined, 'Paused by budget guard')}
                       </UITag>
                     )}
                   </div>
@@ -383,7 +384,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                           rel="noopener noreferrer"
                           className={styles.previewLink}
                         >
-                          {ru ? 'Открыть превью' : 'Open Preview'}
+                          {t('activity.asyncEvidence.openPreview', undefined, 'Open Preview')}
                           <ExternalLink size={13} aria-hidden="true" />
                         </a>
                       )}
@@ -393,7 +394,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                   {permissions.length > 0 && (
                     <div className={styles.metaRow}>
                       <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                        {ru ? 'Права:' : 'Permissions:'}
+                        {t('activity.asyncEvidence.permissionsLabel', undefined, 'Permissions:')}
                       </span>
                       {permissions.map((perm) => (
                         <UITag key={perm} variant="neutral">
@@ -409,13 +410,13 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                       loading={isBusy}
                       onClick={() => void handleDecision(card.proposalId, 'approve')}
                     >
-                      {ru ? 'Одобрить' : 'Approve'}
+                      {t('activity.asyncEvidence.approve', undefined, 'Approve')}
                     </UIButton>
                     <UIButton
                       disabled={isBusy}
                       onClick={() => void handleDecision(card.proposalId, 'reject')}
                     >
-                      {ru ? 'Отклонить' : 'Reject'}
+                      {t('activity.asyncEvidence.reject', undefined, 'Reject')}
                     </UIButton>
                   </div>
                 </article>
@@ -426,8 +427,8 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
       )}
 
       {rollups.length > 0 && (
-        <section className={styles.section} aria-label={ru ? 'Решено за ночь' : 'Resolved overnight'}>
-          <h2 className={styles.sectionHeading}>{ru ? 'Решено за ночь' : 'Resolved overnight'}</h2>
+        <section className={styles.section} aria-label={t('activity.asyncEvidence.resolvedOvernightHeading', undefined, 'Resolved overnight')}>
+          <h2 className={styles.sectionHeading}>{t('activity.asyncEvidence.resolvedOvernightHeading', undefined, 'Resolved overnight')}</h2>
           <div className={styles.rollupList}>
             {rollups.map((rollup) => {
               const expanded = expandedRollups.has(rollup.correlationId);
@@ -457,18 +458,24 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                       </div>
                       <div className={styles.rollupStats}>
                         <span>
-                          {ru
-                            ? `${rollup.succeeded} из ${rollup.totalRuns} успешно`
-                            : `${rollup.succeeded} / ${rollup.totalRuns} succeeded`}
+                          {t(
+                            'activity.asyncEvidence.rollupSucceeded',
+                            { succeeded: rollup.succeeded, total: rollup.totalRuns },
+                            `${rollup.succeeded} / ${rollup.totalRuns} succeeded`,
+                          )}
                         </span>
                         {rollup.failed > 0 && (
                           <span>
-                            {ru ? `${rollup.failed} с ошибкой` : `${rollup.failed} failed`}
+                            {t(
+                              'activity.asyncEvidence.rollupFailed',
+                              { failed: rollup.failed },
+                              `${rollup.failed} failed`,
+                            )}
                           </span>
                         )}
                       </div>
                       <UIProgress
-                        aria-label={ru ? 'Прогресс кампании' : 'Campaign progress'}
+                        aria-label={t('activity.asyncEvidence.campaignProgressAria', undefined, 'Campaign progress')}
                         percent={percent}
                         showInfo={false}
                         status={
@@ -499,7 +506,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                             <div className={styles.metaRow}>
                               {runCost && <span className={styles.costPill}>{runCost}</span>}
                               <UITag variant={runStatusVariant(run.status)}>
-                                {runStatusLabel(run.status, ru)}
+                                {runStatusLabel(run.status, t)}
                               </UITag>
                             </div>
                           </li>

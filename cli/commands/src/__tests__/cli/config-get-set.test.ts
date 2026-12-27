@@ -621,10 +621,14 @@ describe('config get', () => {
     });
   });
 
+  // case: S-048.3
   it('rejects project adapter overrides and continues to read the platform binding', async () => {
     const rejected = await run(configSet, ['platform.adapters.llm', '@kb-labs/adapters-vibeproxy']);
     expect(rejected.code).toBe(1);
     expect((rejected.out.json[0] as { error: { code: string } }).error.code).toBe('KB_ADAPTER_PROJECT_SCOPE');
+    const rejectedAlias = await run(configSet, ['adapters.storage', '@kb-labs/adapters-fs']);
+    expect(rejectedAlias.code).toBe(1);
+    expect((rejectedAlias.out.json[0] as { error: { code: string } }).error.code).toBe('KB_ADAPTER_PROJECT_SCOPE');
     const { out } = await run(configGet, ['platform.adapters.llm']);
     expect(dataOf(out.json[0])).toMatchObject({ value: '@kb-labs/adapters-openai', layer: 'platform', source: PLATFORM_FILE() });
   });

@@ -53,7 +53,7 @@ test('WC-01: cancel a running run — run transitions to cancelled or was alread
   ).toMatch(/cancelled|success|completed|failed/);
 });
 
-test('WC-02: cancel already-finished run returns graceful response (not 5xx)', async ({ request }) => {
+test('WC-02: cancel already-finished run returns 409 conflict with ErrorEnvelope', async ({ request }) => {
   const wf = await findFirstWorkflow(request);
   expect(!wf, 'No workflow found in catalog — run kb-dev start first').toBe(false);
 
@@ -67,7 +67,10 @@ test('WC-02: cancel already-finished run returns graceful response (not 5xx)', a
 
   // Cancel an already-terminal run
   const cancelRes = await request.post(`${WORKFLOW}${WORKFLOW_API_PREFIX}/runs/${runId}/cancel`, { data: {} });
-  expect(cancelRes.status()).toBeLessThan(500);
+  expect(cancelRes.status()).toBe(409);
+  const body = await cancelRes.json() as { ok?: boolean; error?: { code?: string } };
+  expect(body.ok).toBe(false);
+  expect(body.error?.code).toBe('KB_RUNTIME_WORKFLOW_RUN_CANCEL_CONFLICT');
 });
 
 test('WC-03: SSE stream terminates after run is cancelled', async ({ request }) => {

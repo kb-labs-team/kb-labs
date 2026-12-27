@@ -63,6 +63,9 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          contains:
+            - "{"
+            - '"ok":'
           noSecret: true
       - id: ops-diagnose-json
         name: Invoke kb ops diagnose --json and confirm structured JSON output without leaking secrets
@@ -76,6 +79,9 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          contains:
+            - "{"
+            - '"ok":'
           noSecret: true
       - id: uninstall-ops
         name: Uninstall @kb-labs/ops cleanly from the project

@@ -158,32 +158,93 @@
       "themeDark": "dark",
       "themeLight": "light",
       "commands": {
-        "nav-dashboard": { "title": "Dashboard", "description": "Main overview" },
-        "nav-activity": { "title": "Activity" },
-        "nav-projects": { "title": "Projects" },
-        "nav-marketplace": { "title": "Marketplace" },
-        "nav-administration": { "title": "Administration", "description": "Manage the platform installation" },
-        "nav-platform-overview": { "title": "Platform overview" },
-        "nav-platform-adapters": { "title": "Adapters" },
-        "nav-platform-configuration": { "title": "Platform configuration" },
-        "nav-api-routes": { "title": "API routes" },
-        "nav-users": { "title": "Users" },
-        "nav-roles": { "title": "Roles & permissions" },
-        "nav-project-access": { "title": "Project access", "description": "Manage project visibility, members, and exclusions" },
-        "nav-invites": { "title": "Invites" },
-        "nav-state-broker": { "title": "State Broker" },
-        "nav-system-events": { "title": "System Events" },
-        "nav-logs": { "title": "Logs" },
-        "nav-metrics": { "title": "Metrics" },
-        "nav-settings": { "title": "Settings" },
-        "nav-settings-navigation": { "title": "Navigation settings" },
-        "setting-privacy": { "title": "Data & Privacy" },
-        "nav-settings-experimental": { "title": "Experimental features" },
-        "action-toggle-theme": { "titleLight": "Switch to light theme", "titleDark": "Switch to dark theme", "description": "Change the Studio appearance" },
-        "action-shortcuts-help": { "title": "Keyboard shortcuts", "description": "View Studio shortcuts and layout rules" },
-        "action-refresh-registry": { "title": "Refresh Registry", "description": "Fetch latest registry data" },
-        "action-invalidate-cache": { "title": "Invalidate Cache & Re-discover", "description": "Force full plugin re-discovery" },
-        "action-copy-registry-url": { "title": "Copy Registry URL", "description": "Copy REST API registry endpoint" }
+        "nav-dashboard": {
+          "title": "Dashboard",
+          "description": "Main overview"
+        },
+        "nav-activity": {
+          "title": "Activity"
+        },
+        "nav-projects": {
+          "title": "Projects"
+        },
+        "nav-marketplace": {
+          "title": "Marketplace"
+        },
+        "nav-administration": {
+          "title": "Administration",
+          "description": "Manage the platform installation"
+        },
+        "nav-platform-overview": {
+          "title": "Platform overview"
+        },
+        "nav-platform-adapters": {
+          "title": "Adapters"
+        },
+        "nav-platform-configuration": {
+          "title": "Platform configuration"
+        },
+        "nav-api-routes": {
+          "title": "API routes"
+        },
+        "nav-users": {
+          "title": "Users"
+        },
+        "nav-roles": {
+          "title": "Roles & permissions"
+        },
+        "nav-project-access": {
+          "title": "Project access",
+          "description": "Manage project visibility, members, and exclusions"
+        },
+        "nav-invites": {
+          "title": "Invites"
+        },
+        "nav-state-broker": {
+          "title": "State Broker"
+        },
+        "nav-system-events": {
+          "title": "System Events"
+        },
+        "nav-logs": {
+          "title": "Logs"
+        },
+        "nav-metrics": {
+          "title": "Metrics"
+        },
+        "nav-settings": {
+          "title": "Settings"
+        },
+        "nav-settings-navigation": {
+          "title": "Navigation settings"
+        },
+        "setting-privacy": {
+          "title": "Data & Privacy"
+        },
+        "nav-settings-experimental": {
+          "title": "Experimental features"
+        },
+        "action-toggle-theme": {
+          "titleLight": "Switch to light theme",
+          "titleDark": "Switch to dark theme",
+          "description": "Change the Studio appearance"
+        },
+        "action-shortcuts-help": {
+          "title": "Keyboard shortcuts",
+          "description": "View Studio shortcuts and layout rules"
+        },
+        "action-refresh-registry": {
+          "title": "Refresh Registry",
+          "description": "Fetch latest registry data"
+        },
+        "action-invalidate-cache": {
+          "title": "Invalidate Cache & Re-discover",
+          "description": "Force full plugin re-discovery"
+        },
+        "action-copy-registry-url": {
+          "title": "Copy Registry URL",
+          "description": "Copy REST API registry endpoint"
+        }
       }
     },
     "shortcuts": {
@@ -218,7 +279,15 @@
       "emptyNoMatch": "No events match the current filter.",
       "missingDefaultExport": "Missing default export — add export default to the component",
       "attempt": "attempt {count}"
-    }
+    },
+    "moveToSection": "Move to section",
+    "moveToDefaultSection": "Default ({section})",
+    "hideApp": "Hide",
+    "hiddenAppsCount": "Hidden apps ({count})",
+    "apiTokens": "API tokens",
+    "switchServer": "Switch server…",
+    "accountSessions": "Sessions",
+    "changePassword": "Change password"
   },
   "nav": {
     "home": "Home",

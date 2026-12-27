@@ -11,9 +11,15 @@ const selfVerifyInstructions = `
 Self-verification (do this before finishing):
 1. Run: kb-devkit run build --affected
    If build fails, fix all errors before proceeding.
-2. Run tests for affected packages: pnpm --filter <affected-package> run test:cli 2>/dev/null
-   If tests fail, fix them — do not skip or delete tests to make them pass.
-3. Do a quick smoke check: try the feature manually if a service is running.
+2. Run tests for affected packages: pnpm --filter <affected-package> test (and test:cli when present). Never swallow errors with 2>/dev/null.
+   If tests fail, fix them — do not skip, weaken, or delete tests to make them pass.
+3. Follow .agents/skills/kb-labs-testing/SKILL.md and docs/standards/protective-testing-and-zero-mock-e2e.md:
+   - Reuse canonical shared packages (@kb-labs/sdk/testing for plugins, @kb-labs/e2e-shared & @kb-labs/shared-testing-e2e for E2E, @kb-labs/core-platform/{noop,inmemory} for core/*). Extract helpers repeated in 2+ files into the owning shared package.
+   - ZERO mocks (page.route, context.route, routeWebSocket, vi.mock, MSW, nock) in e2e/** or tools/kb-journey/**, and never vi.mock('../../http-client.js') or own core/ in CLI/REST tests.
+   - Trigger UI actions through real DOM clicks/fills — never bypass buttons with page.evaluate(fetch) or request.post().
+   - No expect(true).toBe(true), status() < 500, or conditional if (isVisible()) assertions.
+   - Sabotage-check regression tests: confirm the test fails if the fix/handler is broken, then revert.
+4. Do a quick smoke check: try the feature manually if a service is running (checking active buttons never fail silently).
 Only finish when you are personally confident the implementation is correct.`;
 
 let res;

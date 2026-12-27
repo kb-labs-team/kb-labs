@@ -141,32 +141,34 @@ function readApiError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+type TranslateFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
+
 function connectionStatus(
   connection: RedactedConnection,
-  ru: boolean,
+  t: TranslateFn,
 ): { tone: 'success' | 'warning' | 'info' | 'default'; label: string } {
   if (!connection.enabled) {
-    return { tone: 'default', label: ru ? 'На паузе' : 'Paused' };
+    return { tone: 'default', label: t('admin.connections.statusPaused', undefined, 'Paused') };
   }
   const rotationActive =
     connection.hasPreviousSecret &&
     (connection.previousExpiresAt === undefined || connection.previousExpiresAt > Date.now());
   if (rotationActive) {
-    return { tone: 'warning', label: ru ? 'Ротация активна' : 'Rotation active' };
+    return { tone: 'warning', label: t('admin.connections.statusRotationActive', undefined, 'Rotation active') };
   }
   const hasBinding =
     Boolean(connection.sourceBindings?.installationId) ||
     Boolean(connection.sourceBindings?.repositoryIds?.length) ||
     Boolean(connection.lastDeliveryAt);
   if (hasBinding) {
-    return { tone: 'success', label: ru ? 'Подключено' : 'Connected' };
+    return { tone: 'success', label: t('admin.connections.statusConnected', undefined, 'Connected') };
   }
-  return { tone: 'info', label: ru ? 'Ожидание проверки…' : 'Waiting for ping…' };
+  return { tone: 'info', label: t('admin.connections.statusWaitingPing', undefined, 'Waiting for ping…') };
 }
 
 function deliveryStatusDisplay(
   delivery: ConnectionDelivery,
-  ru: boolean,
+  t: TranslateFn,
 ): { variant: 'success' | 'warning' | 'error' | 'info' | 'default'; label: string; reason: string } {
   const status = delivery.status.toLowerCase();
   const reasonRaw = (delivery.reason ?? '').toLowerCase();
@@ -174,68 +176,54 @@ function deliveryStatusDisplay(
   if (reasonRaw.includes('rate_limit') || status === 'rate_limited') {
     return {
       variant: 'warning',
-      label: ru ? 'Превышен лимит' : 'Rate limited',
-      reason: ru
-        ? 'Слишком много запросов за короткое время. Проверьте частоту отправки.'
-        : 'Too many requests in a short window. Check sender frequency.',
+      label: t('admin.connections.deliveryRateLimitedLabel', undefined, 'Rate limited'),
+      reason: t('admin.connections.deliveryRateLimitedReason', undefined, 'Too many requests in a short window. Check sender frequency.'),
     };
   }
   if (reasonRaw.includes('signature') || reasonRaw.includes('auth') || status === 'rejected' || status === 'invalid_signature') {
     return {
       variant: 'error',
-      label: ru ? 'Неверная подпись' : 'Invalid signature',
-      reason: ru
-        ? 'Подпись запроса не совпала с текущим или резервным секретом.'
-        : 'The request signature did not match the active or grace-period secret.',
+      label: t('admin.connections.deliveryInvalidSigLabel', undefined, 'Invalid signature'),
+      reason: t('admin.connections.deliveryInvalidSigReason', undefined, 'The request signature did not match the active or grace-period secret.'),
     };
   }
   if (status === 'suppressed' || status === 'filtered') {
     return {
       variant: 'default',
-      label: ru ? 'Отфильтровано' : 'Filtered',
-      reason: ru
-        ? 'Событие принято, но не подошло под фильтры активных триггеров.'
-        : 'Event was accepted but did not match active trigger filters.',
+      label: t('admin.connections.deliveryFilteredLabel', undefined, 'Filtered'),
+      reason: t('admin.connections.deliveryFilteredReason', undefined, 'Event was accepted but did not match active trigger filters.'),
     };
   }
   if (status === 'admitted' || status === 'delivered') {
     return {
       variant: 'success',
-      label: ru ? 'Доставлено' : 'Delivered',
-      reason: ru
-        ? 'Событие проверено и передано в обработку.'
-        : 'Event verified and handed off for execution.',
+      label: t('admin.connections.deliveryDeliveredLabel', undefined, 'Delivered'),
+      reason: t('admin.connections.deliveryDeliveredReason', undefined, 'Event verified and handed off for execution.'),
     };
   }
   if (status === 'retry') {
     return {
       variant: 'warning',
-      label: ru ? 'Повторная попытка' : 'Retrying',
-      reason: ru
-        ? 'Доставка временно отложена и будет повторена автоматически.'
-        : 'Delivery is temporarily delayed and will retry automatically.',
+      label: t('admin.connections.deliveryRetryingLabel', undefined, 'Retrying'),
+      reason: t('admin.connections.deliveryRetryingReason', undefined, 'Delivery is temporarily delayed and will retry automatically.'),
     };
   }
   if (status === 'dead_letter' || status === 'expired') {
     return {
       variant: 'error',
-      label: ru ? 'Не доставлено' : 'Failed',
-      reason: ru
-        ? 'Событие не удалось обработать в отведённое время.'
-        : 'Event could not be processed within the delivery window.',
+      label: t('admin.connections.deliveryFailedLabel', undefined, 'Failed'),
+      reason: t('admin.connections.deliveryFailedReason', undefined, 'Event could not be processed within the delivery window.'),
     };
   }
   return {
     variant: 'info',
-    label: ru ? 'В очереди' : 'Queued',
-    reason: ru
-      ? 'Ожидает проверки и передачи в процесс.'
-      : 'Waiting to be matched and started.',
+    label: t('admin.connections.deliveryQueuedLabel', undefined, 'Queued'),
+    reason: t('admin.connections.deliveryQueuedReason', undefined, 'Waiting to be matched and started.'),
   };
 }
 
 export function PlatformConnectionsPage() {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const ru = locale === 'ru';
   const { formatDate } = useFormatters();
 
@@ -276,13 +264,13 @@ export function PlatformConnectionsPage() {
       setError(
         readApiError(
           err,
-          ru ? 'Не удалось загрузить подключения.' : 'Could not load connections.',
+          t('admin.connections.loadError', undefined, 'Could not load connections.'),
         ),
       );
     } finally {
       setLoading(false);
     }
-  }, [ru]);
+  }, [t]);
 
   React.useEffect(() => {
     void loadConnections();
@@ -304,14 +292,14 @@ export function PlatformConnectionsPage() {
         setError(
           readApiError(
             err,
-            ru ? 'Не удалось загрузить историю доставок.' : 'Could not load deliveries.',
+            t('admin.connections.loadDeliveriesError', undefined, 'Could not load deliveries.'),
           ),
         );
       } finally {
         setDeliveriesLoading(false);
       }
     },
-    [ru],
+    [t],
   );
 
   React.useEffect(() => {
@@ -368,7 +356,7 @@ export function PlatformConnectionsPage() {
       setDrawerError(
         readApiError(
           err,
-          ru ? 'Не удалось создать подключение.' : 'Could not create connection.',
+          t('admin.connections.createError', undefined, 'Could not create connection.'),
         ),
       );
     } finally {
@@ -407,7 +395,7 @@ export function PlatformConnectionsPage() {
       setError(
         readApiError(
           err,
-          ru ? 'Не удалось обновить секрет.' : 'Could not rotate secret.',
+          t('admin.connections.rotateError', undefined, 'Could not rotate secret.'),
         ),
       );
     } finally {
@@ -434,7 +422,7 @@ export function PlatformConnectionsPage() {
       setError(
         readApiError(
           err,
-          ru ? 'Не удалось изменить статус подключения.' : 'Could not update connection status.',
+          t('admin.connections.toggleError', undefined, 'Could not update connection status.'),
         ),
       );
     } finally {
@@ -444,7 +432,7 @@ export function PlatformConnectionsPage() {
 
   const formatTimestamp = (value?: number) => {
     if (!value) {
-      return ru ? '—' : '—';
+      return '—';
     }
     return formatDate(new Date(value).toISOString(), { dateStyle: 'short', timeStyle: 'short' });
   };
@@ -458,54 +446,52 @@ export function PlatformConnectionsPage() {
         onClose={() => setRevealedSecret(null)}
         title={
           revealedSecret.isRotation
-            ? ru
-              ? 'Секрет обновлён'
-              : 'Signing secret rotated'
-            : ru
-              ? 'Подключение создано'
-              : 'Connection created'
+            ? t('admin.connections.secretRotatedTitle', undefined, 'Signing secret rotated')
+            : t('admin.connections.createdTitle', undefined, 'Connection created')
         }
         message={
           revealedSecret.isRotation
-            ? ru
-              ? `Новый секрет показан один раз. Предыдущий секрет действует${
-                  revealedSecret.previousExpiresAt
-                    ? ` до ${formatTimestamp(revealedSecret.previousExpiresAt)}`
-                    : ' в течение льготного периода'
-                }, чтобы текущие события не терялись.`
-              : `Copy the new signing secret now — it is shown only once. The previous secret stays valid${
-                  revealedSecret.previousExpiresAt
-                    ? ` until ${formatTimestamp(revealedSecret.previousExpiresAt)}`
-                    : ' during the grace period'
-                } so incoming events keep working during rollover.`
-            : ru
-              ? 'Секрет подписи показан только один раз. Скопируйте URL и секрет в настройки вебхуков провайдера.'
-              : 'This signing secret is shown only once. Copy both the webhook URL and secret into your provider settings.'
+            ? revealedSecret.previousExpiresAt
+              ? t(
+                  'admin.connections.secretRotatedUntil',
+                  { until: formatTimestamp(revealedSecret.previousExpiresAt) },
+                  `Copy the new signing secret now — it is shown only once. The previous secret stays valid until ${formatTimestamp(revealedSecret.previousExpiresAt)} so incoming events keep working during rollover.`,
+                )
+              : t(
+                  'admin.connections.secretRotatedGrace',
+                  undefined,
+                  'Copy the new signing secret now — it is shown only once. The previous secret stays valid during the grace period so incoming events keep working during rollover.',
+                )
+            : t(
+                'admin.connections.createdMessage',
+                undefined,
+                'This signing secret is shown only once. Copy both the webhook URL and secret into your provider settings.',
+              )
         }
       />
       <div className={styles.panel}>
         <div className={styles.row}>
           <div className={styles.rowMain}>
-            <div className={styles.sectionTitle}>{ru ? 'URL вебхука' : 'Webhook URL'}</div>
+            <div className={styles.sectionTitle}>{t('admin.connections.webhookUrl', undefined, 'Webhook URL')}</div>
             <div className={styles.copyRow}>
               <span className={styles.copyValue}>{revealedSecret.webhookUrl}</span>
               <UICopyButton
                 value={revealedSecret.webhookUrl}
-                label={ru ? 'Копировать' : 'Copy'}
-                copiedLabel={ru ? 'Скопировано' : 'Copied'}
+                label={t('admin.connections.copy', undefined, 'Copy')}
+                copiedLabel={t('admin.connections.copied', undefined, 'Copied')}
               />
             </div>
           </div>
         </div>
         <div className={styles.row}>
           <div className={styles.rowMain}>
-            <div className={styles.sectionTitle}>{ru ? 'Секрет подписи' : 'Signing secret'}</div>
+            <div className={styles.sectionTitle}>{t('admin.connections.signingSecret', undefined, 'Signing secret')}</div>
             <div className={styles.copyRow}>
               <span className={styles.copyValue}>{revealedSecret.secret}</span>
               <UICopyButton
                 value={revealedSecret.secret}
-                label={ru ? 'Копировать' : 'Copy'}
-                copiedLabel={ru ? 'Скопировано' : 'Copied'}
+                label={t('admin.connections.copy', undefined, 'Copy')}
+                copiedLabel={t('admin.connections.copied', undefined, 'Copied')}
               />
             </div>
           </div>
@@ -526,8 +512,8 @@ export function PlatformConnectionsPage() {
         </div>
       ) : connections.length === 0 ? (
         <>
-          <section className={styles.presetSection} aria-label={ru ? 'Пресеты провайдеров' : 'Provider presets'}>
-            <h2 className={styles.sectionTitle}>{ru ? 'Быстрое подключение' : 'Provider presets'}</h2>
+          <section className={styles.presetSection} aria-label={t('admin.connections.presetsAria', undefined, 'Provider presets')}>
+            <h2 className={styles.sectionTitle}>{t('admin.connections.presetsHeading', undefined, 'Provider presets')}</h2>
             <div className={styles.presetGrid}>
               {PROVIDER_PRESETS.map((preset) => (
                 <button
@@ -541,7 +527,7 @@ export function PlatformConnectionsPage() {
                     <span>{preset.label}</span>
                   </span>
                   <span className={styles.presetCardDesc}>
-                    {ru ? preset.descriptionRu : preset.descriptionEn}
+                    {preset[ru ? 'descriptionRu' : 'descriptionEn']}
                   </span>
                 </button>
               ))}
@@ -552,15 +538,15 @@ export function PlatformConnectionsPage() {
             <div className={styles.emptyWrap}>
               <UIEmptyState
                 icon={<Webhook size={24} />}
-                title={ru ? 'Подключений пока нет' : 'No connections yet'}
-                description={
-                  ru
-                    ? 'Выберите провайдера выше, чтобы получить URL вебхука и секрет подписи.'
-                    : 'Choose a provider above to generate a webhook URL and signing secret.'
-                }
+                title={t('admin.connections.emptyTitle', undefined, 'No connections yet')}
+                description={t(
+                  'admin.connections.emptyDescription',
+                  undefined,
+                  'Choose a provider above to generate a webhook URL and signing secret.',
+                )}
                 action={
                   <UIButton variant="default" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
-                    {ru ? 'Новое подключение' : 'New connection'}
+                    {t('admin.connections.newConnection', undefined, 'New connection')}
                   </UIButton>
                 }
               />
@@ -572,7 +558,7 @@ export function PlatformConnectionsPage() {
           <div className={styles.panel}>
             <ul className={styles.list}>
               {connections.map((connection) => {
-                const status = connectionStatus(connection, ru);
+                const status = connectionStatus(connection, t);
                 const preset = presetById(connection.provider);
                 const isBusy = busyId === connection.connectionId;
                 const repoIds = connection.sourceBindings?.repositoryIds ?? [];
@@ -591,7 +577,7 @@ export function PlatformConnectionsPage() {
                         <UITag variant="neutral">{connection.auth.type.toUpperCase()}</UITag>
                         {repoIds.map((repoId) => (
                           <UITag key={repoId} variant="info">
-                            {ru ? `Репозиторий: ${repoId}` : `Repo: ${repoId}`}
+                            {t('admin.connections.repoTag', { repoId }, `Repo: ${repoId}`)}
                           </UITag>
                         ))}
                       </div>
@@ -601,23 +587,19 @@ export function PlatformConnectionsPage() {
                         </span>
                         <UICopyButton
                           value={connection.webhookUrl || defaultWebhookUrl(connection.connectionId)}
-                          label={ru ? 'Копировать URL' : 'Copy URL'}
-                          copiedLabel={ru ? 'Скопировано' : 'Copied'}
+                          label={t('admin.connections.copyUrl', undefined, 'Copy URL')}
+                          copiedLabel={t('admin.connections.copied', undefined, 'Copied')}
                         />
                       </div>
                       {rotationActive && (
                         <p className={styles.graceNote}>
-                          {ru
-                            ? `Идёт переходный период смены секрета${
-                                connection.previousExpiresAt
-                                  ? ` до ${formatTimestamp(connection.previousExpiresAt)}`
-                                  : ''
-                              }.`
-                            : `Dual-secret grace period active${
-                                connection.previousExpiresAt
-                                  ? ` until ${formatTimestamp(connection.previousExpiresAt)}`
-                                  : ''
-                              }.`}
+                          {connection.previousExpiresAt
+                            ? t(
+                                'admin.connections.graceUntil',
+                                { until: formatTimestamp(connection.previousExpiresAt) },
+                                `Dual-secret grace period active until ${formatTimestamp(connection.previousExpiresAt)}.`,
+                              )
+                            : t('admin.connections.graceActive', undefined, 'Dual-secret grace period active.')}
                         </p>
                       )}
                     </div>
@@ -628,7 +610,7 @@ export function PlatformConnectionsPage() {
                         icon={<KeyRound size={14} />}
                         onClick={() => setRotateTarget(connection)}
                       >
-                        {ru ? 'Обновить секрет' : 'Rotate secret'}
+                        {t('admin.connections.rotateSecret', undefined, 'Rotate secret')}
                       </UIButton>
                       <UIButton
                         size="small"
@@ -636,12 +618,8 @@ export function PlatformConnectionsPage() {
                         onClick={() => void handleToggleEnabled(connection)}
                       >
                         {connection.enabled
-                          ? ru
-                            ? 'Пауза'
-                            : 'Pause'
-                          : ru
-                            ? 'Возобновить'
-                            : 'Resume'}
+                          ? t('admin.connections.pause', undefined, 'Pause')
+                          : t('admin.connections.resume', undefined, 'Resume')}
                       </UIButton>
                       <UIButton
                         size="small"
@@ -651,7 +629,7 @@ export function PlatformConnectionsPage() {
                           setActiveTab('deliveries');
                         }}
                       >
-                        {ru ? 'Доставки' : 'Deliveries'}
+                        {t('admin.connections.deliveries', undefined, 'Deliveries')}
                       </UIButton>
                     </div>
                   </li>
@@ -660,9 +638,9 @@ export function PlatformConnectionsPage() {
             </ul>
           </div>
 
-          <section className={styles.quickAddBar} aria-label={ru ? 'Быстрое подключение' : 'Quick add'}>
+          <section className={styles.quickAddBar} aria-label={t('admin.connections.quickAddAria', undefined, 'Quick add')}>
             <span className={styles.quickAddLabel}>
-              {ru ? '+ Быстро добавить:' : '+ Quick add:'}
+              {t('admin.connections.quickAddLabel', undefined, '+ Quick add:')}
             </span>
             <div className={styles.quickAddPills}>
               {PROVIDER_PRESETS.map((preset) => (
@@ -672,7 +650,9 @@ export function PlatformConnectionsPage() {
                   icon={preset.icon}
                   onClick={() => openCreateDrawer(preset.id)}
                 >
-                  {preset.id === 'custom' ? (ru ? 'Свой' : 'Custom') : preset.label}
+                  {preset.id === 'custom'
+                    ? t('admin.connections.customPreset', undefined, 'Custom')
+                    : preset.label}
                 </UIButton>
               ))}
             </div>
@@ -689,8 +669,8 @@ export function PlatformConnectionsPage() {
           <div className={styles.connectionPicker}>
             <UISelect
               fullWidth
-              aria-label={ru ? 'Подключение' : 'Connection'}
-              placeholder={ru ? 'Выберите подключение' : 'Select a connection'}
+              aria-label={t('admin.connections.connectionLabel', undefined, 'Connection')}
+              placeholder={t('admin.connections.selectConnectionPlaceholder', undefined, 'Select a connection')}
               value={selectedConnectionId}
               options={connections.map((item) => ({
                 value: item.connectionId,
@@ -704,7 +684,7 @@ export function PlatformConnectionsPage() {
             disabled={!selectedConnectionId || deliveriesLoading}
             onClick={() => void loadDeliveries(selectedConnectionId)}
           >
-            {ru ? 'Обновить' : 'Refresh'}
+            {t('admin.connections.refresh', undefined, 'Refresh')}
           </UIButton>
         </div>
       )}
@@ -719,15 +699,15 @@ export function PlatformConnectionsPage() {
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
             <UIEmptyState
-              title={ru ? 'Сначала создайте подключение' : 'Create a connection first'}
-              description={
-                ru
-                  ? 'Здесь появятся принятые и отклонённые события вебхуков.'
-                  : 'Accepted and rejected webhook requests will appear here.'
-              }
+              title={t('admin.connections.createFirstTitle', undefined, 'Create a connection first')}
+              description={t(
+                'admin.connections.createFirstDescription',
+                undefined,
+                'Accepted and rejected webhook requests will appear here.',
+              )}
               action={
                 <UIButton variant="primary" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
-                  {ru ? 'Новое подключение' : 'New connection'}
+                  {t('admin.connections.newConnection', undefined, 'New connection')}
                 </UIButton>
               }
             />
@@ -737,12 +717,12 @@ export function PlatformConnectionsPage() {
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
             <UIEmptyState
-              title={ru ? 'Событий пока нет' : 'No deliveries yet'}
-              description={
-                ru
-                  ? 'Отправьте тестовый ping от провайдера, чтобы проверить подпись и доставку.'
-                  : 'Send a test ping from your provider to verify signature checks and delivery.'
-              }
+              title={t('admin.connections.noDeliveriesTitle', undefined, 'No deliveries yet')}
+              description={t(
+                'admin.connections.noDeliveriesDescription',
+                undefined,
+                'Send a test ping from your provider to verify signature checks and delivery.',
+              )}
             />
           </div>
         </div>
@@ -750,7 +730,7 @@ export function PlatformConnectionsPage() {
         <div className={styles.panel}>
           <ul className={styles.list}>
             {deliveries.map((delivery) => {
-              const info = deliveryStatusDisplay(delivery, ru);
+              const info = deliveryStatusDisplay(delivery, t);
               return (
                 <li key={delivery.deliveryId} className={styles.row}>
                   <div className={styles.rowMain}>
@@ -776,12 +756,12 @@ export function PlatformConnectionsPage() {
     <UIPage>
       <div className={styles.pageHeader}>
         <UIPageHeader
-          title={ru ? 'Подключения' : 'Connections'}
-          description={
-            ru
-              ? 'Входящие вебхуки с проверкой подписи, сменой секретов и журналом доставок.'
-              : 'Signed inbound webhooks, secret rollover, and delivery checks.'
-          }
+          title={t('admin.connections.title', undefined, 'Connections')}
+          description={t(
+            'admin.connections.description',
+            undefined,
+            'Signed inbound webhooks, secret rollover, and delivery checks.',
+          )}
           actions={
             <div className={styles.headerActions}>
               <UIButton
@@ -789,7 +769,7 @@ export function PlatformConnectionsPage() {
                 icon={<Plus size={16} />}
                 onClick={() => openCreateDrawer('github')}
               >
-                {ru ? 'Новое подключение' : 'New connection'}
+                {t('admin.connections.newConnection', undefined, 'New connection')}
               </UIButton>
             </div>
           }
@@ -815,12 +795,12 @@ export function PlatformConnectionsPage() {
           items={[
             {
               key: 'connections',
-              label: ru ? 'Подключения' : 'Connections',
+              label: t('admin.connections.tabConnections', undefined, 'Connections'),
               children: connectionsTabContent,
             },
             {
               key: 'deliveries',
-              label: ru ? 'Доставки' : 'Deliveries',
+              label: t('admin.connections.tabDeliveries', undefined, 'Deliveries'),
               children: deliveriesTabContent,
             },
           ]}
@@ -829,16 +809,18 @@ export function PlatformConnectionsPage() {
 
       <UIConfirmModal
         open={Boolean(rotateTarget)}
-        title={ru ? 'Обновить секрет подписи?' : 'Rotate signing secret?'}
+        title={t('admin.connections.rotateModalTitle', undefined, 'Rotate signing secret?')}
         description={
           rotateTarget
-            ? ru
-              ? `Для подключения «${rotateTarget.connectionId}» будет создан новый одноразовый секрет подписи. Предыдущий секрет останется действительным в течение 24 часов, чтобы входящие вебхуки не прерывались.`
-              : `A new one-time signing secret will be generated for “${rotateTarget.connectionId}”. The previous secret remains valid for 24 hours so incoming webhooks continue working during rollover.`
+            ? t(
+                'admin.connections.rotateModalDescription',
+                { id: rotateTarget.connectionId },
+                `A new one-time signing secret will be generated for “${rotateTarget.connectionId}”. The previous secret remains valid for 24 hours so incoming webhooks continue working during rollover.`,
+              )
             : undefined
         }
-        confirmLabel={ru ? 'Обновить секрет' : 'Rotate secret'}
-        cancelLabel={ru ? 'Отмена' : 'Cancel'}
+        confirmLabel={t('admin.connections.rotateSecret', undefined, 'Rotate secret')}
+        cancelLabel={t('admin.connections.cancel', undefined, 'Cancel')}
         loading={Boolean(rotateTarget && busyId === rotateTarget.connectionId)}
         onCancel={() => setRotateTarget(null)}
         onConfirm={async () => {
@@ -854,16 +836,16 @@ export function PlatformConnectionsPage() {
       <UIDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title={ru ? 'Новое подключение' : 'Create connection'}
+        title={t('admin.connections.createDrawerTitle', undefined, 'Create connection')}
         width={460}
         mobileBottomSheet
         footer={
           <div className={styles.drawerFooter}>
             <UIButton onClick={() => setDrawerOpen(false)}>
-              {ru ? 'Отмена' : 'Cancel'}
+              {t('admin.connections.cancel', undefined, 'Cancel')}
             </UIButton>
             <UIButton variant="primary" htmlType="submit" form="connection-create-form" loading={creating}>
-              {ru ? 'Создать подключение' : 'Create connection'}
+              {t('admin.connections.createSubmit', undefined, 'Create connection')}
             </UIButton>
           </div>
         }
@@ -871,10 +853,10 @@ export function PlatformConnectionsPage() {
         <form id="connection-create-form" className={styles.formStack} onSubmit={(event) => void handleCreate(event)}>
           {drawerError && <UIAlert variant="error" showIcon message={drawerError} />}
 
-          <UIField label={ru ? 'Провайдер' : 'Provider'} required>
+          <UIField label={t('admin.connections.providerLabel', undefined, 'Provider')} required>
             <UISelect
               fullWidth
-              aria-label={ru ? 'Провайдер' : 'Provider'}
+              aria-label={t('admin.connections.providerLabel', undefined, 'Provider')}
               value={provider}
               options={PROVIDER_PRESETS.map((preset) => ({
                 value: preset.id,
@@ -885,31 +867,27 @@ export function PlatformConnectionsPage() {
           </UIField>
 
           <UIField
-            label={ru ? 'Идентификатор подключения' : 'Connection ID'}
-            hint={
-              ru
-                ? 'Необязательно. Используется в адресе вебхука.'
-                : 'Optional. Used in the generated webhook URL.'
-            }
+            label={t('admin.connections.connectionIdLabel', undefined, 'Connection ID')}
+            hint={t('admin.connections.connectionIdHint', undefined, 'Optional. Used in the generated webhook URL.')}
           >
             <UIInput
               value={connectionIdInput}
-              placeholder={ru ? 'например, github-main' : 'e.g. github-main'}
+              placeholder={t('admin.connections.connectionIdPlaceholder', undefined, 'e.g. github-main')}
               onChange={setConnectionIdInput}
             />
           </UIField>
 
           <UIField
-            label={ru ? 'Привязка к репозиториям' : 'Repository binding'}
-            hint={
-              ru
-                ? 'Необязательно. Заполняется автоматически после первого ping от GitHub.'
-                : 'Optional. Comma-separated IDs. GitHub ping events can populate this automatically.'
-            }
+            label={t('admin.connections.repoBindingLabel', undefined, 'Repository binding')}
+            hint={t(
+              'admin.connections.repoBindingHint',
+              undefined,
+              'Optional. Comma-separated IDs. GitHub ping events can populate this automatically.',
+            )}
           >
             <UIInput
               value={repoBindingInput}
-              placeholder={ru ? 'org/repo' : 'e.g. 123456, 789012'}
+              placeholder={t('admin.connections.repoBindingPlaceholder', undefined, 'e.g. 123456, 789012')}
               onChange={setRepoBindingInput}
             />
           </UIField>
@@ -917,11 +895,11 @@ export function PlatformConnectionsPage() {
           <UIAlert
             variant="info"
             showIcon
-            message={
-              ru
-                ? `Проверка подписи: ${presetById(provider).auth.type.toUpperCase()}. Секрет будет показан один раз после создания.`
-                : `Signature verification: ${presetById(provider).auth.type.toUpperCase()}. Your signing secret will be shown once after creation.`
-            }
+            message={t(
+              'admin.connections.signatureInfo',
+              { authType: presetById(provider).auth.type.toUpperCase() },
+              `Signature verification: ${presetById(provider).auth.type.toUpperCase()}. Your signing secret will be shown once after creation.`,
+            )}
           />
         </form>
       </UIDrawer>

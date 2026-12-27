@@ -41,7 +41,11 @@ describe('project-scoped MCP tool catalog isolation', () => {
     }
   });
 
-  async function startProjectMcp(projectRoot: string, plugins: Array<{ id: string; dir: string; command: string }>) {
+  async function startProjectMcp(
+    projectRoot: string,
+    plugins: Array<{ id: string; dir: string; command: string }>,
+    overrides: { authMode?: 'local' | 'secured'; gatewayUrl?: string } = {},
+  ) {
     await writeFile(join(projectRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "plugins/*"\n');
     for (const plugin of plugins) {
       const pluginRoot = join(projectRoot, 'plugins', plugin.dir);
@@ -77,7 +81,8 @@ describe('project-scoped MCP tool catalog isolation', () => {
       } as unknown as PlatformContainer,
       projectRoot,
       policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
-      authMode: 'local',
+      authMode: overrides.authMode ?? 'local',
+      ...(overrides.gatewayUrl ? { gatewayUrl: overrides.gatewayUrl } : {}),
       localMcpAuth: 'optional',
     });
     const address = await daemon.start();
@@ -115,5 +120,69 @@ describe('project-scoped MCP tool catalog isolation', () => {
     expect(toolsB1).toContain('fixture-beta-only__pong');
     expect(toolsB1).not.toContain('fixture-alpha-only__ping');
     expect(toolsB2).toEqual(toolsB1);
+  });
+
+  // case: S-140.5
+  it('rejects calling a project A tool through project B with an explicit unknown-tool error', async () => {
+    const projectA = await mkdtemp(join(tmpdir(), 'kb-mcp-s140-a-'));
+    const projectB = await mkdtemp(join(tmpdir(), 'kb-mcp-s140-b-'));
+    const portA = await startProjectMcp(projectA, [{ id: '@fixture/alpha-only', dir: 'alpha-only', command: 'ping' }]);
+    const portB = await startProjectMcp(projectB, [{ id: '@fixture/beta-only', dir: 'beta-only', command: 'pong' }]);
+
+    expect(await listTools(portA, 1)).toContain('fixture-alpha-only__ping');
+    expect(await listTools(portB, 2)).not.toContain('fixture-alpha-only__ping');
+
+    const response = await fetch(`http://127.0.0.1:${portB}/api/v1/mcp`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'fixture-alpha-only__ping', arguments: {} },
+      }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    const eventData = body.split(/\r?\n/).filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trim()).filter(Boolean).at(-1);
+    const payload = JSON.parse(eventData ?? body) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    expect(payload.result?.isError).toBe(true);
+    expect(payload.result?.content?.[0]?.text ?? '').toMatch(/unknown|not found|tools\/list/i);
+  });
+
+  // case: S-140.6
+  it('rejects missing and invalid bearer tokens in secured mode with KB_AUTH_REQUIRED and no tool catalog', async () => {
+    const project = await mkdtemp(join(tmpdir(), 'kb-mcp-s140-sec-'));
+    const port = await startProjectMcp(
+      project,
+      [{ id: '@fixture/sec-only', dir: 'sec-only', command: 'secret' }],
+      { authMode: 'secured', gatewayUrl: 'http://127.0.0.1:49999' },
+    );
+
+    for (const headers of [
+      { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+      { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: 'Bearer invalid-token' },
+    ]) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/mcp`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+      });
+      expect(response.status).toBe(401);
+      const json = await response.json() as { ok: boolean; error: { code: string; hint: string; correlationId: string } };
+      expect(json).toMatchObject({
+        ok: false,
+        error: {
+          code: 'KB_AUTH_REQUIRED',
+          correlationId: expect.any(String),
+          hint: expect.stringContaining('kb auth login'),
+        },
+      });
+      expect(JSON.stringify(json)).not.toContain('fixture-sec-only__secret');
+    }
   });
 });

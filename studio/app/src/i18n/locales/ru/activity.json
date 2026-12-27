@@ -123,5 +123,26 @@
     "description": "Вы покидаете Studio. Проверьте адрес назначения перед переходом.",
     "cancel": "Отмена",
     "confirm": "Открыть внешнюю ссылку"
+  },
+  "asyncEvidence": {
+    "statusSucceeded": "Успешно",
+    "statusFailed": "Ошибка",
+    "statusRunning": "Выполняется",
+    "statusWaitingApproval": "Ждёт одобрения",
+    "statusWaitingEvent": "Ждёт события",
+    "statusCancelled": "Отменено",
+    "statusQueued": "В очереди",
+    "decisionError": "Не удалось выполнить действие.",
+    "needsDecisionHeading": "Требуется решение",
+    "defaultProposalTitle": "Предложение автоматизации",
+    "pausedBudgetGuard": "На паузе (лимит бюджета)",
+    "openPreview": "Открыть превью",
+    "permissionsLabel": "Права:",
+    "approve": "Одобрить",
+    "reject": "Отклонить",
+    "resolvedOvernightHeading": "Решено за ночь",
+    "rollupSucceeded": "{succeeded} из {total} успешно",
+    "rollupFailed": "{failed} с ошибкой",
+    "campaignProgressAria": "Прогресс кампании"
   }
 }

@@ -1,22 +1,17 @@
 #!/usr/bin/env node
 // Step: Post full pipeline timeline to PR — the complete work history
 // Env: PR_NUMBER, OWNER, REPO, ISSUE_NUMBER, ISSUE_TITLE,
-//      REVIEW_PASSED, REVIEW_ISSUES_COUNT, ARCHITECT_VERDICT, ARCHITECT_BLOCKERS_COUNT,
+//      ARCHITECT_VERDICT, ARCHITECT_BLOCKERS_COUNT,
 //      QA_VERDICT, QA_BUGS_COUNT, VERIFY_VERDICT, VERIFY_CRITERIA_PASSED, VERIFY_CRITERIA_TOTAL
 import { ghComment } from './lib/kb.mjs';
 
 const {
   PR_NUMBER, OWNER, REPO, ISSUE_NUMBER, ISSUE_TITLE,
-  REVIEW_PASSED, REVIEW_ISSUES_COUNT,
   ARCHITECT_VERDICT, ARCHITECT_BLOCKERS_COUNT,
   QA_VERDICT, QA_BUGS_COUNT,
   VERIFY_VERDICT, VERIFY_CRITERIA_PASSED, VERIFY_CRITERIA_TOTAL,
 } = process.env;
 const REPO_FULL = `${OWNER}/${REPO}`;
-
-const reviewLine = REVIEW_PASSED === 'true'
-  ? '✅ **Code Review** — passed (0 issues)'
-  : `✅ **Code Review** — ${REVIEW_ISSUES_COUNT} issue(s) found → agent fixed → re-run passed`;
 
 const architectLine = (ARCHITECT_VERDICT === 'APPROVED' || !ARCHITECT_VERDICT)
   ? '✅ **Architect Review** — approved'
@@ -42,16 +37,14 @@ const body = `## 📋 Pipeline Timeline — Issue #${ISSUE_NUMBER}
 |---|-------|--------|
 | 1 | Planning & Approval | ✅ Plan approved |
 | 2 | Implementation | ✅ Implemented + self-verified |
-| 3 | Code Review | ✅ |
-| 4 | Architect Review | ✅ |
-| 5 | Adversarial QA | ✅ |
-| 6 | Functional Verification | ${verifyPhase} |
-| 7 | Static Gates (type-check + tests) | ✅ |
-| 8 | CI | ✅ Green |
+| 3 | Architect Review | ✅ |
+| 4 | Adversarial QA | ✅ |
+| 5 | Functional Verification | ${verifyPhase} |
+| 6 | Static Gates (type-check + tests) | ✅ |
+| 7 | CI | ✅ Green |
 
 ### Audit history
 
-${reviewLine}
 ${architectLine}
 ${qaLine}
 ${verifyLine}

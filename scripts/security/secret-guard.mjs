@@ -199,7 +199,7 @@ const TOKEN_RULES = [
   },
   {
     id: 'kb-labs-token',
-    regex: /\bkb_(?:app|live|sec|pat)_[A-Za-z0-9_-]{24,}\b/g,
+    regex: /\b(?:kb_(?:app|live|sec|pat)_[A-Za-z0-9_-]{24,}|kbl_(?:pat|app|host|enroll)_[A-Za-z0-9_-]{20,}|kbrt_[A-Za-z0-9_-]{20,})\b/g,
     replacement: '[REDACTED]',
   },
   {

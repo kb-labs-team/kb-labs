@@ -63,6 +63,7 @@ test('rejects a platform source in a project pin with the runtime scope reason',
   } finally { await rm(result.root, { recursive: true, force: true }); }
 });
 
+// case: S-179.16
 test('rejects malformed integrity with the runtime validation reason and remediation', async () => {
   const result = await runCheck({
     schema: 'kb.marketplace/3',
@@ -166,6 +167,7 @@ test('reports the runtime project-scope rule for platform plugin entries', async
   } finally { await rm(result.root, { recursive: true, force: true }); }
 });
 
+// case: S-179.35
 test('accepts the shared workspace lock under platform scope and runtime discovers its adapters', async () => {
   const workspaceRoot = fileURLToPath(new URL('../../../', import.meta.url));
   const lock = JSON.parse(await readFile(join(workspaceRoot, '.kb', 'marketplace.lock'), 'utf8'));

@@ -1,242 +1,92 @@
 ---
 name: testing
-description: Test pyramid strategy, decision tree, and templates — CLI handler tests, SSE/WS integration tests, e2e journeys
+description: Unified KB Labs protective testing guide — layer contracts, surface recipes, zero-mock E2E rules, and shared testing packages
 globs:
   - "**/*.test.ts"
+  - "**/*.test.tsx"
   - "**/*.spec.ts"
-  - "**/e2e/**"
   - "**/__tests__/**"
-  - "**/vitest.*.config.ts"
-  - "**/commands/**"
+  - "**/tests/**"
+  - "**/*.test.go"
+  - "**/e2e/**"
+  - "**/tools/kb-journey/**"
 ---
-# Testing Strategy
+# KB Labs Testing Strategy (Claude Adapter)
 
----
+Canonical skill (source of truth): [`.agents/skills/kb-labs-testing/SKILL.md`](../../.agents/skills/kb-labs-testing/SKILL.md).
+Full surface recipes: [`.agents/skills/kb-labs-testing/references/surface-recipes.md`](../../.agents/skills/kb-labs-testing/references/surface-recipes.md).
+Shared testing packages & 2-Use extraction guide: [`.agents/skills/kb-labs-testing/references/testing-packages-and-evolution.md`](../../.agents/skills/kb-labs-testing/references/testing-packages-and-evolution.md).
+Normative standard: [`docs/standards/protective-testing-and-zero-mock-e2e.md`](../../docs/standards/protective-testing-and-zero-mock-e2e.md).
 
-## Decision tree — pick your test level
+## Non-Negotiable Rules
 
-```
-What are you testing?
-│
-├── CLI command logic (flags, output format, error messages, exit codes)
-│   → Handler test (Vitest + vi.mock + createCapturedUI)
-│   → File: plugins/*/src/__tests__/cli/<command>.cli.test.ts
-│   → Run:  pnpm --filter <pkg> run test:cli
-│   → No daemon required. Fast (<5s total).
-│
-├── SSE stream behaviour (ordering, cleanup, terminal close, reconnect)
-│   → SSE integration test (Playwright + collectSseEvents / expectSseTerminates)
-│   → File: e2e/workflows/specs/sse/<endpoint>.spec.ts
-│   → Run:  cd e2e/workflows && pnpm e2e
-│   → Requires live daemon (kb-dev start).
-│
-├── WebSocket channel (subscribe/unsubscribe, level filter, cleanup on disconnect)
-│   → WS integration test (Playwright + withWs + expectWsMessage)
-│   → File: e2e/workflows/specs/ws/<channel>.spec.ts
-│   → Run:  cd e2e/workflows && pnpm e2e
-│   → Requires live gateway + daemon.
-│
-├── HTTP API contract (status codes, payload shape, validation errors)
-│   → Already covered in services/workflow/daemon/src/api/__tests__/api-contract.integration.test.ts
-│   → Do NOT duplicate. Use Fastify inject pattern from that file.
-│
-└── Multi-step user scenario (run → watch → view → logs)
-    → Journey e2e (Playwright, full stack)
-    → File: e2e/workflows/specs/cli/cli-journey.spec.ts
-    → Run:  cd e2e/workflows && pnpm e2e
-```
+- **ZERO mocks** of KB Labs APIs, UI, or WebSockets inside `e2e/**` or `tools/kb-journey/**` (`0` `page.route`, `context.route`, `routeWebSocket`, `vi.mock`, `MSW`, `nock`).
+- **ZERO UI-button bypasses** (`page.evaluate(fetch)` or `request.post/put/patch/delete` after `.toBeVisible()`). Click the real button and assert visible UI outcome + persisted backend state.
+- **NO `vi.mock('../../http-client.js')` or mocking own `core/`** in CLI/REST handler tests. Use real `core/` + honest in-memory/temp-FS doubles (`@kb-labs/sdk/testing`).
+- **Strict 3rd-party protocol doubles** (reject `http://` CIMD `client_id` in OAuth, enforce PKCE `S256`).
+- **ZERO vacuous assertions** (`expect(true).toBe(true)`, `status() < 500`, `if (await el.isVisible())`, mock-call-only checks). Sabotage-check regression tests before closing.
+- **2-Use Extraction Law:** Extract helpers needed in 2+ test files into the owning shared testing package (`@kb-labs/core-platform/{noop,inmemory}`, `@kb-labs/sdk/testing`, `@kb-labs/shared-testing*`, `@kb-labs/shared-testing-e2e`, `@kb-labs/e2e-shared`, or `tools/kb-journey/internal/fixtures`).
 
----
-
-## Handler test template
+## V3 Plugin CLI Handler Template (Unmocked Core)
 
 ```typescript
-// plugins/<name>/entry/src/__tests__/cli/<command>.cli.test.ts
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/shared-testing-e2e';
+// plugins/<id>/tests/cli/<command>.cli.test.ts
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createCapturedUI,
+  createInMemoryDocumentDatabase,
+  createTestContext,
+  mockCLIInput,
+} from '@kb-labs/sdk/testing';
+import type { CommandFailure } from '@kb-labs/sdk/contracts';
+import myCommand from '../../src/cli/commands/my-command.js';
 
-vi.mock('../../http-client.js', () => ({
-  WorkflowDaemonClient: vi.fn(),
-}));
-
-import { WorkflowDaemonClient } from '../../http-client.js';
-import myCommand from '../../commands/<command>.js';
-
-const MockedClient = vi.mocked(WorkflowDaemonClient);
-
-beforeEach(() => {
-  MockedClient.mockReset();
-});
+const cleanups: Array<() => void> = [];
+afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 
 describe('<command>', () => {
-  it('--json returns { ok: true, data: ... }', async () => {
-    MockedClient.mockImplementation(() => ({
-      someMethod: async () => ({ id: 'x', status: 'ok' }),
-    }) as never);
-
+  it('persists state and emits --json output', async () => {
+    const db = createInMemoryDocumentDatabase();
     const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui });
-    const result = await myCommand.execute(ctx, mockCLIInput({ flags: { json: true } }));
+    const { ctx, cleanup } = createTestContext({ ui, platform: { documentDatabase: db } });
+    cleanups.push(cleanup);
 
+    const result = await myCommand.execute(ctx as never, mockCLIInput({ flags: { json: true } }) as never);
     expect(result.ok).toBe(true);
     expect(captured.json[0]).toMatchObject({ ok: true });
+    expect(await db.find('items', {})).toHaveLength(1);
   });
 
-  it('daemon unavailable — prints error, ok: false', async () => {
-    MockedClient.mockImplementation(() => ({
-      someMethod: async () => { throw new Error('ECONNREFUSED'); },
-    }) as never);
+  it('returns typed CommandFailure with zero side effects on invalid input', async () => {
+    const db = createInMemoryDocumentDatabase();
+    const { ui } = createCapturedUI();
+    const { ctx, cleanup } = createTestContext({ ui, platform: { documentDatabase: db } });
+    cleanups.push(cleanup);
 
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui });
-    const result = await myCommand.execute(ctx, mockCLIInput({ flags: {} }));
-
-    expect(result.ok).toBe(false);
-    expect(captured.errors.length).toBeGreaterThan(0);
+    const result = (await myCommand.execute(ctx as never, mockCLIInput({ flags: { name: '', json: true } }) as never)) as CommandFailure;
+    expect(result).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID' } });
+    expect(await db.find('items', {})).toHaveLength(0);
   });
 });
 ```
 
-`command.execute()` returns the raw `CommandResult` — `{ ok: true, result?, meta? }` or `{ ok: false, error, result?, meta? }` (see `core/plugin-contracts/src/handlers.ts`). There is no `exitCode` on this value — that field is injected later by the runtime (invoke/workflow/REST) into `CommandResultWithMeta`, one layer above the handler. Assert `result.ok` and read payload data off `result.result` (e.g. `result.result.hosts`), not off `result` directly.
+Handlers return `CommandResult` (`{ ok: true, result?, meta? }` or `{ ok: false, error }`) — not `exitCode`. For thin daemon-client CLI commands, add a real binary `./kb <cmd> --json` check in `tools/kb-journey/suites/` or `e2e/<domain>/`.
 
-**Key helpers from `@kb-labs/shared-testing-e2e`:**
+## Canonical Shared Packages Quick Map
 
-| Helper | What it does |
+| Layer | Import from |
 |---|---|
-| `mockCLIInput<F>({ flags, argv })` | Builds typed `CLIInput<F>` |
-| `createCapturedUI()` | Returns `{ ui, captured }` — records json/success/errors/writes/logs |
-| `createMockContext({ ui })` | Minimal `PluginContextV3` with `host: 'cli'` |
-| `mockObject(defaults, overrides)` | Partial override factory for any interface |
+| `core/*` (`L0`/`L1`) | `@kb-labs/core-platform/noop`, `@kb-labs/core-platform/inmemory`, `@kb-labs/core-platform/adapters/contract` |
+| `plugins/*` (V3) | `@kb-labs/sdk/testing` |
+| `services/*`, `adapters/*`, `cli/*` | `@kb-labs/shared-testing`, `@kb-labs/shared-testing-platform` |
+| `e2e/*` (Playwright) | `@kb-labs/e2e-shared` (`urls`, `auth`, `strict-oauth-loopback`, `studio-guards`), `@kb-labs/shared-testing-e2e` (SSE/WS, `KbDevController`) |
+| `tools/kb-journey/*` | `tools/kb-journey/internal/fixtures` |
 
-**`captured` fields:**
-
-```typescript
-captured.json       // arguments to ctx.ui.json()
-captured.success    // { message, opts? } from ctx.ui.success()
-captured.errors     // strings from ctx.ui.error()
-captured.warnings   // { message, opts? } from ctx.ui.warn()
-captured.logs       // UILogEntry[] from ctx.ui.log()
-captured.writes     // raw strings from ctx.ui.write()
-captured.table      // { rows, columns? } from ctx.ui.table()
-```
-
----
-
-## SSE test template
-
-```typescript
-// e2e/<domain>/specs/sse/<endpoint>.spec.ts
-import { test, expect } from '@playwright/test';
-import {
-  collectSseEvents,
-  waitForSseEvent,
-  expectSseTerminates,
-  assertSseOrder,
-  assertNoSseDuplicates,
-} from '@kb-labs/shared-testing-e2e';
-
-test('SE-01: snapshot arrives first, stream closes on terminal', async ({ request }) => {
-  const runId = await startRun(request);
-  const events = await collectSseEvents(`${WORKFLOW}/api/v1/runs/${runId}/events`, {
-    untilEvent: 'run.finished',
-    timeoutMs: 30_000,
-  });
-
-  expect(events[0].event).toBe('run.snapshot');
-  assertSseOrder(events, ['run.snapshot', 'run.finished']);
-  assertNoSseDuplicates(events);
-});
-
-test('SE-02: already-terminal run closes stream immediately', async ({ request }) => {
-  // Start run, wait for completion, then reconnect
-  const runId = await startRun(request);
-  await waitForSseEvent(`${WORKFLOW}/api/v1/runs/${runId}/events`, 'run.finished', { timeoutMs: 30_000 });
-  await expectSseTerminates(`${WORKFLOW}/api/v1/runs/${runId}/events`, { timeoutMs: 3_000 });
-});
-```
-
----
-
-## WS test template
-
-```typescript
-// e2e/<domain>/specs/ws/<channel>.spec.ts
-import { test, expect } from '@playwright/test';
-import { withWs, expectWsMessage, expectWsClose } from '@kb-labs/shared-testing-e2e';
-import { projectWorkflowRoute } from '@kb-labs/workflow-contracts/routes';
-
-test('WS-L01: subscribe → receive log stream', async () => {
-  await withWs(`${GATEWAY_WS}${projectWorkflowRoute(projectId, `ws/logs/${jobId}`)}`, async (ws) => {
-    ws.send({ type: 'subscribe', jobId, level: 'info' });
-
-    const msg = await expectWsMessage<{ type: string; level: string; message: string }>(
-      ws,
-      (m) => m.type === 'log',
-      { timeoutMs: 10_000 },
-    );
-
-    expect(msg.level).toBe('info');
-    expect(msg.message).toBeTruthy();
-  });
-});
-```
-
----
-
-## Adding a new command — checklist
-
-When you add `src/commands/<name>.ts` to a plugin-entry package:
-
-1. **Create the test file**: `src/__tests__/cli/<name>.cli.test.ts`
-2. **Use the handler test template** above — mock the HTTP client, not the full daemon
-3. **Run**: `pnpm --filter <pkg> run test:cli`
-4. **Verify coverage**: `cd plugins/<name>/entry && cat package.json | node scripts/checks/check-test-pyramid.mjs`
-
-The devkit `check-test-pyramid` custom check runs per-command diff:
-- `src/commands/foo.ts` without `src/__tests__/cli/foo.cli.test.ts` → **warning**
-- No `__tests__/cli/` directory at all → **error**
-- Missing `test:cli` script in `package.json` → **error**
-
----
-
-## When NOT to write a test
-
-- **HTTP contract already covered** — `api-contract.integration.test.ts` in the daemon. Don't duplicate.
-- **Pure function, no side effects** — unit test in the main vitest suite (not `cli/`).
-- **Partial/TODO implementation** — use `test.skip('WS-P01: ...', ...)` with a comment, never an empty test.
-- **Manual-only scenario** — document in the ADR, not in a flaky test.
-
----
-
-## Running tests
+## Verification Commands
 
 ```bash
-# Handler tests — fast, no daemon needed
-pnpm --filter @kb-labs/workflow-entry run test:cli
-
-# All plugin handler tests across the monorepo
-kb-devkit run test:cli
-
-# SSE + WS tests (need live daemon)
-scripts/dev-stand.sh start --net-offset 0
-cd e2e/workflows && pnpm e2e
-
-# Full e2e suite
-kb-devkit run e2e
+node scripts/checks/check-e2e-zero-mocks.mjs
+node --test scripts/checks/check-e2e-zero-mocks.test.mjs e2e/studio/scripts/check-live-specs-unmocked.test.mjs
+node scripts/test-catalog.mjs --check
+pnpm --filter <pkg> test
 ```
-
----
-
-## Known fragile patterns to avoid in SSE/WS
-
-1. **Only checking `writableEnded`, not `!destroyed`** — causes write-after-close crash.
-   Check: `!res.raw.writableEnded && !res.raw.destroyed` before writing.
-
-2. **No cleanup on client disconnect** — subscribe count leaks.
-   Always call `engine.unsubscribe(subId)` in the `close` handler.
-
-3. **Missing keep-alive** — connection drops silently after 60s idle.
-   Heartbeat every ~30s with `event: keep-alive\ndata: {}\n\n`.
-
-4. **WebSocket `send` without `readyState` check** — crashes on closed socket.
-   Always guard: `if (ws.readyState === ws.OPEN) ws.send(...)`.

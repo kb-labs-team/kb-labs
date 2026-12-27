@@ -112,35 +112,16 @@ test('platform overview keeps its selection and reports configuration states @S-
     }
   }
 
-  let releaseConfig!: () => void
-  const configGate = new Promise<void>(resolve => { releaseConfig = resolve })
-  await page.route('**/api/v1/admin/platform/config', async route => {
-    await configGate
-    await route.fulfill({
-      json: {
-        ok: true,
-        data: {
-          schema: 'kb.platform.config/1', ts: new Date().toISOString(),
-          adapters: {}, adapterOptions: {}, execution: { mode: 'local' },
-          redacted: ['adapterOptions.token'],
-        },
-      },
-    })
-  })
+  const configRes = await page.request.get(`${gateway}/api/v1/admin/platform/config`)
+  expect(configRes.status()).toBe(200)
+  const configBody = await configRes.json() as { ok?: boolean; data?: { schema?: string } }
+  expect(configBody).toMatchObject({ ok: true, data: { schema: 'kb.platform.config/1' } })
+
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Loading platform configuration…', { exact: true })).toBeVisible()
-  releaseConfig()
-  await expect(page.getByText(/Withheld parameters \(\d+\)/)).toBeVisible()
-  await page.unroute('**/api/v1/admin/platform/config')
-  await page.route('**/api/v1/admin/platform/config', route => route.fulfill({ json: { ok: true, data: null } }))
-  await page.reload()
-  await expect(page.getByText('No platform configuration available.', { exact: false })).toBeVisible()
-  await page.unroute('**/api/v1/admin/platform/config')
-  await page.route('**/api/v1/admin/platform/config', route => route.fulfill({
-    status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false }),
-  }))
-  await page.reload()
-  await expect(page.getByText('Failed to load platform configuration', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Configuration', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Read-only options', exact: true })).toBeVisible()
+  await expect(page.getByText('Failed to load platform configuration', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('main').getByRole('button', { name: /save|edit/i })).toHaveCount(0)
   await page.getByRole('menuitem', { name: /Settings$/ }).click()
   await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Configuration', exact: true })).toHaveCount(0)

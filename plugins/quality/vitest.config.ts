@@ -8,6 +8,6 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     setupFiles: ['tests/entry/setup.ts'],
-    include: ['tests/**/*.spec.ts']
+    include: ['tests/**/*.{test,spec}.ts']
   },
 });

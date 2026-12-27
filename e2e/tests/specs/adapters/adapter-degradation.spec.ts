@@ -89,18 +89,10 @@ test('AD-07: LLM noop slot returns ADAPTER_UNAVAILABLE when called via REST API'
   const res = await request.post(`${REST}/api/v1/llm/complete`, {
     data: { prompt: 'hello' },
   })
-  // 404 = endpoint doesn't exist yet (skip), 4xx structured = expected
+  // 404 = endpoint doesn't exist yet (skip), structured unavailable error = expected
   test.skip(res.status() === 404, 'LLM complete endpoint not available in this environment')
-  // Must NOT be a server crash
-  expect(res.status()).toBeLessThan(500)
-  if (res.status() >= 400 && res.status() < 500) {
-    const body = await res.json().catch(() => null)
-    if (body) {
-      // When noop, gateway maps AdapterUnavailableError → structured error response
-      const code: unknown = body.code ?? body.error?.code
-      if (code) {
-        expect(code).toBe('ADAPTER_UNAVAILABLE')
-      }
-    }
-  }
+  expect([422, 502, 503]).toContain(res.status())
+  const body = await res.json() as { ok?: boolean; code?: string; error?: { code?: string } }
+  expect(body.ok).toBe(false)
+  expect(['ADAPTER_UNAVAILABLE', 'KB_HOST_ADAPTER_UNAVAILABLE']).toContain(body.code ?? body.error?.code)
 })

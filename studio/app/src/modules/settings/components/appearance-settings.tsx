@@ -50,7 +50,7 @@ export function AppearanceSettings() {
     })),
   ];
 
-  const resolvedEndonym = locale === 'ru' ? 'Русский' : 'English';
+  const resolvedEndonym = t(`settings.language.${locale}`, undefined, 'English');
 
   return (
     <>
