@@ -429,4 +429,27 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     expect(fallbackRes.json().data.aiSummary).toContain('[REDACTED:kb-labs-token]');
     expect(fallbackRes.json().data.aiSummary).toContain('[REDACTED:postgres-uri]');
   });
+
+  // case: S-381.2
+  it('fails closed with 401 on /platform/config and /logs* when KB_TOPOLOGY=secured even if secret is unset', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', '');
+    vi.stubEnv('KB_TOPOLOGY', 'secured');
+    vi.stubEnv('KB_MCP_AUTH_MODE', 'local');
+
+    for (const route of [
+      { method: 'GET' as const, url: '/api/v1/platform/config' },
+      { method: 'GET' as const, url: '/api/v1/logs' },
+      { method: 'GET' as const, url: '/api/v1/logs/stats' },
+      { method: 'POST' as const, url: '/api/v1/logs/summarize', payload: {} },
+    ]) {
+      const res = await app.inject({ method: route.method, url: route.url, payload: route.payload });
+      expect(res.statusCode, `${route.method} ${route.url}`).toBe(401);
+      expect(res.json()).toMatchObject({ error: { code: 'KB_AUTH_REQUIRED' } });
+    }
+
+    expect(mockLoadEffectiveConfig).not.toHaveBeenCalled();
+    expect(mockLogs.query).not.toHaveBeenCalled();
+    expect(mockLogs.getStats).not.toHaveBeenCalled();
+  });
 });

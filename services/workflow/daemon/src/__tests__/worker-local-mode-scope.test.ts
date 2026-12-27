@@ -178,4 +178,19 @@ describe('workflow worker ExecutionScope mode and tenant propagation', () => {
       tenantId: 'local',
     });
   });
+
+  // case: S-381.2
+  it('keeps KB_TOPOLOGY=secured fail-closed even when secret is unset and KB_DEPLOYMENT_MODE=local', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_DEPLOYMENT_MODE', 'local');
+    vi.stubEnv('KB_SECURED_MODE', '');
+    vi.stubEnv('KB_TOPOLOGY', 'secured');
+
+    const context = await runSingleStep({});
+    expect(context).toMatchObject({
+      projectId: 'project-ops',
+      mode: 'secured',
+    });
+    expect(context?.tenantId).toBeUndefined();
+  });
 });

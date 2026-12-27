@@ -9,7 +9,7 @@ import { noBodySchema, withUxErrorResponses } from './route-schema.js';
 import type { FastifyInstance } from "fastify";
 import { expandActivityReferenceHref, verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
 import { resolveRestPluginCallerFromPlatform } from "./activity-identity.js";
-import { requireRestIdentityWhenSecured, requireRestOperatorWhenSecured } from "./operator-authorization.js";
+import { isSecuredRestMode, requireRestIdentityWhenSecured, requireRestOperatorWhenSecured } from "./operator-authorization.js";
 import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
 import type { ManifestV3 } from "@kb-labs/plugin-contracts";
@@ -83,11 +83,7 @@ export async function registerPluginRoutes(
 
   const liveStreamAuthorizer: StreamAuthorizer | undefined = (() => {
     const gatewayUrl = process.env.KB_GATEWAY_URL ?? process.env.GATEWAY_PUBLIC_URL;
-    const explicitLocalMode =
-      process.env.KB_MCP_AUTH_MODE === "local" && process.env.KB_SECURED_MODE !== "true";
-    const isSecured =
-      !explicitLocalMode &&
-      (process.env.KB_SECURED_MODE === "true" || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+    const isSecured = isSecuredRestMode();
     if (!gatewayUrl) {
       if (!isSecured) {
         return undefined;
@@ -873,7 +869,7 @@ export async function registerPluginSnapshotRoutes(
     const snapshot = await registry.snapshot();
     const projectRoot = snapshot.source?.cwd;
     const platformRoot = process.env.KB_PLATFORM_ROOT ?? projectRoot ?? process.cwd();
-    const isSecured = process.env.KB_SECURED_MODE === 'true';
+    const isSecured = process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured';
     const entry = (snapshot.manifests || []).find((m) => m.pluginId === pluginId);
     const permissions = (entry?.manifest as { permissions?: unknown } | undefined)?.permissions;
     return isPluginExecutionApprovedForRoots(pluginId, {

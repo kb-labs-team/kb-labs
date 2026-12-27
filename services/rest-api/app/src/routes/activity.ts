@@ -20,7 +20,10 @@ export async function registerProjectActivityRoutes(
     config: { ux: 'raw' }, bodyLimit: 256 * 1024,
   }, async (request, reply) => {
     const secret = process.env.GATEWAY_INTERNAL_SECRET;
-    const secured = Boolean(secret) || process.env.KB_SECURED_MODE === 'true';
+    const secured =
+      Boolean(secret) ||
+      process.env.KB_SECURED_MODE === 'true' ||
+      process.env.KB_TOPOLOGY === 'secured';
     const localMode = !secured && (localActivityMode || process.env.KB_MCP_AUTH_MODE === 'local');
     if (!options.projectId || request.headers['x-kb-project-id'] !== options.projectId) {
       return reply.code(401).send(createUxFailureResult(createErrorEnvelope('KB_AUTH_REQUIRED', {
