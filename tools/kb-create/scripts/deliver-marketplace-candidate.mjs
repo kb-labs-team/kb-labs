@@ -507,6 +507,7 @@ async function registryDigest({ registry, packageName, version, fetchImpl }) {
     throw new Error(`Marketplace registry tarball URL is outside the configured source for ${packageName}@${version}`);
   }
   const bytesResponse = await fetchImpl(tarballURL);
+  if (bytesResponse.status === 404) return undefined;
   if (!bytesResponse.ok) throw new Error(`Marketplace registry tarball fetch failed for ${packageName}@${version}: HTTP ${bytesResponse.status}`);
   const bytes = Buffer.from(await bytesResponse.arrayBuffer());
   return {

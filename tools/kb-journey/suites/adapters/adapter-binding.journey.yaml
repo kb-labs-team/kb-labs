@@ -505,7 +505,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - link
+            - link
             - --scope
             - platform
             - --link

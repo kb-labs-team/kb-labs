@@ -46,7 +46,7 @@ steps:
       command: "${{ inputs.kbBin }}"
       args:
         - marketplace
-                - list
+        - list
         - --json
       cwd: "${{ inputs.cwd }}"
     expect:

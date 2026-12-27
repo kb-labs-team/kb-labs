@@ -368,6 +368,7 @@ jobs:
           # propagation lag right after publish) — the minimum-release-age
           # rejection is fixed above, not by retrying.
           for attempt in 1 2 3 4 5; do
+            rm -f "$(dirname "$binary")/kb"
             KB_CREATE_BINARY="$binary" go test -v -race -count=1 -timeout 12m \
               -run '^TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost$' ./v2/e2e/...
             status=$?
