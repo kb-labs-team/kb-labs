@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { glob } from 'glob';
 import type { Tool, ToolContext } from '../../types.js';
-import { isSensitiveWritePath, validatePath } from '../../utils.js';
+import { canonicalizeWriteTarget, isSensitiveWritePath, validatePath } from '../../utils.js';
 import { MASS_REPLACE_CONFIG } from '../../config.js';
 
 const MAX_FILE_SIZE = MASS_REPLACE_CONFIG.maxFileSize;
@@ -203,8 +203,8 @@ export function createMassReplaceTool(context: ToolContext): Tool {
           }
 
           const fullPath = validation.resolved;
-          const relFromRoot = path.relative(context.workingDir, fullPath);
-          if (isSensitiveWritePath(relFromRoot)) {
+          const canonicalTarget = canonicalizeWriteTarget(context.workingDir, scopedPath);
+          if (canonicalTarget.escapes || isSensitiveWritePath(canonicalTarget.relative)) {
             continue;
           }
 

@@ -47,8 +47,20 @@ def parse_restic_env_file(file_path):
             raise ValueError('unsupported key')
         if '$(' in value or chr(96) in value or '\n' in value or '\r' in value:
             raise ValueError('command substitution is forbidden')
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
-            value = value[1:-1]
+        value = value.strip()
+        if value and value[0] in ('"', "'"):
+            quote = value[0]
+            end = value.find(quote, 1)
+            if end == -1:
+                raise ValueError('unterminated quote')
+            tail = value[end + 1:].strip()
+            if tail and not tail.startswith('#'):
+                raise ValueError('invalid trailing characters')
+            value = value[1:end]
+        else:
+            comment = value.find(' #')
+            if comment != -1:
+                value = value[:comment].rstrip()
         values[key] = value
     return values
 `.trim();

@@ -56,7 +56,15 @@ function isBlockedPlatformSecretEnvKey(name: string): boolean {
 }
 
 function isSecuredEnv(): boolean {
-  return process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured'
+  const isSecuredTopology =
+    process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured'
+  const explicitLocal =
+    (process.env.KB_DEPLOYMENT_MODE === 'local' || process.env.KB_MCP_AUTH_MODE === 'local') &&
+    !isSecuredTopology
+  if (explicitLocal) {
+    return false
+  }
+  return isSecuredTopology || Boolean(process.env.GATEWAY_INTERNAL_SECRET)
 }
 
 export class EnvSecretProvider implements SecretProvider {

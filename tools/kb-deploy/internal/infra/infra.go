@@ -136,7 +136,7 @@ func dockerRun(client *ssh.Client, name string, svc config.InfraService) error {
 	args = append(args, "--restart", shell.Quote(restart))
 
 	for _, v := range svc.Volumes {
-		args = append(args, "-v", shell.Quote(v))
+		args = append(args, "-v", shell.QuotePath(v))
 	}
 	for _, p := range svc.Ports {
 		args = append(args, "-p", shell.Quote(p))

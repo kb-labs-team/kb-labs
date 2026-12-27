@@ -262,7 +262,7 @@ describe('@kb-labs/ops collectors', () => {
     try {
       expect(parse(envFile).status).toBe(1);
       expect(parse(dir).status).toBe(1);
-      writeFileSync(envFile, '# backup\nexport RESTIC_REPOSITORY="/backups/daily=1"\nAWS_REGION=ru-central1\n');
+      writeFileSync(envFile, '# backup\nexport RESTIC_REPOSITORY="/backups/daily=1" # inline comment\nAWS_REGION=ru-central1 # region\n');
       const parsed = parse(envFile);
       expect(parsed.status).toBe(0);
       expect(JSON.parse(parsed.stdout)).toEqual({ RESTIC_REPOSITORY: '/backups/daily=1', AWS_REGION: 'ru-central1' });

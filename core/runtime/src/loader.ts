@@ -1103,7 +1103,7 @@ export async function initPlatform(
               await attachedProvider.start(reservation.environmentId, {
                 workspacePath: workspaceRootPath ?? cwd,
                 executionPolicy: createContainerExecutionSpec(request.descriptor.permissions, {
-                  environment: filterSensitiveHostEnv({ ...process.env, ...request.env }),
+                  environment: { ...filterSensitiveHostEnv(process.env), ...(request.env ?? {}) },
                 }),
                 metadata: {
                   source: 'auto-provision',

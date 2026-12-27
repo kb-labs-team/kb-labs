@@ -262,7 +262,8 @@ describe("createContextLogger", () => {
     expect(serialized).toContain("[REDACTED:kb-runtime-token]");
     expect(serialized).toContain("[REDACTED:auth-header-token]");
     expect(serialized).toContain("[REDACTED:openai-key]");
-    expect(serialized).toContain("[REDACTED:postgres-uri]");
+    const capturedError = records[1]?.error as (Error & { cause?: { dsn?: string } }) | undefined;
+    expect(capturedError?.cause?.dsn).toBe("[REDACTED:postgres-uri]");
     expect(records[0]?.observedAt).toBe(observedAt);
     expect((records[0]?.circular as Record<string, unknown>).self).toBe("[Circular]");
   });

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useLocale, useViewport } from '@kb-labs/studio-hooks';
 import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph, formatRelativeTime } from '@kb-labs/studio-ui-kit';
 import styles from './kb-notification-bell.module.css';
 
