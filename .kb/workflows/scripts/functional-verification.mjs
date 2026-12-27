@@ -2,16 +2,18 @@
 // Step: Functional Verification
 // Env: ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
+import { workspaceRoot, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
+import { resolveChangeContext } from './lib/change-context.mjs';
 
 process.chdir(workspaceRoot());
 
-const { ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY } = process.env;
+const { ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY, BASE_BRANCH } = process.env;
 const artifactsDir = '.kb/run-artifacts';
 mkdirSync(artifactsDir, { recursive: true });
 
+const changeCtx = resolveChangeContext({ baseBranch: BASE_BRANCH || 'master' });
 const plan = readFileOrEmpty('PLAN.md');
-const changedFiles = runOut('git', ['diff', '--name-only', 'HEAD']);
+const changedFiles = changeCtx.changedFiles.join('\n');
 const cwd = process.cwd();
 
 const prompt = `You are a developer who just received a PR implementing this feature. Your job is to verify it actually works — the same way you would manually check it before approving. Write everything in English.
@@ -104,3 +106,6 @@ const criteriaTotal = Number(parsed.criteria_total) || 0;
 const criteriaPassed = Number(parsed.criteria_passed) || 0;
 
 emitKbOutput({ verdict, criteria_total: criteriaTotal, criteria_passed: criteriaPassed, report: report.slice(-2000) });
+if (verdict !== 'PASSED') {
+  process.exitCode = 1;
+}

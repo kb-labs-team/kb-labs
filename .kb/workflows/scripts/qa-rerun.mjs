@@ -2,15 +2,17 @@
 // Step: Adversarial QA Re-run — re-attack after agent fix, detect deadlock
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { workspaceRoot, runOut, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
+import { workspaceRoot, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
+import { resolveChangeContext } from './lib/change-context.mjs';
 
 process.chdir(workspaceRoot());
 
-const { ISSUE_NUMBER, ISSUE_TITLE, PREV_CODE_HASH, PREV_FINDINGS_HASH } = process.env;
+const { ISSUE_NUMBER, ISSUE_TITLE, BASE_BRANCH, PREV_CODE_HASH, PREV_FINDINGS_HASH } = process.env;
 const artifactsDir = '.kb/run-artifacts';
 mkdirSync(artifactsDir, { recursive: true });
 
-const files = runOut('git', ['diff', '--name-only', 'HEAD']);
+const changeCtx = resolveChangeContext({ baseBranch: BASE_BRANCH || 'master' });
+const files = changeCtx.changedFiles.join('\n');
 const cwd = process.cwd();
 
 const prompt = `You are an adversarial QA engineer re-testing a bug fix. Write in English.
@@ -45,7 +47,7 @@ const verdict = parsed.verdict === 'PASSED' ? 'PASSED' : 'BUGS_FOUND';
 const bugsCount = Number(parsed.bugs_count) || 0;
 let summary = parsed.summary || '';
 
-const currCodeHash = createHash('sha256').update(runOut('git', ['diff', 'HEAD'])).digest('hex');
+const currCodeHash = createHash('sha256').update(changeCtx.getDiffPatch(0)).digest('hex');
 const currFindingsHash = createHash('sha256').update(`${bugsCount}:${verdict}`).digest('hex');
 
 let decision = 'still_issues';

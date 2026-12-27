@@ -13,7 +13,7 @@ inputs:
   issueBody: { type: string, required: false }
   prNumber: { type: number, required: true }
   implSessionId: { type: string, required: false }
-  baseBranch: { type: string, default: main }
+  baseBranch: { type: string, default: master }
 
 outputs:
   architectureVerdict: { source: '${{ steps.architect.outputs.verdict }}' }
@@ -30,6 +30,7 @@ jobs:
         env:
           ISSUE_NUMBER: '${{ inputs.issueNumber }}'
           ISSUE_TITLE: '${{ inputs.issueTitle }}'
+          BASE_BRANCH: '${{ inputs.baseBranch }}'
         run: node .kb/workflows/scripts/architect-review.mjs
 
       - name: Agent Fixes Architect
@@ -49,6 +50,7 @@ jobs:
         env:
           ISSUE_NUMBER: '${{ inputs.issueNumber }}'
           ISSUE_TITLE: '${{ inputs.issueTitle }}'
+          BASE_BRANCH: '${{ inputs.baseBranch }}'
         run: node .kb/workflows/scripts/adversarial-qa.mjs
 
       - name: Agent Fixes QA
@@ -69,6 +71,7 @@ jobs:
           ISSUE_NUMBER: '${{ inputs.issueNumber }}'
           ISSUE_TITLE: '${{ inputs.issueTitle }}'
           ISSUE_BODY: '${{ inputs.issueBody }}'
+          BASE_BRANCH: '${{ inputs.baseBranch }}'
         run: node .kb/workflows/scripts/functional-verification.mjs
 
       - name: Static Quality Gates

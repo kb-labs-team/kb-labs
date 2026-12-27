@@ -1,28 +1,20 @@
 <!--
-Title: <type>(<scope>): <short message> — see .claude/skills/commit.md for types/scopes.
-A task tag (e.g. "[CU-123]") at the end of the title is welcome when this PR
-tracks a task, but is not required.
+Title: <type>(<scope>): <short message> (types: feat, fix, chore, refactor, perf, test, docs).
+Optional trailing task tag: [TASK-123].
 -->
 
-## What
+## Summary
 
-<!-- What did you actually change? -->
+<!-- 2–4 lines: what changed and why. -->
 
-## Why
+## Product Cases & Architecture
 
-<!-- What problem does this solve, or what does it enable? -->
+<!-- S-###.n / ADR-#### covered or affected, and layer boundaries touched. -->
 
-## How verified
+## Verification Highlights
 
-<!-- Tests run, manual steps taken, what you checked -->
+<!-- Concise summary of real behavioral verification (no raw test-runner log dumps). -->
 
-## Plan / Reference
+## Reference
 
-<!-- Link to the plan, ticket, or design doc this PR follows, if any -->
-
-## Checklist
-
-- [ ] `pnpm check:affected` passes (build + lint + types + tests)
-- [ ] New/changed types are in `contracts/` (not in `core/`)
-- [ ] No `link:` dependencies (use `workspace:*`)
-- [ ] ADR added if this is an architectural change
+<!-- Plan, issue, ADR, or KB Labs Studio workflow run reference. -->

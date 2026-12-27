@@ -6,43 +6,82 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const ALL_SHARDS = Object.freeze([
-  'foundation',
-  'platform',
-  'auth-secured',
-  'marketplace',
-  'runtime-mcp',
-  'runtime-workflows',
-  'studio-live',
-  'foreign-repo-smoke',
-  'plugin-mind',
-  'plugin-commit',
-  'plugin-agents',
-  'plugin-review',
-  'plugin-release',
-  'plugin-analytics',
-  'plugin-ops',
-]);
+const DEFAULT_SHARDS_YAML_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../tools/kb-journey/shards.yaml',
+);
 
-export const SHARD_TIERS = Object.freeze({
-  foundation: 'core',
-  platform: 'core',
-  'auth-secured': 'core',
-  marketplace: 'core',
-  'runtime-mcp': 'core',
-  'runtime-workflows': 'core',
-  'studio-live': 'core',
-  'foreign-repo-smoke': 'core',
-  'plugin-mind': 'plugin',
-  'plugin-commit': 'plugin',
-  'plugin-agents': 'plugin',
-  'plugin-review': 'plugin',
-  'plugin-release': 'plugin',
-  'plugin-analytics': 'plugin',
-  'plugin-ops': 'plugin',
-});
+export function loadShardsManifest(shardsYamlPath = DEFAULT_SHARDS_YAML_PATH) {
+  const raw = fs.readFileSync(shardsYamlPath, 'utf8');
+  const lines = raw.split(/\r?\n/);
+  const names = [];
+  const tiers = {};
+  const seen = new Set();
+  let inShards = false;
+  let current = null;
+
+  const commitCurrent = () => {
+    if (!current) return;
+    if (!current.name) {
+      throw new Error(`Shard entry missing name in ${shardsYamlPath}`);
+    }
+    if (seen.has(current.name)) {
+      throw new Error(`Duplicate shard "${current.name}" in ${shardsYamlPath}`);
+    }
+    if (current.tier !== 'core' && current.tier !== 'plugin') {
+      throw new Error(
+        `Shard "${current.name}" has missing or invalid tier "${current.tier ?? ''}" in ${shardsYamlPath}`,
+      );
+    }
+    seen.add(current.name);
+    names.push(current.name);
+    tiers[current.name] = current.tier;
+    current = null;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (/^shards\s*:\s*$/.test(trimmed)) {
+      inShards = true;
+      continue;
+    }
+    if (!inShards) continue;
+    if (/^\S/.test(line)) {
+      commitCurrent();
+      inShards = false;
+      continue;
+    }
+    const nameMatch = /^\s*-\s*name\s*:\s*(.+?)\s*$/.exec(line);
+    if (nameMatch) {
+      commitCurrent();
+      current = { name: nameMatch[1].replace(/^['"]|['"]$/g, '').trim(), tier: null };
+      continue;
+    }
+    const tierMatch = /^\s+tier\s*:\s*(.+?)\s*$/.exec(line);
+    if (tierMatch && current) {
+      current.tier = tierMatch[1].replace(/^['"]|['"]$/g, '').trim();
+    }
+  }
+  commitCurrent();
+
+  if (names.length === 0) {
+    throw new Error(`No shards declared in ${shardsYamlPath}`);
+  }
+
+  return {
+    allShards: Object.freeze(names),
+    shardTiers: Object.freeze(tiers),
+  };
+}
+
+const DEFAULT_SHARDS_MANIFEST = loadShardsManifest();
+
+export const ALL_SHARDS = DEFAULT_SHARDS_MANIFEST.allShards;
+
+export const SHARD_TIERS = DEFAULT_SHARDS_MANIFEST.shardTiers;
 
 export const MACOS_RELEASE1_SHARDS = Object.freeze([
   'foundation',

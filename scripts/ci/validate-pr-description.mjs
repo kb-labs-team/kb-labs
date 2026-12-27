@@ -17,9 +17,11 @@ const GENERIC_MESSAGES = new Set([
   'fix bug', 'bug fix', 'minor fix', 'small fix', 'various fixes',
 ]);
 
-const REQUIRED_SECTIONS = ['What', 'Why', 'How verified', 'Plan / Reference', 'Checklist'];
-// Sections whose content must say something beyond the template placeholder.
-const CONTENT_SECTIONS = ['What', 'Why', 'How verified'];
+const V1_REQUIRED_SECTIONS = ['What', 'Why', 'How verified', 'Plan / Reference', 'Checklist'];
+const V1_CONTENT_SECTIONS = ['What', 'Why', 'How verified'];
+const V2_REQUIRED_SECTIONS = ['Summary', 'Product Cases & Architecture', 'Verification Highlights', 'Reference'];
+const V2_CONTENT_SECTIONS = ['Summary', 'Product Cases & Architecture', 'Verification Highlights'];
+const RAW_TEST_LOG_RE = /(?:Test Files\s+\d+\s+passed|ℹ\s+tests\s+\d+|\bPASS\b.*\d+\s*ms.*\n.*\bPASS\b)/m;
 const MIN_SECTION_LENGTH = 10;
 
 const TITLE_RE = new RegExp(`^(${ALLOWED_TYPES.join('|')})(\\([a-z0-9][a-z0-9._-]*\\))?!?: (.+)$`);
@@ -64,18 +66,33 @@ function stripPlaceholders(content) {
 export function validateBody(body) {
   const errors = [];
   const sections = sectionBodies(body);
+  const isV2 =
+    sections.has('Summary') ||
+    sections.has('Product Cases & Architecture') ||
+    sections.has('Verification Highlights');
+  const requiredSections = isV2 ? V2_REQUIRED_SECTIONS : V1_REQUIRED_SECTIONS;
+  const contentSections = isV2 ? V2_CONTENT_SECTIONS : V1_CONTENT_SECTIONS;
 
-  for (const name of REQUIRED_SECTIONS) {
+  for (const name of requiredSections) {
     if (!sections.has(name)) {
       errors.push(`Missing "## ${name}" section — see .github/PULL_REQUEST_TEMPLATE.md.`);
     }
   }
 
-  for (const name of CONTENT_SECTIONS) {
+  for (const name of contentSections) {
     if (!sections.has(name)) continue;
     const content = stripPlaceholders(sections.get(name));
     if (content.length < MIN_SECTION_LENGTH) {
       errors.push(`"## ${name}" is empty or still just the template placeholder — fill it in.`);
+    }
+  }
+
+  if (isV2 && sections.has('Verification Highlights')) {
+    const highlights = stripPlaceholders(sections.get('Verification Highlights'));
+    if (RAW_TEST_LOG_RE.test(highlights)) {
+      errors.push(
+        '"## Verification Highlights" must summarize behavioral verification rather than pasting raw test-runner logs.',
+      );
     }
   }
 
