@@ -841,7 +841,7 @@ it('validates required runtime parameters and honors catalog overrides', () => {
   expect(overridden.hint).toBe('Retry the command.');
 });
 
-// case: INV-08
+// audit: INV-08
 it('redacts unregistered secret patterns one-way from ErrorEnvelope.cause', () => {
   const openAiKey = ['sk', 'fixture', '1234567890abcdefghij'].join('-');
   const hostToken = ['kbl', 'host', 'fixture', '1234567890ab'].join('_');

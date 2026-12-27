@@ -222,7 +222,7 @@ describe("createContextLogger", () => {
     );
   });
 
-  // case: INV-08
+  // audit: INV-08
   it("redacts unregistered secret patterns one-way even without registered literal secrets", () => {
     const records: Array<Record<string, unknown>> = [];
     const logger = createContextLogger(captureLogger(records), {

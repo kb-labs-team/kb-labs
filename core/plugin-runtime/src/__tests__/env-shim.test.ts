@@ -39,7 +39,7 @@ describe('plugin runtime environment overrides', () => {
     expect(process.env.KB_GATEWAY_URL).toBe(previousGatewayUrl);
   });
 
-  // case: F-RT-01
+  // audit: F-RT-01
   it('blocks sensitive host and platform secrets from wildcard env.read while keeping non-secret vars', () => {
     const environment = {
       ...SENSITIVE_ENV_FIXTURES,
@@ -62,7 +62,7 @@ describe('plugin runtime environment overrides', () => {
     expect(env('KB_GATEWAY_URL')).toBe('http://127.0.0.1:43123');
   });
 
-  // case: F-RT-01
+  // audit: F-RT-01
   it('blocks sensitive credentials on prefix wildcards and platform secrets on explicit grants', () => {
     const environment = {
       ...SENSITIVE_ENV_FIXTURES,
@@ -106,7 +106,7 @@ describe('plugin runtime environment overrides', () => {
     expect(explicitPlatformSecretEnv('CUSTOM_INTERNAL_SECRET')).toBeUndefined();
   });
 
-  // case: F-RT-01
+  // audit: F-RT-01
   it('filters sensitive host secrets in selectPermittedEnvironment, filterSensitiveHostEnv, and sanitizeChildEnv', () => {
     const environment = {
       ...SENSITIVE_ENV_FIXTURES,

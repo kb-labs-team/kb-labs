@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { filterPlatformSecretEnv, filterSensitiveHostEnv } from '../loader.js';
 
 describe('loader filterSensitiveHostEnv', () => {
-  // case: F-RT-01
+  // audit: F-RT-01
   it('blocks sensitive host credentials and platform secrets while preserving safe vars', () => {
     const blocked: Record<string, string> = {
       OPENAI_API_KEY: ['openai', 'fixture'].join('-'),

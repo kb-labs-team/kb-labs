@@ -43,7 +43,7 @@ describe('executeCommandV3 environment', () => {
     expect(process.env.KB_GATEWAY_URL).toBe(previousGatewayUrl);
   });
 
-  // case: F-RT-01
+  // audit: F-RT-01
   it('strips sensitive host and platform secrets from implicit process.env forwarding', async () => {
     const injected: Record<string, string> = {
       OPENAI_API_KEY: ['openai', 'fixture'].join('-'),
