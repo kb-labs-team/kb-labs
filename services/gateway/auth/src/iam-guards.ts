@@ -65,7 +65,7 @@ const ALWAYS_OWNER_PROTECTED_OPS: ReadonlySet<string> = new Set<string>([
   'ownership-transfer',
 ]);
 
-function extractCallerActorId(principal: AuthenticatedPrincipal): string {
+export function extractCallerActorId(principal: AuthenticatedPrincipal): string {
   switch (principal.kind) {
     case 'human':
     case 'proxy-session':

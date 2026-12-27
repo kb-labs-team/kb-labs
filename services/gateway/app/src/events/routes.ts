@@ -158,7 +158,7 @@ function eventsPermissionAllowsPublish(eventsPerm: unknown, eventType: string): 
 function isLocalOperator(auth: AuthContext): boolean {
   return (
     auth.source === 'local-studio' ||
-    (auth.type === 'machine' && auth.userId === 'local-admin' && auth.namespaceId === 'local')
+    (auth.type === 'machine' && auth.userId === 'local-admin' && auth.namespaceId === 'local' && !auth.tokenId)
   );
 }
 

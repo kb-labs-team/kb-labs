@@ -199,7 +199,7 @@ export function authContextToPrincipal(
 
   if (
     auth.source === 'local-studio' ||
-    (auth.type === 'machine' && auth.userId === 'local-admin' && auth.namespaceId === 'local')
+    (auth.type === 'machine' && auth.userId === 'local-admin' && auth.namespaceId === 'local' && !auth.tokenId)
   ) {
     return {
       kind: 'local',
