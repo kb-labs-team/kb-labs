@@ -19,6 +19,7 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
+import { getCsrfHeaders } from '@/auth/http-client';
 import { canManageInstalledPackage, canManagePackage, canWritePlatformMcp, canWriteProjectMcp } from '../model/marketplace-access';
 import {
   filterCatalogItems,
@@ -212,7 +213,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
         const res = await fetch('/api/v1/marketplace/packages/update', {
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
           body: JSON.stringify({ scope: 'platform', packageIds: [item.identity] }),
         });
         if (!res.ok) {

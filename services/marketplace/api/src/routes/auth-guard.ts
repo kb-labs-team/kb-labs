@@ -21,6 +21,19 @@ function rejectCrossOrigin(headers: ForwardedIdentityHeaders, reply: FastifyRepl
   return true;
 }
 
+function isSecuredTopology(): boolean {
+  return process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured';
+}
+
+function rejectMissingInternalSecret(reply: FastifyReply): void {
+  reply.code(503).send({
+    ok: false,
+    error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+      message: 'GATEWAY_INTERNAL_SECRET is required in secured topology.',
+    }),
+  });
+}
+
 function isDisallowedSource(source: string | undefined): boolean {
   return source === 'host-runner' || source === 'platform-app';
 }
@@ -31,7 +44,12 @@ export function requirePlatformSettingsWrite(
 ): boolean {
   if (rejectCrossOrigin(headers, reply)) { return false; }
   const permission = PERMISSIONS.PLATFORM_SETTINGS_WRITE;
-  const identity = readForwardedIdentity(headers, process.env.GATEWAY_INTERNAL_SECRET);
+  const secret = process.env.GATEWAY_INTERNAL_SECRET;
+  if (!secret && isSecuredTopology()) {
+    rejectMissingInternalSecret(reply);
+    return false;
+  }
+  const identity = readForwardedIdentity(headers, secret);
   if (
     identity.kind === 'identity' &&
     !isDisallowedSource(identity.auth.source) &&
@@ -62,7 +80,13 @@ export function requireMarketplaceReadIdentity(
   reply: FastifyReply,
 ): boolean {
   const secret = process.env.GATEWAY_INTERNAL_SECRET;
-  if (!secret) { return true; }
+  if (!secret) {
+    if (isSecuredTopology()) {
+      rejectMissingInternalSecret(reply);
+      return false;
+    }
+    return true;
+  }
   const identity = readForwardedIdentity(headers, secret);
   if (identity.kind !== 'identity') {
     reply.code(401).send({
@@ -111,7 +135,13 @@ export function requireMutatingScopeIdentity(
     return requirePlatformSettingsWrite(headers, reply);
   }
   const secret = process.env.GATEWAY_INTERNAL_SECRET;
-  if (!secret) { return true; }
+  if (!secret) {
+    if (isSecuredTopology()) {
+      rejectMissingInternalSecret(reply);
+      return false;
+    }
+    return true;
+  }
   const identity = readForwardedIdentity(headers, secret);
   if (identity.kind !== 'identity') {
     reply.code(401).send({
@@ -177,7 +207,7 @@ export function requireMutatingScopeIdentity(
 
 export function isOwnerReauthenticatedHeaders(headers: ForwardedIdentityHeaders): boolean {
   const secret = process.env.GATEWAY_INTERNAL_SECRET;
-  if (!secret && process.env.KB_SECURED_MODE !== 'true') {
+  if (!secret && !isSecuredTopology()) {
     return true;
   }
   const identity = readForwardedIdentity(headers, secret);
@@ -195,6 +225,10 @@ export function requireMarketplaceTrustIdentity(
   if (rejectCrossOrigin(headers, reply)) { return { ok: false }; }
   const secret = process.env.GATEWAY_INTERNAL_SECRET;
   if (!secret) {
+    if (isSecuredTopology()) {
+      rejectMissingInternalSecret(reply);
+      return { ok: false };
+    }
     return { ok: true, grantedBy: 'local-admin' };
   }
   const identity = readForwardedIdentity(headers, secret);

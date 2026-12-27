@@ -76,6 +76,18 @@ function defaultGetCookie(name: string): string | undefined {
   return parseCookies(document.cookie)[name];
 }
 
+export function getCsrfHeaders(
+  getCookie: (name: string) => string | undefined = defaultGetCookie,
+): Record<string, string> {
+  const raw = getCookie(CSRF_COOKIE);
+  if (!raw) return {};
+  try {
+    return { [CSRF_HEADER]: decodeURIComponent(raw) };
+  } catch {
+    return { [CSRF_HEADER]: raw };
+  }
+}
+
 // ── Factory ───────────────────────────────────────────────────────────────────
 
 export function createAuthHttpClient(opts: AuthHttpClientOptions = {}): AuthHttpClient {

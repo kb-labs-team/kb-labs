@@ -37,6 +37,9 @@ import type {
 } from "./mcp-token-vault.js";
 
 const STATE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_MAX_PENDING_STATES_PER_ACTOR = 8;
+const DEFAULT_MAX_PENDING_STATES_PER_TENANT = 256;
+const DEFAULT_MAX_PENDING_STATES_TOTAL = 4096;
 const HTTP_TIMEOUT_MS = 10_000;
 const MAX_OAUTH_RESPONSE_BYTES = 256 * 1024;
 const REFRESH_SKEW_MS = 60_000;
@@ -105,7 +108,8 @@ export class McpOAuthError extends Error {
     | "KB_MCP_OAUTH_CONFIG_CHANGED"
     | "KB_MCP_OAUTH_EXCHANGE_FAILED"
     | "KB_MCP_OAUTH_CLIENT_FAILED"
-    | "KB_MCP_OAUTH_UNAUTHORIZED";
+    | "KB_MCP_OAUTH_UNAUTHORIZED"
+    | "KB_MCP_OAUTH_RATE_LIMITED";
 
   constructor(code: McpOAuthError["code"], message: string) {
     super(message);
@@ -121,6 +125,10 @@ export interface McpOAuthServiceOptions {
   /** Canonical public origin used for callback URI & Client ID Metadata Document. */
   readonly getGatewayOrigin: () => string | undefined;
   readonly getAllowedDomains?: () => Promise<readonly string[]>;
+  readonly maxPendingStatesPerActor?: number;
+  readonly maxPendingStatesPerTenant?: number;
+  readonly maxPendingStatesTotal?: number;
+  readonly stateTtlMs?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -469,6 +477,43 @@ export class McpOAuthService {
       if (entry.expiresAt <= now) {
         this.states.delete(key);
       }
+    }
+  }
+
+  private assertPendingStateCapacity(actorId: string, tenantId: string): void {
+    this.pruneExpiredStates();
+    const maxTotal = this.options.maxPendingStatesTotal ?? DEFAULT_MAX_PENDING_STATES_TOTAL;
+    const maxPerTenant = this.options.maxPendingStatesPerTenant ?? DEFAULT_MAX_PENDING_STATES_PER_TENANT;
+    const maxPerActor = this.options.maxPendingStatesPerActor ?? DEFAULT_MAX_PENDING_STATES_PER_ACTOR;
+
+    if (this.states.size >= maxTotal) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_RATE_LIMITED",
+        "Too many pending OAuth authorization requests. Please wait and try again.",
+      );
+    }
+
+    let actorCount = 0;
+    let tenantCount = 0;
+    for (const entry of this.states.values()) {
+      if (entry.identity.tenantId === tenantId) {
+        tenantCount += 1;
+        if (entry.actorId === actorId) {
+          actorCount += 1;
+        }
+      }
+    }
+    if (actorCount >= maxPerActor) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_RATE_LIMITED",
+        "Too many pending OAuth authorization requests for this user. Please wait and try again.",
+      );
+    }
+    if (tenantCount >= maxPerTenant) {
+      throw new McpOAuthError(
+        "KB_MCP_OAUTH_RATE_LIMITED",
+        "Too many pending OAuth authorization requests for this tenant. Please wait and try again.",
+      );
     }
   }
 
@@ -831,7 +876,7 @@ export class McpOAuthService {
     /** Optional loopback HTTP origin used in local mode so OAuth cookies match localhost vs 127.0.0.1. */
     readonly callbackOrigin?: string;
   }): Promise<{ authorizationUrl: string; state: string }> {
-    this.pruneExpiredStates();
+    this.assertPendingStateCapacity(input.actorId, input.identity.tenantId);
     const meta = await this.discoverMetadata(input.server);
     const defaultOrigin = this.requirePublicOrigin();
     const effectiveOrigin = !this.options.securedMode
@@ -849,6 +894,7 @@ export class McpOAuthService {
     const returnPath = sanitizeOAuthReturnPath(input.returnPath);
     const configFingerprint = computeMcpServerFingerprint(input.server);
 
+    this.assertPendingStateCapacity(input.actorId, input.identity.tenantId);
     this.states.set(state, {
       state,
       sessionBinding: input.sessionBinding,
@@ -874,7 +920,7 @@ export class McpOAuthService {
       redirectUri,
       returnPath,
       scopes,
-      expiresAt: Date.now() + STATE_TTL_MS,
+      expiresAt: Date.now() + (this.options.stateTtlMs ?? STATE_TTL_MS),
     });
 
     const authUrl = new URL(meta.authorizationEndpoint);

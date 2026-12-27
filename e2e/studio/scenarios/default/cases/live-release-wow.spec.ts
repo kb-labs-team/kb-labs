@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FIRST_TIER_JOURNEY === '1' || process.env.KB_STUDIO_FRESH_HOST_JOURNEY === '1'
@@ -166,10 +167,11 @@ test('live activity inbox, views, and record detail @S-354.1 @S-358.1', async ({
   test.setTimeout(60_000)
 
   const { active } = await openProjectInStudio(page)
+  const mutationHeaders = await buildStudioMutationHeaders(page, GATEWAY)
   const snapshotUrl = `${GATEWAY}${projectServicePath(active.id, 'rest', 'activity/activity.snapshot')}`
 
   for (const view of ['inbox', 'live', 'history'] as const) {
-    const response = await page.request.post(snapshotUrl, { data: { view } })
+    const response = await page.request.post(snapshotUrl, { headers: mutationHeaders, data: { view } })
     expect(response.status(), `POST activity.snapshot (${view}) must respond 200`).toBe(200)
     const body = await response.json() as Envelope<ActivitySnapshotResponse>
     expect(body.ok, `activity.snapshot (${view}) must return ok: true`).toBe(true)
@@ -177,7 +179,7 @@ test('live activity inbox, views, and record detail @S-354.1 @S-358.1', async ({
     expect(typeof body.data?.cursor, `activity.snapshot (${view}) must return a cursor`).toBe('string')
   }
 
-  const historyResponse = await page.request.post(snapshotUrl, { data: { view: 'history' } })
+  const historyResponse = await page.request.post(snapshotUrl, { headers: mutationHeaders, data: { view: 'history' } })
   const historyBody = await historyResponse.json() as Envelope<ActivitySnapshotResponse>
   const firstRecord = historyBody.data?.records?.[0]
 
@@ -199,7 +201,7 @@ test('live activity inbox, views, and record detail @S-354.1 @S-358.1', async ({
   if (firstRecord) {
     const readResponse = await page.request.post(
       `${GATEWAY}${projectServicePath(active.id, 'rest', 'activity/activity.read')}`,
-      { data: { id: firstRecord.id } },
+      { headers: mutationHeaders, data: { id: firstRecord.id } },
     )
     expect(readResponse.status(), `POST activity.read for ${firstRecord.id} must respond 200`).toBe(200)
     const readBody = await readResponse.json() as Envelope<{ record?: { id?: string } }>

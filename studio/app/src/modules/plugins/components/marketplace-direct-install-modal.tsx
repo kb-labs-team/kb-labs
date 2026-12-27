@@ -5,6 +5,7 @@ import { UIAlert, UIButton, UIInput, UIModal, UISegmented, useUIMessage } from '
 import { useProjects } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useAuth } from '@/auth/auth-provider';
+import { getCsrfHeaders } from '@/auth/http-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { fetchTrustStore } from '../api/trust-sources-client';
@@ -99,13 +100,13 @@ export function MarketplaceDirectInstallModal({ open, onClose }: {
         ? await fetch('/api/v1/marketplace/packages/link', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
             body: JSON.stringify({ scope: 'platform', path: trimmedPath, external: true }),
           })
         : await fetch('/api/v1/plugins/link', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
             body: JSON.stringify({ projectId, path: trimmedPath }),
           });
       const body = await res.json().catch(() => ({})) as {
