@@ -76,15 +76,35 @@ export function scanDiffForUnapprovedIgnores(diffText) {
   return issues;
 }
 
+const GIT_DIFF_MAX_BUFFER = 64 * 1024 * 1024;
+
 function tryGit(cwd, args) {
   try {
     return execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: GIT_DIFF_MAX_BUFFER,
     }).trim();
   } catch {
     return '';
+  }
+}
+
+export function readAddedDiff(cwd, base, execFn = execFileSync) {
+  try {
+    const diffText = execFn('git', ['diff', '-U0', '--no-color', '--diff-filter=AM', base], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: GIT_DIFF_MAX_BUFFER,
+    });
+    return { diffText, overflow: false };
+  } catch (err) {
+    if (err?.code === 'ENOBUFS' || err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      return { diffText: '', overflow: true };
+    }
+    return { diffText: '', overflow: false };
   }
 }
 
@@ -105,8 +125,18 @@ function main() {
     writeCheckResult([]);
     return;
   }
-  const diffText = tryGit(cwd, ['diff', '-U0', '--no-color', base]);
-  const issues = scanDiffForUnapprovedIgnores(diffText);
+  const { diffText, overflow } = readAddedDiff(cwd, base);
+  const issues = overflow
+    ? [
+        {
+          check: 'no-unapproved-ignores',
+          severity: 'error',
+          file: 'devkit.yaml',
+          line: 1,
+          message: 'git diff exceeded maxBuffer while scanning for unapproved suppressions.',
+        },
+      ]
+    : scanDiffForUnapprovedIgnores(diffText);
   writeCheckResult(issues);
   if (!process.env.KB_DEVKIT_CHECK_RESULT_FILE && issues.length > 0) {
     process.exitCode = 1;
