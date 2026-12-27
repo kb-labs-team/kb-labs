@@ -54,29 +54,6 @@ export const INTENTIONAL_PUBLIC_ROUTES = Object.freeze([
   Object.freeze({ service: 'state/daemon', method: 'GET', url: '/ready' }),
   Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/health' }),
   Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/ready' }),
-]);
-
-const INTENTIONAL_PUBLIC_ROUTE_SET = new Set(
-  INTENTIONAL_PUBLIC_ROUTES.map(({ service, method, url }) => `${service} ${method} ${url}`),
-);
-const AUTH_GUARD_PATTERN = /^(?:require(?:auth|authentication|authenticated|session|user)|ensure(?:auth|authenticated|session)|authenticate(?:request|user|session)?|authorize(?:request|user)?|assert(?:authenticated|authorized|auth)|is(?:authenticated|authorized)|verify(?:auth|token|session)|auth(?:enticate|orize|entication)?(?:guard|middleware|hook)|check(?:auth|session|token))$/i;
-const AUTH_METADATA_KEYS = new Set([
-  'auth',
-  'authScope',
-  'kbAuthScope',
-  'scope',
-  'public',
-  'requiresAuth',
-  'authentication',
-  'authorization',
-]);
-
-/** Exact, reviewable exceptions for intentionally public routes pending inline metadata. */
-export const INTENTIONAL_PUBLIC_ROUTES = Object.freeze([
-  Object.freeze({ service: 'state/daemon', method: 'GET', url: '/health' }),
-  Object.freeze({ service: 'state/daemon', method: 'GET', url: '/ready' }),
-  Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/health' }),
-  Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/ready' }),
   Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login' }),
   Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login/cli' }),
 ]);
