@@ -77,7 +77,7 @@ afterEach(() => {
 });
 
 function openChat() {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const view = render(<MemoryRouter initialEntries={['/p/agent?session=' + sessionId]}><AgentsPage /></MemoryRouter>);
   return { user, ...view };
 }
@@ -124,7 +124,7 @@ it('drills down from a parent run to its failed child and returns to the chat', 
   data.set(base + '/runs/child', { run: { ...child, summary: 'Type check failed' }, events: [] });
   const { user } = openChat();
   await user.click(button('Run activity'));
-  expect(await screen.findByText('Parent task')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('Parent task')).toBeVisible());
   expect(screen.getByText('Review files')).toBeVisible();
   await user.click(button('Inspect Check types'));
   expect(screen.getByText('Type check failed')).toBeVisible();
@@ -178,7 +178,7 @@ it('copies the public answer, handles denied clipboard access and discloses rout
   const details = button('Response details');
   details.focus();
   await user.keyboard('{Enter}');
-  expect(await screen.findByText('test-model-42')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('test-model-42')).toBeVisible());
   expect(screen.getByText('low')).toBeVisible();
   expect(screen.getByText('Automatic routing')).toBeVisible();
   await user.keyboard('{Escape}');
@@ -268,7 +268,9 @@ it('queues, edits and deletes a pending message and follows its successor once',
   }));
   await user.type(composer(), 'Next task');
   await user.click(button('More message actions'));
-  await user.click(await screen.findByRole('menuitem', { name: /Queue message/ }));
+  const queueItem = await screen.findByRole('menuitem', { name: /Queue message/ });
+  await waitFor(() => expect(queueItem).toBeVisible());
+  await user.click(queueItem);
   expect(await screen.findByText('Next task')).toBeVisible();
   const id = mutate.mock.calls[0]![2].id;
   expect(mutate).toHaveBeenCalledWith('POST', queue, { id, text: 'Next task' });
@@ -342,13 +344,15 @@ it('filters commands, resolves an extension locally and inserts enabled skills w
   const { user } = openChat();
   expect(screen.queryByRole('button', { name: 'Workspace settings' })).toBeNull();
   await user.click(button('Add to conversation'));
-  expect(await screen.findByRole('menuitem', { name: 'Attach files' })).toBeVisible();
-  await user.click(screen.getByRole('menuitem', { name: 'Commands' }));
+  const attachItem = await screen.findByRole('menuitem', { name: 'Attach files' });
+  await waitFor(() => expect(attachItem).toBeVisible());
+  await user.click(screen.getByRole('menuitem', { name: /^Commands/ }));
   expect(screen.getByRole('option', { name: /\/outline/ })).toHaveTextContent('Draft an implementation outline');
   expect(screen.queryByRole('option', { name: /worktree|disabled/ })).toBeNull();
   expect(screen.getByRole('option', { name: /review/ })).toHaveTextContent('Review changes');
   await user.click(screen.getByRole('option', { name: /\/help/ }));
   const help = await screen.findByRole('dialog', { name: 'Composer commands' });
+  await waitFor(() => expect(help).toBeVisible());
   expect(help).toHaveTextContent('/outline');
   expect(help).not.toHaveTextContent('/worktree');
   await user.click(within(help).getByRole('button', { name: 'Close' }));
@@ -369,7 +373,7 @@ it('previews the requested compaction and applies only the reviewed proposal', a
   expect(composer()).toHaveValue('/compact ');
   mutate.mockResolvedValueOnce({ proposalId: 'proposal', summary: 'Preserve findings', beforeTokens: 1000, afterTokens: 400 });
   enter('/compact Keep review');
-  expect(await screen.findByText('Preserve findings')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('Preserve findings')).toBeVisible());
   expect(screen.getByLabelText('Compaction instructions')).toHaveValue('Keep review');
   expect(mutate.mock.calls).toEqual([['POST', base + '/compaction', { instructions: 'Keep review' }]]);
   mutate.mockResolvedValueOnce({ applied: true });
@@ -392,7 +396,7 @@ it('resets unsupported effort when changing tier and reloads the saved choice fo
   await user.click(button('Model settings'));
   for (const name of ['Small', 'low', 'Medium', 'Large', 'high']) {
     const radio = await screen.findByRole('radio', { name });
-    await user.click(radio);
+    await user.click(radio.closest('label') ?? radio);
     expect(radio).toBeChecked();
     if (name === 'Small') expect(screen.queryByRole('radio', { name: 'high' })).toBeNull();
     if (name === 'Medium') expect(screen.queryByRole('radio', { name: 'low' })).toBeNull();
@@ -412,14 +416,15 @@ it('invalidates approval on revision changes and executes only the approved revi
   mutate.mockResolvedValue({ runId });
   const { user } = openChat();
   await user.click(button('Review plan'));
-  expect(await screen.findByText('Change src/value.ts exactly.')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible());
   expect(screen.getByText('Review changes')).toBeVisible();
   expect(button('Execute approved plan')).toBeDisabled();
   await user.click(button('Decline plan'));
   expect(mutate.mock.calls).toEqual([['POST', base + '/plan/decline', { revision: 'rev-1' }]]);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await user.click(button('Review plan'));
-  await user.click(await screen.findByRole('button', { name: 'Approve plan' }));
+  await waitFor(() => expect(button('Approve plan')).toBeVisible());
+  await user.click(button('Approve plan'));
   expect(button('Execute approved plan')).toBeEnabled();
   data.set(base + '/plan', { ...plan, revision: 'rev-2' });
   snapshot({ activeTurns: [], activeRunId: undefined });
@@ -452,17 +457,19 @@ it('branches from the selected earlier turn and opens the returned session', asy
 
 // case: S-367.3, S-367.7, S-369.1, S-369.6
 it('sends workspace only on creation, keeping the access policy separate on follow-up', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const view = render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
   expect(button('Workspace settings')).toHaveTextContent('Current branch');
   enter('Inspect files');
   await waitFor(() => expect(composer()).toHaveValue('Inspect files'));
   expect(mutate.mock.calls[0]?.[2]).toMatchObject({ workspace: undefined, sessionId: undefined, toolPolicy: { mode: 'ask' } });
   await user.click(button('Workspace settings'));
-  await user.click(await screen.findByRole('radio', { name: 'Isolated worktree' }));
+  const worktreeRadio = await screen.findByRole('radio', { name: 'Isolated worktree' });
+  await user.click(worktreeRadio.closest('label') ?? worktreeRadio);
   await user.type(screen.getByLabelText('Source ref'), 'main');
   await user.click(button('Tool access'));
-  await user.click(await screen.findByRole('radio', { name: 'Auto' }));
+  const autoRadio = await screen.findByRole('radio', { name: 'Auto' });
+  await user.click(autoRadio.closest('label') ?? autoRadio);
   mutate.mockResolvedValueOnce({ sessionId, runId, userTurn });
   enter('Inspect files');
   expect(await screen.findByRole('heading', { name: 'First chat' })).toBeVisible();

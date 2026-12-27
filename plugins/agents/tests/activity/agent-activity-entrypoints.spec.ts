@@ -27,7 +27,7 @@ const harness = vi.hoisted(() => {
     execute,
     runnerConfig: undefined as AgentConfig | undefined,
     onEvent: undefined as AgentConfig['onEvent'],
-    traceDir: tmpdir(),
+    traceDir: '/tmp',
   };
 });
 
