@@ -141,6 +141,44 @@ function latestSyncedAt(items: Array<{ syncedAt?: string }>): string | null {
   return latest;
 }
 
+const DB_WRITE_CONCURRENCY = 6;
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let cursor = 0;
+  const runners = Array.from({ length: limit }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      const item = items[idx];
+      if (item !== undefined) {
+        await worker(item);
+      }
+    }
+  });
+  await Promise.all(runners);
+}
+
+function stableComparableJson(record: Record<string, unknown>): string {
+  const keys = Object.keys(record)
+    .filter((k) => k !== 'syncedAt' && k !== 'id' && k !== 'createdAt' && k !== 'updatedAt')
+    .sort();
+  const normalized: Record<string, unknown> = {};
+  for (const key of keys) {
+    const val = record[key];
+    if (val !== undefined) {
+      normalized[key] = val;
+    }
+  }
+  return JSON.stringify(normalized);
+}
+
 export async function upsertReleaseExecutions(
   opts: ReliabilityStoreOptions,
   records: ReleaseExecutionRecord[],
@@ -150,37 +188,59 @@ export async function upsertReleaseExecutions(
     return { storageStatus: 'unavailable', count: 0 };
   }
   await ensureReliabilityCollections(db);
+  if (records.length === 0) {
+    return { storageStatus: 'available', count: 0 };
+  }
 
+  const existingDocs = await db.find<ExecutionDoc>(
+    RELIABILITY_COLLECTIONS.executions,
+    {},
+    { limit: 5000 },
+  );
+  const byKey = new Map<string, ExecutionDoc>();
+  for (const doc of existingDocs) {
+    byKey.set(`${doc.projectScope}|${doc.provider}|${doc.repo}|${doc.externalRunId}`, doc);
+  }
+
+  const ops: Array<() => Promise<void>> = [];
+  let untouchedFirst: { doc: ExecutionDoc; merged: ReleaseExecutionRecord } | null = null;
   for (const record of records) {
-    const existing = await db.find<ExecutionDoc>(
-      RELIABILITY_COLLECTIONS.executions,
-      {
-        projectScope: { $eq: record.projectScope },
-        provider: { $eq: record.provider },
-        repo: { $eq: record.repo },
-        externalRunId: { $eq: record.externalRunId },
-      },
-      { limit: 1 },
-    );
-    if (existing[0]) {
-      const prev = stripDocMeta(existing[0]) as ReleaseExecutionRecord;
+    const key = `${record.projectScope}|${record.provider}|${record.repo}|${record.externalRunId}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      const prev = stripDocMeta(existing) as ReleaseExecutionRecord;
       const merged: ReleaseExecutionRecord = {
         ...prev,
         ...record,
         executionId: prev.executionId || record.executionId,
       };
-      await db.updateById<ExecutionDoc>(
-        RELIABILITY_COLLECTIONS.executions,
-        existing[0].id,
-        { $set: merged },
+      if (stableComparableJson(prev as Record<string, unknown>) === stableComparableJson(merged as Record<string, unknown>)) {
+        if (!untouchedFirst) {
+          untouchedFirst = { doc: existing, merged };
+        }
+        continue;
+      }
+      ops.push(() =>
+        db.updateById<ExecutionDoc>(RELIABILITY_COLLECTIONS.executions, existing.id, { $set: merged }).then(() => {}),
       );
     } else {
-      await db.insertOne<ExecutionDoc>(
-        RELIABILITY_COLLECTIONS.executions,
-        record as Omit<ExecutionDoc, 'id' | 'createdAt' | 'updatedAt'>,
+      ops.push(() =>
+        db.insertOne<ExecutionDoc>(
+          RELIABILITY_COLLECTIONS.executions,
+          record as Omit<ExecutionDoc, 'id' | 'createdAt' | 'updatedAt'>,
+        ).then(() => {}),
       );
     }
   }
+  // Keep `lastSyncedAt` fresh even when no execution fields changed.
+  if (ops.length === 0 && untouchedFirst) {
+    const { doc, merged } = untouchedFirst;
+    ops.push(() =>
+      db.updateById<ExecutionDoc>(RELIABILITY_COLLECTIONS.executions, doc.id, { $set: merged }).then(() => {}),
+    );
+  }
+
+  await runWithConcurrency(ops, DB_WRITE_CONCURRENCY, (fn) => fn());
   return { storageStatus: 'available', count: records.length };
 }
 
@@ -193,39 +253,49 @@ export async function upsertReleaseAttempts(
     return { storageStatus: 'unavailable', count: 0 };
   }
   await ensureReliabilityCollections(db);
+  if (records.length === 0) {
+    return { storageStatus: 'available', count: 0 };
+  }
 
+  const existingDocs = await db.find<AttemptDoc>(
+    RELIABILITY_COLLECTIONS.attempts,
+    {},
+    { limit: 5000 },
+  );
+  const byKey = new Map<string, AttemptDoc>();
+  for (const doc of existingDocs) {
+    byKey.set(`${doc.projectScope}|${doc.provider}|${doc.repo}|${doc.externalRunId}|${doc.attempt}`, doc);
+  }
+
+  const ops: Array<() => Promise<void>> = [];
   for (const record of records) {
-    const existing = await db.find<AttemptDoc>(
-      RELIABILITY_COLLECTIONS.attempts,
-      {
-        projectScope: { $eq: record.projectScope },
-        provider: { $eq: record.provider },
-        repo: { $eq: record.repo },
-        externalRunId: { $eq: record.externalRunId },
-        attempt: { $eq: record.attempt },
-      },
-      { limit: 1 },
-    );
-    if (existing[0]) {
-      const prev = stripDocMeta(existing[0]) as ReleaseAttemptRecord;
+    const key = `${record.projectScope}|${record.provider}|${record.repo}|${record.externalRunId}|${record.attempt}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      const prev = stripDocMeta(existing) as ReleaseAttemptRecord;
       const merged: ReleaseAttemptRecord = {
         ...prev,
         ...record,
         attemptId: prev.attemptId || record.attemptId,
         executionId: prev.executionId || record.executionId,
       };
-      await db.updateById<AttemptDoc>(
-        RELIABILITY_COLLECTIONS.attempts,
-        existing[0].id,
-        { $set: merged },
+      if (stableComparableJson(prev as Record<string, unknown>) === stableComparableJson(merged as Record<string, unknown>)) {
+        continue;
+      }
+      ops.push(() =>
+        db.updateById<AttemptDoc>(RELIABILITY_COLLECTIONS.attempts, existing.id, { $set: merged }).then(() => {}),
       );
     } else {
-      await db.insertOne<AttemptDoc>(
-        RELIABILITY_COLLECTIONS.attempts,
-        record as Omit<AttemptDoc, 'id' | 'createdAt' | 'updatedAt'>,
+      ops.push(() =>
+        db.insertOne<AttemptDoc>(
+          RELIABILITY_COLLECTIONS.attempts,
+          record as Omit<AttemptDoc, 'id' | 'createdAt' | 'updatedAt'>,
+        ).then(() => {}),
       );
     }
   }
+
+  await runWithConcurrency(ops, DB_WRITE_CONCURRENCY, (fn) => fn());
   return { storageStatus: 'available', count: records.length };
 }
 
@@ -238,26 +308,42 @@ export async function upsertReleaseEvents(
     return { storageStatus: 'unavailable', count: 0 };
   }
   await ensureReliabilityCollections(db);
+  if (records.length === 0) {
+    return { storageStatus: 'available', count: 0 };
+  }
 
+  const existingDocs = await db.find<EventDoc>(
+    RELIABILITY_COLLECTIONS.events,
+    {},
+    { limit: 5000 },
+  );
+  const byKey = new Map<string, EventDoc>();
+  for (const doc of existingDocs) {
+    byKey.set(doc.eventId, doc);
+  }
+
+  const ops: Array<() => Promise<void>> = [];
   for (const record of records) {
-    const existing = await db.find<EventDoc>(
-      RELIABILITY_COLLECTIONS.events,
-      { eventId: { $eq: record.eventId } },
-      { limit: 1 },
-    );
-    if (existing[0]) {
-      await db.updateById<EventDoc>(
-        RELIABILITY_COLLECTIONS.events,
-        existing[0].id,
-        { $set: record },
+    const existing = byKey.get(record.eventId);
+    if (existing) {
+      const prev = stripDocMeta(existing) as ReleaseEventRecord;
+      if (stableComparableJson(prev as Record<string, unknown>) === stableComparableJson(record as Record<string, unknown>)) {
+        continue;
+      }
+      ops.push(() =>
+        db.updateById<EventDoc>(RELIABILITY_COLLECTIONS.events, existing.id, { $set: record }).then(() => {}),
       );
     } else {
-      await db.insertOne<EventDoc>(
-        RELIABILITY_COLLECTIONS.events,
-        record as Omit<EventDoc, 'id' | 'createdAt' | 'updatedAt'>,
+      ops.push(() =>
+        db.insertOne<EventDoc>(
+          RELIABILITY_COLLECTIONS.events,
+          record as Omit<EventDoc, 'id' | 'createdAt' | 'updatedAt'>,
+        ).then(() => {}),
       );
     }
   }
+
+  await runWithConcurrency(ops, DB_WRITE_CONCURRENCY, (fn) => fn());
   return { storageStatus: 'available', count: records.length };
 }
 

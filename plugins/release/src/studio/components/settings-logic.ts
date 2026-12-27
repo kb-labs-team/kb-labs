@@ -160,13 +160,26 @@ export function validateSettingsDraft(draft: ReleaseSettingsDraft): SettingsVali
   return errors;
 }
 
+export function isLikelyReleaseWorkflow(wf: DiscoveredWorkflowItem): boolean {
+  const hay = `${wf.name} ${wf.path}`.toLowerCase();
+  if (/release|publish|promote|deliver|canary|rollback|smoke|train/.test(hay)) {
+    return true;
+  }
+  return wf.suggestedOperation !== 'unknown' && /deploy|native|image|marketplace/.test(hay);
+}
+
 export function mergeDiscoveredWorkflows(
   existing: readonly WorkflowMappingDraftRow[],
   discovered: readonly DiscoveredWorkflowItem[],
+  options?: { releaseOnly?: boolean },
 ): WorkflowMappingDraftRow[] {
+  const candidates = options?.releaseOnly
+    ? discovered.filter(isLikelyReleaseWorkflow)
+    : discovered;
+  const source = candidates.length > 0 ? candidates : discovered;
   const seen = new Set(existing.map((row) => row.workflow.trim().toLowerCase()).filter(Boolean));
   const next = [...existing];
-  for (const wf of discovered) {
+  for (const wf of source) {
     const fileName = wf.path.split('/').pop() ?? wf.path;
     const keyByPath = fileName.toLowerCase();
     const keyByName = wf.name.trim().toLowerCase();

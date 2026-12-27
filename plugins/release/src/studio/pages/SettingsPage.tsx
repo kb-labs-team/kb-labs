@@ -111,6 +111,7 @@ function SettingsPage() {
   const [draft, setDraft] = React.useState<ReleaseSettingsDraft | null>(null);
   const [newRerunJob, setNewRerunJob] = React.useState('');
   const [discoverNotice, setDiscoverNotice] = React.useState<string | null>(null);
+  const [hiddenDiscovered, setHiddenDiscovered] = React.useState<DiscoverWorkflowsResponse['workflows']>([]);
 
   React.useEffect(() => {
     if (data?.settings && !baseline) {
@@ -159,13 +160,19 @@ function SettingsPage() {
         if (!prev) {
           return prev;
         }
-        const merged = mergeDiscoveredWorkflows(prev.workflowMappings, res.workflows);
+        const merged = mergeDiscoveredWorkflows(prev.workflowMappings, res.workflows, { releaseOnly: true });
         const addedCount = merged.length - prev.workflowMappings.length;
+        const addedSet = new Set(merged.map((row) => row.workflow.trim().toLowerCase()));
+        const remaining = res.workflows.filter((wf) => {
+          const fileName = (wf.path.split('/').pop() ?? wf.path).toLowerCase();
+          return !addedSet.has(fileName) && !addedSet.has(wf.name.trim().toLowerCase());
+        });
+        setHiddenDiscovered(remaining);
         setDiscoverNotice(
           t(
             'settings.workflows.discoverSuccess',
             { count: addedCount, total: res.workflows.length, repo: res.repo },
-            `Found ${res.workflows.length} workflow(s) in ${res.repo} (${addedCount} added)`,
+            `Added ${addedCount} release workflow(s) from ${res.repo} (${res.workflows.length} total found)`,
           ),
         );
         return {
@@ -185,6 +192,7 @@ function SettingsPage() {
     if (baseline) {
       setDraft(baseline);
       setDiscoverNotice(null);
+      setHiddenDiscovered([]);
     }
   };
 
@@ -409,7 +417,7 @@ function SettingsPage() {
               />
               <UIStatusMark
                 tone={data.readiness.documentDatabaseAvailable ? 'success' : 'warning'}
-                label={t('settings.readiness.database', undefined, 'documentDatabase')}
+                label={t('settings.readiness.database', undefined, 'Database storage')}
               />
             </div>
           </div>
@@ -513,7 +521,39 @@ function SettingsPage() {
               <UIAlert variant="error" showIcon message={formatErrorMessage(discoverAction.error)} />
             )}
             {discoverNotice && (
-              <UIAlert variant="info" showIcon message={discoverNotice} />
+              <UIAlert
+                variant="info"
+                showIcon
+                message={discoverNotice}
+                action={
+                  hiddenDiscovered.length > 0 ? (
+                    <UIButton
+                      size="small"
+                      onClick={() => {
+                        setDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                workflowMappings: mergeDiscoveredWorkflows(
+                                  prev.workflowMappings,
+                                  hiddenDiscovered,
+                                  { releaseOnly: false },
+                                ),
+                              }
+                            : prev,
+                        );
+                        setHiddenDiscovered([]);
+                      }}
+                    >
+                      {t(
+                        'settings.workflows.includeAllCi',
+                        { count: hiddenDiscovered.length },
+                        `Include all ${hiddenDiscovered.length} CI workflows`,
+                      )}
+                    </UIButton>
+                  ) : undefined
+                }
+              />
             )}
 
             {draft.workflowMappings.length === 0 ? (

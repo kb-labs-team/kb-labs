@@ -1483,7 +1483,7 @@ export const manifest = {
       {
         id: 'release.versions',
         title: 'Versions',
-        icon: 'TagsOutlined',
+        icon: 'TagOutlined',
         route: '/p/release/versions',
         entry: './VersionsPage',
         order: 2,

@@ -448,12 +448,17 @@
 
 .kb-rel-drawer-clamped .ant-drawer-content-wrapper {
   max-width: 100vw !important;
+  background: var(--bg-primary) !important;
 }
 
+.kb-rel-drawer-clamped .ant-drawer-section,
+.kb-rel-drawer-clamped .ant-drawer-wrapper-body,
 .kb-rel-drawer-clamped .ant-drawer-content,
 .kb-rel-drawer-clamped .ant-drawer-header,
 .kb-rel-drawer-clamped .ant-drawer-body {
   background: var(--bg-primary) !important;
+  opacity: 1 !important;
+  backdrop-filter: none !important;
 }
 
 .kb-rel-drawer-clamped .ant-drawer-close {

@@ -17,7 +17,7 @@ import {
 
 const DESTINATION_ICONS: Record<string, string> = {
   'release.overview': 'RocketOutlined',
-  'release.versions': 'TagsOutlined',
+  'release.versions': 'TagOutlined',
   'release.reliability': 'LineChartOutlined',
   'release.prepare': 'PlayCircleOutlined',
   'release.settings': 'SettingOutlined',

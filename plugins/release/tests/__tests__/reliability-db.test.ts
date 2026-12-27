@@ -208,4 +208,70 @@ describe('reliability-db canonical ledger (S-461.1, S-461.2)', () => {
       ]),
     );
   });
+
+  // case: S-462.2
+  it('uses a single bulk find per batch instead of N+1 queries and skips unchanged rows', async () => {
+    const repoRoot = makeTempRoot();
+    const rawDb = createInMemoryReleaseDb();
+    let findCalls = 0;
+    let updateCalls = 0;
+    let insertCalls = 0;
+    const db = {
+      ...rawDb,
+      find: async (...args: Parameters<typeof rawDb.find>) => {
+        findCalls += 1;
+        return rawDb.find(...args);
+      },
+      updateById: async (...args: Parameters<typeof rawDb.updateById>) => {
+        updateCalls += 1;
+        return rawDb.updateById(...args);
+      },
+      insertOne: async (...args: Parameters<typeof rawDb.insertOne>) => {
+        insertCalls += 1;
+        return rawDb.insertOne(...args);
+      },
+    };
+
+    const records = Array.from({ length: 10 }, (_, idx) => ({
+      executionId: buildExecutionKey({
+        projectScope: 'root',
+        provider: 'github-actions',
+        repo: 'acme/demo',
+        externalRunId: String(5000 + idx),
+      }),
+      projectScope: 'root',
+      provider: 'github-actions' as const,
+      repo: 'acme/demo',
+      externalRunId: String(5000 + idx),
+      workflow: 'Release',
+      operation: 'publish' as const,
+      track: 'platform' as const,
+      channel: 'stable' as const,
+      runUrl: `https://github.com/acme/demo/actions/runs/${5000 + idx}`,
+      startedAt: '2026-12-26T10:00:00.000Z',
+      attemptCount: 1,
+      firstAttemptOutcome: 'success' as const,
+      finalOutcome: 'success' as const,
+      recoveredOnRetry: false,
+      isRollback: false,
+      syncedAt: '2026-12-27T12:00:00.000Z',
+    }));
+
+    await upsertReleaseExecutions({ repoRoot, db }, records);
+    expect(findCalls).toBe(1);
+    expect(insertCalls).toBe(10);
+    expect(updateCalls).toBe(0);
+
+    // Re-upsert identical rows with a newer syncedAt — 1 bulk find and 1 timestamp touch only.
+    findCalls = 0;
+    insertCalls = 0;
+    updateCalls = 0;
+    await upsertReleaseExecutions(
+      { repoRoot, db },
+      records.map((r) => ({ ...r, syncedAt: '2026-12-27T12:05:00.000Z' })),
+    );
+    expect(findCalls).toBe(1);
+    expect(insertCalls).toBe(0);
+    expect(updateCalls).toBe(1);
+  });
 });
