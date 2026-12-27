@@ -24,7 +24,9 @@ describe('esm-loader-hooks', () => {
     const { port1, port2 } = new MessageChannel();
     const events: EsmViolationTelemetry[] = [];
     port2.on('message', (msg: EsmViolationTelemetry) => {
-      if (msg?.type === 'sandbox:violation') events.push(msg);
+      if (msg?.type === 'sandbox:violation') {
+        events.push(msg);
+      }
     });
 
     initialize({
@@ -49,7 +51,9 @@ describe('esm-loader-hooks', () => {
     const { port1, port2 } = new MessageChannel();
     const events: EsmViolationTelemetry[] = [];
     port2.on('message', (msg: EsmViolationTelemetry) => {
-      if (msg?.type === 'sandbox:violation') events.push(msg);
+      if (msg?.type === 'sandbox:violation') {
+        events.push(msg);
+      }
     });
 
     initialize({
@@ -78,7 +82,9 @@ describe('esm-loader-hooks', () => {
       resolveModule('node:fs', { parentURL: insideParent }, passthrough),
     ).resolves.toEqual({ url: 'resolved:node:fs' });
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
     expect(events.some((e) => e.specifier === 'node:net' && e.decision === 'block')).toBe(true);
     expect(events.some((e) => e.specifier === 'node:fs' && e.decision === 'allow')).toBe(true);
 
