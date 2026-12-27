@@ -279,7 +279,7 @@ test('treats identical registry bytes as idempotent and rejects a different dige
 
 test('promotion includes adapter and all product plugin roots but excludes runtime helpers', () => {
   const pluginPackages = [
-    '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
+    '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
     '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
   ];
   const promoted = marketplacePromotionArtifacts({

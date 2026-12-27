@@ -97,7 +97,7 @@ func TestRequestProductDefaultPresetAndEnvKeySkip(t *testing.T) {
 	if res.Request.Components == nil || !reflect.DeepEqual(*res.Request.Components, wantComponents) {
 		t.Fatalf("components = %v, want %v", res.Request.Components, wantComponents)
 	}
-	wantPlugins := []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"}
+	wantPlugins := []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"}
 	if !reflect.DeepEqual(res.Request.MarketplaceInstallSpecs, wantPlugins) {
 		t.Fatalf("plugins = %v, want %v", res.Request.MarketplaceInstallSpecs, wantPlugins)
 	}
@@ -162,9 +162,9 @@ func TestCompilePresetRequestCoversAllPresets(t *testing.T) {
 	source := productTestCatalog(t)
 	root := filepath.Join(t.TempDir(), "platform")
 	wantPluginsByPreset := map[string][]string{
-		"ai-control-plane": {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
+		"ai-control-plane": {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
 		"custom-plugins":   {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/workflow-studio"},
-		"git-release":      {"@kb-labs/commit", "@kb-labs/review", "@kb-labs/release", "@kb-labs/mind", "@kb-labs/workflow-studio"},
+		"git-release":      {"@kb-labs/commit", "@kb-labs/release", "@kb-labs/mind", "@kb-labs/workflow-studio"},
 		"minimal":          nil,
 	}
 	for _, p := range scenario.ProductPresets() {

@@ -112,13 +112,6 @@
       "localPath": "/Users/kirillbaranov/Desktop/work/kb-labs-workspace/plugins/agents"
     },
     {
-      "id": "review",
-      "pkg": "@kb-labs/review",
-      "description": "AI code review",
-      "default": true,
-      "localPath": "/Users/kirillbaranov/Desktop/work/kb-labs-workspace/plugins/review"
-    },
-    {
       "id": "commit",
       "pkg": "@kb-labs/commit",
       "description": "AI commit generation",

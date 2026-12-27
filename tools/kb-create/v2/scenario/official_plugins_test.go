@@ -11,11 +11,10 @@ import (
 
 func TestOfficialPluginsDeclareRelease1SetWithCommitDefault(t *testing.T) {
 	plugins := OfficialPlugins()
-	wantIDs := []string{"agents", "mind", "review", "commit", "release", "workflow-studio"}
+	wantIDs := []string{"agents", "mind", "commit", "release", "workflow-studio"}
 	wantSpecs := []string{
 		"@kb-labs/agents",
 		"@kb-labs/mind",
-		"@kb-labs/review",
 		"@kb-labs/commit",
 		"@kb-labs/release",
 		"@kb-labs/workflow-studio",
@@ -46,14 +45,13 @@ func TestOfficialPluginsDeclareRelease1SetWithCommitDefault(t *testing.T) {
 }
 
 func TestResolveOfficialPluginsHandlesIDsSpecsDeduplicationAndErrors(t *testing.T) {
-	got, err := ResolveOfficialPlugins([]string{" agents ", "@kb-labs/mind", "REVIEW", "agents", "@kb-labs/commit", "", "release", "workflow-studio"})
+	got, err := ResolveOfficialPlugins([]string{" agents ", "@kb-labs/mind", "agents", "@kb-labs/commit", "", "release", "workflow-studio"})
 	if err != nil {
 		t.Fatalf("ResolveOfficialPlugins() error = %v", err)
 	}
 	want := []string{
 		"@kb-labs/agents",
 		"@kb-labs/mind",
-		"@kb-labs/review",
 		"@kb-labs/commit",
 		"@kb-labs/release",
 		"@kb-labs/workflow-studio",
@@ -64,7 +62,7 @@ func TestResolveOfficialPluginsHandlesIDsSpecsDeduplicationAndErrors(t *testing.
 	if empty, err := ResolveOfficialPlugins(nil); err != nil || empty != nil {
 		t.Fatalf("ResolveOfficialPlugins(nil) = %#v, %v, want nil, nil", empty, err)
 	}
-	if _, err := ResolveOfficialPlugins([]string{"unknown-plugin"}); err == nil || !strings.Contains(err.Error(), "agents, mind, review, commit, release, workflow-studio") {
+	if _, err := ResolveOfficialPlugins([]string{"unknown-plugin"}); err == nil || !strings.Contains(err.Error(), "agents, mind, commit, release, workflow-studio") {
 		t.Fatalf("expected unknown plugin error listing available IDs, got %v", err)
 	}
 }

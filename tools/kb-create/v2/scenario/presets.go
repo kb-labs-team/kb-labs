@@ -44,12 +44,12 @@ var productPresets = []Preset{
 	{
 		ID:              "ai-control-plane",
 		Title:           "Full AI Control Plane",
-		Summary:         "Studio, MCP hub, Workflows + agents, mind, review, commit, release",
+		Summary:         "Studio, MCP hub, Workflows + agents, mind, commit, release",
 		Badge:           "Recommended",
 		ScenarioID:      "explore",
 		AccessMode:      "local",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"agents", "mind", "review", "commit", "release", "workflow-studio"},
+		OfficialPlugins: []string{"agents", "mind", "commit", "release", "workflow-studio"},
 		UsesAI:          true,
 	},
 	{
@@ -64,12 +64,12 @@ var productPresets = []Preset{
 	},
 	{
 		ID:              "git-release",
-		Title:           "Safe Git, Review & Releases",
-		Summary:         "Local RAG, code review, commit plans, and approval-gated releases",
+		Title:           "Safe Git & Releases",
+		Summary:         "Local RAG, commit plans, and approval-gated releases",
 		ScenarioID:      "explore",
 		AccessMode:      "local",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"commit", "review", "release", "mind", "workflow-studio"},
+		OfficialPlugins: []string{"commit", "release", "mind", "workflow-studio"},
 		UsesAI:          false,
 	},
 	{
@@ -79,7 +79,7 @@ var productPresets = []Preset{
 		ScenarioID:      "custom",
 		AccessMode:      "secured",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"agents", "mind", "review", "commit", "release", "workflow-studio"},
+		OfficialPlugins: []string{"agents", "mind", "commit", "release", "workflow-studio"},
 		UsesAI:          false,
 	},
 	{

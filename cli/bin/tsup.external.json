@@ -116,7 +116,6 @@
     "@kb-labs/rest-api-app",
     "@kb-labs/rest-api-contracts",
     "@kb-labs/rest-api-core",
-    "@kb-labs/review",
     "@kb-labs/scaffold",
     "@kb-labs/scaffold-contracts",
     "@kb-labs/scaffold-core",
