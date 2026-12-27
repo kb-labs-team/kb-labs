@@ -29,7 +29,6 @@ adapters/service-transport-http/src/__tests__/unix-socket.test.ts
 cli/bin/src/bootstrap.js
 e2e/delivery/apply_test.go
 infra/devkit/bin/kb-devkit-qa.mjs
-plugins/review/heuristic/src/runner.ts
 services/workflow/entry/src/studio/components/artifacts/MarkdownViewer.tsx
 studio/ui-kit/src/content/UIJsonViewer.tsx
 sites/web/packages/site-ui/src/components/ui/code-block.tsx

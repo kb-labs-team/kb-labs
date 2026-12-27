@@ -66,11 +66,6 @@
       "enabled": true,
       "source": "local"
     },
-    "@kb-labs/review": {
-      "link": "./plugins/review",
-      "enabled": true,
-      "source": "local"
-    },
     "@kb-labs/site-tools": {
       "link": "./plugins/site-tools",
       "enabled": true,

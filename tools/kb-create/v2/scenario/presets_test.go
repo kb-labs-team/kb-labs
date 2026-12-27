@@ -126,10 +126,10 @@ func presetTestCatalog() catalog.Catalog {
 func TestCompilePresetResolvesAllPresets(t *testing.T) {
 	src := presetTestCatalog()
 	wantPluginsByPreset := map[string][]string{
-		"ai-control-plane": {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
+		"ai-control-plane": {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
 		"custom-plugins":   {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/workflow-studio"},
-		"git-release":      {"@kb-labs/commit", "@kb-labs/review", "@kb-labs/release", "@kb-labs/mind", "@kb-labs/workflow-studio"},
-		"team-gateway":     {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
+		"git-release":      {"@kb-labs/commit", "@kb-labs/release", "@kb-labs/mind", "@kb-labs/workflow-studio"},
+		"team-gateway":     {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
 		"minimal":          nil,
 	}
 	for _, p := range ProductPresets() {
@@ -200,12 +200,12 @@ func TestCompilePresetResolvesAllPresets(t *testing.T) {
 		Schema:                  contracts.RequestSchema,
 		PlatformRoot:            t.TempDir(),
 		Platform:                contracts.VersionSelector{Channel: contracts.ChannelStable},
-		MarketplaceInstallSpecs: []string{"@kb-labs/review"},
+		MarketplaceInstallSpecs: []string{"@kb-labs/release"},
 	}, nil)
 	if err != nil {
 		t.Fatalf("CompilePreset with explicit specs: %v", err)
 	}
-	wantSpecs := []string{"@kb-labs/review"}
+	wantSpecs := []string{"@kb-labs/release"}
 	if !reflect.DeepEqual(req.MarketplaceInstallSpecs, wantSpecs) {
 		t.Fatalf("MarketplaceInstallSpecs = %v, want %v", req.MarketplaceInstallSpecs, wantSpecs)
 	}

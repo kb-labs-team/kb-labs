@@ -364,7 +364,6 @@ func TestOfficialPluginsStructureSmoke(t *testing.T) {
 		{dir: "plugins/commit", pkgName: "@kb-labs/commit", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
 		{dir: "plugins/mind", pkgName: "@kb-labs/mind", manifest: "./dist/manifest.js", requireStudio: false, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
 		{dir: "plugins/agents", pkgName: "@kb-labs/agents", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
-		{dir: "plugins/review", pkgName: "@kb-labs/review", manifest: "./dist/manifest.js", requireStudio: false, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
 		{dir: "plugins/release", pkgName: "@kb-labs/release", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./contracts", "./core"}},
 		{dir: "plugins/ops", pkgName: "@kb-labs/ops", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
 		{dir: "plugins/analytics", pkgName: "@kb-labs/analytics", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest"}},

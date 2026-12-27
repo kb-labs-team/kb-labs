@@ -44,8 +44,8 @@ remaining work and does not replace the cases or their run evidence.
     (internal canary, RC, and mirror runs override explicitly, e.g.
     `https://npm.kblabs.ru`).
   - The official Release 1 plugin pool is exactly five plugins —
-    `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/review`, `@kb-labs/commit`,
-    and `@kb-labs/release` (`@kb-labs/quality` and `@kb-labs/steward` are
+    `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/ops`, `@kb-labs/commit`,
+    and `@kb-labs/release` (`@kb-labs/quality`, `@kb-labs/review`, and `@kb-labs/steward` are
     removed). Plugins distribute through the **KB Labs Marketplace Registry**
     (`kind: "registry"` with Ed25519 signing/provenance and Studio catalog),
     **not** raw npm, and are never bundled into the sealed platform binary.
@@ -96,7 +96,7 @@ commit/SHA-256 mismatch fails closed.
   1. **WOW-1:** clean install → open Studio in local mode → connect the
      foreign repo without creating `.kb/` → switch across two projects.
   2. **Plugin install:** install `@kb-labs/agents`, `@kb-labs/mind`,
-     `@kb-labs/review`, `@kb-labs/commit`, and `@kb-labs/release` via
+     `@kb-labs/ops`, `@kb-labs/commit`, and `@kb-labs/release` via
      Marketplace (`MarketplaceInstallSpecs`).
   3. **WOW-2:** external MCP `tools/list` and `tools/call` across all 5 plugins;
      explicit-confirm *Connect built-in KB Labs MCP* and *Copy MCP config*;

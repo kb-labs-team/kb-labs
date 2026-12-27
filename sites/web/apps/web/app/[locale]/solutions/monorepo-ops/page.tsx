@@ -52,7 +52,7 @@ const BUILD_AFFECTED_OUTPUT = `$ kb-devkit run build --affected
   @kb-labs/commit    ●  building   [1.3s]
   @kb-labs/qa        ◌  cached     [0ms]
   @kb-labs/quality   ◌  cached     [0ms]
-  @kb-labs/review    ◌  cached     [0ms]
+  @kb-labs/ops       ◌  cached     [0ms]
 
   Done in 9.4s  ·  5 built  ·  113 from cache`;
 

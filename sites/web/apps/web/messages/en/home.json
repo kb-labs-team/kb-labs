@@ -22,7 +22,7 @@
         "mcp": {
           "label": "Auto-MCP",
           "summary": "One local MCP endpoint for Claude Code, Cursor, or Codex with token estimates and bounded search once catalogs exceed 32 tools.",
-          "command": "kb marketplace install @kb-labs/mind @kb-labs/review",
+          "command": "kb marketplace install @kb-labs/mind @kb-labs/ops",
           "alt": "KB Labs MCP server settings with token estimates and tool allowlists"
         },
         "worktree": {

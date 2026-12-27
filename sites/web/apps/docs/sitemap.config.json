@@ -125,8 +125,8 @@
           "type": "manual",
           "translation": "required",
           "priority": 0.85,
-          "owners": ["plugins/mind/**", "plugins/review/**"],
-          "caseRefs": ["S-016", "S-015", "S-199"]
+          "owners": ["plugins/mind/**"],
+          "caseRefs": ["S-016", "S-199"]
         },
         {
           "slug": "use/studio-agent",

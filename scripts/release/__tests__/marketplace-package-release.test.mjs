@@ -31,12 +31,12 @@ import {
 
 const FULL_SHA = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
 
-test('loadOfficialAllowlist loads configured adapters, eight official plugins, and excluded plugins', () => {
+test('loadOfficialAllowlist loads configured adapters, seven official plugins, and excluded plugins', () => {
   const allowlist = loadOfficialAllowlist();
   assert.ok(allowlist.adapters.has('@kb-labs/adapters-fs'));
   assert.ok(allowlist.plugins.has('@kb-labs/commit'));
   assert.ok(allowlist.plugins.has('@kb-labs/workflow-studio'));
-  assert.equal(allowlist.plugins.size, 8);
+  assert.equal(allowlist.plugins.size, 7);
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/quality'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/steward'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/viewer'));
@@ -425,30 +425,30 @@ test('selectChangedMarketplacePackages compares pre-injection fingerprints, prop
     packageFiles: { 'dist/index.js': 'sha256-commit' },
     manifest: { name: '@kb-labs/commit', version: '2.10.0' },
   });
-  const reviewFp = computePackageInputFingerprint({
-    packageFiles: { 'dist/index.js': 'sha256-review' },
-    manifest: { name: '@kb-labs/review', version: '2.10.0' },
+  const opsFp = computePackageInputFingerprint({
+    packageFiles: { 'dist/index.js': 'sha256-ops' },
+    manifest: { name: '@kb-labs/ops', version: '2.10.0' },
   });
 
   // 1) All unchanged -> empty selection with zeroPublish: true
   const noneChanged = selectChangedMarketplacePackages({
-    packages: ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/review'],
+    packages: ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/ops'],
     previousFingerprints: {
       '@kb-labs/adapters-fs': fpBefore,
       '@kb-labs/commit': commitFp,
-      '@kb-labs/review': reviewFp,
+      '@kb-labs/ops': opsFp,
     },
     currentFingerprints: {
       '@kb-labs/adapters-fs': fpAfterVersionInjection,
       '@kb-labs/commit': commitFp,
-      '@kb-labs/review': reviewFp,
+      '@kb-labs/ops': opsFp,
     },
     allowlist,
   });
   assert.equal(noneChanged.zeroPublish, true);
   assert.equal(noneChanged.publishCount, 0);
   assert.deepEqual(noneChanged.selectedPackages, []);
-  assert.deepEqual(noneChanged.reusedPackages, ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/review']);
+  assert.deepEqual(noneChanged.reusedPackages, ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/ops']);
 
   const emptyPlan = planMarketplaceRelease({
     packages: noneChanged.selectedPackages,
@@ -468,16 +468,16 @@ test('selectChangedMarketplacePackages compares pre-injection fingerprints, prop
     packageFiles: { 'dist/index.js': 'sha256-changed' },
   });
   const depChanged = selectChangedMarketplacePackages({
-    packages: ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/review'],
+    packages: ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/ops'],
     previousFingerprints: {
       '@kb-labs/adapters-fs': fpBefore,
       '@kb-labs/commit': commitFp,
-      '@kb-labs/review': reviewFp,
+      '@kb-labs/ops': opsFp,
     },
     currentFingerprints: {
       '@kb-labs/adapters-fs': fsChangedFp,
       '@kb-labs/commit': commitFp,
-      '@kb-labs/review': reviewFp,
+      '@kb-labs/ops': opsFp,
     },
     dependencyGraph: {
       '@kb-labs/commit': ['@kb-labs/adapters-fs'],
@@ -486,7 +486,7 @@ test('selectChangedMarketplacePackages compares pre-injection fingerprints, prop
   });
   assert.equal(depChanged.zeroPublish, false);
   assert.deepEqual(depChanged.selectedPackages, ['@kb-labs/adapters-fs', '@kb-labs/commit']);
-  assert.deepEqual(depChanged.reusedPackages, ['@kb-labs/review']);
+  assert.deepEqual(depChanged.reusedPackages, ['@kb-labs/ops']);
   assert.equal(depChanged.reasons['@kb-labs/adapters-fs'], 'input-changed');
   assert.equal(depChanged.reasons['@kb-labs/commit'], 'dependency-changed');
 });
@@ -616,7 +616,7 @@ test('verifyPackedTarballIdentity rejects name or version mismatches against pla
   assert.throws(() => verifyPackedTarballIdentity({
     expectedName: '@kb-labs/commit',
     expectedVersion: '2.10.0',
-    packedManifest: { name: '@kb-labs/review', version: '2.10.0' },
+    packedManifest: { name: '@kb-labs/ops', version: '2.10.0' },
   }), (err) => err.code === 'PACKED_IDENTITY_MISMATCH');
 });
 

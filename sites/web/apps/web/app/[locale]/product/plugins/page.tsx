@@ -45,7 +45,7 @@ import { combinePermissions, kbPlatformPreset } from '@kb-labs/sdk';
 
 export default {
   schema:      'kb.plugin/3',
-  id:          '@kb-labs/review',
+  id:          '@kb-labs/ops',
   version:     '2.94.0',
   permissions: combinePermissions()
     .with(kbPlatformPreset)
@@ -56,8 +56,8 @@ export default {
     .build(),
   cli: {
     commands: [
-      { id: 'review',    handler: './commands/run.js#default' },
-      { id: 'review:ci', handler: './commands/ci.js#default'  },
+      { id: 'ops',        handler: './commands/status.js#default' },
+      { id: 'ops:status', handler: './commands/status.js#default' },
     ],
   },
 } as const;`;
@@ -177,11 +177,11 @@ export default async function PluginsPage({ params }: Props) {
                   <div>
                     <span className="text-emerald-400/80">$ </span>
                     {/* i18n-ignore: terminal command */}
-                    <span className="text-white/90">kb marketplace install @kb-labs/review</span>
+                    <span className="text-white/90">kb marketplace install @kb-labs/ops</span>
                   </div>
                   <div className="space-y-0.5 text-white/50">
                     {/* i18n-ignore: terminal output */}
-                    <div>  Resolving @kb-labs/review@2.94.0</div>
+                    <div>  Resolving @kb-labs/ops@2.94.0</div>
                     {/* i18n-ignore: terminal output */}
                     <div>  Installing via pnpm ...</div>
                   </div>
@@ -192,7 +192,7 @@ export default async function PluginsPage({ params }: Props) {
                       <span className="text-white/80">CLI commands registered</span>
                     </div>
                     {/* i18n-ignore: terminal output */}
-                    <div className="pl-4 text-white/40">kb review&nbsp;&nbsp;&nbsp;&nbsp;kb review run&nbsp;&nbsp;&nbsp;&nbsp;kb review:ci</div>
+                    <div className="pl-4 text-white/40">kb ops&nbsp;&nbsp;&nbsp;&nbsp;kb ops status&nbsp;&nbsp;&nbsp;&nbsp;kb ops diagnose</div>
                     <div>
                       <span className="text-emerald-400">✓ </span>
                       {/* i18n-ignore: terminal output */}

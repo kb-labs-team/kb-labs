@@ -69,7 +69,7 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
 
 test('selectShardsForOS returns all manifest shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 16);
+  assert.equal(linux.length, 15);
   assert.ok(linux.includes('plugin-finops'));
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
@@ -420,7 +420,6 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
       'plugin-mind',
       'plugin-commit',
       'plugin-agents',
-      'plugin-review',
       'plugin-release',
       'plugin-analytics',
       'plugin-ops',

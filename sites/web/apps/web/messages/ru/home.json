@@ -22,7 +22,7 @@
         "mcp": {
           "label": "Авто-MCP",
           "summary": "Один локальный MCP-эндпоинт для Claude Code, Cursor или Codex с оценкой токенов и ограниченным поиском для каталогов >32 тулов.",
-          "command": "kb marketplace install @kb-labs/mind @kb-labs/review",
+          "command": "kb marketplace install @kb-labs/mind @kb-labs/ops",
           "alt": "Настройки MCP-серверов в KB Labs с оценкой токенов и allowlist"
         },
         "worktree": {

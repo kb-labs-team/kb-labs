@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { scanDiffForUnapprovedIgnores } from './check-no-unapproved-ignores.mjs';
+import { readAddedDiff, scanDiffForUnapprovedIgnores } from './check-no-unapproved-ignores.mjs';
 
 test('flags bare suppressions in TS, JS, and Go additions', () => {
   const diff = [
@@ -68,4 +68,50 @@ test('ignores removed lines, context lines, markdown, deleted files, and self fi
   ].join('\n');
 
   assert.deepEqual(scanDiffForUnapprovedIgnores(diff), []);
+});
+
+test('scans multi-megabyte diffs accurately without dropping violations', () => {
+  const cleanLine = '+' + 'const value = 1234567890; // clean padding line for buffer test'.repeat(1) + '\n';
+  const lineCount = Math.ceil((2.2 * 1024 * 1024) / cleanLine.length);
+  const padding = cleanLine.repeat(lineCount);
+  const diff = [
+    'diff --git a/src/large.ts b/src/large.ts',
+    '+++ b/src/large.ts',
+    `@@ -1,0 +1,${lineCount + 1} @@`,
+    padding + '+// @ts-ignore',
+  ].join('\n');
+
+  const issues = scanDiffForUnapprovedIgnores(diff);
+  assert.equal(issues.length, 1);
+  assert.deepEqual([issues[0].file, issues[0].line, issues[0].severity], ['src/large.ts', lineCount + 1, 'error']);
+  assert.match(issues[0].message, /@ts-ignore/);
+});
+
+test('readAddedDiff uses --diff-filter=AM, 64 MiB maxBuffer, and fails closed on overflow', () => {
+  let capturedArgs = null;
+  let capturedOpts = null;
+  const ok = readAddedDiff('/repo', 'origin/master...HEAD', (_cmd, args, opts) => {
+    capturedArgs = args;
+    capturedOpts = opts;
+    return 'diff-output';
+  });
+  assert.deepEqual(ok, { diffText: 'diff-output', overflow: false });
+  assert.deepEqual(capturedArgs, ['diff', '-U0', '--no-color', '--diff-filter=AM', 'origin/master...HEAD']);
+  assert.equal(capturedOpts.maxBuffer, 64 * 1024 * 1024);
+
+  for (const code of ['ENOBUFS', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER']) {
+    const res = readAddedDiff('/repo', 'origin/master...HEAD', () => {
+      const err = new Error('overflow');
+      err.code = code;
+      throw err;
+    });
+    assert.deepEqual(res, { diffText: '', overflow: true });
+  }
+
+  const missing = readAddedDiff('/repo', 'bad-ref', () => {
+    const err = new Error('bad revision');
+    err.code = 128;
+    throw err;
+  });
+  assert.deepEqual(missing, { diffText: '', overflow: false });
 });

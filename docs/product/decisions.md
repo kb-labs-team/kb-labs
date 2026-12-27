@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Retirement of `@kb-labs/review` (D-07)
+
+- **`@kb-labs/review` is retired and removed from the workspace and official Marketplace pool.** Code review is handled by coding agents and deterministic static checks rather than a standalone legacy review plugin.
+- **Official Marketplace product plugins (`8 → 7`):** `@kb-labs/mind`, `@kb-labs/agents`, `@kb-labs/commit`, `@kb-labs/release`, `@kb-labs/ops`, `@kb-labs/analytics`, and `@kb-labs/workflow-studio`. `S-015` moves to `status: historical, release: false`. Shared isolation and foreign-repo Journey fixtures switch to `@kb-labs/ops`.
+
 ### Zero-Mock E2E and protective scenario-driven testing
 
 - **Zero mocks in E2E and Journey layers:** Mocking KB Labs HTTP APIs, WebSockets, SSE streams, or frontend responses (`page.route`, `context.route`, `routeWebSocket`, `vi.mock`, `MSW`, `nock`) is prohibited across `e2e/**` and `tools/kb-journey/**`. Canned-data layout/state tests belong strictly in unit/component tests inside `<pkg>/src/**/__tests__/` or `<pkg>/tests/` and do not count as E2E or Journey evidence. Enforced mechanically via `scripts/checks/check-e2e-zero-mocks.mjs` and its shrink-only burnlist (`scripts/checks/e2e-mock-burnlist.json`).

@@ -22,7 +22,7 @@ test('the platform release config binds every persistent built-in used by a fres
   const config = readPlatformReleaseConfig(releaseConfigPath);
   assert.deepEqual(config.marketplaceSources, DEFAULT_MARKETPLACE_SOURCES);
   assert.deepEqual(config.marketplacePlugins, [
-    '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
+    '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
     '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
   ]);
   assert.ok(!config.marketplacePlugins.some(name => /e2e|fixture/.test(name)),

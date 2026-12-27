@@ -102,7 +102,6 @@
     "plugins": [
       "@kb-labs/mind",
       "@kb-labs/agents",
-      "@kb-labs/review",
       "@kb-labs/commit",
       "@kb-labs/release",
       "@kb-labs/ops",

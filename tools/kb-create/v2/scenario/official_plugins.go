@@ -29,11 +29,6 @@ var officialPlugins = []OfficialPlugin{
 		Description: "Semantic codebase indexing and RAG context retrieval",
 	},
 	{
-		ID:          "review",
-		Spec:        "@kb-labs/review",
-		Description: "Automated code review and diff analysis",
-	},
-	{
 		ID:          "commit",
 		Spec:        "@kb-labs/commit",
 		Description: "Commit message generation and commit plan workflow",

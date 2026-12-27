@@ -209,12 +209,6 @@
       "default": false
     },
     {
-      "id": "@kb-labs/review",
-      "pkg": "@kb-labs/review",
-      "description": "AI code review",
-      "default": false
-    },
-    {
       "id": "@kb-labs/commit",
       "pkg": "@kb-labs/commit",
       "description": "AI commit generation",

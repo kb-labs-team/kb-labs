@@ -80,13 +80,6 @@
       "localPath": "/Users/you/kb-labs-workspace/plugins/agents"
     },
     {
-      "id": "ai-review",
-      "pkg": "@kb-labs/review",
-      "description": "AI code review",
-      "default": true,
-      "localPath": "/Users/you/kb-labs-workspace/plugins/review"
-    },
-    {
       "id": "commit",
       "pkg": "@kb-labs/commit",
       "description": "AI commit generation",

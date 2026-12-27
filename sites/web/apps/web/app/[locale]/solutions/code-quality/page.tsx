@@ -39,8 +39,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 // i18n-ignore: terminal commands
 const INSTALL_ALL = `kb marketplace install @kb-labs/qa
-kb marketplace install @kb-labs/quality
-kb marketplace install @kb-labs/review`;
+kb marketplace install @kb-labs/quality`;
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 

@@ -140,7 +140,6 @@ func TestRequestScenarioOfficialPluginSelectionMatchesAcrossPaths(t *testing.T) 
 		"Official Marketplace plugins",
 		"agents", "@kb-labs/agents",
 		"mind", "@kb-labs/mind",
-		"review", "@kb-labs/review",
 		"commit", "@kb-labs/commit, default",
 		"release", "@kb-labs/release",
 		"workflow-studio", "@kb-labs/workflow-studio, default",
@@ -155,7 +154,7 @@ func TestRequestScenarioOfficialPluginSelectionMatchesAcrossPaths(t *testing.T) 
 func TestRequestScenarioMarketplacePluginsPrecedenceBlankAndErrors(t *testing.T) {
 	source := officialPluginTestCatalog(t)
 	components := []string{}
-	explicit := []string{"review"}
+	explicit := []string{"release"}
 
 	// Explicit IO.MarketplacePlugins takes precedence over Answers["marketplacePlugins"].
 	req, err := RequestScenario(source, "/platform", "custom", t.TempDir(), IO{
@@ -171,8 +170,8 @@ func TestRequestScenarioMarketplacePluginsPrecedenceBlankAndErrors(t *testing.T)
 	if err != nil {
 		t.Fatalf("RequestScenario() error = %v", err)
 	}
-	if !reflect.DeepEqual(req.MarketplaceInstallSpecs, []string{"@kb-labs/review"}) || len(req.Plugins) != 0 {
-		t.Fatalf("got specs=%#v plugins=%#v, want [@kb-labs/review] and empty plugins", req.MarketplaceInstallSpecs, req.Plugins)
+	if !reflect.DeepEqual(req.MarketplaceInstallSpecs, []string{"@kb-labs/release"}) || len(req.Plugins) != 0 {
+		t.Fatalf("got specs=%#v plugins=%#v, want [@kb-labs/release] and empty plugins", req.MarketplaceInstallSpecs, req.Plugins)
 	}
 
 	// Blank interactive input on custom scenario keeps no plugins and shows "blank for none".

@@ -54,7 +54,6 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 		"plugin-mind",
 		"plugin-commit",
 		"plugin-agents",
-		"plugin-review",
 		"plugin-release",
 		"plugin-analytics",
 		"plugin-ops",
@@ -75,7 +74,7 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FilterByTier(plugin) failed: %v", err)
 	}
-	if len(pluginShards) != 8 || pluginShards[0].Name != "plugin-mind" || pluginShards[0].Plugin != "@kb-labs/mind" {
+	if len(pluginShards) != 7 || pluginShards[0].Name != "plugin-mind" || pluginShards[0].Plugin != "@kb-labs/mind" {
 		t.Fatalf("unexpected plugin shards: %+v", pluginShards)
 	}
 	if _, err := m.FilterByTier("unknown"); err == nil {
