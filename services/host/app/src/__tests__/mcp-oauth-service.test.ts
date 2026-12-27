@@ -595,4 +595,121 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
     expect(publicUrl.searchParams.get("client_id")).toBe("https://app.example.com/api/v1/platform/mcp/oauth/client-metadata.json");
     expect(dcrBodies).toHaveLength(0);
   });
+
+  // case: S-437.1
+  it("bounds pending OAuth states per actor, per tenant, and total before discovery, and frees slots after expiry", async () => {
+    const root = await makeTempDir();
+    let discoveryHits = 0;
+    let baseUrl = "";
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? "/", baseUrl || "http://127.0.0.1");
+      if (reqUrl.pathname === "/.well-known/oauth-authorization-server") {
+        discoveryHits += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            issuer: baseUrl,
+            authorization_endpoint: `${baseUrl}/authorize`,
+            token_endpoint: `${baseUrl}/token`,
+            client_id_metadata_document_supported: true,
+            code_challenge_methods_supported: ["S256"],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => {
+      server.listen(0, "127.0.0.1", r);
+    });
+    servers.push(server);
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const vault = new McpTokenVault({
+      platformRoot: root,
+      securedMode: false,
+      env: { KB_MCP_VAULT_KEY: randomBytes(32).toString("base64") },
+    });
+    const mcpServer = {
+      id: "capped",
+      name: "Capped",
+      transport: "http" as const,
+      url: `${baseUrl}/mcp`,
+      auth: { type: "oauth" as const, credentialMode: "per-user" as const, authorizationServer: baseUrl },
+      enabled: true,
+      allowedTools: [],
+    };
+    const makeInput = (tenantId: string, actorId: string) => ({
+      server: mcpServer,
+      identity: {
+        tenantId,
+        scope: "project" as const,
+        projectId: "prj_1",
+        userId: actorId,
+        serverId: "capped",
+        grantKind: "per-user" as const,
+      },
+      actorId,
+      sessionBinding: `sess_${tenantId}_${actorId}`,
+    });
+
+    // 1) Per-actor cap blocks 3rd pending state before outbound discovery and frees slots on expiry.
+    const perActorOAuth = new McpOAuthService({
+      vault,
+      securedMode: false,
+      getGatewayOrigin: () => "https://app.example.com",
+      maxPendingStatesPerActor: 2,
+      maxPendingStatesPerTenant: 10,
+      maxPendingStatesTotal: 10,
+      stateTtlMs: 40,
+    });
+    await perActorOAuth.startAuthorization(makeInput("t1", "alice"));
+    await perActorOAuth.startAuthorization(makeInput("t1", "alice"));
+    const hitsBeforeActorCap = discoveryHits;
+    await expect(perActorOAuth.startAuthorization(makeInput("t1", "alice"))).rejects.toMatchObject({
+      code: "KB_MCP_OAUTH_RATE_LIMITED",
+    });
+    expect(discoveryHits).toBe(hitsBeforeActorCap);
+
+    await new Promise<void>((r) => {
+      setTimeout(r, 60);
+    });
+    await expect(perActorOAuth.startAuthorization(makeInput("t1", "alice"))).resolves.toMatchObject({
+      state: expect.any(String),
+    });
+
+    // 2) Per-tenant cap blocks a different actor in the same tenant before outbound discovery.
+    const perTenantOAuth = new McpOAuthService({
+      vault,
+      securedMode: false,
+      getGatewayOrigin: () => "https://app.example.com",
+      maxPendingStatesPerActor: 10,
+      maxPendingStatesPerTenant: 2,
+      maxPendingStatesTotal: 10,
+    });
+    await perTenantOAuth.startAuthorization(makeInput("t1", "alice"));
+    await perTenantOAuth.startAuthorization(makeInput("t1", "bob"));
+    const hitsBeforeTenantCap = discoveryHits;
+    await expect(perTenantOAuth.startAuthorization(makeInput("t1", "carol"))).rejects.toMatchObject({
+      code: "KB_MCP_OAUTH_RATE_LIMITED",
+    });
+    expect(discoveryHits).toBe(hitsBeforeTenantCap);
+
+    // 3) Total cap blocks an actor in a different tenant before outbound discovery.
+    const totalOAuth = new McpOAuthService({
+      vault,
+      securedMode: false,
+      getGatewayOrigin: () => "https://app.example.com",
+      maxPendingStatesPerActor: 10,
+      maxPendingStatesPerTenant: 10,
+      maxPendingStatesTotal: 2,
+    });
+    await totalOAuth.startAuthorization(makeInput("t1", "alice"));
+    await totalOAuth.startAuthorization(makeInput("t2", "bob"));
+    const hitsBeforeTotalCap = discoveryHits;
+    await expect(totalOAuth.startAuthorization(makeInput("t3", "carol"))).rejects.toMatchObject({
+      code: "KB_MCP_OAUTH_RATE_LIMITED",
+    });
+    expect(discoveryHits).toBe(hitsBeforeTotalCap);
+  });
 });

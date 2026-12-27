@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseMcpJsonImport } from '../mcp-json-import.js';
+import {
+  MAX_MCP_JSON_IMPORT_BYTES,
+  MAX_MCP_JSON_IMPORT_DEPTH,
+  MAX_MCP_JSON_IMPORT_SERVERS,
+  parseMcpJsonImport,
+} from '../mcp-json-import.js';
 
 describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
   // case: S-438.1
@@ -249,5 +254,77 @@ describe('parseMcpJsonImport (ADR-0069 / S-438)', () => {
       'PLAINTEXT_SECRET',
     ]);
     expect(JSON.stringify(res)).not.toContain(val);
+  });
+
+  // case: S-438.1
+  it('enforces payload size, nesting depth, and server count limits without echoing content or false-positiving string brackets', () => {
+    const marker = ['secret', 'marker', 'xyz'].join('_');
+    // 1) Payload > 256 KiB (also test multi-byte UTF-8 where JS .length <= limit).
+    const oversizedAscii = JSON.stringify({
+      mcpServers: {
+        big: { url: 'https://mcp.example.com/mcp', description: marker + 'a'.repeat(MAX_MCP_JSON_IMPORT_BYTES) },
+      },
+    });
+    const oversizedRes = parseMcpJsonImport(oversizedAscii, { securedMode: true, scope: 'project' });
+    expect(oversizedRes.format).toBeNull();
+    expect(oversizedRes.entries).toEqual([]);
+    expect(oversizedRes.issues.map((i) => i.code)).toEqual(['PAYLOAD_TOO_LARGE']);
+    expect(JSON.stringify(oversizedRes.issues)).not.toContain(marker);
+
+    const utf8Over = `{"x":"${'é'.repeat(Math.floor(MAX_MCP_JSON_IMPORT_BYTES / 2) + 1)}"}`;
+    expect(utf8Over.length).toBeLessThan(MAX_MCP_JSON_IMPORT_BYTES);
+    expect(parseMcpJsonImport(utf8Over, { securedMode: true, scope: 'project' }).issues.map((i) => i.code)).toEqual([
+      'PAYLOAD_TOO_LARGE',
+    ]);
+
+    // 2) Nesting depth > 32 rejected before JSON.parse.
+    const tooDeep = `${'['.repeat(MAX_MCP_JSON_IMPORT_DEPTH + 1)}${']'.repeat(MAX_MCP_JSON_IMPORT_DEPTH + 1)}`;
+    const deepRes = parseMcpJsonImport(tooDeep, { securedMode: true, scope: 'project' });
+    expect(deepRes.format).toBeNull();
+    expect(deepRes.entries).toEqual([]);
+    expect(deepRes.issues.map((i) => i.code)).toEqual(['NESTING_TOO_DEEP']);
+
+    // Depth exactly at limit is NOT rejected with NESTING_TOO_DEEP.
+    const atDepthLimit = `${'['.repeat(MAX_MCP_JSON_IMPORT_DEPTH)}${']'.repeat(MAX_MCP_JSON_IMPORT_DEPTH)}`;
+    expect(parseMcpJsonImport(atDepthLimit, { securedMode: true, scope: 'project' }).issues.map((i) => i.code)).toEqual([
+      'UNSUPPORTED_SCHEMA',
+    ]);
+
+    // Brackets and escaped quotes inside string literals do not count toward depth.
+    const bracketsInString = JSON.stringify({
+      mcpServers: {
+        safe: {
+          url: 'https://mcp.example.com/mcp',
+          description: `${'['.repeat(60)}"\\\\${'{'.repeat(60)}${'}'.repeat(60)}${']'.repeat(60)}`,
+        },
+      },
+    });
+    const strRes = parseMcpJsonImport(bracketsInString, { securedMode: true, scope: 'project' });
+    expect(strRes.issues).toEqual([]);
+    expect(strRes.entries.map((e) => e.id)).toEqual(['safe']);
+
+    // 3) Server count > 128 rejected; exactly 128 allowed.
+    const servers129: Record<string, { url: string }> = {};
+    for (let i = 0; i <= MAX_MCP_JSON_IMPORT_SERVERS; i += 1) {
+      servers129[`srv-${i}`] = { url: 'https://mcp.example.com/mcp' };
+    }
+    const tooManyRes = parseMcpJsonImport(JSON.stringify({ mcpServers: servers129 }), {
+      securedMode: true,
+      scope: 'project',
+    });
+    expect(tooManyRes.format).toBeNull();
+    expect(tooManyRes.entries).toEqual([]);
+    expect(tooManyRes.issues.map((i) => i.code)).toEqual(['TOO_MANY_SERVERS']);
+
+    const servers128: Record<string, { url: string }> = {};
+    for (let i = 0; i < MAX_MCP_JSON_IMPORT_SERVERS; i += 1) {
+      servers128[`srv-${i}`] = { url: 'https://mcp.example.com/mcp' };
+    }
+    const okManyRes = parseMcpJsonImport(JSON.stringify({ mcpServers: servers128 }), {
+      securedMode: true,
+      scope: 'project',
+    });
+    expect(okManyRes.issues).toEqual([]);
+    expect(okManyRes.entries).toHaveLength(MAX_MCP_JSON_IMPORT_SERVERS);
   });
 });
