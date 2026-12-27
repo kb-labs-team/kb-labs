@@ -4,18 +4,7 @@
 
 import type { PermissionSpec, FetchShim } from '@kb-labs/plugin-contracts';
 import { PermissionError } from '@kb-labs/plugin-contracts';
-
-/**
- * Convert glob pattern to regex
- */
-function globToRegex(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&') // Escape special regex chars
-    .replace(/\*/g, '.*') // * -> .*
-    .replace(/\?/g, '.'); // ? -> .
-
-  return new RegExp(`^${escaped}$`);
-}
+import { HTTP_FETCH_PROTOCOLS, matchesNetworkUrlPattern } from './network-url-pattern.js';
 
 export interface CreateFetchShimOptions {
   permissions: PermissionSpec;
@@ -28,11 +17,7 @@ export interface CreateFetchShimOptions {
 export function createFetchShim(options: CreateFetchShimOptions): FetchShim {
   const { permissions, pluginId } = options;
 
-  // Convert allowed patterns to regexes
-  const allowedPatterns = (permissions.network?.fetch ?? []).map(pattern => ({
-    pattern,
-    regex: globToRegex(pattern),
-  }));
+  const allowedPatterns = permissions.network?.fetch ?? [];
 
   return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     // Extract URL
@@ -47,7 +32,9 @@ export function createFetchShim(options: CreateFetchShimOptions): FetchShim {
     }
 
     // Check if URL is allowed
-    const isAllowed = allowedPatterns.some(({ regex }) => regex.test(url));
+    const isAllowed = allowedPatterns.some(pattern =>
+      matchesNetworkUrlPattern(url, pattern, HTTP_FETCH_PROTOCOLS)
+    );
 
     if (!isAllowed) {
       throw new PermissionError('Network access denied', { plugin: pluginId, permission: 'network.fetch' });

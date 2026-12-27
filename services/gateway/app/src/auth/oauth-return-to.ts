@@ -16,12 +16,22 @@
 
 // Starts with '/', and the next char (if any) is not '/' or '\'.
 const SAFE_RELATIVE_PATH = /^\/(?![/\\])/;
+const CONTROL_OR_BACKSLASH = /[\u0000-\u001f\u007f\\]/;
+const SYNTHETIC_ORIGIN = 'https://return-to.kb-labs.invalid';
 
 export function validateReturnTo(raw: unknown): string {
-  if (typeof raw !== 'string' || raw.length === 0) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.trim() !== raw) {
     return '/';
   }
-  if (!SAFE_RELATIVE_PATH.test(raw)) {
+  if (CONTROL_OR_BACKSLASH.test(raw) || !SAFE_RELATIVE_PATH.test(raw)) {
+    return '/';
+  }
+  try {
+    const parsed = new URL(raw, SYNTHETIC_ORIGIN);
+    if (parsed.origin !== SYNTHETIC_ORIGIN || parsed.pathname.startsWith('//')) {
+      return '/';
+    }
+  } catch {
     return '/';
   }
   return raw;
