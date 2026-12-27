@@ -177,7 +177,7 @@ describe('resolveGithubToken', () => {
         method: 'POST',
         headers: expect.objectContaining({
           Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
+          'X-GitHub-Api-Version': '2026-03-10',
           Authorization: expect.stringMatching(/^Bearer eyJ/),
         }),
       }),
@@ -239,9 +239,56 @@ describe('resolveGithubToken', () => {
     const hdrs = await buildGithubHeaders({ json: true });
     expect(hdrs).toEqual({
       Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
+      'X-GitHub-Api-Version': '2026-03-10',
       'Content-Type': 'application/json',
       Authorization: 'Bearer bot-tok',
     });
+  });
+
+  // case: S-460.2
+  it('S-460.2: resolveGithubToken and resolveGithubTokenAsync fail closed when allowCliFallback is false', async () => {
+    execSyncMock.mockReturnValue('gh-should-not-be-used\n');
+    const { resolveGithubToken, resolveGithubTokenAsync, buildGithubHeaders } = await import('../../src/lib/token.js');
+
+    expect(() => resolveGithubToken({ allowCliFallback: false })).toThrow(/CLI fallback disabled/i);
+    await expect(resolveGithubTokenAsync({ allowCliFallback: false })).rejects.toThrow(/CLI fallback disabled/i);
+    await expect(buildGithubHeaders({ allowCliFallback: false })).rejects.toThrow(/CLI fallback disabled/i);
+    expect(execSyncMock).not.toHaveBeenCalled();
+
+    process.env.GITHUB_WORKFLOW_TOKEN = 'env-wf-token';
+    expect(resolveGithubToken({ allowCliFallback: false })).toBe('env-wf-token');
+    expect(await resolveGithubTokenAsync({ allowCliFallback: false })).toBe('env-wf-token');
+    expect(execSyncMock).not.toHaveBeenCalled();
+
+    const headers = await buildGithubHeaders({ allowCliFallback: false });
+    expect(headers['X-GitHub-Api-Version']).toBe('2026-03-10');
+    expect(headers.Authorization).toBe('Bearer env-wf-token');
+  });
+
+  // case: S-460.3
+  it('S-460.3: redactFailureSummary strips secrets and bounds length to 240 chars', async () => {
+    const { redactFailureSummary } = await import('../../src/lib/token.js');
+    const raw = [
+      'Auth failed',
+      'ghp_1234567890abcdef',
+      'gho_abcdef123456',
+      'ghu_9876543210',
+      'ghs_serversecret99',
+      'npm_registrySecret42',
+      'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig',
+      'Basic dXNlcjpwYXNz',
+      'x'.repeat(300),
+    ].join(' ');
+
+    const redacted = redactFailureSummary(raw);
+    expect(redacted.length).toBeLessThanOrEqual(240);
+    expect(redacted).not.toContain('ghp_1234567890abcdef');
+    expect(redacted).not.toContain('gho_abcdef123456');
+    expect(redacted).not.toContain('ghu_9876543210');
+    expect(redacted).not.toContain('ghs_serversecret99');
+    expect(redacted).not.toContain('npm_registrySecret42');
+    expect(redacted).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(redacted).not.toContain('dXNlcjpwYXNz');
+    expect(redacted).toContain('[REDACTED]');
   });
 });

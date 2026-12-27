@@ -1,6 +1,49 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { DispatchWorkflowInput, DispatchWorkflowOutput } from '../contracts/index.js'
 import { buildGithubHeaders, type FetchLike } from '../lib/token.js'
+import { buildGithubHttpError } from '../lib/workflow-runs.js'
+
+interface WorkflowRunDispatchReceipt {
+  workflow_run_id?: unknown
+  run_url?: unknown
+  html_url?: unknown
+}
+
+async function parseDispatchReceipt(
+  res: Response,
+  workflow: string,
+  ref: string,
+): Promise<DispatchWorkflowOutput | undefined> {
+  if (res.status !== 200) {
+    return undefined
+  }
+  let receipt: WorkflowRunDispatchReceipt | undefined
+  try {
+    receipt = await res.json() as WorkflowRunDispatchReceipt
+  } catch {
+    return undefined
+  }
+  const runId = typeof receipt?.workflow_run_id === 'number'
+    ? receipt.workflow_run_id
+    : undefined
+  const runUrl = typeof receipt?.run_url === 'string' && receipt.run_url.length > 0
+    ? receipt.run_url
+    : undefined
+  const htmlUrl = typeof receipt?.html_url === 'string' && receipt.html_url.length > 0
+    ? receipt.html_url
+    : undefined
+  if (runId === undefined && runUrl === undefined && htmlUrl === undefined) {
+    return undefined
+  }
+  return {
+    dispatched: true as const,
+    workflow,
+    ref,
+    ...(runId !== undefined ? { runId } : {}),
+    ...(runUrl !== undefined ? { runUrl } : {}),
+    ...(htmlUrl !== undefined ? { htmlUrl } : {}),
+  }
+}
 
 interface WorkflowRunSummary {
   id: number
@@ -27,11 +70,11 @@ async function pollForWorkflowRun(params: {
 
   while (true) {
     const runsRes = await fetch(runsUrl, { headers })
-    if (!runsRes.ok) {
-      if (runsRes.status === 401 || runsRes.status === 403) {
-        throw new Error(`GitHub ${runsRes.status}: ${await runsRes.text()}`)
-      }
-    } else {
+      if (!runsRes.ok) {
+        if (runsRes.status === 401 || runsRes.status === 403) {
+          throw await buildGithubHttpError(runsRes)
+        }
+      } else {
       const data = await runsRes.json() as { workflow_runs?: WorkflowRunSummary[] }
       const match = (data.workflow_runs ?? []).find((run) => {
         const createdMs = Date.parse(run.created_at)
@@ -64,11 +107,13 @@ export default defineHandler<unknown, DispatchWorkflowInput, DispatchWorkflowOut
         pollIntervalMs = 2_000,
         token,
         useReleaseBot,
+        allowCliFallback,
       } = input
 
       const hdrs = await buildGithubHeaders({
         token,
         useReleaseBot,
+        allowCliFallback,
         fetch: ctx.runtime.fetch,
         json: true,
       })
@@ -76,7 +121,10 @@ export default defineHandler<unknown, DispatchWorkflowInput, DispatchWorkflowOut
       const encodedWorkflow = encodeURIComponent(workflow)
       const dispatchedAt = Date.now() - 5_000
 
-      const payload: Record<string, unknown> = { ref }
+      const payload: Record<string, unknown> = {
+        ref,
+        return_run_details: true,
+      }
       if (inputs && Object.keys(inputs).length > 0) {
         payload.inputs = inputs
       }
@@ -90,7 +138,12 @@ export default defineHandler<unknown, DispatchWorkflowInput, DispatchWorkflowOut
         },
       )
       if (!dispatchRes.ok) {
-        throw new Error(`GitHub ${dispatchRes.status}: ${await dispatchRes.text()}`)
+        throw await buildGithubHttpError(dispatchRes)
+      }
+
+      const receipt = await parseDispatchReceipt(dispatchRes, workflow, ref)
+      if (receipt) {
+        return receipt
       }
 
       if (!waitForRunId) {
