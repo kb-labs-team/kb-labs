@@ -6,7 +6,7 @@
 
 import type { CommitPlan, GitStatus, FileSummary, CommitGroup } from '../../contracts/index.js';
 import type { GenerateOptions } from '../types';
-import { AdapterUnavailableError, useLogger, useAnalytics, useLLM, type LLMMessage } from '@kb-labs/sdk';
+import { AdapterCredentialsMissingError, AdapterUnavailableError, useLogger, useAnalytics, useLLM, type LLMMessage } from '@kb-labs/sdk';
 import { COMMIT_PLAN_TOOL, COMMIT_PLAN_TOOL_PHASE3 } from './commit-tools';
 import { getGitStatus, getAllChangedFiles } from '../analyzer/git-status';
 import { getFileSummaries, getFileDiffs } from '../analyzer/file-summary';
@@ -424,7 +424,10 @@ export async function generateCommitPlan(options: GenerateOptions): Promise<Comm
       // Fallback to heuristics ONLY for LLM errors (parse, timeout, etc.)
       const errMsg = error instanceof Error ? error.message : String(error);
       const errStack = error instanceof Error && error.stack ? error.stack : '';
-      if (error instanceof AdapterUnavailableError && error.reason === 'not-configured') {
+      if (
+        (error instanceof AdapterUnavailableError && error.reason === 'not-configured')
+        || error instanceof AdapterCredentialsMissingError
+      ) {
         throw error;
       } else {
         await logger.warn(`LLM generation failed, falling back to heuristics: ${errMsg}`, {
