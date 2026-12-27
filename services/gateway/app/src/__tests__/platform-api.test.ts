@@ -181,16 +181,29 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
 
   // ── Validation ────────────────────────────────────────────────────────
 
-  it('returns 404 for unknown adapter', async () => {
-    const res = await app.inject({
+  // case: S-189.3
+  it('returns 404 for unknown adapter and 403 for disallowed method without stack traces', async () => {
+    const unknownAdapter = await app.inject({
       method: 'POST',
-      url: '/platform/v1/unknownAdapter/get',
+      url: '/platform/v1/unknownAdapter/method',
       headers: { authorization: TEST_AUTH },
       payload: { args: [] },
     });
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
-    expect(res.json().error.hint).toContain('GET /platform/v1/adapters');
+    expect(unknownAdapter.statusCode).toBe(404);
+    expect(unknownAdapter.json().error.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
+    expect(unknownAdapter.json().error.hint).toContain('GET /platform/v1/adapters');
+    expect(unknownAdapter.body).not.toContain('stack');
+
+    const unknownMethod = await app.inject({
+      method: 'POST',
+      url: '/platform/v1/analytics/unknownMethod',
+      headers: { authorization: TEST_AUTH },
+      payload: { args: [] },
+    });
+    expect(unknownMethod.statusCode).toBe(403);
+    expect(unknownMethod.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+    expect(unknownMethod.json().error.hint).toContain('GET /platform/v1/adapters');
+    expect(unknownMethod.body).not.toContain('stack');
   });
 
   it('returns 403 for disallowed method', async () => {
@@ -346,6 +359,7 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
 
   // ── Streaming ─────────────────────────────────────────────────────────
 
+  // case: S-189.4
   it('llm/stream returns SSE format', async () => {
     async function* fakeStream() {
       yield 'Hello';
@@ -370,6 +384,7 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     expect(lines[lines.length - 1]).toBe('data: [DONE]');
   });
 
+  // case: S-189.5
   it('returns a typed HTTP error when an LLM stream fails before its first chunk and keeps serving', async () => {
     async function* failedBeforeFirstChunk(): AsyncIterable<string> {
       throw Object.assign(new Error('provider rejected credentials'), {
@@ -413,6 +428,7 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     expect(healthy.json().ok).toBe(true);
   });
 
+  // case: S-189.5
   it.each([
     { protocol: 'OpenAI-compatible', errorName: 'APIConnectionError', message: 'OpenAI provider disconnected' },
     { protocol: 'VibeProxy Messages', errorName: 'Error', message: 'VibeProxy provider disconnected' },
@@ -450,6 +466,7 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     expect(healthy.json().ok).toBe(true);
   });
 
+  // case: S-189.6
   it('rejects a stream call without a prompt as typed invalid input before invoking the adapter', async () => {
     const failed = await app.inject({
       method: 'POST',

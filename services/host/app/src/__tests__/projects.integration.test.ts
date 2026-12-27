@@ -319,6 +319,8 @@ describe("kb-host project routing", () => {
   });
 
   // case: S-226.3, S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2
+  // case: S-312.1
+  // case: S-160.5
   it("runs real project modules on ephemeral listeners before health and routes become ready", async () => {
     const project = await registered();
     execFileSync("git", ["init", "--quiet"], { cwd: project.root });
@@ -580,9 +582,9 @@ describe("kb-host project routing", () => {
         error: { code: "KB_AUTH_FORBIDDEN" },
       });
 
-      // case: S-312.1 — direct REST-listener calls without runtime guard proof
+      // Direct REST-listener calls without runtime guard proof (S-312.1)
       // are rejected at the integration boundary.
-      // case: S-160.5 — exercise token delivery through the real child runtime,
+      // Exercise token delivery through the real child runtime (S-160.5),
       // runtime guard proof, REST setup closure, and CLI executor.
       const commandExecution = await labelFetch("guarded command execution through gateway", running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/commands/execute`,

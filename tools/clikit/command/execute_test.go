@@ -220,6 +220,7 @@ func TestExecuteRejectsCustomFlagsWithoutResetContract(t *testing.T) {
 	}
 }
 
+// case: S-179.26
 func TestExecuteKeepsSliceFlagValuesStableAcrossRepeatedInvocations(t *testing.T) {
 	var localItems, inheritedItems []string
 	var observed [][]string

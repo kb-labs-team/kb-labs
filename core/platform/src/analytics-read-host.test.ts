@@ -25,6 +25,7 @@ describe('governed analytics aggregates', () => {
     await expect(host.getDailyStats(scope, { ...runQuery, payloadRunId: "' OR 1=1" })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 
+  // case: S-121.10
   it('binds the declared event types and forwards only the approved aggregate query', async () => {
     const getDailyStats = vi.fn().mockResolvedValue([{ date: '2026-11-01', count: 2 }]);
     const analytics: IAnalytics = { track: vi.fn(), identify: vi.fn(), flush: vi.fn(), getDailyStats };
@@ -37,6 +38,7 @@ describe('governed analytics aggregates', () => {
     expect(getDailyStats).toHaveBeenCalledTimes(1);
   });
 
+  // case: S-121.10
   it('rejects unbounded and non-aggregate queries before touching the adapter', async () => {
     const getDailyStats = vi.fn();
     const host = new AnalyticsReadHost({ track: vi.fn(), identify: vi.fn(), flush: vi.fn(), getDailyStats });

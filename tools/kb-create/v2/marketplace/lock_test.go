@@ -57,6 +57,7 @@ func TestWriteLock_PluginsAndAdaptersOnly(t *testing.T) {
 	}
 }
 
+// case: S-179.51
 func TestWriteLockLeavesDualRoleProjectOverlayUntouched(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".kb-platform-launch.json"), []byte(`{"launchers":["cli/bin/dist/bin.js"]}`), 0o600); err != nil {

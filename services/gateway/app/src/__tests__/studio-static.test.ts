@@ -210,6 +210,7 @@ describe("studio hosting enabled", () => {
     }
   });
 
+  // case: S-189.7
   it("does not serve the Studio SPA for an unmounted Platform API path", async () => {
     const app = await studioApp();
     const response = await app.inject({ method: "GET", url: "/platform/v1/unknown/resource" });

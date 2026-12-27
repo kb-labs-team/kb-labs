@@ -799,6 +799,7 @@ describe('GET /auth/permissions', () => {
     await seedAdmin(ctx);
   });
 
+  // case: S-104.1
   it('returns permissions list for authenticated admin', async () => {
     const { cookieHeader } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
@@ -815,7 +816,46 @@ describe('GET /auth/permissions', () => {
     const body = r.json() as { permissions: string[] };
     expect(Array.isArray(body.permissions)).toBe(true);
     expect(body.permissions).toContain('users:read');
+    expect(body.permissions).toContain('users:write');
+    expect(body.permissions).toContain('invites:read');
     expect(body.permissions).toContain('invites:write');
+  });
+
+  // case: S-104.3
+  // case: S-005.4
+  it('returns project/plugin/workflow permissions for a member and excludes user/invite admin permissions', async () => {
+    const inviteRes = await ctx.invites.createInvite({
+      email: 'perm-member@test.com',
+      tenantId: TENANT_ID,
+      groupId: 'tenant-member',
+      createdBy: 'admin-1',
+      ttlMs: HOUR,
+    });
+    const activateRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/auth/activate',
+      headers: { host: HOST },
+      payload: { token: inviteRes.activationToken, password: 'MemberPass123!' },
+    });
+    expect(activateRes.statusCode).toBe(200);
+    const memberCookies = (activateRes.headers['set-cookie'] as string[])
+      .map((c) => c.split(';')[0] ?? '')
+      .join('; ');
+
+    const r = await ctx.app.inject({
+      method: 'GET',
+      url: '/auth/permissions',
+      headers: { host: HOST, cookie: memberCookies },
+    });
+
+    expect(r.statusCode).toBe(200);
+    const body = r.json() as { permissions: string[] };
+    for (const allowed of ['projects:read', 'projects:write', 'plugins:read', 'plugins:write', 'workflows:read', 'workflows:write']) {
+      expect(body.permissions).toContain(allowed);
+    }
+    for (const denied of ['users:read', 'users:write', 'invites:read', 'invites:write']) {
+      expect(body.permissions).not.toContain(denied);
+    }
   });
 
   it('returns 401 without cookie', async () => {
@@ -851,6 +891,7 @@ describe('POST /auth/activate', () => {
     await seedAdmin(ctx);
   });
 
+  // case: S-042.2
   it('activates invite and auto-logs in (sets session cookies)', async () => {
     const inviteRes = await ctx.invites.createInvite({
       email: 'new@test.com',
@@ -870,6 +911,10 @@ describe('POST /auth/activate', () => {
     expect(r.statusCode).toBe(200);
     const cookies = r.headers['set-cookie'] as string[];
     expect(cookies.map((c) => c.split('=')[0])).toContain(COOKIE_ACCESS);
+    const memberCookies = cookies.map((c) => c.split(';')[0] ?? '').join('; ');
+    const me = await ctx.app.inject({ method: 'GET', url: '/auth/me', headers: { host: HOST, cookie: memberCookies } });
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toMatchObject({ email: 'new@test.com', tenantId: TENANT_ID });
   });
 
   // case: S-105.3
@@ -946,7 +991,12 @@ describe('POST /auth/password/change', () => {
     await seedAdmin(ctx);
   });
 
-  it('changes password successfully with CSRF', async () => {
+  // case: S-101.2
+  it('changes password successfully with CSRF and revokes other session families', async () => {
+    const otherSession = await loginAndGetCookies(ctx.app, {
+      email: 'admin@test.com',
+      password: 'Password123!',
+    });
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
       password: 'Password123!',
@@ -960,8 +1010,15 @@ describe('POST /auth/password/change', () => {
     });
 
     expect(r.statusCode).toBe(200);
+    const otherAfter = await ctx.app.inject({
+      method: 'GET',
+      url: '/auth/me',
+      headers: { host: HOST, cookie: otherSession.cookieHeader },
+    });
+    expect(otherAfter.statusCode).toBe(401);
   });
 
+  // case: S-101.3
   it('returns 400 when current password is wrong', async () => {
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
@@ -1021,7 +1078,12 @@ describe('GET /auth/sessions', () => {
     await seedAdmin(ctx);
   });
 
-  it('returns session list including the current session', async () => {
+  // case: S-102.1
+  it('returns session list including the current and other sessions with metadata', async () => {
+    await loginAndGetCookies(ctx.app, {
+      email: 'admin@test.com',
+      password: 'Password123!',
+    });
     const { cookieHeader } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
       password: 'Password123!',
@@ -1034,10 +1096,15 @@ describe('GET /auth/sessions', () => {
     });
 
     expect(r.statusCode).toBe(200);
-    const body = r.json() as { sessions: { familyId: string; isCurrent: boolean }[] };
+    const body = r.json() as { sessions: Array<{ familyId: string; createdAt: number; userAgent?: string; isCurrent: boolean }> };
     expect(Array.isArray(body.sessions)).toBe(true);
-    expect(body.sessions.length).toBeGreaterThanOrEqual(1);
+    expect(body.sessions.length).toBeGreaterThanOrEqual(2);
     expect(body.sessions.some((s) => s.isCurrent)).toBe(true);
+    expect(body.sessions.some((s) => !s.isCurrent)).toBe(true);
+    for (const s of body.sessions) {
+      expect(typeof s.familyId).toBe('string');
+      expect(typeof s.createdAt).toBe('number');
+    }
   });
 });
 
@@ -1048,6 +1115,7 @@ describe('personal API tokens', () => {
     await seedAdmin(ctx);
   });
 
+  // case: S-103.3
   it('creates, lists, authenticates with, and owner-revokes an API token', async () => {
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, { email: 'admin@test.com', password: 'Password123!' });
     const created = await ctx.app.inject({
@@ -1063,7 +1131,9 @@ describe('personal API tokens', () => {
     expect(list.json()).toMatchObject({ tokens: [{ tokenId: body.tokenRecord.tokenId, userId: body.tokenRecord.userId, name: 'build agent' }] });
     expect(JSON.stringify(list.json())).not.toContain(body.token);
 
-    expect((await ctx.app.inject({ method: 'GET', url: '/auth/me', headers: { host: HOST, authorization: `Bearer ${body.token}` } })).statusCode).toBe(200);
+    const meWithPat = await ctx.app.inject({ method: 'GET', url: '/auth/me', headers: { host: HOST, authorization: `Bearer ${body.token}` } });
+    expect(meWithPat.statusCode).toBe(200);
+    expect(meWithPat.json()).toMatchObject({ email: 'admin@test.com', tenantId: TENANT_ID });
     const revoked = await ctx.app.inject({
       method: 'POST', url: `/auth/tokens/${body.tokenRecord.tokenId}/revoke`,
       headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
@@ -1157,26 +1227,39 @@ describe('POST /auth/sessions/:fam/revoke', () => {
     await seedAdmin(ctx);
   });
 
-  it('revokes a target session family', async () => {
+  // case: S-102.2
+  it('revokes a target session family and rejects subsequent requests from it', async () => {
+    const otherSession = await loginAndGetCookies(ctx.app, {
+      email: 'admin@test.com',
+      password: 'Password123!',
+    });
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
       password: 'Password123!',
     });
 
-    // Create a second session to revoke.
-    const secondSession = await ctx.sessions.createSession({
-      userId: 'admin-1',
-      tenantId: TENANT_ID,
-      deviceCtx: {},
+    const listRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/auth/sessions',
+      headers: { host: HOST, cookie: cookieHeader },
     });
+    const otherEntry = (listRes.json() as { sessions: Array<{ familyId: string; isCurrent: boolean }> }).sessions.find((s) => !s.isCurrent);
+    expect(otherEntry).toBeDefined();
 
     const r = await ctx.app.inject({
       method: 'POST',
-      url: `/auth/sessions/${secondSession.familyId}/revoke`,
+      url: `/auth/sessions/${otherEntry!.familyId}/revoke`,
       headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
     });
 
     expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ ok: true });
+    const afterRevoke = await ctx.app.inject({
+      method: 'GET',
+      url: '/auth/me',
+      headers: { host: HOST, cookie: otherSession.cookieHeader },
+    });
+    expect(afterRevoke.statusCode).toBe(401);
   });
 
   it('returns 403 without CSRF token', async () => {
@@ -1231,6 +1314,8 @@ describe('POST /auth/invites (admin only)', () => {
     await seedAdmin(ctx);
   });
 
+  // case: S-105.1
+  // case: S-042.1
   it('creates an invite and returns activationUrl (admin)', async () => {
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',
@@ -1253,6 +1338,29 @@ describe('POST /auth/invites (admin only)', () => {
     expect(created?.expiresAt).toBeLessThanOrEqual(Date.now() + 7 * 24 * HOUR + 5_000);
   });
 
+  // case: S-104.2
+  it('creates a tenant-admin invite when requested by an admin', async () => {
+    const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
+      email: 'admin@test.com',
+      password: 'Password123!',
+    });
+
+    const r = await ctx.app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
+      payload: { email: 'new-admin@example.test', role: 'admin' },
+    });
+
+    expect(r.statusCode).toBe(201);
+    const body = r.json() as { activationUrl: string; inviteId: string };
+    expect(body.inviteId).toBeTruthy();
+    expect(body.activationUrl).toContain('/activate/');
+    const created = await ctx.invites.findById(body.inviteId);
+    expect(created?.groupId).toBe('tenant-admin');
+  });
+
+  // case: S-104.5
   it('returns 403 for a non-admin member', async () => {
     // Create a member via invite flow (they get a real bcrypt hash via activate).
     const inviteRes = await ctx.invites.createInvite({
@@ -1288,6 +1396,13 @@ describe('POST /auth/invites (admin only)', () => {
     });
 
     expect(r.statusCode).toBe(403);
+    expect(r.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_FORBIDDEN',
+        message: 'Permission denied: invites:write',
+      },
+    });
   });
 });
 
@@ -1345,6 +1460,7 @@ describe('GET /auth/users (admin only)', () => {
   });
 
   // case: S-005.5
+  // case: S-104.4
   it('returns the shared authorization envelope with the missing permission', async () => {
     const invite = await ctx.invites.createInvite({
       email: 'member@test.com', tenantId: TENANT_ID, groupId: 'tenant-member',
@@ -1376,6 +1492,7 @@ describe('GET /auth/users (admin only)', () => {
     expect(legacy.statusCode).toBe(404);
   });
 
+  // case: S-104.7
   it('prevents disabling the final active administrator', async () => {
     const admin = await loginAndGetCookies(ctx.app, { email: 'admin@test.com', password: 'Password123!' });
     const disable = await ctx.app.inject({ method: 'POST', url: '/auth/users/admin-1/disable',
@@ -1489,6 +1606,7 @@ describe('POST /auth/invites/:id/revoke (admin only)', () => {
     await seedAdmin(ctx);
   });
 
+  // case: S-105.2
   it('revokes a pending invite', async () => {
     const { inviteId } = await ctx.invites.createInvite({
       email: 'tobrevoked@test.com',
@@ -1510,6 +1628,37 @@ describe('POST /auth/invites/:id/revoke (admin only)', () => {
     });
 
     expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ ok: true });
+  });
+
+  // case: S-105.4
+  it('rejects activation with an expired invite without creating an account', async () => {
+    const { activationToken, expiresAt } = await ctx.invites.createInvite({
+      email: 'expired-invite@test.com',
+      tenantId: TENANT_ID,
+      groupId: 'tenant-member',
+      createdBy: 'admin-1',
+      ttlMs: 100,
+    });
+    const waitMs = Math.max(0, expiresAt - Date.now()) + 20;
+    await new Promise<void>((resolve) => { setTimeout(resolve, waitMs); });
+
+    const r = await ctx.app.inject({
+      method: 'POST',
+      url: '/auth/activate',
+      headers: { host: HOST },
+      payload: { token: activationToken, password: 'NewPassword123!' },
+    });
+
+    expect(r.statusCode).toBe(422);
+    expect(r.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_INVALID_INVITE',
+        message: 'The invitation is invalid, expired, or already used.',
+      },
+    });
+    expect(await ctx.users.findByEmailTenant('expired-invite@test.com', TENANT_ID)).toBeNull();
   });
 });
 
@@ -1662,11 +1811,14 @@ describe('POST /auth/login — rate limiting', () => {
 });
 
 describe('admin password reset links', () => {
+  // case: S-042.5
+  // case: S-042.6
   it('creates a one-time tenant-scoped reset link and accepts it once', async () => {
     const ctx = await buildApp();
     await seedAdmin(ctx);
     await ctx.users.create({ userId: 'member-reset', tenantId: TENANT_ID, email: 'member-reset@test.com', status: 'active' });
     await ctx.credentials.setCredential({ userId: 'member-reset', providerId: 'email-password', hash: await bcryptjs.hash('OldPassword123!', 4) });
+    const existingMemberSession = await loginAndGetCookies(ctx.app, { email: 'member-reset@test.com', password: 'OldPassword123!' });
     const admin = await ctx.app.inject({ method: 'POST', url: '/auth/login/cli', headers: { host: HOST }, payload: { email: 'admin@test.com', password: 'Password123!' } });
     const adminToken = (admin.json() as { accessToken: string }).accessToken;
     const issuedAt = Date.now();
@@ -1683,9 +1835,22 @@ describe('admin password reset links', () => {
 
     const applied = await ctx.app.inject({ method: 'POST', url: '/auth/password/reset', headers: { host: HOST }, payload: { token, newPassword: 'NewPassword123!' } });
     expect(applied.statusCode).toBe(200);
+    const revokedMe = await ctx.app.inject({ method: 'GET', url: '/auth/me', headers: { host: HOST, cookie: existingMemberSession.cookieHeader } });
+    expect(revokedMe.statusCode).toBe(401);
+    const oldLogin = await ctx.app.inject({ method: 'POST', url: '/auth/login', headers: { host: HOST }, payload: { email: 'member-reset@test.com', password: 'OldPassword123!' } });
+    expect(oldLogin.statusCode).toBe(401);
+    expect(oldLogin.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_INVALID_CREDENTIALS' } });
+
     const reused = await ctx.app.inject({ method: 'POST', url: '/auth/password/reset', headers: { host: HOST }, payload: { token, newPassword: 'OtherPassword123!' } });
     expect(reused.statusCode).toBe(400);
-    expect(reused.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_INVALID_PASSWORD_RESET', hint: expect.any(String) } });
+    expect(reused.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_INVALID_PASSWORD_RESET',
+        message: 'This reset link is invalid, expired, or already used.',
+        hint: expect.any(String),
+      },
+    });
     const login = await ctx.app.inject({ method: 'POST', url: '/auth/login', headers: { host: HOST }, payload: { email: 'member-reset@test.com', password: 'NewPassword123!' } });
     expect(login.statusCode).toBe(200);
     await ctx.app.close();

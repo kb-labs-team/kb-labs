@@ -94,6 +94,7 @@ func buildCLIBinary(t *testing.T, toolsDir, moduleDir, name string) string {
 	return bin
 }
 
+// case: PC-001.1
 func TestAllGoCLIsHumanAndMachineContracts(t *testing.T) {
 	toolsDir := workspaceToolsDir(t)
 

@@ -21,6 +21,7 @@ import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerTelemetryRoutes } from '../telemetry/routes.js';
+import { registerGatewayUxErrorResponses } from '../ux-boundary.js';
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
 
@@ -48,7 +49,7 @@ const TEST_AUTH_HEADER = `Bearer ${TEST_TOKEN}`;
 
 // ── Test app builder ──────────────────────────────────────────────────────
 
-async function buildApp(): Promise<FastifyInstance> {
+async function buildApp(opts: { uxErrors?: boolean } = {}): Promise<FastifyInstance> {
   const cache = makeCache();
   await cache.set(`host:token:${TEST_TOKEN}`, {
     hostId: 'host-test',
@@ -56,6 +57,9 @@ async function buildApp(): Promise<FastifyInstance> {
   });
 
   const app = Fastify({ logger: false });
+  if (opts.uxErrors) {
+    registerGatewayUxErrorResponses(app);
+  }
   await app.register(async function scope(s) {
     s.addHook('onRequest', createAuthMiddleware(cache, stubJwtConfig));
     registerTelemetryRoutes(s as any, noopLogger);
@@ -322,5 +326,54 @@ describe('POST /telemetry/v1/ingest', () => {
     expect(props._ts).toBe('2026-12-21T00:00:00.000Z');
     expect(props.env).toBe('prod');
     expect(props.plan).toBe('pro');
+  });
+
+  // case: S-190.1
+  it('accepts a batch of exactly 500 valid events', async () => {
+    (mockAnalytics.track as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    const events = Array.from({ length: 500 }, (_, i) => ({
+      source: 'batch-client',
+      type: 'batch.event',
+      payload: { seq: i },
+    }));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/telemetry/v1/ingest',
+      headers: { authorization: TEST_AUTH_HEADER },
+      payload: { events },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ accepted: 500, rejected: 0 });
+    expect(mockAnalytics.track).toHaveBeenCalledTimes(500);
+  });
+
+  // case: S-190.2
+  it('rejects a batch of 501 events before ingestion with KB_RUNTIME_INPUT_INVALID', async () => {
+    const uxApp = await buildApp({ uxErrors: true });
+    try {
+      const events = Array.from({ length: 501 }, (_, i) => ({
+        source: 'batch-client',
+        type: 'batch.event',
+        payload: { seq: i },
+      }));
+      const res = await uxApp.inject({
+        method: 'POST',
+        url: '/telemetry/v1/ingest',
+        headers: { authorization: TEST_AUTH_HEADER },
+        payload: { events },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({
+        ok: false,
+        error: {
+          code: 'KB_RUNTIME_INPUT_INVALID',
+        },
+      });
+      expect(mockAnalytics.track).not.toHaveBeenCalled();
+    } finally {
+      await uxApp.close();
+    }
   });
 });

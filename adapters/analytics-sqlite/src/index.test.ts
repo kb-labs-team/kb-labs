@@ -104,6 +104,57 @@ describe('SQLiteAnalytics', () => {
     expect(events[0]?.payload).toEqual({ model: 'gpt-4', totalTokens: 100 });
   });
 
+  // case: S-191.1
+  // case: S-191.2
+  // case: S-191.3
+  it('persists events across adapter reopen and filters strictly by type, source, and time window', async () => {
+    const databasePath = join(tmpDir, 's191-persist.sqlite');
+    const before = new Date(Date.now() - 10_000).toISOString();
+    const writer = new SQLiteAnalytics({
+      dbPath: databasePath,
+      context: { source: { product: 'case-fixture', version: '1.0.0' }, runId: 'run-s191' },
+    });
+    await writer.track('case.analytics.persist', { source: 'case-fixture', marker: 'keep' });
+    await writer.track('case.analytics.persist', { source: 'case-fixture', marker: 'out-of-window' });
+    await writer.track('case.analytics.other', { source: 'case-fixture', marker: 'wrong-type' });
+    writer.close();
+
+    const otherSource = new SQLiteAnalytics({
+      dbPath: databasePath,
+      context: { source: { product: 'other-source', version: '1.0.0' }, runId: 'run-s191-other' },
+    });
+    await otherSource.track('case.analytics.persist', { source: 'other-source', marker: 'wrong-source' });
+    otherSource.close();
+
+    const after = new Date(Date.now() + 10_000).toISOString();
+    const raw = new Database(databasePath);
+    raw.prepare("UPDATE events SET ts = '2020-01-01T00:00:00.000Z' WHERE payload LIKE '%out-of-window%'").run();
+    raw.close();
+
+    // Simulate platform restart with a brand-new SQLiteAnalytics instance.
+    const reopened = new SQLiteAnalytics({
+      dbPath: databasePath,
+      context: { source: { product: 'case-fixture', version: '1.0.0' }, runId: 'run-s191-reopen' },
+    });
+    try {
+      const res = await reopened.getEvents({
+        type: 'case.analytics.persist',
+        source: 'case-fixture',
+        from: before,
+        to: after,
+      });
+      expect(res.total).toBe(1);
+      expect(res.events).toHaveLength(1);
+      expect(res.events[0]).toMatchObject({
+        type: 'case.analytics.persist',
+        source: { product: 'case-fixture' },
+        payload: { marker: 'keep' },
+      });
+    } finally {
+      reopened.close();
+    }
+  });
+
   // case: S-212.2
   it('prunes events older than the configured retention on startup', async () => {
     const databasePath = join(tmpDir, 'retention.sqlite');

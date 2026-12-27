@@ -166,4 +166,70 @@ describe("mcp-discovery-client & McpCatalogService hardening (ADR-0069)", () => 
       });
     }
   });
+
+  // case: S-436.2
+  it("merges a valid external feed, isolates unreachable feeds, and blocks unsafe URLs in secured mode", async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          servers: [
+            {
+              id: "valid-feed-srv",
+              name: "Valid Feed Server",
+              publisher: "Example",
+              description: "Merged alongside curated servers",
+              category: "dev",
+              transport: "http",
+              url: "https://mcp.valid.example/mcp",
+              auth: { type: "none" },
+            },
+          ],
+        }),
+      );
+    });
+    const deadServer = http.createServer();
+    await new Promise<void>((r) => { server.listen(0, "127.0.0.1", r); });
+    await new Promise<void>((r) => { deadServer.listen(0, "127.0.0.1", r); });
+    const validPort = (server.address() as AddressInfo).port;
+    const deadPort = (deadServer.address() as AddressInfo).port;
+    await new Promise<void>((r) => { deadServer.close(() => r()); });
+
+    try {
+      const localService = new McpCatalogService({ securedMode: false });
+      const localSnapshot = await localService.getCatalog({
+        allowUserMcpServers: true,
+        allowSharedOAuthGrants: true,
+        allowedRemoteDomains: [],
+        catalogFeeds: [
+          { id: "valid-feed", name: "Valid Feed", url: `http://127.0.0.1:${validPort}/catalog.json`, enabled: true },
+          { id: "dead-feed", name: "Dead Feed", url: `http://127.0.0.1:${deadPort}/catalog.json`, enabled: true },
+        ],
+      });
+      expect(localSnapshot.entries.some((e) => e.id === "valid-feed-srv")).toBe(true);
+      expect(localSnapshot.entries.some((e) => e.sourceId === "curated")).toBe(true);
+      expect(localSnapshot.errors.some((err) => err.sourceId === "dead-feed")).toBe(true);
+
+      const securedService = new McpCatalogService({ securedMode: true });
+      const securedSnapshot = await securedService.getCatalog({
+        allowUserMcpServers: true,
+        allowSharedOAuthGrants: true,
+        allowedRemoteDomains: [],
+        catalogFeeds: [
+          { id: "private-ip", name: "Private IP", url: `http://127.0.0.1:${validPort}/catalog.json`, enabled: true },
+          { id: "metadata-ip", name: "Metadata IP", url: "http://169.254.169.254/latest/meta-data/", enabled: true },
+          { id: "insecure-http", name: "Plain HTTP", url: "http://registry.example.com/catalog.json", enabled: true },
+        ],
+      });
+      expect(securedSnapshot.entries.some((e) => e.id === "valid-feed-srv")).toBe(false);
+      expect(securedSnapshot.entries.some((e) => e.sourceId === "curated")).toBe(true);
+      const blockedIds = new Set(securedSnapshot.errors.map((err) => err.sourceId));
+      expect(blockedIds.has("private-ip")).toBe(true);
+      expect(blockedIds.has("metadata-ip")).toBe(true);
+      expect(blockedIds.has("insecure-http")).toBe(true);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((r) => { server.close(() => r()); });
+    }
+  });
 });
