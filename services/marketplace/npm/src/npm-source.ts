@@ -2447,12 +2447,23 @@ export async function extractTarballSafely(
 ): Promise<void> {
   const strip = options.strip ?? 1;
   const resolvedRoot = path.resolve(targetRoot);
+  let unsafeError: Error | undefined;
   await listTar({
     file: tarballPath,
     onReadEntry(entry) {
-      assertSafeTarEntry(entry.path, entry.type, entry.linkpath, resolvedRoot, strip);
+      if (!unsafeError) {
+        try {
+          assertSafeTarEntry(entry.path, entry.type, entry.linkpath, resolvedRoot, strip);
+        } catch (err) {
+          unsafeError = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+      entry.resume();
     },
   });
+  if (unsafeError) {
+    throw unsafeError;
+  }
   await extract({
     file: tarballPath,
     cwd: resolvedRoot,

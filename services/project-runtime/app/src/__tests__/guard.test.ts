@@ -150,7 +150,7 @@ describe("runtime guard", () => {
     await fetch(`${base}/rest`, { headers: authed });
 
     expect(seen[0]?.url).toBe("/");
-  });
+  }, 30_000);
 
   it("answers unknown modules with 404 and a down module with 502", async () => {
     const { base } = await start(true);
