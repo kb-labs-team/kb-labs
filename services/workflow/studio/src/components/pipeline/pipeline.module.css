@@ -1,0 +1,69 @@
+.stepRow:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.phaseSection {
+  margin-bottom: 12px;
+}
+
+.phaseSection :global(.ant-collapse-header) {
+  padding: 6px 4px !important;
+  align-items: center !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.phaseSection :global(.ant-collapse-content-box) {
+  padding: 4px 0 0 !important;
+}
+
+.phaseExtra {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.phaseDuration {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.inlineDetail {
+  margin: 4px 0 8px 34px;
+  max-width: 860px;
+}
+
+.inlineDetail :global(.ant-card-body) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.inlineHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inlineMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.noOutput { color: var(--text-tertiary); font-size: 12px; }
+
+@media (max-width: 600px) {
+  .inlineDetail { margin-left: 8px; }
+  .inlineMeta { display: grid; }
+}

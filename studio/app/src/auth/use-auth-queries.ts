@@ -267,8 +267,26 @@ function readCookie(name: string): string | undefined {
   return match ? decodeURIComponent(match.slice(name.length + 1)) : undefined;
 }
 
-function rebuildRetryInit(init?: RequestInit): RequestInit {
+function isSameOriginUrl(url: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin || window.location.origin === 'null') {
+    return false;
+  }
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return parsed.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function rebuildRetryInit(url: string, init?: RequestInit): RequestInit {
   const merged: RequestInit = { ...init, credentials: 'include' };
+  if (!isSameOriginUrl(url)) {
+    return merged;
+  }
   const method = (init?.method ?? 'GET').toUpperCase();
   const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
   const freshCsrf = readCookie('kb_csrf');
@@ -290,6 +308,6 @@ export function authAwareFetchAdapter(url: string, init?: RequestInit): Promise<
     if (!refreshed) {
       return res;
     }
-    return execute(rebuildRetryInit(init));
+    return execute(rebuildRetryInit(url, init));
   });
 }

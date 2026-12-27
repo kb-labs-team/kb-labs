@@ -51,12 +51,13 @@ describe('Administration navigation', () => {
     expect(item.key).toBe('admin');
     expect(item.path).toBeUndefined();
     expect(item.children?.map(child => child.label)).toEqual([
-      'Overview', 'Adapters', 'MCP & Agents', 'Execution & Nodes', 'Team & Access', 'Diagnostics',
+      'Overview', 'Adapters', 'MCP & Agents', 'Connections', 'Execution & Nodes', 'Team & Access', 'Diagnostics',
     ]);
-    expect(item.children?.slice(0, 4).map(child => child.path)).toEqual([
+    expect(item.children?.slice(0, 5).map(child => child.path)).toEqual([
       PLATFORM_ADMIN_PATHS.OVERVIEW,
       PLATFORM_ADMIN_PATHS.ADAPTERS,
       PLATFORM_ADMIN_PATHS.MCP,
+      PLATFORM_ADMIN_PATHS.CONNECTIONS,
       PLATFORM_ADMIN_PATHS.NODES,
     ]);
 

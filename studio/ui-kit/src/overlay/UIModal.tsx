@@ -44,6 +44,10 @@ export interface UIModalProps {
   onCancel?: () => void;
   /** Close handler */
   onClose?: () => void;
+  /** Destroy modal content when closed */
+  destroyOnHidden?: boolean;
+  /** Optional data-testid forwarded to the modal wrapper */
+  testId?: string;
   /** Additional CSS class */
   className?: string;
   /** Additional styles */
@@ -101,6 +105,8 @@ export function UIModal({
   onOk,
   onCancel,
   onClose,
+  destroyOnHidden,
+  testId,
   className,
   style,
 }: UIModalProps) {
@@ -132,6 +138,16 @@ export function UIModal({
       confirmLoading={confirmLoading}
       onOk={onOk}
       onCancel={onCancel || onClose}
+      destroyOnHidden={destroyOnHidden}
+      modalRender={
+        testId
+          ? (node) => (
+              <div data-testid={testId} style={{ display: 'contents' }}>
+                {node}
+              </div>
+            )
+          : undefined
+      }
       wrapClassName={styles.wrap}
       className={clsx(
         styles.modal,

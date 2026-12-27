@@ -29,6 +29,22 @@ import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
 import type { CacheIPCOperation } from '../ipc/adapter-contract.js';
 
+const UNSUPPORTED_ATOMIC_CACHE_METHOD_PATTERN =
+  /^Method '(refreshIfEquals|deleteIfEquals|replaceIfEquals)' not found on adapter 'cache'/;
+
+function rethrowUnsupportedAtomicCacheError(method: string, error: unknown): never {
+  if (error instanceof Error && UNSUPPORTED_ATOMIC_CACHE_METHOD_PATTERN.test(error.message)) {
+    const unsupported = new Error(
+      `Atomic cache operation '${method}' is not supported by the remote cache adapter. `
+        + `Use an ICache adapter implementing '${method}' or configure documentDatabase for concurrency leases.`,
+      { cause: error },
+    );
+    unsupported.name = 'UnsupportedCacheOperationError';
+    throw unsupported;
+  }
+  throw error;
+}
+
 /**
  * IPC proxy for ICache adapter.
  *
@@ -131,6 +147,74 @@ export class CacheProxy extends RemoteAdapter<ICache, CacheIPCOperation> impleme
    */
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
     return (await this.callRemote('setIfNotExists', [key, value, ttl])) as boolean;
+  }
+
+  /**
+   * Extend a key's TTL only if its current non-expired value equals `expectedValue`.
+   * Fails closed with `UnsupportedCacheOperationError` when the remote cache
+   * adapter does not implement this optional method (never falls back to
+   * non-atomic read-modify-write over IPC).
+   *
+   * @param key - Cache key
+   * @param expectedValue - Expected current value
+   * @param ttl - Time to live in milliseconds (optional)
+   * @returns true if refreshed, false otherwise
+   */
+  async refreshIfEquals(key: string, expectedValue: unknown, ttl?: number): Promise<boolean> {
+    try {
+      return (await this.callRemote('refreshIfEquals', [key, expectedValue, ttl])) as boolean;
+    } catch (error) {
+      rethrowUnsupportedAtomicCacheError('refreshIfEquals', error);
+    }
+  }
+
+  /**
+   * Delete a key only if its current non-expired value equals `expectedValue`.
+   * Fails closed with `UnsupportedCacheOperationError` when the remote cache
+   * adapter does not implement this optional method (never falls back to
+   * non-atomic read-then-delete over IPC).
+   *
+   * @param key - Cache key
+   * @param expectedValue - Expected current value
+   * @returns true if deleted, false otherwise
+   */
+  async deleteIfEquals(key: string, expectedValue: unknown): Promise<boolean> {
+    try {
+      return (await this.callRemote('deleteIfEquals', [key, expectedValue])) as boolean;
+    } catch (error) {
+      rethrowUnsupportedAtomicCacheError('deleteIfEquals', error);
+    }
+  }
+
+  /**
+   * Replace a key's value (and optionally its TTL) only if its current
+   * non-expired value equals `expectedValue`.
+   * Fails closed with `UnsupportedCacheOperationError` when the remote cache
+   * adapter does not implement this optional method (never falls back to
+   * non-atomic read-modify-write over IPC).
+   *
+   * @param key - Cache key
+   * @param expectedValue - Expected current value
+   * @param nextValue - Replacement value
+   * @param ttl - Time to live in milliseconds (optional)
+   * @returns true if replaced, false otherwise
+   */
+  async replaceIfEquals(
+    key: string,
+    expectedValue: unknown,
+    nextValue: unknown,
+    ttl?: number,
+  ): Promise<boolean> {
+    try {
+      return (await this.callRemote('replaceIfEquals', [
+        key,
+        expectedValue,
+        nextValue,
+        ttl,
+      ])) as boolean;
+    } catch (error) {
+      rethrowUnsupportedAtomicCacheError('replaceIfEquals', error);
+    }
   }
 }
 

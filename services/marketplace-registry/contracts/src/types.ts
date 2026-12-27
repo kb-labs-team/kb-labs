@@ -43,6 +43,277 @@ export interface PackageMeta {
   allowedHosts?: string[];
   /** CLI command IDs registered by the plugin. */
   commands?: string[];
+  /** Declarative trigger templates offered by the package (must start disabled, no secrets). */
+  triggerTemplates?: TriggerTemplate[];
+}
+
+// ---------------------------------------------------------------------------
+// Trigger templates (ADR-0071 / S-448.4)
+// ---------------------------------------------------------------------------
+
+export type TriggerTemplateSourcePreset =
+  | 'github'
+  | 'argocd'
+  | 'sentry'
+  | 'ops'
+  | 'marketplace'
+  | 'schedule'
+  | 'custom';
+
+export interface TriggerTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  sourcePreset: TriggerTemplateSourcePreset;
+  event: string;
+  filter?: Record<string, unknown>;
+  workflowRef: string;
+  inputMapping?: Record<string, string>;
+  schedule?: string;
+  requiredPermissions: string[];
+}
+
+export type TriggerTemplateValidationResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export interface TriggerTemplatePermissionDiff {
+  addedPermissions: string[];
+  removedPermissions: string[];
+  requiresOperatorApproval: boolean;
+  changedTemplateIds: string[];
+}
+
+const VALID_TRIGGER_SOURCE_PRESETS: ReadonlySet<TriggerTemplateSourcePreset> = new Set([
+  'github',
+  'argocd',
+  'sentry',
+  'ops',
+  'marketplace',
+  'schedule',
+  'custom',
+]);
+
+const FORBIDDEN_SECRET_KEY_PATTERN = /(?:webhooksecret|secret|token|authorization)/i;
+const FORBIDDEN_SECRET_VALUE_PATTERN = /(?:kbl_|ghp_|glpat-)|(?:^|\s)bearer\s+/i;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function sortLex(items: Iterable<string>): string[] {
+  return [...new Set(items)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function scanForEmbeddedSecrets(
+  value: unknown,
+  path: string,
+  seen: WeakSet<object>,
+): TriggerTemplateValidationResult {
+  if (typeof value === 'string') {
+    if (FORBIDDEN_SECRET_VALUE_PATTERN.test(value)) {
+      return { ok: false, error: `Embedded secret or token value is forbidden at ${path}` };
+    }
+    return { ok: true };
+  }
+  if (typeof value !== 'object' || value === null) {
+    return { ok: true };
+  }
+  if (seen.has(value)) {
+    return { ok: false, error: `Circular reference detected at ${path}` };
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const result = scanForEmbeddedSecrets(value[i], `${path}[${i}]`, seen);
+      if (!result.ok) { return result; }
+    }
+    return { ok: true };
+  }
+
+  for (const [key, nested] of Object.entries(value)) {
+    if (FORBIDDEN_SECRET_KEY_PATTERN.test(key)) {
+      return { ok: false, error: `Embedded secret or token field '${key}' is forbidden at ${path}.${key}` };
+    }
+    const result = scanForEmbeddedSecrets(nested, `${path}.${key}`, seen);
+    if (!result.ok) { return result; }
+  }
+  return { ok: true };
+}
+
+/** Validate a single declarative TriggerTemplate before publish or install. */
+export function validateTriggerTemplate(tpl: unknown): TriggerTemplateValidationResult {
+  if (!isPlainRecord(tpl)) {
+    return { ok: false, error: 'TriggerTemplate must be a plain object' };
+  }
+  if ('connectionId' in tpl && tpl.connectionId !== undefined) {
+    return { ok: false, error: 'TriggerTemplate must not embed connectionId' };
+  }
+  if ('grantId' in tpl && tpl.grantId !== undefined) {
+    return { ok: false, error: 'TriggerTemplate must not embed grantId' };
+  }
+  if (tpl.enabled === true) {
+    return { ok: false, error: 'TriggerTemplate must not set enabled: true; installed templates must start disabled' };
+  }
+  if (tpl.enabled !== undefined && tpl.enabled !== false) {
+    return { ok: false, error: 'TriggerTemplate field enabled must be false when present' };
+  }
+
+  const secretCheck = scanForEmbeddedSecrets(tpl, 'triggerTemplate', new WeakSet<object>());
+  if (!secretCheck.ok) { return secretCheck; }
+
+  if (!isNonEmptyString(tpl.id)) {
+    return { ok: false, error: 'TriggerTemplate field id must be a non-empty string' };
+  }
+  if (!isNonEmptyString(tpl.name)) {
+    return { ok: false, error: 'TriggerTemplate field name must be a non-empty string' };
+  }
+  if (
+    typeof tpl.sourcePreset !== 'string' ||
+    !VALID_TRIGGER_SOURCE_PRESETS.has(tpl.sourcePreset as TriggerTemplateSourcePreset)
+  ) {
+    return { ok: false, error: `TriggerTemplate field sourcePreset '${String(tpl.sourcePreset)}' is invalid` };
+  }
+  if (!isNonEmptyString(tpl.event)) {
+    return { ok: false, error: 'TriggerTemplate field event must be a non-empty string' };
+  }
+  if (!isNonEmptyString(tpl.workflowRef)) {
+    return { ok: false, error: 'TriggerTemplate field workflowRef must be a non-empty string' };
+  }
+  if (!Array.isArray(tpl.requiredPermissions) || !tpl.requiredPermissions.every(isNonEmptyString)) {
+    return { ok: false, error: 'TriggerTemplate field requiredPermissions must be an array of non-empty strings' };
+  }
+  if (tpl.description !== undefined && typeof tpl.description !== 'string') {
+    return { ok: false, error: 'TriggerTemplate field description must be a string' };
+  }
+  if (tpl.filter !== undefined && !isPlainRecord(tpl.filter)) {
+    return { ok: false, error: 'TriggerTemplate field filter must be a plain object' };
+  }
+  if (tpl.inputMapping !== undefined) {
+    if (!isPlainRecord(tpl.inputMapping)) {
+      return { ok: false, error: 'TriggerTemplate field inputMapping must be a plain object' };
+    }
+    for (const [key, val] of Object.entries(tpl.inputMapping)) {
+      if (typeof val !== 'string') {
+        return { ok: false, error: `TriggerTemplate field inputMapping.${key} must be a string` };
+      }
+    }
+  }
+  if (tpl.schedule !== undefined && !isNonEmptyString(tpl.schedule)) {
+    return { ok: false, error: 'TriggerTemplate field schedule must be a non-empty string' };
+  }
+
+  return { ok: true };
+}
+
+/** Validate an array of declarative TriggerTemplates, rejecting duplicate IDs. */
+export function validateTriggerTemplates(list: unknown): TriggerTemplateValidationResult {
+  if (!Array.isArray(list)) {
+    return { ok: false, error: 'triggerTemplates must be an array' };
+  }
+  const seenIds = new Set<string>();
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    const result = validateTriggerTemplate(item);
+    if (!result.ok) {
+      return { ok: false, error: `triggerTemplates[${i}]: ${result.error}` };
+    }
+    const id = (item as TriggerTemplate).id;
+    if (seenIds.has(id)) {
+      return { ok: false, error: `triggerTemplates[${i}]: duplicate template id '${id}'` };
+    }
+    seenIds.add(id);
+  }
+  return { ok: true };
+}
+
+/** Compute added/removed permissions across TriggerTemplate versions for the Permission Diff Gate. */
+export function diffTriggerTemplatePermissions(
+  prev: readonly TriggerTemplate[],
+  next: readonly TriggerTemplate[],
+): TriggerTemplatePermissionDiff {
+  const prevById = new Map<string, Set<string>>();
+  for (const tpl of prev) {
+    prevById.set(tpl.id, new Set(tpl.requiredPermissions));
+  }
+
+  const nextIds = new Set<string>();
+  const added = new Set<string>();
+  const removed = new Set<string>();
+  const changedIds = new Set<string>();
+
+  for (const tpl of next) {
+    nextIds.add(tpl.id);
+    const before = prevById.get(tpl.id) ?? new Set<string>();
+    const after = new Set(tpl.requiredPermissions);
+    let changed = false;
+
+    for (const perm of after) {
+      if (!before.has(perm)) {
+        added.add(perm);
+        changed = true;
+      }
+    }
+    for (const perm of before) {
+      if (!after.has(perm)) {
+        removed.add(perm);
+        changed = true;
+      }
+    }
+    if (changed) {
+      changedIds.add(tpl.id);
+    }
+  }
+
+  for (const tpl of prev) {
+    if (!nextIds.has(tpl.id)) {
+      if (tpl.requiredPermissions.length > 0) {
+        for (const perm of tpl.requiredPermissions) {
+          removed.add(perm);
+        }
+        changedIds.add(tpl.id);
+      }
+    }
+  }
+
+  const addedPermissions = sortLex(added);
+  const removedPermissions = sortLex(removed);
+  const changedTemplateIds = sortLex(changedIds);
+
+  return {
+    addedPermissions,
+    removedPermissions,
+    requiresOperatorApproval: addedPermissions.length > 0,
+    changedTemplateIds,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Outbox records (ADR-0071 / S-441.1–.2)
+// ---------------------------------------------------------------------------
+
+export type MarketplaceOutboxEventType =
+  | 'marketplace.package.published'
+  | 'marketplace.channel.promoted';
+
+export type MarketplaceOutboxStatus = 'pending' | 'dispatched' | 'failed';
+
+export interface MarketplaceOutboxRecord {
+  id: string;
+  eventType: MarketplaceOutboxEventType;
+  eventId: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  status: MarketplaceOutboxStatus;
+  attempts: number;
+  lastError?: string;
+  createdAt: string;
+  dispatchedAt?: string;
 }
 
 /** Registry-owned identity and namespace ownership result consumed by Marketplace. */
@@ -67,6 +338,7 @@ export interface RegistryChannelPointer {
 export interface PromoteChannelRequest {
   version: string;
   expectedRevision?: number;
+  expectedIntegrity?: string;
 }
 
 export interface PromoteChannelResponse {
@@ -223,7 +495,9 @@ export type RegistryErrorCode =
   | 'ACCESS_DENIED'
   | 'OFFICIAL_NAMESPACE_FORBIDDEN'
   | 'CHANNEL_REVISION_CONFLICT'
+  | 'INTEGRITY_MISMATCH'
   | 'INVALID_CHANNEL'
+  | 'INVALID_METADATA'
   | 'HANDLE_NOT_FOUND'
   | 'SIGNATURE_INVALID'
   | 'TARBALL_TOO_LARGE'

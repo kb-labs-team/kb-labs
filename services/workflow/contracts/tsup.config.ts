@@ -9,5 +9,6 @@ export default defineConfig({
     'rest-api': 'src/rest-api.ts',
     routes: 'src/routes.ts',
     'service-commands': 'src/service-commands.ts',
+    authoring: 'src/authoring/index.ts',
   },
 })

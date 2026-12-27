@@ -469,6 +469,10 @@ export function createAuthMiddleware(
     // These routes are admitted only from webhook manifest declarations. The
     // registered platform handler verifies the declaration's auth before dispatch.
     if (isDeclaredWebhookRoute(request.method, routePath, options.webhookManifests ?? [])) { return; }
+    // Durable connection-backed webhook ingress (ADR-0071) authenticates each
+    // delivery directly via the connection's HMAC/secret and is only mounted when
+    // durable webhook dependencies are configured.
+    if (request.method === 'POST' && request.routeOptions.url === '/webhooks/v1/:connectionId') { return; }
 
     if (userAuth) {
       await userAuth(request, reply);

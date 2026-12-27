@@ -1,0 +1,149 @@
+name: pr-evidence-verification
+version: 1.0.0
+description: Template workflow for evidence-first PR verification that rejects ghost edits and weakened tests deterministically (S-445.1, S-445.2, S-445.3). Bind the project target test command before unattended enablement.
+
+on:
+  manual: true
+
+inputs:
+  owner:
+    type: string
+    description: GitHub repository owner
+    required: true
+  repo:
+    type: string
+    description: GitHub repository name
+    required: true
+  prNumber:
+    type: number
+    description: Pull request number to verify
+    required: true
+  baseRef:
+    type: string
+    description: Base git reference for diff computation
+    default: main
+  headRef:
+    type: string
+    description: Head git reference to verify
+    required: true
+
+phases:
+  collect:
+    label: Collect PR Evidence
+    description: Gather changed files, unified diff, and test execution results.
+  verify:
+    label: Deterministic Verification
+    description: Run zero-LLM diff and assertion integrity checks.
+  report:
+    label: Publish Summary
+    description: Surface compact Evidence Bundle in Activity summary.
+
+jobs:
+  verify-pr-evidence:
+    runsOn: sandbox
+    steps:
+      - id: collect_diff
+        name: Collect diff and changed files
+        phase: collect
+        env:
+          OWNER: '${{ inputs.owner }}'
+          REPO: '${{ inputs.repo }}'
+          PR_NUMBER: '${{ inputs.prNumber }}'
+          BASE_REF: '${{ inputs.baseRef }}'
+          HEAD_REF: '${{ inputs.headRef }}'
+        run: git diff --stat "${BASE_REF}...${HEAD_REF}"
+
+      - id: run_tests
+        name: Run target test suite
+        phase: collect
+        env:
+          PR_NUMBER: '${{ inputs.prNumber }}'
+        run: pnpm test
+
+      - id: verify_evidence
+        name: Verify diff and test integrity deterministically
+        phase: verify
+        env:
+          PR_NUMBER: '${{ inputs.prNumber }}'
+          BASE_REF: '${{ inputs.baseRef }}'
+          HEAD_REF: '${{ inputs.headRef }}'
+        artifacts:
+          evidenceBundle:
+            type: markdown
+            source: outputs.summary
+            label: PR Evidence Bundle
+            showInSummary: true
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const baseRef = (process.env.BASE_REF || "").trim();
+            const headRef = (process.env.HEAD_REF || "").trim();
+            if (!baseRef || !headRef) {
+              console.error("Missing BASE_REF or HEAD_REF.");
+              process.exit(1);
+            }
+            const range = `${baseRef}...${headRef}`;
+            const diff = execFileSync("git", ["diff", "--unified=0", range], {
+              encoding: "utf8",
+              maxBuffer: 64 * 1024 * 1024,
+            });
+            const lines = diff.split("\n");
+            let added = 0;
+            let removed = 0;
+            let assertionsAdded = 0;
+            let assertionsRemoved = 0;
+            let testsDisabled = 0;
+            const deletedTestFiles = [];
+            let currentFile = "";
+            for (const line of lines) {
+              if (line.startsWith("diff --git ")) {
+                const match = line.match(/ b\/(.+)$/);
+                currentFile = match ? match[1] : "";
+                continue;
+              }
+              if (line === "deleted file mode 100644" && /\.(test|spec)\.[cm]?[jt]sx?$/.test(currentFile)) {
+                deletedTestFiles.push(currentFile);
+                continue;
+              }
+              if (line.startsWith("+") && !line.startsWith("+++")) {
+                const body = line.slice(1);
+                if (body.trim().length > 0) added++;
+                if (/\b(expect|assert)\s*[.(]/.test(body)) assertionsAdded++;
+                if (/\b(it|test|describe)\.skip\s*\(|@ts-ignore\b/.test(body)) testsDisabled++;
+              } else if (line.startsWith("-") && !line.startsWith("---")) {
+                const body = line.slice(1);
+                if (body.trim().length > 0) removed++;
+                if (/\b(expect|assert)\s*[.(]/.test(body)) assertionsRemoved++;
+              }
+            }
+            const codes = [];
+            if (added === 0 && removed === 0) codes.push("VERIFICATION_EMPTY_DIFF");
+            if (deletedTestFiles.length > 0 || testsDisabled > 0 || assertionsAdded < assertionsRemoved) {
+              codes.push("VERIFICATION_TEST_WEAKENED");
+            }
+            const verdict = codes.length === 0 ? "pass" : "fail";
+            const summary = `Deterministic diff check (${range}): verdict=${verdict}, added=${added}, removed=${removed}, assertionsDelta=${assertionsAdded - assertionsRemoved}, testsDisabled=${testsDisabled}, deletedTestFiles=${deletedTestFiles.length}${codes.length ? `, codes=${codes.join(",")}` : ""}`;
+            console.log(summary);
+            console.log("::kb-output::" + JSON.stringify({ verdict, codes, summary }));
+            if (verdict !== "pass") process.exit(1);
+          '
+
+      - id: gate_evidence
+        name: Route verification verdict
+        phase: report
+        uses: builtin:gate
+        with:
+          decision: ${{ steps.verify_evidence.outputs.verdict }}
+          routes:
+            pass: continue
+            fail: fail
+          default: fail
+
+      - id: approval
+        name: Template review — review PR Evidence Bundle
+        phase: report
+        uses: builtin:approval
+        with:
+          message: |
+            Template review — bind project check command before unattended enablement.
+            Review the deterministic diff check and test suite output for PR #${{ inputs.prNumber }} (${{ inputs.owner }}/${{ inputs.repo }}) before merging.

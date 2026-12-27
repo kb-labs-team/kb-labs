@@ -10,7 +10,8 @@
 import * as React from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { PageContainer } from '@kb-labs/studio-federation';
-import { UISkeleton } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { UIButton, UIErrorState, UISkeleton } from '@kb-labs/studio-ui-kit';
 import { useRegistryV2 } from '../providers/registry-v2-provider';
 import { NotFoundPage } from '../pages/not-found-page';
 import { useProjectContext } from '../providers/project-context-provider';
@@ -21,9 +22,22 @@ import { canOpenPluginPage } from '../utils/plugin-access';
 const P_PREFIX = /^\/p\//;
 
 export function PluginPageV2() {
-  const { registry, loading, knownRoutes } = useRegistryV2();
+  const { registry, loading, error, refreshRegistry, knownRoutes } = useRegistryV2();
   const { projectId } = useProjectContext();
   const auth = useAuth();
+  const { t } = useLocale();
+  const [retrying, setRetrying] = React.useState(false);
+
+  const handleRetry = React.useCallback(async () => {
+    setRetrying(true);
+    try {
+      await refreshRegistry();
+    } catch {
+      // RegistryV2Provider keeps query error state updated; avoid unhandled rejections.
+    } finally {
+      setRetrying(false);
+    }
+  }, [refreshRegistry]);
 
   // Pass the caller's live effective permissions (NOT static manifest `page.permissions`)
   // into `<PageContainer />` so `usePermissions()` inside federated plugin pages evaluates
@@ -39,6 +53,32 @@ export function PluginPageV2() {
     return (
       <div style={{ padding: 24 }}>
         <UISkeleton active lines={6} />
+      </div>
+    );
+  }
+
+  if (error && registry.plugins.length === 0) {
+    return (
+      <div style={{ padding: '48px 24px', maxWidth: 480, margin: '0 auto' }}>
+        <UIErrorState
+          layout="panel"
+          title={t('shell.registry.unavailableTitle', undefined, 'Could not load Studio registry')}
+          description={t(
+            'shell.registry.unavailableDescription',
+            undefined,
+            'Studio could not load plugin routes. Retry to try again.',
+          )}
+          action={(
+            <UIButton
+              variant="primary"
+              loading={retrying}
+              disabled={retrying}
+              onClick={() => { void handleRetry(); }}
+            >
+              {t('shell.registry.retry', undefined, 'Retry')}
+            </UIButton>
+          )}
+        />
       </div>
     );
   }
@@ -61,15 +101,16 @@ export function PluginPageV2() {
         const allowed = canOpenPluginPage(plugin, page.id, auth.permissions, {
           enforcePluginAccess: auth.enforcePluginAccess,
         });
+        const mountKey = `${plugin.remoteName}::${page.entry}::${projectId ?? 'no-project'}`;
         return (
           <Route
-            key={`${plugin.remoteName}::${page.entry}`}
+            key={mountKey}
             path={relativePath}
             element={
               !allowed ? (
                 <ForbiddenPage />
               ) : (
-                <div data-kb-plugin-surface="true" style={{ display: 'contents' }}>
+                <div key={mountKey} data-kb-plugin-surface="true" style={{ display: 'contents' }}>
                   <PageContainer
                     remoteName={plugin.remoteName}
                     entry={page.entry}

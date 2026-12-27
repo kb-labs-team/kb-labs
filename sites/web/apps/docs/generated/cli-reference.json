@@ -3,7 +3,7 @@
     "cli/commands/src/commands/system",
     "services/workflow/contracts/src/service-commands.ts"
   ],
-  "totalCommands": 82,
+  "totalCommands": 89,
   "groups": [
     {
       "group": "auth",
@@ -1724,6 +1724,45 @@
           "source": "services/workflow/contracts/src/service-commands.ts"
         },
         {
+          "name": "workflow deliveries list",
+          "description": "List project trigger deliveries",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "description": "Maximum number of deliveries to return"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "description": "Filter deliveries by status"
+            },
+            {
+              "name": "trigger",
+              "type": "string",
+              "description": "Filter deliveries by trigger ID"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow deliveries replay",
+          "description": "Replay a dead-letter, expired, or rejected delivery (operator only)",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
           "name": "workflow health",
           "description": "Check workflow daemon health status",
           "flags": [
@@ -2133,6 +2172,96 @@
               "name": "run-id",
               "type": "string",
               "description": "Run ID to watch (alias for positional argument)"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow triggers disable",
+          "description": "Disable a project workflow trigger",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow triggers enable",
+          "description": "Enable a project workflow trigger",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow triggers import",
+          "description": "Preview or apply operator-confirmed YAML trigger imports with CAS revision checks",
+          "flags": [
+            {
+              "name": "apply",
+              "type": "boolean",
+              "description": "Apply changes with CAS expected revision (preview by default)"
+            },
+            {
+              "name": "expected-revision",
+              "type": "string",
+              "description": "Explicit CAS revision to send with --apply"
+            },
+            {
+              "name": "file",
+              "type": "string",
+              "description": "Path to a trigger YAML file"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "ref",
+              "type": "string",
+              "description": "Trusted Git ref/branch for trigger import"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow triggers list",
+          "description": "List project workflow event triggers",
+          "flags": [
+            {
+              "name": "enabled",
+              "type": "boolean",
+              "description": "Filter triggers by enabled state"
+            },
+            {
+              "name": "json",
+              "type": "boolean"
+            }
+          ],
+          "examples": [],
+          "source": "services/workflow/contracts/src/service-commands.ts"
+        },
+        {
+          "name": "workflow triggers test",
+          "description": "Run a dry-run test event against a project workflow trigger",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean"
+            },
+            {
+              "name": "payload",
+              "type": "string",
+              "description": "Event payload as inline JSON or path to a JSON file"
             }
           ],
           "examples": [],

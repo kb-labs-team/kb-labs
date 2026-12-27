@@ -19,6 +19,98 @@ export interface UIComponentManifest {
 }
 export const uiKitCatalog: UIComponentManifest[] = [
   {
+    "name": "UIActionBar",
+    "category": "composite",
+    "description": "UIActionBar — Adaptive grouped action toolbar",
+    "source": "composite/UIActionBar.tsx",
+    "props": [
+      {
+        "name": "groups",
+        "type": "readonly UIActionBarGroup[]",
+        "required": true,
+        "description": "Ordered tool groups separated by hairline dividers when adjacent groups are visible",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "size",
+        "type": "UIActionBarSize | undefined",
+        "required": false,
+        "description": "Control height & density scale",
+        "kind": "enum",
+        "options": [
+          "sm",
+          "md",
+          "lg"
+        ]
+      },
+      {
+        "name": "appearance",
+        "type": "UIActionBarAppearance | undefined",
+        "required": false,
+        "description": "Optional subtle container surface",
+        "kind": "enum",
+        "options": [
+          "bare",
+          "surface"
+        ]
+      },
+      {
+        "name": "align",
+        "type": "\"start\" | \"end\" | undefined",
+        "required": false,
+        "description": "Horizontal alignment inside available container width",
+        "kind": "enum",
+        "options": [
+          "start",
+          "end"
+        ]
+      },
+      {
+        "name": "ariaLabel",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible toolbar label",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "overflowLabel",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible label for the overflow trigger button",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "overflowTestId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional data-testid for the overflow trigger button",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "testId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional data-testid for the root toolbar",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional CSS class",
+        "kind": "string",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIActionOverflow",
     "category": "composite",
     "description": "UIActionOverflow component - Responsive action bar",
@@ -1731,6 +1823,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "testId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional data-testid",
+        "kind": "string",
+        "options": []
+      },
+      {
         "name": "className",
         "type": "string | undefined",
         "required": false,
@@ -3336,6 +3436,56 @@ export const uiKitCatalog: UIComponentManifest[] = [
     }
   },
   {
+    "name": "UIFullscreenContainer",
+    "category": "layout",
+    "description": "UIFullscreenContainer — Viewport focus/fullscreen wrapper",
+    "source": "layout/UIFullscreenContainer.tsx",
+    "props": [
+      {
+        "name": "fullscreen",
+        "type": "boolean",
+        "required": true,
+        "description": "Whether fullscreen mode is currently active",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "children",
+        "type": "ReactNode",
+        "required": true,
+        "description": "Content rendered inside the container",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional CSS class",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "testId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional data-testid",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "style",
+        "type": "CSSProperties | undefined",
+        "required": false,
+        "description": "Additional inline styles",
+        "kind": "json",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIAccordion",
     "category": "navigation",
     "description": "UIAccordion component - Collapsible panels",
@@ -4177,6 +4327,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "required": false,
         "description": "Close handler",
         "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "destroyOnHidden",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Destroy modal content when closed",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "testId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional data-testid forwarded to the modal wrapper",
+        "kind": "string",
         "options": []
       },
       {

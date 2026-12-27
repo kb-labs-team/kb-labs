@@ -398,6 +398,11 @@ export interface NotificationSink {
     type: string;
     summary: string;
     requestKey: string;
+    entityId?: string;
+    severity?: Severity;
+    kind?: string;
+    evidence?: Record<string, unknown>;
+    incidentId?: string;
   }) => Promise<unknown>;
 }
 
@@ -481,6 +486,10 @@ export async function reconcileIncidentsAndNotify(
         type: 'ops.incident.opened',
         summary: anomaly.summary,
         requestKey: `ops:open:${anomaly.entityId}:${nowIso}`,
+        entityId: anomaly.entityId,
+        severity: anomaly.severity,
+        kind: anomaly.kind,
+        evidence: anomaly.evidence,
       }));
     } else {
       const didEscalate = SEVERITY_RANK[anomaly.severity] > SEVERITY_RANK[prev.severity];
@@ -508,6 +517,11 @@ export async function reconcileIncidentsAndNotify(
           type: 'ops.incident.escalated',
           summary: anomaly.summary,
           requestKey: `ops:escalate:${anomaly.entityId}:${nowIso}`,
+          entityId: anomaly.entityId,
+          severity: anomaly.severity,
+          kind: anomaly.kind,
+          evidence: anomaly.evidence,
+          incidentId: prev.id,
         }));
       }
     }
@@ -533,6 +547,10 @@ export async function reconcileIncidentsAndNotify(
         type: 'ops.incident.resolved',
         summary: `Recovered: ${prev.summary}`,
         requestKey: `ops:resolve:${prev.entityId}:${nowIso}`,
+        entityId: prev.entityId,
+        severity: prev.severity,
+        kind: prev.kind,
+        incidentId: prev.id,
       }));
     }
   }

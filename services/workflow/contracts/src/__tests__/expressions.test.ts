@@ -148,6 +148,64 @@ describe('resolveValue', () => {
     expect(resolveValue('unknown.path', ctx)).toBe('unknown.path')
   })
 
+  it('resolves trigger.data.*, jobs.<jobId>.outputs.*, and context.*', () => {
+    const scopedCtx: ExpressionContext = {
+      ...ctx,
+      trigger: {
+        ...ctx.trigger,
+        data: { repository: { name: 'kb-labs', id: 7 }, action: 'completed' },
+      },
+      jobs: {
+        build: { outputs: { sha: 'abc123', artifacts: { count: 2 } } },
+      },
+      context: { correlationId: 'corr-1', nested: { flag: true } },
+    }
+    expect(resolveValue('trigger.data.action', scopedCtx)).toBe('completed')
+    expect(resolveValue('trigger.data.repository.name', scopedCtx)).toBe('kb-labs')
+    expect(resolveValue('trigger.data.repository.id', scopedCtx)).toBe(7)
+    expect(resolveValue('trigger.data.missing', scopedCtx)).toBe('')
+    expect(resolveValue('jobs.build.outputs.sha', scopedCtx)).toBe('abc123')
+    expect(resolveValue('jobs.build.outputs.artifacts.count', scopedCtx)).toBe(2)
+    expect(resolveValue('jobs.other.outputs.sha', scopedCtx)).toBe('')
+    expect(resolveValue('jobs.build.invalid', scopedCtx)).toBe('')
+    expect(resolveValue('context.correlationId', scopedCtx)).toBe('corr-1')
+    expect(resolveValue('context.nested.flag', scopedCtx)).toBe(true)
+    expect(resolveValue('context.missing', ctx)).toBe('')
+    expect(resolveValue('jobs.build.outputs.__proto__', scopedCtx)).toBe('')
+    expect(resolveValue('trigger.data.constructor', scopedCtx)).toBe('')
+    expect(resolveValue('context.prototype', scopedCtx)).toBe('')
+  })
+
+  it('resolves bracket numeric array indexing across trigger.data, jobs, and steps', () => {
+    const arrayCtx: ExpressionContext = {
+      ...ctx,
+      trigger: {
+        ...ctx.trigger,
+        data: {
+          commits: [
+            { id: 'sha-0', author: { name: 'Alice' } },
+            { id: 'sha-1', author: { name: 'Bob' } },
+          ],
+          matrix: [[10, 20], [30, 40]],
+        },
+      },
+      jobs: {
+        build: { outputs: { artifacts: [{ path: 'dist/a.js' }] } },
+      },
+      steps: {
+        parse: { outputs: { rows: [{ value: 'first' }, { value: 'second' }] } },
+      },
+    }
+    expect(resolveValue('trigger.data.commits[0].id', arrayCtx)).toBe('sha-0')
+    expect(resolveValue('trigger.data.commits[1].author.name', arrayCtx)).toBe('Bob')
+    expect(resolveValue('trigger.data.matrix[1][0]', arrayCtx)).toBe(30)
+    expect(resolveValue('trigger.data.commits[5].id', arrayCtx)).toBe('')
+    expect(resolveValue('jobs.build.outputs.artifacts[0].path', arrayCtx)).toBe('dist/a.js')
+    expect(resolveValue('steps.parse.outputs.rows[1].value', arrayCtx)).toBe('second')
+    expect(resolveValue('trigger.data.commits[0].__proto__', arrayCtx)).toBe('')
+    expect(resolveValue('trigger.data.commits[-1].id', arrayCtx)).toBe('')
+  })
+
   // case: S-384.5
   it('blocks prototype-chain lookups and prototype mutation across expression contexts', () => {
     expect(resolveValue('env.__proto__', ctx)).toBe('')

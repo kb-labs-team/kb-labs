@@ -5,13 +5,15 @@ const JOB_STATES = [
 ] as const
 const STEP_STATES = [...RUN_STATES, 'waiting_approval', 'waiting_child'] as const
 const JOB_PRIORITIES = ['high', 'normal', 'low'] as const
+const RUN_TRIGGER_TYPES = ['manual', 'webhook', 'push', 'schedule', 'workflow', 'event'] as const
 
-export { RUN_STATES, JOB_STATES, STEP_STATES, JOB_PRIORITIES }
+export { RUN_STATES, JOB_STATES, STEP_STATES, JOB_PRIORITIES, RUN_TRIGGER_TYPES }
 
 export type RunState = (typeof RUN_STATES)[number]
 export type JobState = (typeof JOB_STATES)[number]
 export type StepState = (typeof STEP_STATES)[number]
 export type JobPriority = (typeof JOB_PRIORITIES)[number]
+export type RunTriggerType = (typeof RUN_TRIGGER_TYPES)[number]
 
 export {
   RUN_TRANSITIONS,

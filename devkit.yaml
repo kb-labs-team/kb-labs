@@ -122,6 +122,15 @@ workspace:
       language: typescript
       preset: node-lib
 
+    # First-party service-owned federated Studio UI plugin (ADR-0072).
+    # Legitimately imports sibling workflow contracts/constants while keeping
+    # the plugin build pipeline (tsup + locales copy + rspack federation).
+    service-studio-plugin:
+      match:
+        - "services/workflow/studio"
+      language: typescript
+      preset: node-lib
+
     ts-lib:
       match:
         - "core/*"
@@ -614,7 +623,7 @@ tasks:
         - "docs:generate"
         - "^build"
 
-    - categories: [plugin-entry]
+    - categories: [plugin-entry, service-studio-plugin]
       command: pnpm run build
       inputs:
         - "src/**"
@@ -733,7 +742,7 @@ tasks:
         - "^build"
 
   lint:
-    - categories: [ts-lib, ts-app]
+    - categories: [ts-lib, ts-app, service-studio-plugin]
       command: eslint src/
       inputs:
         - "src/**"
@@ -766,7 +775,7 @@ tasks:
       outputs: []
 
   type-check:
-    - categories: [ts-lib, ts-app]
+    - categories: [ts-lib, ts-app, service-studio-plugin]
       command: tsc --noEmit -p tsconfig.json
       inputs:
         - "src/**"
@@ -830,7 +839,7 @@ tasks:
     # Plugin entry packages own their test runner configuration and test layout.
     # Run the declared package script so general suites are included; test:cli is
     # a narrower, separate lane for command-handler checks.
-    - categories: [plugin-entry]
+    - categories: [plugin-entry, service-studio-plugin]
       command: pnpm run test
       inputs:
         - "src/**"

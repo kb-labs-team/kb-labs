@@ -1,6 +1,7 @@
 import type { PermissionSpec, AnalyticsAdapter as IAnalytics } from '@kb-labs/plugin-contracts';
 import type { ITransport } from '@kb-labs/core-ipc';
 import type { ExecutionScope } from './execution-scope.js';
+import type { McpAutomationContext } from './mcp-governance.js';
 
 // ─── Middleware contract ────────────────────────────────────────────────────
 
@@ -13,6 +14,8 @@ export interface MiddlewareContext {
   readonly lifecycle: AdapterLifecycle;
   readonly scope?: ExecutionScope;
   readonly allowPersonalMcp?: boolean;
+  readonly isAutomation?: boolean;
+  readonly mcpAutomationContext?: McpAutomationContext;
   readonly mcpAuthHeaders?: Readonly<Record<string, string>>;
 }
 

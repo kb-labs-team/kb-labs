@@ -179,6 +179,12 @@
   padding-bottom: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px) + 20px);
 }
 
+.content:has([data-fullscreen='true']),
+.mobileContent:has([data-fullscreen='true']) {
+  isolation: auto;
+  z-index: calc(var(--z-sidebar, 400) + 50);
+}
+
 @media (max-width: 1023px) {
   .workspaceBar {
     padding: 0 20px;

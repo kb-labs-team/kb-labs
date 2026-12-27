@@ -1,0 +1,15 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.root.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-sidebar, 400) + 50);
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+}

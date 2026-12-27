@@ -15,6 +15,7 @@ import {
 import { ForbiddenPage } from './auth/guards';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
 import { PlatformMcpPage } from './modules/admin/platform-mcp-page';
+import { PlatformConnectionsPage } from './modules/admin/platform-connections-page';
 import { NodesAdminPage } from './modules/admin/nodes-admin-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
@@ -80,9 +81,6 @@ import { adminNavigation } from './modules/admin/admin-navigation';
 import { buildSettingsNavigation } from './modules/settings/settings-navigation';
 import { Cpu, Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
-import { workflowRoutes, workflowNavigation } from './modules/workflow/routes';
-import { getStudioEnv } from './config/env';
-import { studioComponentEnabled } from './config/components';
 // authRoutes removed — the old fake role-select login was replaced by the real LoginPage above.
 
 // Helper function to render icon from available icons registry, falling back to a letter monogram
@@ -115,7 +113,6 @@ const systemNavigation: NavigationItem[] = [
     { ...activityNavigationItem, icon: <Activity size={16} /> },
     { ...projectsNavigation, icon: <Folder size={16} /> },
   ] },
-  ...(studioComponentEnabled(getStudioEnv(), 'workflow') ? [workflowNavigation] : []),
   observabilityNavigation,
   pluginsNavigation,
 ];
@@ -154,16 +151,6 @@ function LayoutContent() {
         { ...projectsNavigation, label: t('nav.projects', undefined, 'Projects'), icon: <Folder size={16} /> },
       ],
     },
-    ...(studioComponentEnabled(getStudioEnv(), 'workflow')
-      ? [{
-          ...workflowNavigation,
-          label: t('nav.workflows', undefined, 'Workflows'),
-          children: workflowNavigation.children?.map((child) => {
-            const tabKey = child.key.replace(/^workflows\./, '');
-            return { ...child, label: t(`nav.workflowTabs.${tabKey}`, undefined, child.label) };
-          }),
-        }]
-      : []),
     {
       ...observabilityNavigation,
       label: t('nav.observability', undefined, 'Observability'),
@@ -387,9 +374,16 @@ function LayoutContent() {
           best = { model, length: route.path.length };
         }
       }
+      const contribution = registry.plugins.find((p) => p.pluginId === model.pluginId);
+      for (const page of contribution?.pages ?? []) {
+        if (matchPath({ path: page.route, end: false }, location.pathname) &&
+          (!best || page.route.length > best.length)) {
+          best = { model, length: page.route.length };
+        }
+      }
     }
     return best?.model;
-  }, [pluginNavModel, location.pathname]);
+  }, [pluginNavModel, registry.plugins, location.pathname]);
   const activeContribution = registry.plugins.find(plugin => plugin.pluginId === activePlugin?.pluginId);
   const isPluginPage = Boolean(activePlugin);
 
@@ -572,11 +566,11 @@ function LayoutContent() {
           renderContextPanel: (closeOverlay) => marketplaceActive
             ? <MarketplacePanel key={projectId} onAfterNavigate={closeOverlay} />
             : activePlugin && activeContribution?.panel && !auth.isProjectPermissionsLoading &&
-              canMountPluginPanel(activeContribution, auth.permissions, { enforcePluginAccess: auth.enforcePluginAccess })
-              ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
-                  plugin={activeContribution} model={activePlugin} projectId={projectId}
-                  onAfterNavigate={closeOverlay} />
-              : undefined,
+                canMountPluginPanel(activeContribution, auth.permissions, { enforcePluginAccess: auth.enforcePluginAccess })
+                ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
+                    plugin={activeContribution} model={activePlugin} projectId={projectId}
+                    onAfterNavigate={closeOverlay} />
+                : undefined,
           hasContextPanel: Boolean(
             marketplaceActive ||
               (activePlugin &&
@@ -779,7 +773,6 @@ export const router = createBrowserRouter([
       ...guardedPluginsRoutes,
       ...observabilityRoutes,
       ...settingsRoutes,
-      ...(studioComponentEnabled(getStudioEnv(), 'workflow') ? workflowRoutes : []),
       {
         path: '/admin',
         element: <AdministrationPage />,
@@ -796,6 +789,15 @@ export const router = createBrowserRouter([
             <AdminPlatformAppsPage />
           </RequirePermission>
         ),
+      },
+      {
+        path: PLATFORM_ADMIN_PATHS.CONNECTIONS,
+        element: (
+          <RequirePermission permission="platform-settings:read">
+            <PlatformConnectionsPage />
+          </RequirePermission>
+        ),
+        errorElement: <ErrorBoundary />,
       },
       {
         path: PLATFORM_ADMIN_PATHS.NODES,

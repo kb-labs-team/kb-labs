@@ -1,6 +1,7 @@
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import { useProjectScope } from './project-scope-context.js';
 import { resolvePluginApiPath } from './project-api-path.js';
+import { studioFetch } from './use-data.js';
 
 // ─── Types ─────────────────────────────────────────────────────────
 
@@ -86,9 +87,9 @@ export function useInfiniteData<T = unknown, TCursor = string>(
 
   const query = useInfiniteQuery<T, Error, InfiniteData<T, TCursor>, unknown[], TCursor>({
     queryKey: ['studio-infinite', scopedEndpoint, params],
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const url = buildInfiniteUrl(scopedEndpoint, params, cursorParam, pageParam);
-      return fetchPage<T>(url);
+      return studioFetch<T>(url, { signal });
     },
     initialPageParam: initialCursor as TCursor,
     getNextPageParam: getNextCursor,
@@ -136,19 +137,9 @@ function buildInfiniteUrl<TCursor>(
   }
 
   const qs = sp.toString();
-  const base = endpoint.startsWith('http') ? endpoint : `/api${endpoint}`;
-  return qs ? `${base}?${qs}` : base;
-}
-
-async function fetchPage<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`GET ${url} failed: ${res.status} ${res.statusText}`);
+  if (!qs) {
+    return endpoint;
   }
-  const json = await res.json() as Record<string, unknown>;
-  // Unwrap platform envelope { ok, data, meta }
-  if (json && typeof json === 'object' && 'ok' in json && 'data' in json) {
-    return json.data as T;
-  }
-  return json as T;
+  const sep = endpoint.includes('?') ? '&' : '?';
+  return `${endpoint}${sep}${qs}`;
 }

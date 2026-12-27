@@ -13,8 +13,12 @@ import type { FastifyInstance } from 'fastify';
 import { verifyActivityReferenceRequest } from '@kb-labs/shared-daemon';
 import { createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import { resolveWorkflowActivityReference } from './activity-references.js';
-import type { WorkflowEngine, WorkflowService } from '@kb-labs/workflow-engine';
-import type { ILogger } from '@kb-labs/core-platform';
+import {
+  WaitEventStore,
+  type WorkflowEngine,
+  type WorkflowService,
+} from '@kb-labs/workflow-engine';
+import type { IDocumentDatabase, ILogger } from '@kb-labs/core-platform';
 import type { ObservabilityCheck, ServiceHealthStatus, ServiceOperationSample } from '@kb-labs/core-contracts';
 import type { WorkflowHealthResponse } from '@kb-labs/workflow-contracts';
 import type { JobBroker } from './job-broker.js';
@@ -25,13 +29,19 @@ import { registerJobsAPI } from './api/jobs-api.js';
 import { registerCronAPI } from './api/cron-api.js';
 import { registerWorkflowsAPI } from './api/workflows-api.js';
 import { registerApprovalsAPI } from './api/approvals-api.js';
+import { registerAuthoringAPI } from './api/authoring-api.js';
+import { registerPinDataAPI } from './api/pin-data-api.js';
+import { registerAiProposalsAPI } from './api/ai-proposals-api.js';
 import { registerAutomationsAPI } from './api/automations-api.js';
 import { registerStatsAPI } from './api/stats-api.js';
 import type { WorkflowDaemonRbacDeps } from './rbac-deps.js';
 import type { WorkflowAdmission } from './workflow-admission.js';
+import { settleWaitEventStep } from './worker.js';
 
 export interface CreateServerOptions {
   projectId?: string;
+  workspaceRoot?: string;
+  documentDatabase?: IDocumentDatabase;
   engine: WorkflowEngine;
   jobBroker: JobBroker;
   workflowService?: WorkflowService;
@@ -41,6 +51,8 @@ export interface CreateServerOptions {
   isStopping?: () => boolean;
   admission?: WorkflowAdmission;
   rbac?: WorkflowDaemonRbacDeps;
+  waitEventStore?: WaitEventStore;
+  waitEventSweepIntervalMs?: number;
 }
 
 /**
@@ -150,9 +162,129 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         projectId: options.projectId,
         rbac: options.rbac,
       });
+      const resolvedWorkspaceRoot =
+        options.workspaceRoot ?? process.env.KB_PROJECT_ROOT ?? process.cwd();
+      const resolvedDocumentDatabase = options.documentDatabase ?? options.rbac?.docs;
+
+      registerAuthoringAPI({
+        server,
+        workspaceRoot: resolvedWorkspaceRoot,
+        logger,
+        observability,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(workflowService ? { workflowService } : {}),
+        ...(resolvedDocumentDatabase ? { documentDatabase: resolvedDocumentDatabase } : {}),
+      });
+      registerPinDataAPI({
+        server,
+        workspaceRoot: resolvedWorkspaceRoot,
+        logger,
+        observability,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(resolvedDocumentDatabase ? { documentDatabase: resolvedDocumentDatabase } : {}),
+      });
+      registerAiProposalsAPI({
+        server,
+        workspaceRoot: resolvedWorkspaceRoot,
+        logger,
+        observability,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(resolvedDocumentDatabase ? { documentDatabase: resolvedDocumentDatabase } : {}),
+      });
       registerStatsAPI({ server, hostService, cronScheduler, logger, projectId: options.projectId });
-      if (options.rbac && options.projectId) {
-        registerAutomationsAPI({ server, projectId: options.projectId, rbac: options.rbac });
+      const waitEventStore =
+        options.waitEventStore ??
+        (options.rbac?.docs ? new WaitEventStore(options.rbac.docs) : undefined);
+
+      registerAutomationsAPI({
+        server,
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        ...(options.rbac ? { rbac: options.rbac } : {}),
+        engine,
+        ...(workflowService ? { workflowService } : {}),
+        ...(waitEventStore ? { waitEventStore } : {}),
+        onWaitMatched: async (item) => {
+          const settled = await settleWaitEventStep({
+            engine,
+            runId: item.runId,
+            stepId: item.stepId,
+            waitId: item.waitId,
+            output: item.output,
+          });
+          if (settled && waitEventStore) {
+            await waitEventStore.confirmSettled(item.waitId, item.revision);
+          }
+        },
+      });
+
+      const sweepIntervalMs = options.waitEventSweepIntervalMs ?? 5_000;
+      if (waitEventStore && sweepIntervalMs > 0) {
+        const isUnavailable = () =>
+          Boolean(options.isStopping?.()) || options.admission?.isOpen === false;
+
+        const reclaimAndSettleStuckWaits = async () => {
+          if (isUnavailable()) {
+            return;
+          }
+          const reclaimed = await waitEventStore.reclaimStuckSettling();
+          for (const item of reclaimed) {
+            if (isUnavailable()) {
+              return;
+            }
+            const settled = await settleWaitEventStep({
+              engine,
+              runId: item.runId,
+              stepId: item.stepId,
+              waitId: item.waitId,
+              output: item.output,
+              ...(item.kind === 'timed_out' ? { onTimeout: item.onTimeout } : {}),
+            });
+            if (settled) {
+              await waitEventStore.confirmSettled(item.waitId, item.revision);
+            }
+          }
+        };
+
+        void reclaimAndSettleStuckWaits().catch((error: unknown) => {
+          logger.warn('[wait-event] Startup stuck-settling reclaim failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+
+        const waitSweepTimer = setInterval(() => {
+          if (isUnavailable()) {
+            return;
+          }
+          void reclaimAndSettleStuckWaits()
+            .then(async () => {
+              if (isUnavailable()) {
+                return;
+              }
+              const timedOut = await waitEventStore.sweepTimeouts();
+              for (const item of timedOut) {
+                const settled = await settleWaitEventStep({
+                  engine,
+                  runId: item.runId,
+                  stepId: item.stepId,
+                  waitId: item.waitId,
+                  output: item.output,
+                  onTimeout: item.onTimeout,
+                });
+                if (settled) {
+                  await waitEventStore.confirmSettled(item.waitId, item.revision);
+                }
+              }
+            })
+            .catch((error: unknown) => {
+              logger.warn('[wait-event] Timeout sweep failed', {
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+        }, sweepIntervalMs);
+        waitSweepTimer.unref?.();
+        server.addHook('onClose', async () => {
+          clearInterval(waitSweepTimer);
+        });
       }
 
       // Custom observability routes (workflow-specific data from hostService)

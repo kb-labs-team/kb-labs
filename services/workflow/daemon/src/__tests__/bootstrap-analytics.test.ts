@@ -26,6 +26,7 @@ vi.mock("@kb-labs/workflow-engine", () => ({
   WorkflowService: class {
     async listAll() { return []; }
   },
+  WaitEventStore: class {},
 }));
 
 vi.mock("@kb-labs/core-runtime", () => ({

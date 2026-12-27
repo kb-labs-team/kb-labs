@@ -142,10 +142,53 @@ export function evaluateExpression(
 const FORBIDDEN_EXPR_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function getSafeOwnProperty(record: unknown, key: string): unknown {
-  if (!record || typeof record !== 'object' || FORBIDDEN_EXPR_KEYS.has(key) || !Object.hasOwn(record, key)) {
+  if (!record || typeof record !== 'object' || FORBIDDEN_EXPR_KEYS.has(key)) {
+    return undefined
+  }
+  if (Array.isArray(record)) {
+    if (!/^(?:0|[1-9]\d*)$/.test(key)) {
+      return undefined
+    }
+    const idx = Number(key)
+    return idx >= 0 && idx < record.length ? record[idx] : undefined
+  }
+  if (!Object.hasOwn(record, key)) {
     return undefined
   }
   return (record as Record<string, unknown>)[key]
+}
+
+function parseDotPathSegments(path: string): string[] {
+  const segments: string[] = []
+  const normalized = path.replace(/\[(\d+)\]/g, '.$1')
+  for (const part of normalized.split('.')) {
+    if (part.length > 0) {
+      segments.push(part)
+    }
+  }
+  return segments
+}
+
+function resolveDotPath(source: unknown, path: string): unknown {
+  const direct = getSafeOwnProperty(source, path)
+  if (direct !== undefined) {
+    return direct
+  }
+  const parts = parseDotPathSegments(path)
+  if (parts.length === 0) {
+    return ''
+  }
+  let value: unknown = source
+  for (const part of parts) {
+    if (value === undefined || value === null || typeof value !== 'object') {
+      return ''
+    }
+    value = getSafeOwnProperty(value, part)
+    if (value === undefined) {
+      return ''
+    }
+  }
+  return value !== undefined ? value : ''
 }
 
 /**
@@ -161,7 +204,7 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
     return getSafeOwnProperty(context.env, key) ?? ''
   }
 
-  // trigger.type, trigger.actor, trigger.payload.*
+  // trigger.type, trigger.actor, trigger.payload.*, trigger.data.*
   if (cleanPath.startsWith('trigger.')) {
     const key = cleanPath.slice('trigger.'.length)
     if (key === 'type') {
@@ -172,19 +215,37 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
     }
     if (key.startsWith('payload.')) {
       const payloadKey = key.slice('payload.'.length)
-      const direct = getSafeOwnProperty(context.trigger.payload, payloadKey)
-      if (direct !== undefined) {
-        return direct
-      }
-      const parts = payloadKey.split('.')
-      let value: unknown = context.trigger.payload
-      for (const part of parts) {
-        value = getSafeOwnProperty(value, part)
-        if (value === undefined) {return ''}
-      }
-      return value !== undefined ? value : ''
+      return resolveDotPath(context.trigger.payload, payloadKey)
+    }
+    if (key.startsWith('data.')) {
+      const dataKey = key.slice('data.'.length)
+      return resolveDotPath(context.trigger.data, dataKey)
     }
     return ''
+  }
+
+  // jobs.<jobId>.outputs.<key>[.<nested>...]
+  if (cleanPath.startsWith('jobs.')) {
+    const rest = cleanPath.slice('jobs.'.length)
+    const match = rest.match(/^([^.]+)\.outputs\.(.+)$/)
+    if (match) {
+      const jobId = match[1]!
+      const outputKey = match[2]!
+      const jobEntry = getSafeOwnProperty(context.jobs, jobId)
+      const outputs = getSafeOwnProperty(jobEntry, 'outputs')
+      if (outputs === undefined) {return ''}
+      return resolveDotPath(outputs, outputKey)
+    }
+    return ''
+  }
+
+  // context.*
+  if (cleanPath.startsWith('context.')) {
+    if (!context.context) {
+      return ''
+    }
+    const key = cleanPath.slice('context.'.length)
+    return resolveDotPath(context.context, key)
   }
 
   // steps.<id>.outputs.<key>[.<nested>...]
@@ -197,14 +258,7 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
       const stepEntry = getSafeOwnProperty(context.steps, stepId)
       const outputs = getSafeOwnProperty(stepEntry, 'outputs')
       if (outputs === undefined) {return ''}
-      // Navigate nested path (e.g. "result.passed" → outputs.result.passed)
-      const parts = outputKey.split('.')
-      let value: unknown = outputs
-      for (const part of parts) {
-        if (value === undefined || value === null || typeof value !== 'object') {return ''}
-        value = getSafeOwnProperty(value, part)
-      }
-      return value !== undefined ? value : ''
+      return resolveDotPath(outputs, outputKey)
     }
     return ''
   }

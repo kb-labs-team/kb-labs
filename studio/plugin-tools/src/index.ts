@@ -33,6 +33,7 @@ export const STUDIO_SHARED_DEPS: Record<string, { singleton: boolean; requiredVe
   '@kb-labs/studio-hooks': { singleton: true, requiredVersion: '^2.0.0' },
   '@kb-labs/studio-event-bus': { singleton: true, requiredVersion: '^2.0.0' },
   '@kb-labs/studio-ui-kit': { singleton: true, requiredVersion: '^2.0.0' },
+  '@kb-labs/studio-ui-kit/canvas': { singleton: true, requiredVersion: '^2.0.0' },
   '@kb-labs/studio-ui-core': { singleton: true, requiredVersion: '^2.0.0' },
   '@kb-labs/sdk': { singleton: true, requiredVersion: '^2.0.0' },
 };
@@ -156,7 +157,7 @@ export async function createStudioRemoteConfig(options: KbStudioRemoteOptions): 
                 // `exportsConvention: 'as-is'`) and with the tsup CSS Modules
                 // plugin used by library packages like ui-kit
                 // (infra/devkit/tsup/css-modules-plugin.js).
-                modules: { exportLocalsConvention: 'as-is' },
+                modules: { namedExport: false, exportLocalsConvention: 'as-is' },
               },
             },
           ],

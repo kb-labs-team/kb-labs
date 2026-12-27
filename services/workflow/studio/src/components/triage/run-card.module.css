@@ -1,0 +1,233 @@
+.runRow {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(200px, 1.5fr) minmax(160px, 1fr) minmax(110px, auto);
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border-primary);
+  border-radius: 0;
+  color: var(--text-primary);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: background-color 140ms ease;
+}
+
+.runRow:hover {
+  background: var(--bg-secondary);
+}
+
+.groupCard {
+  overflow: hidden;
+}
+
+.groupCard :global(.ant-card-body) {
+  padding: 0;
+}
+
+.groupCard > :global(.ant-card-body) > :last-child {
+  border-bottom: 0;
+}
+
+.groupCard > :global(.ant-card-body) > .cluster:last-child {
+  border-bottom: 0;
+}
+
+.runRow:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.runSummary,
+.runProgress,
+.runTiming {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.runSummary {
+  grid-column: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.runNameRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.runName {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.runTask {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.runId {
+  color: var(--text-tertiary);
+  font: 11px/1.4 var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+}
+
+.runProgress {
+  grid-column: 2;
+  flex-wrap: wrap;
+}
+
+.runStep {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.progressBar {
+  flex: 1 1 100%;
+  min-width: 120px;
+}
+
+.runTiming {
+  grid-column: 3;
+  justify-content: flex-end;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.boardCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  overflow-wrap: anywhere;
+}
+
+.boardCard .runProgress:empty {
+  display: none;
+}
+
+.boardCard .runTiming {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.boardCard .runError {
+  min-width: 0;
+}
+
+.runError {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.runDuration {
+  font-variant-numeric: tabular-nums;
+}
+
+.cluster {
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.clusterHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  transition: background-color 140ms ease;
+}
+
+.clusterHeader:hover {
+  background: var(--bg-secondary);
+}
+
+.clusterSummaryBtn {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.clusterCount {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clusterError {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.clusterActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.clusterItems {
+  margin: 0 16px 12px 24px;
+  border-left: 2px solid var(--border-primary);
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.clusterItems > :last-child {
+  border-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .runRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .runSummary,
+  .runProgress {
+    grid-column: 1 / -1;
+  }
+
+  .runTiming {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}

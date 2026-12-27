@@ -26,6 +26,19 @@ export class InMemoryStorage implements IStorage {
     this.store.set(path, { data, lastModified: new Date().toISOString() });
   }
 
+  /**
+   * Atomically insert file contents only if the path does not already exist.
+   * No `await` occurs between the existence check and `Map.set`.
+   */
+  async writeIfNotExists(path: string, data: Buffer | string): Promise<boolean> {
+    if (this.store.has(path)) {
+      return false;
+    }
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    this.store.set(path, { data: buffer, lastModified: new Date().toISOString() });
+    return true;
+  }
+
   async delete(path: string): Promise<void> {
     this.store.delete(path);
   }

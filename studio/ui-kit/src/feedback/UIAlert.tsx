@@ -30,6 +30,8 @@ export interface UIAlertProps {
   action?: React.ReactNode;
   /** Custom icon */
   icon?: React.ReactNode;
+  /** Optional data-testid */
+  testId?: string;
   /** Additional CSS class */
   className?: string;
   /** Additional styles */
@@ -69,6 +71,7 @@ export function UIAlert({
   onClose,
   action,
   icon,
+  testId,
   className,
   style,
 }: UIAlertProps) {
@@ -82,6 +85,7 @@ export function UIAlert({
       onClose={onClose}
       action={action}
       icon={icon}
+      data-testid={testId}
       className={className}
       style={style}
     />

@@ -77,6 +77,11 @@
       "unavailableDescription": "Studio не удалось загрузить зарегистрированные проекты. Нажмите «Повторить», чтобы попробовать снова.",
       "preparing": "Подготовка проекта…"
     },
+    "registry": {
+      "unavailableTitle": "Не удалось загрузить реестр Studio",
+      "unavailableDescription": "Studio не удалось загрузить маршруты плагинов. Нажмите «Повторить», чтобы попробовать снова.",
+      "retry": "Повторить"
+    },
     "statusBar": {
       "connected": "Подключено",
       "disconnected": "Отключено",
@@ -136,7 +141,7 @@
         "apps": "Приложения",
         "pages": "Страницы",
         "widgets": "Виджеты",
-        "workflows": "Воркфлоу",
+        "workflows": "Сценарии",
         "actions": "Действия",
         "settings": "Настройки"
       }
@@ -199,7 +204,6 @@
         "goDashboard": "Дашборд",
         "goActivity": "Активность",
         "goProjects": "Проекты",
-        "goWorkflows": "Воркфлоу",
         "goMarketplace": "Маркетплейс",
         "goLogs": "Логи",
         "goSettings": "Настройки"
@@ -221,7 +225,7 @@
     "dashboard": "Дашборд",
     "activity": "Активность",
     "projects": "Проекты",
-    "workflows": "Воркфлоу",
+    "workflows": "Сценарии",
     "observability": "Наблюдаемость",
     "marketplace": "Маркетплейс",
     "apps": "Приложения",
@@ -230,9 +234,9 @@
     "settings": "Настройки",
     "short": {
       "home": "Главная",
-      "apps": "Прил.",
+      "apps": "Сервисы",
       "activity": "Лента",
-      "workflows": "Потоки",
+      "workflows": "Сценарии",
       "observability": "Метрики",
       "marketplace": "Каталог",
       "settings": "Настр.",
@@ -265,12 +269,6 @@
       "changePassword": "Пароль",
       "password": "Пароль",
       "projectAccess": "Доступ к проекту"
-    },
-    "workflowTabs": {
-      "runs": "Запуски",
-      "definitions": "Определения",
-      "jobs": "Задачи",
-      "crons": "Расписания"
     },
     "observabilityTabs": {
       "metrics": "Метрики",

@@ -121,17 +121,17 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 
 ## 📊 Component Stats
 
-- **Total Components:** 62
-- **With Tests:** 32/62 (52%)
+- **Total Components:** 64
+- **With Tests:** 34/64 (53%)
 
 **By Category:**
 
 - Primitives: 4
 - Core: 11
-- Layout: 1
+- Layout: 2
 - Form: 14
 - Navigation: 7
-- Composite: 7
+- Composite: 8
 - Feedback: 6
 - Overlay: 7
 - Content: 5
@@ -174,6 +174,7 @@ Layout and container components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UIDivider** | UIDivider component - Visual separator | ❌ |
+| **UIFullscreenContainer** | UIFullscreenContainer — Viewport focus/fullscreen wrapper | ✅ |
 
 ### Form
 
@@ -216,6 +217,7 @@ Complex composed components
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
+| **UIActionBar** | UIActionBar — Adaptive grouped action toolbar | ✅ |
 | **UIActionOverflow** | UIActionOverflow component - Responsive action bar | ❌ |
 | **UIAuthShell** | UIAuthShell component - Standalone centered surface for auth, onboarding, and status screens. | ✅ |
 | **UIFilterBar** | UIFilterBar component - Responsive filter toolbar | ✅ |

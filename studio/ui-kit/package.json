@@ -14,7 +14,12 @@
       "types": "./dist/catalog.d.ts",
       "import": "./dist/catalog.js"
     },
-    "./dist/index.css": "./dist/index.css"
+    "./canvas": {
+      "types": "./dist/canvas.d.ts",
+      "import": "./dist/canvas.js"
+    },
+    "./dist/index.css": "./dist/index.css",
+    "./dist/canvas.css": "./dist/canvas.css"
   },
   "files": [
     "dist"
@@ -34,8 +39,10 @@
   "dependencies": {
     "@floating-ui/react-dom": "^2.1.8",
     "@kb-labs/studio-ui-core": "workspace:*",
+    "@xyflow/react": "^12.12.1",
     "clsx": "^2.1.1",
     "dompurify": "^3.4.17",
+    "elkjs": "^0.12.2",
     "marked": "^17.0.1"
   },
   "devDependencies": {

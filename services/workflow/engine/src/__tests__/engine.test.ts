@@ -1291,6 +1291,91 @@ describe('WorkflowEngine', () => {
         expect.objectContaining({ runId: run.id, condition: 'false' }),
       );
     });
+
+    // probe: V3-06
+    it('scopes job-level if: expression context strictly to jobs declared in needs', async () => {
+      const spec: WorkflowSpec = {
+        name: 'Scoped If Context Test',
+        version: '1.0.0',
+        on: { manual: true },
+        jobs: {
+          unrelatedJob: {
+            runsOn: 'local',
+            steps: [
+              {
+                id: 'secretStep',
+                name: 'Secret',
+                uses: 'builtin:shell',
+                with: { run: 'echo secret' },
+              },
+            ],
+          },
+          jobA: {
+            runsOn: 'local',
+            steps: [
+              {
+                id: 'publicStep',
+                name: 'Public',
+                uses: 'builtin:shell',
+                with: { run: 'echo ok' },
+              },
+            ],
+          },
+          jobBStepLeak: {
+            runsOn: 'local',
+            needs: ['jobA'],
+            if: "${{ steps.secretStep.outputs.flag == 'secret' }}",
+            steps: [{ name: 'Should Skip', uses: 'builtin:shell', with: { run: 'echo b' } }],
+          },
+          jobCJobLeak: {
+            runsOn: 'local',
+            needs: ['jobA'],
+            if: "${{ jobs.unrelatedJob.outputs.token == 'yes' }}",
+            steps: [{ name: 'Should Skip', uses: 'builtin:shell', with: { run: 'echo c' } }],
+          },
+          jobDAllowed: {
+            runsOn: 'local',
+            needs: ['jobA'],
+            if: "${{ steps.publicStep.outputs.flag == 'ok' }}",
+            steps: [{ name: 'Should Run', uses: 'builtin:shell', with: { run: 'echo d' } }],
+          },
+        },
+      };
+
+      const run = await engine.createRun({ spec, trigger: { type: 'manual' } });
+      const unrelatedJob = run.jobs.find(j => j.jobName === 'unrelatedJob')!;
+      const jobA = run.jobs.find(j => j.jobName === 'jobA')!;
+      const stateStore = engine.getStateStore();
+
+      await stateStore.updateStep(run.id, unrelatedJob.id, unrelatedJob.steps[0]!.id, (draft) => {
+        draft.status = 'success';
+        draft.outputs = { flag: 'secret' };
+      });
+      await stateStore.updateJob(run.id, unrelatedJob.id, (draft) => {
+        draft.outputs = { token: 'yes' };
+      });
+      await engine.markJobCompleted(run.id, unrelatedJob.id);
+
+      await stateStore.updateStep(run.id, jobA.id, jobA.steps[0]!.id, (draft) => {
+        draft.status = 'success';
+        draft.outputs = { flag: 'ok' };
+      });
+      await engine.markJobCompleted(run.id, jobA.id);
+
+      const updated = await engine.getRun(run.id);
+      const jobB = updated?.jobs.find(j => j.jobName === 'jobBStepLeak');
+      const jobC = updated?.jobs.find(j => j.jobName === 'jobCJobLeak');
+      const jobD = updated?.jobs.find(j => j.jobName === 'jobDAllowed');
+
+      // Cannot read unrelated job or step outputs -> skipped (status: 'success', finishedAt set)
+      expect(jobB?.status).toBe('success');
+      expect(jobB?.finishedAt).toBeDefined();
+      expect(jobC?.status).toBe('success');
+      expect(jobC?.finishedAt).toBeDefined();
+      // Can read declared needs job's step output -> enqueued (status: 'queued', finishedAt undefined)
+      expect(jobD?.status).toBe('queued');
+      expect(jobD?.finishedAt).toBeUndefined();
+    });
   });
 
   describe('cleanupStaleRuns — daemon restart with an outstanding approval', () => {
