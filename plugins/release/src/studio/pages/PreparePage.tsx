@@ -4,17 +4,12 @@
  */
 
 import * as React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  UIAccordion,
-  UIDescriptions,
-  UIDescriptionsItem,
+  UIButton,
   UIPage,
   UIPageHeader,
-  UISegmented,
   UISelect,
-  UISpace,
-  UITag,
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { ReleaseStepper } from '../components/ReleaseStepper';
@@ -26,6 +21,7 @@ type FlowMode = 'train' | 'legacy';
 
 function PreparePage() {
   const { t } = usePluginI18n('@kb-labs/release');
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const flowMode: FlowMode = searchParams.get('mode') === 'legacy' ? 'legacy' : 'train';
 
@@ -34,7 +30,6 @@ function PreparePage() {
     selectedScope,
     setSelectedScope,
     currentScope,
-    currentScopeVersion,
     scopeOptions,
   } = useReleaseScope(t('page.scope.workspace', undefined, 'Workspace'));
 
@@ -55,7 +50,11 @@ function PreparePage() {
   return (
     <UIPage width="wide">
       <UIPageHeader
-        title={t('page.prepare.title', undefined, 'Prepare a release')}
+        title={
+          flowMode === 'legacy'
+            ? t('page.prepare.legacyTitle', undefined, 'Package release')
+            : t('page.prepare.newTitle', undefined, 'New release')
+        }
         description={t(
           'page.prepare.subtitle',
           undefined,
@@ -75,15 +74,9 @@ function PreparePage() {
                 options={scopeOptions}
               />
             )}
-            <UISegmented
-              size="small"
-              value={flowMode}
-              onChange={(val) => setFlowMode(val as FlowMode)}
-              options={[
-                { label: t('page.flowMode.train', undefined, 'Release Train'), value: 'train' },
-                { label: t('page.flowMode.legacy', undefined, 'Package flow'), value: 'legacy' },
-              ]}
-            />
+            <UIButton onClick={() => navigate('/p/release')}>
+              ← {t('page.prepare.backToReleases', undefined, 'Releases')}
+            </UIButton>
           </div>
         }
       />
@@ -92,50 +85,20 @@ function PreparePage() {
         {flowMode === 'train' ? (
           <ReleaseTrainStepper />
         ) : (
-          <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-            {currentScope && (
-              <div className="kb-rel-disclosure">
-                <UIAccordion
-                  ghost
-                  size="small"
-                  items={[
-                    {
-                      key: 'scope-info',
-                      label: currentScopeVersion
-                        ? `${currentScope.name} v${currentScopeVersion}`
-                        : currentScope.name,
-                      extra: <UITag>{currentScope.type}</UITag>,
-                      children: (
-                        <UIDescriptions size="small" column={1} bordered>
-                          <UIDescriptionsItem label={t('page.scope.packageName', undefined, 'Package name')}>
-                            {currentScope.id}
-                          </UIDescriptionsItem>
-                          {currentScopeVersion && (
-                            <UIDescriptionsItem label={t('page.scope.currentVersion', undefined, 'Current version')}>
-                              <span className="kb-rel-mono">{currentScopeVersion}</span>
-                            </UIDescriptionsItem>
-                          )}
-                          {currentScope.description && (
-                            <UIDescriptionsItem label={t('page.scope.description', undefined, 'Description')}>
-                              {currentScope.description}
-                            </UIDescriptionsItem>
-                          )}
-                          <UIDescriptionsItem label={t('page.scope.path', undefined, 'Path')}>
-                            <span className="kb-rel-mono">{currentScope.path}</span>
-                          </UIDescriptionsItem>
-                          <UIDescriptionsItem label={t('page.scope.type', undefined, 'Type')}>
-                            <UITag>{currentScope.type}</UITag>
-                          </UIDescriptionsItem>
-                        </UIDescriptions>
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-            )}
-            <ReleaseStepper selectedScope={selectedScope} selectedScopePath={currentScope?.path} />
-          </UISpace>
+          <ReleaseStepper selectedScope={selectedScope} selectedScopePath={currentScope?.path} />
         )}
+
+        <div className="kb-rel-prepare-footer">
+          <UIButton
+            variant="text"
+            size="small"
+            onClick={() => setFlowMode(flowMode === 'legacy' ? 'train' : 'legacy')}
+          >
+            {flowMode === 'legacy'
+              ? t('page.prepare.switchToTrain', undefined, 'Switch to Release Train')
+              : t('page.prepare.switchToLegacy', undefined, 'Need legacy single-package flow?')}
+          </UIButton>
+        </div>
       </div>
     </UIPage>
   );

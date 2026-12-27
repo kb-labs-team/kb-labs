@@ -41,6 +41,7 @@ import {
   buildAttemptKey,
   buildEventKey,
   buildExecutionKey,
+  listReliabilityLedger,
   resolveReliabilityDb,
   upsertReleaseAttempts,
   upsertReleaseEvents,
@@ -67,6 +68,7 @@ export interface SyncReleaseReliabilityInput {
   repo?: string;
   scope?: string;
   limit?: number;
+  timeBudgetMs?: number;
   config?: Pick<ReleaseConfig, 'repository' | 'controlPlane' | 'reliability'>;
   fetchFn?: ReliabilityFetchFn;
   execGit?: GitExecFn;
@@ -848,6 +850,10 @@ async function collectGitHubActionsAttempts(input: {
   limit: number;
   maxJobDetailFetches: number;
   syncedAt: string;
+  deadlineMs?: number;
+  existingExecutionsByRunId?: Map<string, ReleaseExecutionRecord>;
+  existingAttemptsByRunId?: Map<string, ReleaseAttemptRecord[]>;
+  existingEventsByRunId?: Map<string, ReleaseEventRecord[]>;
   config?: Pick<ReleaseConfig, 'reliability'>;
   fetchFn?: ReliabilityFetchFn;
   execGh?: GhApiExecFn;
@@ -949,11 +955,49 @@ async function collectGitHubActionsAttempts(input: {
   let jobDetailFetches = 0;
   const maxJobDetailFetches = Math.max(0, input.maxJobDetailFetches);
 
-  // Fetch all prior attempts across runs in parallel with bounded concurrency.
+  // Partition runs into already-complete cached records vs runs needing network hydration.
+  const uncachedRuns: GhApiRunItem[] = [];
   const attemptRequests: Array<{ run: GhApiRunItem; externalRunId: string; attemptNum: number }> = [];
   for (const run of matchingRuns) {
     const externalRunId = String(run.id);
     const maxAttempt = Math.max(1, run.run_attempt ?? 1);
+    const latestOutcome = mapGhOutcome(run.status, run.conclusion);
+    const existingExec = input.existingExecutionsByRunId?.get(externalRunId);
+    const existingAttempts = input.existingAttemptsByRunId?.get(externalRunId) ?? [];
+    const existingEvents = input.existingEventsByRunId?.get(externalRunId) ?? [];
+
+    const isCachedComplete =
+      run.status === 'completed' &&
+      existingExec !== undefined &&
+      existingExec.attemptCount === maxAttempt &&
+      existingExec.finalOutcome === latestOutcome &&
+      existingExec.finalOutcome !== 'in_progress' &&
+      existingAttempts.length >= maxAttempt &&
+      existingAttempts.every((att) => att.status === 'completed');
+
+    if (isCachedComplete) {
+      const workflowName = run.name ?? run.path ?? existingExec.workflow ?? 'workflow';
+      const workflowPath = run.path ?? '';
+      const displayTitle = run.display_title ?? workflowName;
+      const meta = resolveWorkflowMeta(workflowName, workflowPath, displayTitle, input.config);
+      bundle.executions.push({
+        ...existingExec,
+        operation: meta.operation,
+        track: meta.track,
+        channel: meta.channel,
+        isRollback: meta.operation === 'rollback',
+        syncedAt: input.syncedAt,
+      });
+      for (const att of existingAttempts) {
+        bundle.attempts.push({ ...att, syncedAt: input.syncedAt });
+      }
+      for (const evt of existingEvents) {
+        bundle.events.push({ ...evt, syncedAt: input.syncedAt });
+      }
+      continue;
+    }
+
+    uncachedRuns.push(run);
     for (let attemptNum = 1; attemptNum < maxAttempt; attemptNum++) {
       attemptRequests.push({ run, externalRunId, attemptNum });
     }
@@ -964,6 +1008,9 @@ async function collectGitHubActionsAttempts(input: {
     attemptRequests,
     GITHUB_SYNC_CONCURRENCY,
     async (req) => {
+      if (input.deadlineMs !== undefined && Date.now() >= input.deadlineMs) {
+        return { externalRunId: req.externalRunId, item: null, warning: null };
+      }
       try {
         const attPayload = await fetchGitHubJson<GhApiRunItem>(
           `/repos/${input.repo}/actions/runs/${req.externalRunId}/attempts/${req.attemptNum}`,
@@ -1016,7 +1063,7 @@ async function collectGitHubActionsAttempts(input: {
     attemptItems: GhApiRunItem[];
   }
 
-  const preparedRuns: PreparedRun[] = matchingRuns.map((run) => {
+  const preparedRuns: PreparedRun[] = uncachedRuns.map((run) => {
     const externalRunId = String(run.id);
     const workflowName = run.name ?? run.path ?? 'workflow';
     const workflowPath = run.path ?? '';
@@ -1055,10 +1102,15 @@ async function collectGitHubActionsAttempts(input: {
   }
 
   const failedJobsByAttempt = new Map<string, ReliabilityFailureJobSignal[]>();
+  let budgetExhausted = false;
   const jobFetchResults = await mapWithConcurrency(
     jobRequests,
     GITHUB_SYNC_CONCURRENCY,
     async (req) => {
+      if (input.deadlineMs !== undefined && Date.now() >= input.deadlineMs) {
+        budgetExhausted = true;
+        return { key: req.key, failedJobs: null as ReliabilityFailureJobSignal[] | null, warning: null as string | null };
+      }
       try {
         const jobsPayload = await fetchGitHubJson<{ jobs?: GhApiJobItem[] }>(
           `/repos/${input.repo}/actions/runs/${req.externalRunId}/attempts/${req.attemptNum}/jobs?per_page=100`,
@@ -1090,10 +1142,14 @@ async function collectGitHubActionsAttempts(input: {
     },
   );
 
+  if (budgetExhausted) {
+    bundle.warnings.push('Reached sync time budget; remaining failed run job details will backfill on next sync.');
+  }
+
   for (const res of jobFetchResults) {
     if (res.warning) {
       bundle.warnings.push(res.warning);
-    } else {
+    } else if (res.failedJobs !== null) {
       failedJobsByAttempt.set(res.key, res.failedJobs);
     }
   }
@@ -1341,6 +1397,44 @@ export async function syncReleaseReliability(
   }
 
   const repoLabel = resolvedRepo ?? 'local';
+  const existingLedger = await listReliabilityLedger(storeOpts, {
+    scope: projectScope,
+    limit: 2000,
+  });
+  const existingExecutionsByRunId = new Map<string, ReleaseExecutionRecord>();
+  const existingAttemptsByRunId = new Map<string, ReleaseAttemptRecord[]>();
+  const existingEventsByRunId = new Map<string, ReleaseEventRecord[]>();
+  for (const exec of existingLedger.executions) {
+    if (exec.provider === 'github-actions' && exec.repo === repoLabel) {
+      existingExecutionsByRunId.set(exec.externalRunId, exec);
+    }
+  }
+  for (const att of existingLedger.attempts) {
+    if (att.provider === 'github-actions' && att.repo === repoLabel) {
+      const list = existingAttemptsByRunId.get(att.externalRunId);
+      if (list) {
+        list.push(att);
+      } else {
+        existingAttemptsByRunId.set(att.externalRunId, [att]);
+      }
+    }
+  }
+  for (const evt of existingLedger.events) {
+    if (evt.provider === 'github-actions' && evt.repo === repoLabel) {
+      const list = existingEventsByRunId.get(evt.externalRunId);
+      if (list) {
+        list.push(evt);
+      } else {
+        existingEventsByRunId.set(evt.externalRunId, [evt]);
+      }
+    }
+  }
+
+  const deadlineMs =
+    input.timeBudgetMs && input.timeBudgetMs > 0
+      ? Date.now() + input.timeBudgetMs
+      : undefined;
+
   const localHistory = collectLocalHistory(storeOpts.repoRoot, input.scope, repoLabel, syncedAt);
   const localTrains = collectLocalTrains(storeOpts.repoRoot, projectScope, repoLabel, syncedAt);
   const warnings = [...localHistory.warnings, ...localTrains.warnings];
@@ -1353,6 +1447,10 @@ export async function syncReleaseReliability(
       limit: input.limit ?? effective.settings.reliability.maxSyncRuns,
       maxJobDetailFetches: effective.settings.reliability.maxJobDetailFetches,
       syncedAt,
+      deadlineMs,
+      existingExecutionsByRunId,
+      existingAttemptsByRunId,
+      existingEventsByRunId,
       config: effectiveConfig,
       fetchFn: input.fetchFn,
       execGh: input.execGh,

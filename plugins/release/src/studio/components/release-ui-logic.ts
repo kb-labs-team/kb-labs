@@ -18,7 +18,7 @@ import type {
 } from '../../contracts/index.js';
 
 export type ReleasePageTab = 'overview' | 'versions' | 'reliability' | 'prepare' | 'settings';
-export type TimelineChannelFilter = 'all' | 'stable' | 'canary' | 'other';
+export type TimelineChannelFilter = 'all' | 'stable' | 'canary' | 'rc' | 'candidate' | 'other';
 export type ReleaseCompatibility = 'compatible' | 'breaking-migration' | 'unknown';
 
 export type ChannelHealthTone = 'success' | 'warning' | 'error' | 'info' | 'default';
@@ -504,8 +504,13 @@ export function mergeTimelineEntries(
     }
   }
 
-  return history.map((entry) => {
-    const matched = entry.version ? byVersion.get(normalizeVersionKey(entry.version)) : undefined;
+  const matchedKeys = new Set<string>();
+  const fromHistory: TimelineEntry[] = history.map((entry) => {
+    const key = entry.version ? normalizeVersionKey(entry.version) : '';
+    const matched = key ? byVersion.get(key) : undefined;
+    if (matched && key) {
+      matchedKeys.add(key);
+    }
     return {
       ...entry,
       commitSha: matched?.commitSha,
@@ -519,6 +524,40 @@ export function mergeTimelineEntries(
       matchedVersion: matched,
     };
   });
+
+  const fromVersionsOnly: TimelineEntry[] = [];
+  for (const v of versions) {
+    const key = normalizeVersionKey(v.version);
+    if (!key || matchedKeys.has(key)) {
+      continue;
+    }
+    matchedKeys.add(key);
+    fromVersionsOnly.push({
+      id: `version-${v.version}`,
+      timestamp: v.publishedAt,
+      scope: v.scope || 'root',
+      version: v.version,
+      packages: [],
+      success: v.smokeStatus !== 'failed',
+      stage: 'completed',
+      channel: v.channel === 'rc' || v.channel === 'candidate' ? v.channel : v.channel,
+      commitSha: v.commitSha,
+      npmDistTag: v.npmDistTag,
+      workflowRunId: v.workflowRunId,
+      workflowRunUrl: v.workflowRunUrl,
+      githubReleaseUrl: v.githubReleaseUrl,
+      smokeStatus: v.smokeStatus,
+      smokeRunUrl: v.smokeRunUrl,
+      artifacts: formatArtifactLabels(v.artifacts),
+      matchedVersion: v,
+    } as TimelineEntry);
+  }
+
+  return [...fromHistory, ...fromVersionsOnly].sort((a, b) => {
+    const ta = Date.parse(a.timestamp || '') || 0;
+    const tb = Date.parse(b.timestamp || '') || 0;
+    return tb - ta;
+  });
 }
 
 export function filterTimelineEntries(
@@ -529,7 +568,13 @@ export function filterTimelineEntries(
     return entries;
   }
   if (filter === 'other') {
-    return entries.filter((e) => e.channel !== 'stable' && e.channel !== 'canary');
+    return entries.filter(
+      (e) =>
+        e.channel !== 'stable' &&
+        e.channel !== 'canary' &&
+        e.channel !== 'rc' &&
+        e.channel !== 'candidate',
+    );
   }
   return entries.filter((e) => e.channel === filter);
 }

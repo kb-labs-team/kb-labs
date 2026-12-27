@@ -21,7 +21,6 @@ import {
   UIIcon,
   UISegmented,
   UISelect,
-  UISkeleton,
   UIStatusMark,
   UITable,
   UITag,
@@ -515,9 +514,63 @@ export function ReliabilityTab() {
 
   if (isLoading && !data) {
     return (
-      <div className="kb-rel-stack">
+      <div className="kb-rel-stack" aria-busy="true" aria-label={t('common.loading', undefined, 'Loading')}>
         {filterBar}
-        <UISkeleton active lines={7} />
+        <section className="kb-rel-kpi-grid">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="kb-rel-kpi-cell" style={{ gap: 8 }}>
+              <span className="kb-rel-skel" style={{ width: '44%', height: 26 }} />
+              <span className="kb-rel-skel" style={{ width: '65%', height: 12 }} />
+              <span className="kb-rel-skel" style={{ width: '55%', height: 11 }} />
+            </div>
+          ))}
+        </section>
+
+        <section className="kb-rel-surface">
+          <div className="kb-rel-surface-header">
+            <span className="kb-rel-skel" style={{ width: 168, height: 16 }} />
+            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 110, height: 14 }} />
+          </div>
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="kb-rel-skel-row">
+              <div className="kb-rel-skel-group" style={{ flex: 1, gap: 14 }}>
+                <span className="kb-rel-skel" style={{ width: 76, height: 14 }} />
+                <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 68, height: 20 }} />
+                <span className="kb-rel-skel" style={{ width: 42, height: 14 }} />
+              </div>
+              {!isMobile && (
+                <div className="kb-rel-skel-group" style={{ gap: 18 }}>
+                  <span className="kb-rel-skel" style={{ width: 64, height: 14 }} />
+                  <span className="kb-rel-skel" style={{ width: 64, height: 14 }} />
+                  <span className="kb-rel-skel" style={{ width: 88, height: 14 }} />
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+
+        <section className="kb-rel-surface">
+          <div className="kb-rel-surface-header">
+            <span className="kb-rel-skel" style={{ width: 136, height: 16 }} />
+            <span className="kb-rel-skel" style={{ width: 210, height: 12 }} />
+          </div>
+          <div className="kb-rel-settings-body">
+            {['72%', '46%', '28%'].map((barWidth, idx) => (
+              <div key={idx} className="kb-rel-taxonomy-row">
+                <div className="kb-rel-taxonomy-head">
+                  <div className="kb-rel-skel-group" style={{ gap: 8 }}>
+                    <span className="kb-rel-skel" style={{ width: 8, height: 8, borderRadius: 2 }} />
+                    <span className="kb-rel-skel" style={{ width: 124 - idx * 14, height: 13 }} />
+                  </div>
+                  <span className="kb-rel-skel" style={{ width: 48, height: 13 }} />
+                </div>
+                <div className="kb-rel-taxonomy-track">
+                  <span className="kb-rel-skel" style={{ width: barWidth, height: 6, borderRadius: 3 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     );
   }

@@ -78,4 +78,49 @@ describe('SettingsPage (S-462.1)', () => {
     const html = renderToStaticMarkup(React.createElement(SettingsPage));
     expect(html).toContain('Could not load release settings');
   });
+
+  it('renders calm 3-block settings layout with collapsed Advanced settings', () => {
+    mockSettingsState = {
+      data: {
+        settings: {
+          repository: 'acme/platform',
+          channels: {
+            stableTag: 'latest',
+            canaryTag: 'canary',
+            requireApproval: true,
+            requireSmokeBeforePromote: true,
+          },
+          reliability: {
+            minSampleSize: 5,
+            staleAfterHours: 24,
+            maxSyncRuns: 60,
+            maxJobDetailFetches: 15,
+            cfrScope: 'production',
+            eligibleRerunJobs: [],
+            workflowMappings: [],
+          },
+        },
+        detectedRepo: 'acme/platform',
+        readiness: {
+          githubAuthAvailable: true,
+          documentDatabaseAvailable: true,
+        },
+        updatedAt: '2026-12-27T10:00:00.000Z',
+        checksSummary: [],
+        flowsSummary: [],
+      },
+      isLoading: false,
+      error: null,
+      refetch: async () => undefined,
+    };
+    const html = renderToStaticMarkup(React.createElement(SettingsPage));
+    expect(html).toContain('<h2 class="kb-rel-surface-title">Repository</h2>');
+    expect(html).toContain('<h2 class="kb-rel-surface-title">Workflows &amp; Tracks</h2>');
+    expect(html).toContain('<h2 class="kb-rel-surface-title">Channels &amp; Approvals</h2>');
+    expect(html).toContain('Advanced settings');
+    // Collapsed accordion mock only renders labels, so low-level knobs are not visible by default
+    expect(html).not.toContain('Max job detail fetches');
+    expect(html).not.toContain('Checks &amp; Flows');
+    expect(html).not.toContain('Reliability &amp; Retry Policy');
+  });
 });

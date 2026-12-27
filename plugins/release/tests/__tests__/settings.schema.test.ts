@@ -30,7 +30,7 @@ describe('settings.schema contracts (S-462.1)', () => {
       minSampleSize: 5,
       staleAfterHours: 24,
       maxSyncRuns: 60,
-      maxJobDetailFetches: 40,
+      maxJobDetailFetches: 15,
       cfrScope: 'production',
       eligibleRerunJobs: [],
       workflowMappings: [],

@@ -1,5 +1,5 @@
 /**
- * Pure, browser-safe state and domain helpers for the 6-step Unified Release Train Studio UI.
+ * Pure, browser-safe state and domain helpers for the 3-step Unified Release Train Studio UI.
  *
  * IMPORTANT: Never import Node builtins (`node:crypto`, `node:fs`) or `src/core/train/*` here —
  * this module is bundled into the Studio Module Federation remote.
@@ -17,13 +17,7 @@ import type {
   TrainTrackKind,
 } from '../../../contracts/index.js';
 
-export type TrainStepKey =
-  | 'scope'
-  | 'plan'
-  | 'changelog'
-  | 'rehearsal'
-  | 'approval'
-  | 'execution';
+export type TrainStepKey = 'plan' | 'verify' | 'ship';
 
 export interface TrainStepDefinition {
   key: TrainStepKey;
@@ -33,21 +27,15 @@ export interface TrainStepDefinition {
 }
 
 export const TRAIN_STEPS: readonly TrainStepDefinition[] = [
-  { key: 'scope', index: 0, title: 'Scope', description: 'Channel, version, and extensions' },
-  { key: 'plan', index: 1, title: 'Plan', description: 'Tracks and compatibility toggles' },
-  { key: 'changelog', index: 2, title: 'Changelog', description: 'Notes and compatibility check' },
-  { key: 'rehearsal', index: 3, title: 'Dry run', description: 'Safe dry-run with zero mutations' },
-  { key: 'approval', index: 4, title: 'Approve', description: 'Confirm and choose execution mode' },
-  { key: 'execution', index: 5, title: 'Execute', description: 'Live progress, resume, and rollback' },
+  { key: 'plan', index: 0, title: 'Plan', description: 'Channel and target version' },
+  { key: 'verify', index: 1, title: 'Verify', description: 'Tracks, changelog, and dry run' },
+  { key: 'ship', index: 2, title: 'Approve & Ship', description: 'Approval, live run, and rollback' },
 ] as const;
 
 export const TRAIN_STEP_INDEX: Record<TrainStepKey, number> = {
-  scope: 0,
-  plan: 1,
-  changelog: 2,
-  rehearsal: 3,
-  approval: 4,
-  execution: 5,
+  plan: 0,
+  verify: 1,
+  ship: 2,
 };
 
 export const ACTIVE_TRAIN_STORAGE_KEY = 'kb.release.activeTrainId';
@@ -122,13 +110,21 @@ function defaultSessionStorage(): StorageLike | null {
 }
 
 export function resolveTrainStepIndex(stepParam: string | null | undefined): number {
-  if (!stepParam) {
-    return 0;
+  switch (stepParam) {
+    case 'scope':
+    case 'plan':
+      return 0;
+    case 'verify':
+    case 'changelog':
+    case 'rehearsal':
+      return 1;
+    case 'ship':
+    case 'approval':
+    case 'execution':
+      return 2;
+    default:
+      return 0;
   }
-  if (Object.prototype.hasOwnProperty.call(TRAIN_STEP_INDEX, stepParam)) {
-    return TRAIN_STEP_INDEX[stepParam as TrainStepKey];
-  }
-  return 0;
 }
 
 export function readPersistedTrainId(

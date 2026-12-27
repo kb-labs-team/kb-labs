@@ -77,7 +77,8 @@ export function ReleaseDetailDrawer({
     setReaderMode('summary');
   }, [entry?.id]);
 
-  const base = entry
+  const hasLocalHistory = Boolean(entry && !entry.id.startsWith('version-'));
+  const base = entry && hasLocalHistory
     ? `/v1/plugins/release/history/${encodeURIComponent(entry.scope)}/${encodeURIComponent(entry.id)}`
     : '';
 
@@ -251,10 +252,14 @@ export function ReleaseDetailDrawer({
       placement="right"
       width={560}
       rootClassName="kb-rel-drawer-clamped"
+      className="kb-rel-drawer-surface"
+      style={{ backgroundColor: 'var(--bg-secondary)', opacity: 1 }}
       styles={{
-        content: { background: 'var(--bg-primary)' },
-        header: { background: 'var(--bg-primary)' },
-        body: { background: 'var(--bg-primary)' },
+        mask: { background: 'rgba(9, 10, 14, 0.45)' },
+        wrapper: { background: 'var(--bg-secondary)' },
+        content: { background: 'var(--bg-secondary)' },
+        header: { background: 'var(--bg-secondary)' },
+        body: { background: 'var(--bg-secondary)' },
       }}
       mobileBottomSheet
       snapPoints={[0.72, 0.94]}

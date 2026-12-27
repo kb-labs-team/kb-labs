@@ -8,7 +8,7 @@
     },
     "pages": {
       "release.overview": {
-        "title": "Overview"
+        "title": "Releases"
       },
       "release.versions": {
         "title": "Versions"
@@ -29,8 +29,8 @@
         "shortLabel": "Releases"
       },
       "release.overview": {
-        "label": "Overview",
-        "shortLabel": "Overview"
+        "label": "Releases",
+        "shortLabel": "Releases"
       },
       "release.versions": {
         "label": "Versions",
@@ -64,12 +64,17 @@
     "common.retry": "Retry",
     "common.showAll": "Show all ({count})",
     "common.showLess": "Show less",
+    "common.loading": "Loading",
     "status.success": "Published",
     "status.failed": "Failed",
     "page.title": "Releases",
     "page.description": "Channel health, recent changes, and release approvals",
     "page.scopePlaceholder": "Select scope",
     "page.cta.prepare": "Prepare release",
+    "page.cta.newRelease": "New release",
+    "releases.sync": "Sync",
+    "releases.syncSuccess": "Synced {versions} versions and {runs} runs",
+    "releases.syncPartialSuccess": "Releases synced",
     "page.tabs.overview": "Overview",
     "page.tabs.versions": "Versions",
     "page.tabs.reliability": "Reliability",
@@ -80,6 +85,11 @@
     "page.flowMode.train": "Release Train",
     "page.flowMode.legacy": "Package flow",
     "page.prepare.title": "Prepare a release",
+    "page.prepare.newTitle": "New release",
+    "page.prepare.legacyTitle": "Package release",
+    "page.prepare.backToReleases": "Releases",
+    "page.prepare.switchToLegacy": "Need legacy single-package flow?",
+    "page.prepare.switchToTrain": "Switch to Release Train",
     "page.prepare.subtitle": "Configure scope, review changes, rehearse safely, and approve before publishing.",
     "page.prepare.advancedToggle": "Switch flow mode",
     "page.scope.packageName": "Package name",
@@ -389,7 +399,13 @@
     "train.steps.scope.title": "Scope",
     "train.steps.scope.description": "Channel, version, and extensions",
     "train.steps.plan.title": "Plan",
-    "train.steps.plan.description": "Tracks and compatibility toggles",
+    "train.steps.plan.description": "Channel and target version",
+    "train.steps.verify.title": "Verify",
+    "train.steps.verify.description": "Tracks, changelog, and dry run",
+    "train.steps.ship.title": "Approve & Ship",
+    "train.steps.ship.description": "Approval, live run, and rollback",
+    "train.verify.continueToShip": "Continue to Approve & Ship",
+    "train.ship.backToApproval": "Back to approval summary",
     "train.steps.changelog.title": "Changelog",
     "train.steps.changelog.description": "Notes and compatibility check",
     "train.steps.rehearsal.title": "Dry run",
@@ -703,7 +719,7 @@
     "reliability.drawer.tech.repo": "Repository",
     "reliability.drawer.tech.workflow": "Workflow",
     "page.overview.title": "Releases",
-    "page.overview.description": "Channel health, recent changes, and release approvals",
+    "page.overview.description": "Channel health, published versions, and release approvals",
     "page.versions.title": "Versions",
     "page.versions.description": "Published registry & GitHub snapshot, smoke status, and promotion controls",
     "page.reliability.title": "Reliability",
@@ -712,7 +728,7 @@
     "page.settings.description": "Repository, workflow mappings, channel rules, and reliability policy",
     "page.tabs.settings": "Settings",
     "nav.ariaLabel": "Release navigation",
-    "nav.syncAria": "Sync release reliability",
+    "nav.syncAria": "Sync releases and reliability",
     "nav.status.loading": "Releases",
     "nav.status.insufficient": "Low data (n={count})",
     "nav.status.degraded": "Degraded · {value}",
@@ -753,8 +769,12 @@
     "settings.readiness.githubAuth": "GitHub auth",
     "settings.readiness.database": "Database storage",
     "settings.section.repo.title": "Repository & Sync",
+    "settings.section.repoSimple.title": "Repository",
     "settings.section.workflows.title": "Workflows & Tracks",
     "settings.section.channels.title": "Channels & Promotion",
+    "settings.section.channelsSimple.title": "Channels & Approvals",
+    "settings.section.overrides.title": "Workflow Overrides",
+    "settings.advanced.title": "Advanced settings",
     "settings.section.reliability.title": "Reliability & Retry Policy",
     "settings.section.checksFlows.title": "Checks & Flows",
     "settings.repo.label": "Repository",

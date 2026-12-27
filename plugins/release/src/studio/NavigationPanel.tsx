@@ -8,6 +8,10 @@ import {
   usePluginI18n,
   type StudioPanelProps,
 } from '@kb-labs/sdk/studio';
+import type {
+  VersionsSyncRequest,
+  VersionsSyncResponse,
+} from '../contracts/index.js';
 import type { ReliabilityAnalyticsResponse, ReliabilitySyncRequest, ReliabilitySyncResponse } from '../contracts/schema/reliability.schema.js';
 import {
   formatRatePercent,
@@ -15,11 +19,15 @@ import {
   type ReliabilityStatusDotTone,
 } from './components/reliability-logic';
 
+const PRIMARY_NAV_IDS = new Set([
+  'release.overview',
+  'release.reliability',
+  'release.settings',
+]);
+
 const DESTINATION_ICONS: Record<string, string> = {
   'release.overview': 'RocketOutlined',
-  'release.versions': 'TagOutlined',
   'release.reliability': 'LineChartOutlined',
-  'release.prepare': 'PlayCircleOutlined',
   'release.settings': 'SettingOutlined',
 };
 
@@ -62,15 +70,41 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
       pollingMs: 60_000,
     },
   );
-  const syncMutation = useMutateData<ReliabilitySyncRequest, ReliabilitySyncResponse>(
+  const reliabilitySync = useMutateData<ReliabilitySyncRequest, ReliabilitySyncResponse>(
     '/v1/plugins/release/reliability/sync',
+    'POST',
+  );
+  const versionsSync = useMutateData<VersionsSyncRequest, VersionsSyncResponse>(
+    '/v1/plugins/release/versions/sync',
     'POST',
   );
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
+  const visibleDestinations = React.useMemo(
+    () => destinations.filter((dest) => PRIMARY_NAV_IDS.has(dest.id)),
+    [destinations],
+  );
+
   const syncAction = useAsyncAction(
     async () => {
-      await syncMutation.mutateAsync({ limit: 60 });
+      let relErr: unknown = null;
+      let verErr: unknown = null;
+
+      try {
+        await reliabilitySync.mutateAsync({ limit: 60 });
+      } catch (err) {
+        relErr = err;
+      }
+
+      try {
+        await versionsSync.mutateAsync({});
+      } catch (err) {
+        verErr = err;
+      }
+
+      if (relErr !== null && verErr !== null) {
+        throw relErr;
+      }
       await refetch();
     },
     { errorMode: 'toast' },
@@ -135,10 +169,14 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flex: 1 }}>
-        {destinations.map((dest) => {
+        {visibleDestinations.map((dest) => {
           const isActive =
             pathname === dest.path ||
-            (dest.id === 'release.overview' && (pathname === '/p/release' || pathname === '/p/release/'));
+            (dest.id === 'release.overview' &&
+              (pathname === '/p/release' ||
+                pathname === '/p/release/' ||
+                pathname === '/p/release/versions' ||
+                pathname === '/p/release/prepare'));
           const isHovered = hoveredId === dest.id;
           const iconName = DESTINATION_ICONS[dest.id] ?? 'RocketOutlined';
 
@@ -224,8 +262,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
         <UIButton
           variant="text"
           size="small"
-          aria-label={t('nav.syncAria', undefined, 'Sync release reliability')}
-          title={t('reliability.sync', undefined, 'Sync')}
+          aria-label={t('nav.syncAria', undefined, 'Sync releases and reliability')}
+          title={t('releases.sync', undefined, 'Sync')}
           disabled={syncAction.isPending}
           icon={<UIIcon name="SyncOutlined" spin={syncAction.isPending} style={{ fontSize: 13 }} />}
           onClick={() => void syncAction.run()}

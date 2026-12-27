@@ -24,7 +24,7 @@ vi.mock('@kb-labs/sdk/studio', () => ({
 import NavigationPanel from '../../../src/studio/NavigationPanel.js';
 
 const DESTINATIONS = [
-  { id: 'release.overview', label: 'Overview', path: '/p/release' },
+  { id: 'release.overview', label: 'Releases', path: '/p/release' },
   { id: 'release.versions', label: 'Versions', path: '/p/release/versions' },
   { id: 'release.reliability', label: 'Reliability', path: '/p/release/reliability' },
   { id: 'release.prepare', label: 'Prepare', path: '/p/release/prepare' },
@@ -32,7 +32,7 @@ const DESTINATIONS = [
 ];
 
 describe('NavigationPanel (S-462.4)', () => {
-  it('renders all 5 release destinations, marks active route, and shows honest degraded dot on 27% first-pass', () => {
+  it('renders only the 3 primary release destinations, marks active route, and shows honest degraded dot on 27% first-pass', () => {
     mockReliabilityData = {
       storageStatus: 'available',
       healthState: 'ok',
@@ -66,17 +66,17 @@ describe('NavigationPanel (S-462.4)', () => {
 
     const html = renderToStaticMarkup(
       React.createElement(NavigationPanel, {
-        pathname: '/p/release',
+        pathname: '/p/release/prepare',
         destinations: DESTINATIONS,
         navigate: () => undefined,
       }),
     );
 
-    expect(html).toContain('Overview');
-    expect(html).toContain('Versions');
+    expect(html).toContain('Releases');
     expect(html).toContain('Reliability');
-    expect(html).toContain('Prepare');
     expect(html).toContain('Settings');
+    expect(html).not.toContain('>Versions<');
+    expect(html).not.toContain('>Prepare<');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('27%');
     expect(html).toContain('Degraded · 27%');

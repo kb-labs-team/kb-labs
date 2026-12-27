@@ -90,22 +90,17 @@ function makePlan(overrides: Parameters<typeof planReleaseTrain>[0] = { channel:
   });
 }
 
-describe('6-step Unified Release Train stepper state & refresh persistence', () => {
-  it('defines the exact 6-step release train sequence and resolves URL step keys safely', () => {
-    expect(TRAIN_STEPS.map((s) => s.key)).toEqual([
-      'scope',
-      'plan',
-      'changelog',
-      'rehearsal',
-      'approval',
-      'execution',
-    ]);
+describe('3-step Unified Release Train stepper state & refresh persistence', () => {
+  it('defines the 3-step release train sequence and resolves current & legacy URL step keys safely', () => {
+    expect(TRAIN_STEPS.map((s) => s.key)).toEqual(['plan', 'verify', 'ship']);
     expect(resolveTrainStepIndex('scope')).toBe(0);
-    expect(resolveTrainStepIndex('plan')).toBe(1);
-    expect(resolveTrainStepIndex('changelog')).toBe(2);
-    expect(resolveTrainStepIndex('rehearsal')).toBe(3);
-    expect(resolveTrainStepIndex('approval')).toBe(4);
-    expect(resolveTrainStepIndex('execution')).toBe(5);
+    expect(resolveTrainStepIndex('plan')).toBe(0);
+    expect(resolveTrainStepIndex('verify')).toBe(1);
+    expect(resolveTrainStepIndex('changelog')).toBe(1);
+    expect(resolveTrainStepIndex('rehearsal')).toBe(1);
+    expect(resolveTrainStepIndex('ship')).toBe(2);
+    expect(resolveTrainStepIndex('approval')).toBe(2);
+    expect(resolveTrainStepIndex('execution')).toBe(2);
     expect(resolveTrainStepIndex('unknown-step')).toBe(0);
     expect(resolveTrainStepIndex(null)).toBe(0);
   });

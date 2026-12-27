@@ -38,6 +38,7 @@ export default defineHandler({
           repo: body.repo,
           scope: body.scope,
           limit,
+          timeBudgetMs: 12_000,
           config: effectiveConfig,
         },
         { repoRoot },

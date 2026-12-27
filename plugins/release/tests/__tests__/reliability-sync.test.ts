@@ -718,4 +718,351 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
       },
     ]);
   });
+
+  // case: S-462.2
+  it('skips attempt and job detail HTTP fetches for completed cached runs while re-applying updated workflowMappings', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+    const requestedUrls: string[] = [];
+
+    const makeFetch = () => async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+
+      if (urlStr.endsWith('/repos/acme/cache-demo/actions/workflows?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            total_count: 1,
+            workflows: [
+              { id: 101, name: 'Publish Packages', path: '.github/workflows/publish-packages.yml', state: 'active' },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/repos/acme/cache-demo/actions/workflows/101/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 600001,
+                name: 'Publish Packages',
+                path: '.github/workflows/publish-packages.yml',
+                status: 'completed',
+                conclusion: 'failure',
+                run_attempt: 2,
+                display_title: 'publish v5.0.0',
+                html_url: 'https://github.com/acme/cache-demo/actions/runs/600001',
+                created_at: '2026-12-27T08:00:00.000Z',
+                run_started_at: '2026-12-27T08:05:00.000Z',
+                updated_at: '2026-12-27T08:08:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/cache-demo/actions/runs/600001/attempts/1')) {
+        return new Response(
+          JSON.stringify({
+            id: 600001,
+            run_attempt: 1,
+            status: 'completed',
+            conclusion: 'failure',
+            created_at: '2026-12-27T08:00:00.000Z',
+            run_started_at: '2026-12-27T08:00:05.000Z',
+            updated_at: '2026-12-27T08:03:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/cache-demo/actions/runs/600001/attempts/1/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                name: 'Build packages',
+                status: 'completed',
+                conclusion: 'failure',
+                steps: [{ name: 'Compile', conclusion: 'failure' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/cache-demo/actions/runs/600001/attempts/2/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                name: 'Publish npm',
+                status: 'completed',
+                conclusion: 'failure',
+                steps: [{ name: 'Push tarball', conclusion: 'failure' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response('unexpected url', { status: 404 });
+    };
+
+    // Cold sync populates completed 2-attempt failed run
+    const first = await syncReleaseReliability(
+      {
+        repo: 'acme/cache-demo',
+        fetchFn: makeFetch(),
+        now: new Date('2026-12-27T10:00:00.000Z'),
+        config: {
+          reliability: {
+            workflowMappings: [
+              { workflow: 'publish-packages.yml', operation: 'publish', track: 'npm', channel: 'canary' },
+            ],
+          },
+        },
+      },
+      { repoRoot, db },
+    );
+    expect(first.ok).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/attempts/1'))).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/attempts/1/jobs?per_page=100'))).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/attempts/2/jobs?per_page=100'))).toBe(true);
+
+    const beforeLedger = await listReliabilityLedger({ repoRoot, db });
+    const beforeAttempts = beforeLedger.attempts.filter((a) => a.externalRunId === '600001');
+    const beforeEvents = beforeLedger.events.filter((e) => e.externalRunId === '600001');
+    expect(beforeAttempts).toHaveLength(2);
+    expect(beforeEvents.length).toBeGreaterThanOrEqual(2);
+
+    // Warm sync with updated workflowMappings must make zero /attempts/1 or /jobs calls
+    requestedUrls.length = 0;
+    const second = await syncReleaseReliability(
+      {
+        repo: 'acme/cache-demo',
+        fetchFn: makeFetch(),
+        now: new Date('2026-12-27T11:00:00.000Z'),
+        config: {
+          reliability: {
+            workflowMappings: [
+              { workflow: 'publish-packages.yml', operation: 'promote', track: 'platform', channel: 'stable' },
+            ],
+          },
+        },
+      },
+      { repoRoot, db },
+    );
+
+    expect(second.ok).toBe(true);
+    expect(second.warnings).toEqual([]);
+    expect(requestedUrls.some((u) => u.includes('/attempts/1'))).toBe(false);
+    expect(requestedUrls.some((u) => u.includes('/jobs'))).toBe(false);
+
+    const afterLedger = await listReliabilityLedger({ repoRoot, db });
+    const exec = afterLedger.executions.find((e) => e.externalRunId === '600001');
+    expect(exec).toMatchObject({
+      operation: 'promote',
+      track: 'platform',
+      channel: 'stable',
+      attemptCount: 2,
+      finalOutcome: 'failure',
+      syncedAt: '2026-12-27T11:00:00.000Z',
+    });
+    const afterAttempts = afterLedger.attempts.filter((a) => a.externalRunId === '600001');
+    const afterEvents = afterLedger.events.filter((e) => e.externalRunId === '600001');
+    expect(afterAttempts).toEqual(beforeAttempts);
+    expect(afterEvents).toEqual(beforeEvents);
+    expect(afterLedger.lastSyncedAt).toBe('2026-12-27T11:00:00.000Z');
+  });
+
+  // case: S-462.2
+  it('fetches prior attempt and new attempt jobs when a cached completed run gets a new retry attempt', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+    let currentAttempt = 1;
+    const requestedUrls: string[] = [];
+
+    const mockFetch = async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+
+      if (urlStr.endsWith('/repos/acme/retry-demo/actions/workflows?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            total_count: 1,
+            workflows: [
+              { id: 202, name: 'Release train', path: '.github/workflows/release-train.yml', state: 'active' },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/repos/acme/retry-demo/actions/workflows/202/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 700002,
+                name: 'Release train',
+                path: '.github/workflows/release-train.yml',
+                status: 'completed',
+                conclusion: 'failure',
+                run_attempt: currentAttempt,
+                display_title: 'release v6.0.0',
+                html_url: 'https://github.com/acme/retry-demo/actions/runs/700002',
+                created_at: '2026-12-27T09:00:00.000Z',
+                run_started_at: currentAttempt === 1 ? '2026-12-27T09:00:05.000Z' : '2026-12-27T09:10:00.000Z',
+                updated_at: currentAttempt === 1 ? '2026-12-27T09:04:00.000Z' : '2026-12-27T09:14:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/retry-demo/actions/runs/700002/attempts/1')) {
+        return new Response(
+          JSON.stringify({
+            id: 700002,
+            run_attempt: 1,
+            status: 'completed',
+            conclusion: 'failure',
+            created_at: '2026-12-27T09:00:00.000Z',
+            run_started_at: '2026-12-27T09:00:05.000Z',
+            updated_at: '2026-12-27T09:04:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/retry-demo/actions/runs/700002/attempts/1/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                name: 'Stage',
+                status: 'completed',
+                conclusion: 'failure',
+                steps: [{ name: 'Upload artifact', conclusion: 'failure' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/retry-demo/actions/runs/700002/attempts/2/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                name: 'Promote',
+                status: 'completed',
+                conclusion: 'failure',
+                steps: [{ name: 'Verify smoke', conclusion: 'failure' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response('unexpected url', { status: 404 });
+    };
+
+    // First sync stores attempt 1 completed
+    await syncReleaseReliability(
+      { repo: 'acme/retry-demo', fetchFn: mockFetch, now: new Date('2026-12-27T09:05:00.000Z') },
+      { repoRoot, db },
+    );
+
+    // GitHub now reports retry attempt 2
+    currentAttempt = 2;
+    requestedUrls.length = 0;
+    const second = await syncReleaseReliability(
+      { repo: 'acme/retry-demo', fetchFn: mockFetch, now: new Date('2026-12-27T09:20:00.000Z') },
+      { repoRoot, db },
+    );
+
+    expect(second.ok).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/actions/runs/700002/attempts/1'))).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/actions/runs/700002/attempts/2/jobs?per_page=100'))).toBe(true);
+
+    const ledger = await listReliabilityLedger({ repoRoot, db });
+    const exec = ledger.executions.find((e) => e.externalRunId === '700002');
+    expect(exec?.attemptCount).toBe(2);
+    const attempts = ledger.attempts
+      .filter((a) => a.externalRunId === '700002')
+      .sort((a, b) => a.attempt - b.attempt);
+    expect(attempts.map((a) => a.attempt)).toEqual([1, 2]);
+  });
+
+  // case: S-462.2
+  it('stops fetching job details and emits one non-fatal warning when timeBudgetMs is exceeded', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+    const requestedUrls: string[] = [];
+
+    const mockFetch = async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      // Ensure deadline expires before job-detail workers run
+      if (urlStr.endsWith('/actions/workflows?per_page=100')) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return new Response(
+          JSON.stringify({
+            total_count: 1,
+            workflows: [
+              { id: 303, name: 'Publish packages', path: '.github/workflows/publish.yml', state: 'active' },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/actions/workflows/303/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 800001,
+                name: 'Publish packages',
+                path: '.github/workflows/publish.yml',
+                status: 'completed',
+                conclusion: 'failure',
+                run_attempt: 1,
+                created_at: '2026-12-27T10:00:00.000Z',
+                run_started_at: '2026-12-27T10:00:05.000Z',
+                updated_at: '2026-12-27T10:02:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+    };
+
+    const result = await syncReleaseReliability(
+      {
+        repo: 'acme/budget-demo',
+        timeBudgetMs: 10,
+        fetchFn: mockFetch,
+        now: new Date('2026-12-27T12:00:00.000Z'),
+      },
+      { repoRoot, db },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/jobs'))).toBe(false);
+    expect(result.warnings).toContain(
+      'Reached sync time budget; remaining failed run job details will backfill on next sync.',
+    );
+  });
 });

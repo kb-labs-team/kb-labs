@@ -1,29 +1,15 @@
 /**
- * Dedicated Versions & Channels page (`/p/release/versions`).
- * Repo-wide read-first view: zero primary inverse CTAs, no workspace scope selector.
+ * Legacy `/p/release/versions` redirect — keeps old bookmarks and `?promote=`
+ * deep links working cleanly after unifying Versions into `/p/release`.
  */
 
 import * as React from 'react';
-import { UIPage, UIPageHeader, usePluginI18n } from '@kb-labs/sdk/studio';
-import { VersionsTab } from '../components/VersionsTab';
-import './ReleasePage.css';
+import { Navigate, useSearchParams } from 'react-router-dom';
 
 function VersionsPage() {
-  const { t } = usePluginI18n('@kb-labs/release');
-
-  return (
-    <UIPage width="wide">
-      <UIPageHeader
-        title={t('page.versions.title', undefined, 'Versions')}
-        description={t(
-          'page.versions.description',
-          undefined,
-          'Published registry & GitHub snapshot, smoke status, and promotion controls',
-        )}
-      />
-      <VersionsTab />
-    </UIPage>
-  );
+  const [searchParams] = useSearchParams();
+  const qs = searchParams.toString();
+  return <Navigate to={qs ? `/p/release?${qs}` : '/p/release'} replace />;
 }
 
 export default VersionsPage;

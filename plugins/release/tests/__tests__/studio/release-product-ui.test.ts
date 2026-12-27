@@ -242,7 +242,7 @@ describe('Release Manager product UI logic', () => {
     });
   });
 
-  it('merges history entries with published version metadata and filters by channel', () => {
+  it('merges history entries with published version metadata, adds version-only entries, and filters by channel', () => {
     const merged = mergeTimelineEntries(SAMPLE_HISTORY, SAMPLE_VERSIONS);
     const stableEntry = merged.find((e) => e.version === '2.120.1');
     expect(stableEntry?.commitSha).toBe('1234567890abcdef1234567890abcdef12345678');
@@ -253,6 +253,22 @@ describe('Release Manager product UI logic', () => {
     expect(filterTimelineEntries(merged, 'stable')).toHaveLength(1);
     expect(filterTimelineEntries(merged, 'canary')).toHaveLength(1);
     expect(filterTimelineEntries(merged, 'other')).toHaveLength(1);
+
+    const extraVersion: PublishedVersionRecord = {
+      version: '2.125.0-canary.abc1234',
+      channel: 'canary',
+      scope: 'platform',
+      smokeStatus: 'passed',
+      publishedAt: '2026-12-27T10:00:00.000Z',
+      syncedAt: '2026-12-27T10:05:00.000Z',
+      artifacts: { npm: true, images: true },
+    };
+    const mergedWithExtra = mergeTimelineEntries(SAMPLE_HISTORY, [...SAMPLE_VERSIONS, extraVersion]);
+    expect(mergedWithExtra).toHaveLength(4);
+    expect(mergedWithExtra[0]?.id).toBe('version-2.125.0-canary.abc1234');
+    expect(mergedWithExtra[0]?.artifacts).toEqual(['npm', 'GHCR']);
+    expect(mergedWithExtra[0]?.smokeStatus).toBe('passed');
+    expect(filterTimelineEntries(mergedWithExtra, 'canary')).toHaveLength(2);
   });
 
   it('parses markdown changelog into readable groups and detects breaking changes', () => {

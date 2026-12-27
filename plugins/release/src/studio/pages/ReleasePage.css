@@ -448,17 +448,34 @@
 
 .kb-rel-drawer-clamped .ant-drawer-content-wrapper {
   max-width: 100vw !important;
-  background: var(--bg-primary) !important;
+  background: var(--bg-secondary) !important;
+  background-color: var(--bg-secondary) !important;
+  opacity: 1 !important;
 }
 
+.kb-rel-drawer-surface,
+.kb-rel-drawer-surface.ant-drawer-content,
+.kb-rel-drawer-surface .ant-drawer-wrapper-body,
+.kb-rel-drawer-surface .ant-drawer-header,
+.kb-rel-drawer-surface .ant-drawer-body,
 .kb-rel-drawer-clamped .ant-drawer-section,
 .kb-rel-drawer-clamped .ant-drawer-wrapper-body,
 .kb-rel-drawer-clamped .ant-drawer-content,
 .kb-rel-drawer-clamped .ant-drawer-header,
 .kb-rel-drawer-clamped .ant-drawer-body {
-  background: var(--bg-primary) !important;
+  background: var(--bg-secondary) !important;
+  background-color: var(--bg-secondary) !important;
   opacity: 1 !important;
   backdrop-filter: none !important;
+}
+
+.kb-rel-drawer-surface.ant-drawer-content {
+  border-left: 1px solid var(--border-hairline-strong);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.16);
+}
+
+.kb-rel-drawer-clamped .ant-drawer-mask {
+  background: rgba(9, 10, 14, 0.45) !important;
 }
 
 .kb-rel-drawer-clamped .ant-drawer-close {
@@ -986,4 +1003,113 @@
   gap: 6px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.kb-rel-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kb-rel-row-shell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 16px;
+}
+
+.kb-rel-row-shell .kb-rel-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kb-rel-row-shell--compact {
+  flex-direction: column;
+  align-items: stretch;
+  padding-right: 0;
+}
+
+.kb-rel-row-shell--compact .kb-rel-row-actions {
+  padding: 0 16px 12px;
+}
+
+.kb-rel-prepare-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+/* ── Shape-matched loading skeletons (zero generic line blocks) ────────────── */
+
+@keyframes kb-rel-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.kb-rel-skel {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--bg-tertiary) 25%,
+    var(--bg-hover) 50%,
+    var(--bg-tertiary) 75%
+  );
+  background-size: 200% 100%;
+  animation: kb-rel-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-rel-skel {
+    animation: none;
+    background: var(--bg-tertiary);
+  }
+}
+
+.kb-rel-skel--pill {
+  border-radius: 999px;
+}
+
+.kb-rel-skel--circle {
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kb-rel-skel--input {
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+}
+
+.kb-rel-skel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.kb-rel-skel-row:last-child {
+  border-bottom: none;
+}
+
+.kb-rel-skel-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-rel-skel-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }

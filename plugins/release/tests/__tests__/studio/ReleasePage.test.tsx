@@ -16,8 +16,11 @@ vi.mock('@kb-labs/sdk/studio', () => ({
     t: (_key: string, _params?: Record<string, unknown>, fallback?: string) => fallback ?? _key,
   }),
   useData: () => ({ data: undefined, isLoading: false }),
+  useMutateData: () => ({ mutateAsync: vi.fn() }),
+  useAsyncAction: () => ({ run: vi.fn(), isPending: false, error: null }),
   UIButton: ({ children, variant }: { children?: React.ReactNode; variant?: string }) =>
     React.createElement('button', { type: 'button', 'data-variant': variant ?? 'default' }, children),
+  UIIcon: ({ name }: { name: string }) => React.createElement('span', { 'data-icon': name }),
   UIPage: ({ width, children }: { width?: string; children?: React.ReactNode }) =>
     React.createElement('main', { 'data-width': width }, children),
   UIPageHeader: ({
@@ -30,8 +33,6 @@ vi.mock('@kb-labs/sdk/studio', () => ({
     actions?: React.ReactNode;
   }) =>
     React.createElement('header', null, React.createElement('h1', null, title), description, actions),
-  UISelect: ({ placeholder }: { placeholder?: string }) =>
-    React.createElement('div', { 'data-ui': 'scope-select' }, placeholder),
 }));
 
 vi.mock('../../../src/studio/components/OverviewTab.js', () => ({
@@ -41,12 +42,13 @@ vi.mock('../../../src/studio/components/OverviewTab.js', () => ({
 import ReleasePage from '../../../src/studio/pages/ReleasePage.js';
 
 describe('ReleasePage (S-462.4)', () => {
-  it('renders wide Overview page with scope selector and Prepare release button', () => {
+  it('renders unified wide Releases page with single Sync button, New release button, and no scope dropdown', () => {
     mockSearchParams = new URLSearchParams();
     const html = renderToStaticMarkup(React.createElement(ReleasePage));
     expect(html).toContain('data-width="wide"');
-    expect(html).toContain('data-ui="scope-select"');
-    expect(html).toContain('Prepare release');
+    expect(html).not.toContain('data-ui="scope-select"');
+    expect(html).toContain('Sync');
+    expect(html).toContain('New release');
     expect(html).toContain('data-ui="overview-tab"');
   });
 
@@ -63,7 +65,7 @@ describe('ReleasePage (S-462.4)', () => {
     );
     mockSearchParams = new URLSearchParams('tab=versions&promote=2.0.0-canary.1');
     expect(renderToStaticMarkup(React.createElement(ReleasePage))).toContain(
-      'data-navigate="/p/release/versions?promote=2.0.0-canary.1"',
+      'data-navigate="/p/release?promote=2.0.0-canary.1"',
     );
   });
 });

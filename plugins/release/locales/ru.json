@@ -8,7 +8,7 @@
     },
     "pages": {
       "release.overview": {
-        "title": "Обзор"
+        "title": "Релизы"
       },
       "release.versions": {
         "title": "Версии"
@@ -29,8 +29,8 @@
         "shortLabel": "Релизы"
       },
       "release.overview": {
-        "label": "Обзор",
-        "shortLabel": "Обзор"
+        "label": "Релизы",
+        "shortLabel": "Релизы"
       },
       "release.versions": {
         "label": "Версии",
@@ -64,12 +64,17 @@
     "common.retry": "Повторить",
     "common.showAll": "Показать все ({count})",
     "common.showLess": "Свернуть",
+    "common.loading": "Загрузка",
     "status.success": "Опубликовано",
     "status.failed": "Ошибка",
     "page.title": "Релизы",
     "page.description": "Состояние каналов, изменения и подтверждение релизов",
     "page.scopePlaceholder": "Область",
     "page.cta.prepare": "Подготовить релиз",
+    "page.cta.newRelease": "Новый релиз",
+    "releases.sync": "Обновить",
+    "releases.syncSuccess": "Обновлено версий: {versions}, запусков: {runs}",
+    "releases.syncPartialSuccess": "Релизы обновлены",
     "page.tabs.overview": "Обзор",
     "page.tabs.versions": "Версии",
     "page.tabs.reliability": "Надёжность",
@@ -80,6 +85,11 @@
     "page.flowMode.train": "Release Train",
     "page.flowMode.legacy": "Сборка пакетов",
     "page.prepare.title": "Подготовка релиза",
+    "page.prepare.newTitle": "Новый релиз",
+    "page.prepare.legacyTitle": "Релиз пакета",
+    "page.prepare.backToReleases": "Релизы",
+    "page.prepare.switchToLegacy": "Нужен старый сценарий для одного пакета?",
+    "page.prepare.switchToTrain": "Вернуться к Release Train",
     "page.prepare.subtitle": "Выберите область, проверьте изменения, выполните репетицию и подтвердите выпуск.",
     "page.prepare.advancedToggle": "Сменить сценарий",
     "page.scope.packageName": "Имя пакета",
@@ -389,7 +399,13 @@
     "train.steps.scope.title": "Канал",
     "train.steps.scope.description": "Выбор канала, версии и расширений",
     "train.steps.plan.title": "План",
-    "train.steps.plan.description": "Треки и флаги совместимости",
+    "train.steps.plan.description": "Канал и целевая версия",
+    "train.steps.verify.title": "Проверка",
+    "train.steps.verify.description": "Треки, Changelog и репетиция",
+    "train.steps.ship.title": "Подтверждение и запуск",
+    "train.steps.ship.description": "Подтверждение, запуск и откат",
+    "train.verify.continueToShip": "Перейти к запуску",
+    "train.ship.backToApproval": "К сводке подтверждения",
     "train.steps.changelog.title": "Changelog",
     "train.steps.changelog.description": "Заметки и проверка совместимости",
     "train.steps.rehearsal.title": "Репетиция",
@@ -703,7 +719,7 @@
     "reliability.drawer.tech.repo": "Репозиторий",
     "reliability.drawer.tech.workflow": "Workflow",
     "page.overview.title": "Релизы",
-    "page.overview.description": "Состояние каналов, изменения и подтверждение релизов",
+    "page.overview.description": "Состояние каналов, версии и подтверждение релизов",
     "page.versions.title": "Версии",
     "page.versions.description": "Снимок опубликованных версий из Registry и GitHub, smoke-проверки и продвижение",
     "page.reliability.title": "Надёжность",
@@ -712,7 +728,7 @@
     "page.settings.description": "Репозиторий, соответствие Workflow и треков, правила каналов и политика надёжности",
     "page.tabs.settings": "Настройки",
     "nav.ariaLabel": "Навигация по релизам",
-    "nav.syncAria": "Обновить данные надёжности",
+    "nav.syncAria": "Обновить релизы и надёжность",
     "nav.status.loading": "Релизы",
     "nav.status.insufficient": "Мало данных (n={count})",
     "nav.status.degraded": "Сбои · {value}",
@@ -753,8 +769,12 @@
     "settings.readiness.githubAuth": "Доступ к GitHub",
     "settings.readiness.database": "Хранилище БД",
     "settings.section.repo.title": "Репозиторий и синхронизация",
+    "settings.section.repoSimple.title": "Репозиторий",
     "settings.section.workflows.title": "Workflow и треки",
     "settings.section.channels.title": "Каналы и продвижение",
+    "settings.section.channelsSimple.title": "Каналы и подтверждения",
+    "settings.section.overrides.title": "Переопределения Workflow",
+    "settings.advanced.title": "Расширенные настройки",
     "settings.section.reliability.title": "Надёжность и повторы",
     "settings.section.checksFlows.title": "Проверки и потоки",
     "settings.repo.label": "Репозиторий",
