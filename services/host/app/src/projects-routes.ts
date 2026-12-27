@@ -124,12 +124,16 @@ export function buildHostPrincipalFromRequest(
       assurance: "none",
     };
   }
+  const isSecured =
+    process.env.KB_SECURED_MODE === "true" ||
+    process.env.KB_TOPOLOGY === "secured";
   const isLocalGatewayPrincipal =
-    !auth ||
-    (auth.type === "machine" &&
-      auth.userId === "local-admin" &&
-      auth.namespaceId === "local" &&
-      !auth.tokenId);
+    !isSecured &&
+    (!auth ||
+      (auth.type === "machine" &&
+        auth.userId === "local-admin" &&
+        auth.namespaceId === "local" &&
+        !auth.tokenId));
   if (isLocalGatewayPrincipal) {
     return {
       kind: "local",
@@ -137,6 +141,14 @@ export function buildHostPrincipalFromRequest(
       userId: "local-admin",
       tenantId: auth?.namespaceId ?? fallbackTenantId,
       assurance: "owner-reauthenticated",
+    };
+  }
+  if (!auth) {
+    return {
+      kind: "machine",
+      machineId: "",
+      tenantId: fallbackTenantId,
+      allowedPermissions: [],
     };
   }
   if (auth.source === "proxy-session") {

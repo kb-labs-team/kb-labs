@@ -69,19 +69,30 @@ export function extractCallerActorId(principal: AuthenticatedPrincipal): string 
   switch (principal.kind) {
     case 'human':
     case 'proxy-session':
-      return principal.userId;
-    case 'pat':
-      return `pat:${principal.tokenId}:${principal.ownerUserId}`;
-    case 'platform-app':
-      return `app:${principal.appId}`;
-    case 'host-runner':
-      return `host:${principal.hostId}`;
-    case 'automation':
-      return `automation:${principal.automationId}`;
-    case 'machine':
-      return `machine:${principal.machineId}`;
+      return principal.userId.trim();
+    case 'pat': {
+      const tokenId = principal.tokenId.trim();
+      const ownerUserId = principal.ownerUserId.trim();
+      return tokenId && ownerUserId ? `pat:${tokenId}:${ownerUserId}` : '';
+    }
+    case 'platform-app': {
+      const appId = principal.appId.trim();
+      return appId ? `app:${appId}` : '';
+    }
+    case 'host-runner': {
+      const hostId = principal.hostId.trim();
+      return hostId ? `host:${hostId}` : '';
+    }
+    case 'automation': {
+      const automationId = principal.automationId.trim();
+      return automationId ? `automation:${automationId}` : '';
+    }
+    case 'machine': {
+      const machineId = principal.machineId.trim();
+      return machineId ? `machine:${machineId}` : '';
+    }
     case 'local':
-      return principal.userId ?? principal.principalId;
+      return (principal.userId ?? principal.principalId).trim();
   }
 }
 
