@@ -667,7 +667,7 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
     await perActorOAuth.startAuthorization(makeInput("t1", "alice"));
     const hitsBeforeActorCap = discoveryHits;
     await expect(perActorOAuth.startAuthorization(makeInput("t1", "alice"))).rejects.toMatchObject({
-      code: "KB_MCP_OAUTH_RATE_LIMITED",
+      code: "KB_RUNTIME_RATE_LIMITED",
     });
     expect(discoveryHits).toBe(hitsBeforeActorCap);
 
@@ -691,7 +691,7 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
     await perTenantOAuth.startAuthorization(makeInput("t1", "bob"));
     const hitsBeforeTenantCap = discoveryHits;
     await expect(perTenantOAuth.startAuthorization(makeInput("t1", "carol"))).rejects.toMatchObject({
-      code: "KB_MCP_OAUTH_RATE_LIMITED",
+      code: "KB_RUNTIME_RATE_LIMITED",
     });
     expect(discoveryHits).toBe(hitsBeforeTenantCap);
 
@@ -708,7 +708,7 @@ describe("McpOAuthService (ADR-0069 / S-437)", () => {
     await totalOAuth.startAuthorization(makeInput("t2", "bob"));
     const hitsBeforeTotalCap = discoveryHits;
     await expect(totalOAuth.startAuthorization(makeInput("t3", "carol"))).rejects.toMatchObject({
-      code: "KB_MCP_OAUTH_RATE_LIMITED",
+      code: "KB_RUNTIME_RATE_LIMITED",
     });
     expect(discoveryHits).toBe(hitsBeforeTotalCap);
   });

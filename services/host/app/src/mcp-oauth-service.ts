@@ -109,7 +109,7 @@ export class McpOAuthError extends Error {
     | "KB_MCP_OAUTH_EXCHANGE_FAILED"
     | "KB_MCP_OAUTH_CLIENT_FAILED"
     | "KB_MCP_OAUTH_UNAUTHORIZED"
-    | "KB_MCP_OAUTH_RATE_LIMITED";
+    | "KB_RUNTIME_RATE_LIMITED";
 
   constructor(code: McpOAuthError["code"], message: string) {
     super(message);
@@ -488,7 +488,7 @@ export class McpOAuthService {
 
     if (this.states.size >= maxTotal) {
       throw new McpOAuthError(
-        "KB_MCP_OAUTH_RATE_LIMITED",
+        "KB_RUNTIME_RATE_LIMITED",
         "Too many pending OAuth authorization requests. Please wait and try again.",
       );
     }
@@ -505,13 +505,13 @@ export class McpOAuthService {
     }
     if (actorCount >= maxPerActor) {
       throw new McpOAuthError(
-        "KB_MCP_OAUTH_RATE_LIMITED",
+        "KB_RUNTIME_RATE_LIMITED",
         "Too many pending OAuth authorization requests for this user. Please wait and try again.",
       );
     }
     if (tenantCount >= maxPerTenant) {
       throw new McpOAuthError(
-        "KB_MCP_OAUTH_RATE_LIMITED",
+        "KB_RUNTIME_RATE_LIMITED",
         "Too many pending OAuth authorization requests for this tenant. Please wait and try again.",
       );
     }
