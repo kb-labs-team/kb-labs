@@ -130,8 +130,69 @@ describe('StateBroker durability', () => {
       await writeFile(journal, `${records[0]}\n{"version":1,"operation":\n${records[1]}\n`, 'utf8');
       const restarted = await AppendOnlyJournalStateBroker.open(root);
       expect(restarted.journalWasCorrupt).toBe(true);
+      expect(restarted.journalCorruptionKind).toBe('CORRUPT_RECORD');
       await expect(restarted.get('prefix')).resolves.toBe('kept');
       await expect(restarted.get('later')).resolves.toBeNull();
+      expect((await readFile(journal, 'utf8')).trimEnd().split('\n')).toHaveLength(1);
+      await restarted.stop();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-280.11
+  it('refuses unsupported future journal record versions without truncating the file and releases the writer lock', async () => {
+    for (const futureVersion of [2, '2'] as const) {
+      const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-future-version-'));
+      const journal = path.join(root, 'state-broker', 'journal.jsonl');
+      const lockPath = `${journal}.lock`;
+      try {
+        const first = await AppendOnlyJournalStateBroker.open(root);
+        await first.set('prefix', 'kept', 60_000);
+        await first.stop();
+
+        const existing = await readFile(journal, 'utf8');
+        const futureRecord = JSON.stringify({
+          version: futureVersion,
+          operation: 'set',
+          key: 'future',
+          value: { ok: true },
+          expiresAt: 9999999999999,
+        });
+        await writeFile(journal, `${existing}${futureRecord}\n`, 'utf8');
+        const beforeBytes = await readFile(journal);
+
+        await expect(AppendOnlyJournalStateBroker.open(root)).rejects.toMatchObject({
+          name: 'UnsupportedJournalFormatError',
+          code: 'UNSUPPORTED_FORMAT',
+          observedVersion: futureVersion,
+        });
+
+        const afterBytes = await readFile(journal);
+        expect(Buffer.compare(afterBytes, beforeBytes)).toBe(0);
+        await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  // case: S-280.7
+  it('classifies an incomplete final record as TORN_TAIL and truncates to the verified prefix', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-torn-tail-'));
+    const journal = path.join(root, 'state-broker', 'journal.jsonl');
+    try {
+      const first = await AppendOnlyJournalStateBroker.open(root);
+      await first.set('prefix', 'kept', 60_000);
+      await first.stop();
+
+      const existing = await readFile(journal, 'utf8');
+      await writeFile(journal, `${existing}{"version":1,"operation":"set","key":"partial"`, 'utf8');
+      const restarted = await AppendOnlyJournalStateBroker.open(root);
+      expect(restarted.journalWasCorrupt).toBe(true);
+      expect(restarted.journalCorruptionKind).toBe('TORN_TAIL');
+      await expect(restarted.get('prefix')).resolves.toBe('kept');
+      await expect(restarted.get('partial')).resolves.toBeNull();
       expect((await readFile(journal, 'utf8')).trimEnd().split('\n')).toHaveLength(1);
       await restarted.stop();
     } finally {
