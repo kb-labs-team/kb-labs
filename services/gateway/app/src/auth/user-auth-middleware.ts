@@ -85,6 +85,20 @@ function isUnifiedPdp(pdp: IPolicyDecisionPoint | null | undefined): pdp is Unif
   return Boolean(pdp && 'enumerateScopedPermissions' in pdp && typeof pdp.enumerateScopedPermissions === 'function');
 }
 
+function resolveEffectiveRequestProto(request: FastifyRequest): 'http' | 'https' {
+  if (request.protocol === 'https') {
+    return 'https';
+  }
+  const forwarded = request.headers['x-forwarded-proto'];
+  if (typeof forwarded === 'string') {
+    const first = forwarded.split(',')[0]?.trim().toLowerCase();
+    if (first === 'https') {
+      return 'https';
+    }
+  }
+  return 'http';
+}
+
 export function hasDuplicateAuthorizationHeader(rawHeaders?: readonly string[]): boolean {
   if (!rawHeaders || rawHeaders.length === 0) {
     return false;
@@ -305,7 +319,7 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
           const hostHeader = typeof request.headers.host === 'string' ? request.headers.host : undefined;
           const resolvedTenant = deps.tenantResolver.resolve(hostHeader);
           const tenantId = resolvedTenant ?? deps.bootstrapTenantId ?? 'default';
-          const proto = request.protocol === 'https' ? 'https' : 'http';
+          const proto = resolveEffectiveRequestProto(request);
           const expectedOrigin = `${proto}://${hostHeader ?? 'localhost'}`;
           const csrfHeader =
             typeof request.headers['x-csrf-token'] === 'string'
@@ -539,7 +553,7 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
     if (originHeader !== undefined) {
       if (typeof hostHeader === 'string') {
         try {
-          const expected = new URL(`${request.protocol}://${hostHeader}`).origin;
+          const expected = new URL(`${resolveEffectiveRequestProto(request)}://${hostHeader}`).origin;
           originMatches = originHeader === expected;
         } catch {
           originMatches = false;

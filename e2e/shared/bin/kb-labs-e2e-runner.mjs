@@ -27,6 +27,7 @@
  */
 
 import { readdir, access, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDiagnosticCollector } from './diagnostics.mjs';
 
@@ -48,6 +49,62 @@ async function pathExists(p) {
   } catch {
     return false;
   }
+}
+
+async function seedProjectAuthState() {
+  if (!process.env.KB_PROJECT_ID) {
+    return {};
+  }
+  const gateway = (process.env.GATEWAY_URL || 'http://localhost:4000').replace(/\/+$/, '');
+  const email = process.env.GATEWAY_BOOTSTRAP_ADMIN_EMAIL || 'admin@e2e.test';
+  const password = process.env.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD || 'E2eBootstrapPass1!';
+  const tenantId = process.env.GATEWAY_BOOTSTRAP_TENANT_ID || 'kblabs-cloud';
+  const res = await fetch(`${gateway}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password, tenantId }),
+  });
+  if (!res.ok) {
+    throw new Error(`[e2e-runner] project auth login failed: ${res.status} ${await res.text()}`);
+  }
+  const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  const gatewayUrl = new URL(gateway);
+  const cookies = [];
+  let csrfValue = '';
+  for (const header of setCookies) {
+    const [pair, ...attrs] = header.split(';');
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const name = pair.slice(0, eq).trim();
+    const value = pair.slice(eq + 1).trim();
+    let cookiePath = '/';
+    let httpOnly = false;
+    let secure = false;
+    let sameSite = 'Lax';
+    let expires = -1;
+    for (const rawAttr of attrs) {
+      const attr = rawAttr.trim();
+      const lower = attr.toLowerCase();
+      if (lower === 'httponly') httpOnly = true;
+      else if (lower === 'secure') secure = true;
+      else if (lower.startsWith('path=')) cookiePath = attr.slice(5).trim() || '/';
+      else if (lower.startsWith('samesite=')) {
+        const s = attr.slice(9).trim().toLowerCase();
+        sameSite = s === 'strict' ? 'Strict' : s === 'none' ? 'None' : 'Lax';
+      } else if (lower.startsWith('max-age=')) {
+        const secs = Number(attr.slice(8).trim());
+        if (Number.isFinite(secs)) expires = Math.floor(Date.now() / 1000) + secs;
+      }
+    }
+    if (name === 'kb_csrf') csrfValue = decodeURIComponent(value);
+    cookies.push({ name, value, domain: gatewayUrl.hostname, path: cookiePath, expires, httpOnly, secure, sameSite });
+  }
+  const statePath = path.join(tmpdir(), 'kb-e2e-project-auth-state.json');
+  await writeFile(statePath, JSON.stringify({ cookies, origins: [] }, null, 2));
+  return {
+    KB_E2E_PROJECT_AUTH_SEEDED: '1',
+    ...(csrfValue ? { KB_E2E_CSRF_TOKEN: csrfValue } : {}),
+  };
 }
 
 async function listScenarios() {
@@ -119,9 +176,19 @@ async function main() {
       continue;
     }
 
+    const authEnv = await seedProjectAuthState().catch((err) => {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      return null;
+    });
+    if (authEnv === null) {
+      results.push({ name, status: 'apply-failed', exit: 1 });
+      await collector.finalize({ status: 'failed', failurePhase: 'setup', failureKind: 'auth-seed' });
+      continue;
+    }
+
     // Pass the cases dir as a positional filter to playwright. The domain's
     // playwright.config.ts has testDir: './scenarios' so the dir is covered.
-    const test = await collector.runCommand('npx', ['playwright', 'test', casesDir], `run cases for "${name}"`, CWD, diagnosticEnv);
+    const test = await collector.runCommand('npx', ['playwright', 'test', casesDir], `run cases for "${name}"`, CWD, { ...diagnosticEnv, ...authEnv });
     const testCode = test.code;
     results.push({ name, status: testCode === 0 ? 'pass' : 'fail', exit: testCode });
     await collector.finalize({ status: testCode === 0 ? 'passed' : 'failed', failurePhase: testCode === 0 ? undefined : 'test', failureKind: testCode === 0 ? undefined : 'test-failure' });

@@ -1064,7 +1064,13 @@ describe("kb-host project routing", () => {
       const memberId = (await readUxSuccessResult<{ userId: string }>(memberProfile)).userId;
       const memberMcp = await running.fetchGateway(`/api/v1/projects/${project.id}/mcp`, {
         method: "POST",
-        headers: { cookie: memberCookie, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        headers: {
+          origin: `http://127.0.0.1:${running.gatewayPort}`,
+          cookie: memberCookie,
+          "x-csrf-token": csrfCookie(activation),
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
         body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/list", params: {} }),
       });
       expect(memberMcp.status).toBe(200);
@@ -1080,7 +1086,12 @@ describe("kb-host project routing", () => {
       expect(disabled.status).toBe(200);
       const disabledMcp = await running.fetchGateway(`/api/v1/projects/${project.id}/mcp`, {
         method: "POST",
-        headers: { cookie: memberCookie, "content-type": "application/json" },
+        headers: {
+          origin: `http://127.0.0.1:${running.gatewayPort}`,
+          cookie: memberCookie,
+          "x-csrf-token": csrfCookie(activation),
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ jsonrpc: "2.0", id: 6, method: "tools/list", params: {} }),
       });
       expect(disabledMcp.status).toBe(401);
