@@ -117,6 +117,7 @@ export {
   ContainerProviderUnavailableError,
 } from './isolated-backend.js';
 export { StdioExecutionTransport } from './backends/stdio-execution-transport.js';
+export { RemoteBackend, type RemoteBackendOptions } from './backends/remote.js';
 export {
   assertContainerNetworkPermissionsSupported,
   createContainerExecutionSpec,

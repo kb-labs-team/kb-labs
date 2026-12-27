@@ -1129,7 +1129,7 @@ export async function initPlatform(
         // ── Standard mode + Workspace Agent routing ──
         // Local backend (in-process/worker-pool) with workspace-agent dispatch via Gateway.
         const { createIsolatedExecutionBackend } = await import('@kb-labs/plugin-execution-factory/construct');
-        const { GatewayHostResolver, GatewayDispatchTransport } = await import('@kb-labs/gateway-core');
+        const { GatewayHostResolver, GatewayDispatchTransport } = await import('@kb-labs/plugin-execution');
 
         const agentCfg = execution.workspaceAgent;
         const { gatewayUrl, dispatchEndpoint } = getHostGatewayAddresses();

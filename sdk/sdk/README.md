@@ -18,7 +18,13 @@ pnpm add @kb-labs/sdk
 | `@kb-labs/sdk/hooks` | Platform runtime hooks (`use*`) |
 | `@kb-labs/sdk/contracts` | Stable contracts and manifest/runtime contract helpers |
 | `@kb-labs/sdk/types` | Type-only entry point for contracts and SDK integration types |
-| `@kb-labs/sdk/testing` | Mock builders for unit testing |
+| `@kb-labs/sdk/testing` | Mock builders for unit testing *(via optional `@kb-labs/sdk-testing`)* |
+| `@kb-labs/sdk/studio` | Studio UI kit & hooks *(via optional `@kb-labs/studio-sdk`)* |
+| `@kb-labs/sdk/studio/catalog` | Studio catalog helpers *(via optional `@kb-labs/studio-sdk`)* |
+| `@kb-labs/sdk/studio-canvas` | Studio graph canvas *(via optional `@kb-labs/studio-sdk`)* |
+| `@kb-labs/sdk/studio-build` | Studio Rspack/MF build config *(via optional `@kb-labs/sdk-studio-build`)* |
+
+> **Optional dependency closure:** `@kb-labs/sdk` declares `@kb-labs/sdk-testing`, `@kb-labs/studio-sdk`, and `@kb-labs/sdk-studio-build` under `optionalDependencies`. Installing with `npm install --omit=optional` keeps the runtime SDK closure lean (without Vitest, React, or Rspack). The compatibility subpaths above require installing without `--omit=optional`.
 
 ## Quick Start
 

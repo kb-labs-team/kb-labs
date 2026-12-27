@@ -11,9 +11,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import { HostCallDispatcher, GatewayDispatchTransport } from '@kb-labs/gateway-core';
-import { RemoteBackend } from '../backends/remote.js';
-import type { ExecutionRequest } from '../types.js';
+import { GatewayDispatchTransport } from '@kb-labs/plugin-execution';
+import { RemoteBackend, type ExecutionRequest } from '@kb-labs/plugin-execution-factory';
+import { HostCallDispatcher } from '../index.js';
 
 const INTERNAL_SECRET = 'dispatch-integration-secret';
 

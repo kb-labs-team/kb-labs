@@ -38,6 +38,7 @@
     "@kb-labs/core-resource-broker": "workspace:*",
     "@kb-labs/core-workspace": "workspace:*",
     "@kb-labs/llm-router": "workspace:*",
+    "@kb-labs/plugin-execution": "workspace:*",
     "@kb-labs/plugin-execution-factory": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
     "zod": "^4.6.7"
@@ -62,9 +63,6 @@
     "platform",
     "runtime"
   ],
-  "optionalDependencies": {
-    "@kb-labs/gateway-core": "workspace:*"
-  },
   "publishConfig": {
     "access": "public"
   },

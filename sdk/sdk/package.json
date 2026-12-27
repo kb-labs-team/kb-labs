@@ -109,20 +109,15 @@
     "@kb-labs/shared-tool-kit": "workspace:*",
     "zod": "^4.6.7",
     "@kb-labs/core-resource-broker": "workspace:*",
-    "@kb-labs/core-runtime": "workspace:*",
     "@kb-labs/core-sys": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/shared-cli-ui": "workspace:*",
-    "@kb-labs/shared-command-kit": "workspace:*",
-    "@kb-labs/shared-testing": "workspace:*",
-    "@kb-labs/shared-testing-e2e": "workspace:*",
-    "@kb-labs/shared-testing-platform": "workspace:*",
-    "@kb-labs/studio-devtools": "workspace:*",
-    "@kb-labs/studio-event-bus": "workspace:*",
-    "@kb-labs/studio-hooks": "workspace:*",
-    "@kb-labs/studio-plugin-tools": "workspace:*",
-    "@kb-labs/studio-ui-core": "workspace:*",
-    "@kb-labs/studio-ui-kit": "workspace:*"
+    "@kb-labs/shared-command-kit": "workspace:*"
+  },
+  "optionalDependencies": {
+    "@kb-labs/sdk-studio-build": "workspace:*",
+    "@kb-labs/sdk-testing": "workspace:*",
+    "@kb-labs/studio-sdk": "workspace:*"
   },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",

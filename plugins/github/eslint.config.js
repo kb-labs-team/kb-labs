@@ -1,5 +1,5 @@
-import nodePreset from '@kb-labs/devkit/eslint/node.js';
+import pluginPreset from '@kb-labs/devkit/eslint/plugin.js';
 
 export default [
-  ...nodePreset,
+  ...pluginPreset,
 ];

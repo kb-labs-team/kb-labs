@@ -42,4 +42,4 @@ export {
   getAdapterStatusFor,
   type AdapterMode,
   type AdapterSlotStatus,
-} from '@kb-labs/core-runtime';
+} from '@kb-labs/core-platform';

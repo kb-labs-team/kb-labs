@@ -12,7 +12,7 @@ pnpm --filter @kb-labs/sdk docs:exports
 
 Source: `src/index.ts`
 
-Total exports: **294**
+Total exports: **317**
 
 | Export | Kind | From |
 |---|---|---|
@@ -20,9 +20,9 @@ Total exports: **294**
 | `ActionHandler` | `type` | `./command/index.js` |
 | `AdapterConfigError` | `value` | `@kb-labs/core-platform` |
 | `AdapterCredentialsMissingError` | `value` | `@kb-labs/core-platform` |
-| `AdapterMode` | `type` | `@kb-labs/core-runtime` |
+| `AdapterMode` | `type` | `@kb-labs/core-platform` |
 | `AdapterOperationError` | `value` | `@kb-labs/core-platform` |
-| `AdapterSlotStatus` | `type` | `@kb-labs/core-runtime` |
+| `AdapterSlotStatus` | `type` | `@kb-labs/core-platform` |
 | `AdapterUnavailableError` | `value` | `@kb-labs/core-platform` |
 | `ArrayFlagSchema` | `type` | `@kb-labs/shared-command-kit` |
 | `ArtifactInfo` | `type` | `@kb-labs/shared-cli-ui` |
@@ -76,9 +76,9 @@ Total exports: **294**
 | `defineRoute` | `value` | `./command/index.js` |
 | `defineWebhook` | `value` | `./command/index.js` |
 | `defineWebSocket` | `value` | `./command/index.js` |
-| `DegradedLevel` | `type` | `@kb-labs/core-runtime` |
-| `DegradedOptions` | `type` | `@kb-labs/core-runtime` |
-| `DegradedStatus` | `type` | `@kb-labs/core-runtime` |
+| `DegradedLevel` | `type` | `@kb-labs/core-platform` |
+| `DegradedOptions` | `type` | `@kb-labs/core-platform` |
+| `DegradedStatus` | `type` | `@kb-labs/core-platform` |
 | `DELETE` | `value` | `./manifest/index.js` |
 | `deriveProjectId` | `value` | `@kb-labs/core-project-registry` |
 | `DestructiveAction` | `type` | `@kb-labs/shared-cli-ui` |
@@ -126,12 +126,12 @@ Total exports: **294**
 | `fullEnvPreset` | `value` | `@kb-labs/perm-presets` |
 | `generateExamples` | `value` | `./manifest/index.js` |
 | `GET` | `value` | `./manifest/index.js` |
-| `getAdapterStatus` | `value` | `@kb-labs/core-runtime` |
-| `getAdapterStatusFor` | `value` | `@kb-labs/core-runtime` |
-| `getDegradedStatus` | `value` | `@kb-labs/core-runtime` |
+| `getAdapterStatus` | `value` | `@kb-labs/core-platform` |
+| `getAdapterStatusFor` | `value` | `@kb-labs/core-platform` |
+| `getDegradedStatus` | `value` | `@kb-labs/core-platform` |
 | `getHostServiceAddress` | `value` | `@kb-labs/core-platform` |
 | `getLLMTier` | `value` | `./hooks/index.js` |
-| `getMonitoringSnapshot` | `value` | `@kb-labs/core-runtime` |
+| `getMonitoringSnapshot` | `value` | `@kb-labs/core-platform` |
 | `gitWorkflowPreset` | `value` | `@kb-labs/perm-presets` |
 | `group` | `value` | `./manifest/index.js` |
 | `handleError` | `value` | `@kb-labs/shared-cli-ui` |
@@ -156,6 +156,7 @@ Total exports: **294**
 | `IKVStore` | `type` | `@kb-labs/core-platform` |
 | `ILLM` | `type` | `@kb-labs/core-platform` |
 | `ILogger` | `type` | `@kb-labs/core-platform` |
+| `IMcpClient` | `type` | `@kb-labs/core-platform` |
 | `IndexSpec` | `type` | `@kb-labs/core-platform` |
 | `InferFlags` | `type` | `@kb-labs/shared-command-kit` |
 | `infoResult` | `value` | `@kb-labs/shared-cli-ui` |
@@ -179,11 +180,14 @@ Total exports: **294**
 | `JobHandler` | `type` | `@kb-labs/shared-command-kit` |
 | `JobInput` | `type` | `@kb-labs/shared-command-kit` |
 | `kbPlatformPreset` | `value` | `@kb-labs/perm-presets` |
-| `ListData` | `type` | `@kb-labs/studio-ui-kit` |
-| `ListItem` | `type` | `@kb-labs/studio-ui-kit` |
+| `ListData` | `type` | `@kb-labs/studio-sdk` |
+| `ListItem` | `type` | `@kb-labs/studio-sdk` |
 | `llmAccessPreset` | `value` | `@kb-labs/perm-presets` |
+| `LLMCapabilityOptions` | `type` | `@kb-labs/core-platform` |
 | `LLMMessage` | `type` | `@kb-labs/core-platform` |
 | `LLMOptions` | `type` | `@kb-labs/core-platform` |
+| `LLMProtocolCapabilities` | `type` | `@kb-labs/core-platform` |
+| `LLMReasoningEffort` | `type` | `@kb-labs/core-platform` |
 | `LLMResponse` | `type` | `@kb-labs/core-platform` |
 | `LLMTier` | `type` | `./hooks/index.js` |
 | `LLMTool` | `type` | `@kb-labs/core-platform` |
@@ -192,16 +196,28 @@ Total exports: **294**
 | `LLMToolCallResponse` | `type` | `@kb-labs/core-platform` |
 | `Loader` | `type` | `@kb-labs/shared-cli-ui` |
 | `ManifestV3` | `type` | `./contracts/index.js` |
+| `McpChangeProposalInput` | `type` | `@kb-labs/core-platform` |
+| `McpClientScope` | `type` | `@kb-labs/core-platform` |
+| `McpProposalOperation` | `type` | `@kb-labs/core-platform` |
+| `McpProposalReceipt` | `type` | `@kb-labs/core-platform` |
+| `McpServerDefinitionInput` | `type` | `@kb-labs/core-platform` |
+| `McpServerSummary` | `type` | `@kb-labs/core-platform` |
+| `McpToolCallInput` | `type` | `@kb-labs/core-platform` |
+| `McpToolCallResult` | `type` | `@kb-labs/core-platform` |
+| `McpToolInfo` | `type` | `@kb-labs/core-platform` |
+| `McpToolPage` | `type` | `@kb-labs/core-platform` |
+| `McpToolSearchInput` | `type` | `@kb-labs/core-platform` |
 | `MemoryFeedbackStore` | `value` | `@kb-labs/core-platform` |
 | `MemoryHistoryStore` | `value` | `@kb-labs/core-platform` |
 | `mergeCliGroups` | `value` | `./manifest/index.js` |
 | `MessageBuilder` | `value` | `./command/index.js` |
 | `MessageRouter` | `value` | `./command/index.js` |
-| `MetricData` | `type` | `@kb-labs/studio-ui-kit` |
+| `MetricData` | `type` | `@kb-labs/studio-sdk` |
 | `metricsList` | `value` | `@kb-labs/shared-cli-ui` |
 | `minimalPreset` | `value` | `@kb-labs/perm-presets` |
-| `MonitoringOptions` | `type` | `@kb-labs/core-runtime` |
-| `MonitoringSnapshot` | `type` | `@kb-labs/core-runtime` |
+| `MonitoringOptions` | `type` | `@kb-labs/core-platform` |
+| `MonitoringSnapshot` | `type` | `@kb-labs/core-platform` |
+| `normalizeStudioNavigationSection` | `value` | `@kb-labs/plugin-contracts/studio-navigation` |
 | `NotificationAudience` | `type` | `@kb-labs/core-platform` |
 | `NotificationCapability` | `type` | `@kb-labs/core-platform` |
 | `NotificationEvent` | `type` | `@kb-labs/core-platform` |
@@ -249,8 +265,8 @@ Total exports: **294**
 | `SectionContent` | `type` | `@kb-labs/shared-cli-ui` |
 | `sectionHeader` | `value` | `@kb-labs/shared-cli-ui` |
 | `SectionItem` | `type` | `@kb-labs/shared-cli-ui` |
-| `SelectData` | `type` | `@kb-labs/studio-ui-kit` |
-| `SelectOptionItem` | `type` | `@kb-labs/studio-ui-kit` |
+| `SelectData` | `type` | `@kb-labs/studio-sdk` |
+| `SelectOptionItem` | `type` | `@kb-labs/studio-sdk` |
 | `SemVer` | `type` | `./manifest/index.js` |
 | `ServiceConnectionInfo` | `type` | `@kb-labs/core-platform` |
 | `ServiceListenAddress` | `type` | `@kb-labs/core-platform` |
@@ -266,12 +282,15 @@ Total exports: **294**
 | `SignalOpts` | `type` | `@kb-labs/core-platform` |
 | `statusLine` | `value` | `@kb-labs/shared-cli-ui` |
 | `StringFlagSchema` | `type` | `@kb-labs/shared-command-kit` |
+| `STUDIO_NAVIGATION_SECTIONS` | `value` | `@kb-labs/plugin-contracts/studio-navigation` |
 | `StudioConfig` | `type` | `@kb-labs/plugin-contracts` |
 | `StudioMenuEntry` | `type` | `@kb-labs/plugin-contracts` |
+| `StudioNavigationConfig` | `type` | `@kb-labs/plugin-contracts` |
+| `StudioNavigationSection` | `type` | `@kb-labs/plugin-contracts` |
 | `StudioPageEntry` | `type` | `@kb-labs/plugin-contracts` |
 | `successResult` | `value` | `@kb-labs/shared-cli-ui` |
-| `TableData` | `type` | `@kb-labs/studio-ui-kit` |
-| `TableRow` | `type` | `@kb-labs/studio-ui-kit` |
+| `TableData` | `type` | `@kb-labs/studio-sdk` |
+| `TableRow` | `type` | `@kb-labs/studio-sdk` |
 | `TimingTracker` | `value` | `@kb-labs/shared-cli-ui` |
 | `toErrorEnvelope` | `value` | `@kb-labs/core-platform` |
 | `ToolDefinitionShape` | `type` | `@kb-labs/shared-tool-kit` |
@@ -280,6 +299,7 @@ Total exports: **294**
 | `trackAnalyticsEvent` | `value` | `./hooks/index.js` |
 | `TypedSender` | `type` | `./command/index.js` |
 | `UIFacade` | `type` | `./contracts/index.js` |
+| `useActivity` | `value` | `./hooks/index.js` |
 | `useAnalytics` | `value` | `./hooks/index.js` |
 | `useCache` | `value` | `./hooks/index.js` |
 | `useConfig` | `value` | `./hooks/index.js` |
@@ -292,6 +312,7 @@ Total exports: **294**
 | `useLoader` | `value` | `@kb-labs/shared-cli-ui` |
 | `useLogger` | `value` | `./hooks/index.js` |
 | `useLoggerWithContext` | `value` | `./hooks/index.js` |
+| `useMcp` | `value` | `./hooks/index.js` |
 | `usePlatform` | `value` | `./hooks/index.js` |
 | `useStorage` | `value` | `./hooks/index.js` |
 | `useVectorStore` | `value` | `./hooks/index.js` |
@@ -305,6 +326,8 @@ Total exports: **294**
 | `WebSocketDefinition` | `type` | `./command/index.js` |
 | `WebSocketHandler` | `type` | `./command/index.js` |
 | `WebSocketHostContext` | `type` | `./contracts/index.js` |
+| `WorkspaceInfo` | `type` | `./contracts/index.js` |
+| `WorkspaceMaterializeRequest` | `type` | `./contracts/index.js` |
 | `WsBase` | `type` | `./manifest/index.js` |
 | `WSInput` | `type` | `./contracts/index.js` |
 | `WSLifecycleEvent` | `type` | `./contracts/index.js` |
@@ -352,7 +375,7 @@ Total exports: **28**
 
 Source: `src/manifest/index.ts`
 
-Total exports: **22**
+Total exports: **26**
 
 | Export | Kind | From |
 |---|---|---|
@@ -369,6 +392,7 @@ Total exports: **22**
 | `group` | `value` | `@kb-labs/shared-command-kit` |
 | `HandlerRef` | `type` | `@kb-labs/shared-command-kit` |
 | `mergeCliGroups` | `value` | `@kb-labs/shared-command-kit` |
+| `normalizeStudioNavigationSection` | `value` | `@kb-labs/plugin-contracts/studio-navigation` |
 | `PATCH` | `value` | `@kb-labs/shared-command-kit` |
 | `permissions` | `value` | `@kb-labs/shared-command-kit` |
 | `PluginId` | `type` | `@kb-labs/shared-command-kit` |
@@ -376,6 +400,9 @@ Total exports: **22**
 | `PUT` | `value` | `@kb-labs/shared-command-kit` |
 | `RestBase` | `type` | `@kb-labs/shared-command-kit` |
 | `SemVer` | `type` | `@kb-labs/shared-command-kit` |
+| `STUDIO_NAVIGATION_SECTIONS` | `value` | `@kb-labs/plugin-contracts/studio-navigation` |
+| `StudioNavigationConfig` | `type` | `@kb-labs/plugin-contracts/studio-navigation` |
+| `StudioNavigationSection` | `type` | `@kb-labs/plugin-contracts/studio-navigation` |
 | `webhook` | `value` | `@kb-labs/shared-command-kit` |
 | `WsBase` | `type` | `@kb-labs/shared-command-kit` |
 
@@ -383,13 +410,13 @@ Total exports: **22**
 
 Source: `src/hooks/index.ts`
 
-Total exports: **28**
+Total exports: **30**
 
 | Export | Kind | From |
 |---|---|---|
-| `AdapterMode` | `type` | `@kb-labs/core-runtime` |
-| `AdapterSlotStatus` | `type` | `@kb-labs/core-runtime` |
-| `getAdapterStatusFor` | `value` | `@kb-labs/core-runtime` |
+| `AdapterMode` | `type` | `@kb-labs/core-platform` |
+| `AdapterSlotStatus` | `type` | `@kb-labs/core-platform` |
+| `getAdapterStatusFor` | `value` | `@kb-labs/core-platform` |
 | `getLLMTier` | `value` | `@kb-labs/shared-command-kit` |
 | `isCacheAvailable` | `value` | `@kb-labs/shared-command-kit` |
 | `isDocumentDatabaseAvailable` | `value` | `@kb-labs/shared-command-kit` |
@@ -400,7 +427,8 @@ Total exports: **28**
 | `isVectorStoreAvailable` | `value` | `@kb-labs/shared-command-kit` |
 | `LLMTier` | `type` | `@kb-labs/shared-command-kit` |
 | `trackAnalyticsEvent` | `value` | `@kb-labs/shared-command-kit` |
-| `useAdapterStatus` | `value` | `@kb-labs/core-runtime` |
+| `useActivity` | `value` | `@kb-labs/shared-command-kit` |
+| `useAdapterStatus` | `value` | `@kb-labs/core-platform` |
 | `useAnalytics` | `value` | `@kb-labs/shared-command-kit` |
 | `useCache` | `value` | `@kb-labs/shared-command-kit` |
 | `useConfig` | `value` | `@kb-labs/shared-command-kit` |
@@ -412,6 +440,7 @@ Total exports: **28**
 | `UseLLMOptions` | `type` | `@kb-labs/shared-command-kit` |
 | `useLogger` | `value` | `@kb-labs/shared-command-kit` |
 | `useLoggerWithContext` | `value` | `@kb-labs/shared-command-kit` |
+| `useMcp` | `value` | `@kb-labs/shared-command-kit` |
 | `usePlatform` | `value` | `@kb-labs/shared-command-kit` |
 | `useStorage` | `value` | `@kb-labs/shared-command-kit` |
 | `useVectorStore` | `value` | `@kb-labs/shared-command-kit` |
@@ -420,7 +449,7 @@ Total exports: **28**
 
 Source: `src/contracts/index.ts`
 
-Total exports: **48**
+Total exports: **52**
 
 | Export | Kind | From |
 |---|---|---|
@@ -442,7 +471,9 @@ Total exports: **48**
 | `FailureSource` | `type` | `@kb-labs/plugin-contracts` |
 | `getHandlerPath` | `value` | `@kb-labs/plugin-contracts` |
 | `getHandlerPermissions` | `value` | `@kb-labs/plugin-contracts` |
+| `getHandlerWorkspaceMode` | `value` | `@kb-labs/plugin-contracts` |
 | `getLoggerMetadataFromHost` | `value` | `@kb-labs/plugin-contracts` |
+| `HandlerWorkspaceMode` | `type` | `@kb-labs/plugin-contracts` |
 | `HostContext` | `type` | `@kb-labs/plugin-contracts` |
 | `HostType` | `type` | `@kb-labs/plugin-contracts` |
 | `isManifestV3` | `value` | `@kb-labs/plugin-contracts` |
@@ -468,6 +499,8 @@ Total exports: **48**
 | `UIFacade` | `type` | `@kb-labs/plugin-contracts` |
 | `validateManifest` | `value` | `@kb-labs/plugin-contracts` |
 | `WebSocketHostContext` | `type` | `@kb-labs/plugin-contracts` |
+| `WorkspaceInfo` | `type` | `@kb-labs/plugin-contracts` |
+| `WorkspaceMaterializeRequest` | `type` | `@kb-labs/plugin-contracts` |
 | `WSInput` | `type` | `@kb-labs/plugin-contracts` |
 | `WSLifecycleEvent` | `type` | `@kb-labs/plugin-contracts` |
 | `WSMessage` | `type` | `@kb-labs/plugin-contracts` |
@@ -477,7 +510,7 @@ Total exports: **48**
 
 Source: `src/types/index.ts`
 
-Total exports: **52**
+Total exports: **55**
 
 | Export | Kind | From |
 |---|---|---|
@@ -485,9 +518,9 @@ Total exports: **52**
 | `ArrayFlagSchema` | `type` | `@kb-labs/shared-command-kit` |
 | `ArtifactInfo` | `type` | `@kb-labs/shared-cli-ui` |
 | `BooleanFlagSchema` | `type` | `@kb-labs/shared-command-kit` |
-| `DegradedLevel` | `type` | `@kb-labs/core-runtime` |
-| `DegradedOptions` | `type` | `@kb-labs/core-runtime` |
-| `DegradedStatus` | `type` | `@kb-labs/core-runtime` |
+| `DegradedLevel` | `type` | `@kb-labs/core-platform` |
+| `DegradedOptions` | `type` | `@kb-labs/core-platform` |
+| `DegradedStatus` | `type` | `@kb-labs/core-platform` |
 | `EnvDefinition` | `type` | `@kb-labs/shared-cli-ui` |
 | `EnvSchema` | `type` | `@kb-labs/shared-cli-ui` |
 | `ErrorDefinition` | `type` | `@kb-labs/shared-command-kit` |
@@ -513,16 +546,19 @@ Total exports: **52**
 | `InferFlags` | `type` | `@kb-labs/shared-command-kit` |
 | `IStorage` | `type` | `@kb-labs/core-platform` |
 | `IVectorStore` | `type` | `@kb-labs/core-platform` |
+| `LLMCapabilityOptions` | `type` | `@kb-labs/core-platform` |
 | `LLMMessage` | `type` | `@kb-labs/core-platform` |
 | `LLMOptions` | `type` | `@kb-labs/core-platform` |
+| `LLMProtocolCapabilities` | `type` | `@kb-labs/core-platform` |
+| `LLMReasoningEffort` | `type` | `@kb-labs/core-platform` |
 | `LLMResponse` | `type` | `@kb-labs/core-platform` |
 | `LLMTool` | `type` | `@kb-labs/core-platform` |
 | `LLMToolCall` | `type` | `@kb-labs/core-platform` |
 | `LLMToolCallOptions` | `type` | `@kb-labs/core-platform` |
 | `LLMToolCallResponse` | `type` | `@kb-labs/core-platform` |
 | `Loader` | `type` | `@kb-labs/shared-cli-ui` |
-| `MonitoringOptions` | `type` | `@kb-labs/core-runtime` |
-| `MonitoringSnapshot` | `type` | `@kb-labs/core-runtime` |
+| `MonitoringOptions` | `type` | `@kb-labs/core-platform` |
+| `MonitoringSnapshot` | `type` | `@kb-labs/core-platform` |
 | `NumberFlagSchema` | `type` | `@kb-labs/shared-command-kit` |
 | `PermissionPreset` | `type` | `@kb-labs/perm-presets` |
 | `PresetBuilder` | `type` | `@kb-labs/perm-presets` |
@@ -538,59 +574,73 @@ Total exports: **52**
 
 Source: `src/testing/index.ts`
 
-Total exports: **51**
+Total exports: **65**
 
 | Export | Kind | From |
 |---|---|---|
-| `CapturedUI` | `type` | `@kb-labs/shared-testing-e2e/cli` |
-| `createCapturedUI` | `value` | `@kb-labs/shared-testing-e2e/cli` |
-| `createInfraApiMocks` | `value` | `@kb-labs/shared-testing-platform` |
-| `createInMemoryDocumentDatabase` | `value` | `@kb-labs/shared-testing-platform` |
-| `createInMemoryKVStore` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockContext` | `value` | `@kb-labs/shared-testing-e2e/cli` |
-| `createMockEnvironmentAPI` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockPlatformApi` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockPluginAPI` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockPluginContextV3` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockRuntime` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockSnapshotAPI` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockTrace` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockUI` | `value` | `@kb-labs/shared-testing-platform` |
-| `createMockWorkspaceAPI` | `value` | `@kb-labs/shared-testing-platform` |
-| `createTestContext` | `value` | `@kb-labs/shared-testing-platform` |
-| `CreateTestContextOptions` | `type` | `@kb-labs/shared-testing-platform` |
-| `DocumentDatabaseContractFactory` | `type` | `@kb-labs/core-platform/adapters/contract` |
-| `InMemoryDocumentDatabase` | `value` | `@kb-labs/shared-testing-platform` |
-| `InMemoryDocumentDatabaseOptions` | `type` | `@kb-labs/shared-testing-platform` |
-| `InMemoryKVStore` | `value` | `@kb-labs/shared-testing-platform` |
-| `KVContractFactory` | `type` | `@kb-labs/core-platform/adapters/contract` |
-| `LLMCall` | `type` | `@kb-labs/shared-testing` |
-| `LLMToolCallRecord` | `type` | `@kb-labs/shared-testing` |
-| `LogEntry` | `type` | `@kb-labs/shared-testing` |
-| `mockCache` | `value` | `@kb-labs/shared-testing` |
-| `MockCacheInstance` | `type` | `@kb-labs/shared-testing` |
-| `mockCLIInput` | `value` | `@kb-labs/shared-testing-e2e/cli` |
-| `MockCLIInputOptions` | `type` | `@kb-labs/shared-testing-e2e/cli` |
-| `MockContextOptions` | `type` | `@kb-labs/shared-testing-e2e/cli` |
-| `mockLLM` | `value` | `@kb-labs/shared-testing` |
-| `MockLLM` | `type` | `@kb-labs/shared-testing` |
-| `MockLLMInstance` | `type` | `@kb-labs/shared-testing` |
-| `mockLogger` | `value` | `@kb-labs/shared-testing` |
-| `MockLoggerInstance` | `type` | `@kb-labs/shared-testing` |
-| `mockObject` | `value` | `@kb-labs/shared-testing-e2e/cli` |
-| `mockStorage` | `value` | `@kb-labs/shared-testing` |
-| `MockStorageInstance` | `type` | `@kb-labs/shared-testing` |
-| `mockTool` | `value` | `@kb-labs/shared-tool-kit/testing` |
-| `MockToolInstance` | `type` | `@kb-labs/shared-tool-kit/testing` |
-| `runDocumentDatabaseContract` | `value` | `@kb-labs/core-platform/adapters/contract` |
-| `runKVStoreContract` | `value` | `@kb-labs/core-platform/adapters/contract` |
-| `setupTestPlatform` | `value` | `@kb-labs/shared-testing-platform` |
-| `TestableHandler` | `type` | `@kb-labs/shared-testing-platform` |
-| `testCommand` | `value` | `@kb-labs/shared-testing-platform` |
-| `TestCommandOptions` | `type` | `@kb-labs/shared-testing-platform` |
-| `TestCommandResult` | `type` | `@kb-labs/shared-testing-platform` |
-| `TestContextResult` | `type` | `@kb-labs/shared-testing-platform` |
-| `TestPlatformOptions` | `type` | `@kb-labs/shared-testing-platform` |
-| `TestPlatformResult` | `type` | `@kb-labs/shared-testing-platform` |
-| `UICapture` | `type` | `@kb-labs/shared-testing-e2e/cli` |
+| `ActivityContext` | `type` | `@kb-labs/sdk-testing` |
+| `ActivityError` | `value` | `@kb-labs/sdk-testing` |
+| `ActivityEvent` | `type` | `@kb-labs/sdk-testing` |
+| `ActivityHost` | `value` | `@kb-labs/sdk-testing` |
+| `ActivityInteraction` | `type` | `@kb-labs/sdk-testing` |
+| `ActivityRecord` | `type` | `@kb-labs/sdk-testing` |
+| `ActivityScopeIdentity` | `type` | `@kb-labs/sdk-testing` |
+| `ActivityService` | `value` | `@kb-labs/sdk-testing` |
+| `bindPluginActivity` | `value` | `@kb-labs/sdk-testing` |
+| `CapturedUI` | `type` | `@kb-labs/sdk-testing` |
+| `createCapturedUI` | `value` | `@kb-labs/sdk-testing` |
+| `createConfiguredActivityService` | `value` | `@kb-labs/sdk-testing` |
+| `createInfraApiMocks` | `value` | `@kb-labs/sdk-testing` |
+| `createInMemoryDocumentDatabase` | `value` | `@kb-labs/sdk-testing` |
+| `createInMemoryKVStore` | `value` | `@kb-labs/sdk-testing` |
+| `createMockContext` | `value` | `@kb-labs/sdk-testing` |
+| `createMockEnvironmentAPI` | `value` | `@kb-labs/sdk-testing` |
+| `createMockPlatformApi` | `value` | `@kb-labs/sdk-testing` |
+| `createMockPluginAPI` | `value` | `@kb-labs/sdk-testing` |
+| `createMockPluginContextV3` | `value` | `@kb-labs/sdk-testing` |
+| `createMockRuntime` | `value` | `@kb-labs/sdk-testing` |
+| `createMockSnapshotAPI` | `value` | `@kb-labs/sdk-testing` |
+| `createMockTrace` | `value` | `@kb-labs/sdk-testing` |
+| `createMockUI` | `value` | `@kb-labs/sdk-testing` |
+| `createMockWorkspaceAPI` | `value` | `@kb-labs/sdk-testing` |
+| `createTestContext` | `value` | `@kb-labs/sdk-testing` |
+| `CreateTestContextOptions` | `type` | `@kb-labs/sdk-testing` |
+| `deserialize` | `value` | `@kb-labs/sdk-testing` |
+| `DocumentDatabaseContractFactory` | `type` | `@kb-labs/sdk-testing` |
+| `InMemoryDocumentDatabase` | `value` | `@kb-labs/sdk-testing` |
+| `InMemoryDocumentDatabaseOptions` | `type` | `@kb-labs/sdk-testing` |
+| `InMemoryEventBus` | `value` | `@kb-labs/sdk-testing` |
+| `InMemoryKVStore` | `value` | `@kb-labs/sdk-testing` |
+| `issueActivityScope` | `value` | `@kb-labs/sdk-testing` |
+| `KVContractFactory` | `type` | `@kb-labs/sdk-testing` |
+| `LLMCall` | `type` | `@kb-labs/sdk-testing` |
+| `LLMToolCallRecord` | `type` | `@kb-labs/sdk-testing` |
+| `LogEntry` | `type` | `@kb-labs/sdk-testing` |
+| `mockCache` | `value` | `@kb-labs/sdk-testing` |
+| `MockCacheInstance` | `type` | `@kb-labs/sdk-testing` |
+| `mockCLIInput` | `value` | `@kb-labs/sdk-testing` |
+| `MockCLIInputOptions` | `type` | `@kb-labs/sdk-testing` |
+| `MockContextOptions` | `type` | `@kb-labs/sdk-testing` |
+| `mockLLM` | `value` | `@kb-labs/sdk-testing` |
+| `MockLLM` | `type` | `@kb-labs/sdk-testing` |
+| `MockLLMInstance` | `type` | `@kb-labs/sdk-testing` |
+| `mockLogger` | `value` | `@kb-labs/sdk-testing` |
+| `MockLoggerInstance` | `type` | `@kb-labs/sdk-testing` |
+| `mockObject` | `value` | `@kb-labs/sdk-testing` |
+| `mockStorage` | `value` | `@kb-labs/sdk-testing` |
+| `MockStorageInstance` | `type` | `@kb-labs/sdk-testing` |
+| `mockTool` | `value` | `@kb-labs/sdk-testing` |
+| `MockToolInstance` | `type` | `@kb-labs/sdk-testing` |
+| `runDocumentDatabaseContract` | `value` | `@kb-labs/sdk-testing` |
+| `runKVStoreContract` | `value` | `@kb-labs/sdk-testing` |
+| `serialize` | `value` | `@kb-labs/sdk-testing` |
+| `setupTestPlatform` | `value` | `@kb-labs/sdk-testing` |
+| `TestableHandler` | `type` | `@kb-labs/sdk-testing` |
+| `testCommand` | `value` | `@kb-labs/sdk-testing` |
+| `TestCommandOptions` | `type` | `@kb-labs/sdk-testing` |
+| `TestCommandResult` | `type` | `@kb-labs/sdk-testing` |
+| `TestContextResult` | `type` | `@kb-labs/sdk-testing` |
+| `TestPlatformOptions` | `type` | `@kb-labs/sdk-testing` |
+| `TestPlatformResult` | `type` | `@kb-labs/sdk-testing` |
+| `UICapture` | `type` | `@kb-labs/sdk-testing` |
 

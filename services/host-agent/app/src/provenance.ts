@@ -761,10 +761,31 @@ async function readPluginRuntimePackageManifest(bootstrapDir: string): Promise<s
 }
 
 /**
- * Copy `bootstrap.js` and its minimal `@kb-labs/plugin-runtime` `package.json`
- * (so `node-engine.mjs` resolves `engines.node` inside `/kb-runtime`) into a
- * fresh immutable staging directory (`0o555` dir, `0o444` files) and verify the
- * *staged* bytes against `expectedIntegrity` (`P1-12`, `P2-7`).
+ * Compute the canonical SHA-256 SRI digest covering `bootstrap.js` and its
+ * companion `esm-loader-hooks.js` (so tampering with either file fails closed).
+ */
+export function computeRuntimeBootstrapIntegrity(
+  bootstrapBytes: Uint8Array,
+  esmLoaderHooksBytes: Uint8Array,
+): string {
+  const hash = createHash('sha256');
+  hash.update('bootstrap.js\0');
+  hash.update(String(bootstrapBytes.byteLength));
+  hash.update('\0');
+  hash.update(bootstrapBytes);
+  hash.update('\0esm-loader-hooks.js\0');
+  hash.update(String(esmLoaderHooksBytes.byteLength));
+  hash.update('\0');
+  hash.update(esmLoaderHooksBytes);
+  return `sha256-${hash.digest('base64')}`;
+}
+
+/**
+ * Copy `bootstrap.js`, its companion `esm-loader-hooks.js`, and its minimal
+ * `@kb-labs/plugin-runtime` `package.json` (so `node-engine.mjs` resolves
+ * `engines.node` inside `/kb-runtime`) into a fresh immutable staging directory
+ * (`0o555` dir, `0o444` files) and verify the *staged* bytes against
+ * `expectedIntegrity` (`P1-12`, `P2-7`).
  */
 export async function stageImmutableBootstrapDir(
   bootstrapFilePath: string,
@@ -784,6 +805,25 @@ export async function stageImmutableBootstrapDir(
   if (!canonicalBootstrapFile.startsWith(canonicalBootstrapDir + sep)) {
     throw new Error('Runtime bootstrap file escapes its canonical directory');
   }
+  const hooksSourcePath = join(canonicalBootstrapDir, 'esm-loader-hooks.js');
+  let hooksStat;
+  try {
+    hooksStat = await lstat(hooksSourcePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(
+        `Required runtime ESM loader hooks file is missing next to bootstrap.js: ${hooksSourcePath}`,
+      );
+    }
+    throw err;
+  }
+  if (!hooksStat.isFile() || hooksStat.isSymbolicLink()) {
+    throw new Error('Runtime ESM loader hooks file must be a regular non-symlink file');
+  }
+  const canonicalHooksFile = await realpath(hooksSourcePath);
+  if (!canonicalHooksFile.startsWith(canonicalBootstrapDir + sep)) {
+    throw new Error('Runtime ESM loader hooks file escapes its canonical directory');
+  }
   const runtimeManifestJson = await readPluginRuntimePackageManifest(canonicalBootstrapDir);
 
   const rawHolderDir = await mkdtemp(join(tmpdir(), 'kb-cloud-bootstrap-'));
@@ -793,15 +833,20 @@ export async function stageImmutableBootstrapDir(
     const stagedBootstrapDir = join(stagingHolderDir, 'runtime');
     await mkdir(stagedBootstrapDir, { recursive: true });
     const srcBytes = await readFile(canonicalBootstrapFile);
+    const hooksBytes = await readFile(canonicalHooksFile);
     const stagedFile = join(stagedBootstrapDir, 'bootstrap.js');
+    const stagedHooksFile = join(stagedBootstrapDir, 'esm-loader-hooks.js');
     const stagedManifest = join(stagedBootstrapDir, 'package.json');
     await writeFile(stagedFile, srcBytes);
+    await writeFile(stagedHooksFile, hooksBytes);
     await writeFile(stagedManifest, runtimeManifestJson, 'utf-8');
     await chmod(stagedFile, 0o444);
+    await chmod(stagedHooksFile, 0o444);
     await chmod(stagedManifest, 0o444);
     await chmod(stagedBootstrapDir, 0o555);
     const verifiedBytes = await readFile(stagedFile);
-    const actualIntegrity = `sha256-${createHash('sha256').update(verifiedBytes).digest('base64')}`;
+    const verifiedHooksBytes = await readFile(stagedHooksFile);
+    const actualIntegrity = computeRuntimeBootstrapIntegrity(verifiedBytes, verifiedHooksBytes);
     if (expectedIntegrity && actualIntegrity !== expectedIntegrity) {
       throw new Error(
         `Runtime bootstrap integrity mismatch: expected ${expectedIntegrity}, got ${actualIntegrity}`,
