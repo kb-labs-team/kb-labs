@@ -4,6 +4,23 @@ import { link, lstat, mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/p
 import path from 'node:path';
 import { InMemoryStateBroker } from '@kb-labs/core-state-broker';
 
+export type JournalCorruptionKind = 'TORN_TAIL' | 'CORRUPT_RECORD';
+
+export class UnsupportedJournalFormatError extends Error {
+  readonly code = 'UNSUPPORTED_FORMAT' as const;
+  readonly observedVersion: unknown;
+  readonly journalPath: string;
+
+  constructor(observedVersion: unknown, journalPath: string) {
+    super(
+      `StateBroker journal at ${journalPath} contains unsupported record version ${JSON.stringify(observedVersion)} (supported: 1). Refusing to open or truncate journal to prevent rollback data loss.`,
+    );
+    this.name = 'UnsupportedJournalFormatError';
+    this.observedVersion = observedVersion;
+    this.journalPath = journalPath;
+  }
+}
+
 type JournalRecord =
   | { version: 1; operation: 'set'; key: string; value: unknown; expiresAt: number }
   | { version: 1; operation: 'delete'; key: string }
@@ -22,6 +39,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private writeQueue: Promise<void> = Promise.resolve();
   private journalRecords = 0;
   private corrupted = false;
+  private corruptionKind: JournalCorruptionKind | null = null;
   private lockOwned = false;
   private kernelLockOwned = false;
   private kernelLockIdentity: string | null = null;
@@ -52,6 +70,10 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
 
   get journalWasCorrupt(): boolean {
     return this.corrupted;
+  }
+
+  get journalCorruptionKind(): JournalCorruptionKind | null {
+    return this.corruptionKind;
   }
 
   override async set<T>(key: string, value: T, ttl = DEFAULT_TTL_MS): Promise<void> {
@@ -339,19 +361,35 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     let lineStart = 0;
     while (lineStart < contents.length) {
       const lineEnd = contents.indexOf(0x0a, lineStart);
-      const completeLine = lineEnd !== -1;
-      let record: JournalRecord;
-      try {
-        if (!completeLine) {throw new Error('incomplete final record');}
-        const line = decoder.decode(contents.subarray(lineStart, lineEnd));
-        const parsed: unknown = JSON.parse(line);
-        if (!isJournalRecord(parsed)) {throw new Error('record does not match journal format');}
-        record = parsed;
-      } catch {
+      if (lineEnd === -1) {
         this.corrupted = true;
+        this.corruptionKind = 'TORN_TAIL';
         break;
       }
-      await this.apply(record);
+      let parsed: unknown;
+      try {
+        const line = decoder.decode(contents.subarray(lineStart, lineEnd));
+        parsed = JSON.parse(line);
+      } catch {
+        this.corrupted = true;
+        this.corruptionKind = 'CORRUPT_RECORD';
+        break;
+      }
+      if (
+        typeof parsed === 'object'
+        && parsed !== null
+        && !Array.isArray(parsed)
+        && 'version' in parsed
+        && (parsed as Record<string, unknown>).version !== 1
+      ) {
+        throw new UnsupportedJournalFormatError((parsed as Record<string, unknown>).version, this.journalPath);
+      }
+      if (!isJournalRecord(parsed)) {
+        this.corrupted = true;
+        this.corruptionKind = 'CORRUPT_RECORD';
+        break;
+      }
+      await this.apply(parsed);
       verifiedBytes = lineEnd + 1;
       this.journalRecords++;
       lineStart = lineEnd + 1;

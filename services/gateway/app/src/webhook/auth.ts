@@ -107,10 +107,19 @@ function verifyHmac(
     return false;
   }
 
-  // Strip prefix if configured
-  const receivedSig = prefix && headerValue.startsWith(prefix)
-    ? headerValue.slice(prefix.length)
-    : headerValue;
+  // Strip prefix if configured; reject headers that omit a required prefix.
+  let receivedSig: string;
+  if (prefix) {
+    if (!headerValue.startsWith(prefix)) {
+      return false;
+    }
+    receivedSig = headerValue.slice(prefix.length);
+  } else {
+    receivedSig = headerValue;
+  }
+  if (!receivedSig) {
+    return false;
+  }
 
   const expectedCurrent = computeHmac(rawBody, entry.current);
   if (safeEqual(receivedSig, expectedCurrent)) {

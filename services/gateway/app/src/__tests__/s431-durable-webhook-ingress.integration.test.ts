@@ -366,6 +366,82 @@ describe('S-440.1 — Durable webhook ingress without x-kb-namespace or connecte
       await app.close();
     }
   });
+
+  // case: S-440.1
+  it('enforces connection lookup, maxBodyBytes, prefix, and HMAC auth in preParsing before JSON.parse', async () => {
+    const connections = new InMemoryConnectionLookup();
+    connections.set(makeConnection({ maxBodyBytes: 64 }));
+    connections.set(makeConnection({ connectionId: 'conn_paused', enabled: false }));
+    const ingestor = new InMemoryDurableEventIngestor();
+
+    const { app } = await createTestApp({ connections, eventIngestor: ingestor, manifests: [] });
+    try {
+      const malformed = '{unclosed-json-payload';
+
+      // 1) Invalid/missing HMAC on malformed JSON -> 401 (never reaches JSON.parse -> 400)
+      const resInvalid = await app.inject({
+        method: 'POST',
+        url: `/webhooks/v1/${CONN_ID}`,
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': hmacSha256(malformed, 'wrong-secret'),
+        },
+        payload: malformed,
+      });
+      expect(resInvalid.statusCode).toBe(401);
+      expect(resInvalid.json()).toMatchObject({ error: { code: 'KB_AUTH_REQUIRED' } });
+
+      // 2) Valid hex digest missing required sha256= prefix -> 401
+      const resNoPrefix = await app.inject({
+        method: 'POST',
+        url: `/webhooks/v1/${CONN_ID}`,
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': hmacSha256(malformed, CURRENT_SECRET, ''),
+        },
+        payload: malformed,
+      });
+      expect(resNoPrefix.statusCode).toBe(401);
+      expect(resNoPrefix.json()).toMatchObject({ error: { code: 'KB_AUTH_REQUIRED' } });
+
+      // 3) Unknown or disabled connection on malformed JSON -> 404 (never reaches JSON.parse -> 400)
+      for (const connId of ['conn_missing', 'conn_paused']) {
+        const resNotFound = await app.inject({
+          method: 'POST',
+          url: `/webhooks/v1/${connId}`,
+          headers: { 'content-type': 'application/json' },
+          payload: malformed,
+        });
+        expect(resNotFound.statusCode).toBe(404);
+        expect(resNotFound.json()).toMatchObject({ error: { code: 'KB_RUNTIME_RESOURCE_NOT_FOUND' } });
+      }
+
+      // 4) Per-connection maxBodyBytes overflow with invalid JSON -> 413
+      const oversizedInvalid = '{' + 'x'.repeat(200);
+      const resTooLarge = await app.inject({
+        method: 'POST',
+        url: `/webhooks/v1/${CONN_ID}`,
+        headers: { 'content-type': 'application/json' },
+        payload: oversizedInvalid,
+      });
+      expect(resTooLarge.statusCode).toBe(413);
+
+      // 5) Valid HMAC over malformed JSON passes preParsing auth and THEN JSON.parse returns 400
+      const resValidSigMalformed = await app.inject({
+        method: 'POST',
+        url: `/webhooks/v1/${CONN_ID}`,
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': hmacSha256(malformed, CURRENT_SECRET),
+        },
+        payload: malformed,
+      });
+      expect(resValidSigMalformed.statusCode).toBe(400);
+      expect(ingestor.callCount).toBe(0);
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe('S-440.2 — Pre-persist failure retry, duplicate admission, and dual-secret rotation', () => {
