@@ -304,7 +304,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         <UIAlert
           variant="warning"
           showIcon
-          style={{ marginBottom: 16 }}
+          className={styles.partialFailureAlert}
           message={partialFailureMessage}
           action={(
             <UIButton size="small" variant="text" onClick={retry}>

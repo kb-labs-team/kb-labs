@@ -27,7 +27,7 @@ export function WorkflowsTable({ handlers }: WorkflowsTableProps) {
       dataIndex: 'handler',
       key: 'handler',
       render: (handler) => (
-        <UIText style={{ fontSize: 11, fontFamily: token.fontFamilyCode }}>
+        <UIText size="xs" style={{ fontFamily: token.fontFamilyCode }}>
           {handler}
         </UIText>
       ),

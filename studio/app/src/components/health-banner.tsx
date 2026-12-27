@@ -2,7 +2,7 @@ import { useDataSources } from '../providers/data-sources-provider';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useHealthStatus, useReadyStatus } from '@kb-labs/studio-data-client';
 import { studioConfig } from '@/config/studio.config';
-import { RefreshCw, AlertCircle, AlertTriangle, Info } from 'lucide-react';
+import { UIIcon } from '@kb-labs/studio-ui-kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HealthStatus } from '@kb-labs/studio-data-client';
 import styles from './health-banner.module.css';
@@ -81,8 +81,7 @@ export function HealthBanner() {
     info: styles.stripInfo,
   }[variant];
 
-  const IconComponent = { error: AlertCircle, warning: AlertTriangle, info: Info }[variant];
-  const iconSize = 14;
+  const iconName = { error: 'alert-circle', warning: 'alert-triangle', info: 'info' }[variant];
 
   const message = isDown
     ? isNotReady
@@ -128,7 +127,7 @@ export function HealthBanner() {
     <>
       <div className={`${styles.strip} ${stripCls}`}>
         <span className={styles.icon}>
-          <IconComponent size={iconSize} />
+          <UIIcon name={iconName} size="sm" />
         </span>
         <span className={styles.message}>{message}</span>
         <span className={styles.description}>{description}</span>
@@ -149,7 +148,7 @@ export function HealthBanner() {
           onClick={() => refetch()}
           title={t('common.retry', undefined, 'Retry')}
         >
-          <RefreshCw size={13} />
+          <UIIcon name="sync" size="xs" />
         </button>
       </div>
 

@@ -930,3 +930,7 @@
     flex-wrap: wrap;
   }
 }
+
+.partialFailureAlert {
+  margin-bottom: 16px;
+}

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, PanelRightOpen } from 'lucide-react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIIcon, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
 import type { LogRecord } from '@kb-labs/studio-data-client';
 import { formatInlineLogError, normalizeLogError, safeJsonStringify } from '../utils/log-error';
 import styles from './LogRow.module.css';
@@ -81,11 +80,7 @@ export function LogRow({ log, active = false, onInspect }: LogRowProps) {
           onClick={handleToggle}
           className={styles.rowButton}
         >
-          {expanded ? (
-            <ChevronDown size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-          ) : (
-            <ChevronRight size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-          )}
+          <UIIcon name={expanded ? 'chevron-down' : 'chevron-right'} size="xs" color="tertiary" />
           <span className={styles.bar} style={{ background: levelColor }} />
           <span className={styles.time}>{formatTimeWithMs(log.time)}</span>
           <span className={styles.level} style={{ color: levelColor }}>
@@ -109,7 +104,7 @@ export function LogRow({ log, active = false, onInspect }: LogRowProps) {
             aria-label={t('observability.logRow.inspect', undefined, 'Inspect')}
             title={t('observability.logRow.inspectTitle', undefined, 'Inspect log details')}
             className={styles.inspectBtn}
-            icon={<PanelRightOpen size={14} />}
+            icon={<UIIcon name="panel-right-open" size="sm" />}
             onClick={(e) => {
               e.stopPropagation();
               onInspect(log);
