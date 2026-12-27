@@ -16,10 +16,8 @@ import type {
   ResolvePlatformRootOptions,
   ResolveProjectRootOptions,
   ResolveRootsOptions,
-  ResolveWorkspaceRootOptions,
   RootsResolution,
   WorkspaceFs,
-  WorkspaceRootResolution,
 } from './types'
 
 /**
@@ -134,19 +132,6 @@ export async function resolveProjectRoot(
   const project = await findRegisteredProject(current, env, defaultGitExec)
   if (!project) { requireProjectContext(undefined, current) }
   return project
-}
-
-/**
- * @deprecated Use {@link resolveProjectRoot}. This alias is kept for
- * backwards compatibility; semantics are identical.
- *
- * The name "workspace root" is ambiguous in KB Labs terminology. Prefer
- * the explicit project-root name.
- */
-export async function resolveWorkspaceRoot(
-  options: ResolveWorkspaceRootOptions = {},
-): Promise<WorkspaceRootResolution> {
-  return resolveProjectRoot(options)
 }
 
 // ──────────────────────────────────────────────────────────────────────────

@@ -10,7 +10,15 @@ import { createCoreToolPack } from '../../src/core/tools/core-tool-pack.js';
 import { createProjectThreadService } from '../../src/tools/tools/threads/thread-service.js';
 import { serialize } from '@kb-labs/sdk/testing';
 
-vi.mock('../../src/core/planning/context-summary.js', () => ({ summarizeContext: async () => 'Reviewed summary' }));
+vi.mock('@kb-labs/sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@kb-labs/sdk')>()),
+  useLLM: () => ({
+    complete: async () => ({
+      content: 'Reviewed summary',
+      usage: { promptTokens: 10, completionTokens: 5 },
+    }),
+  }),
+}));
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });

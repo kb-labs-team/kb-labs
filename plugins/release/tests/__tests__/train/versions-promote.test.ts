@@ -1,45 +1,25 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdirSync, rmSync } from 'node:fs';
+import { describe, it, expect, afterEach } from 'vitest';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-let activeRepoRoot = '';
-
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn(async () => activeRepoRoot),
-}));
-
-vi.mock('../../../src/core/train/index.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/core/train/index.js')>();
-  return {
-    ...actual,
-    dispatchVersionPromote: vi.fn(async (input) => {
-      const matched = actual.findMatchingTrainPlan(activeRepoRoot, input.approval.planSha256);
-      if (matched) {
-        actual.verifyApprovalBinding(matched, input.approval);
-      }
-      return {
-        ok: true,
-        version: input.version,
-        target: input.target,
-        workflow: input.target === 'canary' ? 'release-deliver-canary.yml' : 'release-deliver-candidate.yml',
-        runId: '99999',
-        runUrl: 'https://github.com/kb-labs-team/kb-labs/actions/runs/99999',
-        dispatchedAt: new Date().toISOString(),
-      };
-    }),
-  };
-});
-
-import { createApprovalBinding, planReleaseTrain, dispatchVersionPromote } from '../../../src/core/train/index.js';
+import {
+  createApprovalBinding,
+  findMatchingTrainPlan,
+  planReleaseTrain,
+  verifyApprovalBinding,
+} from '../../../src/core/train/index.js';
 import versionsPromoteCli from '../../../src/cli/commands/versions-promote.js';
+import { installPathShim } from '../helpers/fixture-helpers.js';
 
 const tempDirs: string[] = [];
+const restoreFns: Array<() => void> = [];
 
 afterEach(() => {
-  vi.clearAllMocks();
+  while (restoreFns.length > 0) {
+    restoreFns.pop()!();
+  }
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
@@ -48,9 +28,12 @@ afterEach(() => {
 describe('release versions publish CLI — sealed planSha256 binding', () => {
   it('builds a full createApprovalBinding when --plan-sha256 matches a local train manifest', async () => {
     const repoRoot = join(tmpdir(), `kb-versions-promote-${randomBytes(4).toString('hex')}`);
+    const binDir = join(repoRoot, '.test-bin');
+    const stateFile = join(repoRoot, '.gh-dispatched');
+    const logFile = join(repoRoot, '.gh-calls.jsonl');
     tempDirs.push(repoRoot);
     mkdirSync(repoRoot, { recursive: true });
-    activeRepoRoot = repoRoot;
+    writeFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
 
     const commit = 'a'.repeat(40);
     const plan = planReleaseTrain({
@@ -59,6 +42,47 @@ describe('release versions publish CLI — sealed planSha256 binding', () => {
       commit,
       repoRoot,
     });
+
+    const restorePath = installPathShim(
+      binDir,
+      'gh',
+      `
+const { appendFileSync, existsSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'run' && args[1] === 'list') {
+  if (!existsSync(${JSON.stringify(stateFile)})) {
+    process.stdout.write('[]');
+  } else {
+    const now = new Date().toISOString();
+    process.stdout.write(JSON.stringify([{
+      databaseId: 99999,
+      status: 'queued',
+      conclusion: null,
+      headSha: ${JSON.stringify(commit)},
+      displayTitle: 'Release — deliver immutable canary',
+      url: 'https://github.com/kb-labs-team/kb-labs/actions/runs/99999',
+      createdAt: now,
+      updatedAt: now,
+    }]));
+  }
+} else if (args[0] === 'workflow' && args[1] === 'run') {
+  writeFileSync(${JSON.stringify(stateFile)}, '1');
+} else if (args[0] === 'run' && args[1] === 'view') {
+  const now = new Date().toISOString();
+  process.stdout.write(JSON.stringify({
+    databaseId: 99999,
+    status: 'queued',
+    conclusion: null,
+    headSha: ${JSON.stringify(commit)},
+    url: 'https://github.com/kb-labs-team/kb-labs/actions/runs/99999',
+    createdAt: now,
+    updatedAt: now,
+  }));
+}
+`,
+    );
+    restoreFns.push(restorePath);
 
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd: repoRoot });
@@ -81,12 +105,35 @@ describe('release versions publish CLI — sealed planSha256 binding', () => {
     )) as { ok: boolean; runId: string; workflow: string };
 
     expect(out.ok).toBe(true);
+    expect(out.runId).toBe('99999');
     expect(out.workflow).toBe('release-deliver-canary.yml');
-    expect(dispatchVersionPromote).toHaveBeenCalledTimes(1);
-    const callArg = vi.mocked(dispatchVersionPromote).mock.calls[0]?.[0];
+
+    const matched = findMatchingTrainPlan(repoRoot, plan.planSha256);
+    expect(matched).not.toBeNull();
     const expected = createApprovalBinding(plan, 'kirillbaranov');
-    expect(callArg?.approval.planSha256).toBe(plan.planSha256);
-    expect(callArg?.approval.versions).toEqual(expected.versions);
-    expect(callArg?.approval.digest).toBe(expected.digest);
+    expect(() => verifyApprovalBinding(matched!, expected)).not.toThrow();
+
+    expect(existsSync(logFile)).toBe(true);
+    const ghCalls = readFileSync(logFile, 'utf-8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line) as string[]);
+    const dispatchCall = ghCalls.find(args => args[0] === 'workflow' && args[1] === 'run');
+    expect(dispatchCall).toBeDefined();
+    expect(dispatchCall).toEqual(expect.arrayContaining([
+      'workflow',
+      'run',
+      'release-deliver-canary.yml',
+      '-f',
+      `candidate_id=${plan.platform.candidateId}`,
+      '-f',
+      `version=${plan.version}`,
+      '-f',
+      'channel=canary',
+      '-f',
+      `commit_sha=${commit}`,
+      '-f',
+      `expected_digest=${'b'.repeat(64)}`,
+    ]));
   });
 });

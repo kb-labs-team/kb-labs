@@ -1,28 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-
-const planReleaseMock = vi.fn(async ({ config }: { config: { registry?: string } }) => ({
-  packages: [],
-  strategy: 'semver',
-  registry: config.registry,
-  rollbackEnabled: true,
-  channel: 'stable',
-}));
-
-vi.mock('../../src/core/index.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../src/core/index.js')>();
-  return {
-    ...actual,
-    planRelease: (...args: Parameters<typeof planReleaseMock>) => planReleaseMock(...args),
-  };
-});
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { initTempGitRepo } from './helpers/fixture-helpers.js';
 
 vi.mock('@kb-labs/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
   return {
     ...actual,
-    findRepoRoot: vi.fn(async () => '/tmp/foreign-repo'),
     useConfig: vi.fn(async () => undefined),
     rethrowForRest: (err: unknown) => { throw err; },
   };
@@ -31,11 +15,21 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
 import generateHandler from '../../src/rest/handlers/generate-handler.js';
 
 const pluginRoot = resolve(__dirname, '../..');
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) {
+    cleanups.pop()!();
+  }
+});
 
 describe('release plugin foreign-repo defaults', () => {
   it('generate handler defaults registry to https://registry.npmjs.org when unconfigured', async () => {
+    const repo = initTempGitRepo('kb-foreign-repo-');
+    cleanups.push(repo.cleanup);
+
     const ctx = {
-      cwd: '/tmp/foreign-repo',
+      cwd: repo.root,
       platform: {},
       runtime: {
         fs: {
@@ -47,11 +41,6 @@ describe('release plugin foreign-repo defaults', () => {
 
     const res = await generateHandler.execute(ctx as never, { body: { useLLM: false } } as never);
     expect(res.plan.registry).toBe('https://registry.npmjs.org');
-    expect(planReleaseMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ registry: 'https://registry.npmjs.org' }),
-      }),
-    );
   });
 
   it('manifest registry flag descriptions reference https://registry.npmjs.org', () => {

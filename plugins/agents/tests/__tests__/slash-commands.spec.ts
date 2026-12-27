@@ -8,13 +8,26 @@ import { SessionManager } from '../../src/core/planning/session-manager.js';
 import { ContextHistory } from '../../src/core/planning/context-history.js';
 import { proposeCompactionHandler, decideCompactionHandler } from '../../src/rest/handlers/session-context-handler.js';
 import { RunManager } from '../../src/rest/run-manager.js';
-import { summarizeContext } from '../../src/core/planning/context-summary.js';
 import { executeCliSlashCommand } from '../../src/cli/slash-command-runner.js';
 import { SessionControls } from '../../src/rest/session-controls.js';
 
-vi.mock('../../src/core/planning/context-summary.js', () => ({ summarizeContext: vi.fn(async () => 'Reviewed summary') }));
+const llmComplete = vi.hoisted(() =>
+  vi.fn(async () => ({
+    content: 'Reviewed summary',
+    usage: { promptTokens: 10, completionTokens: 5 },
+  })),
+);
+
+vi.mock('@kb-labs/sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@kb-labs/sdk')>()),
+  useLLM: () => ({ complete: llmComplete }),
+}));
+
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => {
+  llmComplete.mockClear();
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
 
 describe('slash commands', () => {
   // case: S-364.35
@@ -50,7 +63,12 @@ describe('slash commands', () => {
       await expect(proposeCompactionHandler.execute(ctx, input({}))).rejects.toThrow(/active|running|busy/i);
     } finally { await SessionControls.finishRun(root, session.id, 'other-worker-run'); }
     const proposal = await proposeCompactionHandler.execute(ctx, input({ instructions: 'Keep paths' }));
-    expect(summarizeContext).toHaveBeenCalledWith(root, session.id, expect.any(Array), 'Keep paths', undefined, undefined);
+    expect(llmComplete).toHaveBeenCalledWith(
+      expect.stringContaining('Keep paths'),
+      expect.objectContaining({
+        metadata: expect.objectContaining({ usageCategory: 'compaction', sessionId: session.id }),
+      }),
+    );
     expect((await ContextHistory.read(root, session.id)).summary).toBeUndefined();
     await decideCompactionHandler.execute(ctx, input({ apply: false }, proposal.proposalId));
     expect((await ContextHistory.read(root, session.id)).summary).toBeUndefined();

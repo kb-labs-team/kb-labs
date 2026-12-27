@@ -81,7 +81,7 @@ export const StepProgressSchema = z.object({
 
 /** Step artifact declaration — what a step produces for review/display */
 export const StepArtifactSchema = z.object({
-  type: z.enum(['markdown', 'issues', 'table', 'diff', 'log', 'json', 'link']),
+  type: z.enum(['markdown', 'issues', 'table', 'diff', 'log', 'json', 'link', 'gallery']),
   source: z.string().min(1),
   label: z.string().min(1),
   digest: z.string().optional(),

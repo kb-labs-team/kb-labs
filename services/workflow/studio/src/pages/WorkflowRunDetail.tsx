@@ -888,7 +888,7 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
             items={[
               { key: 'overview', label: t('workflow.views.overview', undefined, 'Overview'), children: <>{showOverviewSummary && <Text type="secondary" className={styles.overviewSummary}>{run.result!.summary}</Text>}<DashboardView run={run} events={events} onApprove={setApprovalStep} /></> },
               { key: 'execution', label: t('workflow.views.execution', undefined, 'Execution'), children: <div><ViewModeSelector views={EXECUTION_MODES} current={executionMode} onChange={setExecutionMode} />{executionMode === 'pipeline' ? <PipelineView run={run} events={events} onApprove={setApprovalStep} /> : <GraphView run={run} events={events} onApprove={setApprovalStep} />}</div> },
-              { key: 'artifacts', label: t('workflow.views.artifacts', undefined, 'Artifacts'), children: <RunArtifacts run={run} onOpenLogs={() => setViewMode('logs')} /> },
+              { key: 'artifacts', label: t('workflow.views.artifacts', undefined, 'Artifacts'), children: <RunArtifacts run={run} projectId={projectId} onOpenLogs={() => setViewMode('logs')} /> },
               { key: 'logs', label: t('workflow.views.logs', undefined, 'Logs'), children: <JobStepLog events={events} run={run} onApprove={setApprovalStep} /> },
             ]}
           />

@@ -1,17 +1,16 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReleasePlan } from '../../src/core/index.js';
+import type { ReleaseConfig, ReleasePlan } from '../../src/core/index.js';
+import { resolvePlan, releasePlanPath } from '../../src/shared/resolve-plan.js';
+import { createLoopbackRegistry, initTempGitRepo, type LoopbackServer, type TempGitRepo } from './helpers/fixture-helpers.js';
 
-const planRelease = vi.hoisted(() => vi.fn());
-vi.mock('../../src/core/index.js', () => ({ planRelease }));
-
-const { resolvePlan, releasePlanPath } = await import('../../src/shared/resolve-plan.js');
-
+let repo: TempGitRepo;
 let repoRoot: string;
+let registryServer: LoopbackServer;
+let baseConfig: ReleaseConfig;
 
-/** Write a package.json at <repoRoot>/<dir> with the given version. */
 async function writePackage(dir: string, name: string, version: string): Promise<string> {
   const path = join(repoRoot, dir);
   await mkdir(path, { recursive: true });
@@ -37,7 +36,7 @@ function makePlan(packagePath: string, overrides: Partial<ReleasePlan> = {}): Re
       isPublished: false,
     }],
     strategy: 'semver',
-    registry: 'https://registry.npmjs.org',
+    registry: registryServer.url,
     rollbackEnabled: true,
     channel: 'stable',
     flow: 'platform',
@@ -45,28 +44,50 @@ function makePlan(packagePath: string, overrides: Partial<ReleasePlan> = {}): Re
   } as ReleasePlan;
 }
 
+function commitAll(message: string): void {
+  execFileSync('git', ['add', '-A'], { cwd: repoRoot, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-q', '-m', message], { cwd: repoRoot, stdio: 'pipe' });
+}
+
 beforeEach(async () => {
-  repoRoot = await mkdtemp(join(tmpdir(), 'kb-resolve-plan-'));
-  planRelease.mockReset();
-  planRelease.mockResolvedValue({ packages: [], strategy: 'semver', registry: '', rollbackEnabled: true, channel: 'stable' });
+  registryServer = await createLoopbackRegistry((_req, res) => {
+    res.writeHead(404);
+    res.end();
+  });
+  repo = initTempGitRepo('kb-resolve-plan-', {
+    workspaceGlobs: ['pkg-a'],
+    packages: [{ dir: 'pkg-a', name: '@kb-labs/a', version: '2.116.14' }],
+  });
+  repoRoot = repo.root;
+  baseConfig = {
+    registry: registryServer.url,
+    bump: 'minor',
+    flows: {
+      platform: { packages: { include: ['@kb-labs/a'] } },
+      sdk: { packages: { include: ['@kb-labs/a'] } },
+    },
+  };
 });
 
 afterEach(async () => {
-  await rm(repoRoot, { recursive: true, force: true });
+  repo.cleanup();
+  await registryServer.close();
 });
 
 describe('resolvePlan', () => {
   it('reuses the persisted plan when disk still sits at currentVersion (pre-bump)', async () => {
-    const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
+    const pkgPath = repo.packagePaths['@kb-labs/a']!;
     await writePlan(makePlan(pkgPath));
 
     const { plan, source } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', stage: 'pre-bump',
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      stage: 'pre-bump',
     });
 
     expect(source).toBe('artifact');
     expect(plan.packages[0]!.nextVersion).toBe('2.117.0');
-    expect(planRelease).not.toHaveBeenCalled();
   });
 
   it('reuses the persisted plan when disk already sits at nextVersion (post-bump)', async () => {
@@ -74,96 +95,108 @@ describe('resolvePlan', () => {
     await writePlan(makePlan(pkgPath));
 
     const { plan, source } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', stage: 'post-bump',
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      stage: 'post-bump',
     });
 
     expect(source).toBe('artifact');
     // The whole point: the git step tags 2.117.0, not a re-derived 2.118.0.
     expect(plan.packages[0]!.nextVersion).toBe('2.117.0');
-    expect(planRelease).not.toHaveBeenCalled();
   });
 
   it('rejects a plan belonging to a different flow', async () => {
-    const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
+    const pkgPath = repo.packagePaths['@kb-labs/a']!;
     await writePlan(makePlan(pkgPath, { flow: 'sdk' }));
 
-    const { source, reason } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', stage: 'pre-bump',
+    const { plan, source, reason } = await resolvePlan({
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      stage: 'pre-bump',
     });
 
     expect(source).toBe('computed');
     expect(reason).toMatch(/flow "sdk"/);
-    expect(planRelease).toHaveBeenCalled();
+    expect(plan.flow).toBe('platform');
+    expect(plan.packages[0]!.nextVersion).toBe('2.117.0');
   });
 
   it('rejects a stale plan whose versions no longer match the working tree', async () => {
-    // A leftover per-run plan must never be adopted on version mismatch.
     const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.120.0');
+    commitAll('chore: bump fixture to 2.120.0');
     await writePlan(makePlan(pkgPath));
 
-    const { source, reason } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', stage: 'pre-bump',
+    const { plan, source, reason } = await resolvePlan({
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      stage: 'pre-bump',
     });
 
     expect(source).toBe('computed');
     expect(reason).toMatch(/does not match working tree/);
+    expect(plan.packages[0]!.currentVersion).toBe('2.120.0');
   });
 
   it('rejects a pre-bump plan when the bump was already applied (and vice versa)', async () => {
     const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.117.0');
     await writePlan(makePlan(pkgPath));
 
-    const preBump = await resolvePlan({ repoRoot, config: {}, flow: 'platform', stage: 'pre-bump' });
+    const preBump = await resolvePlan({ repoRoot, config: baseConfig, flow: 'platform', stage: 'pre-bump' });
     expect(preBump.source).toBe('computed');
 
-    const postBump = await resolvePlan({ repoRoot, config: {}, flow: 'platform', stage: 'post-bump' });
+    const postBump = await resolvePlan({ repoRoot, config: baseConfig, flow: 'platform', stage: 'post-bump' });
     expect(postBump.source).toBe('artifact');
   });
 
   it('plans fresh when no artifact exists', async () => {
-    await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
-
-    const { source } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', stage: 'pre-bump',
+    const { plan, source } = await resolvePlan({
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      stage: 'pre-bump',
     });
 
     expect(source).toBe('computed');
-    expect(planRelease).toHaveBeenCalledWith(expect.objectContaining({ flow: 'platform' }));
+    expect(plan.flow).toBe('platform');
+    expect(plan.packages[0]!.nextVersion).toBe('2.117.0');
   });
 
-  // Regression for the canary release-build-candidate failure: the candidate
-  // workspace regenerates its per-run plan, and a canary resolve may also need
-  // to recompute if the artifact no longer matches disk. resolvePlan() rejects
-  // that stale plan and recomputes fresh — but if the caller doesn't forward its own
-  // `channel` into that recompute, planRelease()'s `channel = 'stable'`
-  // default silently takes over and every package's -canary.<sha> suffix
-  // is dropped, not just one. `release:version`'s own default `--channel`
-  // flag value is 'stable', so exercising the bug means a canary caller
-  // must pass channel explicitly, exactly as .github/workflows/
-  // release-build-candidate.yml's "Apply planned package versions" step
-  // now does.
   it('forwards the caller channel into a fresh replan of a stale artifact', async () => {
     const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.120.0');
+    commitAll('chore: bump fixture to 2.120.0');
     await writePlan(makePlan(pkgPath, { channel: 'canary' }));
 
-    const { source } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', channel: 'canary', stage: 'pre-bump',
+    const { plan, source } = await resolvePlan({
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      channel: 'canary',
+      stage: 'pre-bump',
     });
 
     expect(source).toBe('computed');
-    expect(planRelease).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
+    expect(plan.channel).toBe('canary');
+    expect(plan.packages[0]!.nextVersion).toMatch(/^2\.121\.0-canary\./);
   });
 
   it('rejects a plan belonging to a different channel', async () => {
-    const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
+    const pkgPath = repo.packagePaths['@kb-labs/a']!;
     await writePlan(makePlan(pkgPath, { channel: 'stable' }));
 
-    const { source, reason } = await resolvePlan({
-      repoRoot, config: {}, flow: 'platform', channel: 'canary', stage: 'pre-bump',
+    const { plan, source, reason } = await resolvePlan({
+      repoRoot,
+      config: baseConfig,
+      flow: 'platform',
+      channel: 'canary',
+      stage: 'pre-bump',
     });
 
     expect(source).toBe('computed');
     expect(reason).toMatch(/channel "stable"/);
-    expect(planRelease).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
+    expect(plan.channel).toBe('canary');
+    expect(plan.packages[0]!.nextVersion).toMatch(/^2\.117\.0-canary\./);
   });
 });

@@ -1,46 +1,53 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  commitmentDrop: vi.fn(),
-}));
-
-import { commitmentDrop } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { addCommitment, listCommitments, listEvents } from '../../../src/core/index.js';
 import command from '../../../src/commands/commitment-drop.js';
 
-const mockedCommitmentDrop = vi.mocked(commitmentDrop);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedCommitmentDrop.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:commitment.drop', () => {
   it('drops a commitment with a reason', async () => {
-    mockedCommitmentDrop.mockResolvedValue({
-      id: 'cmt_1',
-      text: 'Send X',
-      status: 'dropped',
-      staleAfterDays: 14,
-      createdAt: 1,
-      updatedAt: 2,
-    });
+    const created = await addCommitment({ text: 'Send X', staleAfterDays: 14 });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
       ctx,
-      mockCLIInput({ argv: ['cmt_1'], flags: { reason: 'No longer relevant' } }),
+      mockCLIInput({ argv: [created.id], flags: { reason: 'No longer relevant' } }),
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(mockedCommitmentDrop).toHaveBeenCalledWith({ id: 'cmt_1', reason: 'No longer relevant' });
+    expect(result).toMatchObject({ id: created.id, text: 'Send X', status: 'dropped' });
     expect(captured.infos[0]?.message).toContain('No longer relevant');
+
+    const stored = await listCommitments({ status: 'dropped', staleOnly: false });
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.id).toBe(created.id);
+
+    const events = await listEvents({
+      subjectType: 'commitment',
+      subjectId: created.id,
+      kind: 'commitment.dropped',
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0]?.reason).toBe('No longer relevant');
   });
 
   it('not found — NOT_FOUND', async () => {
-    mockedCommitmentDrop.mockResolvedValue(null);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
       ctx,
@@ -50,20 +57,23 @@ describe('steward:commitment.drop', () => {
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
+      expect(result.error.hint).toBeTruthy();
     }
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
   });
 
   it('missing --reason is a validation error', async () => {
-    const { ui, captured } = createCapturedUI();
+    const created = await addCommitment({ text: 'Send X', staleAfterDays: 14 });
+
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
-    const result = await command.execute(ctx, mockCLIInput({ argv: ['cmt_1'] }));
+    const result = await command.execute(ctx, mockCLIInput({ argv: [created.id] }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedCommitmentDrop).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
+    const stored = await listCommitments({ status: 'open', staleOnly: false });
+    expect(stored).toHaveLength(1);
   });
 });

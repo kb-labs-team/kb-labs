@@ -1,32 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  addEvent: vi.fn(),
-}));
-
-import { addEvent } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { listEvents } from '../../../src/core/index.js';
 import command from '../../../src/commands/event-add.js';
 
-const mockedAddEvent = vi.mocked(addEvent);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedAddEvent.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:event.add', () => {
   it('records a manual note against a subject', async () => {
-    mockedAddEvent.mockResolvedValue({
-      id: 'evt_1',
-      at: 1,
-      kind: 'note',
-      subjectType: 'person',
-      subjectId: 'per_1',
-      text: 'Talked at the conference',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
@@ -37,17 +30,21 @@ describe('steward:event.add', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(mockedAddEvent).toHaveBeenCalledWith({
+    expect(result).toMatchObject({
       subjectType: 'person',
       subjectId: 'per_1',
       text: 'Talked at the conference',
       kind: 'note',
     });
     expect(captured.infos[0]?.message).toContain('person:per_1');
+
+    const stored = await listEvents({ subjectType: 'person', subjectId: 'per_1' });
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ kind: 'note', text: 'Talked at the conference' });
   });
 
   it('rejects an unknown --subject-type', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
       ctx,
@@ -57,21 +54,21 @@ describe('steward:event.add', () => {
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedAddEvent).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
+    expect(await listEvents({})).toEqual([]);
   });
 
   it('missing --subject-id is a validation error', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ flags: { 'subject-type': 'person' } }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedAddEvent).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
+    expect(await listEvents({})).toEqual([]);
   });
 });

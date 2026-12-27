@@ -27,7 +27,7 @@ export interface WorkspaceFs {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// resolveProjectRoot / (legacy) resolveWorkspaceRoot
+// resolveProjectRoot
 // ──────────────────────────────────────────────────────────────────────────
 
 export type ProjectRootSource =
@@ -61,17 +61,6 @@ export interface ResolveProjectRootOptions {
    */
   verbose?: boolean
 }
-
-/**
- * @deprecated Use {@link ResolveProjectRootOptions}. Alias kept for backwards
- * compatibility with `resolveWorkspaceRoot`.
- */
-export type ResolveWorkspaceRootOptions = ResolveProjectRootOptions
-
-/**
- * @deprecated Use {@link ProjectRootResolution}.
- */
-export type WorkspaceRootResolution = ProjectRootResolution
 
 // ──────────────────────────────────────────────────────────────────────────
 // resolvePlatformRoot

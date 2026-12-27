@@ -13,7 +13,7 @@ import {
 import type { ReadinessState } from '../readiness';
 import * as fs from 'node:fs/promises';
 import { platform } from '@kb-labs/core-runtime';
-import { resolveWorkspaceRoot } from '@kb-labs/core-workspace';
+import { resolveProjectRoot } from '@kb-labs/core-workspace';
 import { registerEnvelopeMiddleware } from '../../middleware/envelope.js';
 
 const { mountWebSocketChannelsMock, mountedBackend, routeBackend } = vi.hoisted(() => {
@@ -55,7 +55,7 @@ vi.mock('@kb-labs/core-runtime', () => ({
 }));
 
 vi.mock('@kb-labs/core-workspace', () => ({
-  resolveWorkspaceRoot: vi.fn().mockResolvedValue({
+  resolveProjectRoot: vi.fn().mockResolvedValue({
     rootDir: '/mock/workspace',
     source: 'KB_LABS_WORKSPACE_ROOT',
   }),
@@ -246,7 +246,7 @@ describe('registerPluginRoutes', () => {
       const registry = { snapshot: () => createMockSnapshot([]) } as unknown as IEntityRegistry;
       await registerPluginRoutes(app, BASE_CONFIG, '/mock/repo', registry, readiness);
 
-      expect(vi.mocked(resolveWorkspaceRoot)).toHaveBeenCalledWith(expect.objectContaining({
+      expect(vi.mocked(resolveProjectRoot)).toHaveBeenCalledWith(expect.objectContaining({
         env: expect.objectContaining({ KB_HOME: '/tmp/kb-home-route-mount-test' }),
       }));
     } finally {

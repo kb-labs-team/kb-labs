@@ -3,7 +3,7 @@
  * @module @kb-labs/shared-command-kit/jobs
  */
 
-import type { JobDecl, PermissionSpec, PluginContextV3 } from '@kb-labs/plugin-contracts';
+import type { CronDecl, PermissionSpec, PluginContextV3 } from '@kb-labs/plugin-contracts';
 
 /**
  * Job input passed to handler at runtime
@@ -31,7 +31,7 @@ export type JobHandler<
 /**
  * Job definition configuration
  *
- * Combines JobDecl manifest fields with the actual handler function
+ * Combines CronDecl manifest fields with the actual handler function
  * for type-safe job creation.
  */
 export interface JobDefinition<
@@ -85,8 +85,8 @@ export interface DefinedJob<
   /** Job handler function */
   readonly handler: JobHandler<TInput, TOutput>;
 
-  /** Convert to manifest JobDecl */
-  toManifest(handlerPath: string): JobDecl;
+  /** Convert to manifest CronDecl */
+  toManifest(handlerPath: string): CronDecl;
 }
 
 /**
@@ -114,8 +114,8 @@ export function defineJob<
   return {
     config: { ...config, handler: '' }, // handler path will be set in toManifest()
     handler,
-    toManifest(handlerPath: string): JobDecl {
-      // JobDecl now extends CronDecl, which has job.type instead of handler
+    toManifest(handlerPath: string): CronDecl {
+      // CronDecl uses job.type instead of handler
       return {
         id: config.id,
         schedule: config.schedule,

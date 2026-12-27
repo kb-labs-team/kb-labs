@@ -1,10 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../../../src/core/index.js', () => ({
-  planRelease: vi.fn(),
-  commitAndTagRelease: vi.fn(),
-  resolveScopePath: vi.fn((_root: string, scope: string) => `${_root}/${scope}`),
-}));
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -16,65 +13,73 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
       succeed: vi.fn(),
       fail: vi.fn(),
     })),
-    useConfig: vi.fn().mockResolvedValue({}),
-    findRepoRoot: vi.fn().mockResolvedValue('/project'),
+    useConfig: vi.fn(),
   };
 });
 
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn().mockResolvedValue('/project'),
-}));
-
-import { planRelease, commitAndTagRelease } from '../../../src/core/index.js';
 import { useConfig } from '@kb-labs/sdk';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
 import gitCommand from '../../../src/cli/commands/git.js';
+import { initTempGitRepo, type TempGitRepo } from '../helpers/fixture-helpers.js';
 
-const mockPlan = {
-  packages: [
-    { name: '@kb-labs/sdk', currentVersion: '1.0.0', nextVersion: '1.1.0' },
-    { name: '@kb-labs/core', currentVersion: '2.0.0', nextVersion: '2.1.0' },
-  ],
-};
+let repo: TempGitRepo;
 
-const mockGitResult = {
-  committed: true,
-  tagged: ['@kb-labs/sdk@1.1.0', '@kb-labs/core@2.1.0'],
-  pushed: true,
-};
+function bumpOnDisk(pkgDir: string, version: string): void {
+  const pkgPath = join(pkgDir, 'package.json');
+  const manifest = JSON.parse(readFileSync(pkgPath, 'utf-8')) as Record<string, unknown>;
+  manifest.version = version;
+  writeFileSync(pkgPath, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(planRelease).mockResolvedValue(mockPlan as never);
-  vi.mocked(commitAndTagRelease).mockResolvedValue(mockGitResult as never);
+  repo = initTempGitRepo('kb-git-cli-', {
+    withRemote: true,
+    packages: [
+      { dir: 'packages/sdk', name: '@kb-labs/sdk', version: '1.0.0' },
+      { dir: 'packages/core', name: '@kb-labs/core', version: '2.0.0' },
+    ],
+  });
+  vi.mocked(useConfig).mockResolvedValue({
+    registry: 'http://127.0.0.1:1',
+    bump: 'minor',
+  } as never);
+});
+
+afterEach(() => {
+  repo.cleanup();
 });
 
 describe('release:git', () => {
-  it('GB-01: commits, tags, pushes — exitCode 0, commitAndTagRelease called', async () => {
+  it('GB-01: commits, tags, pushes — exitCode 0, real git commit and tags created', async () => {
+    bumpOnDisk(repo.packagePaths['@kb-labs/sdk']!, '1.1.0');
+    bumpOnDisk(repo.packagePaths['@kb-labs/core']!, '2.1.0');
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await gitCommand.execute(ctx as never, mockCLIInput({ flags: {} }));
 
     expect(result).toMatchObject({ committed: true, pushed: true });
-    expect(vi.mocked(commitAndTagRelease)).toHaveBeenCalledOnce();
+    const tags = execFileSync('git', ['tag'], { cwd: repo.root, encoding: 'utf-8' });
+    expect(tags.trim().length).toBeGreaterThan(0);
   });
 
-  it('GB-02: no packages found — exitCode 0, commitAndTagRelease NOT called', async () => {
-    vi.mocked(planRelease).mockResolvedValue({ packages: [] } as never);
-
+  it('GB-02: no packages found — exitCode 0, nothing committed or tagged', async () => {
+    repo.cleanup();
+    repo = initTempGitRepo('kb-git-cli-empty-', { withRemote: true });
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await gitCommand.execute(ctx as never, mockCLIInput({ flags: {} }));
 
     expect(result).toMatchObject({ committed: false, tagged: [], pushed: false });
-    expect(vi.mocked(commitAndTagRelease)).not.toHaveBeenCalled();
   });
 
   it('GB-03: --json outputs committed/tagged/pushed', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    bumpOnDisk(repo.packagePaths['@kb-labs/sdk']!, '1.1.0');
+    bumpOnDisk(repo.packagePaths['@kb-labs/core']!, '2.1.0');
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await gitCommand.execute(ctx as never, mockCLIInput({ flags: { json: true } }));
 
@@ -82,30 +87,42 @@ describe('release:git', () => {
     expect(result).toMatchObject({ committed: true, tagged: expect.any(Array), pushed: true });
   });
 
-  it('GB-05: --flow is forwarded to commitAndTagRelease as flowName + tagPattern (regression: tag defaulted to "release-vX" instead of "<flow>-vX")', async () => {
+  it('GB-05: --flow creates tags with the flow tagPattern', async () => {
+    repo.cleanup();
+    repo = initTempGitRepo('kb-git-cli-flow-', {
+      withRemote: true,
+      packages: [{ dir: 'packages/sdk', name: '@kb-labs/sdk', version: '1.0.0' }],
+    });
+    bumpOnDisk(repo.packagePaths['@kb-labs/sdk']!, '1.1.0');
     vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'minor',
       flows: { platform: { tagPattern: '{flow}-v{version}' } },
     } as never);
 
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
-    await gitCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'platform' } }));
+    const result = await gitCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'platform' } }));
 
-    expect(vi.mocked(commitAndTagRelease)).toHaveBeenCalledWith(
-      expect.objectContaining({ flowName: 'platform', tagPattern: '{flow}-v{version}' }),
-    );
+    expect(result).toMatchObject({ committed: true, tagged: ['platform-v1.1.0'], pushed: true });
+    const tags = execFileSync('git', ['tag'], { cwd: repo.root, encoding: 'utf-8' });
+    expect(tags).toContain('platform-v1.1.0');
   });
 
-  it('GB-04: --dry-run shows intent, commitAndTagRelease is NOT called', async () => {
+  it('GB-04: --dry-run shows intent without committing or tagging', async () => {
+    const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo.root, encoding: 'utf-8' }).trim();
     const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await gitCommand.execute(ctx as never, mockCLIInput({ flags: { 'dry-run': true } }));
 
     expect(result).toMatchObject({ summary: expect.stringContaining('2 package(s)'), operations: expect.any(Array) });
-    expect(vi.mocked(commitAndTagRelease)).not.toHaveBeenCalled();
     expect(captured.infos[0]?.message).toContain('Dry-run');
     expect(captured.infos[0]?.message).toContain('2 package');
+    const headAfter = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo.root, encoding: 'utf-8' }).trim();
+    expect(headAfter).toBe(headBefore);
+    const tags = execFileSync('git', ['tag'], { cwd: repo.root, encoding: 'utf-8' }).trim();
+    expect(tags).toBe('');
   });
 });

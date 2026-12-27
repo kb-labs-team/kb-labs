@@ -552,7 +552,7 @@ export interface WebhookHandlerDecl {
  * Job handler declaration for background task execution
  *
  * Job handlers are executed in sandboxed subprocess when submitted via ctx.api.jobs.submit()
- * These are different from scheduled jobs (JobDecl) - handlers are invoked on-demand.
+ * These are different from scheduled jobs (CronDecl) - handlers are invoked on-demand.
  *
  * @example
  * ```json
@@ -670,11 +670,6 @@ export interface CronDecl {
   /** Cron-specific permissions */
   permissions?: PermissionSpec;
 }
-
-/**
- * @deprecated Use CronDecl instead (renamed for clarity)
- */
-export type JobDecl = CronDecl;
 
 /**
  * Lifecycle hook specification

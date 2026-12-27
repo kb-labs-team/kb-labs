@@ -1,67 +1,55 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execa } from 'execa';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { executeCommandV3 } from '../../../../cli/runtime/src/v3/execute-command.js';
 import { wrapCliResult } from '../../../../core/plugin-runtime/src/host/cli-wrapper.js';
+import { initTempGitRepo, type TempGitRepo } from './helpers/fixture-helpers.js';
 
-const fixture = vi.hoisted(() => ({ root: '' }));
-
-vi.mock('../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn(async () => fixture.root),
-}));
-
-vi.mock('../../src/core/index.js', async () => {
-  const actual = await import('../../src/core/build.js');
-  return {
-    planRelease: vi.fn(),
-    buildPackages: actual.buildPackages,
-    mergeConfigWithFlow: vi.fn((config: unknown) => config),
-  };
-});
-
-vi.mock('@kb-labs/sdk', () => {
+vi.mock('@kb-labs/sdk', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
   const loader = { start: vi.fn(), stop: vi.fn(), succeed: vi.fn(), fail: vi.fn() };
   return {
+    ...actual,
     defineCommand: (command: { handler: unknown }) => command.handler,
-    useConfig: vi.fn().mockResolvedValue({}),
+    useConfig: vi.fn().mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      flows: { platform: {} },
+    }),
     useLoader: vi.fn(() => loader),
   };
 });
 
-import { planRelease } from '../../src/core/index.js';
 import buildCommand from '../../src/cli/commands/build.js';
 
-let tempRoot = '';
+let repo: TempGitRepo | undefined;
 
 afterEach(() => {
-  if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
-  tempRoot = '';
-  fixture.root = '';
+  repo?.cleanup();
+  repo = undefined;
   vi.clearAllMocks();
 });
 
 describe('release build failure diagnostics through a real package build', () => {
   it('returns the package stdout error in JSON when stderr contains only a warning', async () => {
-    tempRoot = mkdtempSync(join(tmpdir(), 'kb-release-build-failure-'));
-    const packagePath = join(tempRoot, 'failing-package');
-    mkdirSync(packagePath);
-    writeFileSync(join(packagePath, 'package.json'), JSON.stringify({
-      name: '@kb-labs/failing-build-fixture',
-      version: '1.0.0',
-      scripts: { build: 'node build-failure.mjs' },
-    }));
-    writeFileSync(join(packagePath, 'build-failure.mjs'), [
-      "console.log('FIXTURE_BUILD_STDOUT_ERROR: module resolution failed');",
-      "console.error('FIXTURE_BUILD_STDERR_WARNING: optional metadata unavailable');",
-      'process.exitCode = 1;',
-      '',
-    ].join('\n'));
-    fixture.root = tempRoot;
-    vi.mocked(planRelease).mockResolvedValue({
-      packages: [{ name: '@kb-labs/failing-build-fixture', path: packagePath }],
-    } as never);
+    repo = initTempGitRepo('kb-release-build-failure-', {
+      workspaceGlobs: ['failing-package'],
+      packages: [{
+        dir: 'failing-package',
+        name: '@kb-labs/failing-build-fixture',
+        version: '1.0.0',
+        scripts: { build: 'node build-failure.mjs' },
+        files: {
+          'build-failure.mjs': [
+            "console.log('FIXTURE_BUILD_STDOUT_ERROR: module resolution failed');",
+            "console.error('FIXTURE_BUILD_STDERR_WARNING: optional metadata unavailable');",
+            'process.exitCode = 1;',
+            '',
+          ].join('\n'),
+        },
+      }],
+    });
+    const tempRoot = repo.root;
 
     const mockShell = {
       async exec(command: string, args: string[] = [], options: { cwd?: string; env?: Record<string, string> } = {}) {

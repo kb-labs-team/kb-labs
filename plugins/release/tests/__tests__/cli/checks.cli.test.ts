@@ -1,12 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../../../src/core/index.js', async (importOriginal) => ({
-  // Keep the real (pure) run-report builders; only stub the I/O entry points.
-  ...(await importOriginal<typeof import('../../../src/core/index.js')>()),
-  planRelease: vi.fn(),
-  runReleaseChecks: vi.fn(),
-  resolveScopePath: vi.fn((root: string, scope: string) => `${root}/${scope}`),
-}));
+import { spawnSync } from 'node:child_process';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -18,54 +11,76 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
       succeed: vi.fn(),
       fail: vi.fn(),
     })),
-    useConfig: vi.fn().mockResolvedValue({ checks: [{ id: 'placeholder', command: 'true' }] }),
-    findRepoRoot: vi.fn().mockResolvedValue('/project'),
+    useConfig: vi.fn(),
   };
 });
 
 vi.mock('../../../src/shared/run-preflight.js', () => ({ runPreflightFor: vi.fn() }));
 
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn().mockResolvedValue('/project'),
-}));
-
-import { planRelease, runReleaseChecks } from '../../../src/core/index.js';
 import { useConfig } from '@kb-labs/sdk';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
 import { runPreflightFor } from '../../../src/shared/run-preflight.js';
 import checksCommand from '../../../src/cli/commands/checks.js';
+import { initTempGitRepo, type TempGitRepo } from '../helpers/fixture-helpers.js';
+
+let repo: TempGitRepo;
+
+function createContextWithRealShell(onExec?: () => void) {
+  const { ui } = createCapturedUI();
+  const ctx = createMockContext({ ui, cwd: repo.root });
+  const shellExec = async (command: string, args: string[] = [], options?: { cwd?: string; env?: Record<string, string> }) => {
+    onExec?.();
+    const res = spawnSync(command, args, {
+      cwd: options?.cwd,
+      env: options?.env ? { ...process.env, ...options.env } : process.env,
+      encoding: 'utf-8',
+    });
+    return {
+      code: res.status ?? 1,
+      stdout: res.stdout ?? '',
+      stderr: res.stderr ?? '',
+      ok: res.status === 0,
+    };
+  };
+  (ctx as unknown as { api: { shell: { exec: typeof shellExec } } }).api.shell.exec = shellExec;
+  return ctx;
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(planRelease).mockResolvedValue({ packages: [] } as never);
-  vi.mocked(useConfig).mockResolvedValue({ checks: [{ id: 'placeholder', command: 'true' }] } as never);
+  repo = initTempGitRepo('kb-checks-cli-', {
+    packages: [{ dir: 'packages/a', name: '@scope/a', version: '1.0.0' }],
+  });
+  vi.mocked(useConfig).mockResolvedValue({
+    registry: 'http://127.0.0.1:1',
+    bump: 'patch',
+    checks: [{ id: 'dist-exports', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+  } as never);
+});
+
+afterEach(() => {
+  repo.cleanup();
 });
 
 describe('release:checks', () => {
   it('CB-01: all required checks pass — ok:true', async () => {
-    vi.mocked(runReleaseChecks).mockResolvedValue([
-      { id: 'dist-exports', ok: true, timingMs: 10 },
-    ] as never);
-
-    const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-
+    const ctx = createContextWithRealShell();
     const result = await checksCommand.execute(ctx as never, mockCLIInput({ flags: { json: true } }));
 
     expect(result).toMatchObject({ ok: true });
   });
 
-  it('CB-02 (regression): a failed optional check must not fail the overall run — ' +
-    'ok computation used to be results.every(r => r.ok), ignoring r.optional entirely, ' +
-    'so marking a broken check "optional" in config had no effect on the CLI exit code', async () => {
-    vi.mocked(runReleaseChecks).mockResolvedValue([
-      { id: 'dist-exports', ok: true, timingMs: 10 },
-      { id: 'pack-install', ok: false, optional: true, details: { error: 'boom' }, timingMs: 5 },
-    ] as never);
+  it('CB-02 (regression): a failed optional check must not fail the overall run', async () => {
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      checks: [
+        { id: 'dist-exports', command: process.execPath, args: ['-e', 'process.exit(0)'] },
+        { id: 'pack-install', optional: true, command: process.execPath, args: ['-e', 'console.error("boom"); process.exit(1)'] },
+      ],
+    } as never);
 
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-
+    const ctx = createContextWithRealShell();
     const result = await checksCommand.execute(ctx as never, mockCLIInput({ flags: { json: true } }));
 
     expect(result).toMatchObject({ ok: true, failed: ['pack-install'] });
@@ -73,13 +88,15 @@ describe('release:checks', () => {
   });
 
   it('CB-03: a failed required (non-optional) check still fails the overall run', async () => {
-    vi.mocked(runReleaseChecks).mockResolvedValue([
-      { id: 'dist-exports', ok: false, details: { error: 'boom' }, timingMs: 5 },
-    ] as never);
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      checks: [
+        { id: 'dist-exports', command: process.execPath, args: ['-e', 'console.error("boom"); process.exit(1)'] },
+      ],
+    } as never);
 
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-
+    const ctx = createContextWithRealShell();
     const result = await checksCommand.execute(ctx as never, mockCLIInput({ flags: { json: true } }));
 
     expect(result).toMatchObject({
@@ -89,16 +106,20 @@ describe('release:checks', () => {
   });
 
   it('returns the same typed failure for failed checks in human and JSON modes', async () => {
-    vi.mocked(runReleaseChecks).mockResolvedValue([
-      { id: 'dist-exports', ok: false, details: { error: 'missing export' }, timingMs: 5 },
-    ] as never);
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      checks: [
+        { id: 'dist-exports', command: process.execPath, args: ['-e', 'console.error("missing export"); process.exit(1)'] },
+      ],
+    } as never);
 
     const jsonResult = await checksCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithRealShell() as never,
       mockCLIInput({ flags: { json: true } }),
     );
     const textResult = await checksCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithRealShell() as never,
       mockCLIInput({ flags: {} }),
     );
 
@@ -108,58 +129,80 @@ describe('release:checks', () => {
 
   it('CB-04: --flow selects flow checks instead of the global check list', async () => {
     vi.mocked(useConfig).mockResolvedValue({
-      checks: [{ id: 'global-typecheck', command: 'pnpm', args: ['type-check'] }],
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      checks: [{ id: 'global-fail', command: process.execPath, args: ['-e', 'process.exit(1)'] }],
       flows: {
         platform: {
-          checks: [{ id: 'dist-exports', command: 'bash', args: ['scripts/gates/check-dist-exports.sh'] }],
+          checks: [{ id: 'dist-exports', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
         },
       },
     } as never);
-    vi.mocked(runReleaseChecks).mockResolvedValue([
-      { id: 'dist-exports', ok: true, timingMs: 10 },
-    ] as never);
 
-    const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-
+    const ctx = createContextWithRealShell();
     const result = await checksCommand.execute(ctx as never, mockCLIInput({ flags: { json: true, flow: 'platform' } }));
 
-    expect(result).toMatchObject({ ok: true });
-    expect(vi.mocked(runReleaseChecks).mock.calls[0]?.[0]).toEqual([
-      { id: 'dist-exports', command: 'bash', args: ['scripts/gates/check-dist-exports.sh'] },
-    ]);
+    expect(result).toMatchObject({ ok: true, results: [expect.objectContaining({ id: 'dist-exports', ok: true })] });
   });
 
   it('CB-04: --json exposes a run report with ALL failing packages and classification, exit semantics unchanged', async () => {
-    vi.mocked(runReleaseChecks).mockResolvedValue([
-      {
-        id: 'pack-install',
-        ok: false,
-        details: { error: 'exit code 1', exitCode: 1 },
-        packages: [
-          { path: '/p/a', ok: false, details: { exitCode: 1, error: 'exit code 1', stderr: 'ERROR: local staging registry unreachable at http://localhost:4873' } },
-          { path: '/p/b', ok: false, details: { error: 'Process terminated: timeout', stdout: 'Packing b...' } },
-        ],
+    repo.cleanup();
+    repo = initTempGitRepo('kb-checks-cli-multi-', {
+      packages: [
+        { dir: 'packages/a', name: '@scope/a', version: '1.0.0' },
+        { dir: 'packages/b', name: '@scope/b', version: '1.0.0' },
+      ],
+    });
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      flows: {
+        platform: {
+          checks: [{
+            id: 'pack-install',
+            runIn: 'perPackage',
+            command: process.execPath,
+            args: [
+              '-e',
+              'const p = process.cwd(); if (p.endsWith("/a")) { console.error("ERROR: local staging registry unreachable at http://localhost:4873"); } else { console.error("Process terminated: timeout"); } process.exit(1);',
+            ],
+          }],
+        },
       },
-    ] as never);
+    } as never);
 
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-
+    const ctx = createContextWithRealShell();
     const result = await checksCommand.execute(ctx as never, mockCLIInput({ flags: { json: true, flow: 'platform' } }));
 
     expect(result).toMatchObject({
       ok: false,
       error: {
-        diagnostics: [
-          expect.objectContaining({ message: expect.stringContaining('pack-install (a)'), path: '/p/a' }),
-          expect.objectContaining({ message: expect.stringContaining('pack-install (b)'), path: '/p/b' }),
-        ],
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            message: expect.stringContaining('pack-install (a)'),
+            path: repo.packagePaths['@scope/a'],
+          }),
+          expect.objectContaining({
+            message: expect.stringContaining('pack-install (b)'),
+            path: repo.packagePaths['@scope/b'],
+          }),
+        ]),
       },
     });
   });
 
   it('CB-05: --preflight failing stops before checks run; without the flag preflight is never invoked', async () => {
+    let checkRan = false;
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      checks: [{
+        id: 'marker',
+        runIn: 'repoRoot',
+        command: process.execPath,
+        args: ['-e', 'console.log("CHECK_RAN"); process.exit(0)'],
+      }],
+    } as never);
     const error = { code: 'KB_RELEASE_DOCKER_UNAVAILABLE', area: 'release', stage: 'preflight', severity: 'error', retryable: true, message: 'Docker is not available.', cause: 'down', hint: 'Start Docker' };
     vi.mocked(runPreflightFor).mockResolvedValue({
       ok: false,
@@ -167,19 +210,19 @@ describe('release:checks', () => {
       checks: [{ id: 'docker', status: 'failed', durationMs: 5, message: 'Docker daemon not reachable', error }],
     } as never);
 
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createContextWithRealShell(() => {
+      checkRan = true;
+    });
+
     const result = await checksCommand.execute(ctx as never, mockCLIInput({ flags: { json: true, preflight: true } }));
 
-    expect(runReleaseChecks).not.toHaveBeenCalled();
+    expect(checkRan).toBe(false);
     expect(result).toMatchObject({
       ok: false,
       error: { diagnostics: [expect.objectContaining({ message: expect.stringContaining('preflight:docker') })] },
     });
 
-    vi.mocked(runReleaseChecks).mockResolvedValue([{ id: 'x', ok: true }] as never);
-    const { ui: ui2 } = createCapturedUI();
-    await checksCommand.execute(createMockContext({ ui: ui2, cwd: '/project' }) as never, mockCLIInput({ flags: { json: true } }));
+    await checksCommand.execute(createContextWithRealShell() as never, mockCLIInput({ flags: { json: true } }));
     expect(runPreflightFor).toHaveBeenCalledTimes(1);
   });
 
@@ -192,11 +235,11 @@ describe('release:checks', () => {
     } as never);
 
     const jsonResult = await checksCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithRealShell() as never,
       mockCLIInput({ flags: { json: true, preflight: true } }),
     );
     const textResult = await checksCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithRealShell() as never,
       mockCLIInput({ flags: { preflight: true } }),
     );
 
@@ -206,10 +249,10 @@ describe('release:checks', () => {
 
   it('CB-06: --preflight passing proceeds to checks', async () => {
     vi.mocked(runPreflightFor).mockResolvedValue({ ok: true, durationMs: 1, checks: [] } as never);
-    vi.mocked(runReleaseChecks).mockResolvedValue([{ id: 'x', ok: true }] as never);
-    const { ui } = createCapturedUI();
-    const result = await checksCommand.execute(createMockContext({ ui, cwd: '/project' }) as never, mockCLIInput({ flags: { json: true, preflight: true } }));
-    expect(result).toMatchObject({ ok: true });
-    expect(runReleaseChecks).toHaveBeenCalledTimes(1);
+    const result = await checksCommand.execute(
+      createContextWithRealShell() as never,
+      mockCLIInput({ flags: { json: true, preflight: true } }),
+    );
+    expect(result).toMatchObject({ ok: true, results: [expect.objectContaining({ id: 'dist-exports', ok: true })] });
   });
 });

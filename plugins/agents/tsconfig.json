@@ -16,7 +16,6 @@
   ],
   "exclude": [
     "_archived",
-    "**/_archived",
-    "src/studio/**/__tests__/**"
+    "**/_archived"
   ]
 }

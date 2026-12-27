@@ -3,7 +3,6 @@ export {
   resolvePlatformRoot,
   resolveProjectRoot,
   resolveRoots,
-  resolveWorkspaceRoot,
 } from './workspace/root-resolver'
 
 export type {
@@ -14,8 +13,6 @@ export type {
   ResolvePlatformRootOptions,
   ResolveProjectRootOptions,
   ResolveRootsOptions,
-  ResolveWorkspaceRootOptions,
   RootsResolution,
   WorkspaceFs,
-  WorkspaceRootResolution,
 } from './workspace/types'

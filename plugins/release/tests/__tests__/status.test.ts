@@ -1,47 +1,91 @@
-import { describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { ShellAPI } from '@kb-labs/sdk';
 import { computeFlowReleaseStatus } from '../../src/core/status.js';
+import { initTempGitRepo } from './helpers/fixture-helpers.js';
 
-vi.mock('../../src/core/planner.js', () => ({
-  mergeConfigWithFlow: () => ({}),
-  discoverCurrentPackages: async () => [],
-}));
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) {
+    cleanups.pop()!();
+  }
+});
+
+function createRealGitShell(): ShellAPI {
+  return {
+    async exec(command: string, args: string[] = [], options?: { cwd?: string }) {
+      const stdout = execFileSync(command, args, {
+        cwd: options?.cwd,
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return { ok: true, code: 0, stdout, stderr: '' };
+    },
+  };
+}
 
 describe('release status', () => {
   // case: S-377.2
   it('reports the latest RC as Git evidence only', async () => {
-    const exec = vi.fn(async (_command: string, args: string[]) => {
-      if (args[0] === 'tag') return { ok: true, stdout: 'release/platform/1.3.0-rc.2/published\nrelease/platform/1.3.0-rc.10/published\nrelease/platform/1.2.3/published\n' };
-      if (args[0] === 'rev-list') return { ok: true, stdout: (args[3]?.includes('rc.10') ? 'b' : 'a').repeat(40) };
-      if (args[0] === 'log') return { ok: true, stdout: '2026-12-18T00:00:00Z' };
-      throw new Error('Unexpected git command');
+    const repo = initTempGitRepo('kb-status-rc-', {
+      tags: [
+        'release/platform/1.2.3/published',
+        'release/platform/1.3.0-rc.2/published',
+        'release/platform/1.3.0-rc.10/published',
+      ],
     });
+    cleanups.push(repo.cleanup);
+    const expectedCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repo.root,
+      encoding: 'utf-8',
+    }).trim();
+
     const status = await computeFlowReleaseStatus({
-      cwd: '/tmp', flow: 'platform',
+      cwd: repo.root,
+      flow: 'platform',
       config: { flows: { platform: { tagPattern: 'release/{flow}/{version}/published' } } },
-      shell: { exec } as unknown as ShellAPI,
+      shell: createRealGitShell(),
     });
-    expect(status.gitRc).toEqual({ source: 'git', validation: 'unknown', stableDecision: 'unknown', tag: 'release/platform/1.3.0-rc.10/published', commit: 'b'.repeat(40) });
+    expect(status.gitRc).toEqual({
+      source: 'git',
+      validation: 'unknown',
+      stableDecision: 'unknown',
+      tag: 'release/platform/1.3.0-rc.10/published',
+      commit: expectedCommit,
+    });
   });
 
   // case: S-377.1
   it('reports the last stable tag with a custom suffix even when a newer RC exists', async () => {
-    const exec = vi.fn(async (_command: string, args: string[]) => {
-      if (args[0] === 'tag') return { ok: true, stdout: 'release/platform/1.2.3/published\nrelease/platform/1.3.0-rc.1/published\nrelease/platform/1.4.0/other\n' };
-      if (args[0] === 'rev-list') return { ok: true, stdout: 'a'.repeat(40) };
-      if (args[0] === 'log') return { ok: true, stdout: '2026-12-18T00:00:00Z' };
-      throw new Error('Unexpected git command');
+    const repo = initTempGitRepo('kb-status-stable-', {
+      tags: [
+        'release/platform/1.2.3/published',
+        'release/platform/1.3.0-rc.1/published',
+        'release/platform/1.4.0/other',
+      ],
     });
+    cleanups.push(repo.cleanup);
+    const expectedCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repo.root,
+      encoding: 'utf-8',
+    }).trim();
+    const expectedDate = execFileSync('git', ['log', '-1', '--format=%cI', 'release/platform/1.2.3/published'], {
+      cwd: repo.root,
+      encoding: 'utf-8',
+    }).trim();
+
     const status = await computeFlowReleaseStatus({
-      cwd: '/tmp',
+      cwd: repo.root,
       flow: 'platform',
       config: { flows: { platform: { tagPattern: 'release/{flow}/{version}/published' } } },
-      shell: { exec } as unknown as ShellAPI,
+      shell: createRealGitShell(),
     });
     expect(status.git).toEqual({
-      tag: 'release/platform/1.2.3/published', version: '1.2.3',
-      commit: 'a'.repeat(40), committedAt: '2026-12-18T00:00:00Z',
+      tag: 'release/platform/1.2.3/published',
+      version: '1.2.3',
+      commit: expectedCommit,
+      committedAt: expectedDate,
     });
-    expect(exec).toHaveBeenCalledWith('git', ['rev-list', '-n', '1', 'release/platform/1.2.3/published'], { cwd: '/tmp' });
   });
 });

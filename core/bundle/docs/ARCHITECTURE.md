@@ -154,7 +154,7 @@ export async function loadBundle<T = any>(
   - `@kb-labs/core-profiles`: Profile loading (`loadProfile`, `extractProfileInfo`)
   - `@kb-labs/core-policy`: Policy resolution (`resolvePolicy`, `createPermitsFunction`)
   - `@kb-labs/core-sys`: Output utilities (`createOutput`)
-  - `@kb-labs/core-workspace`: Workspace root resolution (`resolveWorkspaceRoot`)
+  - `@kb-labs/core-workspace`: Project root resolution (`resolveProjectRoot`)
 - **External**: 
   - `node:fs/promises`: File system operations (minimal, mostly delegated)
   - `node:path`: Path manipulation
@@ -293,7 +293,7 @@ User Code
     ▼
 loadBundle({ product, profileId, ... })
     │
-    ├──► resolveWorkspaceRoot() → cwd
+    ├──► resolveProjectRoot() → cwd
     │
     ├──► readWorkspaceConfig(cwd) → workspace config
     │

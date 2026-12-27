@@ -27,7 +27,7 @@ function downloadJson(label: string, value: unknown) {
   URL.revokeObjectURL(url);
 }
 
-export function RunArtifacts({ run, onOpenLogs }: { run: WorkflowRun; onOpenLogs: () => void }) {
+export function RunArtifacts({ run, projectId, onOpenLogs }: { run: WorkflowRun; projectId?: string; onOpenLogs: () => void }) {
   const { t } = useWorkflowStudioI18n();
   const artifacts = entriesFor(run);
   const artifactsAria = t('workflow.artifacts.ariaLabel', undefined, 'Artifacts');
@@ -53,7 +53,7 @@ export function RunArtifacts({ run, onOpenLogs }: { run: WorkflowRun; onOpenLogs
         <UITypographyText className="typo-caption text-secondary">{t('workflow.artifacts.fromStep', { stepName }, `From ${stepName}`)}</UITypographyText></div>
         {data != null && artifact.type === 'json' && <div className={styles.artifactActions}><UICopyButton variant="default" size="small" value={() => JSON.stringify(data, null, 2)} label={t('workflow.actions.copyJson', undefined, 'Copy JSON')} /><UIButton size="small" onClick={() => downloadJson(artifact.label, data)}>{t('workflow.actions.downloadJson', undefined, 'Download JSON')}</UIButton></div>}
       </div>
-      {data == null ? <UITypographyText className="text-secondary">{t('workflow.artifacts.sourceUnavailable', { source: artifact.source }, `Source unavailable: ${artifact.source}`)}</UITypographyText> : <ArtifactViewer type={artifact.type} data={data} label={artifact.label} />}
+      {data == null ? <UITypographyText className="text-secondary">{t('workflow.artifacts.sourceUnavailable', { source: artifact.source }, `Source unavailable: ${artifact.source}`)}</UITypographyText> : <ArtifactViewer type={artifact.type} data={data} label={artifact.label} projectId={projectId} runId={run.id} />}
     </article>;
     })}
   </section>;
