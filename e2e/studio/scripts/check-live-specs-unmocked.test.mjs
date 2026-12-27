@@ -215,18 +215,7 @@ test('all live-*.spec.ts under e2e/studio/scenarios are unmocked and never skip 
 // Specs currently referenced by tools/kb-journey/suites/studio/*.journey.yaml that
 // still intercept routes with page.route/context.route/routeWebSocket. Shrink this
 // allowlist as each spec is unmocked in Phase 2 — never add new mocked specs here.
-const KNOWN_PHASE2_MOCKED_STUDIO_SPECS = new Set([
-  'scenarios/default/cases/activity.spec.ts',
-  'scenarios/default/cases/agent-chats.spec.ts',
-  'scenarios/default/cases/agent-composer-commands.spec.ts',
-  'scenarios/default/cases/agent-controls.spec.ts',
-  'scenarios/default/cases/agent-conversation-evidence.spec.ts',
-  'scenarios/default/cases/agent-follow.spec.ts',
-  'scenarios/default/cases/agent-parallel-tools.spec.ts',
-  'scenarios/default/cases/agent-streaming.spec.ts',
-  'scenarios/default/cases/marketplace.spec.ts',
-  'scenarios/default/cases/workflow-collections.spec.ts',
-])
+const KNOWN_PHASE2_MOCKED_STUDIO_SPECS = new Set([])
 
 function collectStudioJourneySpecRefs() {
   const studioSuitesDir = resolve(scriptDir, '..', '..', '..', 'tools', 'kb-journey', 'suites', 'studio')

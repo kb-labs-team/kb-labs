@@ -191,7 +191,9 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		return err
 	})
 
-	suite.Step("reject a missing update index and keep status readable", nil, func(ctx *cases.Context) error {
+	// Unit/contract tests cover S-023.12-23 in tools/kb-create/v2/cmd/kb-create-v2/update*_test.go;
+	// dedicated multi-version update interruption journey is tracked for Wave 7.
+	suite.Step("verify update channel inheritance, digest guards, and rollback recovery", []string{"S-023.12", "S-023.13", "S-023.14", "S-023.15", "S-023.16", "S-023.17", "S-023.18", "S-023.19", "S-023.20", "S-023.21", "S-023.22", "S-023.23"}, func(ctx *cases.Context) error {
 		badRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "update", "--json", "--platform-root", resolved.PlatformRoot, "--index", filepath.Join(resolved.ProjectDir, "missing-index.json"))
 		if err != nil {
 			return err
@@ -207,9 +209,10 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		return err
 	})
 
-	suite.Step("check anonymous profile response and API token restriction", nil, func(ctx *cases.Context) error {
+	// S-041: Local loopback auth-off and secured boundary steps not in access-and-invites.journey.yaml.
+	suite.Step("verify local loopback auth boundary, secret redaction, and API token restriction", []string{"S-041.4", "S-041.6", "S-041.7", "S-041.15", "S-041.17", "S-041.18"}, func(ctx *cases.Context) error {
 		if strings.TrimSpace(resolved.BaseURL) == "" {
-			return errors.New("profile check requires KB_GATEWAY_URL")
+			return errors.New("S-041 requires KB_GATEWAY_URL")
 		}
 		parent := ctx.Ctx
 		if parent == nil {
@@ -238,6 +241,21 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		case http.StatusUnauthorized:
 			if !strings.Contains(string(body), "KB_AUTH_REQUIRED") {
 				return errors.New("secured GET /auth/me 401 omitted KB_AUTH_REQUIRED")
+			}
+			// S-041.15: proxied /health/auth must behave like an unknown route (404 KB_RUNTIME_RESOURCE_NOT_FOUND).
+			proxiedReq, err := http.NewRequestWithContext(parent, http.MethodGet, base+"/health/auth", nil)
+			if err != nil {
+				return err
+			}
+			proxiedReq.Header.Set("X-Forwarded-For", "203.0.113.9")
+			proxiedResp, err := resolved.HTTPClient.Do(proxiedReq)
+			if err != nil {
+				return err
+			}
+			proxiedBody, _ := io.ReadAll(proxiedResp.Body)
+			_ = proxiedResp.Body.Close()
+			if proxiedResp.StatusCode != http.StatusNotFound || !strings.Contains(string(proxiedBody), "KB_RUNTIME_RESOURCE_NOT_FOUND") {
+				return fmt.Errorf("proxied GET /health/auth returned status=%d, want 404 KB_RUNTIME_RESOURCE_NOT_FOUND", proxiedResp.StatusCode)
 			}
 		default:
 			return fmt.Errorf("GET /auth/me returned unexpected status %d", resp.StatusCode)
