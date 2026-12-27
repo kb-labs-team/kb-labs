@@ -7,6 +7,7 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useAuth } from '@/auth/auth-provider';
+import { getCsrfHeaders } from '@/auth/http-client';
 import { runMarketplaceOperation } from './marketplace-operation';
 import { canManagePackage } from '../model/marketplace-access';
 import { getKindDescriptor, type PackageKind } from '../model/marketplace-catalog';
@@ -179,7 +180,7 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
     void fetch(planUrl, {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
       signal: controller.signal,
       body: JSON.stringify({
         canonicalId: request.identity,
@@ -283,7 +284,7 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
           const installRes = await fetch(endpoint, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
             body: JSON.stringify({
               projectId: target,
               spec,

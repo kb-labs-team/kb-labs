@@ -31,6 +31,7 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
+import { getCsrfHeaders } from '@/auth/http-client';
 import { getStudioAccess } from '@/auth/studio-access';
 import { PLATFORM_ADMIN_PATHS } from '@/modules/admin/platform-paths';
 import { canManageInstalledPackage, canManagePackage } from '../model/marketplace-access';
@@ -521,7 +522,7 @@ export function PackageDetailPage() {
         const res = await fetch('/api/v1/marketplace/packages/update', {
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
           body: JSON.stringify({ scope: 'platform', packageIds: [targetIdentity] }),
         });
         if (!res.ok) {
