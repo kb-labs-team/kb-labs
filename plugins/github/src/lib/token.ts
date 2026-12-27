@@ -3,6 +3,14 @@ import { createSign } from 'node:crypto'
 import { useEnv } from '@kb-labs/sdk'
 
 const TOKEN_EXPIRY_BUFFER_MS = 60_000
+const GITHUB_API_VERSION = '2026-03-10'
+
+const SECRET_TOKEN_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
+  { pattern: /\bgh[pousr]_[A-Za-z0-9_]+/g, replacement: '[REDACTED]' },
+  { pattern: /\bnpm_[A-Za-z0-9_]+/g, replacement: '[REDACTED]' },
+  { pattern: /\bBearer\s+\S+/gi, replacement: 'Bearer [REDACTED]' },
+  { pattern: /\bBasic\s+\S+/gi, replacement: 'Basic [REDACTED]' },
+]
 
 interface CachedInstallationToken {
   token: string
@@ -27,6 +35,13 @@ export interface ResolveGithubTokenOptions {
   useReleaseBot?: boolean
   /** Optional fetch implementation (e.g. `ctx.runtime.fetch`). Defaults to `globalThis.fetch`. */
   fetch?: FetchLike
+  /**
+   * When true (default), fall back to `gh auth token` CLI when no explicit
+   * token or environment credential is present.
+   * When false, never shell out to `gh` and throw a non-secret error if no
+   * explicit token or environment credential is available.
+   */
+  allowCliFallback?: boolean
 }
 
 let ghCliFallbackToken: string | null | undefined
@@ -53,6 +68,22 @@ function redactSecrets(text: string, secrets: Array<string | undefined>): string
     result = result.split(secret).join('[REDACTED]')
   }
   return result
+}
+
+/**
+ * Strips common credential/token patterns from failure text and bounds the
+ * resulting summary to at most `maxLen` characters.
+ */
+export function redactFailureSummary(text: string, maxLen = 240): string {
+  if (maxLen <= 0) { return '' }
+  let result = text
+  for (const { pattern, replacement } of SECRET_TOKEN_PATTERNS) {
+    result = result.replace(pattern, replacement)
+  }
+  result = result.replace(/\s+/g, ' ').trim()
+  if (result.length <= maxLen) { return result }
+  if (maxLen <= 3) { return result.slice(0, maxLen) }
+  return `${result.slice(0, maxLen - 3)}...`
 }
 
 function getGhCliToken(): string | undefined {
@@ -117,7 +148,7 @@ async function resolveGitHubAppToken(
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${jwt}`,
-      'X-GitHub-Api-Version': '2022-11-28',
+      'X-GitHub-Api-Version': GITHUB_API_VERSION,
     },
   })
 
@@ -159,11 +190,22 @@ async function resolveGitHubAppToken(
  * failing with a silent 401 in that case. Cached per-process since `gh auth
  * token` shells out and the result doesn't change within a run.
  */
-export function resolveGithubToken(token?: string): string | undefined {
+export function resolveGithubToken(
+  tokenOrOptions?: string | Pick<ResolveGithubTokenOptions, 'token' | 'allowCliFallback'>,
+): string | undefined {
+  const options = typeof tokenOrOptions === 'string'
+    ? { token: tokenOrOptions }
+    : (tokenOrOptions ?? {})
+  const { token, allowCliFallback = true } = options
+
   if (token) { return token }
 
   const envToken = useEnv('GITHUB_WORKFLOW_TOKEN')
   if (envToken) { return envToken }
+
+  if (!allowCliFallback) {
+    throw new Error('GitHub token is missing (CLI fallback disabled; set GITHUB_WORKFLOW_TOKEN or pass token)')
+  }
 
   return getGhCliToken()
 }
@@ -188,7 +230,12 @@ export async function resolveGithubTokenAsync(
     ? { token: tokenOrOptions }
     : (tokenOrOptions ?? {})
 
-  const { token, useReleaseBot = true, fetch: fetchFn = globalThis.fetch } = options
+  const {
+    token,
+    useReleaseBot = true,
+    fetch: fetchFn = globalThis.fetch,
+    allowCliFallback = true,
+  } = options
 
   if (token) { return token }
 
@@ -207,6 +254,13 @@ export async function resolveGithubTokenAsync(
   const workflowToken = useEnv('GITHUB_WORKFLOW_TOKEN')
   if (workflowToken) { return workflowToken }
 
+  if (!allowCliFallback) {
+    const envHint = useReleaseBot
+      ? 'set GITHUB_RELEASE_BOT_TOKEN, GitHub App credentials, or GITHUB_WORKFLOW_TOKEN, or pass token'
+      : 'set GITHUB_WORKFLOW_TOKEN or pass token'
+    throw new Error(`GitHub token is missing (CLI fallback disabled; ${envHint})`)
+  }
+
   return getGhCliToken()
 }
 
@@ -219,7 +273,7 @@ export async function buildGithubHeaders(
   const { json = false, ...tokenOptions } = options
   const h: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
+    'X-GitHub-Api-Version': GITHUB_API_VERSION,
   }
   if (json) { h['Content-Type'] = 'application/json' }
   const tok = await resolveGithubTokenAsync(tokenOptions)

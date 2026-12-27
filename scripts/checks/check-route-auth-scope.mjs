@@ -71,6 +71,31 @@ const AUTH_METADATA_KEYS = new Set([
   'authorization',
 ]);
 
+/** Exact, reviewable exceptions for intentionally public routes pending inline metadata. */
+export const INTENTIONAL_PUBLIC_ROUTES = Object.freeze([
+  Object.freeze({ service: 'state/daemon', method: 'GET', url: '/health' }),
+  Object.freeze({ service: 'state/daemon', method: 'GET', url: '/ready' }),
+  Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/health' }),
+  Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/ready' }),
+  Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login' }),
+  Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login/cli' }),
+]);
+
+const INTENTIONAL_PUBLIC_ROUTE_SET = new Set(
+  INTENTIONAL_PUBLIC_ROUTES.map(({ service, method, url }) => `${service} ${method} ${url}`),
+);
+const AUTH_GUARD_PATTERN = /^(?:require(?:auth|authentication|authenticated|session|user)|ensure(?:auth|authenticated|session)|authenticate(?:request|user|session)?|authorize(?:request|user)?|assert(?:authenticated|authorized|auth)|is(?:authenticated|authorized)|verify(?:auth|token|session)|auth(?:enticate|orize|entication)?(?:guard|middleware|hook)|check(?:auth|session|token))$/i;
+const AUTH_METADATA_KEYS = new Set([
+  'auth',
+  'authScope',
+  'kbAuthScope',
+  'scope',
+  'public',
+  'requiresAuth',
+  'authentication',
+  'authorization',
+]);
+
 const WORKSPACE_ROUTE_SCAN_SERVICES = Object.freeze([
   'gateway',
   'host',
@@ -436,6 +461,12 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
   const registryByRouteKey = new Map();
   const declaredRegistryRoutes = [];
   const fastifyRoutes = [];
+  // A hook only covers following registrations on the same receiver in the
+  // same block. Two unrelated plugins frequently both call their server "app".
+  const hooksByBlock = new WeakMap();
+  function hasScopedHook(call) {
+    return hooksByBlock.get(call.parent.parent)?.has(call.expression.expression.getText(sourceFile)) ?? false;
+  }
 
   // Only fold literal constants visible at the registration. A sibling
   // plugin's declaration must never supply a path for this plugin.
@@ -753,6 +784,67 @@ export async function checkRouteAuthCoverage(workspaceRoot, options = {}) {
   for (const route of routes) {
     const key = `${route.method} ${route.url}`;
     const service = routeService(workspaceRoot, route.file);
+    const serviceRouteKey = `${service} ${key}`;
+    if (route.hasAuthMetadata || route.hasAuthGuard || SCOPE_SET.has(route.scope)) continue;
+    if (INTENTIONAL_PUBLIC_ROUTE_SET.has(serviceRouteKey) && !foundPublicRoutes.has(serviceRouteKey)) {
+      foundPublicRoutes.add(serviceRouteKey);
+      continue;
+    }
+    issues.push({
+      check: checkName,
+      code: 'MISSING_ROUTE_AUTH_COVERAGE',
+      severity: 'error',
+      file: route.file,
+      ...(route.line !== undefined ? { line: route.line } : {}),
+      message: `Route "${key}" in service "${service}" has no explicit auth/public metadata or recognized auth guard.`,
+    });
+  }
+  if (!options.files) {
+    for (const allowed of INTENTIONAL_PUBLIC_ROUTES) {
+      const serviceRouteKey = `${allowed.service} ${allowed.method} ${allowed.url}`;
+      if (!foundPublicRoutes.has(serviceRouteKey)) {
+        issues.push({
+          check: checkName,
+          code: 'STALE_PUBLIC_ROUTE_ALLOWLIST',
+          severity: 'error',
+          file: 'scripts/checks/check-route-auth-scope.mjs',
+          message: `Intentional public route allowlist entry no longer matches a registered route: "${serviceRouteKey}".`,
+        });
+      }
+    }
+  }
+  return {
+    valid: issues.length === 0,
+    issues,
+    checkedRoutes: routes.length,
+    scannedFiles: sourceFiles,
+  };
+}
+
+/**
+ * Check every recognized HTTP route registration under service source trees for explicit
+ * auth/public metadata or an inline auth guard. This is separate from the canonical
+ * AuthorizationScope validator above: existing clients keep its stricter contract.
+ */
+export async function checkRouteAuthCoverage(workspaceRoot, options = {}) {
+  const checkName = options.checkName ?? 'route-auth-coverage';
+  const sourceFiles = options.files
+    ? options.files.map((file) => path.resolve(workspaceRoot, file))
+    : await discoverServiceRouteSourceFiles(workspaceRoot, { allServices: true });
+  const issues = [];
+  const routes = [];
+  const foundPublicRoutes = new Set();
+  for (const filePath of sourceFiles) {
+    const content = await readFile(filePath, 'utf8');
+    const { fastifyRoutes } = extractRoutesFromSource(content, filePath);
+    routes.push(...fastifyRoutes);
+  }
+  for (const route of routes) {
+    const key = `${route.method} ${route.url}`;
+    const relativeFile = path.relative(path.join(workspaceRoot, 'services'), route.file);
+    const fileParts = relativeFile.split(path.sep);
+    const srcIndex = fileParts.indexOf('src');
+    const service = srcIndex > 0 ? fileParts.slice(0, srcIndex).join('/') : fileParts[0];
     const serviceRouteKey = `${service} ${key}`;
     if (route.hasAuthMetadata || route.hasAuthGuard || SCOPE_SET.has(route.scope)) continue;
     if (INTENTIONAL_PUBLIC_ROUTE_SET.has(serviceRouteKey) && !foundPublicRoutes.has(serviceRouteKey)) {
