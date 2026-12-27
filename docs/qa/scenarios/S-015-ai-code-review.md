@@ -4,8 +4,8 @@ title: AI Code Review — Review repository changes
 persona: solo-developer
 area: plugins
 priority: P1
-status: active
-release: true
+status: historical
+release: false
 modes: [local, secured]
 surfaces: [cli]
 ---
@@ -27,6 +27,10 @@ A developer uses the marketplace-installed review plugin to inspect repository c
 | S-015.2 | Inspect the findings | Each finding includes a file path and line reference, or the output explicitly reports that no findings were produced. |
 | S-015.3 | Run `kb review run --json` | Standard output is valid JSON containing the review result. |
 | S-015.4 | Run `kb review run --mode=llm` without an LLM adapter bound | If the command requires an LLM, it returns the typed missing-capability error and `kb marketplace bind` guidance; it does not silently switch to an undocumented LLM default. |
+
+## Retirement
+
+Retired on 2026-12-27 under decision **D-07** (`@kb-labs/review` removed from the official Marketplace pool and workspace; code review is performed by agents and deterministic static checks). See [decisions.md](../../product/decisions.md).
 
 ## Release 1 scope
 

@@ -9,10 +9,10 @@ export interface PluginSurfaceDiagramProps {
 
 const PLUGINS = [
   {
-    pkg:    '@kb-labs/review',
-    cli:    { cmd: 'kb review --staged',       sub: 'kb review run' },
-    rest:   { endpoint: 'POST /api/review',    sub: 'GET /api/review/runs' },
-    studio: { path: '/p/review' },
+    pkg:    '@kb-labs/ops',
+    cli:    { cmd: 'kb ops status',            sub: 'kb ops diagnose' },
+    rest:   { endpoint: 'GET /api/ops/overview', sub: 'POST /api/ops/collect' },
+    studio: { path: '/p/ops/overview' },
   },
   {
     pkg:    '@kb-labs/commit',

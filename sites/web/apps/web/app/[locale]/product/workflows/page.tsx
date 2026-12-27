@@ -54,16 +54,15 @@ jobs:
         with:
           cmd: pnpm test --coverage
 
-      - id: ai-review
-        run: plugin:@kb-labs/review#run
+      - id: ops-check
+        run: plugin:@kb-labs/ops#diagnose
         with:
-          pr: \${{ inputs.PR_NUMBER }}
-          model: claude-sonnet-4-6
+          json: true
 
       - id: gate
         run: builtin:gate
         with:
-          condition: \${{ steps.ai-review.score >= 7 }}`;
+          condition: \${{ steps.ops-check.ok == true }}`;
 
 const YAML_DEPLOY = `\
 name: production-deploy

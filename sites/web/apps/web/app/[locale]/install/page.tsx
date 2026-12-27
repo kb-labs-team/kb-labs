@@ -126,7 +126,7 @@ export default async function InstallPage({ params }: Props) {
     {
       icon: Package,
       title: t('install.afterInstall.installPlugin'),
-      cmd: 'kb marketplace install @kb-labs/agents @kb-labs/mind @kb-labs/review @kb-labs/commit @kb-labs/release', // i18n-ignore
+      cmd: 'kb marketplace install @kb-labs/agents @kb-labs/mind @kb-labs/ops @kb-labs/commit @kb-labs/release', // i18n-ignore
     },
     {
       icon: Play,

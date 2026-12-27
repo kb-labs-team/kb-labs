@@ -29,7 +29,7 @@ No Docker, no Qdrant, and no required API key just to boot. Starts with local SQ
 
 - \`@kb-labs/agents\`: Built-in coding agent in isolated git worktrees, live streaming, Correct/Queue, Ask/Auto/Full approvals, skills (\`$skill\`), AGENTS.md editor, MCP server settings with token estimates and bounded search-and-call for catalogs >32 tools.
 - \`@kb-labs/mind\`: Local semantic RAG and grounded Q&A on built-in SQLite vector store (no Docker or Qdrant).
-- \`@kb-labs/review\`: Structured code review (\`heuristic\` and \`llm\` modes).
+- \`@kb-labs/ops\`: Infrastructure status, container diagnostics, backups, and TLS endpoint checks.
 - \`@kb-labs/commit\`: Groups repository changes into reviewable conventional commits with Studio UI.
 - \`@kb-labs/release\`: Version planning, checks, changelog preview, pack validation, and approval-gated workflow templates.
 

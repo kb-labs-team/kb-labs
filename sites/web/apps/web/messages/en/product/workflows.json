@@ -39,7 +39,7 @@
       "realWorkflowItems": [
         {
           "label": "pr-review-gate.yaml",
-          "desc": "Runs tests, calls @kb-labs/review against the PR diff, and blocks progress when the score drops below 7."
+          "desc": "Runs tests, calls @kb-labs/ops diagnostics, and blocks progress when health checks fail."
         },
         {
           "label": "production-deploy.yaml",
@@ -112,7 +112,7 @@
         },
         {
           "title": "Gated AI code review",
-          "desc": "Run @kb-labs/review after tests and stop merges when checks fail or risk scores spike."
+          "desc": "Run @kb-labs/ops after tests and stop merges when checks fail or health degrades."
         },
         {
           "title": "Bounded agent tasks",
