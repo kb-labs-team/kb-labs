@@ -122,6 +122,13 @@ describe('@kb-labs/preview plugin (S-424.1)', () => {
     expect(() => validateStartPreviewInput({ port: 70000 })).toThrowError(PreviewValidationError);
     expect(() => validateStartPreviewInput({ port: 3000.5 })).toThrowError(PreviewValidationError);
 
+    for (const port of [5050, 5070, 7777, 7778, 7779, 6379, 9229, 5432, 27017, 6333]) {
+      expect(() => validateStartPreviewInput({ port })).toThrowError(PreviewValidationError);
+    }
+    for (const port of [3000, 5173, 8080]) {
+      expect(validateStartPreviewInput({ port }).port).toBe(port);
+    }
+
     try {
       validateStartPreviewInput({ port: 3000, host: '0.0.0.0' });
       expect.unreachable('Expected non-loopback host to be rejected');
@@ -454,6 +461,12 @@ describe('@kb-labs/preview plugin (S-424.1)', () => {
       hostId: 'host-node-1',
     });
     expect((calls[0]?.body as { subdomain?: string }).subdomain).toMatch(/^web-/);
+
+    await expect(bridge.createTunnel({
+      projectId: 'proj-gw',
+      tunnel: { ...created, targetPort: 5050 },
+    })).rejects.toBeInstanceOf(PreviewValidationError);
+    expect(calls).toHaveLength(1);
 
     const stopped = await store.stop('proj-gw', created.id);
     expect(stopped.status).toBe('stopped');

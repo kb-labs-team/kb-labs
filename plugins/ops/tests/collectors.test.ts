@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   useEnv: vi.fn(),
@@ -16,7 +20,7 @@ import type { BucketConfig, EndpointConfig, HostConfig } from '../src/contracts/
 import { collectHostSnapshot, fetchContainerLogs, redactLogSecrets } from '../src/core/ssh-collector.js';
 import { collectBucketSample, signS3Request } from '../src/core/s3-collector.js';
 import { probeEndpoint } from '../src/core/endpoint-collector.js';
-import { REMOTE_COLLECTOR_PY } from '../src/core/remote-script.js';
+import { RESTIC_ENV_PARSER, REMOTE_COLLECTOR_PY } from '../src/core/remote-script.js';
 import { OpsError } from '../src/contracts/errors.js';
 
 const HOST_CFG: HostConfig = {
@@ -240,6 +244,37 @@ describe('@kb-labs/ops collectors', () => {
       { ...HOST_CFG, ssh: { ...HOST_CFG.ssh, forceCommand: true } }, { container: 'api' }))
       .rejects.toBeInstanceOf(OpsError);
     expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('reads restic environment files as literal assignments without shell evaluation', () => {
+    expect(REMOTE_COLLECTOR_PY).toContain("['node', '-e', NODE_RESTIC_SCRIPT, '--', env_file]");
+    expect(REMOTE_COLLECTOR_PY).not.toContain('bash -c');
+    expect(REMOTE_COLLECTOR_PY).not.toContain(". \"$1\"");
+
+    const dir = mkdtempSync(join(tmpdir(), 'ops-restic-env-'));
+    const envFile = join(dir, 'restic.env');
+    const parse = (file: string) => spawnSync(process.execPath, [
+      '-e', RESTIC_ENV_PARSER + 'console.log(JSON.stringify(parseEnvFile(process.argv[1])))', '--', file,
+    ], { encoding: 'utf8' });
+    try {
+      expect(parse(envFile).status).toBe(1);
+      expect(parse(dir).status).toBe(1);
+      writeFileSync(envFile, '# backup\nRESTIC_REPOSITORY="/backups/daily=1"\nAWS_REGION=ru-central1\n');
+      const parsed = parse(envFile);
+      expect(parsed.status).toBe(0);
+      expect(JSON.parse(parsed.stdout)).toEqual({ RESTIC_REPOSITORY: '/backups/daily=1', AWS_REGION: 'ru-central1' });
+      const link = join(dir, 'link');
+      symlinkSync(envFile, link);
+      expect(parse(link).status).toBe(1);
+
+      for (const invalid of ['BAD-KEY=x', 'PATH=/tmp', 'RESTIC_PASSWORD_COMMAND=id',
+        'RESTIC_REPOSITORY=$(id)', 'RESTIC_REPOSITORY=`id`']) {
+        writeFileSync(envFile, invalid);
+        expect(parse(envFile).status).toBe(1);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   // case: S-379.9

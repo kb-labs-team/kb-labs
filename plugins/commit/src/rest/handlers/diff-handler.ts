@@ -2,8 +2,9 @@ import { defineHandler, useConfig, type PluginContextV3, type RestInput, useLogg
 import { type FileDiffResponse, type CommitPluginConfig, resolveCommitConfig } from '../../contracts/index.js';
 import { getFileDiff } from '../../core/analyzer/index.js';
 import { resolveScopePath } from './scope-resolver';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { resolveDiffFile } from '../../core/contained-path.js';
 
 /**
  * GET /diff handler
@@ -36,9 +37,21 @@ export default defineHandler({
       // For untracked/new files git diff may be empty.
       // Fallback to raw file content so UI can render a "new file content" view.
       if (!result.diff || result.diff.trim().length === 0) {
+        const absolutePath = resolveDiffFile(scopeCwd, file);
+        if (!absolutePath) {
+          return { scope, file, ...result };
+        }
         try {
-          const absolutePath = join(scopeCwd, file);
-          const content = await readFile(absolutePath, 'utf-8');
+          const handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          let content: string;
+          try {
+            if (!(await handle.stat()).isFile()) {
+              throw new Error('Expected a regular file');
+            }
+            content = await handle.readFile('utf-8');
+          } finally {
+            await handle.close();
+          }
           const additions = content.length === 0 ? 0 : content.split('\n').length;
           return {
             scope,

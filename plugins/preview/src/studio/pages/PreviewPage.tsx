@@ -24,6 +24,7 @@ import {
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { PreviewTunnel, PreviewTunnelStatus } from '../../contracts/index.js';
+import { isReservedPreviewPort } from '../../contracts/ports.js';
 import type { PreviewTunnelView } from '../preview-page.js';
 
 const PREVIEW_DEFAULT_TTL_MINUTES = 60;
@@ -114,6 +115,16 @@ export default function PreviewPage() {
     const ttlMinutes = Number(ttlInput.trim());
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       setFormError(t('ui.invalidPort', undefined, 'Port must be an integer between 1 and 65535.'));
+      return;
+    }
+    if (isReservedPreviewPort(port)) {
+      setFormError(
+        t(
+          'ui.reservedPort',
+          undefined,
+          'This port is reserved for an internal platform or database service.',
+        ),
+      );
       return;
     }
     if (!Number.isInteger(ttlMinutes) || ttlMinutes < 5 || ttlMinutes > 1440) {

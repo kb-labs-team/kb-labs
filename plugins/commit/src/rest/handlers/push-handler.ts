@@ -135,6 +135,13 @@ export function createPushHandler(options?: PushHandlerOptions) {
   return defineHandler({
     async execute(ctx: PluginContextV3, input: RestInput<unknown, PushRequest>): Promise<PushResponse> {
       const { scope = 'root', remote, force } = input.body ?? {};
+      if (remote !== undefined && (typeof remote !== 'string' || remote.startsWith('-'))) {
+        throw Object.assign(new Error('Invalid Git remote name'), {
+          statusCode: 400,
+          code: 'INVALID_GIT_REMOTE',
+          hint: 'Use a remote name that does not start with a dash.',
+        });
+      }
       const analyticsRemote = sanitizeRemoteForAnalytics(remote);
       const startTime = Date.now();
 
