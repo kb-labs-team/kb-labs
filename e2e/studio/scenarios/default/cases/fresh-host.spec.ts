@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js'
 import { runKbCommand } from '../../../kb-command'
 import { errorCatalog } from '@kb-labs/core-platform/error-envelope'
 
@@ -520,16 +521,20 @@ test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3',
 })
 
 async function createAgentsSession(page: import('@playwright/test').Page, selectedProjectId: string, task: string) {
-  const response = await page.evaluate(async ({ path, task: sessionTask }) => {
-    const result = await fetch(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ agentId: 'orchestrator', task: sessionTask }),
-    })
-    return { status: result.status, body: await result.json() }
-  }, { path: projectServicePath(selectedProjectId, 'rest', 'plugins/agents/sessions'), task })
-  expect(response.status, `Creating an Agents fixture session for ${selectedProjectId}`).toBeLessThan(300)
-  const data = response.body?.data ?? response.body
+  const path = projectServicePath(selectedProjectId, 'rest', 'plugins/agents/sessions')
+  const response = await page.request.post(`${GATEWAY}${path}`, {
+    headers: await buildStudioMutationHeaders(page, GATEWAY),
+    data: { agentId: 'orchestrator', task },
+  })
+  const status = response.status()
+  expect(status, `Creating an Agents fixture session for ${selectedProjectId}`).toBeGreaterThanOrEqual(200)
+  expect(status, `Creating an Agents fixture session for ${selectedProjectId}`).toBeLessThan(300)
+  const body = await response.json() as {
+    data?: { session?: { id?: string }; id?: string }
+    session?: { id?: string }
+    id?: string
+  }
+  const data = body?.data ?? body
   const session = data?.session ?? data
   expect(session?.id, 'Agents must return a session ID for the fixture').toEqual(expect.any(String))
   return session.id as string
