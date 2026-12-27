@@ -108,15 +108,14 @@ func TestProductSetupBareCommandCtrlCRestoresTTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(savedIndex, indexBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, savedIndex, indexBytes)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	cmd := sb.Command(launcher)
 	cmd.Env["XDG_DATA_HOME"] = dataHome
+	cmd.Env["KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"] = os.Getenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY")
 	cmd.Env["KB_NO_OPEN"] = "1"
 	cmd.Dir = sb.Root()
 

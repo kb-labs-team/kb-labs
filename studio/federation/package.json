@@ -33,6 +33,8 @@
     "@module-federation/runtime": "^2.3.0"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.1.0",
+    "jsdom": "^27.0.0",
     "@ant-design/icons": "^5.0.0",
     "@kb-labs/devkit": "workspace:*",
     "@types/react": "^19.0.0",

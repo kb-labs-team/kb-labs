@@ -170,7 +170,7 @@ export function registerEventEmitRoutes(
   const securedMode = options.securedMode ?? true;
   const now = options.now ?? Date.now;
 
-  app.post('/api/v1/events/emit', async (request, reply) => {
+  app.post('/api/v1/events/emit', { config: { authScope: 'project' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);

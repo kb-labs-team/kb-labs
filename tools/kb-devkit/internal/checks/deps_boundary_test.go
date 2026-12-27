@@ -364,3 +364,25 @@ func TestMatchPatternHandlesGlobAndPrefix(t *testing.T) {
 		}
 	}
 }
+
+// audit: F-ARCH-02
+func TestResolveRelativeImportEmittedExtensions(t *testing.T) {
+	root := t.TempDir()
+	from := filepath.Join(root, "test", "case.ts")
+	for _, pair := range [][2]string{{".js", ".ts"}, {".js", ".tsx"}, {".jsx", ".ts"}, {".jsx", ".tsx"}, {".mjs", ".mts"}, {".cjs", ".cts"}} {
+		name := strings.TrimPrefix(pair[1], ".") + "/module"
+		writePkgFile(t, root, name+pair[1], "export {}")
+		got, ok := resolveRelativeImport(from, "../"+name+pair[0])
+		if !ok || got != filepath.Join(root, name+pair[1]) {
+			t.Errorf("%s to %s: got %q, resolved=%v", pair[0], pair[1], got, ok)
+		}
+	}
+	if path, ok := resolveRelativeImport(from, "../ts/module.mjs"); ok {
+		t.Fatalf("an ESM-only .mjs reference should not resolve to %q", path)
+	}
+	writePkgFile(t, root, "actual.js", "export {}")
+	writePkgFile(t, root, "actual.ts", "export {}")
+	if got, ok := resolveRelativeImport(from, "../actual.js"); !ok || got != filepath.Join(root, "actual.js") {
+		t.Errorf("exact match should take precedence, got %q", got)
+	}
+}

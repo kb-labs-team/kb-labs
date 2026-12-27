@@ -29,6 +29,7 @@ export {
 export { generateExamples, type ExampleCase } from "./utils/generate-examples";
 export { TimingTracker } from "@kb-labs/shared-cli-ui";
 export { discoverManifests } from "./registry/discover";
+export { workflowGroup } from "./commands/system/workflow";
 export { hello } from "./commands/system/hello";
 export { health } from "./commands/system/health";
 export { version } from "./commands/system/version";

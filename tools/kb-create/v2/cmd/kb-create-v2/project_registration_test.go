@@ -1138,7 +1138,7 @@ func startSecuredProjectRegistrationGateway(t *testing.T) string {
 	if err := requireSecuredGatewayFixtureBuildArtifacts(workspaceRoot); err != nil {
 		t.Fatal(err)
 	}
-	fixture := filepath.Join(workspaceRoot, "services", "gateway", "app", "test-fixtures", "secured-project-registration-gateway.ts")
+	fixture := filepath.Join(workspaceRoot, "tools", "kb-create", "v2", "cmd", "kb-create-v2", "testdata", "secured-project-registration.ts")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	tsRunner := filepath.Join(workspaceRoot, "services", "gateway", "app", "node_modules", ".bin", "tsx")
 	command := exec.CommandContext(ctx, tsRunner, fixture)

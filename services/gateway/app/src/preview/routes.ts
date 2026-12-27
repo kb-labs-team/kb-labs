@@ -719,7 +719,7 @@ export function registerPreviewRoutes(
 ): void {
   app.post(
     '/api/v1/previews',
-    { config: { ux: 'raw' }, schema: { tags: ['Previews'], summary: 'Create an isolated preview tunnel', hide: true } },
+    { config: { ux: 'raw', authScope: 'project' }, schema: { tags: ['Previews'], summary: 'Create an isolated preview tunnel', hide: true } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -847,7 +847,7 @@ export function registerPreviewRoutes(
 
   app.get(
     '/api/v1/previews',
-    { config: { ux: 'raw' }, schema: { tags: ['Previews'], summary: 'List preview tunnels', hide: true } },
+    { config: { ux: 'raw', authScope: 'project' }, schema: { tags: ['Previews'], summary: 'List preview tunnels', hide: true } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -883,7 +883,7 @@ export function registerPreviewRoutes(
 
   app.delete<{ Params: { tunnelId: string } }>(
     '/api/v1/previews/:tunnelId',
-    { config: { ux: 'raw' }, schema: { tags: ['Previews'], summary: 'Revoke a preview tunnel', hide: true } },
+    { config: { ux: 'raw', authScope: 'project' }, schema: { tags: ['Previews'], summary: 'Revoke a preview tunnel', hide: true } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {

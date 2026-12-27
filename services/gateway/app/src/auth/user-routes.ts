@@ -698,6 +698,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── GET /auth/me ────────────────────────────────────────────────────────────
   app.get('/auth/me', {
     schema: { tags: ['Auth'], summary: 'Get profile for the authenticated caller' },
+    config: { authScope: 'self' },
   }, async (request, reply) => {
     const accessMode = localMode ? 'local' : 'secured';
     const principalKind = request.principal?.kind === 'local'
@@ -769,6 +770,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── GET /auth/providers (`S-398.1`) ─────────────────────────────────────────
   app.get('/auth/providers', {
     schema: { tags: ['Auth'], summary: 'List public zero-secret descriptors of registered identity providers' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     const host = typeof request.headers.host === 'string' ? request.headers.host : '';
     const tenantId = tenantResolver.resolve(host) ?? bootstrapTenantId;
@@ -1104,16 +1106,19 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/login ────────────────────────────────────────────────────────
   app.post('/auth/login', {
     schema: { tags: ['Auth'], summary: 'Login with provider credentials (sets SameSite=Strict session cookies)' },
+    config: { authScope: 'public' },
   }, async (request, reply) => executeDirectLogin(request, reply, 'browser'));
 
   // ── POST /auth/login/cli ────────────────────────────────────────────────────
   app.post('/auth/login/cli', {
     schema: { tags: ['Auth'], summary: 'Login with provider credentials (CLI: returns tokens in body)' },
+    config: { authScope: 'public' },
   }, async (request, reply) => executeDirectLogin(request, reply, 'cli'));
 
   // ── POST /auth/refresh/cli ──────────────────────────────────────────────────
   app.post<{ Body: { refreshToken?: string } }>('/auth/refresh/cli', {
     schema: { tags: ['Auth'], summary: 'Refresh a CLI session token pair' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     const { refreshToken } = request.body ?? {};
     if (typeof refreshToken !== 'string' || !refreshToken) {
@@ -1164,6 +1169,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/logout (`S-398.15`) ──────────────────────────────────────────
   app.post('/auth/logout', {
     schema: { tags: ['Auth'], summary: 'Logout and clear session cookies' },
+    config: { authScope: 'self' },
   }, async (request, reply) => {
     if (request.authContext?.source === 'proxy-session' || request.userAuthContext?.source === 'proxy') {
       clearSessionCookies(reply, cookieOpts);
@@ -1206,6 +1212,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── GET /auth/permissions (`S-401.2`, `S-401.3`, `S-401.8`) ─────────────────
   app.get<{ Querystring: { projectId?: string } }>('/auth/permissions', {
     schema: { tags: ['Auth'], summary: 'List scoped effective permissions for the authenticated caller' },
+    config: { authScope: 'self' },
   }, async (request, reply) => {
     const projectId =
       typeof request.query?.projectId === 'string' && request.query.projectId.trim() !== ''
@@ -1251,6 +1258,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/activate ─────────────────────────────────────────────────────
   app.post<{ Body: { token?: string; password?: string } }>('/auth/activate', {
     schema: { tags: ['Auth'], summary: 'Activate invite and create account (auto-login)' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     const { token, password } = request.body ?? {};
     if (typeof token !== 'string' || !token) {
@@ -1322,6 +1330,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     '/auth/password/change',
     {
       schema: { tags: ['Auth'], summary: 'Change password (revokes all other sessions)' },
+      config: { authScope: 'self' },
     },
     async (request, reply) => {
       const ctx = requireHumanSession(request, reply);
@@ -1366,6 +1375,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── GET /auth/sessions ──────────────────────────────────────────────────────
   app.get('/auth/sessions', {
     schema: { tags: ['Auth'], summary: 'List active sessions for the authenticated user' },
+    config: { authScope: 'self' },
   }, async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
     if (!ctx) {
@@ -1388,6 +1398,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/sessions/revoke-all ──────────────────────────────────────────
   app.post('/auth/sessions/revoke-all', {
     schema: { tags: ['Auth'], summary: 'Revoke all sessions except the current one' },
+    config: { authScope: 'self' },
   }, async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
     if (!ctx) {
@@ -1404,6 +1415,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/sessions/:fam/revoke ─────────────────────────────────────────
   app.post<{ Params: { fam: string } }>('/auth/sessions/:fam/revoke', {
     schema: { tags: ['Auth'], summary: 'Revoke a specific session family' },
+    config: { authScope: 'self' },
   }, async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
     if (!ctx) {
@@ -1425,6 +1437,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
 
   app.post<{ Params: { id: string } }>('/auth/users/:id/password-reset-link', {
     schema: { tags: ['Auth'], summary: 'Create a one-time password reset link for a tenant user (admin only)' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (
       !(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE, {
@@ -1479,6 +1492,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
 
   app.post<{ Body: { token?: string; newPassword?: string } }>('/auth/password/reset', {
     schema: { tags: ['Auth'], summary: 'Set a new password using an admin reset link' },
+    config: { authScope: 'public' },
   }, async (request, reply) => {
     const { token, newPassword } = request.body ?? {};
     if (typeof token !== 'string' || !token || typeof newPassword !== 'string' || !newPassword) {
@@ -1502,7 +1516,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── Scoped Personal API Tokens (`GET|POST /auth/tokens`, `S-103.9–S-103.11`, `S-401.6`, `S-401.8`) ──
   const tokenRealm = localMode ? 'local' : 'secured';
 
-  app.get('/auth/tokens', async (request, reply) => {
+  app.get('/auth/tokens', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply);
     if (!ctx) {
       return;
@@ -1511,7 +1525,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ tokens });
   });
 
-  app.get('/auth/token-profiles', async (request, reply) => {
+  app.get('/auth/token-profiles', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply);
     if (!ctx) {
       return;
@@ -1565,7 +1579,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       profile?: string | null;
       purpose?: TokenPurpose;
     };
-  }>('/auth/tokens', async (request, reply) => {
+  }>('/auth/tokens', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply, { mutating: true });
     if (!ctx) {
       return;
@@ -1796,7 +1810,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.code(201).send({ token: created.token, tokenRecord: created.record });
   });
 
-  app.post<{ Params: { id: string } }>('/auth/tokens/:id/revoke', async (request, reply) => {
+  app.post<{ Params: { id: string } }>('/auth/tokens/:id/revoke', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply, { mutating: true });
     if (!ctx) {
       return;
@@ -1902,6 +1916,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
 
     app.get('/auth/apps', {
       schema: { tags: ['Auth'], summary: 'List registered Platform Apps for the tenant' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_READ);
       if (!ctx) {
@@ -1913,6 +1928,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
 
     app.post('/auth/apps', {
       schema: { tags: ['Auth'], summary: 'Register a Platform App and mint a one-time kbl_app_* token' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const ctx = await requireHumanPermission(
         request,
@@ -1975,6 +1991,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
 
     app.post<{ Params: { appId: string } }>('/auth/apps/:appId/revoke', {
       schema: { tags: ['Auth'], summary: 'Revoke a Platform App credential' },
+      config: { authScope: 'organization' },
     }, async (request, reply) => {
       const ctx = await requireHumanPermission(
         request,
@@ -2025,6 +2042,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     };
   }>('/auth/invites', {
     schema: { tags: ['Auth'], summary: 'Create an invite for a new user (admin only)' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (
       !(await requirePermission(request, reply, PERMISSIONS.INVITES_WRITE, {
@@ -2304,6 +2322,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/invites/:id/revoke ───────────────────────────────────────────
   app.post<{ Params: { id: string } }>('/auth/invites/:id/revoke', {
     schema: { tags: ['Auth'], summary: 'Revoke a pending invite (admin only)' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (
       !(await requirePermission(request, reply, PERMISSIONS.INVITES_WRITE, {
@@ -2329,6 +2348,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── GET /auth/invites ───────────────────────────────────────────────────────
   app.get('/auth/invites', {
     schema: { tags: ['Auth'], summary: 'List invites for the tenant (admin only)' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_READ))) {
       return;
@@ -2342,6 +2362,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── GET /auth/users ─────────────────────────────────────────────────────────
   app.get('/auth/users', {
     schema: { tags: ['Auth'], summary: 'List users for the tenant (admin only)' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.USERS_READ))) {
       return;
@@ -2427,6 +2448,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/users/:id/disable (`S-399.6`, `S-400.1`) ────────────────────
   app.post<{ Params: { id: string } }>('/auth/users/:id/disable', {
     schema: { tags: ['Auth'], summary: 'Disable a user account (immediate via CD-1)' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (
       !(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE, {
@@ -2505,6 +2527,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // ── POST /auth/users/:id/enable ─────────────────────────────────────────────
   app.post<{ Params: { id: string } }>('/auth/users/:id/enable', {
     schema: { tags: ['Auth'], summary: 'Re-enable a disabled user account' },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (
       !(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE, {

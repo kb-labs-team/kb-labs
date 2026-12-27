@@ -291,9 +291,7 @@ func TestUpdateDropsStaleLoopbackMarketplaceURL(t *testing.T) {
 
 	t.Run("switching to stable drops stale loopback npmUrl and registry", func(t *testing.T) {
 		stableIndex := filepath.Join(t.TempDir(), "stable.json")
-		if err := os.WriteFile(stableIndex, sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeSignedTestIndex(t, stableIndex, sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable))
 		root := writeActive(t, contracts.ChannelCanary)
 		resolved, failure := resolvePlan(planInput{
 			Operation: "update",

@@ -28,7 +28,7 @@ export function registerInternalRoutes(
   hostRegistry: HostRegistry,
   cache?: import('@kb-labs/core-platform').ICache,
 ): void {
-  scope.post('/internal/dispatch', { config: { uxFixture: { validResult: 'error-envelope' } },
+  scope.post('/internal/dispatch', { config: { authScope: 'internal-service', uxFixture: { validResult: 'error-envelope' } },
     schema: {
       body: {
         type: 'object',
@@ -92,7 +92,7 @@ export function registerInternalRoutes(
     }
   });
 
-  scope.get('/internal/auth/handle/:handle', { config: { uxFixture: { validResult: 'error-envelope' } },
+  scope.get('/internal/auth/handle/:handle', { config: { authScope: 'internal-service', uxFixture: { validResult: 'error-envelope' } },
     schema: { params: { type: 'object', properties: { handle: { type: 'string' } }, required: ['handle'] }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { namespaceId: { type: 'string' }, name: { type: 'string' }, handle: { type: 'string' } }, required: ['namespaceId', 'name', 'handle'] }, ...uxErrorResponses([403, 404, 503]) } },
   }, async (request, reply) => {
     if (request.authContext?.source === 'api-token') {
@@ -112,7 +112,7 @@ export function registerInternalRoutes(
     return { namespaceId: record.namespaceId, name: record.name, handle: record.handle };
   });
 
-  scope.post('/internal/resolve-host', { config: { uxFixture: { validResult: 'error-envelope' } },
+  scope.post('/internal/resolve-host', { config: { authScope: 'internal-service', uxFixture: { validResult: 'error-envelope' } },
     schema: {
       body: {
         type: 'object',

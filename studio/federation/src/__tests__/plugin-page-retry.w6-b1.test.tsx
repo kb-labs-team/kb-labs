@@ -1,10 +1,10 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { PageContainer } from '../../../../federation/src/page-container';
+import { PageContainer } from '../page-container';
 
 const loader = vi.hoisted(() => ({ ready: false, calls: 0 }));
-vi.mock('../../../../federation/src/widget-loader.js', () => ({
+vi.mock('../widget-loader.js', () => ({
   loadPageComponent: async () => {
     loader.calls += 1;
     if (!loader.ready) throw new Error('Remote unavailable');

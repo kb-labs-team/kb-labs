@@ -1,7 +1,8 @@
 import Fastify from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
-import type { ICache, ILogger } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import {
   ApiTokensStore,
   CredentialsStore,
@@ -24,32 +25,20 @@ import { createAuthMiddleware } from '../src/auth/middleware.js';
 import { registerAuthHealthRoute } from '../src/auth/health-route.js';
 import { registerUserAuthRoutes } from '../src/auth/user-routes.js';
 import { registerGatewayUxBoundary } from '../src/ux-boundary.js';
-import { createProjectsRoutes } from '../../../host/app/src/projects-routes.js';
+import type { HostRoutes } from '../src/host-routes.js';
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
-import type { ProjectRuntimeManager } from '../../../host/app/src/project-runtime/manager.js';
 
 const HOUR = 60 * 60 * 1000;
 const TENANT_ID = 'workspace';
 const EMAIL = 'admin@example.test';
 const PASSWORD = 'bootstrap-password-for-test';
 const jwtConfig = { secret: 'test-secret-at-least-32-chars-long!!' };
-const logger: ILogger = {
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  fatal: () => {},
-  debug: () => {},
-  trace: () => {},
-  child: () => logger,
-};
-const cache: ICache = {
-  get: async () => null,
-  set: async () => undefined,
-  delete: async () => undefined,
-  clear: async () => undefined,
-};
+const logger = new NoOpLogger();
+const cache = new InMemoryCache();
 
-async function run(): Promise<void> {
+export async function runGateway(
+  projects: (registry: ReturnType<typeof createProjectRegistry>) => HostRoutes,
+): Promise<void> {
   const kbHome = process.env.KB_HOME;
   if (!kbHome) { throw new Error('KB_HOME is required for the secured project-registration fixture'); }
 
@@ -127,17 +116,10 @@ async function run(): Promise<void> {
     jwtConfig,
   });
   const registry = createProjectRegistry({ root: kbHome });
-  const manager = { status: () => ({ limit: 4, active: 0, runtimes: [] }) } as unknown as ProjectRuntimeManager;
-  const projectRoutes = createProjectsRoutes({ registry, manager });
-  await app.register(projectRoutes);
+  await app.register(projects(registry));
   await app.listen({ host: '127.0.0.1', port: 0 });
   const address = app.server.address();
   if (!address || typeof address === 'string') { throw new Error('secured Gateway fixture did not bind a TCP port'); }
   process.stdout.write(`READY http://127.0.0.1:${address.port}\n`);
   process.once('SIGTERM', () => { void app.close(); });
 }
-
-void run().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : 'secured Gateway fixture failed'}\n`);
-  process.exitCode = 1;
-});

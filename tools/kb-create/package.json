@@ -19,6 +19,7 @@
   "devDependencies": {
     "@kb-labs/adapters-openai": "workspace:*",
     "@kb-labs/core-config": "workspace:*",
+    "@kb-labs/core-extension-store": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/core-project-registry": "workspace:*",
     "@kb-labs/gateway-app": "workspace:*",
@@ -26,6 +27,7 @@
     "@kb-labs/marketplace-app": "workspace:*",
     "@kb-labs/marketplace-npm": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*",
+    "@kb-labs/project-runtime-app": "workspace:*",
     "@kb-labs/release": "workspace:*"
   }
 }

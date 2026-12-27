@@ -1,7 +1,7 @@
 import { request as playwrightRequest, expect, type APIRequestContext } from '@playwright/test'
 import { MARKETPLACE, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
-import { createRegistryIdentity } from '../../marketplace-registry/fixtures/identity.js'
-import { createTestTarball, testManifestIdentity } from '../../marketplace-registry/fixtures/create-test-tarball.js'
+import { createRegistryIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/identity.js'
+import { createTestTarball, testManifestIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/create-test-tarball.js'
 
 // Shared helper for Marketplace E2E suites that install signed plugin entities
 // through the configured Marketplace Registry instead of falling back to npm.

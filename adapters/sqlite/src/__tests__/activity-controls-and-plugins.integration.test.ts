@@ -8,14 +8,12 @@ import {
   type ActivityEvent,
   type ActivityInteraction,
   type ActivityRecord,
-} from '../../../../core/platform/src/activity.js';
-import {
   ActivityHost,
   bindPluginActivity,
   issueActivityScope,
   type ActivityScopeIdentity,
-} from '../../../../core/platform/src/activity-host.js';
-import type { BaseDocument } from '../../../../core/platform/src/adapters/database.js';
+} from '@kb-labs/sdk/testing';
+import type { BaseDocument } from '@kb-labs/sdk';
 import { SqliteDocumentDatabase } from '../document-database.js';
 
 const ALL_PERMISSIONS = [

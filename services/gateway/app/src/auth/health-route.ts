@@ -224,7 +224,7 @@ export const registerAuthHealthRoute = (
 ): void => {
   app.get(
     '/health/auth',
-    { schema: { tags: ['System'], summary: 'Auth readiness (local operator only)' } },
+    { schema: { tags: ['System'], summary: 'Auth readiness (local operator only)' }, config: { authScope: 'internal-service' } },
     async (request, reply) => {
       if (!isLocalOperatorRequest(request)) {
         return sendGatewayNotFound(reply, String(request.id));
