@@ -21,10 +21,16 @@ import {
 } from '../runtime/network-url-pattern.js';
 import { createRequire } from 'node:module';
 
-export type SandboxMode = 'warn' | 'enforce' | 'compat';
+import {
+  evaluateModulePolicy,
+  type ModuleImportPolicy,
+  type SandboxMode,
+} from './module-policy.js';
+
+export type { SandboxMode };
 
 export interface SandboxPatchOptions {
-  permissions: PermissionSpec;
+  permissions: PermissionSpec & { imports?: ModuleImportPolicy };
   mode?: SandboxMode;
   onViolation?: (event: SandboxViolationEvent) => void;
 }
@@ -87,8 +93,9 @@ export function applySandboxPatches(options: SandboxPatchOptions): PatchRestore 
     onViolation?.(event);
   };
 
-  // 1. Patch require() to block dangerous modules
+  // 1. Patch require() and process.getBuiltinModule() to block dangerous modules
   restoreFns.push(patchRequire(permissions, mode, emitViolation));
+  restoreFns.push(patchGetBuiltinModule(permissions, mode, emitViolation));
 
   // 2. Patch fetch() for network access control (EGRESS)
   restoreFns.push(patchFetch(permissions, mode, emitViolation));
@@ -115,128 +122,118 @@ export function applySandboxPatches(options: SandboxPatchOptions): PatchRestore 
 }
 
 /**
- * Patch Module.prototype.require to block dangerous modules
+ * Patch Module._load to block dangerous modules using the shared module policy.
  */
 function patchRequire(
-  permissions: PermissionSpec,
+  permissions: PermissionSpec & { imports?: ModuleImportPolicy },
   mode: SandboxMode,
   emitViolation: (event: SandboxViolationEvent) => void
 ): PatchRestore {
-  const BLOCKED_MODULES = [
-    'cluster',
-    'node:cluster',
-    'dgram',
-    'node:dgram',
-    'dns',
-    'node:dns',
-    'net',
-    'node:net',
-    'tls',
-    'node:tls',
-    'vm',
-    'node:vm',
-    'worker_threads',
-    'node:worker_threads',
-  ];
-
-  const FS_MODULES = ['fs', 'node:fs', 'fs/promises', 'node:fs/promises'];
-  const HTTP_MODULES = ['http', 'node:http', 'https', 'node:https'];
-  const CHILD_PROCESS_MODULES = ['child_process', 'node:child_process'];
-
   // Use createRequire for ESM compatibility
   const require = createRequire(import.meta.url);
-  const Module = require('module');
-  const originalRequire = Module.prototype.require;
+  const Module = require('node:module') as {
+    _load: (request: string, parent: unknown, isMain: boolean) => unknown;
+  };
+  const originalLoad = Module._load;
 
-  if (!originals.has('require')) {
-    originals.set('require', originalRequire);
+  if (!originals.has('moduleLoad')) {
+    originals.set('moduleLoad', originalLoad);
   }
 
-  function getBlockedModuleAlternative(id: string): string {
-    if (id.includes('dns')) {
-      return 'Network DNS is blocked for security. Use fetch() with hostname instead.';
-    }
-    if (id.includes('vm') || id.includes('worker_threads')) {
-      return 'Code execution/isolation is not allowed in plugins.';
-    }
-    if (id.includes('net') || id.includes('tls')) {
-      const tcpHosts = permissions.network?.tcp?.connect ?? [];
-      if (tcpHosts.length > 0) {
-        return (
-          `TCP permission is declared (${tcpHosts.join(', ')}) but the net/tls proxy is not yet implemented.\n` +
-          `Tracked in: feat(sandbox): implement TCP net.connect proxy`
-        );
-      }
-      return (
-        'Low-level TCP access requires "network.tcp.connect" permission in the manifest.\n' +
-        'If you need HTTP/HTTPS, use ctx.runtime.fetch() instead.'
-      );
-    }
-    return 'If you need this functionality, request it via ctx.platform APIs.';
-  }
+  Module._load = function sandboxedModuleLoad(request: string, parent: unknown, isMain: boolean) {
+    const decision = evaluateModulePolicy(request, permissions, mode);
 
-  Module.prototype.require = function (id: string) {
-    // Check blocked modules (always strict - no proxying possible)
-    if (BLOCKED_MODULES.includes(id)) {
-      const message = `Module "${id}" is blocked for security.\n${getBlockedModuleAlternative(id)}`;
-      emitViolation({ kind: 'module', target: id, decision: 'block', message });
-      if (mode === 'enforce' || mode === 'compat') {
+    if (decision.decision === 'block') {
+      const message = decision.message ?? `Module "${request}" is blocked by sandbox policy.`;
+      emitViolation({ kind: decision.kind ?? 'module', target: request, decision: 'block', message });
+      if (decision.shouldThrow) {
         throw new Error(`[SANDBOX] ${message}`);
       }
-    }
-
-    // Check direct fs access
-    if (FS_MODULES.includes(id)) {
-      if (mode === 'compat' || mode === 'warn') {
+    } else if (decision.shouldWarn) {
+      if (decision.category === 'fs') {
         console.warn('⚠️  [COMPAT] Direct fs access detected. Using native fs.');
         console.warn('   Migrate to: await ctx.runtime.fs.readFile(path)');
         console.warn('   Set KB_SANDBOX_MODE=enforce to block this in future');
-        return originalRequire.call(this, id);
-      }
-      const message =
-        `Direct fs access is blocked. Use ctx.runtime.fs instead.\n` +
-        `Example: await ctx.runtime.fs.readFile(path)\n` +
-        `Docs: https://docs.kb-labs.dev/plugins/filesystem`;
-      emitViolation({ kind: 'fs', target: id, decision: 'block', message });
-      throw new Error(`[SANDBOX] ${message}`);
-    }
-
-    // Check direct http/https access
-    if (HTTP_MODULES.includes(id)) {
-      const protocol = id.includes('https') ? 'https' : 'http';
-      if (mode === 'compat' || mode === 'warn') {
+      } else if (decision.category === 'http') {
+        const protocol = decision.normalizedSpecifier === 'https' ? 'https' : 'http';
         console.warn(`⚠️  [COMPAT] Direct ${protocol} access detected. Using native ${protocol}.`);
         console.warn('   Migrate to: await ctx.runtime.fetch(url)');
         console.warn('   Set KB_SANDBOX_MODE=enforce to block this in future');
-        return originalRequire.call(this, id);
-      }
-      const message = `Direct ${protocol} access is blocked. Use ctx.runtime.fetch() instead.`;
-      emitViolation({ kind: 'module', target: id, decision: 'block', message });
-      throw new Error(`[SANDBOX] ${message}`);
-    }
-
-    // Check direct child_process access
-    if (CHILD_PROCESS_MODULES.includes(id)) {
-      if (mode === 'compat' || mode === 'warn') {
+      } else if (decision.category === 'child-process') {
         console.warn('⚠️  [COMPAT] Direct child_process access detected. Using native child_process.');
         console.warn('   Migrate to: await ctx.api.shell.exec(command, args)');
         console.warn('   Set KB_SANDBOX_MODE=enforce to block this in future');
-        return originalRequire.call(this, id);
       }
-      const message =
-        `Direct child_process access is blocked. Use ctx.api.shell instead.\n` +
-        `Example: await ctx.api.shell.exec('git', ['status'])\n` +
-        `Docs: https://docs.kb-labs.dev/plugins/shell`;
-      emitViolation({ kind: 'module', target: id, decision: 'block', message });
-      throw new Error(`[SANDBOX] ${message}`);
     }
 
-    return originalRequire.call(this, id);
+    return originalLoad.call(this, request, parent, isMain);
   };
 
   // Return restore function
   return () => {
-    Module.prototype.require = originalRequire;
+    Module._load = originalLoad;
+  };
+}
+
+type GetBuiltinModuleFn = (id: string) => unknown;
+
+interface ProcessWithGetBuiltinModule {
+  getBuiltinModule?: GetBuiltinModuleFn;
+}
+
+/**
+ * Patch process.getBuiltinModule() (Node 22.3+/24) to enforce the shared module policy.
+ */
+function patchGetBuiltinModule(
+  permissions: PermissionSpec & { imports?: ModuleImportPolicy },
+  mode: SandboxMode,
+  emitViolation: (event: SandboxViolationEvent) => void
+): PatchRestore {
+  const proc = process as unknown as ProcessWithGetBuiltinModule;
+  const originalGetBuiltinModule = proc.getBuiltinModule;
+  if (typeof originalGetBuiltinModule !== 'function') {
+    return () => {};
+  }
+
+  if (!originals.has('getBuiltinModule')) {
+    originals.set('getBuiltinModule', originalGetBuiltinModule);
+  }
+
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
+  const sandboxedGetBuiltinModule: GetBuiltinModuleFn = function sandboxedGetBuiltinModule(id: string) {
+    if (typeof id === 'string') {
+      const decision = evaluateModulePolicy(id, permissions, mode);
+      if (decision.decision === 'block') {
+        const message = decision.message ?? `Module "${id}" is blocked by sandbox policy.`;
+        emitViolation({ kind: decision.kind ?? 'module', target: id, decision: 'block', message });
+        if (decision.shouldThrow) {
+          throw Object.assign(new Error(`[SANDBOX] ${message}`), {
+            name: 'PermissionError',
+            code: 'PERMISSION_DENIED' as const,
+            specifier: id,
+            kind: decision.kind ?? 'module',
+          });
+        }
+      } else if (decision.shouldWarn) {
+        emitViolation({
+          kind: decision.kind ?? 'module',
+          target: id,
+          decision: 'allow',
+          message: decision.message ?? `Direct access to "${id}" is deprecated.`,
+        });
+      }
+    }
+    return originalGetBuiltinModule.call(process, id);
+  };
+
+  proc.getBuiltinModule = sandboxedGetBuiltinModule;
+
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(process, 'getBuiltinModule', descriptor);
+    } else {
+      proc.getBuiltinModule = originalGetBuiltinModule;
+    }
   };
 }
 

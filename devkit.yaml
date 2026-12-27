@@ -370,7 +370,6 @@ presets:
         - "@kb-labs/sdk"
         - "@kb-labs/sdk/*"
         - "@kb-labs/devkit"
-        - "@kb-labs/gateway-auth"   # environment adapters sign JWTs via gateway-auth
         - "@kb-labs/adapters-sqlite" # low-level DB driver; higher-level adapters may build on it
       forbidden_kb_deps:
         - "@kb-labs/core-*"
@@ -1421,6 +1420,7 @@ coverage:
     "@kb-labs/core-ipc":    skip   # IPC proxies/transport — covered by integration, hard to unit-test
     "@kb-labs/core-*":      core
     "@kb-labs/sdk*":        sdk
+    "@kb-labs/studio-sdk":  sdk
     "@kb-labs/shared-*":    shared
     "@kb-labs/cli-*":       shared
     "@kb-labs/adapters-*":  adapter

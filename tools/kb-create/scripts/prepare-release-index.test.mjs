@@ -343,7 +343,34 @@ test('seals the SDK runtime range from the packed contract and uses only product
   const platformLabel = index.compatibility.labels.find(label => label.kind === 'platform');
   assert.deepEqual(platformLabel?.requires, [{
     label: `sdk@${sdkPackageJSON.version}`,
-    constraint: sdkPackageJSON.dependencies['@kb-labs/core-runtime'],
+    constraint: sdkPackageJSON.dependencies['@kb-labs/core-runtime'] ?? sdkPackageJSON.dependencies['@kb-labs/core-platform'],
+  }]);
+});
+
+test('seals the SDK compatibility range from @kb-labs/core-platform when @kb-labs/core-runtime is decoupled', () => {
+  const root = temporaryRoot('kb-release-index-sdk-core-platform-');
+  const stage = join(root, 'stage');
+  const packageRoot = join(root, 'packages');
+  mkdirSync(stage, { recursive: true });
+  const artifacts = [
+    packageArtifact(root, packageRoot, stage, '@kb-labs/core-runtime', '2.0.0', ''),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/core-platform', '2.0.0', ''),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/sdk', '2.0.0', '', { dependencies: { '@kb-labs/core-platform': '>=2.0.0 <3.0.0' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/host-app', '2.0.0', '', { bin: { 'kb-host': './dist/bin.js', 'kb-recover': './dist/recover.js' } }),
+  ];
+  writeStageManifest(root, packageRoot, stage, artifacts);
+  const binaryManifest = join(root, 'binary-manifest.json');
+  writeFileSync(binaryManifest, JSON.stringify({ binaries: [] }));
+  const output = join(root, 'release-index.json');
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
+    '--binary-manifest', binaryManifest,
+    '--platform-member-packages', '@kb-labs/host-app,@kb-labs/sdk',
+    '--output', output], { stdio: 'pipe' });
+  const index = JSON.parse(readFileSync(output, 'utf8'));
+  const platformLabel = index.compatibility.labels.find(label => label.kind === 'platform');
+  assert.deepEqual(platformLabel?.requires, [{
+    label: 'sdk@2.0.0',
+    constraint: '>=2.0.0 <3.0.0',
   }]);
 });
 

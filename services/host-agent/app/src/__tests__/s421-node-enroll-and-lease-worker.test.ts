@@ -558,10 +558,11 @@ describe('S-421 / S-422 kb-node enrollment, hardware passport, and pull-lease wo
     const wsDir = await makeTempDir();
     const { mkdir, writeFile } = await import('node:fs/promises');
     const { createExtensionStore, PnpmInstaller, resolveEntryDir } = await import('@kb-labs/core-extension-store');
-    const { generateKeyPairSync, createHash } = await import('node:crypto');
+    const { generateKeyPairSync } = await import('node:crypto');
     const { readFileSync } = await import('node:fs');
     const { createRequire } = await import('node:module');
     const {
+      computeRuntimeBootstrapIntegrity,
       computeStorePluginRuntimeIntegrity,
       signMarketplaceLockEntry,
       signPluginRuntimeProvenance,
@@ -594,9 +595,10 @@ describe('S-421 / S-422 kb-node enrollment, hardware passport, and pull-lease wo
     const pubPem = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
     const privPem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     const pinnedImage = `ghcr.io/kb-labs/runtime@sha256:${'c'.repeat(64)}`;
-    const bootstrapIntegrity = `sha256-${createHash('sha256')
-      .update(readFileSync(createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/bootstrap')))
-      .digest('base64')}`;
+    const bootstrapIntegrity = computeRuntimeBootstrapIntegrity(
+      readFileSync(createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/bootstrap')),
+      readFileSync(createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/esm-loader-hooks')),
+    );
     const exactEntryRoot = resolveEntryDir(store.root, '@kb-labs/demo', '1.0.0');
     const treeIntegrity = await computeStorePluginRuntimeIntegrity({
       exactEntryRoot,

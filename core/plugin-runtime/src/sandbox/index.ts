@@ -12,6 +12,36 @@ export {
 export { type ExecuteMessage } from './ipc-protocol.js';
 
 export {
+  BLOCKED_BUILTINS,
+  FS_BUILTINS,
+  HTTP_BUILTINS,
+  CHILD_PROCESS_BUILTINS,
+  normalizeModuleSpecifier,
+  matchesModuleSpecifier,
+  isBuiltinBlocked,
+  getBlockedModuleAlternative,
+  evaluateModulePolicy,
+  type SandboxMode,
+  type ModuleViolationKind,
+  type ModuleImportPolicy,
+  type ModulePolicyPermissions,
+  type ModulePolicyCategory,
+  type ModulePolicyDecision,
+} from './module-policy.js';
+
+export {
+  registerEsmSandbox,
+  type RegisterEsmSandboxOptions,
+  type EsmSandboxHandle,
+} from './esm-register.js';
+
+export type {
+  EsmLoaderInitData,
+  EsmViolationTelemetry,
+  EsmPermissionError,
+} from './esm-loader-hooks.js';
+
+export {
   connectToPlatform,
   disconnectFromPlatform,
 } from './platform-client.js';

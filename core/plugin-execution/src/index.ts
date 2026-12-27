@@ -133,3 +133,12 @@ export {
   type StreamRevocationWatcher,
   type SurfaceAuthorizationDecision,
 } from "./caller-authz.js";
+
+// Gateway HTTP execution transport & host resolver
+export {
+  GatewayDispatchTransport,
+  GatewayHostResolver,
+  type GatewayDispatchTransportOptions,
+  type GatewayHostResolverOptions,
+  type RetryOn503Options,
+} from "@kb-labs/plugin-execution-factory";

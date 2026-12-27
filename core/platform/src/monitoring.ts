@@ -1,10 +1,31 @@
-import { platform } from './container.js';
+/**
+ * @module @kb-labs/core-platform/monitoring
+ *
+ * Pure monitoring snapshot and degraded-status helpers reading the
+ * cross-realm platform singleton from `process[Symbol.for('kb.platform')]`.
+ *
+ * Keeps `@kb-labs/sdk` decoupled from `@kb-labs/core-runtime`.
+ */
+
 import type {
   IResourceManager,
   ResourceAvailability,
   ResourceType,
   TenantQuotas,
-} from '@kb-labs/core-platform';
+} from './core/resources.js';
+
+const PLATFORM_SINGLETON_KEY = Symbol.for('kb.platform');
+
+function getPlatformResourcesManager(): IResourceManager | undefined {
+  if (typeof process === 'undefined') {
+    return undefined;
+  }
+  const container = (process as NodeJS.Process & Record<symbol, unknown>)[PLATFORM_SINGLETON_KEY];
+  if (!container || typeof container !== 'object') {
+    return undefined;
+  }
+  return (container as { resources?: IResourceManager }).resources;
+}
 
 export interface MonitoringSnapshot {
   resource: ResourceType;
@@ -22,7 +43,7 @@ export interface MonitoringOptions {
 export async function getMonitoringSnapshot(
   options: MonitoringOptions = {}
 ): Promise<MonitoringSnapshot[]> {
-  const resourcesManager = (platform as { resources?: IResourceManager }).resources;
+  const resourcesManager = getPlatformResourcesManager();
   const resources =
     options.resources ?? (['workflow', 'job', 'llm', 'api'] as ResourceType[]);
   const tenantId = options.tenantId;
@@ -108,4 +129,3 @@ function levelRank(level: DegradedLevel): number {
       return 0;
   }
 }
-

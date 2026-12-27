@@ -405,3 +405,14 @@ export * from './catalog.js';
 export { mergeOpenAPISpecs } from './openapi-merge.js';
 export { captureProcessIdentity, captureProcessIdentitySync, isProcessIdentityAlive, isProcessIdentity, sameProcessIdentity } from './process-identity.js';
 export type { ProcessIdentity } from './process-identity.js';
+
+// Pure UIKit REST response data contracts (shared by @kb-labs/sdk and @kb-labs/studio-ui-kit)
+export type {
+  TableRow,
+  TableData,
+  SelectOptionItem,
+  SelectData,
+  MetricData,
+  ListItem,
+  ListData,
+} from './ui-data-contracts.js';

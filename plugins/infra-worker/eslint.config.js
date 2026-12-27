@@ -11,10 +11,10 @@
  *
  * @see https://github.com/kb-labs/devkit#eslint-configuration
  */
-import nodePreset from '@kb-labs/devkit/eslint/node.js';
+import pluginPreset from '@kb-labs/devkit/eslint/plugin.js';
 
 export default [
-  ...nodePreset,
+  ...pluginPreset,
 
   // OPTIONAL: Add project-specific ignores only if needed
   // DevKit preset already ignores: dist/, coverage/, node_modules/, *.d.ts, scripts/, etc.

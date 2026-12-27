@@ -38,7 +38,7 @@ export type {
   DegradedStatus,
   DegradedOptions,
   DegradedLevel,
-} from '@kb-labs/core-runtime';
+} from '@kb-labs/core-platform';
 
 export type {
   Handler,

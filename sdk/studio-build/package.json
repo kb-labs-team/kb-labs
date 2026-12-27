@@ -1,0 +1,61 @@
+{
+  "name": "@kb-labs/sdk-studio-build",
+  "description": "KB Labs SDK build-time tooling for Studio plugin pages — Rspack Module Federation config",
+  "version": "2.123.0",
+  "type": "module",
+  "author": "KB Labs Team",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "clean": "rimraf dist",
+    "dev": "tsup --watch",
+    "lint": "eslint src --ext .ts --max-warnings 0",
+    "lint:fix": "eslint . --fix",
+    "test": "vitest run --config vitest.config.ts --passWithNoTests",
+    "test:watch": "vitest --config vitest.config.ts",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@kb-labs/studio-plugin-tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@kb-labs/devkit": "workspace:*",
+    "@types/node": "^24.3.3",
+    "rimraf": "^6.0.1",
+    "tsup": "^8.5.0",
+    "typescript": "^5.6.3",
+    "vitest": "^4.1.11"
+  },
+  "engines": {
+    "node": "24.x",
+    "pnpm": ">=9.0.0"
+  },
+  "keywords": [
+    "kb-labs",
+    "sdk",
+    "studio",
+    "rspack",
+    "module-federation"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "sdk/studio-build"
+  },
+  "sideEffects": false
+}

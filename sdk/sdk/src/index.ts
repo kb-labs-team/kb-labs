@@ -263,7 +263,7 @@ export type {
 // Re-export sys utilities
 export { findRepoRoot, discoverSubRepoPaths } from "@kb-labs/core-sys";
 
-// Re-export monitoring from runtime
+// Re-export monitoring from core-platform
 export {
   getMonitoringSnapshot,
   getDegradedStatus,
@@ -272,15 +272,15 @@ export {
   type DegradedStatus,
   type DegradedOptions,
   type DegradedLevel,
-} from "@kb-labs/core-runtime";
+} from "@kb-labs/core-platform";
 
-// Re-export adapter-status API from runtime
+// Re-export adapter-status API from core-platform
 export {
   getAdapterStatus,
   getAdapterStatusFor,
   type AdapterMode,
   type AdapterSlotStatus,
-} from "@kb-labs/core-runtime";
+} from "@kb-labs/core-platform";
 
 // AdapterUnavailableError — catch-able typed error thrown by NoOp adapters
 // when a slot is not configured. Plugins should catch this to degrade
@@ -434,7 +434,8 @@ export {
   type ConfirmationRequired,
 } from "@kb-labs/shared-cli-ui";
 
-// UIKit data contracts (REST response shapes)
+// UIKit data contracts (REST response shapes — owned by @kb-labs/plugin-contracts
+// so @kb-labs/sdk consumers installing with --omit=optional never hit TS2307).
 export type {
   TableData,
   TableRow,
@@ -443,4 +444,4 @@ export type {
   MetricData,
   ListData,
   ListItem,
-} from "@kb-labs/studio-ui-kit";
+} from "@kb-labs/plugin-contracts";

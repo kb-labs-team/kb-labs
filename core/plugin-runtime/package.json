@@ -21,6 +21,11 @@
       "types": "./dist/sandbox/bootstrap.d.ts",
       "import": "./dist/sandbox/bootstrap.js",
       "require": "./dist/sandbox/bootstrap.js"
+    },
+    "./sandbox/esm-loader-hooks": {
+      "types": "./dist/sandbox/esm-loader-hooks.d.ts",
+      "import": "./dist/sandbox/esm-loader-hooks.js",
+      "require": "./dist/sandbox/esm-loader-hooks.js"
     }
   },
   "files": [
