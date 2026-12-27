@@ -27,6 +27,7 @@ import type { IHostStore, HostDescriptor } from '@kb-labs/gateway-contracts';
 const HOSTS_COLLECTION = 'hosts';
 const TOKENS_COLLECTION = 'host_tokens';
 export const HOST_TOKEN_HASH_PREFIX = 'sha256:';
+const HOST_TOKEN_VERIFIER_RE = /^sha256:[0-9a-f]{64}$/;
 
 export function hashHostToken(token: string): string {
   if (token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
@@ -203,30 +204,16 @@ export class HostStore implements IHostStore {
   async resolveToken(token: string): Promise<{ hostId: string; namespaceId: string } | null> {
     await this.ensureSchema();
     const verifier = hashHostToken(token);
+    if (!HOST_TOKEN_VERIFIER_RE.test(verifier)) {
+      return null;
+    }
     const [hashedDoc] = await this.docs.find<TokenDoc>(
       TOKENS_COLLECTION,
       { token: { $eq: verifier } },
       { limit: 1 },
     );
-    if (hashedDoc) {
+    if (hashedDoc && HOST_TOKEN_VERIFIER_RE.test(hashedDoc.token)) {
       return { hostId: hashedDoc.hostId, namespaceId: hashedDoc.namespaceId };
-    }
-    if (!token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
-      const [legacyDoc] = await this.docs.find<TokenDoc>(
-        TOKENS_COLLECTION,
-        { token: { $eq: token } },
-        { limit: 1 },
-      );
-      if (legacyDoc) {
-        await this.docs.updateOne<TokenDoc>(
-          TOKENS_COLLECTION,
-          { token: { $eq: verifier } },
-          { $set: { token: verifier, hostId: legacyDoc.hostId, namespaceId: legacyDoc.namespaceId } },
-          { upsert: true },
-        );
-        await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
-        return { hostId: legacyDoc.hostId, namespaceId: legacyDoc.namespaceId };
-      }
     }
     return null;
   }
@@ -234,8 +221,5 @@ export class HostStore implements IHostStore {
   async deleteToken(token: string): Promise<void> {
     await this.ensureSchema();
     await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: hashHostToken(token) } });
-    if (!token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
-      await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
-    }
   }
 }
