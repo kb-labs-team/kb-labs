@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { BaseDocument } from '@kb-labs/core-platform/adapters';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { HOST_TOKEN_HASH_PREFIX, HostStore, hashHostToken } from '../stores/host-store.js';
+
+interface StoredTokenDoc extends BaseDocument {
+  token: string;
+  hostId: string;
+  namespaceId: string;
+}
 
 describe('HostStore', () => {
   // case: S-421.3
@@ -71,10 +78,7 @@ describe('HostStore', () => {
 
     await store.saveToken(rawToken, 'host-1', 'ns-1');
 
-    const storedRows = await docs.find<{ token: string; hostId: string; namespaceId: string }>(
-      'host_tokens',
-      {},
-    );
+    const storedRows = await docs.find<StoredTokenDoc>('host_tokens', {});
     expect(storedRows).toHaveLength(1);
     expect(storedRows[0]?.token).toBe(hashHostToken(rawToken));
     expect(storedRows[0]?.token.startsWith(HOST_TOKEN_HASH_PREFIX)).toBe(true);
@@ -96,7 +100,7 @@ describe('HostStore', () => {
     const legacyToken = ['kbl', 'host', 'fixture', 'legacy'].join('_');
 
     await docs.ensureCollection('host_tokens', { indexes: [{ path: 'token', unique: true }] });
-    await docs.insertOne('host_tokens', {
+    await docs.insertOne<StoredTokenDoc>('host_tokens', {
       token: legacyToken,
       hostId: 'h-legacy',
       namespaceId: 'ns-1',
@@ -107,10 +111,7 @@ describe('HostStore', () => {
       namespaceId: 'ns-1',
     });
 
-    const migratedRows = await docs.find<{ token: string; hostId: string; namespaceId: string }>(
-      'host_tokens',
-      {},
-    );
+    const migratedRows = await docs.find<StoredTokenDoc>('host_tokens', {});
     expect(migratedRows).toHaveLength(1);
     expect(migratedRows[0]?.token).toBe(hashHostToken(legacyToken));
     expect(migratedRows[0]?.token).not.toBe(legacyToken);
