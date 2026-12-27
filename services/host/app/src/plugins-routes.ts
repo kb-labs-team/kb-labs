@@ -539,9 +539,15 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           );
           const auth = authz.auth;
           const tenantId = auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default";
-          const requestedByActorId = authz.principal
-            ? extractCallerActorId(authz.principal)
-            : auth?.userId ?? (!authEnabled ? "local-admin" : undefined);
+          const requestedByActorId = (
+            authz.principal
+              ? extractCallerActorId(authz.principal)
+              : auth?.source === "api-token"
+                ? (auth.tokenId?.trim() && auth.userId.trim()
+                    ? `pat:${auth.tokenId.trim()}:${auth.userId.trim()}`
+                    : "")
+                : auth?.userId?.trim() ?? (!authEnabled ? "local-admin" : "")
+          ).trim();
           if (!requestedByActorId) {
             return sendEnvelope(
               reply,
