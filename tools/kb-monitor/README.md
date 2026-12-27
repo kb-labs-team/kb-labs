@@ -117,6 +117,12 @@ kb-monitor status --json
 
 ## Configuration
 
+Verify the server's SSH fingerprint with your administrator before adding its key to `~/.ssh/known_hosts`. kb-monitor refuses the connection if the file is unreadable, the host is unknown, or the key has changed. To use a separate file of verified keys, set its path in your shell.
+
+```bash
+export KB_SSH_KNOWN_HOSTS="$HOME/.ssh/deploy_known_hosts"
+```
+
 kb-monitor uses `.kb/deploy.yaml` (same as kb-deploy). Optionally add `permissions:` per target to restrict what's allowed:
 
 ```yaml

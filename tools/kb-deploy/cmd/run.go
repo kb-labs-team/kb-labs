@@ -15,6 +15,7 @@ import (
 	"github.com/kb-labs/kb-deploy/internal/affected"
 	"github.com/kb-labs/kb-deploy/internal/config"
 	"github.com/kb-labs/kb-deploy/internal/docker"
+	"github.com/kb-labs/kb-deploy/internal/shell"
 	"github.com/kb-labs/kb-deploy/internal/ssh"
 	"github.com/kb-labs/kb-deploy/internal/state"
 	"github.com/spf13/cobra"
@@ -215,7 +216,7 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 		// Required when pulling private images from ghcr.io.
 		if token := os.Getenv("GHCR_TOKEN"); token != "" {
 			host, user := splitRegistry(cfg.Registry)
-			loginCmd := fmt.Sprintf("docker login %s -u %s --password-stdin", host, user)
+			loginCmd := fmt.Sprintf("docker login %s -u %s --password-stdin", shell.Quote(host), shell.Quote(user))
 			if _, err := client.RunWithInput(loginCmd, token); err != nil && !jsonMode {
 				o.Warn("registry login on remote failed: " + err.Error())
 			}
@@ -226,7 +227,7 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 		prevImage := fmt.Sprintf("%s/%s", cfg.Registry, t.Image)
 		if _, err := client.Run(fmt.Sprintf(
 			"docker images --format '{{.ID}}' %s | xargs -r docker rmi -f 2>/dev/null; docker image prune -f 2>/dev/null; true",
-			prevImage,
+			shell.Quote(prevImage),
 		)); err != nil && !jsonMode {
 			o.Warn("image cleanup on remote failed (continuing): " + err.Error())
 		}
@@ -234,7 +235,7 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 		if !jsonMode {
 			o.Info("pulling on remote")
 		}
-		if out, err := client.Run("docker pull " + tag); err != nil {
+		if out, err := client.Run("docker pull " + shell.Quote(tag)); err != nil {
 			res.OK, res.Error = false, "docker pull: "+err.Error()
 			if !jsonMode {
 				o.Err("docker pull failed: " + err.Error())
@@ -253,7 +254,7 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 			o.Info("restarting service")
 		}
 		upCmd := fmt.Sprintf("IMAGE_TAG=%s docker compose -f %s up -d %s",
-			sha, t.Remote.ComposeFile, t.Remote.Service)
+			shell.Quote(sha), shell.QuotePath(t.Remote.ComposeFile), shell.Quote(t.Remote.Service))
 		if out, err := client.Run(upCmd); err != nil {
 			res.OK, res.Error = false, "docker compose up: "+err.Error()
 			if !jsonMode {

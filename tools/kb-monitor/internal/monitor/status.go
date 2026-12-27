@@ -26,7 +26,7 @@ func FetchStatusAll(client *ssh.Client, containers []string) ([]StatusResult, er
 	parts := make([]string, 0, len(containers)*2)
 	for _, c := range containers {
 		parts = append(parts,
-			fmt.Sprintf("docker inspect %s --format {{.State.Running}}@{{.State.StartedAt}}@{{.Image}} 2>/dev/null || echo false@@", c),
+			fmt.Sprintf("docker inspect --format {{.State.Running}}@{{.State.StartedAt}}@{{.Image}} -- %s 2>/dev/null || echo false@@", shellQuote(c)),
 			"echo "+sep,
 		)
 	}
