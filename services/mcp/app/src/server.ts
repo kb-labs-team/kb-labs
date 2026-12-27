@@ -427,7 +427,7 @@ export class McpDaemonServer {
             result = await executePluginProposeEnableToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
-              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              allowLocalAnonymous: Boolean(permits) && effectiveAuthMode === 'local' && this.opts.localMcpAuth === 'optional',
               projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),
@@ -437,7 +437,7 @@ export class McpDaemonServer {
             result = await executeMcpProposeServerToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
-              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              allowLocalAnonymous: Boolean(permits) && effectiveAuthMode === 'local' && this.opts.localMcpAuth === 'optional',
               projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),
@@ -447,7 +447,7 @@ export class McpDaemonServer {
             result = await executeTriggerProposeToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
-              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              allowLocalAnonymous: Boolean(permits) && effectiveAuthMode === 'local' && this.opts.localMcpAuth === 'optional',
               projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),

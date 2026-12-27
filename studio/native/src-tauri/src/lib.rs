@@ -444,7 +444,13 @@ pub fn run() {
             let mut win_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .initialization_script(&init_script)
-                    .on_navigation(is_allowed_navigation_url);
+                    .on_navigation(is_allowed_navigation_url)
+                    .on_new_window(|url, _features| {
+                        if matches!(url.scheme(), "http" | "https") && is_allowed_navigation_url(&url) {
+                            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+                        }
+                        tauri::webview::NewWindowResponse::Deny
+                    });
 
             #[cfg(not(mobile))]
             {
