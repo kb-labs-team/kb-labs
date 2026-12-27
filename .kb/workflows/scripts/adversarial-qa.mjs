@@ -2,17 +2,19 @@
 // Step: Adversarial QA
 // Env: ISSUE_NUMBER, ISSUE_TITLE
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude, sanitizeSecrets } from './lib/kb.mjs';
+import { workspaceRoot, readFileOrEmpty, callClaude, sanitizeSecrets } from './lib/kb.mjs';
+import { resolveChangeContext } from './lib/change-context.mjs';
 
 process.chdir(workspaceRoot());
 
-const { ISSUE_NUMBER, ISSUE_TITLE } = process.env;
+const { ISSUE_NUMBER, ISSUE_TITLE, BASE_BRANCH } = process.env;
 const artifactsDir = '.kb/run-artifacts';
 mkdirSync(artifactsDir, { recursive: true });
 
+const changeCtx = resolveChangeContext({ baseBranch: BASE_BRANCH || 'master' });
 const plan = readFileOrEmpty('PLAN.md');
-const diff = runOut('git', ['diff', 'HEAD', '--stat']);
-const files = runOut('git', ['diff', '--name-only', 'HEAD']);
+const diff = changeCtx.diffStat;
+const files = changeCtx.changedFiles.join('\n');
 
 const prompt = `You are an adversarial QA engineer. Write in English.
 
@@ -56,7 +58,7 @@ PART 1 — Test coverage audit:
 
 PART 2 — Adversarial attacks:
 1. Read the changed files to understand exactly what was implemented
-2. Start relevant services if not running (use `scripts/dev-stand.sh start` from the workspace root)
+2. Start relevant services if not running (use \`scripts/dev-stand.sh start\` from the workspace root)
 3. Try to break it — attack vectors:
    - Invalid / empty / null inputs
    - Boundary values (0, -1, max int, empty string, very long strings)

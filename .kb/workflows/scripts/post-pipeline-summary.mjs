@@ -51,7 +51,7 @@ if (diffStat) parts.push('', '```', diffStat, '```');
 parts.push(
   '',
   '---',
-  '*Implemented autonomously by the [KB Labs](https://github.com/KirillBaranov/kb-labs) agent pipeline.*',
+  '*Implemented autonomously by the [KB Labs](https://github.com/kb-labs-team/kb-labs) agent pipeline.*',
   '*Each stage ran independently with full tool access — no human wrote any of this code.*',
 );
 

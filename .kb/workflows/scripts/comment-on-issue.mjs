@@ -33,7 +33,7 @@ Write EXACTLY this markdown structure, no other text:
 - CI: all checks green
 
 ---
-*Implemented autonomously by AI agent powered by [KB Labs](https://github.com/KirillBaranov/kb-labs). Closes #${ISSUE_NUMBER}*`;
+*Implemented autonomously by AI agent powered by [KB Labs](https://github.com/kb-labs-team/kb-labs). Closes #${ISSUE_NUMBER}*`;
 
 const res = callClaude({ prompt });
 const { result: comment } = parseClaudeJson(res.stdout);

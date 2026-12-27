@@ -2,16 +2,18 @@
 // Step: Architect Review
 // Env: ISSUE_NUMBER, ISSUE_TITLE
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude, sanitizeSecrets } from './lib/kb.mjs';
+import { workspaceRoot, readFileOrEmpty, callClaude, sanitizeSecrets } from './lib/kb.mjs';
+import { resolveChangeContext } from './lib/change-context.mjs';
 
 process.chdir(workspaceRoot());
 
-const { ISSUE_NUMBER, ISSUE_TITLE } = process.env;
+const { ISSUE_NUMBER, ISSUE_TITLE, BASE_BRANCH } = process.env;
 const artifactsDir = '.kb/run-artifacts';
 mkdirSync(artifactsDir, { recursive: true });
 
-const diff = runOut('git', ['diff', 'HEAD']).split('\n').slice(0, 500).join('\n');
-const files = runOut('git', ['diff', '--name-only', 'HEAD']);
+const changeCtx = resolveChangeContext({ baseBranch: BASE_BRANCH || 'master' });
+const diff = changeCtx.getDiffPatch(500);
+const files = changeCtx.changedFiles.join('\n');
 const plan = readFileOrEmpty('PLAN.md');
 
 const prompt = `You are a senior software architect reviewing an implementation. Write in English.

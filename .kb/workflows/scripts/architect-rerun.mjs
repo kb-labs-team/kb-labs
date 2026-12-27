@@ -2,16 +2,18 @@
 // Step: Architect Review Re-run — re-check after agent fix, detect deadlock
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
+import { workspaceRoot, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
+import { resolveChangeContext } from './lib/change-context.mjs';
 
 process.chdir(workspaceRoot());
 
-const { ISSUE_NUMBER, ISSUE_TITLE, PREV_CODE_HASH, PREV_FINDINGS_HASH } = process.env;
+const { ISSUE_NUMBER, ISSUE_TITLE, BASE_BRANCH, PREV_CODE_HASH, PREV_FINDINGS_HASH } = process.env;
 const artifactsDir = '.kb/run-artifacts';
 mkdirSync(artifactsDir, { recursive: true });
 
+const changeCtx = resolveChangeContext({ baseBranch: BASE_BRANCH || 'master' });
 const plan = readFileOrEmpty('PLAN.md');
-const files = runOut('git', ['diff', '--name-only', 'HEAD']);
+const files = changeCtx.changedFiles.join('\n');
 
 const prompt = `You are a senior architect re-checking a fix. Write in English.
 
@@ -42,7 +44,7 @@ const verdict = parsed.verdict === 'APPROVED' ? 'APPROVED' : 'NEEDS_FIXES';
 const blockersCount = Number(parsed.blockers_count) || 0;
 let summary = parsed.summary || '';
 
-const currCodeHash = createHash('sha256').update(runOut('git', ['diff', 'HEAD'])).digest('hex');
+const currCodeHash = createHash('sha256').update(changeCtx.getDiffPatch(0)).digest('hex');
 const currFindingsHash = createHash('sha256').update(`${blockersCount}:${verdict}`).digest('hex');
 
 let decision = 'still_issues';

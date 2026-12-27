@@ -17,7 +17,7 @@ const aheadCount = runOut('git', ['rev-list', '--count', `origin/${BASE_BRANCH}.
 if (!aheadCount || aheadCount === '0') {
   run('git', ['commit', '--allow-empty', '-m', `chore: initialize draft PR for issue #${ISSUE_NUMBER}`], { allowFailure: true });
 }
-run('git', ['push', 'origin', `HEAD:refs/heads/${BRANCH_NAME}`, '--force']);
+run('git', ['push', '-u', 'origin', `HEAD:refs/heads/${BRANCH_NAME}`]);
 
 const sanitizedPlanFile = writeTemp(sanitizeSecrets(readFileOrEmpty('PLAN.md') || 'Implementation plan pending.'));
 const sanitizedTitle = sanitizeSecrets(ISSUE_TITLE || '');

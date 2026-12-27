@@ -9,7 +9,7 @@ inputs:
   baseBranch:
     type: string
     description: Base branch used to calculate the affected package closure.
-    default: main
+    default: master
 
 jobs:
   quality:
