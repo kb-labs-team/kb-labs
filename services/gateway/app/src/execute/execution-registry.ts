@@ -62,11 +62,15 @@ export class ExecutionRegistry {
     return [...this.executions.values()];
   }
 
-  /** Cancel all executions dispatched to a host (on host disconnect). */
-  cancelByHost(hostId: string, reason: CancellationReason): string[] {
+  /** Cancel all executions dispatched to a host (on host disconnect or deregister). */
+  cancelByHost(hostId: string, reason: CancellationReason, namespaceId?: string): string[] {
     const cancelled: string[] = [];
     for (const entry of this.executions.values()) {
-      if (entry.hostId === hostId && !entry.controller.signal.aborted) {
+      if (
+        entry.hostId === hostId &&
+        (namespaceId === undefined || entry.namespaceId === namespaceId) &&
+        !entry.controller.signal.aborted
+      ) {
         entry.cancelledReason = reason;
         entry.controller.abort(reason);
         cancelled.push(entry.executionId);

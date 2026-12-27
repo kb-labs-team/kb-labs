@@ -35,6 +35,6 @@ As a developer or admin I can paste or upload an existing Cursor, Claude, or VS 
 
 ## References
 
-- [ADR-0069](../../adr/0069-marketplace-mcp-catalog-and-oauth.md)
+- [ADR-0070](../../adr/0070-marketplace-mcp-catalog-and-oauth.md)
 - [ADR-0068](../../adr/0068-governed-outbound-mcp-capabilities-and-proposals.md)
 - [S-430](./S-430-user-scoped-personal-mcp-connections.md)

@@ -10,6 +10,12 @@ import type { WSMessage } from '@kb-labs/plugin-contracts';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
 import type { IWebSocketHostOperations } from '@kb-labs/core-platform/adapters';
 
+export interface ConnectionScope {
+  readonly pluginId?: string;
+  readonly tenantId?: string;
+  readonly projectId?: string;
+}
+
 /**
  * Connection metadata
  */
@@ -20,8 +26,12 @@ export interface ConnectionInfo {
   channelPath: string;
   /** WebSocket instance */
   socket: WebSocket;
+  /** Plugin ID owning the channel (optional for direct unit callers) */
+  pluginId?: string;
   /** Tenant ID for multi-tenancy (optional) */
   tenantId?: string;
+  /** Project ID for project isolation (optional) */
+  projectId?: string;
   /** Custom metadata */
   metadata: Record<string, unknown>;
   telemetry?: {
@@ -31,6 +41,25 @@ export interface ConnectionInfo {
     };
     stats: { outboundMessages: number; outboundBytes: number; droppedMessages: number };
   };
+}
+
+function scopeOf(info: ConnectionInfo): ConnectionScope {
+  return {
+    pluginId: info.pluginId,
+    tenantId: info.tenantId,
+    projectId: info.projectId,
+  };
+}
+
+function matchesScope(info: ConnectionInfo, scope?: ConnectionScope): boolean {
+  if (!scope) {
+    return true;
+  }
+  return (
+    (info.pluginId ?? '') === (scope.pluginId ?? '') &&
+    (info.tenantId ?? '') === (scope.tenantId ?? '') &&
+    (info.projectId ?? '') === (scope.projectId ?? '')
+  );
 }
 
 export interface DeliveryResult {
@@ -90,7 +119,12 @@ export class ConnectionRegistry {
     },
     broadcast: async (connectionId, message, excludeSelf = true) => {
       const connection = this.requireOpen(connectionId);
-      const result = this.broadcast(connection.channelPath, message as WSMessage, excludeSelf ? connectionId : undefined);
+      const result = this.broadcast(
+        connection.channelPath,
+        message as WSMessage,
+        excludeSelf ? connectionId : undefined,
+        scopeOf(connection),
+      );
       connection.telemetry?.logger.info({
         event: 'websocket.broadcast.sent',
         'messaging.direction': 'outbound',
@@ -101,7 +135,7 @@ export class ConnectionRegistry {
     },
     sendTo: async (connectionId, connectionIds, message) => {
       const connection = this.requireOpen(connectionId);
-      const result = this.sendTo(connectionIds, message as WSMessage);
+      const result = this.sendTo(connectionIds, message as WSMessage, scopeOf(connection));
       connection.telemetry?.logger.info({
         event: 'websocket.message.sent_to',
         'messaging.direction': 'outbound',
@@ -152,13 +186,13 @@ export class ConnectionRegistry {
   }
 
   /**
-   * Get all connections for a channel
+   * Get all connections for a channel, optionally restricted to a plugin/tenant/project scope.
    */
-  getChannelConnections(channelPath: string): ConnectionInfo[] {
+  getChannelConnections(channelPath: string, scope?: ConnectionScope): ConnectionInfo[] {
     const connectionIds = this.channelConnections.get(channelPath) || new Set();
     return Array.from(connectionIds)
       .map(id => this.connections.get(id))
-      .filter((info): info is ConnectionInfo => info !== undefined);
+      .filter((info): info is ConnectionInfo => info !== undefined && matchesScope(info, scope));
   }
 
   /**
@@ -167,9 +201,15 @@ export class ConnectionRegistry {
    * @param channelPath - Channel path
    * @param message - Message to broadcast
    * @param excludeConnectionId - Optional connection ID to exclude from broadcast
+   * @param scope - Optional plugin/tenant/project scope filter
    */
-  broadcast(channelPath: string, message: WSMessage, excludeConnectionId?: string): DeliveryResult {
-    const connections = this.getChannelConnections(channelPath);
+  broadcast(
+    channelPath: string,
+    message: WSMessage,
+    excludeConnectionId?: string,
+    scope?: ConnectionScope,
+  ): DeliveryResult {
+    const connections = this.getChannelConnections(channelPath, scope);
     const payload = JSON.stringify(message);
 
     let sent = 0;
@@ -195,15 +235,16 @@ export class ConnectionRegistry {
    *
    * @param connectionIds - Array of connection IDs
    * @param message - Message to send
+   * @param scope - Optional plugin/tenant/project scope filter
    */
-  sendTo(connectionIds: string[], message: WSMessage): DeliveryResult {
+  sendTo(connectionIds: string[], message: WSMessage, scope?: ConnectionScope): DeliveryResult {
     const payload = JSON.stringify(message);
 
     let sent = 0;
     let dropped = 0;
     for (const connectionId of connectionIds) {
       const conn = this.connections.get(connectionId);
-      if (conn && conn.socket.readyState === 1) {
+      if (conn && matchesScope(conn, scope) && conn.socket.readyState === 1) {
         conn.socket.send(payload);
         sent += 1;
       } else {

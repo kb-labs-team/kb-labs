@@ -154,11 +154,13 @@ export class HostRegistry {
 
     // Write to cache (hot)
     await this.cache.set(this.hostKey(reg.namespaceId, hostId), descriptor);
-    await this.cache.set(this.tokenKey(machineToken), {
+    const tokenCacheKey = this.tokenKey(machineToken);
+    await this.cache.set(tokenCacheKey, {
       hostId,
       namespaceId: reg.namespaceId,
       kind: 'host-runner' as const,
     });
+    await this.trackHostTokenCacheKey(reg.namespaceId, hostId, tokenCacheKey);
     await this.addToIndex(reg.namespaceId, hostId);
 
     return { descriptor, machineToken };
@@ -303,17 +305,29 @@ export class HostRegistry {
   }
 
   async resolveToken(token: string): Promise<{ hostId: string; namespaceId: string } | null> {
-    // Try cache first
-    const cached = await this.cache.get<{ hostId: string; namespaceId: string }>(this.tokenKey(token));
+    // Try hashed cache key first
+    const hashedKey = this.tokenKey(token);
+    const cached = await this.cache.get<{ hostId: string; namespaceId: string }>(hashedKey);
     if (cached) {return cached;}
+
+    // Fallback: migrate legacy plaintext cache key on read
+    const legacyKey = this.legacyPlainTokenKey(token);
+    const legacyCached = await this.cache.get<{ hostId: string; namespaceId: string }>(legacyKey);
+    if (legacyCached) {
+      await this.cache.set(hashedKey, legacyCached);
+      await this.trackHostTokenCacheKey(legacyCached.namespaceId, legacyCached.hostId, hashedKey);
+      await this.cache.delete(legacyKey);
+      return legacyCached;
+    }
 
     // Fall through to store
     if (!this.store) {return null;}
     const stored = await this.store.resolveToken(token);
     if (!stored) {return null;}
 
-    // Warm cache
-    await this.cache.set(this.tokenKey(token), { ...stored, kind: 'host-runner' as const });
+    // Warm hashed cache key and track it for deregister eviction
+    await this.cache.set(hashedKey, { ...stored, kind: 'host-runner' as const });
+    await this.trackHostTokenCacheKey(stored.namespaceId, stored.hostId, hashedKey);
     return stored;
   }
 
@@ -340,14 +354,23 @@ export class HostRegistry {
   }
 
   async deregister(hostId: string, namespaceId: string): Promise<boolean> {
+    const graceKey = `${namespaceId}:${hostId}`;
+    const timer = this.graceTimers.get(graceKey);
+    if (timer) {
+      clearTimeout(timer);
+      this.graceTimers.delete(graceKey);
+    }
+
     if (this.store) {
       const deleted = await this.store.delete(hostId, namespaceId);
+      await this.evictHostTokenCacheKeys(namespaceId, hostId);
       await this.cache.delete(this.hostKey(namespaceId, hostId));
       await this.removeFromIndex(namespaceId, hostId);
       return deleted;
     }
     // No persistent store — cache is the source of truth.
     const exists = !!(await this.cache.get<HostDescriptor>(this.hostKey(namespaceId, hostId)));
+    await this.evictHostTokenCacheKeys(namespaceId, hostId);
     await this.cache.delete(this.hostKey(namespaceId, hostId));
     await this.removeFromIndex(namespaceId, hostId);
     return exists;
@@ -499,7 +522,32 @@ export class HostRegistry {
   }
 
   private tokenKey(token: string): string {
+    return `host:token:${sha256Hex(token)}`;
+  }
+
+  private legacyPlainTokenKey(token: string): string {
     return `host:token:${token}`;
+  }
+
+  private hostTokenKeysIndex(namespaceId: string, hostId: string): string {
+    return `host:token-keys:${namespaceId}:${hostId}`;
+  }
+
+  private async trackHostTokenCacheKey(namespaceId: string, hostId: string, cacheKey: string): Promise<void> {
+    const indexKey = this.hostTokenKeysIndex(namespaceId, hostId);
+    const keys = (await this.cache.get<string[]>(indexKey)) ?? [];
+    if (!keys.includes(cacheKey)) {
+      await this.cache.set(indexKey, [...keys, cacheKey]);
+    }
+  }
+
+  private async evictHostTokenCacheKeys(namespaceId: string, hostId: string): Promise<void> {
+    const indexKey = this.hostTokenKeysIndex(namespaceId, hostId);
+    const keys = (await this.cache.get<string[]>(indexKey)) ?? [];
+    for (const key of keys) {
+      await this.cache.delete(key);
+    }
+    await this.cache.delete(indexKey);
   }
 
   private enrollmentKey(token: string): string {

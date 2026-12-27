@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createErrorEnvelope, type ErrorEnvelope, type ICache } from '@kb-labs/core-platform';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import { AuthService, type JwtConfig } from '@kb-labs/gateway-auth';
@@ -57,15 +58,19 @@ export async function resolveToken(
   if (jwtContext.ok) {return jwtContext;}
 
   // Fallback: host-registry opaque token (issued by /hosts/register).
+  // Check hashed key first; fall back to legacy plaintext key for N-1 cache entries and test harnesses.
   // Permissions default to ['host:connect'] for backward compatibility.
-  let hostEntry = await cache.get<{
+  type CachedHostTokenEntry = {
     hostId: string;
     namespaceId: string;
     permissions?: string[];
     kind?: string;
-  }>(
-    `host:token:${token}`,
-  );
+  };
+  const hashedTokenKey = `host:token:${createHash('sha256').update(token).digest('hex')}`;
+  let hostEntry = await cache.get<CachedHostTokenEntry>(hashedTokenKey);
+  if (!hostEntry) {
+    hostEntry = await cache.get<CachedHostTokenEntry>(`host:token:${token}`);
+  }
   if (!hostEntry && hostTokenResolver) {
     const stored = await hostTokenResolver.resolveToken(token);
     if (stored) {

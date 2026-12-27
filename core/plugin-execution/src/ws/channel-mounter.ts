@@ -276,12 +276,14 @@ export async function mountWebSocketChannels(
           }, idleTimeoutMs);
         };
 
-        // Register connection
+        // Register connection with plugin, tenant, and project scope
         connectionRegistry.register({
           connectionId,
           channelPath: channel.path,
           socket: ws,
-          tenantId,
+          pluginId: manifest.id,
+          tenantId: caller.tenantId ?? tenantId,
+          projectId: caller.projectId ?? identity?.projectId,
           metadata: {},
           telemetry: { logger: connectionLogger, stats: transportStats },
         });

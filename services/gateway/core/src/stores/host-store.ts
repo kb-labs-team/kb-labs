@@ -17,6 +17,7 @@
  * call is idempotent so repeated boots don't churn the indexes.
  */
 
+import { createHash } from 'node:crypto';
 import type {
   IDocumentDatabase,
   BaseDocument,
@@ -25,6 +26,14 @@ import type { IHostStore, HostDescriptor } from '@kb-labs/gateway-contracts';
 
 const HOSTS_COLLECTION = 'hosts';
 const TOKENS_COLLECTION = 'host_tokens';
+export const HOST_TOKEN_HASH_PREFIX = 'sha256:';
+
+export function hashHostToken(token: string): string {
+  if (token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+    return token;
+  }
+  return `${HOST_TOKEN_HASH_PREFIX}${createHash('sha256').update(token).digest('hex')}`;
+}
 
 interface HostDoc extends BaseDocument {
   hostId: string;
@@ -182,26 +191,51 @@ export class HostStore implements IHostStore {
 
   async saveToken(token: string, hostId: string, namespaceId: string): Promise<void> {
     await this.ensureSchema();
+    const verifier = hashHostToken(token);
     await this.docs.updateOne<TokenDoc>(
       TOKENS_COLLECTION,
-      { token: { $eq: token } },
-      { $set: { token, hostId, namespaceId } },
+      { token: { $eq: verifier } },
+      { $set: { token: verifier, hostId, namespaceId } },
       { upsert: true },
     );
   }
 
   async resolveToken(token: string): Promise<{ hostId: string; namespaceId: string } | null> {
     await this.ensureSchema();
-    const [doc] = await this.docs.find<TokenDoc>(
+    const verifier = hashHostToken(token);
+    const [hashedDoc] = await this.docs.find<TokenDoc>(
       TOKENS_COLLECTION,
-      { token: { $eq: token } },
+      { token: { $eq: verifier } },
       { limit: 1 },
     );
-    return doc ? { hostId: doc.hostId, namespaceId: doc.namespaceId } : null;
+    if (hashedDoc) {
+      return { hostId: hashedDoc.hostId, namespaceId: hashedDoc.namespaceId };
+    }
+    if (!token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+      const [legacyDoc] = await this.docs.find<TokenDoc>(
+        TOKENS_COLLECTION,
+        { token: { $eq: token } },
+        { limit: 1 },
+      );
+      if (legacyDoc) {
+        await this.docs.updateOne<TokenDoc>(
+          TOKENS_COLLECTION,
+          { token: { $eq: verifier } },
+          { $set: { token: verifier, hostId: legacyDoc.hostId, namespaceId: legacyDoc.namespaceId } },
+          { upsert: true },
+        );
+        await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
+        return { hostId: legacyDoc.hostId, namespaceId: legacyDoc.namespaceId };
+      }
+    }
+    return null;
   }
 
   async deleteToken(token: string): Promise<void> {
     await this.ensureSchema();
-    await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
+    await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: hashHostToken(token) } });
+    if (!token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+      await this.docs.deleteMany<TokenDoc>(TOKENS_COLLECTION, { token: { $eq: token } });
+    }
   }
 }

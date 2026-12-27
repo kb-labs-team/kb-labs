@@ -115,6 +115,7 @@ import {
   createPressureOnResponse,
 } from "./pressure/index.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
+import { executionRegistry } from "./execute/execution-registry.js";
 import {
   CORRELATION_RUNS_COLLECTION,
   ConnectionStore,
@@ -1465,6 +1466,8 @@ export async function createServer(
         if (!deleted) {
           return reply.code(404).send({ error: "Host not found" });
         }
+        globalDispatcher.disconnectHost(hostId, auth.namespaceId, 1008, 'Host deregistered');
+        executionRegistry.cancelByHost(hostId, 'disconnect', auth.namespaceId);
         return reply.code(204).send();
       },
     );

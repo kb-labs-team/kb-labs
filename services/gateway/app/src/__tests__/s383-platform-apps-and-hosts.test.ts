@@ -24,6 +24,8 @@ import {
   type JwtConfig,
 } from '@kb-labs/gateway-auth';
 import { HostRegistry } from '../hosts/registry.js';
+import { globalDispatcher } from '../hosts/dispatcher.js';
+import { executionRegistry } from '../execute/execution-registry.js';
 import { resolveToken } from '../auth/tokens.js';
 import { createServer, type UserAuthServerDeps } from '../server.js';
 
@@ -355,13 +357,43 @@ describe('S-383 — Platform App registration and single-use Host Runner enrollm
       expect(res.json().error.code, `${method} ${url}`).toBe('KB_AUTH_FORBIDDEN');
     }
 
-    // Host can deregister itself
-    const selfDelete = await harness.app.inject({
-      method: 'DELETE',
-      url: `/hosts/${first.descriptor.hostId}`,
-      headers: hostAuth,
+    // case: S-383.5 — active host socket & in-flight execution must terminate on deregister
+    const closeSpy = vi.fn();
+    globalDispatcher.registerConnection(first.descriptor.hostId, HOST_REG_BODY.namespaceId, {
+      send: vi.fn(),
+      close: closeSpy,
     });
-    expect(selfDelete.statusCode).toBe(204);
+    const execId = `exec-deregister-${Date.now()}`;
+    const execSignal = executionRegistry.register({
+      executionId: execId,
+      requestId: `req-${execId}`,
+      namespaceId: HOST_REG_BODY.namespaceId,
+      hostId: first.descriptor.hostId,
+      pluginId: '@kb-labs/test',
+      handlerRef: 'test:run',
+    });
+
+    try {
+      // Host can deregister itself
+      const selfDelete = await harness.app.inject({
+        method: 'DELETE',
+        url: `/hosts/${first.descriptor.hostId}`,
+        headers: hostAuth,
+      });
+      expect(selfDelete.statusCode).toBe(204);
+      expect(closeSpy).toHaveBeenCalledWith(1008, 'Host deregistered');
+      expect(execSignal.aborted).toBe(true);
+
+      // Revoked kbl_host_* token must be rejected immediately (not served from warm cache)
+      const afterDelete = await harness.app.inject({
+        method: 'GET',
+        url: '/hosts',
+        headers: hostAuth,
+      });
+      expect(afterDelete.statusCode).toBe(401);
+    } finally {
+      executionRegistry.remove(execId);
+    }
   });
 
   // case: S-383.3
