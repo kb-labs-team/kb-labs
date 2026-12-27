@@ -1263,7 +1263,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   className={styles.inspectorListRow}
                   onClick={() => onSelectNode?.(s.id)}
                 >
-                  <span className={styles.inspectorListIcon}>{renderStepIcon(s.uses, 12)}</span>
+                  <span className={styles.inspectorListIcon}>{renderStepIcon(s.uses)}</span>
                   <span className={styles.inspectorListText}>
                     <span className={styles.inspectorListTitle}>{s.label}</span>
                     <span className={styles.inspectorListSub}>{s.uses ?? s.stepKey}</span>
@@ -1570,7 +1570,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         storageKey="kb-wf-inspector-width"
         backLabel={selectedStep.jobKey}
         onBack={() => onSelectNode?.(`job:${selectedStep.jobKey}`)}
-        icon={renderStepIcon(step.uses, 13)}
+        icon={renderStepIcon(step.uses)}
         title={step.name || selectedStep.stepKey}
         subtitle={selectedStep.id}
         headerActions={

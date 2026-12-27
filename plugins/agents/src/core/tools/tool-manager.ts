@@ -336,9 +336,8 @@ export class ToolManager {
     if (!required) {
       return null;
     }
-    const hasPermission = rbac.permissions instanceof Set
-      ? rbac.permissions.has('*') || rbac.permissions.has(required)
-      : rbac.permissions.includes('*') || rbac.permissions.includes(required);
+    const permissionSet = new Set(rbac.permissions);
+    const hasPermission = permissionSet.has('*') || permissionSet.has(required);
     if (hasPermission) {
       return null;
     }

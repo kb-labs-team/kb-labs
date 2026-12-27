@@ -84,6 +84,9 @@ describe('@kb-labs/analytics overview CLI command', () => {
       argv: [],
       flags: { json: true },
     });
+    if (!jsonResult || ('ok' in jsonResult && jsonResult.ok === false)) {
+      throw new Error(`Expected success overview result, got ${JSON.stringify(jsonResult)}`);
+    }
 
     expect(jsonResult.days).toBe(7);
     expect(jsonResult.stats).toEqual(stats);

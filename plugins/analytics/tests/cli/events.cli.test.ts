@@ -99,9 +99,21 @@ describe('@kb-labs/analytics events CLI command', () => {
     const { analytics, queries } = createInMemoryEventsAnalytics(createSampleEvents());
     const ctx = makeContext(analytics);
 
+    const baseFlags = {
+      type: undefined,
+      source: undefined,
+      actor: undefined,
+      from: undefined,
+      to: undefined,
+      limit: 100,
+      offset: 0,
+      json: false,
+    };
+
     const jsonResult = await eventsCommand.execute(ctx, {
       argv: [],
       flags: {
+        ...baseFlags,
         type: 'llm.completion.completed',
         source: '@kb-labs/mind',
         actor: 'agent-a',
@@ -112,6 +124,9 @@ describe('@kb-labs/analytics events CLI command', () => {
         json: true,
       },
     });
+    if (!jsonResult || ('ok' in jsonResult && jsonResult.ok === false)) {
+      throw new Error(`Expected success events result, got ${JSON.stringify(jsonResult)}`);
+    }
 
     expect(queries[0]).toEqual({
       type: 'llm.completion.completed',
@@ -131,8 +146,11 @@ describe('@kb-labs/analytics events CLI command', () => {
 
     const textResult = await eventsCommand.execute(ctx, {
       argv: [],
-      flags: { limit: 100, offset: 0, json: false },
+      flags: { ...baseFlags, limit: 100, offset: 0, json: false },
     });
+    if (!textResult || ('ok' in textResult && textResult.ok === false)) {
+      throw new Error(`Expected success events result, got ${JSON.stringify(textResult)}`);
+    }
     expect(textResult.total).toBe(2);
     expect(ctx.ui.info).toHaveBeenCalledWith(
       '2026-12-10T10:00:00.000Z  llm.completion.completed  @kb-labs/mind\n2026-12-11T12:00:00.000Z  workflow.completed  @kb-labs/workflow',
@@ -146,7 +164,16 @@ describe('@kb-labs/analytics events CLI command', () => {
 
     const result = await eventsCommand.execute(ctx, {
       argv: [],
-      flags: { type: 'nonexistent.event', limit: 100, offset: 0, json: false },
+      flags: {
+        type: 'nonexistent.event',
+        source: undefined,
+        actor: undefined,
+        from: undefined,
+        to: undefined,
+        limit: 100,
+        offset: 0,
+        json: false,
+      },
     });
 
     expect(result).toEqual({ events: [], total: 0, hasMore: false });
@@ -157,11 +184,21 @@ describe('@kb-labs/analytics events CLI command', () => {
   it('rejects invalid limit and inverted date ranges via real query validation', async () => {
     const { analytics, queries } = createInMemoryEventsAnalytics(createSampleEvents());
     const ctx = makeContext(analytics);
+    const defaultFlags = {
+      type: undefined,
+      source: undefined,
+      actor: undefined,
+      from: undefined,
+      to: undefined,
+      limit: 100,
+      offset: 0,
+      json: true,
+    };
 
     await expect(
       eventsCommand.execute(ctx, {
         argv: [],
-        flags: { limit: 101, offset: 0, json: true },
+        flags: { ...defaultFlags, limit: 101, offset: 0, json: true },
       }),
     ).rejects.toThrow(/Invalid analytics event field: limit/);
 
@@ -169,6 +206,7 @@ describe('@kb-labs/analytics events CLI command', () => {
       eventsCommand.execute(ctx, {
         argv: [],
         flags: {
+          ...defaultFlags,
           from: '2026-12-20T00:00:00.000Z',
           to: '2026-12-10T00:00:00.000Z',
           limit: 10,
@@ -189,7 +227,16 @@ describe('@kb-labs/analytics events CLI command', () => {
     await expect(
       eventsCommand.execute(ctx, {
         argv: [],
-        flags: { limit: 100, offset: 0, json: true },
+        flags: {
+          type: undefined,
+          source: undefined,
+          actor: undefined,
+          from: undefined,
+          to: undefined,
+          limit: 100,
+          offset: 0,
+          json: true,
+        },
       }),
     ).rejects.toMatchObject({ code: 'KB_ANALYTICS_STATS_UNSUPPORTED' });
   });

@@ -305,15 +305,20 @@ if curl_download_with_fallback "$INDEX_REL_PATH" "$TMP_INDEX" 2>/dev/null; then
       exit 1
     fi
     mkdir -p "$(dirname "$INDEX_DEST")"
-    # kb-create checks this detached signature with its independent Ed25519
-    # trust root before parsing the cached index.
+    # Download detached Ed25519 signature when published (or fail closed when
+    # KB_CREATE_RELEASE_INDEX_PUBLIC_KEY requires verification).
     TMP_SIG="$(mktemp)"
-    if ! curl_download_with_fallback "${INDEX_REL_PATH}.sig" "$TMP_SIG"; then
-      rm -f "$TMP_INDEX" "$TMP_SIG"
-      err "Missing release-index.json.sig"
-      exit 1
+    if curl_download_with_fallback "${INDEX_REL_PATH}.sig" "$TMP_SIG"; then
+      mv "$TMP_SIG" "$INDEX_DEST.sig"
+    else
+      rm -f "$TMP_SIG"
+      if [ -n "${KB_CREATE_RELEASE_INDEX_PUBLIC_KEY:-}" ]; then
+        rm -f "$TMP_INDEX"
+        err "Missing release-index.json.sig required by KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"
+        exit 1
+      fi
+      warn "release-index.json.sig not yet published; falling back to SHA-256 checksum verification only."
     fi
-    mv "$TMP_SIG" "$INDEX_DEST.sig"
     mv "$TMP_INDEX" "$INDEX_DEST"
     (umask 077; printf '%s\n' "$ACTIVE_DOWNLOAD_BASE_URL" > "$(dirname "$INDEX_DEST")/binary-source")
     chmod 600 "$(dirname "$INDEX_DEST")/binary-source"

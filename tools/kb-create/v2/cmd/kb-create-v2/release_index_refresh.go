@@ -159,10 +159,18 @@ func refreshSavedReleaseIndex(indexPath, binarySource string, selector contracts
 	if err != nil {
 		return catalog.Catalog{}, fmt.Errorf("verify refreshed release-index.json for %s: %w", tag, err)
 	}
-	if err := writeFileAtomically(indexPath+".sig", signature, 0o600); err != nil {
+	sigPath := indexPath + ".sig"
+	prevSig, prevSigErr := os.ReadFile(sigPath)
+	hadPrevSig := prevSigErr == nil
+	if err := writeFileAtomically(sigPath, signature, 0o600); err != nil {
 		return catalog.Catalog{}, fmt.Errorf("save release index signature: %w", err)
 	}
 	if err := writeFileAtomically(indexPath, indexBytes, 0o600); err != nil {
+		if hadPrevSig {
+			_ = writeFileAtomically(sigPath, prevSig, 0o600)
+		} else {
+			_ = os.Remove(sigPath)
+		}
 		return catalog.Catalog{}, fmt.Errorf("save refreshed release-index.json: %w", err)
 	}
 	return decoded, nil

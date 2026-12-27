@@ -141,13 +141,14 @@ describe('isLocalOperatorRequest', () => {
   });
   // audit: F-GW-01
   it('rejects extended proxy headers, arbitrary x-forwarded-* headers, malformed hosts, and duplicate Host headers', () => {
-    for (const extra of [
+    const proxyHeaders: Record<string, string>[] = [
       { via: '1.1 edge' },
       { 'cf-connecting-ip': '198.51.100.1' },
       { 'true-client-ip': '198.51.100.1' },
       { 'x-forwarded-port': '443' },
       { 'x-forwarded-custom': '1' },
-    ]) {
+    ];
+    for (const extra of proxyHeaders) {
       expect(isLocalOperatorRequest(req({ remote: '127.0.0.1', headers: { host: 'localhost:4000', ...extra } }))).toBe(false);
     }
     for (const host of ['localhost:4000/evil', 'localhost:4000@evil', '[::1', 'localhost.']) {

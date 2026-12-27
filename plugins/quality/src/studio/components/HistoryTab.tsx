@@ -159,7 +159,7 @@ export function HistoryTab() {
                   </span>
                   <div className={styles.mobileScoreGroup}>
                     <strong className={styles.mobileScore}>{r.score}</strong>
-                    <UITag color={gradeColor(r.grade)} className={styles.mobileGradeTag}>{r.grade}</UITag>
+                    <UITag variant={gradeVariant(r.grade)} className={styles.mobileGradeTag}>{r.grade}</UITag>
                   </div>
                 </div>
                 <div className={styles.mobileDims}>

@@ -675,7 +675,7 @@ it('marks only same-origin local Studio requests as local operator', async () =>
     expect((await request('POST', { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site' })).json().source).toBe('local-studio');
     expect((await request('GET', { host: 'localhost:4000', origin: 'http://localhost:5173', 'sec-fetch-site': 'same-site' })).json().source).toBe('local-studio');
     expect((await request('POST', { host: '127.0.0.1:4000', origin: 'http://127.0.0.1:3000', 'sec-fetch-site': 'same-site' })).json().source).toBe('local-studio');
-    for (const headers of [
+    const rejectedHeaders: Record<string, string>[] = [
       { host: 'localhost:4000' }, { ...base, authorization: 'Bearer token' },
       { ...base, 'x-forwarded-for': '127.0.0.1' }, { ...base, 'x-forwarded-port': '443' },
       { ...base, via: '1.1 proxy' }, { ...base, 'cf-connecting-ip': '203.0.113.10' },
@@ -684,7 +684,8 @@ it('marks only same-origin local Studio requests as local operator', async () =>
       { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'cross-site' },
       { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site', 'x-forwarded-for': '203.0.113.1' },
       { host: 'localhost:4000', origin: 'http://localhost:9999', 'sec-fetch-site': 'same-site' },
-    ]) {
+    ];
+    for (const headers of rejectedHeaders) {
       expect((await request('GET', headers)).json().source).toBeUndefined();
     }
     const forged = await server.inject({ method: 'GET', url: '/internal/echo',

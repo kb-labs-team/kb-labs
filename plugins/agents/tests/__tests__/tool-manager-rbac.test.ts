@@ -17,7 +17,7 @@ function createTestPack(): {
       function: {
         name,
         description: `${name} tool`,
-        parameters: { type: 'object', properties: {} },
+        parameters: { type: 'object' as const, properties: {} },
       },
     },
     readOnly,
