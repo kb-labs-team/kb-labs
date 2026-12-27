@@ -73,6 +73,10 @@
   border-right: 0;
 }
 
+.quotaLabel {
+  margin-bottom: 4px;
+}
+
 .quotaValueRow {
   display: flex;
   align-items: baseline;

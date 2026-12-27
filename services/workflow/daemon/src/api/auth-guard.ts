@@ -20,13 +20,14 @@ export type WorkflowRequestIdentity =
   | Extract<ForwardedIdentityResult, { kind: 'identity' }>;
 
 export function isWorkflowSecuredMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const isSecuredTopology = env.KB_SECURED_MODE === 'true' || env.KB_TOPOLOGY === 'secured';
   const explicitLocal =
     (env.KB_DEPLOYMENT_MODE === 'local' || env.KB_MCP_AUTH_MODE === 'local') &&
-    env.KB_SECURED_MODE !== 'true';
+    !isSecuredTopology;
   if (explicitLocal) {
     return false;
   }
-  return env.KB_SECURED_MODE === 'true' || Boolean(env.GATEWAY_INTERNAL_SECRET);
+  return isSecuredTopology || Boolean(env.GATEWAY_INTERNAL_SECRET);
 }
 
 export function requireWorkflowIdentity(
@@ -176,7 +177,13 @@ export function buildInitiatingPrincipalRef(
       submittedExecutionCeiling: [...auth.permissions],
     };
   }
-  if (auth.type === 'machine' && auth.userId === 'local-admin') {
+  if (
+    !isWorkflowSecuredMode() &&
+    auth.type === 'machine' &&
+    auth.userId === 'local-admin' &&
+    auth.namespaceId === 'local' &&
+    !auth.tokenId
+  ) {
     return {
       tenantId: auth.namespaceId,
       projectId: resolvedProjectId,
@@ -184,6 +191,17 @@ export function buildInitiatingPrincipalRef(
       principalId: 'local-admin',
       credentialId: 'local-admin',
       initiatorUserId: 'local-admin',
+      submittedExecutionCeiling: [...auth.permissions],
+    };
+  }
+  if (auth.type === 'machine') {
+    return {
+      tenantId: auth.namespaceId,
+      projectId: resolvedProjectId,
+      principalKind: 'machine',
+      principalId: auth.userId,
+      credentialId: auth.tokenId ?? `machine:${auth.userId}`,
+      initiatorUserId: auth.userId,
       submittedExecutionCeiling: [...auth.permissions],
     };
   }

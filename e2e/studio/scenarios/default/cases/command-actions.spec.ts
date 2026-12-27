@@ -33,14 +33,20 @@ test('registry actions use the selected project @S-120.16', async ({ page }) => 
     `/api/v1/projects/${encodeURIComponent(projectId!)}/rest/studio/registry`)
   await runCommand(page, 'Refresh Registry')
   await registry
-  let invalidationPath = ''
-  await page.route('**/cache/invalidate', async route => {
-    invalidationPath = new URL(route.request().url()).pathname
-    await route.fulfill({ json: { ok: true, data: { invalidated: true, previousRev: 1, newRev: 2, pluginsDiscovered: 1, timestamp: new Date().toISOString() }, meta: { requestId: 'test', durationMs: 1, apiVersion: '1.0.0' } } })
-  })
+  const invalidateResponsePromise = page.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/projects/${encodeURIComponent(projectId!)}/rest/cache/invalidate`,
+  )
   await runCommand(page, 'Invalidate Cache')
-  await expect.poll(() => invalidationPath).toBe(`/api/v1/projects/${encodeURIComponent(projectId!)}/rest/cache/invalidate`)
-  await expect(page.getByText(/Cache invalidated! Rev: 1 → 2/)).toBeVisible()
+  const invalidateResponse = await invalidateResponsePromise
+  expect(invalidateResponse.status()).toBe(200)
+  const invalidateBody = await invalidateResponse.json() as {
+    ok?: boolean
+    data?: { invalidated?: boolean; previousRev?: number; newRev?: number }
+  }
+  expect(invalidateBody.ok).toBe(true)
+  expect(invalidateBody.data?.invalidated).toBe(true)
+  await expect(page.getByText(`Cache invalidated! Rev: ${invalidateBody.data?.previousRev ?? 'N/A'} → ${invalidateBody.data?.newRev}`)).toBeVisible()
 })
 
 test('registry URL follows project selection @S-120.16', async ({ page }) => {
@@ -88,17 +94,20 @@ test('registry actions report clipboard and refresh failures separately @S-120.1
   await runCommand(page, 'Refresh Registry')
   await expect(page.getByText(/Failed to refresh registry:/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/Failed to refresh registry:/)).toBeHidden({ timeout: 15_000 })
-  let invalidationPath = ''
-  await page.route('**/cache/invalidate', async route => {
-    invalidationPath = new URL(route.request().url()).pathname
-    await route.fulfill({ json: {
-      ok: true, data: { invalidated: true, previousRev: 1, newRev: 2, pluginsDiscovered: 1, timestamp: new Date().toISOString() },
-      meta: { requestId: 'test', durationMs: 1, apiVersion: '1.0.0' },
-    } })
-  })
+  const invalidateResponsePromise = page.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/projects/${encodeURIComponent(projectId!)}/rest/cache/invalidate`,
+  )
   await runCommand(page, 'Invalidate Cache')
-  await expect.poll(() => invalidationPath).toBe(`/api/v1/projects/${encodeURIComponent(projectId!)}/rest/cache/invalidate`)
-  await expect(page.getByText(/Cache invalidated! Rev: 1 → 2/)).toBeVisible()
+  const invalidateResponse = await invalidateResponsePromise
+  expect(invalidateResponse.status()).toBe(200)
+  const invalidateBody = await invalidateResponse.json() as {
+    ok?: boolean
+    data?: { invalidated?: boolean; previousRev?: number; newRev?: number }
+  }
+  expect(invalidateBody.ok).toBe(true)
+  expect(invalidateBody.data?.invalidated).toBe(true)
+  await expect(page.getByText(`Cache invalidated! Rev: ${invalidateBody.data?.previousRev ?? 'N/A'} → ${invalidateBody.data?.newRev}`)).toBeVisible()
   await expect(page.getByText(/Failed to refresh registry:/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/Failed to invalidate cache:/)).toHaveCount(0)
 })

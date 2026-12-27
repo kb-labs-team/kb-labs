@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  UIIcon,
   UIInput,
   UIModal,
   UITabs,
@@ -9,7 +10,6 @@ import {
   listBuiltinSchemas,
   type BuiltinStepSchema,
 } from '@kb-labs/workflow-contracts/authoring';
-import { Search } from 'lucide-react';
 import type { CatalogWorkflowEntry } from '../api/authoring-client';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
@@ -142,7 +142,7 @@ export const StepPalette: React.FC<StepPaletteProps> = ({
         <UIInput
           autoFocus
           allowClear
-          prefix={<Search size={14} aria-hidden="true" />}
+          prefix={<UIIcon name="search" size="sm" />}
           value={query}
           onChange={(value) => {
             setQuery(value);

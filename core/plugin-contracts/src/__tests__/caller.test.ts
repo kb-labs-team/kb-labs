@@ -267,6 +267,16 @@ describe('plugin caller & service auth-mode helpers', () => {
         securedMode: true,
         enforcePluginRbac: true,
       });
+      expect(
+        resolveServiceAuthMode({
+          env: { KB_TOPOLOGY: 'secured' },
+          gatewayConfig: { access: { mode: 'local' } },
+        }),
+      ).toEqual({
+        mode: 'secured',
+        securedMode: true,
+        enforcePluginRbac: true,
+      });
       expect(resolveServiceAuthMode({ env: { GATEWAY_INTERNAL_SECRET: 'secret' } })).toEqual({
         mode: 'secured',
         securedMode: true,

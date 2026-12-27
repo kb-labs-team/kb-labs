@@ -4,13 +4,13 @@ import {
   UIButton,
   UICodeBlock,
   UIDrawer,
+  UIIcon,
   UITag,
 } from '@kb-labs/sdk/studio';
 import type {
   DerivedPermissionsSummary,
   GraphValidationIssue,
 } from '@kb-labs/workflow-contracts/authoring';
-import { RefreshCw, Shield } from 'lucide-react';
 import type { SaveConflictDetails } from '../api/authoring-client';
 import { computeUnifiedDiff } from '../graph/layout';
 import type { TranslateFn } from '../i18n/messages';
@@ -165,7 +165,7 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
                 <div className={styles.inlineActions}>
                   <UIButton
                     size="sm"
-                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    icon={<UIIcon name="sync" size="xs" />}
                     onClick={onReloadFromConflict}
                     data-testid="conflict-reload-btn"
                   >
@@ -196,7 +196,7 @@ export const SaveSummaryDrawer: React.FC<SaveSummaryDrawerProps> = ({
 
         <section aria-label={t('save.permissionsTitle')} data-testid="save-permissions-section">
           <div className={styles.sectionHeading}>
-            <Shield size={14} aria-hidden="true" />
+            <UIIcon name="shield" size="sm" />
             {t('save.permissionsTitle')}
           </div>
           {permissionItems.length === 0 ? (

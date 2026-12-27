@@ -38,10 +38,11 @@ import {
   type ActivityService,
   type ErrorEnvelope,
 } from "@kb-labs/core-platform";
-import type {
-  PluginDeclaredCapabilityInput,
-  RbacPluginCatalogStore,
-  UnifiedPolicyDecisionPoint,
+import {
+  extractCallerActorId,
+  type PluginDeclaredCapabilityInput,
+  type RbacPluginCatalogStore,
+  type UnifiedPolicyDecisionPoint,
 } from "@kb-labs/gateway-auth";
 import { activityIdentity, type AuthContext } from "@kb-labs/gateway-contracts";
 import { projectErrorEnvelope, resolveProjectExecutionContext } from "@kb-labs/core-project-registry";
@@ -303,9 +304,22 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     requiredPermission: string,
   ): Promise<{ allowed: true; auth?: AuthContext; principal?: AuthenticatedPrincipal } | { allowed: false }> {
     const rawAuth = requestAuthContext(request);
+    const hasPrincipal = Boolean(
+      (request as FastifyRequest & { principal?: AuthenticatedPrincipal }).principal,
+    );
     const rbac = options.getRbac?.();
     if (!authEnabled && !rbac?.pdp) {
       return { allowed: true, auth: rawAuth };
+    }
+    if (authEnabled && !rawAuth && !hasPrincipal) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_REQUIRED", {
+          details: { gatewayUrl: request.url },
+          message: "Authenticated project identity is required.",
+        }),
+      );
+      return { allowed: false };
     }
     const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
     const principal = buildHostPrincipalFromRequest(request, tenantId);
@@ -525,7 +539,24 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           );
           const auth = authz.auth;
           const tenantId = auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default";
-          const requestedByActorId = auth?.userId ?? "local-admin";
+          const requestedByActorId = (
+            authz.principal
+              ? extractCallerActorId(authz.principal)
+              : auth?.source === "api-token"
+                ? (auth.tokenId?.trim() && auth.userId.trim()
+                    ? `pat:${auth.tokenId.trim()}:${auth.userId.trim()}`
+                    : "")
+                : auth?.userId?.trim() ?? (!authEnabled ? "local-admin" : "")
+          ).trim();
+          if (!requestedByActorId) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_AUTH_REQUIRED", {
+                details: { gatewayUrl: request.url },
+                message: "Authenticated caller identity is required.",
+              }),
+            );
+          }
           // Explicitly pass only verified fields; never forward caller-supplied permissions/capabilities/summary.
           const proposal = await proposalService.proposePluginEnable({
             projectId,

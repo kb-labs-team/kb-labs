@@ -81,6 +81,10 @@
   color: var(--text-secondary);
 }
 
+.zodNotice {
+  margin-bottom: 12px;
+}
+
 .provenanceNote {
   display: inline-flex;
   align-items: center;

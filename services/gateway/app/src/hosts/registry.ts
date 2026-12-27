@@ -6,6 +6,7 @@ import type {
   IHostStore,
   NodeHardwarePassport,
 } from '@kb-labs/gateway-contracts';
+import { HOST_TOKEN_HASH_PREFIX, hashHostToken } from '@kb-labs/gateway-core';
 
 export interface HostRegisterResult {
   descriptor: HostDescriptor;
@@ -305,20 +306,14 @@ export class HostRegistry {
   }
 
   async resolveToken(token: string): Promise<{ hostId: string; namespaceId: string } | null> {
-    // Try hashed cache key first
+    if (!token || token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+      return null;
+    }
+
+    // Lookup strictly by SHA-256 verifier cache key (never plaintext)
     const hashedKey = this.tokenKey(token);
     const cached = await this.cache.get<{ hostId: string; namespaceId: string }>(hashedKey);
     if (cached) {return cached;}
-
-    // Fallback: migrate legacy plaintext cache key on read
-    const legacyKey = this.legacyPlainTokenKey(token);
-    const legacyCached = await this.cache.get<{ hostId: string; namespaceId: string }>(legacyKey);
-    if (legacyCached) {
-      await this.cache.set(hashedKey, legacyCached);
-      await this.trackHostTokenCacheKey(legacyCached.namespaceId, legacyCached.hostId, hashedKey);
-      await this.cache.delete(legacyKey);
-      return legacyCached;
-    }
 
     // Fall through to store
     if (!this.store) {return null;}
@@ -522,11 +517,7 @@ export class HostRegistry {
   }
 
   private tokenKey(token: string): string {
-    return `host:token:${sha256Hex(token)}`;
-  }
-
-  private legacyPlainTokenKey(token: string): string {
-    return `host:token:${token}`;
+    return `host:token:${hashHostToken(token)}`;
   }
 
   private hostTokenKeysIndex(namespaceId: string, hostId: string): string {

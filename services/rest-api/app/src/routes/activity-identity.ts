@@ -137,6 +137,7 @@ export async function resolveRestPluginCallerFromPlatform(
   const simulatedPermissions = extractLocalSimulatePermissions(policyConfig, gatewayConfig);
   const resolvedMode = resolveServiceAuthMode({
     env: process.env,
+    ...(process.env.KB_TOPOLOGY === 'secured' ? { explicitMode: 'secured' as const } : {}),
     gatewayConfig,
     simulatedPermissions,
     hasForwardedHeaders:

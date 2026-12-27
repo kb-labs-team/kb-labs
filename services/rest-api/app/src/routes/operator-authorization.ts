@@ -3,11 +3,12 @@ import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 
-function isSecuredRestMode(): boolean {
-  if (process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true') {
+export function isSecuredRestMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const isSecuredTopology = env.KB_SECURED_MODE === 'true' || env.KB_TOPOLOGY === 'secured';
+  if (env.KB_MCP_AUTH_MODE === 'local' && !isSecuredTopology) {
     return false;
   }
-  return Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === 'true';
+  return Boolean(env.GATEWAY_INTERNAL_SECRET) || isSecuredTopology;
 }
 
 /** Require a Gateway-verified tenant administrator for REST operator surfaces in secured mode (and always deny delegated PATs lacking `USERS_READ`). */

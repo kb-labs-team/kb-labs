@@ -103,6 +103,10 @@ function isStateRoute(requestUrl: string, routeUrl?: string): boolean {
   );
 }
 
+function isSecuredTopology(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.KB_SECURED_MODE === "true" || env.KB_TOPOLOGY === "secured";
+}
+
 function secretsMatch(provided: string, expected: string): boolean {
   const providedDigest = createHash("sha256").update(provided).digest();
   const expectedDigest = createHash("sha256").update(expected).digest();
@@ -240,7 +244,7 @@ class StateDaemonRuntime {
         if (isProtectedStateRoute(request.url, request.routeOptions.url)) {
           if (!expectedSecret) {
             if (
-              process.env.KB_SECURED_MODE === "true" ||
+              isSecuredTopology() ||
               Boolean(process.env.GATEWAY_INTERNAL_SECRET)
             ) {
               reply.code(503).send({
@@ -350,7 +354,7 @@ class StateDaemonRuntime {
       const expectedSecret = this.config.secret ?? process.env.KB_STATE_DAEMON_SECRET;
       const rawSecret = request.headers["x-state-secret"] ?? request.headers["x-internal-secret"];
       const authenticated = Boolean(expectedSecret && typeof rawSecret === "string" && secretsMatch(rawSecret, expectedSecret));
-      if (authenticated || !expectedSecret) {
+      if (authenticated || (!expectedSecret && !isSecuredTopology() && !process.env.GATEWAY_INTERNAL_SECRET)) {
         return health;
       }
       const { namespaces: _namespaces, byTenant: _byTenant, ...redacted } = health as unknown as Record<string, unknown>;

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
-import { UIModal, UIInputTextArea, UIButton, UIMarkdownViewer, UIAlert } from '@kb-labs/studio-ui-kit';
+import { UIModal, UIInputTextArea, UIButton, UIIcon, UIMarkdownViewer, UIAlert } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import type { PluginAskResponse } from '@kb-labs/studio-data-client';
 import styles from './plugin-ai-assistant-modal.module.css';
@@ -130,7 +129,7 @@ function PluginAssistantConversation({
             <div className={styles.actions}>
               <span className={styles.shortcut}>Ctrl / ⌘ + Enter</span>
               <UIButton variant="primary" disabled={!draft.trim() || loading} loading={loading}
-                icon={<ArrowRight size={15} aria-hidden="true" />} onClick={() => void ask()}>
+                icon={<UIIcon name="arrow-right" size="sm" />} onClick={() => void ask()}>
                 {t('plugins.ai.ask', undefined, 'Ask')}
               </UIButton>
             </div>
