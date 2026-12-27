@@ -200,7 +200,6 @@ describe('@kb-labs/ops config loading', () => {
       port: 2222,
       connectTimeoutSec: 8,
       forceCommand: false,
-      extraArgs: [],
     });
   });
 

@@ -12,6 +12,59 @@ export interface RemoteCollectorOptions {
   includeRestic: boolean;
 }
 
+// Executed on the monitored host. Never send the env file back over SSH.
+export const RESTIC_ENV_PARSER = String.raw`
+const fs = require('node:fs');
+const ALLOWED = new Set([
+  'RESTIC_REPOSITORY', 'RESTIC_PASSWORD', 'RESTIC_PASSWORD_FILE',
+  'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_DEFAULT_REGION', 'AWS_REGION',
+  'B2_ACCOUNT_ID', 'B2_ACCOUNT_KEY',
+  'AZURE_ACCOUNT_NAME', 'AZURE_ACCOUNT_KEY',
+  'GOOGLE_PROJECT_ID', 'GOOGLE_APPLICATION_CREDENTIALS',
+]);
+function parseEnvFile(file) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  let contents;
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error('not a regular file');
+    contents = fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+  const values = {};
+  for (const raw of contents.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (!match) throw new Error('invalid assignment');
+    const [, key] = match;
+    let value = match[2];
+    if (!ALLOWED.has(key)) throw new Error('unsupported key');
+    if (value.includes('$(') || value.includes('\x60')) throw new Error('command substitution is forbidden');
+    if (value.length >= 2 && value[0] === value[value.length - 1] && (value[0] === '"' || value[0] === "'")) {
+      value = value.slice(1, -1);
+    }
+    values[key] = value;
+  }
+  return values;
+}
+`;
+
+const NODE_RESTIC_SCRIPT = RESTIC_ENV_PARSER + String.raw`
+const { spawnSync } = require('node:child_process');
+try {
+  const env = { ...process.env, ...parseEnvFile(process.argv[1]) };
+  delete env.RESTIC_PASSWORD_COMMAND;
+  const result = spawnSync('restic', ['snapshots', '--json'], {
+    env, encoding: 'utf8', timeout: 40000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0 || result.error) process.exit(1);
+  process.stdout.write(result.stdout);
+} catch {
+  process.exit(1);
+}
+`;
+
 /**
  * Self-contained read-only Python 3 script executed on the target host.
  * Never reads Docker Config.Env or prints environment variables/secrets.
@@ -20,6 +73,7 @@ export const REMOTE_COLLECTOR_PY = String.raw`
 import base64, datetime, json, os, pathlib, pwd, re, shutil, socket, subprocess, sys, time
 
 OPTS = json.loads(base64.b64decode(sys.argv[1]).decode('utf-8'))
+NODE_RESTIC_SCRIPT = ${JSON.stringify(NODE_RESTIC_SCRIPT)}
 
 ERRORS = set()
 SNAPSHOT = OPTS.get('fixedSnapshot', False)
@@ -306,8 +360,8 @@ def collect_backup(cfg, include_restic):
     tail = jp.stdout.splitlines()[-40:] if jp and jp.returncode == 0 else []
     snaps = []
     env_file = cfg.get('resticEnvFile')
-    if include_restic and env_file and os.path.isfile(env_file):
-        rp = run(['bash', '-c', 'set -a; . "$1"; set +a; restic snapshots --json', '_', env_file], 40)
+    if include_restic and env_file:
+        rp = run(['node', '-e', NODE_RESTIC_SCRIPT, '--', env_file], 45)
         if rp and rp.returncode == 0 and rp.stdout.strip():
             try:
                 parsed = json.loads(rp.stdout)

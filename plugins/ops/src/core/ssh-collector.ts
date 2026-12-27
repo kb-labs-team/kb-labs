@@ -44,7 +44,6 @@ function buildSshArgs(
     '-o', 'ServerAliveInterval=5',
     '-o', 'ServerAliveCountMax=2',
     '-p', String(conn.port),
-    ...conn.extraArgs,
   ];
   if (conn.keyPath) {
     args.push('-i', conn.keyPath);
