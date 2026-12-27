@@ -352,9 +352,9 @@ export class MongoDBAdapter implements IDocumentDatabase {
       // for in-flight ops to finish (up to the caller-provided timeout).
       await Promise.race([
         this.client.close(),
-        new Promise<void>((resolve) =>
-          setTimeout(resolve, opts?.drainTimeoutMs ?? 5000),
-        ),
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, opts?.drainTimeoutMs ?? 5000);
+        }),
       ]);
     } catch {
       /* swallow — already-closed or transport error at shutdown */
@@ -718,15 +718,15 @@ export class MongoDBAdapter implements IDocumentDatabase {
   }
 
   private makeTxFacade(session: ClientSession): IDocumentTransaction {
-    const self = this;
+    const { db, meta: collectionMeta } = this;
     return {
       async find<T extends BaseDocument, P = T>(
         collection: string,
         filter: DocumentFilter<T>,
         options?: FindOptions & ProjectOpts<T, P> & SignalOpts,
       ): Promise<P[]> {
-        const meta = self.meta.get(collection);
-        let cursor = self.db.collection(collection).find(translateFilter<T>(filter), { session });
+        const meta = collectionMeta.get(collection);
+        let cursor = db.collection(collection).find(translateFilter<T>(filter), { session });
         const proj = translateProjection<T, P>(options?.project);
         if (proj) {cursor = cursor.project(proj);}
         if (options?.sort) {cursor = cursor.sort(translateSort(options.sort) as Sort);}
@@ -736,14 +736,14 @@ export class MongoDBAdapter implements IDocumentDatabase {
         return docs.map((d) => fromMongo<T>(d, meta) as unknown as P);
       },
       async findById<T extends BaseDocument>(collection: string, id: string): Promise<T | null> {
-        const meta = self.meta.get(collection);
-        const doc = await self.db
+        const meta = collectionMeta.get(collection);
+        const doc = await db
           .collection(collection)
           .findOne(({ _id: id } as unknown) as Filter<Document>, { session });
         return fromMongo<T>(doc, meta);
       },
       async count<T extends BaseDocument>(collection: string, filter: DocumentFilter<T>): Promise<number> {
-        return self.db
+        return db
           .collection(collection)
           .countDocuments(translateFilter<T>(filter), { session });
       },
@@ -751,11 +751,11 @@ export class MongoDBAdapter implements IDocumentDatabase {
         collection: string,
         doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>,
       ): Promise<T> {
-        const meta = self.meta.get(collection);
+        const meta = collectionMeta.get(collection);
         const ts = now();
         const id = randomUUID();
         const body = toMongoBody({ ...(doc as Record<string, unknown>) }, meta);
-        await self.db.collection(collection).insertOne(
+        await db.collection(collection).insertOne(
           { _id: id, ...body, createdAt: ts, updatedAt: ts } as never,
           { session },
         );
@@ -766,7 +766,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
         docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>,
       ): Promise<T[]> {
         if (docs.length === 0) {return [];}
-        const meta = self.meta.get(collection);
+        const meta = collectionMeta.get(collection);
         const ts = now();
         const records = docs.map((d) => ({
           _id: randomUUID(),
@@ -774,7 +774,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
           createdAt: ts,
           updatedAt: ts,
         }));
-        await self.db.collection(collection).insertMany(records as never[], { session, ordered: true });
+        await db.collection(collection).insertMany(records as never[], { session, ordered: true });
         return records.map((r) => ({ ...(r as Record<string, unknown>), id: r._id })) as unknown as T[];
       },
       async updateOne<T extends BaseDocument>(
@@ -783,8 +783,8 @@ export class MongoDBAdapter implements IDocumentDatabase {
         update: DocumentUpdate<T>,
         options?: { upsert?: boolean },
       ): Promise<T | null> {
-        const meta = self.meta.get(collection);
-        const doc = await self.db.collection(collection).findOneAndUpdate(
+        const meta = collectionMeta.get(collection);
+        const doc = await db.collection(collection).findOneAndUpdate(
           translateFilter<T>(filter),
           buildUpdate<T>(update, { upsert: options?.upsert }),
           { session, upsert: options?.upsert ?? false, returnDocument: 'after' },
@@ -796,7 +796,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
         filter: DocumentFilter<T>,
         update: DocumentUpdate<T>,
       ): Promise<number> {
-        const result = await self.db
+        const result = await db
           .collection(collection)
           .updateMany(translateFilter<T>(filter), buildUpdate<T>(update), { session });
         return result.matchedCount;
@@ -806,8 +806,8 @@ export class MongoDBAdapter implements IDocumentDatabase {
         id: string,
         update: DocumentUpdate<T>,
       ): Promise<T | null> {
-        const meta = self.meta.get(collection);
-        const doc = await self.db.collection(collection).findOneAndUpdate(
+        const meta = collectionMeta.get(collection);
+        const doc = await db.collection(collection).findOneAndUpdate(
           ({ _id: id } as unknown) as Filter<Document>,
           buildUpdate<T>(update),
           { session, returnDocument: 'after' },
@@ -818,13 +818,13 @@ export class MongoDBAdapter implements IDocumentDatabase {
         collection: string,
         filter: DocumentFilter<T>,
       ): Promise<number> {
-        const result = await self.db
+        const result = await db
           .collection(collection)
           .deleteMany(translateFilter<T>(filter), { session });
         return result.deletedCount;
       },
       async deleteById(collection: string, id: string): Promise<boolean> {
-        const result = await self.db
+        const result = await db
           .collection(collection)
           .deleteOne(({ _id: id } as unknown) as Filter<Document>, { session });
         return result.deletedCount > 0;

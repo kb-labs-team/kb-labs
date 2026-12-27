@@ -31,6 +31,8 @@
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.1.0",
+    "jsdom": "^27.0.0",
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/studio-plugin-tools": "workspace:*",
     "@rspack/cli": "^2.2.8",

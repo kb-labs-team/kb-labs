@@ -8,7 +8,7 @@ describe('resolvePlatformVersion', () => {
   let root: string;
 
   afterEach(async () => {
-    if (root) await rm(root, { recursive: true, force: true });
+    if (root) {await rm(root, { recursive: true, force: true });}
   });
 
   it('uses the installed receipt despite a conflicting environment version', async () => {
@@ -22,8 +22,8 @@ describe('resolvePlatformVersion', () => {
     try {
       await expect(resolvePlatformVersion(root, { sameLocation: false })).resolves.toBe('2.120.2-cand.d84c8f013160');
     } finally {
-      if (previous === undefined) delete process.env.KB_LABS_VERSION;
-      else process.env.KB_LABS_VERSION = previous;
+      if (previous === undefined) {delete process.env.KB_LABS_VERSION;}
+      else {process.env.KB_LABS_VERSION = previous;}
     }
   });
 

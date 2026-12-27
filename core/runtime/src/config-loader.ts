@@ -79,11 +79,11 @@ function collectDeclaredSecretValues(
   output: string[] = [],
 ): string[] {
   if (typeof value === 'string') {
-    if (parentField && secretFields.has(parentField)) output.push(value);
+    if (parentField && secretFields.has(parentField)) {output.push(value);}
     return output;
   }
   if (Array.isArray(value)) {
-    for (const entry of value) collectDeclaredSecretValues(entry, secretFields, parentField, output);
+    for (const entry of value) {collectDeclaredSecretValues(entry, secretFields, parentField, output);}
     return output;
   }
   if (typeof value === 'object' && value !== null) {
@@ -341,7 +341,7 @@ async function loadPluginSettingsDefaults(
   const defaults: NonNullable<LoadPlatformConfigResult['pluginSettingsDefaults']> = [];
 
   for (const [pluginId, manifest] of discovery.manifests) {
-    if (!manifest.configSection || !manifest.settings) continue;
+    if (!manifest.configSection || !manifest.settings) {continue;}
     const plugin = packages.get(pluginId);
     if (!plugin) {
       throw new PluginSettingsSchemaLoadError(
@@ -472,7 +472,7 @@ export async function loadPlatformConfig(
       }
     : undefined;
   let projectPlatformConfig = projectConfigData?.platformSection;
-  let rawProjectConfig = projectConfigData?.rawConfig;
+  const rawProjectConfig = projectConfigData?.rawConfig;
   let projectConfigSource = projectConfigPath;
 
   // The launcher (or its explicit environment override) owns the platform
@@ -560,7 +560,7 @@ export async function loadPlatformConfig(
     try {
       projectSettings = await readProjectSettings({ projectId, env });
     } catch (error) {
-      if (error instanceof PlatformConfigError) throw error;
+      if (error instanceof PlatformConfigError) {throw error;}
       const detail = error instanceof Error ? error.message : String(error);
       const reason = error instanceof JsoncSyntaxError
         ? 'parse'
@@ -677,7 +677,7 @@ export async function loadPlatformConfig(
       const adapter = [...adapterManifests.values()].find((entry) =>
         entry.id === packageName || (entry.manifest.kind === 'adapter' && entry.manifest.manifest.id === packageName),
       );
-      if (!adapter || adapter.manifest.kind !== 'adapter') continue;
+      if (!adapter || adapter.manifest.kind !== 'adapter') {continue;}
       const secretFields = new Set(
         Object.entries(adapter.manifest.manifest.configSchema ?? {})
           .filter(([, schema]) => schema.secret === true)

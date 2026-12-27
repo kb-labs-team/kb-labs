@@ -56,17 +56,17 @@ export async function exportGitPatch(
     const objectFormat = baseCommit.length === 64 ? 'sha256' : 'sha1';
     await git(['init', '--bare', '--template=', '--object-format=' + objectFormat, gitDir], isolated);
     // A newline-delimited alternates file preserves literal path-list separators.
-    if (/[\r\n]/u.test(objects)) throw new Error('Unsupported Git object directory');
+    if (/[\r\n]/u.test(objects)) { throw new Error('Unsupported Git object directory'); }
     await mkdir(path.join(gitDir, 'info'), { recursive: true });
     await writeFile(path.join(gitDir, 'objects', 'info', 'alternates'), objects + '\n');
     const sourceExclude = await sourcePath('info/exclude');
     try {
       await copyFile(sourceExclude, path.join(gitDir, 'info', 'exclude'));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; }
     }
     const excludes = await git(['config', '--path', '--get', 'core.excludesFile']).catch((error: unknown) => {
-      if ((error as { code?: number }).code === 1) return '';
+      if ((error as { code?: number }).code === 1) { return ''; }
       throw error;
     });
     const excludesFile = excludes.trimEnd();

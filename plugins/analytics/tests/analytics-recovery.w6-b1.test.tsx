@@ -1,13 +1,20 @@
 /** @vitest-environment jsdom */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { errorCatalog } from '@kb-labs/core-platform/error-envelope';
-import EventsPage from '../../../../plugins/analytics/src/studio/events-page';
-import OverviewPage from '../../../../plugins/analytics/src/studio/overview-page';
+import { errorCatalog } from '@kb-labs/sdk/errors';
+import EventsPage from '../src/studio/events-page';
+import OverviewPage from '../src/studio/overview-page';
+
+if (!window.matchMedia) {
+  window.matchMedia = vi.fn().mockImplementation((media: string) => ({
+    matches: false, media, addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+}
 
 const query = vi.hoisted(() => ({ refetch: vi.fn(), useData: vi.fn() }));
 vi.mock('@kb-labs/sdk/studio', async () => ({
-  ...await import('@kb-labs/studio-ui-kit'),
+  ...await vi.importActual<typeof import('@kb-labs/sdk/studio')>('@kb-labs/sdk/studio'),
   usePluginI18n: () => ({ locale: 'en', t: (_key: string, _params: unknown, fallback: string) => fallback }),
   useNavigation: () => ({ navigate: vi.fn() }),
   useData: query.useData,
@@ -56,7 +63,9 @@ it('opens the exact long event and retains the unbroken identifiers in detail', 
     runId: 'run-' + 'x'.repeat(160), actor: { type: 'user', name: 'actor-' + 'y'.repeat(160) },
   };
   query.useData.mockImplementation((path: string, options?: { params?: { detailId?: string } }) => {
-    if (path.endsWith('/overview')) return { data: { stats: { byType: { [type]: 1 }, bySource: { [product]: 1 } } } };
+    if (path.endsWith('/overview')) {
+      return { data: { stats: { byType: { [type]: 1 }, bySource: { [product]: 1 } } } };
+    }
     const row = options?.params?.detailId === summary.id
       ? { ...summary, payload: { userAgent: 'Mozilla/5.0 ' + 'LongUserAgent'.repeat(90) } } : summary;
     return { data: { events: [row], total: 1, hasMore: false } };

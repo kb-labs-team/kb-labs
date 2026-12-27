@@ -138,8 +138,8 @@ describe("PinoLoggerAdapter with KB_LOG_FILE", () => {
     );
     let stdout = "";
     child.stdout!.on("data", (chunk) => void (stdout += chunk));
-    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const exited = new Promise<number | null>((resolve) => { child.on("exit", resolve); });
+    await new Promise((resolve) => { setTimeout(resolve, 1500); });
     // The launcher's pipe to the host's stdout/stderr is gone.
     child.stdout!.destroy();
     child.stderr!.destroy();

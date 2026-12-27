@@ -58,7 +58,7 @@ describe('PinoLoggerAdapter', () => {
     await started;
     let flushCompleted = false;
     const flushing = logger.flush().then(() => { flushCompleted = true; });
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
     expect(completed).toBe(false);
     expect(flushCompleted).toBe(false);
 

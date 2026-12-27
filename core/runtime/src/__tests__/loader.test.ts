@@ -197,7 +197,7 @@ describe('Platform Loader', () => {
       const envelope = toErrorEnvelope(failure);
       expect(envelope.code).toBe('KB_HOST_ADAPTER_UNAVAILABLE');
       expect(failure).toBeInstanceOf(AdapterUnavailableError);
-      if (!(failure instanceof AdapterUnavailableError)) throw new Error('Expected an adapter failure');
+      if (!(failure instanceof AdapterUnavailableError)) {throw new Error('Expected an adapter failure');}
       expect(envelope.message).toBe(failure.userMessage);
       expect(envelope.hint).toBe(failure.action?.command);
     });

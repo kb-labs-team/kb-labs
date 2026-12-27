@@ -160,8 +160,7 @@ describe('AdapterLoader', () => {
   });
 
   it('provides the platform logger to adapter factories through shared dependencies', async () => {
-    let logger: ILogger;
-    logger = {
+    const logger: ILogger = {
       info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn(), debug: vi.fn(), trace: vi.fn(),
       child: vi.fn(() => logger),
       flush: vi.fn().mockResolvedValue(undefined),

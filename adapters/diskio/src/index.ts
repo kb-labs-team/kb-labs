@@ -1,6 +1,6 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { access, copyFile, mkdir, readFile, readdir, rename, stat as statFile, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { AdapterConfigError } from "@kb-labs/sdk";
 import type { IStorage, PlatformDataContext, StorageMetadata } from "@kb-labs/sdk/adapters";
@@ -74,7 +74,7 @@ export class DiskStorageAdapter implements IStorage {
     try {
       entries = await readdir(directory, { withFileTypes: true });
     } catch (error) {
-      if (isMissing(error)) return;
+      if (isMissing(error)) {return;}
       throw error;
     }
 
@@ -103,7 +103,7 @@ export class DiskStorageAdapter implements IStorage {
     try {
       return await readFile(target);
     } catch (error) {
-      if (isMissing(error)) return null;
+      if (isMissing(error)) {return null;}
       throw error;
     }
   }
@@ -118,7 +118,7 @@ export class DiskStorageAdapter implements IStorage {
     try {
       await unlink(this.insideRoot(filePath));
     } catch (error) {
-      if (isMissing(error)) return;
+      if (isMissing(error)) {return;}
       throw error;
     }
   }
@@ -126,7 +126,7 @@ export class DiskStorageAdapter implements IStorage {
   async list(prefix: string): Promise<string[]> {
     const start = this.insideRoot(prefix);
     const found: string[] = [];
-    for await (const file of this.filesUnder(start)) found.push(relative(this.root, file));
+    for await (const file of this.filesUnder(start)) {found.push(relative(this.root, file));}
     return found;
   }
 
@@ -135,7 +135,7 @@ export class DiskStorageAdapter implements IStorage {
       await access(this.insideRoot(filePath));
       return true;
     } catch (error) {
-      if (isMissing(error)) return false;
+      if (isMissing(error)) {return false;}
       throw error;
     }
   }
@@ -146,7 +146,7 @@ export class DiskStorageAdapter implements IStorage {
       await access(target);
       return createReadStream(target);
     } catch (error) {
-      if (isMissing(error)) return null;
+      if (isMissing(error)) {return null;}
       throw error;
     }
   }
@@ -163,7 +163,7 @@ export class DiskStorageAdapter implements IStorage {
       const info = await statFile(target);
       return this.metadata(target, info.size, info.mtime);
     } catch (error) {
-      if (isMissing(error)) return null;
+      if (isMissing(error)) {return null;}
       throw error;
     }
   }

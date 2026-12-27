@@ -48,7 +48,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
     await persistence.write(rec);
     // Force flush by writing enough to exceed batchSize.
     for (let i = 0; i < 5; i++) {await persistence.write(record({ id: `pad-${i}` }));}
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => { setTimeout(r, 100); });
     const fetched = await persistence.getById('log-x');
     expect(fetched).not.toBeNull();
     expect(fetched!.message).toBe('hello world');
@@ -154,7 +154,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: 'c', level: 'error', message: 'three' }),
     ];
     await persistence.writeBatch(batch);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
     const result = await persistence.query({}, { limit: 100 });
     expect(result.total).toBe(3);
   });
@@ -166,7 +166,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: 'w1', level: 'warn', message: 'w' }),
       record({ id: 'e1', level: 'error', message: 'e' }),
     ]);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
     const result = await persistence.query({ level: 'warn' }, { limit: 100 });
     expect(result.logs.map((l) => l.id).sort()).toEqual(['e1', 'w1']);
   });
@@ -196,7 +196,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
         fields: { runId: 'run-1', executionId: 'exec-1', traceId: 'trace-2' },
       }),
     ]);
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => { setTimeout(resolve, 120); });
 
     const result = await persistence.query(
       { runId: 'run-1', executionId: 'exec-1', traceId: 'trace-1' },
@@ -213,7 +213,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: '2', message: 'database OK' }),
       record({ id: '3', message: 'unrelated' }),
     ]);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
     const result = await persistence.search('database');
     expect(result.total).toBe(2);
     expect(result.logs.map((l) => l.id).sort()).toEqual(['1', '2']);
@@ -224,7 +224,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: 'state', message: 'Service ready', fields: { serviceId: 'state-daemon' } }),
       record({ id: 'rest', message: 'Service ready', fields: { serviceId: 'rest' } }),
     ]);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
 
     const result = await persistence.search('Service ready', {
       filters: { serviceId: 'state-daemon' },
@@ -241,7 +241,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: 'old-2', timestamp: old }),
       record({ id: 'fresh-1', timestamp: fresh }),
     ]);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
     const removed = await persistence.deleteOlderThan(fresh - 60_000);
     expect(removed).toBe(2);
     const remaining = await persistence.query({}, { limit: 100 });
@@ -255,7 +255,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: 'i', level: 'info', timestamp: t }),
       record({ id: 'e', level: 'error', timestamp: t }),
     ]);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
     const removed = await persistence.deleteByLevelOlderThan(['debug', 'trace'], Date.now());
     expect(removed).toBe(1);
     const survivors = await persistence.query({}, { limit: 100 });
@@ -269,7 +269,7 @@ describe('DocumentLogPersistence (sqlite-backed)', () => {
       record({ id: 'b', timestamp: now }),
       record({ id: 'c', timestamp: now + 1000 }),
     ]);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => { setTimeout(r, 120); });
     const stats = await persistence.getStats();
     expect(stats.totalLogs).toBe(3);
     expect(stats.oldestTimestamp).toBe(now - 1000);

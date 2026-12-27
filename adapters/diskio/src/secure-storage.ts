@@ -76,7 +76,7 @@ export class SecureStorageAdapter implements IStorage {
         this.authorize(entry, "read");
         return true;
       } catch (error) {
-        if (error instanceof StoragePermissionError) return false;
+        if (error instanceof StoragePermissionError) {return false;}
         throw error;
       }
     });
@@ -87,7 +87,7 @@ export class SecureStorageAdapter implements IStorage {
       this.authorize(path, "read");
       return await this.delegate.exists(path);
     } catch (error) {
-      if (error instanceof StoragePermissionError) return false;
+      if (error instanceof StoragePermissionError) {return false;}
       throw error;
     }
   }
@@ -99,7 +99,7 @@ export class SecureStorageAdapter implements IStorage {
 
   async writeStream(path: string, stream: NodeJS.ReadableStream): Promise<void> {
     this.authorize(path, "write");
-    if (this.delegate.writeStream === undefined) throw new Error("writeStream() not supported by base storage adapter");
+    if (this.delegate.writeStream === undefined) {throw new Error("writeStream() not supported by base storage adapter");}
     await this.delegate.writeStream(path, stream);
   }
 
@@ -111,7 +111,7 @@ export class SecureStorageAdapter implements IStorage {
   async copy(source: string, destination: string): Promise<void> {
     this.authorize(source, "read");
     this.authorize(destination, "write");
-    if (this.delegate.copy === undefined) throw new Error("copy() not supported by base storage adapter");
+    if (this.delegate.copy === undefined) {throw new Error("copy() not supported by base storage adapter");}
     await this.delegate.copy(source, destination);
   }
 
@@ -119,20 +119,20 @@ export class SecureStorageAdapter implements IStorage {
     this.authorize(source, "read");
     this.authorize(source, "delete");
     this.authorize(destination, "write");
-    if (this.delegate.move === undefined) throw new Error("move() not supported by base storage adapter");
+    if (this.delegate.move === undefined) {throw new Error("move() not supported by base storage adapter");}
     await this.delegate.move(source, destination);
   }
 
   async listWithMetadata(prefix: string): Promise<StorageMetadata[]> {
     this.authorize(prefix, "read");
     const entries = await this.delegate.listWithMetadata?.(prefix);
-    if (entries === undefined) return [];
+    if (entries === undefined) {return [];}
     return entries.filter((entry) => {
       try {
         this.authorize(entry.path, "read");
         return true;
       } catch (error) {
-        if (error instanceof StoragePermissionError) return false;
+        if (error instanceof StoragePermissionError) {return false;}
         throw error;
       }
     });

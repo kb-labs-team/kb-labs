@@ -150,7 +150,7 @@ export class VibeProxyLLM implements ILLM {
   }
 
   private applyReasoningEffort(body: VibeProxyMessagesRequest, options?: LLMOptions): void {
-    if (!options?.reasoningEffort) return;
+    if (!options?.reasoningEffort) {return;}
     if (!this.getProtocolCapabilities({ model: options.model }).reasoningEfforts?.includes(options.reasoningEffort)) {
       throw new Error('Configured VibeProxy model does not support reasoning effort');
     }
@@ -182,7 +182,7 @@ export class VibeProxyLLM implements ILLM {
         signal: requestSignal,
       });
 
-      if (!response.ok) throw await this.providerHttpError(response);
+      if (!response.ok) {throw await this.providerHttpError(response);}
 
       return response.json() as Promise<T>;
     } finally {
@@ -407,9 +407,9 @@ export class VibeProxyLLM implements ILLM {
       messages: [{ role: "user", content: prompt }],
       stream: true,
     };
-    if (options?.systemPrompt) requestBody.system = options.systemPrompt;
-    if (options?.temperature !== undefined) requestBody.temperature = options.temperature;
-    if (options?.stop) requestBody.stop_sequences = options.stop;
+    if (options?.systemPrompt) {requestBody.system = options.systemPrompt;}
+    if (options?.temperature !== undefined) {requestBody.temperature = options.temperature;}
+    if (options?.stop) {requestBody.stop_sequences = options.stop;}
     this.applyReasoningEffort(requestBody, options);
 
     const controller = new AbortController();
@@ -428,7 +428,7 @@ export class VibeProxyLLM implements ILLM {
         body: JSON.stringify(requestBody),
         signal: requestSignal,
       });
-      if (!response.ok) throw await this.providerHttpError(response);
+      if (!response.ok) {throw await this.providerHttpError(response);}
       if (!response.body) {
         throw new Error("VibeProxy stream response did not contain a body.");
       }
@@ -462,7 +462,7 @@ export class VibeProxyLLM implements ILLM {
           }
           boundary = /\r?\n\r?\n/.exec(pending);
         }
-        if (result.done) break;
+        if (result.done) {break;}
       }
     } finally {
       reader?.releaseLock();

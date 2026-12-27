@@ -38,7 +38,7 @@ describe('workflow UI interactions', () => {
     const { rerender } = render(<MemoryRouter><DashboardView run={run} events={[]} /></MemoryRouter>)
     expect(screen.getByLabelText('Selected step result').textContent).toContain(step.name)
     expect(screen.queryByRole('link', { name: 'Open activity' })).toBeNull()
-    const linked = structuredClone(run)
+    const linked = globalThis.structuredClone(run)
     linked.jobs[0]!.steps[0]!.activityId = 'parent/one'
     rerender(<MemoryRouter><DashboardView run={linked} events={[]} /></MemoryRouter>)
     expect(screen.getByRole('link', { name: 'Open activity' }).getAttribute('href')).toBe('/p/activity?record=parent%2Fone')
@@ -75,7 +75,7 @@ describe('workflow UI interactions', () => {
     const { rerender } = render(<MemoryRouter><DashboardView run={initial} events={[]} /></MemoryRouter>)
     fireEvent.click(screen.getByRole('button', { name: /Collect report data/ }))
 
-    const advanced = structuredClone(initial)
+    const advanced = globalThis.structuredClone(initial)
     advanced.jobs[0]!.steps[1] = { ...advanced.jobs[0]!.steps[1]!, status: 'running' }
     rerender(<MemoryRouter><DashboardView run={advanced} events={[]} /></MemoryRouter>)
     expect(screen.getByLabelText('Selected step result').textContent).toContain('Collect report data')
@@ -105,7 +105,7 @@ describe('workflow UI interactions', () => {
     rerender(<MemoryRouter><DashboardView run={running} events={events} /></MemoryRouter>)
     expect(screen.getByLabelText('Selected step result').textContent).toContain('Live report output')
 
-    const finished = structuredClone(running)
+    const finished = globalThis.structuredClone(running)
     finished.status = 'success'
     finished.jobs[0]!.status = 'success'
     finished.jobs[0]!.steps = [

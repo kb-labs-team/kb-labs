@@ -23,6 +23,6 @@ export async function resolvePlatformVersion(
     ? (record as { version?: unknown } | null)?.version
     : (record as { plan?: { serviceGraph?: { platformVersion?: unknown } } } | null)
       ?.plan?.serviceGraph?.platformVersion;
-  if (typeof version === 'string' && version.trim()) return version;
+  if (typeof version === 'string' && version.trim()) {return version;}
   throw new ErrorEnvelopeError(createErrorEnvelope('KB_CLI_PLATFORM_VERSION_UNAVAILABLE'));
 }
