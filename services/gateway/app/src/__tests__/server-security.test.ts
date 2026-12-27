@@ -15,6 +15,7 @@ import { mockServiceTransport } from '@kb-labs/shared-testing';
 import { platform } from '@kb-labs/core-runtime';
 import { InMemoryRateLimitBackend, ResourceBroker } from '@kb-labs/core-resource-broker';
 import { GatewayConfigSchema } from '@kb-labs/gateway-contracts';
+import { hashHostToken } from '@kb-labs/gateway-core';
 import { createServer } from '../server.js';
 
 // ── Minimal stubs ──────────────────────────────────────────────────────────────
@@ -322,8 +323,8 @@ describe('S-255.2 — secured default tenant pressure through createServer', () 
     platform.reset();
     platform.initResourceBroker(new ResourceBroker(new InMemoryRateLimitBackend()));
     const cache = makeCache();
-    await cache.set('host:token:tenant-a-token', { hostId: 'agent-a', namespaceId: 'tenant-a' });
-    await cache.set('host:token:tenant-b-token', { hostId: 'agent-b', namespaceId: 'tenant-b' });
+    await cache.set(`host:token:${hashHostToken('tenant-a-token')}`, { hostId: 'agent-a', namespaceId: 'tenant-a' });
+    await cache.set(`host:token:${hashHostToken('tenant-b-token')}`, { hostId: 'agent-b', namespaceId: 'tenant-b' });
     const securedConfig = GatewayConfigSchema.parse({ access: { mode: 'secured' } });
     const server = await createServer(securedConfig, cache, makeLogger(), jwtConfig, undefined, stubTransport);
     try {

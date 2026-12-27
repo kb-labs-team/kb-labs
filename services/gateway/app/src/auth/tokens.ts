@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { createErrorEnvelope, type ErrorEnvelope, type ICache } from '@kb-labs/core-platform';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import { AuthService, type JwtConfig } from '@kb-labs/gateway-auth';
 import type { TokenVerification } from '@kb-labs/gateway-auth';
+import { HOST_TOKEN_HASH_PREFIX, hashHostToken } from '@kb-labs/gateway-core';
 import type { FastifyRequest } from 'fastify';
 
 export type AuthRejectionReason = 'expired' | 'invalid' | 'unknown-issuer' | 'inactive' | 'revoked' | 'reissue-required';
@@ -41,7 +41,7 @@ export interface HostTokenResolver {
  * Priority:
  *   1. JWT verification (machine tokens issued via /auth/token).
  *   2. Host-registry opaque token (issued by /hosts/register, stored in cache
- *      as host:token:{uuid} with optional durable fallback via hostTokenResolver).
+ *      as host:token:sha256:<hex> with optional durable fallback via hostTokenResolver).
  *      These are runtime-issued tokens for WebSocket agents, distinct from the
  *      removed static pre-seeded config tokens.
  */
@@ -51,6 +51,11 @@ export async function resolveToken(
   jwtConfig: JwtConfig,
   hostTokenResolver?: HostTokenResolver,
 ): Promise<TokenVerification<AuthContext>> {
+  // Reject empty or pre-hashed verifier inputs (prevents pass-the-hash via cache/store).
+  if (!token || token.startsWith(HOST_TOKEN_HASH_PREFIX)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
   const authService = new AuthService(cache, jwtConfig);
 
   // Try JWT first (tokens issued via /auth/token).
@@ -58,7 +63,7 @@ export async function resolveToken(
   if (jwtContext.ok) {return jwtContext;}
 
   // Fallback: host-registry opaque token (issued by /hosts/register).
-  // Check hashed key first; fall back to legacy plaintext key for N-1 cache entries and test harnesses.
+  // Lookup strictly by SHA-256 verifier key (host:token:sha256:<hex>); never accept plaintext keys.
   // Permissions default to ['host:connect'] for backward compatibility.
   type CachedHostTokenEntry = {
     hostId: string;
@@ -66,11 +71,8 @@ export async function resolveToken(
     permissions?: string[];
     kind?: string;
   };
-  const hashedTokenKey = `host:token:${createHash('sha256').update(token).digest('hex')}`;
+  const hashedTokenKey = `host:token:${hashHostToken(token)}`;
   let hostEntry = await cache.get<CachedHostTokenEntry>(hashedTokenKey);
-  if (!hostEntry) {
-    hostEntry = await cache.get<CachedHostTokenEntry>(`host:token:${token}`);
-  }
   if (!hostEntry && hostTokenResolver) {
     const stored = await hostTokenResolver.resolveToken(token);
     if (stored) {

@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { HostRegistry } from '../hosts/registry.js';
 import type { ICache } from '@kb-labs/core-platform';
 import { mockCache } from '@kb-labs/shared-testing';
 import type { HostDescriptor, IHostStore } from '@kb-labs/gateway-contracts';
+import { HOST_TOKEN_HASH_PREFIX, hashHostToken } from '@kb-labs/gateway-core';
 
 function makeCache() {
   const cache = mockCache();
@@ -44,7 +44,7 @@ describe('HostRegistry.register', () => {
     });
 
     const registryKey = `host:registry:ns-2:${result.descriptor.hostId}`;
-    const hashedTokenKey = `host:token:${createHash('sha256').update(result.machineToken).digest('hex')}`;
+    const hashedTokenKey = `host:token:${hashHostToken(result.machineToken)}`;
     const plainTokenKey = `host:token:${result.machineToken}`;
 
     expect(store.has(registryKey)).toBe(true);
@@ -188,6 +188,32 @@ describe('HostRegistry.resolveToken', () => {
     const { cache } = makeCache();
     const registry = new HostRegistry(cache);
     expect(await registry.resolveToken('bad-token')).toBeNull();
+  });
+
+  it('rejects legacy plaintext host:token:<raw> cache entries without migrating them', async () => {
+    const { cache, store: cacheMap } = makeCache();
+    const rawToken = 'legacy-raw-token';
+    await cache.set(`host:token:${rawToken}`, { hostId: 'h-legacy', namespaceId: 'ns-1' });
+
+    const registry = new HostRegistry(cache);
+    expect(await registry.resolveToken(rawToken)).toBeNull();
+    expect(cacheMap.has(`host:token:${hashHostToken(rawToken)}`)).toBe(false);
+  });
+
+  it('rejects pass-the-hash sha256:<hex> inputs even when cached or present in store', async () => {
+    const { cache } = makeCache();
+    const { hostStore, tokens } = makeHostStore();
+    const registry = new HostRegistry(cache, hostStore);
+    const { machineToken } = await registry.register({
+      name: 'h', namespaceId: 'ns-1', capabilities: [], workspacePaths: [],
+    });
+
+    const verifier = hashHostToken(machineToken);
+    expect(verifier.startsWith(HOST_TOKEN_HASH_PREFIX)).toBe(true);
+    tokens.set(verifier, { hostId: 'h-spoof', namespaceId: 'ns-1' });
+
+    expect(await registry.resolveToken(verifier)).toBeNull();
+    expect(hostStore.resolveToken).not.toHaveBeenCalled();
   });
 });
 
@@ -370,8 +396,8 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
       const resolved = await registry.resolveToken('secret-tok');
 
       expect(resolved).toEqual({ hostId: 'h1', namespaceId: 'ns' });
-      // Cache warmed under SHA-256 digest key (never plaintext)
-      const hashedKey = `host:token:${createHash('sha256').update('secret-tok').digest('hex')}`;
+      // Cache warmed under SHA-256 verifier key (never plaintext)
+      const hashedKey = `host:token:${hashHostToken('secret-tok')}`;
       expect(cacheMap.has(hashedKey)).toBe(true);
       expect(cacheMap.has('host:token:secret-tok')).toBe(false);
     });
@@ -471,7 +497,7 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
       const { descriptor, machineToken } = await registry.register({
         name: 'evict-host', namespaceId: 'ns', capabilities: [], workspacePaths: [],
       });
-      const hashedKey = `host:token:${createHash('sha256').update(machineToken).digest('hex')}`;
+      const hashedKey = `host:token:${hashHostToken(machineToken)}`;
       expect(cacheMap.has(hashedKey)).toBe(true);
 
       await registry.setOnline(descriptor.hostId, 'ns', 'conn-1');

@@ -18,6 +18,7 @@ import type { ICache, ILLM, LLMResponse, LLMToolCallResponse } from '@kb-labs/co
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
+import { hashHostToken } from '@kb-labs/gateway-core';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerLLMGatewayRoutes } from '../llm/routes.js';
 import type { LlmBudgetGuard } from '../llm/budget-guard.js';
@@ -52,8 +53,8 @@ const TEST_AUTH_HEADER = `Bearer ${TEST_TOKEN}`;
 async function buildApp(): Promise<{ app: FastifyInstance; cache: ICache }> {
   const cache = makeCache();
 
-  // Seed machine token for auth
-  await cache.set(`host:token:${TEST_TOKEN}`, {
+  // Seed machine token for auth (SHA-256 verifier cache key)
+  await cache.set(`host:token:${hashHostToken(TEST_TOKEN)}`, {
     hostId: 'host-test',
     namespaceId: 'ns-test',
   });
@@ -357,7 +358,7 @@ describe('POST /api/v1/llm/chat/completions', () => {
     }));
     const budgetGuard: LlmBudgetGuard = { reserve };
     const cache = makeCache();
-    await cache.set(`host:token:${TEST_TOKEN}`, { hostId: 'host-test', namespaceId: 'ns-test' });
+    await cache.set(`host:token:${hashHostToken(TEST_TOKEN)}`, { hostId: 'host-test', namespaceId: 'ns-test' });
     const meteredApp = Fastify({ logger: false });
     await meteredApp.register(async (s) => {
       s.addHook('onRequest', createAuthMiddleware(cache, stubJwtConfig));
