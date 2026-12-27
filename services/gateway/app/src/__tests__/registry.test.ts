@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { HostRegistry } from '../hosts/registry.js';
 import type { ICache } from '@kb-labs/core-platform';
@@ -43,12 +44,14 @@ describe('HostRegistry.register', () => {
     });
 
     const registryKey = `host:registry:ns-2:${result.descriptor.hostId}`;
-    const tokenKey = `host:token:${result.machineToken}`;
+    const hashedTokenKey = `host:token:${createHash('sha256').update(result.machineToken).digest('hex')}`;
+    const plainTokenKey = `host:token:${result.machineToken}`;
 
     expect(store.has(registryKey)).toBe(true);
-    expect(store.has(tokenKey)).toBe(true);
+    expect(store.has(hashedTokenKey)).toBe(true);
+    expect(store.has(plainTokenKey)).toBe(false);
 
-    const tokenEntry = store.get(tokenKey)?.value as { hostId: string; namespaceId: string };
+    const tokenEntry = store.get(hashedTokenKey)?.value as { hostId: string; namespaceId: string };
     expect(tokenEntry.hostId).toBe(result.descriptor.hostId);
     expect(tokenEntry.namespaceId).toBe('ns-2');
   });
@@ -367,8 +370,10 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
       const resolved = await registry.resolveToken('secret-tok');
 
       expect(resolved).toEqual({ hostId: 'h1', namespaceId: 'ns' });
-      // Cache warmed
-      expect(cacheMap.has('host:token:secret-tok')).toBe(true);
+      // Cache warmed under SHA-256 digest key (never plaintext)
+      const hashedKey = `host:token:${createHash('sha256').update('secret-tok').digest('hex')}`;
+      expect(cacheMap.has(hashedKey)).toBe(true);
+      expect(cacheMap.has('host:token:secret-tok')).toBe(false);
     });
   });
 
@@ -455,6 +460,30 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
 
       // Host is no longer reachable
       expect(await registry.get(descriptor.hostId, 'ns')).toBeNull();
+    });
+
+    // case: S-383.5
+    it('immediately evicts hashed token cache entries and cancels pending grace timers on deregister', async () => {
+      const { cache, store: cacheMap } = makeCache();
+      const { hostStore } = makeHostStore();
+      const registry = new HostRegistry(cache, hostStore, { reconnectGraceMs: 50 });
+
+      const { descriptor, machineToken } = await registry.register({
+        name: 'evict-host', namespaceId: 'ns', capabilities: [], workspacePaths: [],
+      });
+      const hashedKey = `host:token:${createHash('sha256').update(machineToken).digest('hex')}`;
+      expect(cacheMap.has(hashedKey)).toBe(true);
+
+      await registry.setOnline(descriptor.hostId, 'ns', 'conn-1');
+      await registry.setOffline(descriptor.hostId, 'ns', 'conn-1');
+
+      expect(await registry.deregister(descriptor.hostId, 'ns')).toBe(true);
+      expect(cacheMap.has(hashedKey)).toBe(false);
+      expect(await registry.resolveToken(machineToken)).toBeNull();
+
+      // Waiting past grace period must not recreate the host record
+      await new Promise(r => { setTimeout(r, 80); });
+      expect(cacheMap.has(`host:registry:ns:${descriptor.hostId}`)).toBe(false);
     });
   });
 

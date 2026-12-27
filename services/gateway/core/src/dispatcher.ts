@@ -18,6 +18,7 @@ import type { SerializableValue } from '@kb-labs/core-platform/serializable';
 /** Minimal socket interface — satisfied by @fastify/websocket WebSocket */
 export interface IAgentSocket {
   send(data: string): void;
+  close?(code?: number, reason?: string): void;
 }
 
 export interface RegisterConnectionOptions {
@@ -110,6 +111,27 @@ export class HostCallDispatcher {
         hosts.delete(hostId);
       }
     }
+  }
+
+  /** Close any active host WebSocket, remove routing metadata, and clear draining state. */
+  disconnectHost(
+    hostId: string,
+    namespaceId: string,
+    code = 1008,
+    reason = 'Host deregistered',
+  ): boolean {
+    const socket = this.connections.get(namespaceId)?.get(hostId);
+    this.removeConnection(hostId, namespaceId);
+    this.setDraining(hostId, namespaceId, false);
+    if (!socket) {
+      return false;
+    }
+    try {
+      socket.close?.(code, reason);
+    } catch {
+      // Ignore close errors on already-closing sockets
+    }
+    return true;
   }
 
   /** Mark or unmark a host as draining so new calls are no longer routed to it. */

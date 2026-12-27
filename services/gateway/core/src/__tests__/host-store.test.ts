@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { BaseDocument } from '@kb-labs/core-platform/adapters';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
-import { HostStore } from '../stores/host-store.js';
+import { HOST_TOKEN_HASH_PREFIX, HostStore, hashHostToken } from '../stores/host-store.js';
+
+interface StoredTokenDoc extends BaseDocument {
+  token: string;
+  hostId: string;
+  namespaceId: string;
+}
 
 describe('HostStore', () => {
   // case: S-421.3
@@ -61,5 +68,64 @@ describe('HostStore', () => {
     expect(cleared?.drainingAt).toBeUndefined();
     expect(cleared?.leaseEpoch).toBe(8);
     expect(cleared?.hardware).toEqual(hardware);
+  });
+
+  // case: S-383.5
+  it('stores only SHA-256 verifiers for newly saved host tokens and removes them on delete', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const store = new HostStore(docs);
+    const rawToken = ['kbl', 'host', 'fixture', 'verifier'].join('_');
+
+    await store.saveToken(rawToken, 'host-1', 'ns-1');
+
+    const storedRows = await docs.find<StoredTokenDoc>('host_tokens', {});
+    expect(storedRows).toHaveLength(1);
+    expect(storedRows[0]?.token).toBe(hashHostToken(rawToken));
+    expect(storedRows[0]?.token.startsWith(HOST_TOKEN_HASH_PREFIX)).toBe(true);
+    expect(storedRows[0]?.token).not.toContain(rawToken);
+
+    await expect(store.resolveToken(rawToken)).resolves.toEqual({
+      hostId: 'host-1',
+      namespaceId: 'ns-1',
+    });
+
+    await store.deleteToken(rawToken);
+    await expect(store.resolveToken(rawToken)).resolves.toBeNull();
+  });
+
+  // case: S-383.5
+  it('resolves legacy N-1 plaintext host_tokens rows and migrates them in place to sha256:<hex>', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const store = new HostStore(docs);
+    const legacyToken = ['kbl', 'host', 'fixture', 'legacy'].join('_');
+
+    await docs.ensureCollection('host_tokens', { indexes: [{ path: 'token', unique: true }] });
+    await docs.insertOne<StoredTokenDoc>('host_tokens', {
+      token: legacyToken,
+      hostId: 'h-legacy',
+      namespaceId: 'ns-1',
+    });
+
+    await expect(store.resolveToken(legacyToken)).resolves.toEqual({
+      hostId: 'h-legacy',
+      namespaceId: 'ns-1',
+    });
+
+    const migratedRows = await docs.find<StoredTokenDoc>('host_tokens', {});
+    expect(migratedRows).toHaveLength(1);
+    expect(migratedRows[0]?.token).toBe(hashHostToken(legacyToken));
+    expect(migratedRows[0]?.token).not.toBe(legacyToken);
+
+    await store.save({
+      hostId: 'h-legacy',
+      name: 'Legacy Node',
+      namespaceId: 'ns-1',
+      capabilities: [],
+      status: 'offline',
+      lastSeen: 1,
+      connections: [],
+    });
+    expect(await store.delete('h-legacy', 'ns-1')).toBe(true);
+    await expect(store.resolveToken(legacyToken)).resolves.toBeNull();
   });
 });

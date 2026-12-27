@@ -77,6 +77,20 @@ describe('HostCallDispatcher', () => {
       expect(dispatcher.isDraining('host-a', 'ns-1')).toBe(false);
       expect(dispatcher.firstHost('ns-1')).toBe('host-a');
     });
+
+    // case: S-383.5
+    it('disconnectHost closes the active socket, removes routing metadata, and clears draining state', () => {
+      const close = vi.fn();
+      const socket: IAgentSocket = { send: vi.fn(), close };
+      dispatcher.registerConnection('host-a', 'ns-1', socket, ['execution']);
+      dispatcher.setDraining('host-a', 'ns-1', true);
+
+      expect(dispatcher.disconnectHost('host-a', 'ns-1', 1008, 'Host deregistered')).toBe(true);
+      expect(close).toHaveBeenCalledWith(1008, 'Host deregistered');
+      expect(dispatcher.connectedCount('ns-1')).toBe(0);
+      expect(dispatcher.isDraining('host-a', 'ns-1')).toBe(false);
+      expect(dispatcher.disconnectHost('host-a', 'ns-1')).toBe(false);
+    });
   });
 
   describe('call', () => {

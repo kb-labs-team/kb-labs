@@ -1,4 +1,4 @@
-# ADR-0069: Marketplace MCP Server Catalog, OAuth 2.1 Host Token Vault, and `mcp.json` Import
+# ADR-0070: Marketplace MCP Server Catalog, OAuth 2.1 Host Token Vault, and `mcp.json` Import
 
 - **Status:** Accepted
 - **Date:** 2026-12-26
