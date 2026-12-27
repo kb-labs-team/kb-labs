@@ -3989,11 +3989,6 @@
 
 #### Unit tests
 
-**`plugins/commit/src/core/contained-path.test.ts`**
-
-- **contained-path**
-  - allows normal relative files inside scope and rejects traversal, symlinks, and .git/
-
 **`plugins/commit/tests/build-layout.test.ts`**
 
 - **commit build inputs**
@@ -4051,6 +4046,11 @@
   - CR-06: --dry-run with no changes returns an empty preview
   - missing LLM adapter fails with the typed adapter error
   - propagates AdapterCredentialsMissingError from LLM adapter
+
+**`plugins/commit/tests/contained-path.test.ts`**
+
+- **contained-path**
+  - allows normal relative files inside scope and rejects traversal, symlinks, and .git/
 
 **`plugins/commit/tests/contracts/contracts.manifest.test.ts`**
 
@@ -16327,7 +16327,7 @@
 - **release:run**
   - fails pre-flight when npm token is missing and --skip-publish is not set
   - fails pre-flight when --flow is not defined in release.flows
-  - skips npm credential pre-flight under --dry-run and fails cleanly when no packages exist
+  - skips npm credential pre-flight under --dry-run and exits cleanly when no packages exist
 
 **`plugins/release/tests/cli/runs-list.cli.test.ts`**
 

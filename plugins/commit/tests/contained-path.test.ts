@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { assertRelativePath, resolveDiffFile, resolveDirectory } from './contained-path.js';
+import { assertRelativePath, resolveDiffFile, resolveDirectory } from '../src/core/contained-path.js';
 
 describe('contained-path', () => {
   // audit: F-PL-01

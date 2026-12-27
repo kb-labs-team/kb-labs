@@ -82,13 +82,21 @@ describe('release:run', () => {
   });
 
   // audit: release-run-dry-run-empty
-  it('skips npm credential pre-flight under --dry-run and fails cleanly when no packages exist', async () => {
+  it('skips npm credential pre-flight under --dry-run and exits cleanly when no packages exist', async () => {
     const { ui } = createCapturedUI();
+    const sideBox = vi.fn();
+    ui.sideBox = sideBox;
     const res = await runCommand.execute(
       createMockContext({ ui, cwd }) as never,
       mockCLIInput({ flags: { 'dry-run': true, json: true } }),
     );
 
-    expect(res).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
+    expect(res).toEqual({});
+    expect(sideBox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Release',
+        sections: [{ items: [expect.stringContaining('No packages to release')] }],
+      }),
+    );
   });
 });

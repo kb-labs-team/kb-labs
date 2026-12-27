@@ -3,6 +3,7 @@ import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { DynamicField, runWithRequiredInputs, RunWorkflowModal } from '../components/RunWorkflowModal.js';
+import styles from '../components/RunWorkflowModal.module.css';
 
 describe('RunWorkflowModal input validation', () => {
   // case: S-022.4
@@ -68,12 +69,12 @@ describe('RunWorkflowModal visual semantics', () => {
     render(<RunWorkflowModal open workflows={[]} onClose={vi.fn()} onRun={onRun} />);
 
     const heading = screen.getByRole('heading', { name: 'Run Workflow', level: 2 });
-    expect(heading.style.margin).toBe('0px');
+    expect(heading.classList.contains(styles.modalTitle!)).toBe(true);
     expect(heading.closest('.ant-modal-title')?.querySelector('svg')).toBeNull();
     expect(screen.getByText('Select Workflow').getAttribute('for')).toBe('workflow-select');
     const picker = screen.getByRole('combobox', { name: 'Select Workflow' });
     expect(picker).toBeTruthy();
-    expect(picker.closest('.ant-select')?.getAttribute('style')).toContain('width: 100%');
+    expect(picker.closest('.ant-select')?.classList.contains(styles.fullWidth!)).toBe(true);
     expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(true);
     expect(onRun).not.toHaveBeenCalled();
   });

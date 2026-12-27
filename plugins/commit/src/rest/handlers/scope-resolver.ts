@@ -16,8 +16,9 @@ export function resolveScopePath(
   scopeId: string = 'root',
   scopes?: CommitScope[],
 ): string {
-  assertRelativePath(scopeId);
-  const scopeDef = scopes?.find((s) => s.id === scopeId);
-  const relativePath = scopeDef?.path ?? (scopeId === 'root' ? '.' : scopeId);
+  const normalizedScopeId = scopeId.trim() || 'root';
+  assertRelativePath(normalizedScopeId);
+  const scopeDef = scopes?.find((s) => s.id === normalizedScopeId);
+  const relativePath = scopeDef?.path ?? (normalizedScopeId === 'root' ? '.' : normalizedScopeId);
   return resolveDirectory(baseCwd, relativePath);
 }

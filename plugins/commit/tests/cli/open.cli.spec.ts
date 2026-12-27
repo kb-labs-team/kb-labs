@@ -95,8 +95,9 @@ describe('commit:open', () => {
     expect(result).toMatchObject({
       ok: false,
       error: {
-        code: expect.stringMatching(/^KB_/),
-        message: expect.stringContaining('not valid JSON'),
+        code: 'KB_RUNTIME_UNEXPECTED',
+        message: 'An unexpected error occurred.',
+        correlationId: expect.any(String),
       },
     });
   });
