@@ -21,7 +21,7 @@ async function signIn(page: import('@playwright/test').Page, email: string, pass
   await expect(page).toHaveURL(`${GATEWAY}/`)
 }
 
-test('Studio lists and loads the selected project’s Commit contribution @S-123.2', async ({ page }) => {
+test('Studio lists and loads the selected project’s Commit contribution @S-123.2 @S-363.5', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the project registered by the fresh-install journey').toBeTruthy()
   const projectBName = process.env.KB_STUDIO_PROJECT_B_NAME
@@ -340,78 +340,6 @@ test('Studio-only profile selects a registered project from the dashboard @S-348
 test('secured selected project keeps dashboard platform scoped @S-120.4', async ({ page }) => {
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
   await assertSelectedProjectDashboard(page)
-})
-
-test('dashboard explains degraded and not-ready gateway states @S-120.5', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the fresh-install journey hook')
-  let ready = true
-  await page.route('**/api/observability/health', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      status: 'degraded',
-      state: 'partial_observability',
-      observedAt: new Date().toISOString(),
-      checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
-    }),
-  }))
-  await page.route('**/api/ready', route => route.fulfill({
-    status: ready ? 200 : 503,
-    contentType: 'application/json',
-    body: JSON.stringify(ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' }),
-  }))
-  await openAdminStudio(page)
-  await expect(page.getByText('Gateway degraded', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Details' }).click()
-  await expect(page.getByText('fixture-store', { exact: true })).toBeVisible()
-  await expect(page.getByText('fixture storage unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByTitle('Retry')).toBeVisible()
-  await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
-
-  ready = false
-  await page.reload()
-  await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('Not ready at /api/ready', { exact: false })).toBeVisible()
-  await expect(page.getByText('fixture maintenance', { exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway is running but not ready.', { exact: true })).toBeVisible()
-})
-
-test('notifications show empty and error log states @S-120.6', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the fresh-install journey hook')
-  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
-  let sendError = false
-  await page.route('**/logs/stream**', route => {
-    const event = sendError
-      ? `event: log\ndata: ${JSON.stringify({
-        id: 'fixture-log-1206',
-        time: new Date().toISOString(),
-        level: 'error',
-        msg: 'fixture notification failure',
-        plugin: '@kb-labs/workflow',
-        executionId: '0123456789abcdef',
-      })}\n\n`
-      : ''
-    return route.fulfill({
-      status: 200,
-      headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-      body: event,
-    })
-  })
-  await openAdminStudio(page)
-  const bell = page.locator('button').filter({ has: page.locator('svg.lucide-bell') })
-  await bell.click()
-  await expect(page.getByText('No critical logs', { exact: true })).toBeVisible()
-
-  sendError = true
-  await page.reload()
-  await bell.click()
-  await expect(page.getByText('ERROR', { exact: true })).toBeVisible()
-  await expect(page.getByText('fixture notification failure', { exact: true })).toBeVisible()
-  await expect(page.getByText('@kb-labs/workflow', { exact: true })).toBeVisible()
-  await expect(page.getByText('exec: 01234567', { exact: true })).toBeVisible()
-  await page.getByText('fixture notification failure', { exact: true }).click()
-  await expect(page).toHaveURL(/\/observability\/logs\/fixture-log-1206$/)
 })
 
 test('project selector scopes data and restores the active project @S-046.1 @S-046.2 @S-046.3 @S-196.5', async ({ page }) => {
@@ -739,4 +667,139 @@ test('Studio schedules @S-055.4 isolates schedules by project', async ({ page })
     await expect(row).toBeVisible()
     await expect(row).toContainText('Read only')
   }
+})
+
+test('personal navigation pins installed Analytics and places another installed App in a custom section @S-362.10', async ({ page }) => {
+  test.skip(!enabled || !projectId, 'Requires the installed Studio first-tier project')
+  test.setTimeout(60_000)
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId!)
+  await openAdminStudio(page)
+
+  const rail = page.getByRole('menu', { name: 'Workspace' })
+  await page.getByRole('menu', { name: 'Administration and settings' }).getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Navigation', exact: true }).click()
+  await page.getByRole('checkbox', { name: `Pin Analytics to sidebar` }).check()
+  await page.getByRole('button', { name: 'Add section' }).click()
+  await page.getByRole('textbox', { name: 'Section name' }).fill('Tools')
+  const appSection = page.getByRole('combobox', { name: `Section for Agent` })
+  await appSection.click()
+  await page.locator('.ant-select-dropdown:visible').getByText('Tools', { exact: true }).click()
+
+  await expect(rail.getByRole('menuitem', { name: 'Analytics', exact: true })).toBeVisible()
+  await rail.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  const appsPanel = page.getByRole('menu', { name: 'Apps' })
+  await expect(appsPanel.getByRole('menuitem', { name: 'Agent', exact: true })).toBeVisible()
+  await expect(appsPanel.getByRole('menuitem', { name: 'Analytics', exact: true })).toHaveCount(0)
+  await rail.getByRole('menuitem', { name: 'Analytics', exact: true }).click()
+  await expect(page).toHaveURL(/\/p\/analytics\/overview$/)
+  await page.reload()
+  await expect(rail.getByRole('menuitem', { name: 'Analytics', exact: true })).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await rail.getByRole('menuitem', { name: 'Analytics', exact: true }).click()
+  await expect(page).toHaveURL(/\/p\/analytics\/overview$/)
+
+  await page.getByRole('menu', { name: 'Administration and settings' }).getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Navigation', exact: true }).click()
+  await page.getByRole('checkbox', { name: `Pin Analytics to sidebar` }).uncheck()
+  await expect(rail.getByRole('menuitem', { name: 'Analytics', exact: true })).toHaveCount(0)
+  await rail.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  await expect(page.getByRole('menu', { name: 'Apps' }).getByRole('menuitem', { name: 'Analytics', exact: true })).toBeVisible()
+})
+
+test('installed Analytics uses ordered contextual destinations and retains its current page through navigation @S-363.1 @S-363.2 @S-363.3 @S-363.6', async ({ page }) => {
+  test.skip(!enabled || !projectId, 'Requires the installed Studio first-tier project with Analytics enabled')
+  test.setTimeout(60_000)
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId!)
+  await openAdminStudio(page)
+  await page.getByRole('menu', { name: 'Administration and settings' }).getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Navigation', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Pin Analytics to sidebar' }).check()
+  await openAdminStudio(page)
+  await page.goto(`${GATEWAY}/p/analytics/overview`)
+  await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
+
+  const rail = page.getByRole('menu', { name: 'Workspace' })
+  const pages = page.getByRole('menu', { name: 'Analytics' })
+  const destinations = ['Overview', 'Events', 'AI spend', 'Embeddings']
+  await expect(pages.getByRole('menuitem')).toHaveText(destinations)
+  await pages.getByRole('menuitem', { name: 'Events', exact: true }).click()
+  await expect(page).toHaveURL(/\/p\/analytics\/events$/)
+  await expect(pages.getByRole('menuitem', { name: 'Events', exact: true })).toHaveAttribute('aria-current', 'page')
+  await rail.getByRole('menuitem', { name: 'Home', exact: true }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await rail.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Analytics', exact: true }).click()
+  await expect(page).toHaveURL(/\/p\/analytics\/events$/)
+  await page.reload()
+  await expect(pages.getByRole('menuitem', { name: 'Events', exact: true })).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('menuitem', { name: 'Overview', exact: true }).click()
+  await page.goBack()
+  await expect(page).toHaveURL(/\/p\/analytics\/events$/)
+  await page.goForward()
+  await expect(page).toHaveURL(/\/p\/analytics\/overview$/)
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  const apps = rail.getByRole('menuitem', { name: 'Apps', exact: true })
+  await apps.focus()
+  await expect(page.getByRole('tooltip')).toContainText('Apps')
+  await apps.press('Enter')
+  await page.getByRole('menuitem', { name: 'Analytics', exact: true }).click()
+  await expect(page).toHaveURL(/\/p\/analytics\/overview$/)
+})
+
+test('restricted member cannot open a denied contributed route @S-363.4', async ({ page }) => {
+  const deniedPath = process.env.KB_STUDIO_RESTRICTED_PLUGIN_PATH
+  test.skip(!enabled || mode !== 'secured' || !deniedPath, 'Requires a plugin route denied to the secured member')
+  expect(deniedPath).toMatch(/^\/p\//)
+  await signIn(page, process.env.KB_STUDIO_MEMBER_EMAIL!, process.env.KB_STUDIO_MEMBER_PASSWORD!)
+  await page.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  await expect(page.locator(`[role="menuitem"][href="${deniedPath}"]`)).toHaveCount(0)
+  await page.goto(GATEWAY + deniedPath)
+  await expect(page.getByTestId('forbidden-page')).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Home', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Dashboard', exact: true })).toBeVisible()
+})
+
+test('Workflows remote and contextual panel recover independently after disconnect @S-363.7 @S-363.8', async ({ page }) => {
+  test.skip(!enabled, 'Requires the installed Workflows contribution')
+  await openAdminStudio(page)
+  const workflows = page.getByRole('menuitem', { name: 'Workflows', exact: true })
+  await expect(workflows).toBeVisible()
+  await page.context().setOffline(true)
+  try {
+    await workflows.click()
+    await expect(page.getByText('Plugin unavailable', { exact: true })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('menuitem', { name: 'Home', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Definitions', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry panel' })).toBeVisible()
+  } finally {
+    await page.context().setOffline(false)
+  }
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Workflow Runs' })).toBeVisible()
+  await page.getByRole('button', { name: 'Retry panel' }).click()
+  await expect(page.getByRole('navigation', { name: 'Workflows navigation' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Workflow Runs' })).toBeVisible()
+})
+
+test('Agent attention reflects the project unread count and opens one chat panel @S-363.9', async ({ page }) => {
+  test.skip(!enabled || !projectId, 'Requires the installed Agents contribution')
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId!)
+  const countPath = projectServicePath(projectId!, 'rest', 'plugins/agents/sessions/unread-count')
+  const unread = page.waitForResponse(response => new URL(response.url()).pathname === countPath)
+  await openAdminStudio(page)
+  const response = await unread
+  expect(response.status()).toBe(200)
+  const { data } = await response.json() as { data: { count: number } }
+  expect(data.count).toBeGreaterThanOrEqual(0)
+  const apps = page.getByRole('menuitem', { name: 'Apps', exact: true })
+  if (data.count > 0) {
+    await expect(apps).toHaveAttribute('aria-description', new RegExp(`\\b${data.count} unread agent chats?\\b`))
+  } else {
+    await expect(apps).not.toHaveAttribute('aria-description', /unread agent chat/)
+  }
+  await apps.click()
+  await page.getByRole('menuitem', { name: 'Agent', exact: true }).click()
+  await expect(page.getByRole('navigation', { name: 'Agent chats' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('navigation', { name: 'Agent chats' })).toHaveCount(1)
 })

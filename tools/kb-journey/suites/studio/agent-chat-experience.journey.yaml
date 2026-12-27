@@ -1,6 +1,6 @@
 schema: kb.journey-spec/v1
 name: studio-agent-chat-experience
-description: Playwright-bridged Studio journeys covering navigation scope and personal settings (S-362), plugin contextual panels (S-363), and the full Agent Chat experience (S-364).
+description: Playwright-bridged Studio journeys covering navigation scope and personal settings (S-362) and the full Agent Chat experience (S-364).
 cases:
   - S-362.1
   - S-362.2
@@ -11,18 +11,8 @@ cases:
   - S-362.7
   - S-362.8
   - S-362.9
-  - S-362.10
   - S-362.13
   - S-103.10
-  - S-363.1
-  - S-363.2
-  - S-363.3
-  - S-363.4
-  - S-363.5
-  - S-363.6
-  - S-363.7
-  - S-363.8
-  - S-363.9
   - S-364.1
   - S-364.2
   - S-364.3
@@ -65,7 +55,6 @@ cases:
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
-  fixtureConfig: playwright.marketplace-fixture.config.ts
   baseUrl: "http://127.0.0.1:5050"
   reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
 scenarios:
@@ -81,7 +70,6 @@ scenarios:
       - S-362.7
       - S-362.8
       - S-362.9
-      - S-362.10
       - S-362.13
       - S-103.10
     auth:
@@ -140,91 +128,6 @@ scenarios:
             - scenarios/default/cases/marketplace.spec.ts
             - --grep
             - '@S-362\.7\b'
-      - id: marketplace-sidebar-fixture-spec
-        name: Run Playwright Marketplace fixture sidebar filters and recent packages spec
-        cases:
-          - S-362.7
-        playwright:
-          command: "${{ vars.playwrightBin }}"
-          cwd: "${{ vars.studioE2ECwd }}"
-          mode: local
-          reportDir: "${{ vars.reportDir }}"
-          args:
-            - "--config=${{ vars.fixtureConfig }}"
-            - fixture-cases/marketplace.spec.ts
-            - --grep
-            - '@S-362\.7\b'
-      - id: navigation-pins-fixture-spec
-        name: Run Playwright personal navigation pins fixture spec
-        cases:
-          - S-362.10
-        playwright:
-          command: "${{ vars.playwrightBin }}"
-          cwd: "${{ vars.studioE2ECwd }}"
-          mode: local
-          reportDir: "${{ vars.reportDir }}"
-          args:
-            - "--config=${{ vars.fixtureConfig }}"
-            - fixture-cases/navigation-pins.spec.ts
-            - --grep
-            - '@S-362\.10\b'
-
-  - id: studio-plugin-contextual-panels
-    name: Verify plugin contextual panels, permissions, history, remote retry, dynamic panel fallback, and attention badge
-    cases:
-      - S-363.1
-      - S-363.2
-      - S-363.3
-      - S-363.4
-      - S-363.5
-      - S-363.6
-      - S-363.7
-      - S-363.8
-      - S-363.9
-    auth:
-      role: local-admin
-      mode: local
-    steps:
-      - id: verify-gateway-health
-        name: Confirm platform gateway health before running plugin contextual panel fixture specs
-        uses: steps/verify-health
-        with:
-          baseUrl: "${{ vars.baseUrl }}"
-      - id: plugin-navigation-fixture-spec
-        name: Run Playwright plugin contextual navigation, permissions, availability, retry, and attention fixture specs
-        cases:
-          - S-363.1
-          - S-363.2
-          - S-363.3
-          - S-363.4
-          - S-363.5
-          - S-363.6
-          - S-363.7
-          - S-363.9
-        playwright:
-          command: "${{ vars.playwrightBin }}"
-          cwd: "${{ vars.studioE2ECwd }}"
-          mode: local
-          reportDir: "${{ vars.reportDir }}"
-          args:
-            - "--config=${{ vars.fixtureConfig }}"
-            - fixture-cases/plugin-navigation.spec.ts
-            - --grep
-            - '@S-363\.(1|2|3|4|5|6|7|9)\b'
-      - id: dynamic-panel-fixture-spec
-        name: Run Playwright dynamic panel failure fallback fixture spec
-        cases:
-          - S-363.8
-        playwright:
-          command: "${{ vars.playwrightBin }}"
-          cwd: "${{ vars.studioE2ECwd }}"
-          mode: local
-          reportDir: "${{ vars.reportDir }}"
-          args:
-            - "--config=${{ vars.fixtureConfig }}"
-            - fixture-cases/dynamic-panel.spec.ts
-            - --grep
-            - '@S-363\.8\b'
 
   - id: studio-agent-chats
     name: Verify Agent Chat conversations, streaming, evidence, tool activity, controls, and composer commands
