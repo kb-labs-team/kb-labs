@@ -7,6 +7,7 @@ import { withUxErrorResponses } from './route-schema.js';
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { platform } from "@kb-labs/core-runtime";
 import {
+  redactSecretsOneWay,
   type ILogPersistence,
   type LogLevel,
   type LogQuery,
@@ -79,8 +80,13 @@ function isRecordAllowedInScope(record: LogRecord, scope: LogAccessScope): boole
       return false;
     }
   }
-  if (scope.secured && scope.tenantId && record.fields.tenantId !== undefined && record.fields.tenantId !== scope.tenantId) {
-    return false;
+  if (scope.secured) {
+    if (!scope.tenantId) {
+      return false;
+    }
+    if (typeof record.fields.tenantId !== "string" || record.fields.tenantId !== scope.tenantId) {
+      return false;
+    }
   }
   if (scope.secured && !scope.wildcard) {
     if (recordProjectId !== undefined || record.fields.logKind === "execution") {
@@ -142,6 +148,7 @@ type LogQuerySummary = {
   exact: boolean;
 };
 
+const MAX_LOG_QUERY_LIMIT = 1000;
 const SUMMARY_CACHE_MAX = 64;
 const SUMMARY_CACHE_TTL_MS = 10_000;
 const summaryCache = new Map<string, { summary: LogQuerySummary; expiresAt: number }>();
@@ -410,7 +417,7 @@ function buildLogSummaryPrompt(
     stackTraces?: boolean;
   },
 ): string {
-  let prompt = `You are analyzing application logs. User question: "${question}"\n\n`;
+  let prompt = `You are analyzing application logs. User question: "${redactSecretsOneWay(question)}"\n\n`;
 
   // Add statistics
   prompt += `Statistics:\n`;
@@ -426,7 +433,7 @@ function buildLogSummaryPrompt(
   if (stats.topErrors.length > 0) {
     prompt += `\nTop Errors:\n`;
     stats.topErrors.slice(0, 5).forEach((err: TopError, idx: number) => {
-      prompt += `${idx + 1}. "${err.message}" (${err.count} occurrences)\n`;
+      prompt += `${idx + 1}. "${redactSecretsOneWay(err.message)}" (${err.count} occurrences)\n`;
     });
   }
 
@@ -453,7 +460,7 @@ function buildLogSummaryPrompt(
       prompt += ` [${log.plugin}]`;
     }
 
-    prompt += `: ${log.msg || "(no message)"}\n`;
+    prompt += `: ${redactSecretsOneWay(log.msg || "(no message)")}\n`;
 
     if (includeContext.metadata && (log.traceId || log.executionId)) {
       if (log.traceId) {
@@ -467,9 +474,9 @@ function buildLogSummaryPrompt(
     const rawErr = log.err ?? log.error;
     if (includeContext.stackTraces && rawErr) {
       if (typeof rawErr === "string") {
-        prompt += `  error: ${rawErr}\n`;
+        prompt += `  error: ${redactSecretsOneWay(rawErr)}\n`;
       } else if (typeof rawErr === "object" && "stack" in rawErr && typeof rawErr.stack === "string") {
-        prompt += `  stack: ${rawErr.stack.split("\n").slice(0, 5).join("\n  ")}\n`;
+        prompt += `  stack: ${redactSecretsOneWay(rawErr.stack.split("\n").slice(0, 5).join("\n  "))}\n`;
       }
     }
   });
@@ -628,7 +635,7 @@ function generateFallbackSummary(
 
   summary += `Note: LLM summarization is not available. This is a basic statistical summary.`;
 
-  return summary;
+  return redactSecretsOneWay(summary);
 }
 
 /**
@@ -671,9 +678,13 @@ export async function registerLogRoutes(
       const scope = resolveLogAccessScope(request);
       try {
         // Parse numeric query params (Fastify doesn't parse them automatically)
-        const limit = request.query.limit
+        const rawLimit = request.query.limit
           ? parseInt(request.query.limit, 10)
           : 100;
+        const limit = Math.min(
+          Math.max(Number.isFinite(rawLimit) ? rawLimit : 100, 1),
+          MAX_LOG_QUERY_LIMIT,
+        );
         const offset = request.query.offset
           ? parseInt(request.query.offset, 10)
           : 0;
@@ -732,10 +743,16 @@ export async function registerLogRoutes(
             ? await platform.logs.search(request.query.search, { limit, offset, filters: query })
             : await platform.logs.query(query, { limit, offset });
           const needsDefensiveFilter = result.logs.some(
-            (raw) => !matchesRequestLogFilters(raw, levelSet, request.query),
+            (raw) =>
+              !isRecordAllowedInScope(raw, scope) ||
+              !matchesRequestLogFilters(raw, levelSet, request.query),
           );
           const matchedPage = needsDefensiveFilter
-            ? result.logs.filter((raw) => matchesRequestLogFilters(raw, levelSet, request.query))
+            ? result.logs.filter(
+                (raw) =>
+                  isRecordAllowedInScope(raw, scope) &&
+                  matchesRequestLogFilters(raw, levelSet, request.query),
+              )
             : result.logs;
 
           if (hasScopedPluginFilter && result.total === 0 && matchedPage.length === 0) {
@@ -1375,9 +1392,10 @@ export async function registerLogRoutes(
             stats.byPlugin[log.plugin] = (stats.byPlugin[log.plugin] || 0) + 1;
           }
 
-          // Track error & fatal messages
+          // Track error & fatal messages (redact secrets one-way before grouping/returning)
           if ((log.level === "error" || log.level === "fatal") && log.msg) {
-            errorMessages.set(log.msg, (errorMessages.get(log.msg) || 0) + 1);
+            const redactedMessage = redactSecretsOneWay(log.msg);
+            errorMessages.set(redactedMessage, (errorMessages.get(redactedMessage) || 0) + 1);
           }
         }
 
@@ -1438,7 +1456,7 @@ export async function registerLogRoutes(
                 "You are a technical log analysis assistant. Provide clear, actionable insights based on application logs.",
             });
 
-            aiSummary = response.content.trim();
+            aiSummary = redactSecretsOneWay(response.content.trim());
           } catch (error) {
             // Graceful degradation
             platform.logger.warn("LLM summarization failed, using fallback", {
@@ -1461,7 +1479,7 @@ export async function registerLogRoutes(
           ok: true,
           data: {
             summary: {
-              question: question || "General log summary",
+              question: question ? redactSecretsOneWay(question) : "General log summary",
               timeRange: stats.timeRange,
               total: stats.total,
               stats,
