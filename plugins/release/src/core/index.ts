@@ -30,5 +30,10 @@ export * from './train/index.js';
 export * from './versions-db.js';
 export * from './versions-sync.js';
 
+// Release Reliability Analytics ledger, classification & sync
+export * from './reliability-db.js';
+export * from './reliability-analytics.js';
+export * from './reliability-sync.js';
+
 // Independent Marketplace Registry publisher (`--target plugin:<id>` / `adapter:<id>`)
 export * from './marketplace-publisher.js';

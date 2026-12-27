@@ -352,6 +352,21 @@ export interface ReleaseTargetConfig {
   description?: string;
 }
 
+export interface ReleaseReliabilityWorkflowMapping {
+  /** Workflow filename or display name substring/exact match. */
+  workflow: string;
+  operation: 'plan' | 'build' | 'verify' | 'stage' | 'publish' | 'promote' | 'smoke' | 'rollback' | 'train' | 'unknown';
+  track: 'npm' | 'images' | 'binaries' | 'native' | 'marketplace' | 'platform' | 'other';
+  channel?: 'stable' | 'canary' | 'rc' | 'candidate' | 'unknown';
+}
+
+export interface ReleaseReliabilityConfig {
+  /** Optional GitHub repository (`owner/repo`) override for attempt-level sync. */
+  repository?: string;
+  /** Repo-agnostic workflow -> (operation, track, channel) mapping rules. */
+  workflowMappings?: ReleaseReliabilityWorkflowMapping[];
+}
+
 export interface ReleaseConfig {
   /** Default GitHub repository (`owner/repo`) for release metadata, PRs, and workflows. */
   repository?: string;
@@ -359,6 +374,8 @@ export interface ReleaseConfig {
   branding?: ReleaseBrandingConfig;
   /** Optional Control Plane overrides for any repository using `@kb-labs/release`. */
   controlPlane?: ReleaseControlPlaneConfig;
+  /** Optional Release Reliability Analytics overrides (repo-agnostic). */
+  reliability?: ReleaseReliabilityConfig;
   /** Optional declared release targets (platform, plugins, adapters, images, native). */
   targets?: ReleaseTargetConfig[];
   /** Registry for stable publishing and promotion. Default: 'https://registry.npmjs.org'. */

@@ -1,0 +1,940 @@
+/**
+ * Repo-agnostic ingestion & sync for the Release Reliability Analytics ledger.
+ *
+ * Sources:
+ *  - Native local `.kb/release/history/<scope>/<id>/report.json`
+ *  - Native local `.kb/release/trains/<trainId>/{manifest.json,checkpoint.json,rollbacks/*.json}`
+ *  - GitHub Actions attempt-level runs using `X-GitHub-Api-Version: 2026-03-10`
+ *
+ * ZERO hardcoded repository names, workflow filenames, or tracks.
+ * Repository resolves from: explicit arg -> plugin config -> `git remote get-url origin`.
+ * If `documentDatabase` is unavailable, returns `storageStatus: 'unavailable'`
+ * and `healthState: 'degraded'` without touching any file cache.
+ */
+
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import type {
+  ReliabilityChannel,
+  ReliabilitySyncResponse,
+  ReleaseAttemptOutcome,
+  ReleaseAttemptRecord,
+  ReleaseEventRecord,
+  ReleaseExecutionRecord,
+  ReleaseOperation,
+  ReleaseTrack,
+} from '../contracts/schema/reliability.schema.js';
+import { dirToScope } from '../shared/utils.js';
+import {
+  RELIABILITY_CLASSIFIER_VERSION,
+  classifyReliabilityFailure,
+  redactAndTruncateSummary,
+} from './reliability-analytics.js';
+import {
+  buildAttemptKey,
+  buildEventKey,
+  buildExecutionKey,
+  resolveReliabilityDb,
+  upsertReleaseAttempts,
+  upsertReleaseEvents,
+  upsertReleaseExecutions,
+  type ReliabilityStoreOptions,
+} from './reliability-db.js';
+import type { ReleaseConfig } from './types.js';
+
+const execFileAsync = promisify(execFile);
+
+export const GITHUB_REST_API_VERSION = '2026-03-10' as const;
+export const DEFAULT_RELIABILITY_SYNC_LIMIT = 60;
+
+export type GitExecFn = (args: string[], cwd: string) => Promise<string>;
+export type GhApiExecFn = (args: string[]) => Promise<string>;
+export type ReliabilityFetchFn = (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+export interface SyncReleaseReliabilityInput {
+  repo?: string;
+  scope?: string;
+  limit?: number;
+  config?: Pick<ReleaseConfig, 'repository' | 'controlPlane' | 'reliability'>;
+  fetchFn?: ReliabilityFetchFn;
+  execGit?: GitExecFn;
+  execGh?: GhApiExecFn;
+  now?: Date;
+}
+
+export function parseGitHubRepoFromRemoteUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  const url = rawUrl.trim();
+  // SSH scp-like: git@github.com:owner/repo(.git)
+  const sshScp = /^git@github\.com:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url);
+  if (sshScp?.[1]) {
+    return sshScp[1];
+  }
+  // SSH URL: ssh://git@github.com/owner/repo(.git)
+  const sshUrl = /^ssh:\/\/git@github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url);
+  if (sshUrl?.[1]) {
+    return sshUrl[1];
+  }
+  // HTTPS URL: https://github.com/owner/repo(.git)
+  const httpsUrl = /^https?:\/\/(?:[^@/]+@)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url);
+  if (httpsUrl?.[1]) {
+    return httpsUrl[1];
+  }
+  return null;
+}
+
+async function defaultExecGit(args: string[], cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    encoding: 'utf-8',
+    timeout: 10_000,
+  });
+  return stdout;
+}
+
+async function defaultExecGh(args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('gh', args, {
+    encoding: 'utf-8',
+    timeout: 30_000,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+export async function resolveReliabilityRepo(input: {
+  repoRoot: string;
+  explicitRepo?: string;
+  config?: Pick<ReleaseConfig, 'repository' | 'controlPlane' | 'reliability'>;
+  execGit?: GitExecFn;
+}): Promise<string | null> {
+  const candidate =
+    input.explicitRepo?.trim() ||
+    input.config?.reliability?.repository?.trim() ||
+    input.config?.controlPlane?.repository?.trim() ||
+    input.config?.repository?.trim();
+  if (candidate && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(candidate)) {
+    return candidate;
+  }
+
+  const execGit = input.execGit ?? defaultExecGit;
+  try {
+    const remoteUrl = await execGit(['remote', 'get-url', 'origin'], input.repoRoot);
+    return parseGitHubRepoFromRemoteUrl(remoteUrl);
+  } catch {
+    return null;
+  }
+}
+
+function inferOperation(text: string): ReleaseOperation {
+  const lower = text.toLowerCase();
+  if (/rollback/.test(lower)) { return 'rollback'; }
+  if (/smoke/.test(lower)) { return 'smoke'; }
+  if (/promote|deliver/.test(lower)) { return 'promote'; }
+  if (/publish|release/.test(lower)) { return 'publish'; }
+  if (/stage/.test(lower)) { return 'stage'; }
+  if (/verify|check|gate|validate/.test(lower)) { return 'verify'; }
+  if (/build|candidate/.test(lower)) { return 'build'; }
+  if (/plan/.test(lower)) { return 'plan'; }
+  if (/train/.test(lower)) { return 'train'; }
+  return 'unknown';
+}
+
+function inferTrack(text: string): ReleaseTrack {
+  const lower = text.toLowerCase();
+  if (/image|docker|container|ghcr/.test(lower)) { return 'images'; }
+  if (/native|macos|desktop|tauri|electron|dmg/.test(lower)) { return 'native'; }
+  if (/binar|cli-bin|goreleaser/.test(lower)) { return 'binaries'; }
+  if (/marketplace|plugin|extension/.test(lower)) { return 'marketplace'; }
+  if (/npm|package/.test(lower)) { return 'npm'; }
+  if (/platform|train/.test(lower)) { return 'platform'; }
+  return 'other';
+}
+
+function inferChannel(text: string): ReliabilityChannel {
+  const lower = text.toLowerCase();
+  if (/canary|next|alpha|beta/.test(lower)) { return 'canary'; }
+  if (/-rc\.|\brc\b/.test(lower)) { return 'rc'; }
+  if (/candidate/.test(lower)) { return 'candidate'; }
+  if (/stable|prod|latest|release/.test(lower)) { return 'stable'; }
+  return 'unknown';
+}
+
+function isReleaseRelatedWorkflow(
+  workflowName: string,
+  workflowPath: string,
+  config?: Pick<ReleaseConfig, 'reliability'>,
+): boolean {
+  const mappings = config?.reliability?.workflowMappings ?? [];
+  if (mappings.length > 0) {
+    const hay = `${workflowName} ${workflowPath}`.toLowerCase();
+    return mappings.some((m) => hay.includes(m.workflow.toLowerCase()));
+  }
+  return /release|publish|promote|deliver|canary|rollback|smoke|train/i.test(
+    `${workflowName} ${workflowPath}`,
+  );
+}
+
+function resolveWorkflowMeta(
+  workflowName: string,
+  workflowPath: string,
+  displayTitle: string,
+  config?: Pick<ReleaseConfig, 'reliability'>,
+): { operation: ReleaseOperation; track: ReleaseTrack; channel: ReliabilityChannel } {
+  const mappings = config?.reliability?.workflowMappings ?? [];
+  const hay = `${workflowName} ${workflowPath}`.toLowerCase();
+  const matched = mappings.find((m) => hay.includes(m.workflow.toLowerCase()));
+  if (matched) {
+    return {
+      operation: matched.operation,
+      track: matched.track,
+      channel: matched.channel ?? inferChannel(`${displayTitle} ${workflowName}`),
+    };
+  }
+  const combined = `${workflowName} ${workflowPath} ${displayTitle}`;
+  return {
+    operation: inferOperation(combined),
+    track: inferTrack(combined),
+    channel: inferChannel(combined),
+  };
+}
+
+function extractVersion(text: string | undefined): string | undefined {
+  if (!text) {
+    return undefined;
+  }
+  const match = /\b([0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?)\b/.exec(text);
+  return match?.[1];
+}
+
+function mapGhOutcome(status: string, conclusion: string | null | undefined): ReleaseAttemptOutcome {
+  if (status !== 'completed') {
+    return 'in_progress';
+  }
+  switch (conclusion) {
+    case 'success':
+      return 'success';
+    case 'failure':
+    case 'startup_failure':
+    case 'action_required':
+      return 'failure';
+    case 'cancelled':
+      return 'cancelled';
+    case 'timed_out':
+      return 'timed_out';
+    case 'skipped':
+    case 'neutral':
+      return 'skipped';
+    default:
+      return 'unknown';
+  }
+}
+
+function computeDurationMs(startIso: string | undefined, endIso: string | undefined): number | undefined {
+  if (!startIso || !endIso) {
+    return undefined;
+  }
+  const s = Date.parse(startIso);
+  const e = Date.parse(endIso);
+  if (Number.isNaN(s) || Number.isNaN(e) || e < s) {
+    return undefined;
+  }
+  return e - s;
+}
+
+interface CollectorBundle {
+  executions: ReleaseExecutionRecord[];
+  attempts: ReleaseAttemptRecord[];
+  events: ReleaseEventRecord[];
+  warnings: string[];
+}
+
+interface LocalReportShape {
+  ts?: string;
+  scope?: string;
+  stage?: string;
+  plan?: { channel?: string; flow?: string };
+  result?: {
+    ok?: boolean;
+    version?: string;
+    timingMs?: number;
+    errors?: string[];
+  };
+}
+
+function collectLocalHistory(
+  repoRoot: string,
+  projectScope: string | undefined,
+  repoLabel: string,
+  syncedAt: string,
+): CollectorBundle {
+  const bundle: CollectorBundle = { executions: [], attempts: [], events: [], warnings: [] };
+  const historyDir = join(repoRoot, '.kb', 'release', 'history');
+  if (!existsSync(historyDir)) {
+    return bundle;
+  }
+
+  try {
+    const scopeDirs = readdirSync(historyDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+    for (const scopeEntry of scopeDirs) {
+      const scope = dirToScope(scopeEntry.name);
+      if (projectScope && scope !== projectScope) {
+        continue;
+      }
+      const scopePath = join(historyDir, scopeEntry.name);
+      const releaseDirs = readdirSync(scopePath, { withFileTypes: true }).filter((d) => d.isDirectory());
+      for (const relEntry of releaseDirs) {
+        const reportPath = join(scopePath, relEntry.name, 'report.json');
+        if (!existsSync(reportPath)) {
+          continue;
+        }
+        try {
+          const report = JSON.parse(readFileSync(reportPath, 'utf-8')) as LocalReportShape;
+          const startedAt = typeof report.ts === 'string' ? report.ts : syncedAt;
+          const durationMs =
+            typeof report.result?.timingMs === 'number' && Number.isFinite(report.result.timingMs) && report.result.timingMs >= 0
+              ? report.result.timingMs
+              : undefined;
+          const completedAt =
+            durationMs !== undefined
+              ? new Date(Date.parse(startedAt) + durationMs).toISOString()
+              : startedAt;
+          const ok = Boolean(report.result?.ok);
+          const outcome: ReleaseAttemptOutcome = ok ? 'success' : 'failure';
+          const stageLower = (report.stage ?? '').toLowerCase();
+          const isRollback = stageLower === 'rollback';
+          const operation: ReleaseOperation = isRollback
+            ? 'rollback'
+            : stageLower === 'verifying' || stageLower === 'checking'
+              ? 'verify'
+              : stageLower === 'planning'
+                ? 'plan'
+                : 'publish';
+          const channel = inferChannel(report.plan?.channel ?? report.result?.version ?? '');
+          const errorText = report.result?.errors?.filter(Boolean).join('; ');
+          const classification = !ok
+            ? classifyReliabilityFailure({ error: errorText || `Local release failed at stage ${report.stage ?? 'unknown'}` })
+            : undefined;
+
+          const executionId = buildExecutionKey({
+            projectScope: report.scope || scope,
+            provider: 'local',
+            repo: repoLabel,
+            externalRunId: relEntry.name,
+          });
+          const attemptId = buildAttemptKey({
+            projectScope: report.scope || scope,
+            provider: 'local',
+            repo: repoLabel,
+            externalRunId: relEntry.name,
+            attempt: 1,
+          });
+
+          bundle.executions.push({
+            executionId,
+            projectScope: report.scope || scope,
+            provider: 'local',
+            repo: repoLabel,
+            externalRunId: relEntry.name,
+            workflow: report.plan?.flow ? `local:${report.plan.flow}` : 'local:release',
+            operation,
+            track: inferTrack(report.plan?.flow ?? 'npm'),
+            channel,
+            ...(report.result?.version ? { version: report.result.version } : {}),
+            startedAt,
+            completedAt,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            attemptCount: 1,
+            firstAttemptOutcome: outcome,
+            finalOutcome: outcome,
+            recoveredOnRetry: false,
+            isRollback,
+            ...(classification ? { failureClass: classification.failureClass, failureSummary: classification.summary } : {}),
+            syncedAt,
+          });
+
+          bundle.attempts.push({
+            attemptId,
+            executionId,
+            projectScope: report.scope || scope,
+            provider: 'local',
+            repo: repoLabel,
+            externalRunId: relEntry.name,
+            attempt: 1,
+            status: 'completed',
+            outcome,
+            startedAt,
+            completedAt,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(classification
+              ? {
+                  failureClass: classification.failureClass,
+                  failureRule: classification.rule,
+                  failureSummary: classification.summary,
+                }
+              : {}),
+            classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+            syncedAt,
+          });
+
+          bundle.events.push({
+            eventId: buildEventKey({
+              projectScope: report.scope || scope,
+              provider: 'local',
+              repo: repoLabel,
+              externalRunId: relEntry.name,
+              attempt: 1,
+              kind: ok ? 'succeeded' : 'failed',
+              occurredAt: completedAt,
+            }),
+            executionId,
+            projectScope: report.scope || scope,
+            provider: 'local',
+            repo: repoLabel,
+            externalRunId: relEntry.name,
+            attempt: 1,
+            kind: ok ? 'succeeded' : 'failed',
+            occurredAt: completedAt,
+            summary: redactAndTruncateSummary(
+              ok
+                ? `Local release ${report.result?.version ?? relEntry.name} completed`
+                : classification?.summary || 'Local release failed',
+            ),
+            syncedAt,
+          });
+        } catch {
+          bundle.warnings.push(`Skipped unreadable local release report: ${relEntry.name}`);
+        }
+      }
+    }
+  } catch (err) {
+    bundle.warnings.push(`Local history scan failed: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`);
+  }
+
+  return bundle;
+}
+
+interface TrainManifestShape {
+  trainId?: string;
+  channel?: string;
+  version?: string;
+  commit?: string;
+  state?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface TrainRollbackShape {
+  receiptId?: string;
+  reason?: string;
+  rolledBackAt?: string;
+}
+
+function collectLocalTrains(
+  repoRoot: string,
+  projectScope: string,
+  repoLabel: string,
+  syncedAt: string,
+): CollectorBundle {
+  const bundle: CollectorBundle = { executions: [], attempts: [], events: [], warnings: [] };
+  const trainsDir = join(repoRoot, '.kb', 'release', 'trains');
+  if (!existsSync(trainsDir)) {
+    return bundle;
+  }
+
+  try {
+    const entries = readdirSync(trainsDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+    for (const entry of entries) {
+      const manifestPath = join(trainsDir, entry.name, 'manifest.json');
+      if (!existsSync(manifestPath)) {
+        continue;
+      }
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as TrainManifestShape;
+        const trainId = manifest.trainId || entry.name;
+        const startedAt = manifest.createdAt || manifest.updatedAt || syncedAt;
+        const completedAt = manifest.updatedAt || startedAt;
+        const durationMs = computeDurationMs(startedAt, completedAt);
+        const state = manifest.state || 'unknown';
+
+        const rollbacksDir = join(trainsDir, entry.name, 'rollbacks');
+        const rollbackReceipts: TrainRollbackShape[] = [];
+        if (existsSync(rollbacksDir)) {
+          for (const f of readdirSync(rollbacksDir).filter((name) => name.endsWith('.json')).sort()) {
+            try {
+              rollbackReceipts.push(
+                JSON.parse(readFileSync(join(rollbacksDir, f), 'utf-8')) as TrainRollbackShape,
+              );
+            } catch {
+              // Skip unreadable rollback receipt
+            }
+          }
+        }
+
+        const isRollback = state === 'rolled-back' || rollbackReceipts.length > 0;
+        const outcome: ReleaseAttemptOutcome =
+          state === 'promoted' || state === 'completed'
+            ? 'success'
+            : state === 'failed'
+              ? 'failure'
+              : state === 'rolled-back'
+                ? 'success'
+                : state === 'running'
+                  ? 'in_progress'
+                  : 'unknown';
+
+        const executionId = buildExecutionKey({
+          projectScope,
+          provider: 'local',
+          repo: repoLabel,
+          externalRunId: trainId,
+        });
+        const attemptId = buildAttemptKey({
+          projectScope,
+          provider: 'local',
+          repo: repoLabel,
+          externalRunId: trainId,
+          attempt: 1,
+        });
+
+        const latestRollback = rollbackReceipts[rollbackReceipts.length - 1];
+        const summary = isRollback
+          ? redactAndTruncateSummary(latestRollback?.reason ? `Rollback: ${latestRollback.reason}` : `Release train ${trainId} rolled back`)
+          : undefined;
+
+        bundle.executions.push({
+          executionId,
+          projectScope,
+          provider: 'local',
+          repo: repoLabel,
+          externalRunId: trainId,
+          workflow: 'local:release-train',
+          operation: isRollback ? 'rollback' : 'train',
+          track: 'platform',
+          channel: inferChannel(manifest.channel ?? manifest.version ?? ''),
+          ...(manifest.version ? { version: manifest.version } : {}),
+          ...(manifest.commit && manifest.commit.length >= 7 ? { commitSha: manifest.commit } : {}),
+          startedAt,
+          completedAt,
+          ...(durationMs !== undefined ? { durationMs } : {}),
+          attemptCount: 1,
+          firstAttemptOutcome: outcome,
+          finalOutcome: outcome,
+          recoveredOnRetry: false,
+          isRollback,
+          ...(state === 'failed' ? { failureClass: 'unknown' as const, failureSummary: `Train ${trainId} failed` } : {}),
+          ...(isRollback && summary ? { failureSummary: summary } : {}),
+          syncedAt,
+        });
+
+        bundle.attempts.push({
+          attemptId,
+          executionId,
+          projectScope,
+          provider: 'local',
+          repo: repoLabel,
+          externalRunId: trainId,
+          attempt: 1,
+          status: outcome === 'in_progress' ? 'in_progress' : 'completed',
+          outcome,
+          startedAt,
+          completedAt,
+          ...(durationMs !== undefined ? { durationMs } : {}),
+          ...(isRollback && summary ? { failureSummary: summary } : {}),
+          classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+          syncedAt,
+        });
+
+        if (isRollback) {
+          const occurredAt = latestRollback?.rolledBackAt || completedAt;
+          bundle.events.push({
+            eventId: buildEventKey({
+              projectScope,
+              provider: 'local',
+              repo: repoLabel,
+              externalRunId: trainId,
+              attempt: 1,
+              kind: 'rollback_recorded',
+              occurredAt,
+            }),
+            executionId,
+            projectScope,
+            provider: 'local',
+            repo: repoLabel,
+            externalRunId: trainId,
+            attempt: 1,
+            kind: 'rollback_recorded',
+            occurredAt,
+            summary: summary || `Rollback recorded for ${trainId}`,
+            syncedAt,
+          });
+        }
+      } catch {
+        bundle.warnings.push(`Skipped unreadable local train manifest: ${entry.name}`);
+      }
+    }
+  } catch (err) {
+    bundle.warnings.push(`Local train scan failed: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`);
+  }
+
+  return bundle;
+}
+
+interface GhApiRunItem {
+  id: number;
+  name?: string;
+  path?: string;
+  status: string;
+  conclusion: string | null;
+  run_attempt?: number;
+  head_sha?: string;
+  display_title?: string;
+  html_url?: string;
+  created_at: string;
+  run_started_at?: string;
+  updated_at?: string;
+}
+
+async function fetchGitHubJson<T>(
+  path: string,
+  opts: { fetchFn?: ReliabilityFetchFn; execGh?: GhApiExecFn },
+): Promise<T> {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (opts.fetchFn || token) {
+    const fetchImpl = opts.fetchFn ?? fetch;
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': GITHUB_REST_API_VERSION,
+    };
+    if (token && !opts.fetchFn) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetchImpl(`https://api.github.com${path}`, { headers });
+    if (!res.ok) {
+      throw new Error(`GitHub API HTTP ${res.status} for ${path}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  const execGh = opts.execGh ?? defaultExecGh;
+  const raw = await execGh([
+    'api',
+    '-H',
+    'Accept: application/vnd.github+json',
+    '-H',
+    `X-GitHub-Api-Version: ${GITHUB_REST_API_VERSION}`,
+    path,
+  ]);
+  return JSON.parse(raw) as T;
+}
+
+async function collectGitHubActionsAttempts(input: {
+  repo: string;
+  projectScope: string;
+  limit: number;
+  syncedAt: string;
+  config?: Pick<ReleaseConfig, 'reliability'>;
+  fetchFn?: ReliabilityFetchFn;
+  execGh?: GhApiExecFn;
+}): Promise<CollectorBundle> {
+  const bundle: CollectorBundle = { executions: [], attempts: [], events: [], warnings: [] };
+  const perPage = Math.max(1, Math.min(100, input.limit));
+
+  let runs: GhApiRunItem[] = [];
+  try {
+    const payload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
+      `/repos/${input.repo}/actions/runs?per_page=${perPage}`,
+      { fetchFn: input.fetchFn, execGh: input.execGh },
+    );
+    runs = Array.isArray(payload.workflow_runs) ? payload.workflow_runs : [];
+  } catch (err) {
+    bundle.warnings.push(
+      `GitHub Actions runs fetch failed: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+    );
+    return bundle;
+  }
+
+  const matchingRuns = runs.filter((run) =>
+    isReleaseRelatedWorkflow(run.name ?? '', run.path ?? '', input.config),
+  );
+
+  for (const run of matchingRuns) {
+    const externalRunId = String(run.id);
+    const workflowName = run.name ?? run.path ?? 'workflow';
+    const workflowPath = run.path ?? '';
+    const displayTitle = run.display_title ?? workflowName;
+    const meta = resolveWorkflowMeta(workflowName, workflowPath, displayTitle, input.config);
+    const version = extractVersion(displayTitle);
+    const maxAttempt = Math.max(1, run.run_attempt ?? 1);
+
+    let attemptItems: GhApiRunItem[] = [run];
+    if (maxAttempt > 1) {
+      try {
+        const attemptsPayload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
+          `/repos/${input.repo}/actions/runs/${externalRunId}/attempts`,
+          { fetchFn: input.fetchFn, execGh: input.execGh },
+        );
+        if (Array.isArray(attemptsPayload.workflow_runs) && attemptsPayload.workflow_runs.length > 0) {
+          attemptItems = [...attemptsPayload.workflow_runs].sort(
+            (a, b) => (a.run_attempt ?? 1) - (b.run_attempt ?? 1),
+          );
+        }
+      } catch (err) {
+        bundle.warnings.push(
+          `Could not fetch attempts for run ${externalRunId}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+        );
+      }
+    }
+
+    const executionId = buildExecutionKey({
+      projectScope: input.projectScope,
+      provider: 'github-actions',
+      repo: input.repo,
+      externalRunId,
+    });
+
+    const normalizedAttempts: ReleaseAttemptRecord[] = attemptItems.map((att, idx) => {
+      const attemptNum = att.run_attempt ?? idx + 1;
+      const outcome = mapGhOutcome(att.status, att.conclusion);
+      const startedAt = att.run_started_at || att.created_at || run.created_at;
+      const completedAt = att.status === 'completed' ? att.updated_at || startedAt : undefined;
+      const durationMs = computeDurationMs(startedAt, completedAt);
+      const failed = outcome === 'failure' || outcome === 'timed_out' || outcome === 'cancelled';
+      const classification = failed
+        ? classifyReliabilityFailure({
+            error:
+              outcome === 'timed_out'
+                ? `Workflow timed out (${workflowName}, attempt ${attemptNum})`
+                : `Workflow ${outcome} (${workflowName}, attempt ${attemptNum})`,
+          })
+        : undefined;
+
+      return {
+        attemptId: buildAttemptKey({
+          projectScope: input.projectScope,
+          provider: 'github-actions',
+          repo: input.repo,
+          externalRunId,
+          attempt: attemptNum,
+        }),
+        executionId,
+        projectScope: input.projectScope,
+        provider: 'github-actions',
+        repo: input.repo,
+        externalRunId,
+        attempt: attemptNum,
+        status: att.status,
+        outcome,
+        startedAt,
+        ...(completedAt ? { completedAt } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(att.html_url ? { runUrl: att.html_url } : {}),
+        ...(classification
+          ? {
+              failureClass: classification.failureClass,
+              failureRule: classification.rule,
+              failureSummary: classification.summary,
+            }
+          : {}),
+        classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+        syncedAt: input.syncedAt,
+      };
+    });
+
+    const firstAttempt = normalizedAttempts[0]!;
+    const finalAttempt = normalizedAttempts[normalizedAttempts.length - 1]!;
+    const firstFailed =
+      firstAttempt.outcome === 'failure' ||
+      firstAttempt.outcome === 'timed_out' ||
+      firstAttempt.outcome === 'cancelled';
+    const recoveredOnRetry =
+      normalizedAttempts.length > 1 && firstFailed && finalAttempt.outcome === 'success';
+    const totalDurationMs = computeDurationMs(firstAttempt.startedAt, finalAttempt.completedAt);
+    const failedAttemptForClass = normalizedAttempts.find((a) => Boolean(a.failureClass));
+
+    bundle.executions.push({
+      executionId,
+      projectScope: input.projectScope,
+      provider: 'github-actions',
+      repo: input.repo,
+      externalRunId,
+      workflow: workflowName,
+      operation: meta.operation,
+      track: meta.track,
+      channel: meta.channel,
+      ...(version ? { version } : {}),
+      ...(run.head_sha && run.head_sha.length >= 7 ? { commitSha: run.head_sha } : {}),
+      ...(run.html_url ? { runUrl: run.html_url } : {}),
+      startedAt: firstAttempt.startedAt,
+      ...(finalAttempt.completedAt ? { completedAt: finalAttempt.completedAt } : {}),
+      ...(totalDurationMs !== undefined ? { durationMs: totalDurationMs } : {}),
+      attemptCount: normalizedAttempts.length,
+      firstAttemptOutcome: firstAttempt.outcome,
+      finalOutcome: finalAttempt.outcome,
+      recoveredOnRetry,
+      isRollback: meta.operation === 'rollback',
+      ...(failedAttemptForClass?.failureClass ? { failureClass: failedAttemptForClass.failureClass } : {}),
+      ...(failedAttemptForClass?.failureSummary ? { failureSummary: failedAttemptForClass.failureSummary } : {}),
+      syncedAt: input.syncedAt,
+    });
+
+    bundle.attempts.push(...normalizedAttempts);
+
+    for (const att of normalizedAttempts) {
+      if (att.attempt > 1) {
+        bundle.events.push({
+          eventId: buildEventKey({
+            projectScope: input.projectScope,
+            provider: 'github-actions',
+            repo: input.repo,
+            externalRunId,
+            attempt: att.attempt,
+            kind: 'retried',
+            occurredAt: att.startedAt,
+          }),
+          executionId,
+          projectScope: input.projectScope,
+          provider: 'github-actions',
+          repo: input.repo,
+          externalRunId,
+          attempt: att.attempt,
+          kind: 'retried',
+          occurredAt: att.startedAt,
+          summary: redactAndTruncateSummary(`Retry attempt #${att.attempt} started for ${workflowName}`),
+          syncedAt: input.syncedAt,
+        });
+      }
+      if (att.outcome === 'failure' || att.outcome === 'timed_out' || att.outcome === 'cancelled') {
+        const occurredAt = att.completedAt || att.startedAt;
+        const kind = att.attempt < normalizedAttempts.length ? 'attempt_failed' : att.outcome === 'cancelled' ? 'cancelled' : 'failed';
+        bundle.events.push({
+          eventId: buildEventKey({
+            projectScope: input.projectScope,
+            provider: 'github-actions',
+            repo: input.repo,
+            externalRunId,
+            attempt: att.attempt,
+            kind,
+            occurredAt,
+          }),
+          executionId,
+          projectScope: input.projectScope,
+          provider: 'github-actions',
+          repo: input.repo,
+          externalRunId,
+          attempt: att.attempt,
+          kind,
+          occurredAt,
+          summary: redactAndTruncateSummary(att.failureSummary || `Attempt #${att.attempt} ${att.outcome}`),
+          syncedAt: input.syncedAt,
+        });
+      } else if (att.outcome === 'success' && att.completedAt) {
+        bundle.events.push({
+          eventId: buildEventKey({
+            projectScope: input.projectScope,
+            provider: 'github-actions',
+            repo: input.repo,
+            externalRunId,
+            attempt: att.attempt,
+            kind: 'succeeded',
+            occurredAt: att.completedAt,
+          }),
+          executionId,
+          projectScope: input.projectScope,
+          provider: 'github-actions',
+          repo: input.repo,
+          externalRunId,
+          attempt: att.attempt,
+          kind: 'succeeded',
+          occurredAt: att.completedAt,
+          summary: redactAndTruncateSummary(
+            att.attempt > 1
+              ? `Recovered on attempt #${att.attempt}`
+              : `Completed on first attempt`,
+          ),
+          syncedAt: input.syncedAt,
+        });
+      }
+    }
+  }
+
+  return bundle;
+}
+
+export async function syncReleaseReliability(
+  input: SyncReleaseReliabilityInput,
+  storeOpts: ReliabilityStoreOptions,
+): Promise<ReliabilitySyncResponse> {
+  const syncedAt = (input.now ?? new Date()).toISOString();
+  const projectScope = input.scope ?? 'root';
+  const resolvedRepo = await resolveReliabilityRepo({
+    repoRoot: storeOpts.repoRoot,
+    explicitRepo: input.repo,
+    config: input.config,
+    execGit: input.execGit,
+  });
+
+  // Fail-honest: never fall back to registry-cache.json when documentDatabase is absent.
+  const db = resolveReliabilityDb(storeOpts);
+  if (!db) {
+    return {
+      ok: false,
+      storageStatus: 'unavailable',
+      healthState: 'degraded',
+      syncedAt,
+      repo: resolvedRepo,
+      executionsSynced: 0,
+      attemptsSynced: 0,
+      eventsSynced: 0,
+      warnings: [
+        'documentDatabase is unavailable; reliability ledger was not persisted and no file-cache fallback was used.',
+      ],
+    };
+  }
+
+  const repoLabel = resolvedRepo ?? 'local';
+  const localHistory = collectLocalHistory(storeOpts.repoRoot, input.scope, repoLabel, syncedAt);
+  const localTrains = collectLocalTrains(storeOpts.repoRoot, projectScope, repoLabel, syncedAt);
+  const warnings = [...localHistory.warnings, ...localTrains.warnings];
+
+  let ghBundle: CollectorBundle = { executions: [], attempts: [], events: [], warnings: [] };
+  if (resolvedRepo) {
+    ghBundle = await collectGitHubActionsAttempts({
+      repo: resolvedRepo,
+      projectScope,
+      limit: input.limit ?? DEFAULT_RELIABILITY_SYNC_LIMIT,
+      syncedAt,
+      config: input.config,
+      fetchFn: input.fetchFn,
+      execGh: input.execGh,
+    });
+    warnings.push(...ghBundle.warnings);
+  } else {
+    warnings.push('No GitHub repository configured or detected from git origin; synced local release artifacts only.');
+  }
+
+  const allExecutions = [...localHistory.executions, ...localTrains.executions, ...ghBundle.executions];
+  const allAttempts = [...localHistory.attempts, ...localTrains.attempts, ...ghBundle.attempts];
+  const allEvents = [...localHistory.events, ...localTrains.events, ...ghBundle.events];
+
+  const [execRes, attRes, evtRes] = await Promise.all([
+    upsertReleaseExecutions(storeOpts, allExecutions),
+    upsertReleaseAttempts(storeOpts, allAttempts),
+    upsertReleaseEvents(storeOpts, allEvents),
+  ]);
+
+  return {
+    ok: true,
+    storageStatus: 'available',
+    healthState: execRes.count < 5 ? 'insufficient-data' : 'ok',
+    syncedAt,
+    repo: resolvedRepo,
+    executionsSynced: execRes.count,
+    attemptsSynced: attRes.count,
+    eventsSynced: evtRes.count,
+    warnings,
+  };
+}

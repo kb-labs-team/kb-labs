@@ -40,6 +40,7 @@ import type {
   GitTimelineResponse,
   HistoryChangelogResponse,
   HistoryResponse,
+  ReliabilityAnalyticsResponse,
   ReleaseScopeInfo,
   StatusResponse,
   TrainStatusResponse,
@@ -47,6 +48,7 @@ import type {
 } from '../../contracts/index.js';
 import { readPersistedTrainId } from './train/train-logic';
 import { ReleaseDetailDrawer } from './ReleaseDetailDrawer';
+import { resolveOverviewHealthSummary } from './reliability-logic';
 import {
   channelSemanticVariant,
   deriveChannelSlots,
@@ -83,6 +85,7 @@ interface OverviewTabProps {
   onPrepareRelease: () => void;
   onOpenTrainApproval: (trainId: string) => void;
   onOpenPromote: (version: string) => void;
+  onViewReliability: () => void;
 }
 
 function ReleaseInlinePreview({
@@ -148,6 +151,7 @@ export function OverviewTab({
   onPrepareRelease,
   onOpenTrainApproval,
   onOpenPromote,
+  onViewReliability,
 }: OverviewTabProps) {
   const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams] = useSearchParams();
@@ -202,6 +206,16 @@ export function OverviewTab({
 
   const { data: versionsData, refetch: refetchVersions } = useData<VersionsListResponse>(
     '/v1/plugins/release/versions',
+  );
+
+  const { data: reliabilityData } = useData<ReliabilityAnalyticsResponse>(
+    '/v1/plugins/release/reliability?window=30d&limit=1',
+    { retry: false, staleTime: 60_000 },
+  );
+
+  const reliabilitySummary = React.useMemo(
+    () => resolveOverviewHealthSummary(reliabilityData),
+    [reliabilityData],
   );
 
   const { data: activeTrainData, refetch: refetchTrain } = useData<TrainStatusResponse>(trainUrl, {
@@ -661,6 +675,80 @@ export function OverviewTab({
           </div>
         ))}
       </section>
+
+      {/* Tier 2: 1-line calm reliability health strip (no composite score) */}
+      {reliabilitySummary && (
+        <div
+          className="kb-rel-health-strip"
+          role="region"
+          aria-label={t('page.tabs.reliability', undefined, 'Reliability')}
+        >
+          <div className="kb-rel-health-strip-main">
+            {reliabilitySummary.kind === 'degraded' ? (
+              <>
+                <UIStatusMark
+                  tone="warning"
+                  label={t('reliability.health.degraded', undefined, 'Storage unavailable')}
+                />
+                <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                <span className="kb-rel-health-strip-muted">
+                  {t('reliability.health.degradedHint', undefined, 'Reliability history requires documentDatabase')}
+                </span>
+              </>
+            ) : reliabilitySummary.kind === 'insufficient-data' ? (
+              <>
+                <UIStatusMark
+                  tone="default"
+                  muted
+                  label={t(
+                    'reliability.health.insufficient',
+                    { count: reliabilitySummary.sampleSize },
+                    `Insufficient data (n=${reliabilitySummary.sampleSize})`,
+                  )}
+                />
+                {reliabilitySummary.stale && (
+                  <>
+                    <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                    <span className="kb-rel-health-strip-muted">
+                      {t('reliability.health.stale', undefined, 'Stale')}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <UIStatusMark
+                  tone={reliabilitySummary.stale ? 'warning' : 'success'}
+                  label={t(
+                    'reliability.health.firstPass',
+                    { value: reliabilitySummary.firstPassText },
+                    `First-pass ${reliabilitySummary.firstPassText}`,
+                  )}
+                />
+                <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                <span>
+                  {t(
+                    'reliability.health.retryRecovery',
+                    { value: reliabilitySummary.retryRecoveryText },
+                    `Retry recovery ${reliabilitySummary.retryRecoveryText}`,
+                  )}
+                </span>
+                <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                <span>
+                  {t(
+                    'reliability.health.rollbacks',
+                    { count: reliabilitySummary.rollbackCount },
+                    `Rollbacks ${reliabilitySummary.rollbackCount}`,
+                  )}
+                </span>
+              </>
+            )}
+          </div>
+          <UIButton variant="text" size="small" onClick={onViewReliability}>
+            {t('reliability.health.viewDetails', undefined, 'Reliability')} →
+          </UIButton>
+        </div>
+      )}
 
       {/* Tier 3: Continuous Release Timeline & Product Changelog Viewer */}
       <section className="kb-rel-surface" aria-label={t('timeline.title', undefined, 'Release history')}>

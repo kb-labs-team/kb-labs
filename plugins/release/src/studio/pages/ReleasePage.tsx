@@ -29,6 +29,7 @@ import { ReleaseStepper } from '../components/ReleaseStepper';
 import { ReleaseTrainStepper } from '../components/train/ReleaseTrainStepper';
 import { OverviewTab } from '../components/OverviewTab';
 import { VersionsTab } from '../components/VersionsTab';
+import { ReliabilityTab } from '../components/ReliabilityTab';
 import { resolveDisplayCurrentVersion, resolveReleaseTab, type ReleasePageTab } from '../components/release-ui-logic';
 import type { ScopesResponse, VersionsListResponse } from '../../contracts/index.js';
 import './ReleasePage.css';
@@ -153,6 +154,7 @@ function ReleasePage() {
               onPrepareRelease={goToPrepare}
               onOpenTrainApproval={goToTrainApproval}
               onOpenPromote={goToPromote}
+              onViewReliability={() => setActiveTab('reliability')}
             />
           ),
         },
@@ -160,6 +162,11 @@ function ReleasePage() {
           key: 'versions',
           label: t('page.tabs.versions', undefined, 'Versions'),
           children: <VersionsTab />,
+        },
+        {
+          key: 'reliability',
+          label: t('page.tabs.reliability', undefined, 'Reliability'),
+          children: <ReliabilityTab />,
         },
         {
           key: 'prepare',

@@ -17,7 +17,7 @@ import type {
   TrainStatusResponse,
 } from '../../contracts/index.js';
 
-export type ReleasePageTab = 'overview' | 'versions' | 'prepare';
+export type ReleasePageTab = 'overview' | 'versions' | 'reliability' | 'prepare';
 export type TimelineChannelFilter = 'all' | 'stable' | 'canary' | 'other';
 export type ReleaseCompatibility = 'compatible' | 'breaking-migration' | 'unknown';
 
@@ -108,6 +108,9 @@ export interface PendingApprovalBannerData {
 export function resolveReleaseTab(tabParam: string | null | undefined): ReleasePageTab {
   if (tabParam === 'versions') {
     return 'versions';
+  }
+  if (tabParam === 'reliability') {
+    return 'reliability';
   }
   if (tabParam === 'prepare' || tabParam === 'flow') {
     return 'prepare';

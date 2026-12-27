@@ -1,0 +1,241 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { createInMemoryReleaseDb } from './helpers/in-memory-db.js';
+import {
+  parseGitHubRepoFromRemoteUrl,
+  resolveReliabilityRepo,
+  syncReleaseReliability,
+} from '../../src/core/reliability-sync.js';
+import { listReliabilityLedger } from '../../src/core/reliability-db.js';
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function makeTempRoot(): string {
+  const root = join(tmpdir(), `kb-rel-sync-${randomBytes(4).toString('hex')}`);
+  tempDirs.push(root);
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+
+describe('reliability-sync (S-461.2, S-461.4)', () => {
+  // case: S-461.4
+  it('parses generic GitHub owner/repo URLs without hardcoded defaults', async () => {
+    expect(parseGitHubRepoFromRemoteUrl('git@github.com:acme/widget-app.git')).toBe('acme/widget-app');
+    expect(parseGitHubRepoFromRemoteUrl('https://github.com/acme/widget-app.git')).toBe('acme/widget-app');
+    expect(parseGitHubRepoFromRemoteUrl('https://github.com/acme/widget-app')).toBe('acme/widget-app');
+    expect(parseGitHubRepoFromRemoteUrl('https://gitlab.example.com/org/repo.git')).toBeNull();
+
+    const detected = await resolveReliabilityRepo({
+      repoRoot: '/tmp/nonexistent',
+      config: { repository: 'org-from-config/my-app' },
+    });
+    expect(detected).toBe('org-from-config/my-app');
+
+    const fromRemote = await resolveReliabilityRepo({
+      repoRoot: '/tmp/nonexistent',
+      config: {},
+      execGit: async () => 'git@github.com:foreign-org/foreign-repo.git\n',
+    });
+    expect(fromRemote).toBe('foreign-org/foreign-repo');
+
+    const none = await resolveReliabilityRepo({
+      repoRoot: '/tmp/nonexistent',
+      config: {},
+      execGit: async () => {
+        throw new Error('no origin');
+      },
+    });
+    expect(none).toBeNull();
+  });
+
+  // case: S-461.4
+  it('ingests local history/trains and GitHub Actions attempts with X-GitHub-Api-Version: 2026-03-10', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+
+    // Seed local history report with secret that must be redacted
+    const histDir = join(repoRoot, '.kb/release/history/root/rel-001');
+    mkdirSync(histDir, { recursive: true });
+    const fakeNpm = `npm_${'1'.repeat(24)}`;
+    writeFileSync(
+      join(histDir, 'report.json'),
+      JSON.stringify({
+        ts: '2026-12-26T09:00:00.000Z',
+        scope: 'root',
+        stage: 'publishing',
+        plan: { channel: 'canary' },
+        result: {
+          ok: false,
+          version: '2.0.0-canary.1',
+          timingMs: 42_000,
+          errors: [`Publish failed with ${fakeNpm}`],
+        },
+      }),
+    );
+
+    // Seed local train with rollback receipt
+    const trainDir = join(repoRoot, '.kb/release/trains/train-abc');
+    mkdirSync(join(trainDir, 'rollbacks'), { recursive: true });
+    writeFileSync(
+      join(trainDir, 'manifest.json'),
+      JSON.stringify({
+        schema: 'kb.release-train/1',
+        trainId: 'train-abc',
+        channel: 'stable',
+        version: '2.0.0',
+        commit: 'a'.repeat(40),
+        state: 'rolled-back',
+        createdAt: '2026-12-25T10:00:00.000Z',
+        updatedAt: '2026-12-25T10:20:00.000Z',
+      }),
+    );
+    writeFileSync(
+      join(trainDir, 'rollbacks/rb-1.json'),
+      JSON.stringify({
+        schema: 'kb.release-train-rollback/1',
+        receiptId: 'rb-1',
+        trainId: 'train-abc',
+        reason: 'Smoke regression',
+        requestedBy: 'ops@acme.test',
+        rolledBackAt: '2026-12-25T10:20:00.000Z',
+        state: 'rolled-back',
+      }),
+    );
+
+    const seenHeaders: Array<string | null> = [];
+    const seenUrls: string[] = [];
+
+    const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      seenUrls.push(urlStr);
+      const headers = new Headers(init?.headers);
+      seenHeaders.push(headers.get('X-GitHub-Api-Version'));
+
+      if (urlStr.includes('/actions/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 777001,
+                name: 'Publish npm packages',
+                path: '.github/workflows/publish-npm.yml',
+                status: 'completed',
+                conclusion: 'success',
+                run_attempt: 2,
+                head_sha: 'b'.repeat(40),
+                display_title: 'publish v2.0.0-canary.2',
+                html_url: 'https://github.com/acme/demo/actions/runs/777001',
+                created_at: '2026-12-26T10:00:00.000Z',
+                run_started_at: '2026-12-26T10:07:00.000Z',
+                updated_at: '2026-12-26T10:12:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/actions/runs/777001/attempts')) {
+        return new Response(
+          JSON.stringify({
+            total_count: 2,
+            workflow_runs: [
+              {
+                id: 777001,
+                run_attempt: 1,
+                status: 'completed',
+                conclusion: 'failure',
+                html_url: 'https://github.com/acme/demo/actions/runs/777001/attempts/1',
+                created_at: '2026-12-26T10:00:00.000Z',
+                run_started_at: '2026-12-26T10:00:05.000Z',
+                updated_at: '2026-12-26T10:05:00.000Z',
+              },
+              {
+                id: 777001,
+                run_attempt: 2,
+                status: 'completed',
+                conclusion: 'success',
+                html_url: 'https://github.com/acme/demo/actions/runs/777001/attempts/2',
+                created_at: '2026-12-26T10:00:00.000Z',
+                run_started_at: '2026-12-26T10:07:00.000Z',
+                updated_at: '2026-12-26T10:12:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response('not found', { status: 404 });
+    };
+
+    const result = await syncReleaseReliability(
+      {
+        repo: 'acme/demo',
+        limit: 60,
+        fetchFn: mockFetch,
+        now: new Date('2026-12-27T12:00:00.000Z'),
+        config: {
+          reliability: {
+            workflowMappings: [
+              { workflow: 'publish-npm.yml', operation: 'publish', track: 'npm' },
+            ],
+          },
+        },
+      },
+      { repoRoot, db },
+    );
+
+    expect(result.storageStatus).toBe('available');
+    expect(result.healthState).not.toBe('degraded');
+    expect(seenUrls.some((u) => u.includes('/repos/acme/demo/actions/runs?'))).toBe(true);
+    expect(seenHeaders.length).toBeGreaterThan(0);
+    expect(seenHeaders.every((h) => h === '2026-03-10')).toBe(true);
+
+    const ledger = await listReliabilityLedger({ repoRoot, db });
+    expect(ledger.executions.length).toBeGreaterThanOrEqual(3);
+
+    const ghExec = ledger.executions.find((e) => e.externalRunId === '777001');
+    expect(ghExec).toMatchObject({
+      operation: 'publish',
+      track: 'npm',
+      attemptCount: 2,
+      firstAttemptOutcome: 'failure',
+      finalOutcome: 'success',
+      recoveredOnRetry: true,
+    });
+
+    const ghAttempts = ledger.attempts.filter((a) => a.externalRunId === '777001');
+    expect(ghAttempts).toHaveLength(2);
+    expect(ghAttempts.map((a) => a.outcome)).toEqual(['failure', 'success']);
+
+    const localFail = ledger.executions.find((e) => e.externalRunId === 'rel-001');
+    expect(localFail?.failureSummary).not.toContain(fakeNpm);
+    expect(localFail?.failureSummary).toContain('[REDACTED]');
+
+    const rollbackExec = ledger.executions.find((e) => e.externalRunId === 'train-abc');
+    expect(rollbackExec?.isRollback).toBe(true);
+  });
+
+  // case: S-461.2
+  it('reports degraded unavailable storage on sync when documentDatabase is absent', async () => {
+    const repoRoot = makeTempRoot();
+    const res = await syncReleaseReliability(
+      { repo: 'acme/demo', fetchFn: async () => new Response('{}', { status: 200 }) },
+      { repoRoot, db: null },
+    );
+    expect(res.storageStatus).toBe('unavailable');
+    expect(res.healthState).toBe('degraded');
+    expect(res.executionsSynced).toBe(0);
+    expect(res.warnings.length).toBeGreaterThan(0);
+  });
+});

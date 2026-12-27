@@ -24,6 +24,7 @@ import {
   RELEASE_ROUTES,
   RELEASE_CACHE_PREFIX,
   RELEASE_COLLECTIONS,
+  RELIABILITY_COLLECTIONS,
 } from './contracts/index.js';
 import { CHECKS_CONCURRENCY } from './core/index.js';
 
@@ -84,6 +85,9 @@ const pluginPermissions = combinePermissions()
           RELEASE_COLLECTIONS.publishedVersions,
           RELEASE_COLLECTIONS.channelPointers,
           RELEASE_COLLECTIONS.ciRuns,
+          RELIABILITY_COLLECTIONS.executions,
+          RELIABILITY_COLLECTIONS.attempts,
+          RELIABILITY_COLLECTIONS.events,
         ],
       },
     },
@@ -1002,6 +1006,47 @@ export const manifest = {
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
       },
+
+      // release:reliability
+      {
+        path: 'release reliability',
+        category: 'Control Plane',
+        describe: 'Show release reliability metrics, failure taxonomy, and attempt-level execution history',
+        operationType: 'analyze' as const,
+        handler: './cli/commands/reliability.js#default',
+        flags: defineCommandFlags({
+          window: {
+            type: 'string',
+            choices: ['7d', '30d', '90d'] as const,
+            default: '30d',
+            description: 'Aggregation window',
+          },
+          channel: {
+            type: 'string',
+            choices: ['stable', 'canary', 'rc', 'candidate', 'unknown'] as const,
+            description: 'Filter by release channel',
+          },
+          operation: {
+            type: 'string',
+            choices: ['plan', 'build', 'verify', 'stage', 'publish', 'promote', 'smoke', 'rollback', 'train', 'unknown'] as const,
+            description: 'Filter by release operation',
+          },
+          track: {
+            type: 'string',
+            choices: ['npm', 'images', 'binaries', 'native', 'marketplace', 'platform', 'other'] as const,
+            description: 'Filter by artifact track',
+          },
+          scope: { type: 'string', description: 'Filter by project scope' },
+          repo: { type: 'string', description: 'GitHub repository override (owner/name)' },
+          sync: { type: 'boolean', description: 'Sync local artifacts and GitHub Actions attempts before computing analytics' },
+          limit: { type: 'number', description: 'Maximum executions to fetch/return (default: 60)' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+        examples: [
+          'kb release reliability --window 30d',
+          'kb release reliability --window 30d --channel canary --operation publish --sync --limit 60 --json',
+        ],
+      },
     ],
   },
 
@@ -1360,6 +1405,28 @@ export const manifest = {
         output: {
           zod: '@kb-labs/release/contracts#ReleaseRunsListResponseSchema',
         },
+      },
+      // GET /reliability
+      {
+        method: 'GET',
+        path: RELEASE_ROUTES.RELIABILITY,
+        handler: './rest/handlers/reliability-handler.js#default',
+        output: {
+          zod: '@kb-labs/release/contracts#ReliabilityAnalyticsResponseSchema',
+        },
+      },
+      // POST /reliability/sync
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.RELIABILITY_SYNC,
+        handler: './rest/handlers/reliability-sync-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#ReliabilitySyncRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#ReliabilitySyncResponseSchema',
+        },
+        timeoutMs: 120000,
       },
     ],
   },
