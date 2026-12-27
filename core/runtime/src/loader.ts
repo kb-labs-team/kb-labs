@@ -50,7 +50,7 @@ const OPTIONAL_ADAPTER_SLOTS = new Set(['logPersistence', 'logRingBuffer']);
  * depend on `plugin-runtime` directly because `plugin-execution-factory`
  * sits between them).
  */
-const SENSITIVE_HOST_ENV_KEYS = new Set([
+const PLATFORM_SECRET_ENV_KEYS = new Set([
   'GATEWAY_INTERNAL_SECRET',
   'GATEWAY_JWT_SECRET',
   'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
@@ -63,6 +63,10 @@ const SENSITIVE_HOST_ENV_KEYS = new Set([
   'KB_AUTH_SECRET',
   'KB_PROJECT_RUNTIME_TOKEN',
   'KB_RUNTIME_TOKEN',
+]);
+
+const SENSITIVE_HOST_ENV_KEYS = new Set([
+  ...PLATFORM_SECRET_ENV_KEYS,
   'OPENAI_API_KEY',
   'ANTHROPIC_API_KEY',
   'DATABASE_URL',
@@ -83,6 +87,28 @@ const SENSITIVE_HOST_ENV_SUFFIXES = [
   '_INTERNAL_SECRET',
   '_PRIVATE_KEY',
 ] as const;
+
+/** Return a copy of `env` without undefined values or platform secret keys. */
+export function filterPlatformSecretEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) {
+      continue;
+    }
+    const upper = key.toUpperCase();
+    if (
+      PLATFORM_SECRET_ENV_KEYS.has(upper) ||
+      SENSITIVE_HOST_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix)) ||
+      SENSITIVE_HOST_ENV_SUFFIXES.some((suffix) => upper.endsWith(suffix))
+    ) {
+      continue;
+    }
+    filtered[key] = value;
+  }
+  return filtered;
+}
 
 /** Return a copy of `env` without undefined values, host credentials, or platform secrets. */
 export function filterSensitiveHostEnv(
@@ -1103,7 +1129,7 @@ export async function initPlatform(
               await attachedProvider.start(reservation.environmentId, {
                 workspacePath: workspaceRootPath ?? cwd,
                 executionPolicy: createContainerExecutionSpec(request.descriptor.permissions, {
-                  environment: { ...filterSensitiveHostEnv(process.env), ...(request.env ?? {}) },
+                  environment: { ...filterSensitiveHostEnv(process.env), ...filterPlatformSecretEnv(request.env ?? {}) },
                 }),
                 metadata: {
                   source: 'auto-provision',

@@ -19,30 +19,38 @@ const TERMINAL_STATUSES = ['success', 'failed', 'cancelled', 'skipped', 'dlq'];
 const KEEP_ALIVE_MS = 30_000;
 const IDLE_TIMEOUT_MS = 60_000;
 
-function applyRedactOneWayDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+function applyRedactOneWayDeep(value: unknown, active: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === 'string') {
     return redactSecretsOneWay(value);
   }
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  if (seen.has(value)) {
-    return value;
+  if (active.has(value)) {
+    return '[Circular]';
   }
   if (Array.isArray(value)) {
-    seen.add(value);
-    return value.map((item) => applyRedactOneWayDeep(item, seen));
+    active.add(value);
+    try {
+      return value.map((item) => applyRedactOneWayDeep(item, active));
+    } finally {
+      active.delete(value);
+    }
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
     return value;
   }
-  seen.add(value);
-  const redacted: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    redacted[key] = applyRedactOneWayDeep(entry, seen);
+  active.add(value);
+  try {
+    const redacted: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      redacted[key] = applyRedactOneWayDeep(entry, active);
+    }
+    return redacted;
+  } finally {
+    active.delete(value);
   }
-  return redacted;
 }
 
 export function redactWorkflowOutput(value: unknown): unknown {

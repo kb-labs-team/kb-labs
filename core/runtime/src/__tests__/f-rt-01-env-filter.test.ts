@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterSensitiveHostEnv } from '../loader.js';
+import { filterPlatformSecretEnv, filterSensitiveHostEnv } from '../loader.js';
 
 describe('loader filterSensitiveHostEnv', () => {
   // case: F-RT-01
@@ -36,6 +36,21 @@ describe('loader filterSensitiveHostEnv', () => {
       FOO: 'bar',
       NODE_ENV: 'production',
       KB_GATEWAY_URL: 'http://127.0.0.1:43123',
+    });
+
+    expect(filterPlatformSecretEnv({
+      ...blocked,
+      FOO: 'bar',
+    })).toEqual({
+      OPENAI_API_KEY: ['openai', 'fixture'].join('-'),
+      ANTHROPIC_API_KEY: ['anthropic', 'fixture'].join('-'),
+      DATABASE_URL: ['postgres://', 'u', ':', 'p', '@localhost/db'].join(''),
+      REDIS_URL: ['redis://', ':', 'p', '@localhost:6379'].join(''),
+      MONGODB_URI: ['mongodb://', 'u', ':', 'p', '@localhost/db'].join(''),
+      AWS_SECRET_ACCESS_KEY: 'aws-secret',
+      AWS_SESSION_TOKEN: 'aws-session',
+      [ ['openai', 'api', 'key'].join('_') ]: 'lowercase-openai',
+      FOO: 'bar',
     });
   });
 });

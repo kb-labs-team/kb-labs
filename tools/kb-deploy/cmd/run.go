@@ -225,6 +225,14 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 		// Remove the previous image for this target to avoid stale/partial
 		// layer cache that causes extraction failures on re-pull.
 		prevImage := fmt.Sprintf("%s/%s", cfg.Registry, t.Image)
+		if strings.HasPrefix(prevImage, "-") || strings.HasPrefix(tag, "-") || strings.HasPrefix(t.Remote.ComposeFile, "-") || strings.HasPrefix(t.Remote.Service, "-") {
+			res.OK, res.Error = false, "invalid deploy target argument: must not start with '-'"
+			client.Close()
+			failedState("config")
+			results = append(results, res)
+			allOK = false
+			continue
+		}
 		if _, err := client.Run(fmt.Sprintf(
 			"docker images --format '{{.ID}}' %s | xargs -r docker rmi -f 2>/dev/null; docker image prune -f 2>/dev/null; true",
 			shell.Quote(prevImage),
@@ -253,7 +261,7 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 		if !jsonMode {
 			o.Info("restarting service")
 		}
-		upCmd := fmt.Sprintf("IMAGE_TAG=%s docker compose -f %s up -d %s",
+		upCmd := fmt.Sprintf("IMAGE_TAG=%s docker compose -f %s up -d -- %s",
 			shell.Quote(sha), shell.QuotePath(t.Remote.ComposeFile), shell.Quote(t.Remote.Service))
 		if out, err := client.Run(upCmd); err != nil {
 			res.OK, res.Error = false, "docker compose up: "+err.Error()

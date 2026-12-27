@@ -27,42 +27,58 @@ import { RemoteAdapter } from './remote-adapter';
 
 type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
-function redactIpcLogArg(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+function redactIpcLogArg(value: unknown, active: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === 'string') {
     return redactSecretsOneWay(value);
   }
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  if (seen.has(value)) {
-    return value;
+  if (active.has(value)) {
+    return '[Circular]';
   }
   if (value instanceof Error) {
-    const message = redactSecretsOneWay(value.message);
-    const stack = typeof value.stack === 'string' ? redactSecretsOneWay(value.stack) : undefined;
-    if (message === value.message && stack === value.stack) {
-      return value;
+    active.add(value);
+    try {
+      const name = redactSecretsOneWay(value.name);
+      const message = redactSecretsOneWay(value.message);
+      const stack = typeof value.stack === 'string' ? redactSecretsOneWay(value.stack) : undefined;
+      const rawCause = (value as Error & { cause?: unknown }).cause;
+      const cause = 'cause' in value && rawCause !== undefined ? redactIpcLogArg(rawCause, active) : undefined;
+      if (name === value.name && message === value.message && stack === value.stack && cause === rawCause) {
+        return value;
+      }
+      const copy = cause !== undefined ? new Error(message, { cause }) : new Error(message);
+      copy.name = name;
+      if (stack !== undefined) {
+        copy.stack = stack;
+      }
+      return copy;
+    } finally {
+      active.delete(value);
     }
-    const copy = new Error(message);
-    copy.name = value.name;
-    if (stack !== undefined) {
-      copy.stack = stack;
-    }
-    return copy;
   }
   if (Array.isArray(value)) {
-    seen.add(value);
-    return value.map((item) => redactIpcLogArg(item, seen));
+    active.add(value);
+    try {
+      return value.map((item) => redactIpcLogArg(item, active));
+    } finally {
+      active.delete(value);
+    }
   }
   if (!isPlainObject(value)) {
     return value;
   }
-  seen.add(value);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    out[k] = redactIpcLogArg(v, seen);
+  active.add(value);
+  try {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactIpcLogArg(v, active);
+    }
+    return out;
+  } finally {
+    active.delete(value);
   }
-  return out;
 }
 
 export class LoggerProxy extends RemoteAdapter<ILogger> implements ILogger {

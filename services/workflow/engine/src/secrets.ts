@@ -176,32 +176,40 @@ export function redactSecretString(value: string): string {
   return result
 }
 
-export function redactSecretsDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+export function redactSecretsDeep(value: unknown, active: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === 'string') {
     return redactSecretString(value)
   }
   if (value === null || typeof value !== 'object') {
     return value
   }
-  if (seen.has(value)) {
-    return value
+  if (active.has(value)) {
+    return '[Circular]'
   }
   if (Array.isArray(value)) {
-    seen.add(value)
-    return value.map((item) => redactSecretsDeep(item, seen))
+    active.add(value)
+    try {
+      return value.map((item) => redactSecretsDeep(item, active))
+    } finally {
+      active.delete(value)
+    }
   }
   const proto = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) {
     return value
   }
-  seen.add(value)
-  const redacted: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    if (isSecretKeyName(key) && entry !== null && entry !== undefined) {
-      redacted[key] = '[REDACTED]'
-    } else {
-      redacted[key] = redactSecretsDeep(entry, seen)
+  active.add(value)
+  try {
+    const redacted: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      if (isSecretKeyName(key) && entry !== null && entry !== undefined) {
+        redacted[key] = '[REDACTED]'
+      } else {
+        redacted[key] = redactSecretsDeep(entry, active)
+      }
     }
+    return redacted
+  } finally {
+    active.delete(value)
   }
-  return redacted
 }

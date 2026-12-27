@@ -18,10 +18,23 @@ type Status struct {
 	State   string `json:"state"` // running / stopped / absent / unknown
 }
 
+func validateNoLeadingDash(label, value string) error {
+	if strings.HasPrefix(value, "-") {
+		return fmt.Errorf("invalid %s %q: must not start with '-'", label, value)
+	}
+	return nil
+}
+
 // Up ensures the named service is running on the remote host.
 // Idempotent: if the container is already running, does nothing.
 // If stopped, starts it. If absent, creates and starts it.
 func Up(client *ssh.Client, name string, svc config.InfraService) error {
+	if err := validateNoLeadingDash("container name", name); err != nil {
+		return err
+	}
+	if err := validateNoLeadingDash("image", svc.Image); err != nil {
+		return err
+	}
 	// Check current container state.
 	state, err := containerState(client, name)
 	if err != nil {
@@ -32,7 +45,7 @@ func Up(client *ssh.Client, name string, svc config.InfraService) error {
 	case "running":
 		return nil // already up
 	case "stopped":
-		_, err := client.Run("docker start " + shell.Quote(name))
+		_, err := client.Run("docker start -- " + shell.Quote(name))
 		return err
 	default:
 		// absent — create and start
@@ -42,6 +55,9 @@ func Up(client *ssh.Client, name string, svc config.InfraService) error {
 
 // Down stops and removes the named container. Idempotent if already absent.
 func Down(client *ssh.Client, name string) error {
+	if err := validateNoLeadingDash("container name", name); err != nil {
+		return err
+	}
 	state, err := containerState(client, name)
 	if err != nil {
 		return err
@@ -50,7 +66,7 @@ func Down(client *ssh.Client, name string) error {
 		return nil
 	}
 	quotedName := shell.Quote(name)
-	script := fmt.Sprintf("docker stop %s 2>/dev/null; docker rm %s 2>/dev/null", quotedName, quotedName)
+	script := fmt.Sprintf("docker stop -- %s 2>/dev/null; docker rm -- %s 2>/dev/null", quotedName, quotedName)
 	_, err = client.Run(script)
 	return err
 }
