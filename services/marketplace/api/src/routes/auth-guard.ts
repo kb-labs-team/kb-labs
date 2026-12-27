@@ -21,6 +21,10 @@ function rejectCrossOrigin(headers: ForwardedIdentityHeaders, reply: FastifyRepl
   return true;
 }
 
+function isSecuredTopology(): boolean {
+  return process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured';
+}
+
 function isDisallowedSource(source: string | undefined): boolean {
   return source === 'host-runner' || source === 'platform-app';
 }
