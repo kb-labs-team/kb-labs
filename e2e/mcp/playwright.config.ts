@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { projectAuthStatePath } from '@kb-labs/e2e-shared/project-auth-setup.js'
+import { projectAuthExtraHeaders, projectAuthStatePath } from '@kb-labs/e2e-shared/project-auth-setup.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -20,5 +20,5 @@ export default defineConfig({
     ['@kb-labs/e2e-shared/reporter.js'],
     ['@kb-labs/e2e-shared/flaky-reporter.js', { suite: 'mcp' }],
   ],
-  use: { actionTimeout: 10_000, storageState: process.env.KB_PROJECT_ID ? projectAuthStatePath : undefined },
+  use: { actionTimeout: 10_000, storageState: process.env.KB_PROJECT_ID ? projectAuthStatePath : undefined, extraHTTPHeaders: process.env.KB_PROJECT_ID ? projectAuthExtraHeaders() : undefined },
 })

@@ -409,6 +409,58 @@ it('rejects a CLI JWT presented as a cookie on POST without valid CSRF with 403'
   });
 });
 
+// case: S-369.10
+it('uses x-forwarded-proto https when verifying Origin on cookie mutations behind TLS proxy', async () => {
+  const { token } = await seedUserAndToken({ userId: 'u-proxy-csrf', tenantId: 'kblabs-cloud', status: 'active', surface: 'browser', email: 'proxy-csrf@x.com' });
+  const cookie = `${COOKIE_ACCESS}=${token}; ${COOKIE_CSRF}=csrf-token`;
+  const matching = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: {
+      host: 'kblabs-cloud.kblabs.ru',
+      cookie,
+      'x-forwarded-proto': 'https',
+      origin: 'https://kblabs-cloud.kblabs.ru',
+      'sec-fetch-site': 'same-origin',
+      'x-csrf-token': 'csrf-token',
+    },
+  });
+  const downgraded = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: {
+      host: 'kblabs-cloud.kblabs.ru',
+      cookie,
+      'x-forwarded-proto': 'https',
+      origin: 'http://kblabs-cloud.kblabs.ru',
+      'sec-fetch-site': 'same-origin',
+      'x-csrf-token': 'csrf-token',
+    },
+  });
+  const foreign = await app.inject({
+    method: 'POST',
+    url: '/echo',
+    headers: {
+      host: 'kblabs-cloud.kblabs.ru',
+      cookie,
+      'x-forwarded-proto': 'https',
+      origin: 'https://evil.example',
+      'sec-fetch-site': 'same-origin',
+      'x-csrf-token': 'csrf-token',
+    },
+  });
+
+  expect(matching.statusCode).toBe(200);
+  expect(matching.json().source).toBe('browser-session');
+  for (const rejected of [downgraded, foreign]) {
+    expect(rejected.statusCode).toBe(403);
+    expect(rejected.json()).toMatchObject({
+      ok: false,
+      error: { code: 'KB_AUTH_FORBIDDEN', details: { permission: 'csrf' } },
+    });
+  }
+});
+
 // case: S-103.6
 it('marks personal API token requests with source api-token on authContext', async () => {
   await users.create({
