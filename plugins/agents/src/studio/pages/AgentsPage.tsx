@@ -121,6 +121,7 @@ function ComposerSettings({
         <UISegmented
           block
           size="small"
+          name={responseLabel}
           aria-label={responseLabel}
           value={responseMode}
           onChange={(v) => setResponseMode(v as AgentResponseMode)}
@@ -1005,6 +1006,7 @@ function AgentsPage() {
                       <UIButton
                         size="small"
                         variant="text"
+                        role="menuitem"
                         icon={<UIIcon name="file" size="sm" />}
                         className={styles.addMenuItem}
                         onClick={() => {
@@ -1017,6 +1019,7 @@ function AgentsPage() {
                       <UIButton
                         size="small"
                         variant="text"
+                        role="menuitem"
                         icon={<UIIcon name="CodeOutlined" size="sm" />}
                         className={styles.addMenuItem}
                         onClick={() => {
@@ -1032,6 +1035,7 @@ function AgentsPage() {
                       <UIButton
                         size="small"
                         variant="text"
+                        role="menuitem"
                         icon={<UIIcon name="ThunderboltOutlined" size="sm" />}
                         className={styles.addMenuItem}
                         onClick={() => {
@@ -1055,7 +1059,6 @@ function AgentsPage() {
                     aria-expanded={addMenuOpen}
                     title={t('page.addToConversationAria', undefined, 'Add to conversation')}
                     disabled={runStatus === 'stopping'}
-                    onClick={() => setAddMenuOpen(prev => !prev)}
                     icon={<UIIcon name="PlusOutlined" size="sm" />}
                   />
                 </UIPopover>
@@ -1075,6 +1078,7 @@ function AgentsPage() {
                       <UISegmented
                         block
                         size="small"
+                        name={t('page.runnerLabel', undefined, 'Runner')}
                         aria-label={t('page.runnerLabel', undefined, 'Runner')}
                         value={backendId}
                         onChange={(v) => setBackendId(String(v))}

@@ -32,7 +32,7 @@ export function ControlChoices({ label, value, options, onChange }: {
 }) {
   return <div className={styles.choices}>
     <UITypographyText type="secondary" className={styles.choicesLabel}>{label}</UITypographyText>
-    <UISegmented block size="small" aria-label={label} value={value} onChange={next => onChange(String(next))}
+    <UISegmented block size="small" name={label} aria-label={label} value={value} onChange={next => onChange(String(next))}
       options={options.map(option => ({
         value: option.value,
         label: <span className={styles.segmentLabel}>{option.label}</span>,

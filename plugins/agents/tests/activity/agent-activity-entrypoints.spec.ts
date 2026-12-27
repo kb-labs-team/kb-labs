@@ -27,7 +27,7 @@ const harness = vi.hoisted(() => {
     execute,
     runnerConfig: undefined as AgentConfig | undefined,
     onEvent: undefined as AgentConfig['onEvent'],
-    traceDir: tmpdir(),
+    traceDir: '/tmp',
   };
 });
 
@@ -162,16 +162,16 @@ describe('agent run Activity entrypoints', () => {
     await writeFile(specPath, JSON.stringify(spec));
 
     const execute = (command as unknown as {
-      handler: { execute(ctx: unknown, input: unknown): Promise<unknown> };
-    }).handler.execute;
-    await execute({ cwd: root }, { task: 'unrelated original prompt', sessionId: 'session', json: true });
+      execute(ctx: unknown, input: unknown): Promise<unknown>;
+    }).execute;
+    await execute({ cwd: root, host: 'cli' }, { task: 'unrelated original prompt', sessionId: 'session', json: true });
     expect(harness.execute).toHaveBeenCalledWith(expect.stringContaining('Approved specification'));
     expect(harness.execute).not.toHaveBeenCalledWith('unrelated original prompt');
 
     harness.execute.mockClear();
     await writeFile(planPath, JSON.stringify(approved));
     await writeFile(specPath, JSON.stringify({ ...spec, markdown: 'Changed specification' }));
-    await execute({ cwd: root }, { task: 'original', sessionId: 'session', json: true });
+    await execute({ cwd: root, host: 'cli' }, { task: 'original', sessionId: 'session', json: true });
     expect(harness.execute).not.toHaveBeenCalled();
   });
 
@@ -216,9 +216,9 @@ describe('agent run Activity entrypoints', () => {
   it('publishes the CLI invocation without exposing task or reply', async () => {
     const root = await makeRoot();
     const execute = (command as unknown as {
-      handler: { execute(ctx: unknown, input: unknown): Promise<{ sessionId: string }> };
-    }).handler.execute;
-    const result = await execute({ cwd: root }, { task: 'private prompt', json: true });
+      execute(ctx: unknown, input: unknown): Promise<{ sessionId: string }>;
+    }).execute;
+    const result = await execute({ cwd: root, host: 'cli' }, { task: 'private prompt', json: true });
     expect(harness.execute).toHaveBeenCalledTimes(1);
     expect(harness.create).toHaveBeenCalledWith(expect.objectContaining({
       references: [{ label: 'Open agent session', entityRef: { kind: 'agent-session', id: result.sessionId } }],
@@ -250,9 +250,9 @@ describe('agent run Activity entrypoints', () => {
     const root = await makeRoot();
     harness.create.mockRejectedValueOnce(new Error('unavailable'));
     const execute = (command as unknown as {
-      handler: { execute(ctx: unknown, input: unknown): Promise<unknown> };
-    }).handler.execute;
-    const result = await execute({ cwd: root }, { task: 'private prompt', json: true });
+      execute(ctx: unknown, input: unknown): Promise<unknown>;
+    }).execute;
+    const result = await execute({ cwd: root, host: 'cli' }, { task: 'private prompt', json: true });
     expect(result).toMatchObject({ success: true });
     expect(harness.execute).toHaveBeenCalledTimes(1);
     expect(harness.create).toHaveBeenCalledTimes(1);
