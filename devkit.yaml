@@ -1088,6 +1088,11 @@ custom_checks:
     on: [check]
     scope: workspace
 
+  - name: no-internal-core-mocks
+    run: node scripts/checks/check-no-internal-core-mocks.mjs
+    on: [check]
+    scope: workspace
+
   - name: no-hardcoded-i18n
     run: node scripts/checks/check-no-hardcoded-i18n.mjs
     on: [check]
