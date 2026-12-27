@@ -10,6 +10,7 @@ import {
   UIConfirmModal, UITypographyText, UIModalConfirm, UIModalError, UIFlex,
   UISkeletonText, UIShimmerText,
 } from '@kb-labs/sdk/studio';
+import styles from './CommitPlanTab.module.css';
 
 const Text = UITypographyText;
 
@@ -145,7 +146,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
               width: 600,
               content: (
                 <div>
-                  <UIAlert message={data.message} variant="error" showIcon style={{ marginBottom: 16 }} />
+                  <UIAlert message={data.message} variant="error" showIcon className={styles.secretsAlert} />
                   <Text strong>
                     {t(
                       'plan.secretsDetectedCount',
@@ -153,10 +154,10 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                       '{count, plural, one {# potential secret found.} other {# potential secrets found.}}',
                     )}
                   </Text>
-                  <div style={{ maxHeight: 300, overflow: 'auto', marginTop: 8 }}>
+                  <div className={styles.secretsList}>
                     {data.secrets.map((s: any, i: number) => (
-                      <UICard key={i} size="small" style={{ marginBottom: 8 }}>
-                        <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>{s.file}:{s.line}</Text>
+                      <UICard key={i} size="small" className={styles.secretCard}>
+                        <Text className={styles.secretPath}>{s.file}:{s.line}</Text>
                         <br />
                         <Text type="secondary">{s.type}: {s.matched}</Text>
                       </UICard>
@@ -311,16 +312,13 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   const pillLabel = isStale ? t('plan.status.outdated', undefined, 'Outdated') : (statusLabel[planStatus] ?? statusLabel.idle);
   const pill = (
     <span
+      className={styles.statusPill}
       style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6,
-        padding: '3px 10px', borderRadius: 20, fontSize: 12, fontWeight: 600,
         background: `${pillColor}1F`,
         color: pillColor,
-        whiteSpace: 'nowrap',
-        flexShrink: 0,
       }}
     >
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor', flexShrink: 0 }} />
+      <span className={styles.statusDot} />
       {pillLabel}
     </span>
   );
@@ -328,38 +326,38 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   const currentPhrase = GENERATE_PHRASE_ENTRIES[phraseIdx] ?? GENERATE_PHRASE_ENTRIES[0];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
+    <div className={styles.root} style={{ gap: token.marginSM }}>
       {/* Toolbar */}
       <UICard size="small" styles={{ body: { padding: '10px 14px' } }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 10px', minWidth: 0, flex: '1 1 240px' }}>
+        <div className={styles.toolbarRow}>
+          <div className={styles.toolbarMeta}>
             {isStale ? (
               <UITooltip title={statusData?.planStaleReason ?? t('plan.staleReasonFallback', undefined, 'Plan no longer matches the current changes')}>
                 {pill}
               </UITooltip>
             ) : pill}
             {hasPlan && (
-              <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+              <Text type="secondary" className={styles.countText}>
                 {t('plan.commitsCount', { count: commits.length }, '{count, plural, one {# commit} other {# commits}}')}
               </Text>
             )}
-            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+            <Text type="secondary" className={styles.countText}>
               {t('plan.filesChangedCount', { count: filesChanged }, '{count, plural, one {# file changed} other {# files changed}}')}
             </Text>
             {statusData?.gitStatus && (statusData.gitStatus.staged.length > 0 || statusData.gitStatus.unstaged.length > 0 || statusData.gitStatus.untracked.length > 0) && (
-              <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+              <div className={styles.gitStatusBadges}>
                 {statusData.gitStatus.staged.length > 0 && (
-                  <UITag color="green" style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                  <UITag color="green" className={styles.tabularTag}>
                     {t('plan.badge.staged', { count: statusData.gitStatus.staged.length }, 'Staged: {count}')}
                   </UITag>
                 )}
                 {statusData.gitStatus.unstaged.length > 0 && (
-                  <UITag color="orange" style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                  <UITag color="orange" className={styles.tabularTag}>
                     {t('plan.badge.unstaged', { count: statusData.gitStatus.unstaged.length }, 'Unstaged: {count}')}
                   </UITag>
                 )}
                 {statusData.gitStatus.untracked.length > 0 && (
-                  <UITag style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                  <UITag className={styles.tabularTag}>
                     {t('plan.badge.untracked', { count: statusData.gitStatus.untracked.length }, 'Untracked: {count}')}
                   </UITag>
                 )}
@@ -368,32 +366,21 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
             {statusData?.branch && (
               <UITooltip title={statusData.branch}>
                 <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '2px 8px',
-                    borderRadius: 6,
-                    background: 'var(--bg-tertiary)',
-                    fontSize: 12,
-                    fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-                    color: semantic.textSecondary,
-                    maxWidth: 'min(480px, 100%)',
-                    minWidth: 0,
-                  }}
+                  className={styles.branchBadge}
+                  style={{ color: semantic.textSecondary }}
                 >
-                  <UIIcon name="BranchesOutlined" style={{ fontSize: 11, flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{statusData.branch}</span>
+                  <UIIcon name="BranchesOutlined" className={styles.branchIcon} />
+                  <span className={styles.branchText}>{statusData.branch}</span>
                 </span>
               </UITooltip>
             )}
           </div>
 
-          <UISpace size={8} wrap style={{ flexShrink: 0, maxWidth: '100%' }}>
+          <UISpace size={8} wrap className={styles.toolbarActions}>
             {!hasPlan && (
               <>
                 <UICheckbox checked={allowSecrets} onChange={(v) => setAllowSecrets(v)}>
-                  <Text type="secondary" style={{ fontSize: 13 }}>{t('plan.allowSecrets', undefined, 'Allow secrets')}</Text>
+                  <Text type="secondary" className={styles.allowSecretsLabel}>{t('plan.allowSecrets', undefined, 'Allow secrets')}</Text>
                 </UICheckbox>
                 <UIButton variant="primary" size="small" icon={<UIIcon name="ThunderboltOutlined" />} onClick={handleGenerate} loading={generate.isLoading} disabled={filesChanged === 0}>
                   {t('plan.generate', undefined, 'Generate plan')}
@@ -461,12 +448,12 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
         />
       )}
       {generate.isLoading && (
-        <UICard style={{ padding: '20px 24px' }}>
+        <UICard className={styles.generatingCard}>
           <UISkeletonText width={['100%', '85%', '65%']} height="16px" gap={12} />
-          <div style={{ textAlign: 'center', paddingTop: 18 }}>
+          <div className={styles.generatingStatus}>
             <UIShimmerText duration="1.8s">{t(currentPhrase.key, undefined, currentPhrase.fallback)}</UIShimmerText>
             {elapsed && (
-              <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 6 }}>
+              <div className={styles.generatingElapsed} style={{ color: token.colorTextTertiary }}>
                 {t('plan.generating.elapsed', { elapsed }, '{elapsed} elapsed')}
               </div>
             )}
@@ -476,7 +463,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
 
       {/* Empty state — quiet placeholder, actions already live in the toolbar */}
       {!hasPlan && commits.length === 0 && !generate.isLoading && (
-        <div style={{ textAlign: 'center', padding: '28px 0', color: token.colorTextTertiary, fontSize: 13 }}>
+        <div className={styles.emptyPlaceholder} style={{ color: token.colorTextTertiary }}>
           {filesChanged > 0
             ? t('plan.emptyWithChanges', undefined, 'No commit plan yet — generate one from the toolbar above.')
             : t('plan.emptyNoChanges', undefined, 'No changes to commit.')}
@@ -502,16 +489,17 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
 
               <UIIcon
                 name="RightOutlined"
-                style={{ fontSize: 11, cursor: 'pointer', color: token.colorTextTertiary, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform var(--motion-normal) var(--ease-out)' }}
+                className={styles.expandIcon}
+                style={{ color: token.colorTextTertiary, transform: isExpanded ? 'rotate(90deg)' : undefined }}
                 onClick={() => setExpanded(toggle(expanded, commit.id))}
               />
 
-              <UITag color={typeColor} style={{ margin: 0 }}>{commit.type}</UITag>
+              <UITag color={typeColor} className={styles.zeroMargin}>{commit.type}</UITag>
 
-              <div style={{ flex: 1, cursor: 'pointer', minWidth: 0 }} onClick={() => setExpanded(toggle(expanded, commit.id))}>
+              <div className={styles.commitTitleArea} onClick={() => setExpanded(toggle(expanded, commit.id))}>
                 {isEditing ? (
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }} onClick={(e) => e.stopPropagation()}>
-                    <UIInput size="small" value={editMsg} onChange={(v) => setEditMsg(v)} onPressEnter={() => handleSaveEdit(commit.id)} autoFocus style={{ flex: 1 }} />
+                  <div className={styles.editRow} onClick={(e) => e.stopPropagation()}>
+                    <UIInput size="small" value={editMsg} onChange={(v) => setEditMsg(v)} onPressEnter={() => handleSaveEdit(commit.id)} autoFocus className={styles.editInput} />
                     <UIButton
                       size="small"
                       variant="text"
@@ -538,17 +526,17 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 )}
               </div>
 
-              {commit.breaking && <UITag variant="error" style={{ margin: 0 }}>BREAKING</UITag>}
+              {commit.breaking && <UITag variant="error" className={styles.zeroMargin}>BREAKING</UITag>}
 
               <UITooltip title={t('plan.filesCount', { count: commit.files?.length ?? 0 }, '{count, plural, one {# file} other {# files}}')}>
-                <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                <Text type="secondary" className={styles.metaText}>
                   {t('plan.filesCount', { count: commit.files?.length ?? 0 }, '{count, plural, one {# file} other {# files}}')}
                 </Text>
               </UITooltip>
 
               {commit.reasoning?.confidence !== undefined && (
                 <UITooltip title={t('plan.aiConfidence', undefined, 'AI confidence')}>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{(commit.reasoning.confidence * 100).toFixed(0)}%</Text>
+                  <Text type="secondary" className={styles.confidenceText}>{(commit.reasoning.confidence * 100).toFixed(0)}%</Text>
                 </UITooltip>
               )}
 
@@ -572,33 +560,33 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
             </UIFlex>
 
             {isExpanded && (
-              <div style={{ paddingTop: token.paddingSM, fontSize: 13 }}>
+              <div className={styles.expandedBody} style={{ paddingTop: token.paddingSM }}>
                 {isRegenerating && (
                   <UIFlex justify="center" style={{ padding: token.paddingSM }}>
                     <UISpin size="small" />
-                    <Text type="secondary" style={{ marginLeft: 8, fontSize: 13 }}>{t('plan.regenerating', undefined, 'Regenerating...')}</Text>
+                    <Text type="secondary" className={styles.regeneratingText}>{t('plan.regenerating', undefined, 'Regenerating...')}</Text>
                   </UIFlex>
                 )}
                 {commit.body && (
-                  <Text type="secondary" style={{ whiteSpace: 'pre-wrap', display: 'block', fontSize: 13, lineHeight: 1.6, marginBottom: 10 }}>
+                  <Text type="secondary" className={styles.commitBody}>
                     {commit.body}
                   </Text>
                 )}
                 {commit.files && commit.files.length > 0 && (
-                  <div style={{ marginBottom: 10 }}>
-                    <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
+                  <div className={styles.filesSection}>
+                    <Text type="secondary" className={styles.filesLabel}>
                       {t('plan.filesCount', { count: commit.files.length }, '{count, plural, one {# file} other {# files}}')}
                     </Text>
-                    <div style={{ background: token.colorFillAlter, borderRadius: token.borderRadiusSM, padding: '6px 10px' }}>
+                    <div className={styles.filesList} style={{ background: token.colorFillAlter, borderRadius: token.borderRadiusSM }}>
                       {commit.files.map((file, i) => (
-                        <div key={i} style={{ padding: '2px 0', fontFamily: 'monospace', fontSize: 12 }}>{file}</div>
+                        <div key={i} className={styles.fileItem}>{file}</div>
                       ))}
                     </div>
                   </div>
                 )}
                 {commit.reasoning && (
-                  <div style={{ borderLeft: `2px solid ${semantic.info}`, padding: '2px 10px', fontSize: 12 }}>
-                    <Text type="secondary" style={{ fontSize: 12, lineHeight: 1.6 }}>
+                  <div className={styles.reasoningBox} style={{ borderLeft: `2px solid ${semantic.info}` }}>
+                    <Text type="secondary" className={styles.reasoningText}>
                       {commit.reasoning.explanation}
                       {commit.reasoning.confidence !== undefined && (
                         <> &middot; {t('plan.reasoningConfidence', { pct: (commit.reasoning.confidence * 100).toFixed(0) }, '{pct}% confidence')}</>

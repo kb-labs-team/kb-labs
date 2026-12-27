@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { registerManifests } from "../register";
 import { runCommand } from "../run";
-import { renderHelp } from "../../utils/help-generator";
+import { renderHelp } from "../../presentation";
 import type { ManifestV3 } from "@kb-labs/plugin-contracts";
 import type { CommandManifest } from "../types";
 

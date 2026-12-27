@@ -1,0 +1,420 @@
+.connBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.connIcon {
+  font-size: 12px;
+}
+
+.connText {
+  font-size: 12px;
+}
+
+.connButton {
+  padding: 0;
+  font-size: 12px;
+  height: auto;
+}
+
+.composerSettings {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.composerSettingsLabel {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.composerSegmented {
+  margin-top: 6px;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.switchLabel {
+  font-size: 13px;
+}
+
+.modalGrid {
+  display: grid;
+  gap: 8px;
+}
+
+.branchButton {
+  text-align: start;
+  height: auto;
+  white-space: normal;
+}
+
+.pageRoot {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+}
+
+.pageRow {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mainPane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 420px;
+  min-width: min(420px, 100%);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mainCentered {
+  justify-content: safe center;
+}
+
+.chatHeader {
+  width: 100%;
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.chatTitle {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.chatHeaderActions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.transcriptOuter {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.transcriptScroll {
+  height: 100%;
+  overflow: auto;
+}
+
+.transcriptInner {
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.jumpWrap {
+  position: absolute;
+  bottom: 12px;
+  right: 20px;
+}
+
+.heroSection {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 20px 16px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.heroEyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin-bottom: 8px;
+}
+
+.heroTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-family: var(--font-heading);
+}
+
+.heroSubtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.queueSection {
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 8px 20px;
+}
+
+.queueItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.queueText {
+  flex: 1;
+}
+
+.statusBar {
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 0 20px;
+}
+
+.composerOuter {
+  flex-shrink: 0;
+}
+
+.composerOuterSession {
+  padding: 0 clamp(12px, 2vw, 20px) 18px;
+}
+
+.composerOuterCompact {
+  padding: 0 clamp(12px, 2vw, 20px) 52px;
+}
+
+.composerOuterNew {
+  padding: 0 clamp(12px, 2vw, 20px);
+}
+
+.composerInner {
+  margin: 0 auto;
+  width: 100%;
+}
+
+.composerInnerSession {
+  max-width: 840px;
+}
+
+.composerInnerNew {
+  max-width: 720px;
+}
+
+.composerShell {
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  transition: border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+  overflow: hidden;
+}
+
+.attachmentsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+}
+
+.attachmentItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.attachmentThumb {
+  width: 40px;
+  height: 32px;
+  object-fit: cover;
+}
+
+.composerInput {
+  resize: none;
+  padding: 14px 16px 6px;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  font-size: 14px;
+}
+
+.suggestionsBox {
+  margin: 0 10px 8px;
+  max-height: min(240px, 35dvh);
+  overflow-y: auto;
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.suggestionsGroupLabel {
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.suggestionItem {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 5px;
+}
+
+.suggestionName {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.suggestionDesc {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.composerToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.toolbarLeft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.addMenu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+}
+
+.addMenuItem {
+  justify-content: flex-start;
+}
+
+.runnerSection {
+  width: 100%;
+  padding-top: 8px;
+}
+
+.cliRunnerHint {
+  font-size: 11.5px;
+  display: block;
+  margin-top: 6px;
+}
+
+.toolbarRight {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.correctionGroup {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.enterHint {
+  opacity: 0.65;
+}
+
+.actionGroup {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.newChatFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.newChatControls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composerHint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.starterSection {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 14px 20px 24px;
+  box-sizing: border-box;
+}
+
+.starterList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.starterButton {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

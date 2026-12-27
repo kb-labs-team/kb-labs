@@ -6,6 +6,7 @@ import {
   UICopyButton,
   UIEmptyState,
   UIIcon,
+  UIKeyValueList,
   UIMessage,
   UIPage,
   UIPageHeader,
@@ -163,7 +164,7 @@ export function McpServerDetailPage() {
             ? catalogQuery.error.message
             : t('plugins.mcpDetail.unavailableDesc', undefined, 'Could not load MCP server details.')}
         />
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+        <div className={styles.actionRow}>
           <UIButton
             variant="primary"
             onClick={() => {
@@ -189,7 +190,7 @@ export function McpServerDetailPage() {
           title={t('plugins.mcpDetail.notFoundTitle', undefined, 'MCP server not found')}
           description={t('plugins.mcpDetail.notFoundDesc', undefined, 'This MCP server is not available in the catalog or active scope.')}
         />
-        <div style={{ marginTop: 12 }}>
+        <div className={styles.sectionTopGap}>
           <UIButton onClick={() => navigate('/marketplace?tab=discover&kind=mcp-server')}>
             {t('plugins.marketplace.backToMarketplace', undefined, 'Back to Marketplace')}
           </UIButton>
@@ -293,31 +294,34 @@ export function McpServerDetailPage() {
               {t('plugins.mcpDetail.connectionDetails', undefined, 'Connection details')}
             </h3>
             <div className={styles.configTableWrap}>
-              <table className={styles.configTable}>
-                <tbody>
-                  <tr>
-                    <th>{t('plugins.mcpDetail.transport', undefined, 'Transport')}</th>
-                    <td><code>{transport.toUpperCase()}</code></td>
-                  </tr>
-                  {endpointUrl && (
-                    <tr>
-                      <th>{t('plugins.mcpDetail.endpoint', undefined, 'Endpoint')}</th>
-                      <td><code>{endpointUrl}</code></td>
-                    </tr>
-                  )}
-                  {installedServer?.command && (
-                    <tr>
-                      <th>{t('plugins.mcpDetail.command', undefined, 'Command')}</th>
-                      <td>
-                        <code>
-                          {[installedServer.command, ...(installedServer.args ?? [])].join(' ')}
-                        </code>
-                      </td>
-                    </tr>
-                  )}
-                  <tr>
-                    <th>{t('plugins.mcpDetail.auth', undefined, 'Authentication')}</th>
-                    <td>
+              <UIKeyValueList
+                layout="horizontal"
+                items={[
+                  {
+                    key: 'transport',
+                    label: t('plugins.mcpDetail.transport', undefined, 'Transport'),
+                    value: <code>{transport.toUpperCase()}</code>,
+                  },
+                  {
+                    key: 'endpoint',
+                    label: t('plugins.mcpDetail.endpoint', undefined, 'Endpoint'),
+                    value: <code>{endpointUrl}</code>,
+                    hidden: !endpointUrl,
+                  },
+                  {
+                    key: 'command',
+                    label: t('plugins.mcpDetail.command', undefined, 'Command'),
+                    value: (
+                      <code>
+                        {installedServer?.command ? [installedServer.command, ...(installedServer.args ?? [])].join(' ') : ''}
+                      </code>
+                    ),
+                    hidden: !installedServer?.command,
+                  },
+                  {
+                    key: 'auth',
+                    label: t('plugins.mcpDetail.auth', undefined, 'Authentication'),
+                    value: (
                       <div className={styles.tagList}>
                         <UITag variant={authConfig?.type === 'oauth' ? 'info' : 'default'}>
                           {authLabel(authConfig, t)}
@@ -330,50 +334,44 @@ export function McpServerDetailPage() {
                           </UITag>
                         )}
                       </div>
-                    </td>
-                  </tr>
-                  {authConfig?.scopes && authConfig.scopes.length > 0 && (
-                    <tr>
-                      <th>{t('plugins.mcpDetail.oauthScopes', undefined, 'OAuth scopes')}</th>
-                      <td>
-                        <div className={styles.tagList}>
-                          {authConfig.scopes.map((scopeName) => (
-                            <code key={scopeName} className={styles.trustPermChip}>{scopeName}</code>
-                          ))}
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {installedServer && (
-                    <>
-                      <tr>
-                        <th>{t('plugins.detail.status', undefined, 'Status')}</th>
-                        <td>
-                          {statusText}
-                          {' · '}
-                          {installedServer.enabled
-                            ? t('plugins.common.enabled', undefined, 'Enabled')
-                            : t('plugins.common.disabled', undefined, 'Disabled')}
-                        </td>
-                      </tr>
-                      <tr>
-                        <th>{t('plugins.mcpDetail.allowedTools', undefined, 'Allowed tools')}</th>
-                        <td>
-                          {installedServer.allowedTools.length > 0 ? (
-                            <div className={styles.tagList}>
-                              {installedServer.allowedTools.map((tool) => (
-                                <code key={tool} className={styles.trustPermChip}>{tool}</code>
-                              ))}
-                            </div>
-                          ) : (
-                            t('plugins.mcpDetail.allToolsAllowed', undefined, 'All tools allowed')
-                          )}
-                        </td>
-                      </tr>
-                    </>
-                  )}
-                </tbody>
-              </table>
+                    ),
+                  },
+                  {
+                    key: 'scopes',
+                    label: t('plugins.mcpDetail.oauthScopes', undefined, 'OAuth scopes'),
+                    hidden: !(authConfig?.scopes && authConfig.scopes.length > 0),
+                    value: (
+                      <div className={styles.tagList}>
+                        {(authConfig?.scopes ?? []).map((scopeName) => (
+                          <code key={scopeName} className={styles.trustPermChip}>{scopeName}</code>
+                        ))}
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'status',
+                    label: t('plugins.detail.status', undefined, 'Status'),
+                    hidden: !installedServer,
+                    value: installedServer
+                      ? `${statusText} · ${installedServer.enabled ? t('plugins.common.enabled', undefined, 'Enabled') : t('plugins.common.disabled', undefined, 'Disabled')}`
+                      : null,
+                  },
+                  {
+                    key: 'allowedTools',
+                    label: t('plugins.mcpDetail.allowedTools', undefined, 'Allowed tools'),
+                    hidden: !installedServer,
+                    value: installedServer && installedServer.allowedTools.length > 0 ? (
+                      <div className={styles.tagList}>
+                        {installedServer.allowedTools.map((tool) => (
+                          <code key={tool} className={styles.trustPermChip}>{tool}</code>
+                        ))}
+                      </div>
+                    ) : (
+                      t('plugins.mcpDetail.allToolsAllowed', undefined, 'All tools allowed')
+                    ),
+                  },
+                ]}
+              />
             </div>
           </div>
 
@@ -476,7 +474,7 @@ export function McpServerDetailPage() {
       />
 
       {oauthError && (
-        <UIAlert variant="error" showIcon message={oauthError} style={{ marginBottom: 16 }} />
+        <UIAlert variant="error" showIcon message={oauthError} className={styles.alertGap} />
       )}
 
       <div className={styles.detailLayout}>
@@ -530,7 +528,7 @@ export function McpServerDetailPage() {
 
             <div className={styles.fact}>
               <dt>{t('plugins.mcpDetail.serverId', undefined, 'Server ID')}</dt>
-              <dd style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <dd className={styles.factValueRow}>
                 <code>{serverId}</code>
                 <UICopyButton
                   value={serverId}
@@ -566,7 +564,7 @@ export function McpServerDetailPage() {
             <div className={styles.fact}>
               <dt>{t('plugins.common.source', undefined, 'Source')}</dt>
               <dd>
-                <div className={styles.tagList} style={{ alignItems: 'center' }}>
+                <div className={`${styles.tagList} ${styles.tagListCentered}`}>
                   <span>{sourceLabel}</span>
                   {catalogEntry?.verified && (
                     <UITag variant="success">{t('plugins.mcpCatalog.verified', undefined, 'Verified')}</UITag>

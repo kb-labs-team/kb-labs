@@ -434,6 +434,29 @@ export const manifest = {
 
   activityReferences: [{ kind: 'agent-session', permission: 'agents:read', route: '/sessions/:sessionId', href: '/p/agent?session={id}' }],
   permissions: pluginPermissions,
+  // audit: F-PL-02 — declare Tier-2 RBAC permissions for privileged agent tool capabilities.
+  rbac: {
+    permissions: [
+      {
+        id: 'shell-exec',
+        title: 'Execute shell commands',
+        description: 'Allows agent runs to invoke shell_exec commands.',
+        defaultGrant: 'developer',
+      },
+      {
+        id: 'fs-write',
+        title: 'Modify workspace files',
+        description: 'Allows agent runs to invoke mutating filesystem tools (fs_write, fs_patch, fs_replace, mass_replace).',
+        defaultGrant: 'developer',
+      },
+      {
+        id: 'mcp-manage',
+        title: 'Manage MCP server configuration',
+        description: 'Allows agent runs to propose MCP configuration changes (mcp_add, mcp_update, mcp_remove, plugin_propose_enable).',
+        defaultGrant: 'admin',
+      },
+    ],
+  },
 
   // REST API for Agent UI
   rest: {

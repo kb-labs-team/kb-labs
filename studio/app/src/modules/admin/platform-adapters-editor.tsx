@@ -15,6 +15,7 @@ import * as React from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  UIAccordion,
   UIAlert,
   UIButton,
   UIDrawer,
@@ -762,7 +763,7 @@ export function PlatformAdaptersEditor() {
                 </p>
               )}
               {draft.binding === DISABLED_BINDING && (
-                <p className={styles.fieldDesc} style={{ marginTop: 12 }}>
+                <p className={styles.fieldDesc}>
                   {locale === 'ru'
                     ? 'Провайдер не выбран. '
                     : 'No provider selected. '}
@@ -837,44 +838,47 @@ export function PlatformAdaptersEditor() {
                     : JSON.stringify(rawValue ?? field.default ?? {}, null, 2);
                 return (
                   <div key={key} className={styles.drawerSection}>
-                    <details className={styles.advancedDetails}>
-                      <summary>
-                        <span>{label} · {t('admin.platform.advancedJson', undefined, 'Advanced (JSON)')}</span>
-                        <UIIcon name="chevron-right" size="sm" color="tertiary" className={styles.disclosureChevron} />
-                      </summary>
-                      <div className={styles.advancedBody}>
-                        {description && <p className={styles.fieldDesc}>{description}</p>}
-                        <UIInputTextArea
-                          aria-label={fieldPath}
-                          className={styles.monoTextarea}
-                          rows={5}
-                          disabled={!writable}
-                          value={jsonValue}
-                          onChange={(event) => {
-                            const text = event.target.value;
-                            setJsonFieldText((prev) => ({ ...prev, [key]: text }));
-                            setDrawerError(null);
-                            try {
-                              const parsed = JSON.parse(text);
-                              setJsonFieldErrors((prev) => {
-                                const next = { ...prev };
-                                delete next[key];
-                                return next;
-                              });
-                              updateDraftOption(key, parsed);
-                            } catch {
-                              setJsonFieldErrors((prev) => ({
-                                ...prev,
-                                [key]: t('admin.platform.invalidJson', undefined, 'Fix invalid JSON before saving.'),
-                              }));
-                            }
-                          }}
-                        />
-                        {jsonFieldErrors[key] && (
-                          <p className={styles.fieldDesc} style={{ color: 'var(--error)' }}>{jsonFieldErrors[key]}</p>
-                        )}
-                      </div>
-                    </details>
+                    <UIAccordion
+                      className={styles.advancedDetails}
+                      items={[{
+                        key,
+                        label: `${label} · ${t('admin.platform.advancedJson', undefined, 'Advanced (JSON)')}`,
+                        children: (
+                          <div className={styles.advancedBody}>
+                            {description && <p className={styles.fieldDesc}>{description}</p>}
+                            <UIInputTextArea
+                              aria-label={fieldPath}
+                              className={styles.monoTextarea}
+                              rows={5}
+                              disabled={!writable}
+                              value={jsonValue}
+                              onChange={(event) => {
+                                const text = event.target.value;
+                                setJsonFieldText((prev) => ({ ...prev, [key]: text }));
+                                setDrawerError(null);
+                                try {
+                                  const parsed = JSON.parse(text);
+                                  setJsonFieldErrors((prev) => {
+                                    const next = { ...prev };
+                                    delete next[key];
+                                    return next;
+                                  });
+                                  updateDraftOption(key, parsed);
+                                } catch {
+                                  setJsonFieldErrors((prev) => ({
+                                    ...prev,
+                                    [key]: t('admin.platform.invalidJson', undefined, 'Fix invalid JSON before saving.'),
+                                  }));
+                                }
+                              }}
+                            />
+                            {jsonFieldErrors[key] && (
+                              <p className={styles.fieldError}>{jsonFieldErrors[key]}</p>
+                            )}
+                          </div>
+                        ),
+                      }]}
+                    />
                   </div>
                 );
               }
@@ -956,7 +960,7 @@ export function PlatformAdaptersEditor() {
         onClose={() => setActiveWorkModal(null)}
       >
         {activeWorkModal && activeWorkModal.items.length > 0 && (
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
+          <ul className={styles.compactList}>
             {activeWorkModal.items.map((item) => (
               <li key={`${item.owningService}:${item.kind}:${item.id}`}>
                 <strong>{item.owningService}</strong> — {item.kind}: <code>{item.id}</code>

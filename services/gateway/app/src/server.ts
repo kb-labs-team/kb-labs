@@ -78,7 +78,6 @@ import {
 import { resolveAccess } from "./access.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
 import { sendAuthError } from "./auth/error-response.js";
-import { isLocalOperatorRequest } from "./auth/health-route.js";
 import { authContextToPrincipal } from "./auth/session-assurance.js";
 import { authRejectionEnvelope, extractBearerToken, gatewayRequestUrl } from "./auth/tokens.js";
 import { registerAuthHealthRoute } from "./auth/health-route.js";
@@ -1331,14 +1330,8 @@ export async function createServer(
             });
           }
         } else {
-          const localBootstrapAllowed =
-            !access.authEnabled ||
-            (isLocalOperatorRequest(request) &&
-              request.headers.origin === undefined &&
-              request.headers['sec-fetch-site'] === undefined &&
-              request.headers['sec-fetch-mode'] === undefined &&
-              request.headers.referer === undefined &&
-              process.env.KB_REQUIRE_HOST_ENROLLMENT !== 'true');
+          // audit: F-GW-06 — secured mode never permits unauthenticated loopback host registration.
+          const localBootstrapAllowed = !access.authEnabled;
           if (!localBootstrapAllowed) {
             return reply.code(401).send({
               ok: false,

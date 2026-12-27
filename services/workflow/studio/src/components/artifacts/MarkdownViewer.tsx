@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { UIButton, UIInputTextArea, UIMarkdownViewer } from '@kb-labs/sdk/studio';
 import { useWorkflowStudioI18n } from '../../i18n/messages';
+import styles from './MarkdownViewer.module.css';
 
 interface Props {
   data: unknown;
@@ -21,13 +22,9 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
           aria-label={t('workflow.artifacts.markdownContentAria', undefined, 'Markdown content')}
           value={editValue}
           onChange={(e) => setEditValue(e.target.value)}
-          style={{
-            minHeight: 200,
-            fontFamily: 'monospace',
-            fontSize: 13,
-          }}
+          className={styles.textarea}
         />
-        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+        <div className={styles.actions}>
           <UIButton
             size="small"
             variant="primary"
@@ -54,12 +51,12 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
   }
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div className={styles.container}>
       {editable && (
         <UIButton
           size="small"
           variant="text"
-          style={{ float: 'right' }}
+          className={styles.editButton}
           onClick={() => {
             setEditValue(text);
             setEditing(true);
@@ -68,15 +65,7 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
           {t('workflow.actions.edit', undefined, 'Edit')}
         </UIButton>
       )}
-      <UIMarkdownViewer
-        content={text}
-        style={{
-          padding: 0,
-          fontSize: 13,
-          lineHeight: 1.6,
-          color: 'var(--text-primary)',
-        }}
-      />
+      <UIMarkdownViewer content={text} className={styles.viewer} />
     </div>
   );
 }

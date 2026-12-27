@@ -14,6 +14,7 @@ import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { formatWorkflowDate } from '../shared/format-date'
 import { formatWorkflowDuration } from '../shared/format-duration'
 import { translateWorkflowStatus } from '../shared/workflow-presentation'
+import styles from './StepDetailDrawer.module.css'
 
 const Text = UITypographyText
 
@@ -138,28 +139,16 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
             <UICopyButton value={() => lines.map(l => l.text).join('\n')} size="small" />
           ) : undefined,
           children: lines.length > 0 ? (
-            <pre ref={logRef} style={{
-              margin: 0,
-              padding: '8px 12px',
-              background: 'var(--bg-secondary)',
-              color: 'var(--text-primary)',
-              borderRadius: 4,
-              overflow: 'auto',
-              maxHeight: 500,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              fontFamily: 'monospace',
-              fontSize: 12,
-              lineHeight: 1.6 }}>
+            <pre ref={logRef} className={styles.logPre}>
               {lines.map((l, i) => (
                 <span key={i}>
-                  {l.time && <span style={{ color: 'var(--text-tertiary)', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
-                  <span style={l.stream === 'stderr' ? { color: 'var(--error-text)' } : undefined}>{l.text}</span>{'\n'}
+                  {l.time && <span className={styles.logTime}>{l.time}</span>}
+                  <span className={l.stream === 'stderr' ? styles.logStderr : undefined}>{l.text}</span>{'\n'}
                 </span>
               ))}
             </pre>
           ) : (
-            <Text type="secondary" style={{ fontSize: 12 }}>
+            <Text type="secondary" className={styles.emptyText}>
               {step?.status === 'running' ? t('workflow.runDetail.stepPanel.waitingForOutput', undefined, 'Waiting for output...') :
                step?.status === 'queued' ? t('workflow.runDetail.stepPanel.notStartedYet', undefined, 'Not started yet') :
                step?.status === 'waiting_approval' ? t('workflow.status.waitingForApproval', undefined, 'Waiting for approval') :
@@ -189,19 +178,19 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
       open={open}
       onClose={onClose}
       title={
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span style={{ fontSize: 14, fontWeight: 600 }}>{step?.name ?? ''}</span>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <span style={{ fontSize: 12, color: statusColor, fontWeight: 600 }}>
+        <div className={styles.drawerTitle}>
+          <span className={styles.drawerTitleName}>{step?.name ?? ''}</span>
+          <div className={styles.drawerTitleMeta}>
+            <span className={styles.drawerStatus} style={{ color: statusColor }}>
               {statusLabel}
             </span>
             {duration && (
-              <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+              <span className={styles.drawerDuration}>
                 {duration}
               </span>
             )}
           </div>
-          {step && <span style={{ color: 'var(--text-tertiary)', fontSize: 11, fontFamily: 'monospace' }}>{step.id}</span>}
+          {step && <span className={styles.drawerId}>{step.id}</span>}
         </div>
       }
       placement="right"
@@ -210,7 +199,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
       mobileBottomSheet
       footer={
         step?.status === 'waiting_approval' && onApprove ? (
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div className={styles.footer}>
             <UIButton variant="primary" onClick={onApprove}>
               {t('workflow.actions.reviewAndDecide', undefined, 'Review & Decide')}
             </UIButton>
@@ -222,10 +211,10 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
         <>
           {step.activityId && <p><Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)} onClick={onClose}>{t('workflow.actions.openActivity', undefined, 'Open activity')}</Link></p>}
           {(step.startedAt || step.finishedAt || typeof command === 'string') && (
-            <dl style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '4px 12px', margin: '0 0 16px', fontSize: 12 }}>
-              {step.startedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.started', undefined, 'Started')}</dt><dd style={{ margin: 0 }}>{formatWorkflowDate(formatDate, step.startedAt)}</dd></>}
-              {step.finishedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.finished', undefined, 'Finished')}</dt><dd style={{ margin: 0 }}>{formatWorkflowDate(formatDate, step.finishedAt)}</dd></>}
-              {typeof command === 'string' && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.command', undefined, 'Command')}</dt><dd style={{ margin: 0, overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{command}</dd></>}
+            <dl className={styles.metaList}>
+              {step.startedAt && <><dt className={styles.metaTerm}>{t('workflow.runDetail.stepPanel.started', undefined, 'Started')}</dt><dd className={styles.metaValue}>{formatWorkflowDate(formatDate, step.startedAt)}</dd></>}
+              {step.finishedAt && <><dt className={styles.metaTerm}>{t('workflow.runDetail.stepPanel.finished', undefined, 'Finished')}</dt><dd className={styles.metaValue}>{formatWorkflowDate(formatDate, step.finishedAt)}</dd></>}
+              {typeof command === 'string' && <><dt className={styles.metaTerm}>{t('workflow.runDetail.stepPanel.command', undefined, 'Command')}</dt><dd className={styles.metaCommand}>{command}</dd></>}
             </dl>
           )}
           {tabItems.length > 1

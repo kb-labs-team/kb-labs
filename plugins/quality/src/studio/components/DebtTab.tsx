@@ -12,6 +12,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { DeadCodeResponse, HealthV2Response } from '../../contracts/index.js';
+import styles from './DebtTab.module.css';
 
 interface UnusedExportRow { key: string; file: string; symbol: string }
 interface UnusedDepRow { key: string; package: string; workspace: string }
@@ -31,7 +32,7 @@ export function DebtTab() {
       dataIndex: 'file',
       key: 'file',
       ellipsis: true,
-      render: (f: string) => <code style={{ fontSize: 12 }}>{f}</code>,
+      render: (f: string) => <code className={styles.codeMd}>{f}</code>,
     },
   ], [t]);
 
@@ -41,7 +42,7 @@ export function DebtTab() {
       dataIndex: 'file',
       key: 'file',
       ellipsis: true,
-      render: (f: string) => <code style={{ fontSize: 12 }}>{f}</code>,
+      render: (f: string) => <code className={styles.codeMd}>{f}</code>,
     },
     {
       title: t('table.symbol', undefined, 'Symbol'),
@@ -57,7 +58,7 @@ export function DebtTab() {
       title: t('table.package', undefined, 'Package'),
       dataIndex: 'package',
       key: 'package',
-      render: (p: string) => <code style={{ fontSize: 12 }}>{p}</code>,
+      render: (p: string) => <code className={styles.codeMd}>{p}</code>,
     },
     {
       title: t('table.workspace', undefined, 'Workspace'),
@@ -69,7 +70,7 @@ export function DebtTab() {
   ], [t]);
 
   if (deadLoading || healthLoading) {
-    return <UISkeleton active lines={8} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={8} className={styles.loadingSkeleton} />;
   }
 
   const tsDetails = healthData?.dimensions?.typescript?.details ?? [];
@@ -89,8 +90,8 @@ export function DebtTab() {
 
   return (
     <div>
-      <UICard styles={{ body: { padding: '18px 24px' } }} style={{ marginBottom: 24 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
+      <UICard styles={{ body: { padding: '18px 24px' } }} className={styles.sectionCard}>
+        <div className={styles.metricStrip}>
           {[
             { key: 'tsScore', label: t('debt.typescriptScore', undefined, 'TypeScript Score'), value: `${tsScore}/100`, tag: tsGrade },
             {
@@ -112,18 +113,14 @@ export function DebtTab() {
               color: (unusedDepRows.length + unlistedDepRows.length) > 0 ? 'var(--warning-text)' : 'var(--success-text)',
             },
           ].map((metric, i) => (
-            <div key={metric.key} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
-              {i > 0 && <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />}
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+            <div key={metric.key} className={styles.metricItem}>
+              {i > 0 && <span className={styles.metricDivider} />}
+              <div className={styles.metricBody}>
                 {metric.tag && <UITag color={gradeColor(metric.tag)}>{metric.tag}</UITag>}
-                <span style={{
-                  fontSize: 20, fontWeight: 700, fontFamily: 'var(--font-heading)',
-                  fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em',
-                  color: metric.color,
-                }}>
+                <span className={styles.metricValue} style={{ color: metric.color }}>
                   {metric.value}
                 </span>
-                <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{metric.label}</span>
+                <span className={styles.metricLabel}>{metric.label}</span>
               </div>
             </div>
           ))}
@@ -131,24 +128,24 @@ export function DebtTab() {
       </UICard>
 
       {tsDetails.length > 0 && (
-        <UICard title={t('debt.typescriptHealth', undefined, 'TypeScript Health')} style={{ marginBottom: 24 }}>
+        <UICard title={t('debt.typescriptHealth', undefined, 'TypeScript Health')} className={styles.sectionCard}>
           {tsDetails.map((detail, i) => (
             <UIAlert key={i} variant={tsScore < 60 ? 'error' : tsScore < 80 ? 'warning' : 'info'}
-              showIcon message={detail} style={{ marginBottom: 8 }} />
+              showIcon message={detail} className={styles.detailAlert} />
           ))}
         </UICard>
       )}
 
       {unusedFileRows.length > 0 && (
         <UICard title={<UISpace><span>{t('debt.unusedFiles', undefined, 'Unused Files')}</span>
-          <UITag variant="error">{unusedFileRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
+          <UITag variant="error">{unusedFileRows.length}</UITag></UISpace>} className={styles.listCard}>
           <UITable dataSource={unusedFileRows} columns={unusedFileColumns} size="small" pagination={{ pageSize: 20 }} />
         </UICard>
       )}
 
       {unusedExportRows.length > 0 && (
         <UICard title={<UISpace><span>{t('debt.unusedExports', undefined, 'Unused Exports')}</span>
-          <UITag variant="warning">{unusedExportRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
+          <UITag variant="warning">{unusedExportRows.length}</UITag></UISpace>} className={styles.listCard}>
           <UITable<UnusedExportRow> dataSource={unusedExportRows} columns={unusedExportColumns}
             size="small" pagination={{ pageSize: 20 }} />
         </UICard>
@@ -156,7 +153,7 @@ export function DebtTab() {
 
       {unusedDepRows.length > 0 && (
         <UICard title={<UISpace><span>{t('debt.unusedDependencies', undefined, 'Unused Dependencies')}</span>
-          <UITag variant="warning">{unusedDepRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
+          <UITag variant="warning">{unusedDepRows.length}</UITag></UISpace>} className={styles.listCard}>
           <UITable<UnusedDepRow> dataSource={unusedDepRows} columns={unusedDepColumns}
             size="small" pagination={{ pageSize: 20 }} />
         </UICard>

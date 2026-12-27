@@ -1,35 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock clickup-core before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  requireTeamId: vi.fn().mockReturnValue('team-123'),
-  searchTasks: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error {
-    constructor(public override message: string, public status: number, public code: string) {
-      super(message);
-    }
-  },
-}));
-
-import { requireApiKey, requireTeamId, searchTasks } from '../../../src/core/index.js';
 import taskSearchCommand from '../../../src/commands/task-search.js';
-import { mockTask } from '../helpers/fixtures.js';
+import type { ClickUpTask } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
 
-const mockTasks = [{ ...mockTask, id: 'task-001', name: 'Fix bug' }];
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
-  vi.mocked(requireTeamId).mockReturnValue('team-123');
+  server.reset();
 });
 
 describe('clickup:task.search', () => {
   it('TS-01: returns tasks and renders chain', async () => {
-    vi.mocked(searchTasks).mockResolvedValue(mockTasks);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskSearchCommand.execute(
       ctx,
@@ -37,12 +28,15 @@ describe('clickup:task.search', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
+    expect(server.requests.map((r) => `${r.method} ${r.pathname}`)).toEqual([
+      'GET /api/v2/team',
+      'GET /api/v2/team/team-123/task',
+    ]);
+    expect(server.requests[1]?.query.get('query')).toBe('bug');
   });
 
   it('TS-02: --json outputs slim tasks array', async () => {
-    vi.mocked(searchTasks).mockResolvedValue(mockTasks);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskSearchCommand.execute(
       ctx,
@@ -61,9 +55,7 @@ describe('clickup:task.search', () => {
   });
 
   it('TS-02b: --json --full outputs raw tasks array', async () => {
-    vi.mocked(searchTasks).mockResolvedValue(mockTasks);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskSearchCommand.execute(
       ctx,
@@ -71,13 +63,18 @@ describe('clickup:task.search', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    const raw = (result as typeof mockTasks)[0]!;
+    const raw = (result as ClickUpTask[])[0]!;
     expect(typeof raw.status).toBe('object');
     expect(raw.date_created).toBeDefined();
   });
 
   it('TS-03: empty results prints info message', async () => {
-    vi.mocked(searchTasks).mockResolvedValue([]);
+    server.respondWith((req) => {
+      if (req.pathname === '/api/v2/team/team-123/task') {
+        return { body: { tasks: [] } };
+      }
+      return undefined;
+    });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
@@ -90,10 +87,10 @@ describe('clickup:task.search', () => {
     expect(captured.infos.length).toBeGreaterThan(0);
   });
 
-  it('TS-04: core error returns exitCode 1', async () => {
-    vi.mocked(searchTasks).mockRejectedValue(new Error('Unauthorized'));
+  it('TS-04: API error returns exitCode 1', async () => {
+    server.failNext(401, 'Unauthorized', 'OAUTH_019');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskSearchCommand.execute(
       ctx,

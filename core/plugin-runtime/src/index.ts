@@ -98,7 +98,6 @@ export {
 } from './process/index.js';
 
 // Platform governance
-export { createGovernedPlatformServices } from './platform/governed.js';
 export {
   computeAllowedIpcAdapters,
   createHostGovernedIpcPlatform,

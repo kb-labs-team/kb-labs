@@ -1,0 +1,88 @@
+.logPre {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-radius: 4px;
+  overflow: auto;
+  max-height: 500px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.logTime {
+  color: var(--text-tertiary);
+  user-select: none;
+  margin-right: 12px;
+}
+
+.logStderr {
+  color: var(--error-text);
+}
+
+.emptyText {
+  font-size: 12px;
+}
+
+.drawerTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drawerTitleName {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.drawerTitleMeta {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.drawerStatus {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.drawerDuration {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.drawerId {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-family: monospace;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.metaList {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0 0 16px;
+  font-size: 12px;
+}
+
+.metaTerm {
+  color: var(--text-tertiary);
+}
+
+.metaValue {
+  margin: 0;
+}
+
+.metaCommand {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+}

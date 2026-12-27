@@ -2803,3 +2803,25 @@ button.readinessItem:hover {
   color: var(--text-primary, #f4f4f5);
   outline: none;
 }
+
+.fieldHintPadded {
+  padding: 6px 14px 10px;
+}
+
+.inputMonoXsStrong {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.inputMonoSm {
+  font-size: 12px;
+}
+
+.inputMonoSmPrimary {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.iconError {
+  color: var(--error);
+}

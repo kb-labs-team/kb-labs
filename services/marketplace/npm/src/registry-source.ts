@@ -4,13 +4,12 @@
  * Resolves/installs packages from the KB Registry (kb:handle/name spec).
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-import { extract } from 'tar';
 import * as os from 'node:os';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions, MarketplaceBootstrapRuntimeDependency, MarketplaceBootstrapRequest } from '@kb-labs/marketplace-contracts';
-import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
+import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, extractTarballSafely, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
 import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
@@ -234,12 +233,21 @@ export class RegistryPackageSource implements MarketplaceSource {
     }
     const previousPin = this.verifiedPhysicalRoots.get(key);
     this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}), ...(previousPin ? { previousPin } : {}) });
-    const tmpFile = path.join(os.tmpdir(), `kb-registry-${Date.now()}.tgz`);
+    const tmpFile = path.join(os.tmpdir(), `kb-registry-${Date.now()}-${randomUUID()}.tgz`);
     const archiveSha256 = createHash('sha256').update(tarball).digest('hex');
     try {
       await fs.mkdir(packageRoot, { recursive: true });
       await fs.writeFile(tmpFile, tarball);
-      await extract({ file: tmpFile, cwd: packageRoot, strip: 1 });
+      // audit: INV-15 — validate all tar entries (path traversal, absolute paths, symlinks/hardlinks) before extract.
+      try {
+        await extractTarballSafely(tmpFile, packageRoot, { strip: 1 });
+      } catch (extractError) {
+        throw new RegistryPackageError(
+          'INTEGRITY_MISMATCH',
+          extractError instanceof Error ? extractError.message : `Unsafe archive contents for ${pkg.id}@${pkg.version}`,
+          pkg.id,
+        );
+      }
       this.verifiedPhysicalRoots.set(key, {
         package: pkg.id,
         version: pkg.version,
@@ -372,7 +380,14 @@ function verifyArchivePins(tarball: Buffer, pkg: ResolvedPackage, expectedSha256
   });
   const strengths: Record<string, number> = { sha1: 1, sha256: 2, sha384: 3, sha512: 4 };
   const strongest = Math.max(...expected.map(([algorithm]) => strengths[algorithm] ?? 0));
-  const integrityMatches = strongest > 0 && expected.some(([algorithm, digest]) =>
+  if (strongest < 2) {
+    throw new RegistryPackageError(
+      'INTEGRITY_MISMATCH',
+      `SHA-1-only integrity hash is rejected for ${pkg.id}@${pkg.version}; sha256, sha384, or sha512 is required`,
+      pkg.id,
+    );
+  }
+  const integrityMatches = expected.some(([algorithm, digest]) =>
     strengths[algorithm] === strongest && createHash(algorithm).update(tarball).digest('base64') === digest);
   const actualSha256 = createHash('sha256').update(tarball).digest('hex');
   if (!integrityMatches || (expectedSha256 && actualSha256 !== expectedSha256)) {

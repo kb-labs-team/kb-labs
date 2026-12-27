@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocale } from '@kb-labs/studio-hooks';
 import type { RouteInfo } from '@kb-labs/studio-data-client';
 import {
-  UIAlert, UIButton, UIEmptyState, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UISkeleton, UITypographyText,
+  UIAccordion, UIAlert, UIButton, UIEmptyState, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UISkeleton, UITypographyText,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { filterApiRoutes, groupApiRoutes, type ApiRouteGroup } from './platform-view-data';
@@ -21,15 +21,20 @@ function RouteRow({ route }: { route: RouteInfo }) {
 function RouteGroups({ groups }: { groups: ApiRouteGroup[] }) {
   return (
     <div className={styles.groups}>
-      {groups.map(group => (
-        <details key={group.path} open>
-          <summary>{group.segment}</summary>
-          <div className={styles.groupContent}>
-            {group.routes.map(route => <RouteRow key={route.method + route.url} route={route} />)}
-            <RouteGroups groups={group.children} />
-          </div>
-        </details>
-      ))}
+      <UIAccordion
+        ghost
+        defaultActiveKey={groups.map(group => group.path)}
+        items={groups.map(group => ({
+          key: group.path,
+          label: group.segment,
+          children: (
+            <div className={styles.groupContent}>
+              {group.routes.map(route => <RouteRow key={route.method + route.url} route={route} />)}
+              {group.children.length > 0 && <RouteGroups groups={group.children} />}
+            </div>
+          ),
+        }))}
+      />
     </div>
   );
 }
@@ -62,7 +67,7 @@ export function ApiRoutesPage() {
         title={t('admin.apiRoutes.title', undefined, 'API routes')}
         description={t('admin.apiRoutes.description', undefined, 'Browse the documented routes for this installation.')}
         actions={(
-          <a href="/openapi-merged.json" target="_blank" rel="noreferrer" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+          <a href="/openapi-merged.json" target="_blank" rel="noreferrer" className={styles.openApiLink}>
             OpenAPI JSON ↗
           </a>
         )}

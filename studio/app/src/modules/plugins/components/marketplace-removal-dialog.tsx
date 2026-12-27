@@ -12,6 +12,7 @@ import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import { canManageInstalledPackage } from '../model/marketplace-access';
 import { formatAdapterSlotLabel, type PackageKind } from '../model/marketplace-catalog';
+import styles from './marketplace-removal-dialog.module.css';
 
 export interface MarketplaceRemovalRequest {
   identity: string;
@@ -151,7 +152,7 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
             undefined,
             'This project pin overrides a platform-installed version of the same plugin. Removing it will expose the platform version again.',
           )}
-          style={{ marginBottom: 12 }}
+          className={styles.alertGap}
         />
       )}
       {isPlatform && (
@@ -162,7 +163,7 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
           description={kind === 'adapter'
             ? t('plugins.remove.platformAdapterWarning', undefined, 'This adapter is installed at platform scope. Removing it affects the entire platform.')
             : t('plugins.remove.platformPluginWarning', undefined, 'This plugin is installed at platform scope and shared across projects. Removing it affects the entire platform.')}
-          style={{ marginBottom: 12 }}
+          className={styles.alertGap}
         />
       )}
       {hasBoundSlots && (
@@ -175,7 +176,7 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
             { slots: boundSlots.map(formatAdapterSlotLabel).join(', ') },
             'Currently bound to: {slots}. Reassign or clear these slots in Platform → Adapters, activate the staged config, and then uninstall.',
           )}
-          style={{ marginBottom: 12 }}
+          className={styles.alertGap}
         />
       )}
       {error && <UIAlert variant="error" message={error} showIcon />}

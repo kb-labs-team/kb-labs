@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { UIAlert, UIButton, UICard, UIDescriptions, UIDescriptionsItem, UIDrawer, UIFilterBar, UIInput, UIPage, UIPageHeader, UISelect, UIFlex, UIStack, UITable, UIText, UIJsonViewer, UITitle, useData, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { AnalyticsEvent, EventsResponse } from '@kb-labs/sdk/adapters';
 import type { Overview } from './types.js';
+import styles from './events-page.module.css';
 
 const pageSize = 50;
 type EventSummary = Omit<AnalyticsEvent, 'payload'>;
@@ -70,19 +71,19 @@ export default function EventsPage() {
         primary={
           <>
             <UISelect aria-label={t('events.filter.typeAria', undefined, 'Event type')} placeholder={t('events.filter.typePlaceholder', undefined, 'All event types')} allowClear showSearch value={type || undefined}
-              style={{ minWidth: 160, maxWidth: '100%' }}
+              className={styles.typeSelect}
               options={Object.keys(options.data?.stats.byType ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setType(typeof value === 'string' ? value : ''); reset(); }} />
             <UISelect aria-label={t('events.filter.sourceAria', undefined, 'Source')} placeholder={t('events.filter.sourcePlaceholder', undefined, 'All sources')} allowClear showSearch value={source || undefined}
-              style={{ minWidth: 140, maxWidth: '100%' }}
+              className={styles.sourceSelect}
               options={Object.keys(options.data?.stats.bySource ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setSource(typeof value === 'string' ? value : ''); reset(); }} />
           </>
         }
         secondary={
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <UIInput aria-label={t('events.filter.fromDateAria', undefined, 'From date')} type="date" value={from} onChange={value => { setFrom(value); reset(); }} style={{ width: 150, maxWidth: '100%' }} />
-            <UIInput aria-label={t('events.filter.toDateAria', undefined, 'To date')} type="date" value={to} onChange={value => { setTo(value); reset(); }} style={{ width: 150, maxWidth: '100%' }} />
+          <div className={styles.dateRange}>
+            <UIInput aria-label={t('events.filter.fromDateAria', undefined, 'From date')} type="date" value={from} onChange={value => { setFrom(value); reset(); }} className={styles.dateInput} />
+            <UIInput aria-label={t('events.filter.toDateAria', undefined, 'To date')} type="date" value={to} onChange={value => { setTo(value); reset(); }} className={styles.dateInput} />
           </div>
         }
         actions={
@@ -107,17 +108,17 @@ export default function EventsPage() {
             mobileCardRender={(row) => (
               <div
                 onClick={() => setSelected(row)}
-                style={{ display: 'flex', flexDirection: 'column', gap: 4, cursor: 'pointer' }}
+                className={styles.mobileCard}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <UIButton variant="link" style={{ padding: 0, height: 'auto', fontWeight: 600 }} onClick={(e) => { e.stopPropagation(); setSelected(row); }}>
+                <div className={styles.mobileCardHeader}>
+                  <UIButton variant="link" className={styles.mobileCardLink} onClick={(e) => { e.stopPropagation(); setSelected(row); }}>
                     {row.type}
                   </UIButton>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                <div className={styles.mobileCardTime}>
                   {new Date(row.ts).toLocaleString(locale)}
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 12, color: 'var(--text-tertiary)' }}>
+                <div className={styles.mobileCardMeta}>
                   <span>{row.source.product}</span>
                   <span>· {row.actor?.name ?? row.actor?.id ?? row.actor?.type ?? '—'}</span>
                 </div>
@@ -131,7 +132,7 @@ export default function EventsPage() {
               { key: 'actor', title: t('events.col.actor', undefined, 'Actor'), render: (_, row) => row.actor?.name ?? row.actor?.id ?? row.actor?.type ?? '—' },
             ]}
           />
-          <UIFlex direction="row" gap={2} align="center" wrap="wrap" style={{ marginTop: 12 }}>
+          <UIFlex direction="row" gap={2} align="center" wrap="wrap" className={styles.paginationBar}>
             <UIButton disabled={hasActorQuery || !offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>{t('events.pagination.previous', undefined, 'Previous')}</UIButton>
             <UIText color="secondary">
               {hasActorQuery

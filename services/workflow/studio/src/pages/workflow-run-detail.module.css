@@ -29,3 +29,48 @@
 .approvalBannerBody { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 @media (max-width: 600px) { .headerActions { width: 100%; } .approvalBannerBody > button { width: 100%; } }
 @media (max-width: 640px) { .detailsList { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+
+.inputsSection { margin: 12px 0 20px; }
+.inputsList { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.inputsTerm { font-weight: 600; }
+.inputsDesc { margin: 0; }
+
+.stepLogRoot { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; }
+.stepCommand { padding: 4px 12px; color: var(--text-secondary); font-size: 12px; }
+.stepLogPre {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-md, 8px);
+  overflow: auto;
+  max-height: 400px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
+.stepLogTime { color: var(--text-tertiary); user-select: none; margin-right: 12px; }
+.stepLogStderr { color: var(--error); }
+.stepLogEmpty { font-size: 12px; padding: 4px 12px; display: block; }
+.stepApproveWrap { padding: 8px 12px; }
+
+.accordionExtra { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.accordionDuration { color: var(--text-tertiary); }
+.accordionGlyph { font-weight: 600; font-size: 14px; }
+.jobAlert { margin-bottom: 8px; }
+.nestedAccordion { background: transparent; }
+.emptySteps { font-size: 12px; }
+.jobsAccordion { background: var(--bg-secondary); }
+
+.skelBar { display: flex; gap: 12px; padding: 12px 16px; background: var(--bg-secondary); border: 1px solid var(--border-primary); border-radius: 8px; margin-bottom: 24px; }
+.skelBarEnd { margin-left: auto; }
+.skelTabs { margin-bottom: 16px; border-radius: 8px; }
+.skelCard { padding: 20px 24px; background: var(--bg-secondary); border: 1px solid var(--border-primary); border-radius: 10px; margin-bottom: 16px; }
+.skelHeading { margin-bottom: 12px; }
+.skelRow { display: flex; gap: 8px; padding: 8px 12px; border: 1px solid var(--border-primary); border-radius: 6px; margin-bottom: 6px; }
+.skelDot { border-radius: 50%; flex-shrink: 0; }
+
+.approvalAlert { margin-bottom: 16px; }
+.overviewSummary { font-size: 13px; display: block; margin-bottom: 12px; }
+.metricValue { margin-left: 8px; }

@@ -28,7 +28,7 @@ import {
   type UserAuthMiddlewareDeps,
 } from './user-auth-middleware.js';
 import { isGatewayPath } from '../routes/path-classification.js';
-import { isLocalOperatorRequest, isVerifiedLocalOperatorRequest } from './health-route.js';
+import { isLocalOperatorRequest, isSplitPortLocalStudioOrigin, isVerifiedLocalOperatorRequest } from './health-route.js';
 
 export const LOCAL_ADMIN_CONTEXT: AuthContext = {
   type: 'machine',
@@ -224,15 +224,33 @@ function isPrivilegedLocalRoute(routePath: string): boolean {
 
 /** Browser provenance is only meaningful on an unproxied loopback connection. */
 function isLocalStudioRequest(request: FastifyRequest): boolean {
-  if (!isLocalOperatorRequest(request) || request.headers.authorization !== undefined ||
-      request.headers['sec-fetch-site'] !== 'same-origin') { return false; }
+  if (!isLocalOperatorRequest(request) || request.headers.authorization !== undefined) {
+    return false;
+  }
+  const rawSecFetchSite = request.headers['sec-fetch-site'];
+  if (typeof rawSecFetchSite !== 'string') {
+    return false;
+  }
+  const secFetchSite = rawSecFetchSite.toLowerCase();
   const origin = request.headers.origin;
-  if (origin === undefined) { return ['GET', 'HEAD'].includes(request.method); }
-  if (typeof origin !== 'string' || typeof request.headers.host !== 'string') { return false; }
+  if (origin === undefined) {
+    return secFetchSite === 'same-origin' && ['GET', 'HEAD'].includes(request.method);
+  }
+  if (typeof origin !== 'string' || typeof request.headers.host !== 'string') {
+    return false;
+  }
   try {
     const expected = new URL(`${request.protocol}://${request.headers.host}`).origin;
-    return origin === expected;
-  } catch { return false; }
+    if (origin === expected) {
+      return secFetchSite === 'same-origin';
+    }
+    if (request.protocol === 'http' && isSplitPortLocalStudioOrigin(origin)) {
+      return secFetchSite === 'same-origin' || secFetchSite === 'same-site';
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /** The single gateway authentication hook. It authenticates users first, then machine tokens. */
@@ -394,17 +412,21 @@ export function createAuthMiddleware(
         ...LOCAL_ADMIN_CONTEXT,
         permissions: effectivePermissions,
       };
+      const isLocalOp = isLocalOperatorRequest(request);
+      const isLocalStudio = isLocalStudioRequest(request);
       request.principal = {
         kind: 'local',
         principalId: LOCAL_ADMIN_CONTEXT.userId,
         userId: LOCAL_ADMIN_CONTEXT.userId,
         tenantId: LOCAL_ADMIN_CONTEXT.namespaceId,
         ...(simulated !== undefined ? { simulatedPermissions: [...simulated] } : {}),
-        assurance: 'owner-reauthenticated',
+        assurance: isLocalOp ? 'owner-reauthenticated' : 'none',
       };
-      request.authContext = isLocalStudioRequest(request)
-        ? { ...baseCtx, source: 'local-studio' }
-        : baseCtx;
+      request.authContext = isLocalStudio
+        ? { ...baseCtx, source: 'local-studio', assurance: 'owner-reauthenticated' }
+        : isLocalOp
+          ? { ...baseCtx, assurance: 'owner-reauthenticated' }
+          : { ...baseCtx, assurance: 'none' };
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }
@@ -434,16 +456,6 @@ export function createAuthMiddleware(
     if (isHostRegister) {
       if (headerBearer?.startsWith('kbl_enroll_')) { return; }
       if (!headerBearer && !request.headers.cookie) {
-        if (
-          isLocalOperatorRequest(request) &&
-          request.headers.origin === undefined &&
-          request.headers['sec-fetch-site'] === undefined &&
-          request.headers['sec-fetch-mode'] === undefined &&
-          request.headers.referer === undefined &&
-          process.env.KB_REQUIRE_HOST_ENROLLMENT !== 'true'
-        ) {
-          return;
-        }
         return unauthorized();
       }
       // Fall through to normal userAuth / resolveToken check for authenticated registration.

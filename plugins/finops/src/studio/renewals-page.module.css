@@ -1,0 +1,130 @@
+.pageStack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+}
+
+.mobileHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.mobileTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.mobileMeta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobileActions {
+  display: flex;
+  gap: 8px;
+}
+
+.primaryCell {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.secondaryCell {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.dueSub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.inlineActions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.historySection {
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  padding: 12px 16px;
+}
+
+.historyHeading {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.historyEmpty {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.historyList {
+  display: flex;
+  flex-direction: column;
+}
+
+.historyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 12px;
+}
+
+.historyMain {
+  min-width: 0;
+}
+
+.historyItemId {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.historyDates {
+  color: var(--text-tertiary);
+  margin-left: 8px;
+}
+
+.historyNote {
+  color: var(--text-secondary);
+  margin-left: 8px;
+}
+
+.historyRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.historyAmount {
+  color: var(--text-primary);
+}
+
+.modalFields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

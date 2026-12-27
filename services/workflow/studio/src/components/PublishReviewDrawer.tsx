@@ -4,9 +4,10 @@ import {
   UIButton,
   UICodeBlock,
   UIDrawer,
+  UIIcon,
+  UITable,
   UITag,
 } from '@kb-labs/sdk/studio';
-import { CheckCircle2, Package, Shield } from 'lucide-react';
 import type { PublishPreviewResponse } from '../api/authoring-client';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
@@ -117,7 +118,7 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
       mobileBottomSheet
       title={
         <span className={styles.inlineTitle}>
-          <Package size={15} aria-hidden="true" />
+          <UIIcon name="package" size="sm" />
           {t('publish.title')}
         </span>
       }
@@ -150,7 +151,7 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
           <UIAlert
             variant="info"
             showIcon
-            icon={<Package size={14} aria-hidden="true" />}
+            icon={<UIIcon name="package" size="sm" />}
             message={statusMessage}
             testId="publish-status-notice"
           />
@@ -185,12 +186,12 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
 
             <section aria-label={t('publish.findingsTitle')} data-testid="publish-findings-section">
               <div className={styles.sectionHeading}>
-                <Shield size={13} aria-hidden="true" />
+                <UIIcon name="shield" size="xs" />
                 {t('publish.findingsTitle')} ({preview.findings.length})
               </div>
               {preview.findings.length === 0 ? (
                 <div className={styles.cleanScanBadge} data-testid="publish-clean-scan">
-                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <UIIcon name="check-circle" size="xs" />
                   {t('publish.noFindings')}
                 </div>
               ) : (
@@ -246,38 +247,51 @@ export const PublishReviewDrawer: React.FC<PublishReviewDrawerProps> = ({
                 <div className={styles.stepSublabel}>{t('save.permissionsNone')}</div>
               ) : (
                 <div className={styles.tableWrap}>
-                  <table className={styles.permTable}>
-                    <thead>
-                      <tr>
-                        <th>{t('publish.col.capability')}</th>
-                        <th>{t('publish.col.declared')}</th>
-                        <th>{t('publish.col.derived')}</th>
-                        <th>{t('publish.col.status')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {permissionRows.map((row) => (
-                        <tr
-                          key={row.capability}
-                          className={row.mismatch ? styles.permRowMismatch : undefined}
-                        >
-                          <td className={styles.inputMono}>{row.capability}</td>
-                          <td>{row.declared ? t('publish.yes') : t('publish.no')}</td>
-                          <td>{row.derived ? t('publish.yes') : t('publish.no')}</td>
-                          <td>
-                            <UITag
-                              variant={row.mismatch ? 'error' : 'success'}
-                              className={styles.compactTag}
-                            >
-                              {row.mismatch
-                                ? t('publish.status.mismatch')
-                                : t('publish.status.ok')}
-                            </UITag>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <UITable<PermissionDiffRow>
+                    className={styles.permTable}
+                    size="small"
+                    pagination={false}
+                    rowKey="capability"
+                    dataSource={permissionRows}
+                    columns={[
+                      {
+                        key: 'capability',
+                        title: t('publish.col.capability'),
+                        dataIndex: 'capability',
+                        render: (value: string, row) => (
+                          <span className={row.mismatch ? `${styles.inputMono} ${styles.permRowMismatch}` : styles.inputMono}>
+                            {value}
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'declared',
+                        title: t('publish.col.declared'),
+                        dataIndex: 'declared',
+                        render: (value: boolean) => (value ? t('publish.yes') : t('publish.no')),
+                      },
+                      {
+                        key: 'derived',
+                        title: t('publish.col.derived'),
+                        dataIndex: 'derived',
+                        render: (value: boolean) => (value ? t('publish.yes') : t('publish.no')),
+                      },
+                      {
+                        key: 'status',
+                        title: t('publish.col.status'),
+                        render: (_: unknown, row) => (
+                          <UITag
+                            variant={row.mismatch ? 'error' : 'success'}
+                            className={styles.compactTag}
+                          >
+                            {row.mismatch
+                              ? t('publish.status.mismatch')
+                              : t('publish.status.ok')}
+                          </UITag>
+                        ),
+                      },
+                    ]}
+                  />
                 </div>
               )}
             </section>

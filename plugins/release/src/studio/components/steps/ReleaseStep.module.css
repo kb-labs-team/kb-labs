@@ -1,0 +1,80 @@
+.checksCard {
+  margin-bottom: 16px;
+}
+
+.checkItem {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+}
+
+.checkHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.checkErrorWrap {
+  margin-top: 4px;
+}
+
+.checkErrorPre {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.checkActions {
+  display: flex;
+  gap: 8px;
+}
+
+.publishAlert {
+  margin-bottom: 16px;
+}
+
+.summaryRow {
+  margin-bottom: 4px;
+}
+
+.nextVersion {
+  color: var(--success-text);
+}
+
+.divider {
+  margin: 8px 0;
+}
+
+.otpLabel {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.otpHint {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.otpInput {
+  width: 200px;
+  font-size: 18px;
+  letter-spacing: 8px;
+}
+
+.otpError {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.footerHint {
+  text-align: center;
+  display: block;
+  font-size: 12px;
+}

@@ -1,0 +1,218 @@
+.layout {
+  display: flex;
+  gap: 24px;
+  height: calc(100vh - 280px);
+  min-height: 500px;
+}
+
+.chatCard {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.messagesArea {
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+}
+
+.emptyState {
+  text-align: center;
+  padding: 48px 24px;
+}
+
+.emptyIcon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+.emptyDesc {
+  display: block;
+  margin-bottom: 24px;
+}
+
+.suggestionsBlock {
+  margin-top: 24px;
+}
+
+.sectionHeading {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.suggestionsList {
+  justify-content: center;
+}
+
+.suggestionTag {
+  cursor: pointer;
+  padding: 4px 12px;
+}
+
+.messagesList {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.messageRowUser {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.messageRowAssistant {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.bubbleUser {
+  max-width: 80%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  border: none;
+}
+
+.bubbleAssistant {
+  max-width: 80%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+}
+
+.bubbleInner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.bubbleIcon {
+  margin-top: 4px;
+}
+
+.bubbleBody {
+  flex: 1;
+}
+
+.userText {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--bg-primary);
+}
+
+.contextRow {
+  margin-top: 8px;
+}
+
+.contextTag {
+  font-size: 10px;
+}
+
+.copyRow {
+  margin-top: 8px;
+  text-align: right;
+}
+
+.copyButton {
+  color: var(--text-secondary);
+}
+
+.inputArea {
+  padding: 16px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+.flexOne {
+  flex: 1;
+}
+
+.inputHint {
+  font-size: 11px;
+  margin-top: 4px;
+  display: block;
+}
+
+.contextPanel {
+  width: 320px;
+  flex-shrink: 0;
+}
+
+.panelSection {
+  margin-bottom: 24px;
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.incidentList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.incidentCard {
+  padding: 8px;
+  background: var(--bg-tertiary);
+  border-radius: 4px;
+  border-left: 3px solid var(--info);
+}
+
+.incidentCritical {
+  border-left-color: var(--error);
+}
+
+.incidentWarning {
+  border-left-color: var(--warning);
+}
+
+.incidentTitle {
+  font-size: 12px;
+}
+
+.configSection {
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  padding-top: 16px;
+}
+
+.configList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  margin-bottom: 4px;
+  display: block;
+}
+
+.quickQuestions {
+  margin-top: 24px;
+}
+
+.quickQuestionsList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quickQuestionBtn {
+  text-align: left;
+  height: auto;
+  padding: 4px 8px;
+}
+
+.quickQuestionText {
+  font-size: 12px;
+}

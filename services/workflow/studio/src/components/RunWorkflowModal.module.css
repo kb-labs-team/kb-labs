@@ -1,0 +1,73 @@
+.fieldLabel {
+  margin-bottom: 4px;
+}
+
+.requiredMark {
+  color: var(--color-error);
+  margin-left: 2px;
+}
+
+.field {
+  margin-bottom: 16px;
+}
+
+.errorText {
+  color: var(--color-error);
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+.footer {
+  justify-content: flex-end;
+}
+
+.runButton {
+  min-width: 100px;
+}
+
+.modalTitle {
+  margin: 0;
+  font: inherit;
+}
+
+.launchError {
+  color: var(--color-error);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.blockLabel {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.sectionTop {
+  margin-top: 16px;
+}
+
+.jsonInput {
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+}
+
+.jsonError {
+  display: block;
+  margin-top: 4px;
+}
+
+.jsonHint {
+  display: block;
+  margin-top: 8px;
+}

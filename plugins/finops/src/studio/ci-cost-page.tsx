@@ -23,6 +23,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { CiJobSummary, CiWorkflowSummary, FinopsCiReport } from './types';
 import './finops-studio.css';
+import styles from './ci-cost-page.module.css';
 
 type WorkflowRow = CiWorkflowSummary & { repoLabel: string };
 type JobRow = CiJobSummary & { repoLabel: string };
@@ -148,7 +149,7 @@ export default function CiCostPage() {
         }
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div className={styles.pageStack}>
         <div className="kb-finops-kpi-grid" role="list" aria-label={t('ci.title', undefined, 'CI & GitHub Actions')}>
           {metrics.map((metric) => (
             <div key={metric.key} className="kb-finops-kpi-item" role="listitem" title={metric.hint}>
@@ -193,8 +194,8 @@ export default function CiCostPage() {
               />
             </UIChartCard>
 
-            <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+            <section className={styles.tableSection}>
+              <h2 className={styles.sectionHeading}>
                 {t('ci.workflowsTitle', undefined, 'Workflows')}
               </h2>
               <UITable<WorkflowRow>
@@ -203,9 +204,9 @@ export default function CiCostPage() {
                 scroll={{ x: 'max-content' }}
                 pagination={false}
                 mobileCardRender={(wf) => (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 0' }}>
-                    <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-primary)' }}>{wf.workflow}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                  <div className={styles.mobileCard}>
+                    <div className={styles.mobileTitle}>{wf.workflow}</div>
+                    <div className={styles.mobileMeta}>
                       {t(
                         'ci.mobile.workflowSummary',
                         { billable: formatNumber(wf.billableMinutes), wasted: formatNumber(wf.wastedBillableMinutes), runs: wf.runs },
@@ -220,8 +221,8 @@ export default function CiCostPage() {
                     key: 'workflow',
                     render: (_, wf) => (
                       <div>
-                        <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{wf.workflow}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{wf.repoLabel}</div>
+                        <div className={styles.primaryCell}>{wf.workflow}</div>
+                        <div className={styles.secondaryCell}>{wf.repoLabel}</div>
                       </div>
                     ),
                   },
@@ -230,19 +231,19 @@ export default function CiCostPage() {
                     title: t('ci.colBillable', undefined, 'Billable'),
                     key: 'billable',
                     align: 'right',
-                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(wf.billableMinutes) }, '{value}m')}</span>,
+                    render: (_, wf) => <span className={styles.tabular}>{t('common.minutesShort', { value: formatNumber(wf.billableMinutes) }, '{value}m')}</span>,
                   },
                   {
                     title: t('ci.colWasted', undefined, 'Wasted'),
                     key: 'wasted',
                     align: 'right',
-                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(wf.wastedBillableMinutes) }, '{value}m')}</span>,
+                    render: (_, wf) => <span className={styles.tabular}>{t('common.minutesShort', { value: formatNumber(wf.wastedBillableMinutes) }, '{value}m')}</span>,
                   },
                   {
                     title: t('ci.colMacos', undefined, 'macOS %'),
                     key: 'macos',
                     align: 'right',
-                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatPercent(wf.macosSharePct, { digits: 0 })}</span>,
+                    render: (_, wf) => <span className={styles.tabular}>{formatPercent(wf.macosSharePct, { digits: 0 })}</span>,
                   },
                   {
                     title: t('ci.colFail', undefined, 'Fail'),
@@ -258,8 +259,8 @@ export default function CiCostPage() {
               />
             </section>
 
-            <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+            <section className={styles.tableSection}>
+              <h2 className={styles.sectionHeading}>
                 {t('ci.jobsTitle', undefined, 'Top expensive jobs')}
               </h2>
               <UITable<JobRow>
@@ -268,9 +269,9 @@ export default function CiCostPage() {
                 scroll={{ x: 'max-content' }}
                 pagination={false}
                 mobileCardRender={(job) => (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 0' }}>
-                    <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-primary)' }}>{job.name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                  <div className={styles.mobileCard}>
+                    <div className={styles.mobileTitle}>{job.name}</div>
+                    <div className={styles.mobileMeta}>
                       {t(
                         'ci.mobile.jobSummary',
                         { workflow: job.workflow, os: job.os, billable: formatNumber(job.billableMinutes) },
@@ -285,8 +286,8 @@ export default function CiCostPage() {
                     key: 'job',
                     render: (_, job) => (
                       <div>
-                        <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{job.name}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{job.workflow}</div>
+                        <div className={styles.primaryCell}>{job.name}</div>
+                        <div className={styles.secondaryCell}>{job.workflow}</div>
                       </div>
                     ),
                   },
@@ -296,13 +297,13 @@ export default function CiCostPage() {
                     title: t('ci.colBillable', undefined, 'Billable'),
                     key: 'billable',
                     align: 'right',
-                    render: (_, job) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(job.billableMinutes) }, '{value}m')}</span>,
+                    render: (_, job) => <span className={styles.tabular}>{t('common.minutesShort', { value: formatNumber(job.billableMinutes) }, '{value}m')}</span>,
                   },
                   {
                     title: t('ci.colWasted', undefined, 'Wasted'),
                     key: 'wasted',
                     align: 'right',
-                    render: (_, job) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(job.wastedBillableMinutes) }, '{value}m')}</span>,
+                    render: (_, job) => <span className={styles.tabular}>{t('common.minutesShort', { value: formatNumber(job.wastedBillableMinutes) }, '{value}m')}</span>,
                   },
                 ]}
               />

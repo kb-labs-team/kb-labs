@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  AudioLines,
   BarChart3,
   Bell,
   BellOff,
@@ -110,6 +111,7 @@ import {
   ListTree,
   Loader2,
   Lock,
+  LogOut,
   Mail,
   Maximize2,
   Megaphone,
@@ -127,6 +129,9 @@ import {
   Package,
   PackageCheck,
   Palette,
+  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRight,
   PanelRightOpen,
   PanelsTopLeft,
@@ -150,6 +155,7 @@ import {
   Search,
   Server,
   Settings,
+  Settings2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -361,6 +367,7 @@ export const DownOutlined = createUnifiedIcon(ChevronDown, 'DownOutlined');
 
 // Extra Lucide canonical icons
 const ActivityIcon = createUnifiedIcon(Activity, 'ActivityIcon');
+const AudioLinesIcon = createUnifiedIcon(AudioLines, 'AudioLinesIcon');
 const BellOffIcon = createUnifiedIcon(BellOff, 'BellOffIcon');
 const BlocksIcon = createUnifiedIcon(Blocks, 'BlocksIcon');
 const BoxIcon = createUnifiedIcon(Box, 'BoxIcon');
@@ -384,6 +391,7 @@ const GitForkIcon = createUnifiedIcon(GitFork, 'GitForkIcon');
 const KeyboardIcon = createUnifiedIcon(Keyboard, 'KeyboardIcon');
 const LayersIcon = createUnifiedIcon(Layers, 'LayersIcon');
 const ListTreeIcon = createUnifiedIcon(ListTree, 'ListTreeIcon');
+const LogOutIcon = createUnifiedIcon(LogOut, 'LogOutIcon');
 const Maximize2Icon = createUnifiedIcon(Maximize2, 'Maximize2Icon');
 const Minimize2Icon = createUnifiedIcon(Minimize2, 'Minimize2Icon');
 const MonitorIcon = createUnifiedIcon(Monitor, 'MonitorIcon');
@@ -392,6 +400,9 @@ const NavigationIcon = createUnifiedIcon(Navigation, 'NavigationIcon');
 const PackageIcon = createUnifiedIcon(Package, 'PackageIcon');
 const PackageCheckIcon = createUnifiedIcon(PackageCheck, 'PackageCheckIcon');
 const PaletteIcon = createUnifiedIcon(Palette, 'PaletteIcon');
+const PanelLeftIcon = createUnifiedIcon(PanelLeft, 'PanelLeftIcon');
+const PanelLeftCloseIcon = createUnifiedIcon(PanelLeftClose, 'PanelLeftCloseIcon');
+const PanelLeftOpenIcon = createUnifiedIcon(PanelLeftOpen, 'PanelLeftOpenIcon');
 const PanelRightIcon = createUnifiedIcon(PanelRight, 'PanelRightIcon');
 const PanelsTopLeftIcon = createUnifiedIcon(PanelsTopLeft, 'PanelsTopLeftIcon');
 const PinIcon = createUnifiedIcon(Pin, 'PinIcon');
@@ -414,6 +425,7 @@ const FileJsonIcon = createUnifiedIcon(FileJson, 'FileJsonIcon');
 const CpuIcon = createUnifiedIcon(Cpu, 'CpuIcon');
 const HardDriveIcon = createUnifiedIcon(HardDrive, 'HardDriveIcon');
 const ServerIcon = createUnifiedIcon(Server, 'ServerIcon');
+const Settings2Icon = createUnifiedIcon(Settings2, 'Settings2Icon');
 const RadioIcon = createUnifiedIcon(Radio, 'RadioIcon');
 const CompassIcon = createUnifiedIcon(Compass, 'CompassIcon');
 const SparklesIcon = createUnifiedIcon(Sparkles, 'SparklesIcon');
@@ -570,6 +582,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   download: DownloadOutlined,
   upload: UploadOutlined,
   export: ExportOutlined,
+  'external-link': ExportOutlined,
   copy: CopyOutlined,
   search: SearchOutlined,
   filter: FilterOutlined,
@@ -609,6 +622,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   'line-chart': LineChartOutlined,
   'pie-chart': PieChartOutlined,
   activity: ActivityIcon,
+  'audio-lines': AudioLinesIcon,
   mail: MailOutlined,
   message: MessageOutlined,
   bell: BellOutlined,
@@ -623,6 +637,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   cloud: CloudOutlined,
   globe: GlobalOutlined,
   lock: LockOutlined,
+  'log-out': LogOutIcon,
   unlock: UnlockOutlined,
   shield: SafetyOutlined,
   'shield-check': SafetyCertificateOutlined,
@@ -647,6 +662,9 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   'chevron-up': UpOutlined,
   'chevron-down': DownOutlined,
   'panel-right-open': PanelRightOpenIcon,
+  'panel-left': PanelLeftIcon,
+  'panel-left-close': PanelLeftCloseIcon,
+  'panel-left-open': PanelLeftOpenIcon,
   'panel-right': PanelRightIcon,
   'panels-top-left': PanelsTopLeftIcon,
   'bell-off': BellOffIcon,
@@ -694,6 +712,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   cpu: CpuIcon,
   'hard-drive': HardDriveIcon,
   server: ServerIcon,
+  'settings-2': Settings2Icon,
   radio: RadioIcon,
   compass: CompassIcon,
   sparkles: SparklesIcon,

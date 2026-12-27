@@ -1,30 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  buildDependencyGraph: vi.fn(),
-  findCircularDependencies: vi.fn(),
-}));
-
-vi.mock('../../src/core/graph/index.js', () => ({
-  buildDependencyGraph: mocks.buildDependencyGraph,
-  findCircularDependencies: mocks.findCircularDependencies,
-}));
-
 import cyclesCmd from '../../src/cli/commands/cycles.js';
+import { createTempWorkspace, type TempWorkspace } from '../helpers/temp-workspace.js';
 
-beforeEach(() => {
-  vi.resetAllMocks();
-  mocks.buildDependencyGraph.mockReturnValue({ nodes: new Map() });
+let ws: TempWorkspace | undefined;
+
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
 
 describe('quality:cycles', () => {
   it('returns empty cycles array and success message when graph is acyclic', async () => {
-    mocks.findCircularDependencies.mockReturnValue([]);
-    const { ui, captured } = createCapturedUI();
+    ws = createTempWorkspace('kb-quality-cycles-ok-');
+    ws.addPackage({ relDir: 'kb-labs-core/packages/a', name: '@kb-labs/a' });
+    ws.addPackage({
+      relDir: 'kb-labs-core/packages/b',
+      name: '@kb-labs/b',
+      dependencies: { '@kb-labs/a': 'workspace:*' },
+    });
 
+    const { ui, captured } = createCapturedUI();
     const result = await cyclesCmd.execute(
-      createMockContext({ ui, cwd: '/project' }) as never,
+      createMockContext({ ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: {} }) as never,
     );
 
@@ -33,10 +31,20 @@ describe('quality:cycles', () => {
   });
 
   it('returns typed failure with diagnostics when cycles exist', async () => {
-    mocks.findCircularDependencies.mockReturnValue([['@kb-labs/a', '@kb-labs/b']]);
+    ws = createTempWorkspace('kb-quality-cycles-fail-');
+    ws.addPackage({
+      relDir: 'kb-labs-core/packages/a',
+      name: '@kb-labs/a',
+      dependencies: { '@kb-labs/b': 'workspace:*' },
+    });
+    ws.addPackage({
+      relDir: 'kb-labs-core/packages/b',
+      name: '@kb-labs/b',
+      dependencies: { '@kb-labs/a': 'workspace:*' },
+    });
 
     const result = await cyclesCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { json: true } }) as never,
     );
 
@@ -45,11 +53,13 @@ describe('quality:cycles', () => {
       error: {
         code: 'KB_RUNTIME_COMMAND_FAILED',
         message: 'Circular dependencies found',
-        diagnostics: [{
-          code: 'KB_QUALITY_DEPENDENCY_CYCLE',
-          severity: 'error',
-          message: '@kb-labs/a -> @kb-labs/b',
-        }],
+        diagnostics: [
+          expect.objectContaining({
+            code: 'KB_QUALITY_DEPENDENCY_CYCLE',
+            severity: 'error',
+            message: expect.stringContaining('@kb-labs/a'),
+          }),
+        ],
       },
     });
   });

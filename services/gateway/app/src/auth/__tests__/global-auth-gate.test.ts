@@ -567,10 +567,18 @@ describe('Gateway global auth gate', () => {
 
     for (const [method, url] of [
       ['GET', '/health'], ['POST', '/auth/login/cli'], ['POST', '/auth/refresh/cli'],
-      ['POST', '/auth/activate'], ['POST', '/hosts/register'], ['GET', '/studio/assets/main.js'],
+      ['POST', '/auth/activate'], ['GET', '/studio/assets/main.js'],
     ] as const) {
       expect((await app.inject({ method, url })).statusCode, url).toBe(200);
     }
+    // audit: F-GW-06 — secured mode denies unauthenticated loopback POST /hosts/register.
+    const hostRegister = await app.inject({
+      method: 'POST',
+      url: '/hosts/register',
+      remoteAddress: '127.0.0.1',
+      headers: { host: 'localhost:4000' },
+    });
+    expect(hostRegister.statusCode).toBe(401);
   });
 
   it('lets extensionless Studio deep links load the shell before login when Studio is enabled', async () => {
@@ -663,17 +671,28 @@ it('marks only same-origin local Studio requests as local operator', async () =>
   try {
     expect((await request('GET', base)).json().source).toBe('local-studio');
     expect((await request('POST', { ...base, origin: 'http://localhost:4000' })).json().source).toBe('local-studio');
+    // audit: F-GW-01 — preserve UX-01 split-port local Studio origins on direct loopback without proxy headers.
+    expect((await request('POST', { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site' })).json().source).toBe('local-studio');
+    expect((await request('GET', { host: 'localhost:4000', origin: 'http://localhost:5173', 'sec-fetch-site': 'same-site' })).json().source).toBe('local-studio');
+    expect((await request('POST', { host: '127.0.0.1:4000', origin: 'http://127.0.0.1:3000', 'sec-fetch-site': 'same-site' })).json().source).toBe('local-studio');
     for (const headers of [
       { host: 'localhost:4000' }, { ...base, authorization: 'Bearer token' },
-      { ...base, 'x-forwarded-for': '127.0.0.1' }, { ...base, host: 'example.org' },
+      { ...base, 'x-forwarded-for': '127.0.0.1' }, { ...base, 'x-forwarded-port': '443' },
+      { ...base, via: '1.1 proxy' }, { ...base, 'cf-connecting-ip': '203.0.113.10' },
+      { ...base, host: 'example.org' }, { ...base, host: 'localhost:4000/evil' },
       { ...base, 'sec-fetch-site': 'cross-site' },
+      { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'cross-site' },
+      { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site', 'x-forwarded-for': '203.0.113.1' },
+      { host: 'localhost:4000', origin: 'http://localhost:9999', 'sec-fetch-site': 'same-site' },
     ]) {
       expect((await request('GET', headers)).json().source).toBeUndefined();
     }
     const forged = await server.inject({ method: 'GET', url: '/internal/echo',
       headers: { host: 'localhost:4000', 'x-kb-auth-source': 'local-studio' } });
     expect(forged.json().source).toBeUndefined();
-    expect((await request('GET', base, '192.0.2.1')).json().source).toBeUndefined();
+    const remoteRes = (await request('GET', base, '192.0.2.1')).json();
+    expect(remoteRes.source).toBeUndefined();
+    expect(remoteRes.assurance).toBe('none');
     expect((await request('POST', base)).json().source).toBeUndefined();
     expect((await request('POST', { ...base, origin: 'http://evil.example' })).json().source).toBeUndefined();
   } finally { await server.close(); }

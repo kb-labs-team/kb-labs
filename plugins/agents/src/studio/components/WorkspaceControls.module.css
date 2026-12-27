@@ -1,0 +1,50 @@
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 7px;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.triggerLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu {
+  width: min(300px, calc(100vw - 48px));
+  max-height: min(40dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px;
+}
+
+.choices {
+  display: grid;
+  gap: 4px;
+}
+
+.choicesLabel {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.segmentLabel {
+  white-space: normal;
+  line-height: 1.3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+}
+
+.lockedText {
+  font-size: 12px;
+}

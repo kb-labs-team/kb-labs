@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { UIButton, UIDropdown, UIIcon, UIInput, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage, useUITheme } from '@kb-labs/sdk/studio';
 import type { AgentSessionInfo } from '../../contracts/index.js';
 import { filterChats } from '../chat-workspace';
+import styles from './ChatList.module.css';
 
 type Chat = AgentSessionInfo & { pinned?: boolean; archived?: boolean; unread?: boolean; runStatus?: string };
 
@@ -55,33 +56,32 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
     { name: t('chatList.groupRecent', undefined, 'Recent'), chats: chats.filter(chat => !chat.pinned) },
   ];
   const navButton: React.CSSProperties = {
-    display: 'flex', justifyContent: 'flex-start', alignItems: 'center', gap: 8,
-    width: '100%', height: 32, padding: '0 8px', borderRadius: 6, fontSize: 13,
-    fontWeight: 500, color: token.colorText,
+    color: token.colorText,
   };
   return (
-    <nav aria-label={t('chatList.ariaLabel', undefined, 'Agent chats')} style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, boxSizing: 'border-box', padding: 8 }}>
+    <nav aria-label={t('chatList.ariaLabel', undefined, 'Agent chats')} className={styles.nav}>
       {holder}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingBottom: 12 }}>
-        <UIButton style={navButton} variant="text" icon={<UIIcon name="PlusOutlined" />} onClick={onNew}>{t('chatList.newChat', undefined, 'New chat')}</UIButton>
+      <div className={styles.topControls}>
+        <UIButton className={styles.navButton} style={navButton} variant="text" icon={<UIIcon name="PlusOutlined" />} onClick={onNew}>{t('chatList.newChat', undefined, 'New chat')}</UIButton>
         <UIInput placeholder={t('chatList.searchPlaceholder', undefined, 'Search chats')} aria-label={t('chatList.searchPlaceholder', undefined, 'Search chats')} value={search} onChange={setSearch}
           prefix={<UIIcon name="SearchOutlined" style={{ color: token.colorTextTertiary }} />} allowClear />
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'thin' }}>
+      <div className={styles.listScroll}>
       {isLoading && <UITypographyText type="secondary">{t('chatList.loading', undefined, 'Loading chats…')}</UITypographyText>}
       {isError && <UIButton onClick={() => void refetch()}>{t('chatList.retry', undefined, 'Retry chats')}</UIButton>}
       {!isLoading && !isError && !chats.length && <UITypographyText type="secondary">{t('chatList.empty', undefined, 'No chats found')}</UITypographyText>}
-      {groups.filter(group => group.chats.length > 0).map((group, groupIndex) => <section key={group.name} style={{ marginTop: groupIndex ? 12 : 0 }} aria-label={group.name}>
-        <div style={{ padding: '4px 8px', color: token.colorTextTertiary, fontSize: 12, fontWeight: 500, lineHeight: '20px' }}>{group.name}</div>
+      {groups.filter(group => group.chats.length > 0).map((group, groupIndex) => <section key={group.name} className={groupIndex ? styles.groupSection : undefined} aria-label={group.name}>
+        <div className={styles.groupLabel} style={{ color: token.colorTextTertiary }}>{group.name}</div>
         {group.chats.map(chat => {
         const label = chat.name || chat.task || t('chatList.untitled', undefined, 'Untitled');
         const statusLabel = chat.runStatus ? t(`chatList.status.${chat.runStatus}`, undefined, chat.runStatus) : '';
         return (
           <div key={chat.id} onMouseEnter={() => setHovered(chat.id)} onMouseLeave={() => setHovered(null)}
-            style={{ display: 'flex', alignItems: 'center', minWidth: 0, minHeight: 32, height: renaming === chat.id ? 'auto' : 32, paddingRight: 2, borderRadius: 6,
+            className={styles.chatRow}
+            style={{ height: renaming === chat.id ? 'auto' : 32,
               background: !settingsSelected && selected === chat.id ? token.colorFillSecondary : hovered === chat.id ? token.colorFillTertiary : 'transparent' }}>
             {renaming === chat.id ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: 4, width: '100%', minWidth: 0 }}>
+              <div className={styles.renameRow}>
                 <UIInput aria-label={t('chatList.chatNameAria', undefined, 'Chat name')} value={name} onChange={setName} />
                 <UIButton size="small" aria-label={t('chatList.saveNameAria', undefined, 'Save name')} disabled={!name.trim()} onClick={() => void change(chat.id, { name: name.trim() })}>{t('common.save', undefined, 'Save')}</UIButton>
                 <UIButton size="small" variant="text" onClick={() => setRenaming(null)}>{t('common.cancel', undefined, 'Cancel')}</UIButton>
@@ -89,21 +89,22 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
             ) : (
               <>
                 <UIButton variant="text" aria-label={label} aria-current={!settingsSelected && selected === chat.id ? 'page' : undefined}
-                  style={{ display: 'flex', justifyContent: 'flex-start', flex: '1 1 0', minWidth: 0, height: 32,
-                    padding: '0 4px 0 8px', textAlign: 'left', overflow: 'hidden', fontSize: 13,
+                  className={styles.chatButton}
+                  style={{
                     color: !settingsSelected && selected === chat.id ? token.colorText : token.colorTextSecondary,
                     fontWeight: !settingsSelected && selected === chat.id ? 500 : 400 }}
-                  onClick={() => select(chat)}><span title={label} style={{ display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></UIButton>
-                {chat.unread && selected !== chat.id && <span title={t('chatList.unread', undefined, 'Unread')} style={{ flexShrink: 0, fontSize: 10, color: token.colorTextTertiary }}>{t('chatList.unread', undefined, 'Unread')}</span>}
-                {chat.runStatus && <span title={statusLabel} aria-label={statusLabel} role="status" style={{ flex: '0 0 6px', height: 6, margin: '0 3px', borderRadius: '50%',
-                  background: chat.runStatus === 'running' ? token.colorPrimary : chat.runStatus === 'failed' ? token.colorError : token.colorTextTertiary }} />}
+                  onClick={() => select(chat)}><span title={label} className={styles.chatLabel}>{label}</span></UIButton>
+                {chat.unread && selected !== chat.id && <span title={t('chatList.unread', undefined, 'Unread')} className={styles.unreadLabel} style={{ color: token.colorTextTertiary }}>{t('chatList.unread', undefined, 'Unread')}</span>}
+                {chat.runStatus && <span title={statusLabel} aria-label={statusLabel} role="status" className={styles.statusDot}
+                  style={{ background: chat.runStatus === 'running' ? token.colorPrimary : chat.runStatus === 'failed' ? token.colorError : token.colorTextTertiary }} />}
                 <UIDropdown trigger={['click']} menu={{ items: [
                   { key: 'pin', icon: <UIIcon name="StarOutlined" />, label: chat.pinned ? t('chatList.unpin', undefined, 'Unpin chat') : t('chatList.pin', undefined, 'Pin chat'), onClick: () => void change(chat.id, { pinned: !chat.pinned }) },
                   { key: 'rename', icon: <UIIcon name="EditOutlined" />, label: t('chatList.rename', undefined, 'Rename chat'), onClick: () => { setRenaming(chat.id); setName(label); } },
                   { key: 'archive', icon: <UIIcon name="FolderOutlined" />, label: chat.archived ? t('chatList.restore', undefined, 'Restore chat') : t('chatList.archive', undefined, 'Archive chat'), onClick: () => void change(chat.id, { archived: !chat.archived }) },
                 ] }}>
                   <UIButton variant="text" aria-label={t('chatList.actionsAria', { label }, `Chat actions for ${label}`)} icon={<UIIcon name="MoreOutlined" />}
-                    style={{ flex: '0 0 26px', width: 26, height: 26, padding: 0, borderRadius: 5, color: token.colorTextTertiary }} />
+                    className={styles.actionsButton}
+                    style={{ color: token.colorTextTertiary }} />
                 </UIDropdown>
               </>
             )}
@@ -111,11 +112,11 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
         );
       })}</section>)}
       </div>
-      <div style={{ paddingTop: 8, marginTop: 8, borderTop: `1px solid ${token.colorBorderSecondary}` }}>
-        <UIButton style={navButton} variant="text" icon={<UIIcon name="FolderOutlined" />} onClick={() => setArchived(value => !value)}>
+      <div className={styles.footer} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
+        <UIButton className={styles.navButton} style={navButton} variant="text" icon={<UIIcon name="FolderOutlined" />} onClick={() => setArchived(value => !value)}>
           {archived ? t('chatList.activeChats', undefined, 'Active chats') : t('chatList.archivedChats', undefined, 'Archived chats')}
         </UIButton>
-        <UIButton style={{ ...navButton, background: settingsSelected ? token.colorFillSecondary : undefined }}
+        <UIButton className={styles.navButton} style={{ ...navButton, background: settingsSelected ? token.colorFillSecondary : undefined }}
           aria-current={settingsSelected ? 'page' : undefined} variant="text" icon={<UIIcon name="SettingOutlined" />} onClick={onSettings}>{t('chatList.settings', undefined, 'Agent settings')}</UIButton>
       </div>
     </nav>

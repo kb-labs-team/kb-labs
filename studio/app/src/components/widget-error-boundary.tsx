@@ -2,10 +2,10 @@
 
 import * as React from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UICopyButton, UITypographyText, UITag } from '@kb-labs/studio-ui-kit';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { UIButton, UICopyButton, UIIcon, UITypographyText, UITag } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure, recordStudioFailure, type StudioFailure } from '@kb-labs/studio-federation';
 import { trackWidgetEvent } from '../utils/analytics';
+import styles from './widget-error-boundary.module.css';
 
 export interface WidgetErrorBoundaryProps {
   widgetId?: string;
@@ -31,33 +31,22 @@ function WidgetErrorFallback({
 }) {
   const { t } = useLocale();
   return (
-    <div style={{
-      height: '100%',
-      minHeight: 120,
-      border: '1px solid var(--border-primary)',
-      borderRadius: 8,
-      display: 'flex',
-      flexDirection: 'column',
-      padding: '12px 14px',
-      gap: 6,
-      backgroundColor: 'var(--bg-secondary)',
-      overflow: 'hidden',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <AlertTriangle size={14} style={{ color: 'var(--error)', flexShrink: 0 }} />
-        <UITypographyText strong style={{ fontSize: 13 }}>
+    <div className={styles.container}>
+      <div className={styles.header}>
+        <UIIcon name="alert-triangle" size="sm" color="error" className={styles.icon} />
+        <UITypographyText strong className={styles.title}>
           {t('error.widgetFailed', undefined, 'Widget failed')}
         </UITypographyText>
       </div>
       {(pluginId || widgetId) && (
-        <UITypographyText type="secondary" style={{ fontSize: 11, fontFamily: 'monospace' }}>
+        <UITypographyText type="secondary" className={styles.location}>
           {[pluginId, widgetId].filter(Boolean).join(' › ')}
         </UITypographyText>
       )}
-      <UITypographyText type="secondary" style={{ fontSize: 12 }}>{failure.message}</UITypographyText>
-      <UITypographyText type="secondary" style={{ fontSize: 11 }}>{failure.hint}</UITypographyText>
-      <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
-        <UIButton size="small" icon={<RotateCcw size={11} />} onClick={onRetry}>
+      <UITypographyText type="secondary" className={styles.message}>{failure.message}</UITypographyText>
+      <UITypographyText type="secondary" className={styles.hint}>{failure.hint}</UITypographyText>
+      <div className={styles.actions}>
+        <UIButton size="small" icon={<UIIcon name="rotate-ccw" size="xs" />} onClick={onRetry}>
           {t('common.retry', undefined, 'Retry')}
         </UIButton>
         <UICopyButton
@@ -67,9 +56,9 @@ function WidgetErrorFallback({
           label={t('common.copyDiagnostics', undefined, 'Copy diagnostics')}
         />
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <UITag variant="error" style={{ margin: 0, fontSize: 10 }}>{failure.code}</UITag>
-        <UITypographyText type="secondary" style={{ fontSize: 11 }}>
+      <div className={styles.metaRow}>
+        <UITag variant="error" className={styles.codeTag}>{failure.code}</UITag>
+        <UITypographyText type="secondary" className={styles.correlation}>
           {t('error.correlationId', undefined, 'Correlation ID')}: {failure.correlationId}
         </UITypographyText>
       </div>

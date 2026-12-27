@@ -1,0 +1,48 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.targetProject {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.targetProjectName {
+  color: var(--text-primary);
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fieldLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.fieldHint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.localSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pickerRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.pickerInputWrap {
+  flex: 1;
+  min-width: 0;
+}

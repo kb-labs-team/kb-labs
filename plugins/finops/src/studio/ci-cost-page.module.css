@@ -1,0 +1,51 @@
+.pageStack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.tableSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+}
+
+.mobileTitle {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.mobileMeta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.primaryCell {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.secondaryCell {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

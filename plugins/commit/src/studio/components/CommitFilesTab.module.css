@@ -1,0 +1,128 @@
+.emptyCard {
+  text-align: center;
+  padding: 48px 0;
+}
+
+.emptyIcon {
+  font-size: 48px;
+  display: block;
+  margin-bottom: 16px;
+}
+
+.toolbarCard {
+  margin-bottom: 16px;
+}
+
+.toolbarRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toolbarMeta {
+  display: flex;
+  gap: 6px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.countText {
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dotSeparator {
+  font-size: 13px;
+}
+
+.tagGroup {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.zeroMargin {
+  margin: 0;
+}
+
+.overallAlert {
+  margin-bottom: 16px;
+  white-space: pre-wrap;
+}
+
+.groupContainer {
+  margin-bottom: 16px;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+
+.groupArrow {
+  font-size: 10px;
+  transition: transform var(--motion-normal) var(--ease-out);
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.fileIcon {
+  font-size: 13px;
+}
+
+.filePath {
+  flex: 1;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+}
+
+.fileActions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fileSummaryAlert {
+  margin: 8px 12px;
+  white-space: pre-wrap;
+}
+
+.diffContainer {
+  padding: 16px;
+}
+
+.newFileLabel {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.newFilePre {
+  margin: 0;
+  max-height: 700px;
+  overflow: auto;
+  font-family: Monaco, Menlo, var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

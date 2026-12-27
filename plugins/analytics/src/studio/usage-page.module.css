@@ -1,0 +1,60 @@
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.runForm {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.runInput {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.modelFilterGroup {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.modelSelect {
+  min-width: 180px;
+  max-width: 100%;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobileCardLink {
+  padding: 0;
+  height: auto;
+  align-self: flex-start;
+  font-weight: 600;
+}
+
+.mobileCardStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobileCardStrong {
+  color: var(--text-primary);
+}

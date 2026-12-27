@@ -1,0 +1,35 @@
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.body {
+  flex: 1;
+}
+
+.delta {
+  margin-top: 8px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.deltaUp {
+  color: var(--success);
+}
+
+.deltaDown {
+  color: var(--error);
+}
+
+.deltaLabel {
+  color: var(--text-tertiary);
+}
+
+.icon {
+  font-size: 48px;
+  opacity: 0.2;
+  transition: opacity var(--motion-slow) var(--ease-out);
+}

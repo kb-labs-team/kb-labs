@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIDrawer, UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
-import { Check, ChevronsUpDown, FlaskConical, FolderKanban } from 'lucide-react';
+import { UIButton, UIDrawer, UIDropdown, UIIcon, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
@@ -52,19 +51,20 @@ export function ProjectContextSelector({
     const initial = activeProject?.name?.trim().charAt(0).toUpperCase();
     return (
       <>
-        <button
-          type="button"
+        <UIButton
+          variant="text"
+          htmlType="button"
           className={styles.projectCompact}
           aria-label={`${ariaLabel}: ${label}`}
           disabled={isLoading || projectsList.length === 0}
           onClick={() => setDropdownOpen(true)}
         >
           <span className={styles.projectCompactMark} aria-hidden="true">
-            {initial || <FlaskConical size={11} strokeWidth={1.9} />}
+            {initial || <UIIcon name="flask" size="xs" />}
           </span>
           <span className={styles.projectCompactLabel}>{label}</span>
-          <ChevronsUpDown size={12} strokeWidth={1.8} className={styles.projectSelectorChevron} aria-hidden="true" />
-        </button>
+          <UIIcon name="chevrons-up-down" size="xs" className={styles.projectSelectorChevron} />
+        </UIButton>
         <UIDrawer
           title={t('shell.selectProject', undefined, 'Select project')}
           placement="bottom"
@@ -78,9 +78,10 @@ export function ProjectContextSelector({
               const selected = project.id === projectId;
               const mark = project.name?.trim().charAt(0).toUpperCase() || '?';
               return (
-                <button
+                <UIButton
                   key={project.id}
-                  type="button"
+                  variant="text"
+                  htmlType="button"
                   role="menuitemradio"
                   aria-checked={selected}
                   className={[styles.projectSheetItem, selected && styles.projectSheetItemActive].filter(Boolean).join(' ')}
@@ -94,23 +95,24 @@ export function ProjectContextSelector({
                     <span className={styles.projectSheetMark} aria-hidden="true">{mark}</span>
                     <span className={styles.projectSheetItemLabel}>{project.name}</span>
                   </span>
-                  {selected && <Check size={16} strokeWidth={2.2} className={styles.projectSheetCheck} aria-hidden="true" />}
-                </button>
+                  {selected && <UIIcon name="check" size="base" className={styles.projectSheetCheck} />}
+                </UIButton>
               );
             })}
-            <button
-              type="button"
+            <UIButton
+              variant="text"
+              htmlType="button"
               role="menuitem"
               className={styles.projectSheetItem}
               onClick={handleManageProjects}
             >
               <span className={styles.projectSheetItemMain}>
                 <span className={styles.projectSheetMark} aria-hidden="true">
-                  <FolderKanban size={13} strokeWidth={1.8} />
+                  <UIIcon name="folder-kanban" size="xs" />
                 </span>
                 <span className={styles.projectSheetItemLabel}>{manageProjectsLabel}</span>
               </span>
-            </button>
+            </UIButton>
           </div>
         </UIDrawer>
       </>
@@ -141,24 +143,25 @@ export function ProjectContextSelector({
             {
               key: 'manage-projects',
               label: manageProjectsLabel,
-              icon: <FolderKanban size={14} strokeWidth={1.8} aria-hidden="true" />,
+              icon: <UIIcon name="folder-kanban" size="sm" />,
               onClick: handleManageProjects,
             },
           ],
         }}
       >
-        <button
-          type="button"
+        <UIButton
+          variant="text"
+          htmlType="button"
           className={styles.projectBar}
           aria-label={`${ariaLabel}: ${label}`}
           disabled={isLoading || projectsList.length === 0}
         >
           <span className={styles.projectBarMark} aria-hidden="true">
-            {initial || <FlaskConical size={11} strokeWidth={1.9} />}
+            {initial || <UIIcon name="flask" size="xs" />}
           </span>
           <span className={styles.projectBarLabel}>{label}</span>
-          <ChevronsUpDown size={12} strokeWidth={1.8} className={styles.projectSelectorChevron} aria-hidden="true" />
-        </button>
+          <UIIcon name="chevrons-up-down" size="xs" className={styles.projectSelectorChevron} />
+        </UIButton>
       </UIDropdown>
     );
   }
@@ -181,18 +184,18 @@ export function ProjectContextSelector({
           {
             key: 'manage-projects',
             label: manageProjectsLabel,
-            icon: <FolderKanban size={14} strokeWidth={1.8} aria-hidden="true" />,
+            icon: <UIIcon name="folder-kanban" size="sm" />,
             onClick: handleManageProjects,
           },
         ],
       }}
     >
       <UITooltip title={label} placement="right" trigger={['hover', 'focus']} open={dropdownOpen ? false : undefined}>
-        <button type="button" className={`${styles.projectSelector} ${collapsed ? styles.projectSelectorCollapsed : ''}`} aria-label={`${ariaLabel}: ${label}`} disabled={isLoading || projectsList.length === 0}>
-          <span className={styles.projectMark}><FlaskConical size={14} strokeWidth={1.8} aria-hidden="true" /></span>
+        <UIButton variant="text" htmlType="button" className={`${styles.projectSelector} ${collapsed ? styles.projectSelectorCollapsed : ''}`} aria-label={`${ariaLabel}: ${label}`} disabled={isLoading || projectsList.length === 0}>
+          <span className={styles.projectMark}><UIIcon name="flask" size="sm" /></span>
           {!collapsed && <span className={styles.projectSelectorLabel}>{label}</span>}
-          {!collapsed && <ChevronsUpDown size={14} className={styles.projectSelectorChevron} aria-hidden="true" />}
-        </button>
+          {!collapsed && <UIIcon name="chevrons-up-down" size="sm" className={styles.projectSelectorChevron} />}
+        </UIButton>
       </UITooltip>
     </UIDropdown>
   );

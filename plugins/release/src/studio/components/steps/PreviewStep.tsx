@@ -24,6 +24,7 @@ import {
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { PreviewResponse, BuildRequest, BuildResponse } from '../../../contracts/index.js';
+import styles from './PreviewStep.module.css';
 
 function getFileExtension(path: string): string {
   const parts = path.split('.');
@@ -144,7 +145,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
       render: (path: string) => (
         <UISpace size={4}>
           <UIIcon name="FileOutlined" style={{ color: getFileTypeColor(path) }} />
-          <UITypographyText code style={{ fontSize: 12 }}>{path}</UITypographyText>
+          <UITypographyText code className={styles.codeText}>{path}</UITypographyText>
         </UISpace>
       ),
     },
@@ -155,27 +156,27 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
       width: 100,
       align: 'right' as const,
       render: (size: number) => (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{formatBytes(size)}</UITypographyText>
+        <UITypographyText type="secondary" className={styles.sizeText}>{formatBytes(size)}</UITypographyText>
       ),
     },
   ];
 
   return (
     <div>
-      <UICard style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <UICard className={styles.summaryCard}>
+        <div className={styles.summaryHeader}>
           <UISpace size="large">
             <div>
-              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('preview.totalFiles', undefined, 'Total Files')}</UITypographyText>
-              <UITitle level={3} style={{ margin: 0 }}>{totalFiles}</UITitle>
+              <UITypographyText type="secondary" className={styles.metricLabel}>{t('preview.totalFiles', undefined, 'Total Files')}</UITypographyText>
+              <UITitle level={3} className={styles.metricValue}>{totalFiles}</UITitle>
             </div>
             <div>
-              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('preview.totalSize', undefined, 'Total Size')}</UITypographyText>
-              <UITitle level={3} style={{ margin: 0 }}>{formatBytes(totalSize)}</UITitle>
+              <UITypographyText type="secondary" className={styles.metricLabel}>{t('preview.totalSize', undefined, 'Total Size')}</UITypographyText>
+              <UITitle level={3} className={styles.metricValue}>{formatBytes(totalSize)}</UITitle>
             </div>
             <div>
-              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('preview.packages', undefined, 'Packages')}</UITypographyText>
-              <UITitle level={3} style={{ margin: 0 }}>{previewData.packages.length}</UITitle>
+              <UITypographyText type="secondary" className={styles.metricLabel}>{t('preview.packages', undefined, 'Packages')}</UITypographyText>
+              <UITitle level={3} className={styles.metricValue}>{previewData.packages.length}</UITitle>
             </div>
           </UISpace>
           <UISpace>
@@ -187,7 +188,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
           </UISpace>
         </div>
 
-        <div style={{ marginTop: 16 }}>
+        <div className={styles.actionsBlock}>
           <UISpace>
             <UIButton
               variant="primary"
@@ -215,14 +216,14 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
             <UIAlert
               variant="warning"
               message={t('preview.buildWarning', undefined, 'Some packages need to be built before publishing')}
-              style={{ marginTop: 12 }}
+              className={styles.buildAlert}
               showIcon
             />
           )}
         </div>
 
-        <div style={{ marginTop: 24 }}>
-          <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
+        <div className={styles.fileTypesBlock}>
+          <UITypographyText type="secondary" className={styles.fileTypesLabel}>
             {t('preview.fileTypes', undefined, 'File Types')}
           </UITypographyText>
           <UISpace wrap>
@@ -258,10 +259,10 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
               <UITag variant="success">{formatBytes(pkg.totalSize)}</UITag>
             </UISpace>
           }
-          style={{ marginBottom: 16 }}
+          className={styles.packageCard}
           size="small"
         >
-          <div style={{ marginBottom: 16 }}>
+          <div className={styles.progressWrap}>
             <UIProgress
               percent={100}
               success={{ percent: (pkg.files.filter((f) => f.path.endsWith('.js') || f.path.endsWith('.mjs')).reduce((s, f) => s + f.size, 0) / pkg.totalSize) * 100 }}

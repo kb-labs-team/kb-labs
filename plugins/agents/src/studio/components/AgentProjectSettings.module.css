@@ -1,0 +1,22 @@
+.platformPanel {
+  margin-top: 16px;
+}
+
+.emptyState {
+  padding: 24px 16px;
+}
+
+.emptyDescription {
+  display: block;
+  max-width: 480px;
+  margin: 0 auto;
+  text-wrap: pretty;
+}
+
+.markdownBody {
+  padding: 0;
+}
+
+.dirField {
+  margin-bottom: 12px;
+}

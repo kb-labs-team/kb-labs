@@ -1,0 +1,51 @@
+.paragraph {
+  margin-bottom: 16px;
+}
+
+.section {
+  margin-bottom: 16px;
+}
+
+.sectionTitle {
+  margin-bottom: 8px;
+}
+
+.contextList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contextRow {
+  display: flex;
+  gap: 8px;
+}
+
+.contextKey {
+  min-width: 100px;
+  text-transform: capitalize;
+}
+
+.stepCard {
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+}
+
+.stepLabel {
+  font-size: 12px;
+  display: block;
+  margin-bottom: 2px;
+}
+
+.alert {
+  margin-bottom: 16px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}

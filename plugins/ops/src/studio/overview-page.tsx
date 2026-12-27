@@ -38,13 +38,13 @@ import {
   type OverviewPayload,
 } from './types';
 import {
-  MONO_FONT,
   MetricBand,
   StatusDot,
   Surface,
   type MetricBandItem,
   type StatusTone,
 } from './ui-primitives';
+import styles from './overview-page.module.css';
 
 function containerTone(row: ContainerRow): StatusTone {
   if (row.state !== 'running' || row.health === 'unhealthy') { return 'error'; }
@@ -187,16 +187,7 @@ export default function OverviewPage() {
       <UIPageHeader
         title={t('overview.title', undefined, 'Ops Overview')}
         description={
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-              fontSize: 13,
-              color: 'var(--text-secondary)',
-            }}
-          >
+          <span className={styles.headerDescription}>
             <StatusDot tone={statusInfo.tone} label={statusInfo.text} />
             <span style={{ color: statusInfo.tone === 'ok' ? 'var(--text-secondary)' : statusInfo.tone === 'error' ? 'var(--error)' : 'var(--warning)' }}>
               {statusInfo.text}
@@ -206,7 +197,7 @@ export default function OverviewPage() {
               {t('common.updatedAt', { time: formatRelativeTime(data.checkedAt, t) }, 'Updated {time}')}
             </span>
             <span aria-hidden="true">·</span>
-            <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <span className={styles.tabular}>
               {t(
                 'overview.summaryCounts',
                 { hosts: data.hosts.length, containers: data.containers.total, endpoints: data.endpoints.length },
@@ -376,21 +367,14 @@ export default function OverviewPage() {
             <Surface
               key={host.hostId}
               title={
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className={styles.hostTitle}>
                   <span>{host.label ?? host.hostId}</span>
                   {host.hostname && (
-                    <span
-                      style={{
-                        fontFamily: MONO_FONT,
-                        fontSize: 12,
-                        fontWeight: 400,
-                        color: 'var(--text-tertiary)',
-                      }}
-                    >
+                    <span className={styles.hostName}>
                       {host.hostname}
                     </span>
                   )}
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 400, color: isOnline ? 'var(--text-secondary)' : 'var(--error)' }}>
+                  <span className={styles.hostStatus} style={{ color: isOnline ? 'var(--text-secondary)' : 'var(--error)' }}>
                     <StatusDot tone={hostStatusTone} label={hostStatusText} />
                     {hostStatusText}
                   </span>
@@ -399,7 +383,7 @@ export default function OverviewPage() {
               }
               extra={
                 host.uptimeSec !== undefined ? (
-                  <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                  <span className={styles.uptimeText}>
                     {t('common.uptime', { time: formatUptime(host.uptimeSec, t) }, 'Uptime {time}')}
                   </span>
                 ) : undefined
@@ -407,18 +391,8 @@ export default function OverviewPage() {
             >
               <MetricBand items={items} />
               {host.systemd && host.systemd.length > 0 && (
-                <div
-                  style={{
-                    borderTop: '1px solid var(--border-primary)',
-                    marginTop: 14,
-                    paddingTop: 12,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px 14px',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginRight: 2 }}>
+                <div className={styles.systemdStrip}>
+                  <span className={styles.systemdLabel}>
                     {t('overview.systemd', undefined, 'Systemd')}
                   </span>
                   {host.systemd.map((unit) => {
@@ -427,16 +401,10 @@ export default function OverviewPage() {
                       <span
                         key={unit.unit}
                         title={`${unit.unit}: ${unit.activeState} (${unit.subState})`}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          fontSize: 12,
-                          color: 'var(--text-secondary)',
-                        }}
+                        className={styles.systemdUnit}
                       >
                         <StatusDot tone={ok ? 'ok' : 'error'} label={`${unit.unit} ${unit.activeState}`} />
-                        <span style={{ fontFamily: MONO_FONT, color: 'var(--text-primary)' }}>{unit.unit}</span>
+                        <span className={styles.systemdName}>{unit.unit}</span>
                         <span style={{ color: ok ? 'var(--text-tertiary)' : 'var(--error)' }}>{unit.activeState}</span>
                       </span>
                     );
@@ -455,7 +423,7 @@ export default function OverviewPage() {
                 <UIButton
                   variant="link"
                   size="small"
-                  style={{ paddingInline: 0, height: 'auto', fontSize: 12.5, fontWeight: 500 }}
+                  className={styles.surfaceLink}
                   onClick={() => navigate('/p/ops/containers')}
                 >
                   {t('overview.workloads.allContainers', undefined, 'All containers')}
@@ -470,63 +438,37 @@ export default function OverviewPage() {
                 />
               ) : (
                 <div>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(0, 1fr) 64px 80px',
-                      gap: 12,
-                      paddingBottom: 6,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                      color: 'var(--text-tertiary)',
-                    }}
-                  >
+                  <div className={styles.workloadsHeader}>
                     <span>{t('overview.workloads.colContainer', undefined, 'Container')}</span>
-                    <span style={{ textAlign: 'right' }}>{t('overview.workloads.colCpu', undefined, 'CPU')}</span>
-                    <span style={{ textAlign: 'right' }}>{t('overview.workloads.colMemory', undefined, 'Memory')}</span>
+                    <span className={styles.rightHeader}>{t('overview.workloads.colCpu', undefined, 'CPU')}</span>
+                    <span className={styles.rightHeader}>{t('overview.workloads.colMemory', undefined, 'Memory')}</span>
                   </div>
                   {topContainers.map((row) => {
                     const tone = containerTone(row);
                     return (
                       <div
                         key={`${row.hostId}:${row.runtime}:${row.name}`}
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'minmax(0, 1fr) 64px 80px',
-                          gap: 12,
-                          alignItems: 'center',
-                          padding: '7px 0',
-                          borderTop: '1px solid var(--border-primary)',
-                          fontSize: 13,
-                        }}
+                        className={styles.workloadsRow}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <div className={styles.workloadIdentity}>
                           <StatusDot tone={tone} label={`${row.name}: ${row.state}`} />
                           <span
                             title={`${row.name} (${row.image})`}
-                            style={{
-                              fontFamily: MONO_FONT,
-                              fontSize: 12.5,
-                              color: tone === 'error' ? 'var(--error)' : 'var(--text-primary)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
+                            className={styles.workloadName}
+                            style={{ color: tone === 'error' ? 'var(--error)' : 'var(--text-primary)' }}
                           >
                             {row.name}
                           </span>
                           {row.runtime === 'rootless' && (
-                            <span style={{ fontSize: 11, color: 'var(--text-tertiary)', flexShrink: 0 }}>
+                            <span className={styles.rootlessTag}>
                               rootless
                             </span>
                           )}
                         </div>
-                        <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                        <span className={styles.rightMetric}>
                           {row.cpuPct !== undefined ? `${row.cpuPct}%` : '—'}
                         </span>
-                        <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                        <span className={styles.rightMetric}>
                           {row.memUsageBytes !== undefined ? formatBytes(row.memUsageBytes) : '—'}
                         </span>
                       </div>
@@ -535,7 +477,7 @@ export default function OverviewPage() {
                 </div>
               )}
 
-              <div style={{ borderTop: '1px solid var(--border-primary)', marginTop: 12, paddingTop: 12 }}>
+              <div className={styles.chartSection}>
                 {showHostTrend ? (
                   <UILineChart
                     data={hostChartData}
@@ -556,7 +498,7 @@ export default function OverviewPage() {
                     }}
                   />
                 ) : (
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  <div className={styles.mutedHint}>
                     {t(
                       'overview.workloads.trendHint',
                       { count: validHostSamples.length },
@@ -571,32 +513,32 @@ export default function OverviewPage() {
           <UICol xs={24} lg={12}>
             <Surface title={t('overview.backupsEndpoints.title', undefined, 'Backups & Endpoints')} style={{ height: '100%' }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                <div className={styles.sectionHeader}>
+                  <span className={styles.sectionTitle}>
                     {t('overview.backups.sectionTitle', undefined, 'S3 backup storage')}
                   </span>
                   <UIButton
                     variant="link"
                     size="small"
-                    style={{ paddingInline: 0, height: 'auto', fontSize: 12.5, fontWeight: 500 }}
+                    className={styles.surfaceLink}
                     onClick={() => navigate('/p/ops/backups')}
                   >
                     {t('overview.backups.link', undefined, 'Backups & S3')}
                   </UIButton>
                 </div>
                 {primaryBucket ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-                      <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                  <div className={styles.bucketStack}>
+                    <div className={styles.bucketSummaryRow}>
+                      <span className={styles.bucketLabel}>
                         {primaryBucket.label ?? primaryBucket.bucketId}
                       </span>
-                      <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
+                      <span className={styles.bucketUsage}>
                         <strong>{formatBytes(primaryBucket.usedBytes)}</strong>
                         {primaryBucket.quotaBytes ? (
-                          <span style={{ color: 'var(--text-tertiary)' }}> / {formatBytes(primaryBucket.quotaBytes)}</span>
+                          <span className={styles.bucketQuota}> / {formatBytes(primaryBucket.quotaBytes)}</span>
                         ) : null}
                         {primaryBucket.quotaPct !== undefined ? (
-                          <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}> · {primaryBucket.quotaPct.toFixed(1)}%</span>
+                          <span className={styles.bucketPct}> · {primaryBucket.quotaPct.toFixed(1)}%</span>
                         ) : null}
                       </span>
                     </div>
@@ -604,12 +546,12 @@ export default function OverviewPage() {
                       <UIProgress
                         size="small"
                         showInfo={false}
-                        style={{ margin: 0 }}
+                        className={styles.zeroMargin}
                         percent={Math.min(100, Math.round(primaryBucket.quotaPct))}
                         status={primaryBucket.thresholdState === 'critical' ? 'exception' : 'normal'}
                       />
                     )}
-                    <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: '18px' }}>
+                    <div className={styles.bucketMeta}>
                       {t(
                         'overview.backups.meta',
                         { objects: primaryBucket.objectCount, versioning: primaryBucket.versioning },
@@ -637,7 +579,7 @@ export default function OverviewPage() {
                         : ''}
                     </div>
                     {bucketChartData.length > 0 && (
-                      <div style={{ marginTop: 4 }}>
+                      <div className={styles.chartWrap}>
                         <UIAreaChart
                           data={bucketChartData}
                           xField="time"
@@ -660,30 +602,30 @@ export default function OverviewPage() {
                     )}
                   </div>
                 ) : (
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  <div className={styles.mutedHint}>
                     {t('overview.backups.empty', undefined, 'No S3 buckets configured.')}
                   </div>
                 )}
               </div>
 
-              <div style={{ borderTop: '1px solid var(--border-primary)', margin: '16px 0' }} />
+              <div className={styles.sectionRule} />
 
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                <div className={styles.sectionHeaderTight}>
+                  <span className={styles.sectionTitle}>
                     {t('overview.endpoints.sectionTitle', undefined, 'Endpoints & TLS')}
                   </span>
                   <UIButton
                     variant="link"
                     size="small"
-                    style={{ paddingInline: 0, height: 'auto', fontSize: 12.5, fontWeight: 500 }}
+                    className={styles.surfaceLink}
                     onClick={() => navigate('/p/ops/endpoints')}
                   >
                     {t('overview.endpoints.link', undefined, 'Endpoints & TLS')}
                   </UIButton>
                 </div>
                 {data.endpoints.length === 0 ? (
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  <div className={styles.mutedHint}>
                     {t('overview.endpoints.empty', undefined, 'No endpoints configured.')}
                   </div>
                 ) : (
@@ -696,48 +638,32 @@ export default function OverviewPage() {
                     return (
                       <div
                         key={ep.endpointId}
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'minmax(0, 1fr) 72px 64px 48px',
-                          gap: 10,
-                          alignItems: 'center',
-                          padding: '7px 0',
-                          borderTop: '1px solid var(--border-primary)',
-                          fontSize: 13,
-                        }}
+                        className={styles.endpointRow}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <div className={styles.endpointIdentity}>
                           <StatusDot
                             tone={ep.ok ? 'ok' : 'error'}
                             label={ep.ok ? t('status.reachable', undefined, 'reachable') : t('status.error', undefined, 'error')}
                           />
                           <span
                             title={ep.url}
-                            style={{
-                              color: ep.ok ? 'var(--text-primary)' : 'var(--error)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
+                            className={styles.endpointLabel}
+                            style={{ color: ep.ok ? 'var(--text-primary)' : 'var(--error)' }}
                           >
                             {ep.label ?? epHost}
                           </span>
                         </div>
-                        <span style={{ fontSize: 12, fontFamily: MONO_FONT, color: ep.ok ? 'var(--text-tertiary)' : 'var(--error)', textAlign: 'right' }}>
+                        <span className={styles.endpointCode} style={{ color: ep.ok ? 'var(--text-tertiary)' : 'var(--error)' }}>
                           {ep.statusCode !== undefined
                             ? t('common.httpCode', { code: ep.statusCode }, 'HTTP {code}')
                             : t('common.errorBadge', undefined, 'ERR')}
                         </span>
-                        <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)', textAlign: 'right' }}>
+                        <span className={styles.endpointMetric}>
                           {ep.latencyMs !== undefined ? t('common.ms', { value: ep.latencyMs }, '{value} ms') : '—'}
                         </span>
                         <span
-                          style={{
-                            fontSize: 12,
-                            fontVariantNumeric: 'tabular-nums',
-                            textAlign: 'right',
-                            color: tlsErr ? 'var(--error)' : tlsWarn ? 'var(--warning)' : 'var(--text-secondary)',
-                          }}
+                          className={styles.endpointTls}
+                          style={{ color: tlsErr ? 'var(--error)' : tlsWarn ? 'var(--warning)' : 'var(--text-secondary)' }}
                         >
                           {ep.tlsDaysRemaining !== undefined ? t('common.daysShort', { count: ep.tlsDaysRemaining }, '{count}d') : '—'}
                         </span>
@@ -786,7 +712,7 @@ export default function OverviewPage() {
                 <div className="kb-ops-mobile-card">
                   <div className="kb-ops-mobile-card-row">
                     {row.status === 'resolved' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)' }}>
+                      <span className={styles.resolvedSeverity}>
                         <StatusDot tone="neutral" label={t('incident.ariaResolved', { severity: sevLabel }, '{severity} (resolved)')} />
                         {sevLabel}
                       </span>
@@ -800,13 +726,13 @@ export default function OverviewPage() {
                     {row.status === 'open' ? (
                       <UITag variant="warning">{t('incident.status.open', undefined, 'open')}</UITag>
                     ) : (
-                      <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('incident.status.resolved', undefined, 'resolved')}</span>
+                      <span className={styles.resolvedStatus}>{t('incident.status.resolved', undefined, 'resolved')}</span>
                     )}
                   </div>
-                  <div style={{ fontFamily: MONO_FONT, fontSize: 12, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+                  <div className={styles.mobileEntity}>
                     {name}
                   </div>
-                  <div className="kb-ops-incident-summary" style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                  <div className={`kb-ops-incident-summary ${styles.incidentSummaryText}`}>
                     {row.summary}
                   </div>
                   <div className="kb-ops-mobile-card-meta">
@@ -826,7 +752,7 @@ export default function OverviewPage() {
                   const sevLabel = translateSeverity(sev);
                   if (row.status === 'resolved') {
                     return (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)' }}>
+                      <span className={styles.resolvedSeverity}>
                         <StatusDot tone="neutral" label={t('incident.ariaResolved', { severity: sevLabel }, '{severity} (resolved)')} />
                         {sevLabel}
                       </span>
@@ -846,11 +772,11 @@ export default function OverviewPage() {
                 render: (val: unknown) => {
                   const { scope, name } = formatEntityLabel(String(val));
                   return (
-                    <div style={{ minWidth: 0 }}>
-                      <div className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12, color: 'var(--text-primary)' }} title={String(val)}>
+                    <div className={styles.entityCell}>
+                      <div className={`kb-ops-table-ellipsis ${styles.entityName}`} title={String(val)}>
                         {name}
                       </div>
-                      {scope && <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{scope}</div>}
+                      {scope && <div className={styles.entityScope}>{scope}</div>}
                     </div>
                   );
                 },
@@ -867,15 +793,9 @@ export default function OverviewPage() {
                       event.stopPropagation();
                       setSelectedIncident(row);
                     }}
-                    style={{
-                      all: 'unset',
-                      display: 'block',
-                      width: '100%',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
+                    className={styles.inspectButton}
                   >
-                    <span className="kb-ops-incident-summary" style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-primary)' }}>
+                    <span className={`kb-ops-incident-summary ${styles.incidentSummaryLight}`}>
                       {String(val)}
                     </span>
                   </button>
@@ -890,7 +810,7 @@ export default function OverviewPage() {
                   val === 'open' ? (
                     <UITag variant="warning">{t('incident.status.open', undefined, 'open')}</UITag>
                   ) : (
-                    <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('incident.status.resolved', undefined, 'resolved')}</span>
+                    <span className={styles.resolvedStatus}>{t('incident.status.resolved', undefined, 'resolved')}</span>
                   ),
               },
               {
@@ -904,11 +824,10 @@ export default function OverviewPage() {
                   return (
                     <span
                       title={iso}
-                      className="kb-ops-table-ellipsis"
-                      style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}
+                      className={`kb-ops-table-ellipsis ${styles.openedText}`}
                     >
                       {formatShortDateTime(iso, locale)}{' '}
-                      <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso, t)})</span>
+                      <span className={styles.mutedInline}>({formatRelativeTime(iso, t)})</span>
                     </span>
                   );
                 },
@@ -927,7 +846,7 @@ export default function OverviewPage() {
       >
         {selectedIncident && (
           <UIStack spacing={4} align="stretch">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className={styles.drawerBadges}>
               {selectedIncident.severity === 'critical' ? (
                 <UITag variant="error">{translateSeverity(selectedIncident.severity)}</UITag>
               ) : selectedIncident.severity === 'warn' ? (
@@ -943,30 +862,30 @@ export default function OverviewPage() {
             </div>
             <UIDescriptions column={1} size="small" bordered wrapValues>
               <UIDescriptionsItem label={t('overview.incidents.fieldEntity', undefined, 'Entity')}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span style={{ fontFamily: MONO_FONT, fontSize: 12, overflowWrap: 'anywhere' }}>{selectedIncident.entityId}</span>
+                <span className={styles.drawerEntity}>
+                  <span className={styles.drawerMonoWrap}>{selectedIncident.entityId}</span>
                   <UICopyButton value={selectedIncident.entityId} size="small" aria-label={t('common.copy', undefined, 'Copy')} />
                 </span>
               </UIDescriptionsItem>
               <UIDescriptionsItem label={t('overview.incidents.fieldKind', undefined, 'Kind')}>
-                <span style={{ fontFamily: MONO_FONT, fontSize: 12 }}>{selectedIncident.kind}</span>
+                <span className={styles.drawerMono}>{selectedIncident.kind}</span>
               </UIDescriptionsItem>
               <UIDescriptionsItem label={t('overview.incidents.fieldSummary', undefined, 'Summary')}>
-                <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selectedIncident.summary}</span>
+                <span className={styles.drawerPreWrap}>{selectedIncident.summary}</span>
               </UIDescriptionsItem>
               <UIDescriptionsItem label={t('overview.incidents.fieldOpened', undefined, 'Opened')}>
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                <span className={styles.tabular}>
                   {formatShortDateTime(selectedIncident.openedAt, locale)} ({formatRelativeTime(selectedIncident.openedAt, t)})
                 </span>
               </UIDescriptionsItem>
               <UIDescriptionsItem label={t('overview.incidents.fieldLastSeen', undefined, 'Last seen')}>
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                <span className={styles.tabular}>
                   {formatShortDateTime(selectedIncident.lastSeenAt, locale)} ({formatRelativeTime(selectedIncident.lastSeenAt, t)})
                 </span>
               </UIDescriptionsItem>
               {selectedIncident.resolvedAt && (
                 <UIDescriptionsItem label={t('overview.incidents.fieldResolved', undefined, 'Resolved')}>
-                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <span className={styles.tabular}>
                     {formatShortDateTime(selectedIncident.resolvedAt, locale)} ({formatRelativeTime(selectedIncident.resolvedAt, t)})
                   </span>
                 </UIDescriptionsItem>

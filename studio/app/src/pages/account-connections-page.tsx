@@ -11,6 +11,7 @@
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  UIAccordion,
   UIAlert,
   UIButton,
   UICheckbox,
@@ -540,18 +541,22 @@ export function AccountConnectionsPage() {
           </section>
 
           {sharedServerIds.length > 0 && (
-            <details className={styles.reservedDetails}>
-              <summary className={styles.reservedSummary}>
-                {t('admin.mcp.reservedIdsToggle', { count: sharedServerIds.length }, `Reserved shared server IDs (${sharedServerIds.length})`)}
-              </summary>
-              <p className={styles.reservedNote}>
-                {t(
-                  'settings.connections.reservedIdsLabel',
-                  { ids: sharedServerIds.join(', ') },
-                  `Reserved shared IDs (cannot be overridden): ${sharedServerIds.join(', ')}`,
-                )}
-              </p>
-            </details>
+            <UIAccordion
+              className={styles.reservedDetails}
+              items={[{
+                key: 'reserved',
+                label: t('admin.mcp.reservedIdsToggle', { count: sharedServerIds.length }, `Reserved shared server IDs (${sharedServerIds.length})`),
+                children: (
+                  <p className={styles.reservedNote}>
+                    {t(
+                      'settings.connections.reservedIdsLabel',
+                      { ids: sharedServerIds.join(', ') },
+                      `Reserved shared IDs (cannot be overridden): ${sharedServerIds.join(', ')}`,
+                    )}
+                  </p>
+                ),
+              }]}
+            />
           )}
         </>
       )}

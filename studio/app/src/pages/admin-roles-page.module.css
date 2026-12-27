@@ -484,3 +484,17 @@
     grid-template-columns: 1fr;
   }
 }
+
+.sectionGap {
+  margin-bottom: 16px;
+}
+
+.cardBodyPad {
+  padding: 16px;
+}
+
+.inlineDivider {
+  margin-right: 12px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border-subtle);
+}

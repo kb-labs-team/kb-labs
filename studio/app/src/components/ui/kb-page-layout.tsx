@@ -1,8 +1,6 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { Layout as AntLayout } from 'antd';
-import { ArrowLeft, Search } from 'lucide-react';
-import { UIKbd, UITooltip } from '@kb-labs/studio-ui-kit';
+import { UIIcon, UIKbd, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useActiveShellBack, useLocale, useViewport } from '@kb-labs/studio-hooks';
 import { formatShortcut } from '@/utils/hotkeys';
 import {
@@ -135,7 +133,7 @@ export function KBPageLayout({
       : (sidebarProps.width || 261);
 
   return (
-    <AntLayout className={isMobile ? styles.mobileLayout : styles.layout}>
+    <div className={isMobile ? styles.mobileLayout : styles.layout}>
       {!isMobile && (
         <KBSidebar
           {...sidebarProps}
@@ -144,12 +142,13 @@ export function KBPageLayout({
           overlayPanel={isTablet}
         />
       )}
-      <AntLayout
+      <div
         className={isMobile ? styles.mobileMainShell : styles.mainShell}
         style={
           isMobile
             ? undefined
             : {
+                flex: 1,
                 marginLeft: sidebarWidth,
                 transition: 'margin-left var(--motion-normal) var(--ease-out)',
               }
@@ -171,7 +170,7 @@ export function KBPageLayout({
                         data-testid="studio-shell-back"
                         onClick={shellBack.onBack}
                       >
-                        <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                        <UIIcon name="arrow-left" size="sm" />
                       </button>
                     </UITooltip>
                   ) : shellBack.to ? (
@@ -182,7 +181,7 @@ export function KBPageLayout({
                         aria-label={shellBack.label}
                         data-testid="studio-shell-back"
                       >
-                        <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                        <UIIcon name="arrow-left" size="sm" />
                       </Link>
                     </UITooltip>
                   ) : null}
@@ -212,7 +211,7 @@ export function KBPageLayout({
                   aria-label={t('shell.searchShortcut', { shortcut }, 'Search {shortcut}')}
                   onClick={sidebarProps.onOpenSearch}
                 >
-                  <Search size={13} strokeWidth={1.7} aria-hidden="true" />
+                  <UIIcon name="search" size="xs" />
                   <span>{t('common.search', undefined, 'Search')}</span>
                   <UIKbd size="sm">{shortcut}</UIKbd>
                 </button>
@@ -221,8 +220,8 @@ export function KBPageLayout({
           </header>
         )}
         <main className={isMobile ? styles.mobileContent : styles.content}>{children}</main>
-      </AntLayout>
-    </AntLayout>
+      </div>
+    </div>
   );
 }
 

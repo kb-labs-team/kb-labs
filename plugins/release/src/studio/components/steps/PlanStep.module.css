@@ -1,0 +1,31 @@
+.hintText {
+  font-size: 12px;
+}
+
+.reasonText {
+  font-size: 12px;
+}
+
+.timelineAccordion {
+  margin-bottom: 16px;
+}
+
+.suggestedAlert {
+  margin-bottom: 16px;
+}
+
+.commitTypeTag {
+  font-size: 10px;
+}
+
+.commitSha {
+  font-size: 10px;
+}
+
+.commitMessageWrap {
+  margin-top: 2px;
+}
+
+.commitMessage {
+  font-size: 12px;
+}

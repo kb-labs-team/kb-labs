@@ -2,6 +2,7 @@ import { UIEmptyState, UIErrorState, UISkeleton, UITable, UITag, UIText, type UI
 import { usePlatformAdapters, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
+import styles from './installed-platform-adapters.module.css';
 
 export function InstalledPlatformAdapters() {
   const { t } = useLocale();
@@ -16,7 +17,7 @@ export function InstalledPlatformAdapters() {
       render: (_value, adapter) => (
         <div>
           <div>{adapter.id}</div>
-          <div style={{ opacity: 0.6, fontSize: 12 }}>{adapter.version}</div>
+          <div className={styles.version}>{adapter.version}</div>
         </div>
       ),
     },
@@ -24,10 +25,10 @@ export function InstalledPlatformAdapters() {
   ];
 
   return (
-    <section aria-labelledby="installed-adapters-heading" style={{ marginTop: 32 }}>
-      <div style={{ marginBottom: 16 }}>
+    <section aria-labelledby="installed-adapters-heading" className={styles.section}>
+      <div className={styles.header}>
         <UIText as="h2" id="installed-adapters-heading" variant="section-title">{t('plugins.installed.adaptersTitle', undefined, 'Adapters')}</UIText>
-        <UIText as="p" variant="body-sm" color="secondary" style={{ margin: '2px 0 0' }}>{t('plugins.installed.adaptersSubtitle', undefined, 'Installed at platform scope.')}</UIText>
+        <UIText as="p" variant="body-sm" color="secondary" className={styles.subtitle}>{t('plugins.installed.adaptersSubtitle', undefined, 'Installed at platform scope.')}</UIText>
       </div>
       {isLoading ? (
         <UISkeleton active lines={3} />
@@ -53,10 +54,10 @@ export function InstalledPlatformAdapters() {
           pagination={false}
           scroll={{ x: 'max-content' }}
           mobileCardRender={(adapter) => (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{adapter.id}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{adapter.version}</div>
+            <div className={styles.mobileRow}>
+              <div className={styles.mobileBody}>
+                <div className={styles.mobileTitle}>{adapter.id}</div>
+                <div className={styles.mobileVersion}>{adapter.version}</div>
               </div>
               <UITag>{adapter.source}</UITag>
             </div>

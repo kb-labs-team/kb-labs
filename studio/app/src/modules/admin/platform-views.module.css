@@ -679,3 +679,16 @@
   padding-top: 6px;
   border-top: 1px solid var(--border-primary);
 }
+
+.openApiLink {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.alertSpaced {
+  margin-bottom: 16px;
+}
+
+.accordionDisclosure {
+  margin-top: 16px;
+}

@@ -216,6 +216,17 @@ describe('S-383 — Platform App registration and single-use Host Runner enrollm
 
   // case: S-383.1
   it('gates remote/proxied/required host registration and enforces single-use namespace-scoped kbl_enroll_* tokens', async () => {
+    // audit: F-GW-06 — direct loopback POST /hosts/register without enrollment token must fail closed in secured mode.
+    const directLoopback = await harness.app.inject({
+      method: 'POST',
+      url: '/hosts/register',
+      remoteAddress: '127.0.0.1',
+      headers: { host: 'localhost:4000' },
+      payload: HOST_REG_BODY,
+    });
+    expect(directLoopback.statusCode).toBe(401);
+    expect(directLoopback.json().error.code).toBe('KB_AUTH_REQUIRED');
+
     const proxied = await harness.app.inject({
       method: 'POST',
       url: '/hosts/register',

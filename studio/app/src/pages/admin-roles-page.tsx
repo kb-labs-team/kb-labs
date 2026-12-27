@@ -731,12 +731,12 @@ function RolesMatrix() {
       />
 
       {error && (
-        <div style={{ marginBottom: 16 }}>
+        <div className={styles.sectionGap}>
           <UIAlert variant="error" message={error} showIcon />
         </div>
       )}
       {statusMessage && (
-        <div style={{ marginBottom: 16 }} role="status">
+        <div className={styles.sectionGap} role="status">
           <UIAlert variant="success" message={statusMessage} showIcon />
         </div>
       )}
@@ -749,7 +749,7 @@ function RolesMatrix() {
           <aside className={styles.roleSidebar} aria-label={t('admin.roles.directoryAria', undefined, 'Roles directory')}>
             <UICard className={styles.roleListCard} styles={{ body: { padding: 0 } }}>
               {roles.length === 0 && !creatingNew ? (
-                <div style={{ padding: 16 }}>
+                <div className={styles.cardBodyPad}>
                   <UIEmptyState
                     title={t('admin.roles.emptyTitle', undefined, 'No roles found')}
                     description={t(
@@ -832,7 +832,7 @@ function RolesMatrix() {
                       </UIButton>
                     )}
                     {!creatingNew && selectedRole && !selectedRole.builtIn && !isImmutable && canManageRoles && (
-                      <span style={{ marginRight: 12, paddingRight: 12, borderRight: '1px solid var(--border-subtle)' }}>
+                      <span className={styles.inlineDivider}>
                         <UIButton
                           danger
                           disabled={saving || deleting}

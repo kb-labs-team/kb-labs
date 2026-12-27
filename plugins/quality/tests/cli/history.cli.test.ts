@@ -1,36 +1,33 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  history: vi.fn(),
-  useConfig: vi.fn(),
-}));
-
-vi.mock('../../src/core/index.js', () => ({
-  QualitySnapshotStore: vi.fn().mockImplementation(function () {
-    return { history: mocks.history };
-  }),
-}));
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return { ...actual, useConfig: mocks.useConfig };
-});
-
+import { QualitySnapshotStore } from '../../src/core/index.js';
 import historyCmd from '../../src/cli/commands/history.js';
+import { createTempWorkspace, type TempWorkspace } from '../helpers/temp-workspace.js';
 
-beforeEach(() => {
-  vi.resetAllMocks();
-  mocks.useConfig.mockResolvedValue(undefined);
+let ws: TempWorkspace | undefined;
+
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
+
+function baseDimensions(score: number, grade: 'A' | 'B' | 'C') {
+  return {
+    architecture: { score, grade, details: [] },
+    typescript: { score, grade, details: [] },
+    deadCode: { score, grade, details: [] },
+    depHygiene: { score, grade, details: [] },
+    testCoverage: { score, grade, details: [] },
+  };
+}
 
 describe('quality:history', () => {
   it('informs user when no snapshots exist', async () => {
-    mocks.history.mockReturnValue({ snapshots: [], delta: null, latest: null });
+    ws = createTempWorkspace('kb-quality-history-empty-');
     const { ui, captured } = createCapturedUI();
 
     const res = await historyCmd.execute(
-      createMockContext({ ui, cwd: '/project' }) as never,
+      createMockContext({ ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: {} }),
     );
 
@@ -38,29 +35,41 @@ describe('quality:history', () => {
     expect(captured.success.some((entry) => entry.message.includes('No snapshots yet'))).toBe(true);
   });
 
-  it('returns recent snapshots reversed with delta in JSON mode', async () => {
-    const older = {
-      timestamp: '2026-01-01T00:00:00.000Z',
+  it('returns recent snapshots reversed with computed delta in JSON mode', async () => {
+    ws = createTempWorkspace('kb-quality-history-full-');
+    const store = new QualitySnapshotStore(ws.rootDir);
+    store.save({
       score: 70,
       grade: 'C',
-      git: { branch: 'main' },
-      counters: { layeringViolations: 2, anyCount: 5, unusedFiles: 1, avgInstability: 0.4 },
-    };
-    const latest = {
-      timestamp: '2026-01-02T00:00:00.000Z',
+      dimensions: baseDimensions(70, 'C'),
+      git: { commit: '1111111', branch: 'main', message: 'older' },
+      counters: { layeringViolations: 2, anyCount: 5, tsIgnoreCount: 0, unusedFiles: 1, unusedDeps: 0, avgInstability: 0.4 },
+    });
+    const latest = store.save({
       score: 85,
       grade: 'B',
-      git: { branch: 'main' },
-      counters: { layeringViolations: 0, anyCount: 2, unusedFiles: 0, avgInstability: 0.3 },
-    };
-    const delta = { score: 15, layeringViolations: -2, anyCount: -3, unusedFiles: -1, avgInstability: -0.1 };
-    mocks.history.mockReturnValue({ snapshots: [older, latest], delta, latest });
+      dimensions: baseDimensions(85, 'B'),
+      git: { commit: '2222222', branch: 'main', message: 'latest' },
+      counters: { layeringViolations: 0, anyCount: 2, tsIgnoreCount: 0, unusedFiles: 0, unusedDeps: 0, avgInstability: 0.3 },
+    });
 
     const res = await historyCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { json: true, limit: 1 } }),
     );
 
-    expect(res).toEqual({ snapshots: [latest], delta, latest });
+    expect(res).toEqual({
+      snapshots: [latest],
+      latest,
+      delta: {
+        score: 15,
+        layeringViolations: -2,
+        anyCount: -3,
+        tsIgnoreCount: 0,
+        unusedFiles: -1,
+        unusedDeps: 0,
+        avgInstability: -0.1,
+      },
+    });
   });
 });

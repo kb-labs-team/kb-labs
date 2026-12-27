@@ -1,4 +1,5 @@
 import { useWorkflowStudioI18n } from '../../i18n/messages';
+import styles from './LinkViewer.module.css';
 
 const UNSAFE_URL_CHARS = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069\\]/;
 const MAX_ARTIFACT_URL_LENGTH = 4096;
@@ -28,29 +29,16 @@ export function LinkViewer({ data, label }: { data: unknown; label?: string }) {
 
   if (!url) {
     return (
-      <span style={{ color: 'var(--text-tertiary)', fontSize: 13, padding: 12 }}>—</span>
+      <span className={styles.empty}>—</span>
     )
   }
 
   const safeHref = toSafeArtifactHref(url);
   if (!safeHref) {
     return (
-      <span
-        data-blocked-url="true"
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 6,
-          padding: '5px 12px',
-          background: 'var(--bg-secondary)',
-          border: '1px solid var(--border-primary)',
-          borderRadius: 6,
-          fontSize: 13,
-          color: 'var(--text-tertiary)',
-          fontFamily: 'monospace' }}
-      >
+      <span data-blocked-url="true" className={styles.blocked}>
         {label ?? url}
-        <span style={{ fontSize: 11, opacity: 0.75 }}>{t('workflow.artifacts.blockedUnsafeUrl', undefined, '(blocked unsafe URL scheme)')}</span>
+        <span className={styles.blockedHint}>{t('workflow.artifacts.blockedUnsafeUrl', undefined, '(blocked unsafe URL scheme)')}</span>
       </span>
     )
   }
@@ -60,21 +48,10 @@ export function LinkViewer({ data, label }: { data: unknown; label?: string }) {
       href={safeHref}
       target="_blank"
       rel="noopener noreferrer"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 6,
-        padding: '5px 12px',
-        background: 'var(--bg-secondary)',
-        border: '1px solid var(--border-primary)',
-        borderRadius: 6,
-        fontSize: 13,
-        color: 'var(--link)',
-        textDecoration: 'none',
-        fontWeight: 500 }}
+      className={styles.link}
     >
       {label ?? url}
-      <span style={{ fontSize: 11, opacity: 0.6 }}>↗</span>
+      <span className={styles.arrow}>↗</span>
     </a>
   )
 }

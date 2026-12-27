@@ -1,0 +1,55 @@
+.targetName {
+  font-size: 13px;
+}
+
+.metaXs {
+  font-size: 11px;
+}
+
+.metaSm {
+  font-size: 12px;
+}
+
+.summaryText {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.editorAlert {
+  margin-bottom: 12px;
+}
+
+.editorGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.editorActions {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.mobileCard {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobileHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.mobileFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}

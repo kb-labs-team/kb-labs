@@ -6,6 +6,7 @@ import {
   UICodeBlock,
   UICopyButton,
   UIField,
+  UIIcon,
   UIInput,
   UIInputTextArea,
   UIInspectorPanel,
@@ -26,32 +27,6 @@ import {
   type PinDataTtl,
   type WorkflowSpec,
 } from '@kb-labs/workflow-contracts/authoring';
-import {
-  AlertCircle,
-  ArrowDown,
-  ArrowUp,
-  Braces,
-  CheckCircle2,
-  ChevronRight,
-  Circle,
-  Clock,
-  ExternalLink,
-  FileDiff,
-  FlaskConical,
-  GitFork,
-  Info,
-  Layers,
-  Lock,
-  Pin,
-  Play,
-  Plus,
-  Puzzle,
-  Terminal,
-  Trash2,
-  UserCheck,
-  Workflow,
-  Zap,
-} from 'lucide-react';
 import {
   isRedactedSentinel,
   type CatalogWorkflowEntry,
@@ -197,23 +172,23 @@ function inferContainmentBadge(uses?: string): StepContainmentMode {
   return 'simulated';
 }
 
-function renderStepIcon(uses?: string, size = 13): React.ReactNode {
+function renderStepIcon(uses?: string): React.ReactNode {
   if (!uses || uses === 'builtin:shell' || uses.startsWith('command:')) {
-    return <Terminal size={size} aria-hidden="true" />;
+    return <UIIcon name="terminal" size="xs" />;
   }
   if (uses === 'builtin:approval') {
-    return <UserCheck size={size} aria-hidden="true" />;
+    return <UIIcon name="user-check" size="xs" />;
   }
   if (uses === 'builtin:gate' || uses.startsWith('workflow:')) {
-    return <GitFork size={size} aria-hidden="true" />;
+    return <UIIcon name="git-fork" size="xs" />;
   }
   if (uses === 'builtin:wait-event') {
-    return <Clock size={size} aria-hidden="true" />;
+    return <UIIcon name="clock" size="xs" />;
   }
   if (uses === 'builtin:workspace-patch') {
-    return <FileDiff size={size} aria-hidden="true" />;
+    return <UIIcon name="file-diff" size="xs" />;
   }
-  return <Puzzle size={size} aria-hidden="true" />;
+  return <UIIcon name="puzzle" size="xs" />;
 }
 
 /**
@@ -567,7 +542,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <div className={styles.pinMetaRow}>
               <UITag
                 variant="neutral"
-                icon={<Lock size={10} aria-hidden="true" />}
+                icon={<UIIcon name="lock" size="xs" />}
                 className={styles.compactTag}
                 data-testid="pin-scope-badge"
               >
@@ -644,7 +619,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               size="sm"
               loading={pinSaving}
               disabled={pinSaving}
-              icon={<Pin size={12} aria-hidden="true" />}
+              icon={<UIIcon name="pin" size="xs" />}
               onClick={() => void handleSavePinClick()}
               data-testid="pin-save-btn"
             >
@@ -655,7 +630,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 size="sm"
                 danger
                 disabled={pinSaving}
-                icon={<Trash2 size={12} aria-hidden="true" />}
+                icon={<UIIcon name="trash" size="xs" />}
                 onClick={() => void handleDeletePinClick()}
                 data-testid="pin-delete-btn"
               >
@@ -739,7 +714,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className={styles.testHeaderRow}>
             <UITag
               variant="info"
-              icon={<FlaskConical size={11} aria-hidden="true" />}
+              icon={<UIIcon name="flask" size="xs" />}
               className={styles.compactTag}
               data-testid="test-containment-badge"
               data-containment={effectiveContainment}
@@ -791,7 +766,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             variant="primary"
             loading={isTesting}
             disabled={isTesting}
-            icon={<Play size={12} aria-hidden="true" />}
+            icon={<UIIcon name="play" size="xs" />}
             onClick={handleRunTest}
             data-testid="test-this-step-btn"
           >
@@ -825,7 +800,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <span>{t('test.sandboxGuidanceBody')}</span>
                     <UIButton
                       size="sm"
-                      icon={<Pin size={12} aria-hidden="true" />}
+                      icon={<UIIcon name="pin" size="xs" />}
                       onClick={() => setActiveTab('pin')}
                       style={{ alignSelf: 'flex-start' }}
                     >
@@ -906,7 +881,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         maxWidth={540}
         storageKey="kb-wf-inspector-width"
         title={t('inspector.workflowSummary')}
-        icon={<Workflow size={13} aria-hidden="true" />}
+        icon={<UIIcon name="workflow" size="xs" />}
         onClose={handleClose}
         closeLabel={t('save.close')}
         resizeHandleLabel={t('inspector.resizeHandle', undefined, 'Resize panel')}
@@ -944,7 +919,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         storageKey="kb-wf-inspector-width"
         backLabel={t('inspector.workflowSummary')}
         onBack={() => onSelectNode?.(null)}
-        icon={<Zap size={13} aria-hidden="true" />}
+        icon={<UIIcon name="zap" size="xs" />}
         title={t('inspector.triggerConfig')}
         subtitle={t('inspector.triggerSubtitle')}
         tabs={renderInspectorTabs(false)}
@@ -1015,7 +990,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               {connectedCount === 0 && !associationsError ? (
                 <div className={styles.inspectorInsetBox} data-testid="trigger-empty-guidance">
                   <div className={styles.inspectorInsetRow}>
-                    <Zap size={13} aria-hidden="true" className={styles.inspectorMutedIcon} />
+                    <UIIcon name="zap" size="xs" className={styles.inspectorMutedIcon} />
                     <span className={styles.fieldHint}>
                       {t('inspector.connectedTriggersEmpty')}
                     </span>
@@ -1024,7 +999,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <UIButton
                       size="sm"
                       block
-                      icon={<ExternalLink size={12} aria-hidden="true" />}
+                      icon={<UIIcon name="external-link" size="xs" />}
                       onClick={onNavigateTriggers}
                       data-testid="open-triggers-page-btn"
                     >
@@ -1036,7 +1011,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 <div className={styles.stackSm}>
                   {workflowTriggers.map((tr) => (
                     <div key={tr.subscriptionId} className={styles.connectedRow}>
-                      <Zap size={12} aria-hidden="true" />
+                      <UIIcon name="zap" size="xs" />
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div className={styles.connectedRowTitle}>{tr.name ?? tr.event ?? 'Trigger'}</div>
                         <div className={styles.fieldHint}>{tr.event ?? tr.source ?? ''}</div>
@@ -1045,7 +1020,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   ))}
                   {workflowCrons.map((cr) => (
                     <div key={cr.id} className={styles.connectedRow}>
-                      <Clock size={12} aria-hidden="true" />
+                      <UIIcon name="clock" size="xs" />
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div className={styles.connectedRowTitle}>{cr.schedule}</div>
                         <div className={styles.fieldHint}>{cr.timezone ?? 'UTC'}</div>
@@ -1056,7 +1031,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <UIButton
                       size="sm"
                       block
-                      icon={<ExternalLink size={12} aria-hidden="true" />}
+                      icon={<UIIcon name="external-link" size="xs" />}
                       onClick={onNavigateTriggers}
                     >
                       {t('inspector.manageTriggers')}
@@ -1163,7 +1138,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         storageKey="kb-wf-inspector-width"
         backLabel={t('inspector.workflowSummary')}
         onBack={() => onSelectNode?.(null)}
-        icon={<Layers size={13} aria-hidden="true" />}
+        icon={<UIIcon name="layers" size="xs" />}
         title={selectedJobKey}
         subtitle={t('inspector.jobSubtitle', { job: selectedJobKey })}
         headerActions={
@@ -1177,7 +1152,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 onClick={() => onRemoveJob(selectedJobKey)}
                 data-testid="remove-job-btn"
               >
-                <Trash2 size={13} aria-hidden="true" />
+                <UIIcon name="trash" size="xs" />
               </button>
             </UITooltip>
           ) : undefined
@@ -1271,14 +1246,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 onClick={() => onRequestInsertStep(selectedJobKey, job.steps.length)}
                 data-testid="inspector-add-step-btn"
               >
-                <Plus size={11} aria-hidden="true" />
+                <UIIcon name="plus" size="xs" />
                 <span>{t('inspector.addStepShort')}</span>
               </button>
             ) : undefined
           }
         >
           {jobSteps.length === 0 ? (
-            <div className={styles.fieldHint} style={{ padding: '6px 14px 10px' }}>—</div>
+            <div className={`${styles.fieldHint} ${styles.fieldHintPadded}`}>—</div>
           ) : (
             <div className={styles.inspectorList}>
               {jobSteps.map((s) => (
@@ -1293,7 +1268,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <span className={styles.inspectorListTitle}>{s.label}</span>
                     <span className={styles.inspectorListSub}>{s.uses ?? s.stepKey}</span>
                   </span>
-                  <ChevronRight size={12} aria-hidden="true" className={styles.inspectorMutedIcon} />
+                  <UIIcon name="chevron-right" size="xs" className={styles.inspectorMutedIcon} />
                 </button>
               ))}
             </div>
@@ -1317,7 +1292,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   t('save.close')
                 ) : (
                   <>
-                    <Plus size={11} aria-hidden="true" />
+                    <UIIcon name="plus" size="xs" />
                     <span>{t('inspector.field.addOutput')}</span>
                   </>
                 )}
@@ -1333,7 +1308,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             const isEditing = editingOutputKey === key;
             return isEditing ? (
               <div key={key} className={styles.inspectorInsetBox}>
-                <div className={styles.inputMono} style={{ fontSize: 11, fontWeight: 600 }}>
+                <div className={`${styles.inputMono} ${styles.inputMonoXsStrong}`}>
                   {key}
                 </div>
                 <UIInput
@@ -1368,7 +1343,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     setEditingOutputSource(source);
                   }}
                 >
-                  <span className={styles.inputMono} style={{ fontSize: 12, color: 'var(--text-primary)' }}>
+                  <span className={`${styles.inputMono} ${styles.inputMonoSmPrimary}`}>
                     {key}
                   </span>
                   <span className={styles.stepSublabel}>{source}</span>
@@ -1380,7 +1355,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   aria-label={`${t('inspector.field.remove')} ${key}`}
                   onClick={() => handleRemoveOutput(key)}
                 >
-                  <Trash2 size={12} aria-hidden="true" />
+                  <UIIcon name="trash" size="xs" />
                 </button>
               </div>
             );
@@ -1408,7 +1383,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               />
               <UIButton
                 size="sm"
-                icon={<Plus size={12} aria-hidden="true" />}
+                icon={<UIIcon name="plus" size="xs" />}
                 disabled={isVisualReadOnly || !newOutputKey.trim() || !newOutputSource.trim()}
                 onClick={() => {
                   handleAddOutput();
@@ -1578,7 +1553,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             disabled={isVisualReadOnly}
             data-testid="open-variable-picker-btn"
           >
-            <Braces size={12} aria-hidden="true" />
+            <UIIcon name="braces" size="xs" />
             <span>{t('inspector.insertVarShort')}</span>
           </button>
         </UIPopover>
@@ -1617,7 +1592,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   ])
                 }
               >
-                <ArrowUp size={13} aria-hidden="true" />
+                <UIIcon name="arrow-up" size="xs" />
               </button>
             </UITooltip>
             <UITooltip title={t('inspector.moveDown')}>
@@ -1639,7 +1614,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   ])
                 }
               >
-                <ArrowDown size={13} aria-hidden="true" />
+                <UIIcon name="arrow-down" size="xs" />
               </button>
             </UITooltip>
           </>
@@ -1753,7 +1728,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   if (field.type === 'boolean') {
                     return (
                       <div key={field.name} className={styles.inspectorSwitchRow}>
-                        <span className={styles.inputMono} style={{ fontSize: 12 }}>
+                        <span className={`${styles.inputMono} ${styles.inputMonoSm}`}>
                           {field.name}
                           {field.required ? ' *' : ''}
                         </span>
@@ -1959,7 +1934,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           aria-label={`${t('inspector.field.remove')} ${k}`}
                           onClick={() => updateWithField(k, '', false)}
                         >
-                          <Trash2 size={11} aria-hidden="true" />
+                          <UIIcon name="trash" size="xs" />
                         </button>
                       </span>
                       <UIInput
@@ -1995,7 +1970,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   </div>
                   <UIButton
                     size="sm"
-                    icon={<Plus size={12} aria-hidden="true" />}
+                    icon={<UIIcon name="plus" size="xs" />}
                     disabled={isVisualReadOnly || !newWithKey.trim()}
                     onClick={() => {
                       updateWithField(newWithKey.trim(), newWithValue, false);
@@ -2045,7 +2020,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <UIButton
                 size="sm"
                 danger
-                icon={<Trash2 size={13} aria-hidden="true" />}
+                icon={<UIIcon name="trash" size="xs" />}
                 disabled={isVisualReadOnly || !job || job.steps.length <= 1}
                 onClick={() =>
                   onApplyPatches([
@@ -2083,7 +2058,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       minWidth={300}
       maxWidth={540}
       storageKey="kb-wf-inspector-width"
-      icon={<Workflow size={13} aria-hidden="true" />}
+      icon={<UIIcon name="workflow" size="xs" />}
       title={t('inspector.workflowSummary')}
       subtitle={`${spec.name} · v${spec.version}`}
       onClose={handleClose}
@@ -2109,9 +2084,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           onClick={() => onSelectNode?.('trigger')}
         >
           {hasTriggerReady ? (
-            <CheckCircle2 size={14} aria-hidden="true" className={styles.textSuccess} />
+            <UIIcon name="check-circle" size="sm" className={styles.textSuccess} />
           ) : (
-            <Circle size={14} aria-hidden="true" className={styles.textWarning} />
+            <UIIcon name="circle" size="sm" className={styles.textWarning} />
           )}
           <div className={styles.readinessItemText}>
             <span className={styles.readinessItemLabel}>{t('readiness.trigger')}</span>
@@ -2125,9 +2100,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
         <div className={styles.readinessItem}>
           {hasStepsReady ? (
-            <CheckCircle2 size={14} aria-hidden="true" className={styles.textSuccess} />
+            <UIIcon name="check-circle" size="sm" className={styles.textSuccess} />
           ) : (
-            <Circle size={14} aria-hidden="true" className={styles.textWarning} />
+            <UIIcon name="circle" size="sm" className={styles.textWarning} />
           )}
           <div className={styles.readinessItemText}>
             <span className={styles.readinessItemLabel}>{t('readiness.structure')}</span>
@@ -2139,9 +2114,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
         <div className={styles.readinessItem}>
           {hasValidationReady ? (
-            <CheckCircle2 size={14} aria-hidden="true" className={styles.textSuccess} />
+            <UIIcon name="check-circle" size="sm" className={styles.textSuccess} />
           ) : (
-            <AlertCircle size={14} aria-hidden="true" style={{ color: 'var(--error, #ef4444)' }} />
+            <UIIcon name="alert-circle" size="sm" color="error" className={styles.iconError} />
           )}
           <div className={styles.readinessItemText}>
             <span className={styles.readinessItemLabel}>{t('readiness.validation')}</span>

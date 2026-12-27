@@ -1,0 +1,108 @@
+.section {
+  padding-top: 10px;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.hintText {
+  font-size: 12px;
+}
+
+.chartRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.chartBox {
+  width: 112px;
+  height: 112px;
+  flex: 0 0 112px;
+}
+
+.groupsCol {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.groupButton {
+  width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding: 3px 4px;
+  display: flex;
+  align-items: center;
+  text-align: start;
+}
+
+.groupLabelWrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+}
+
+.arrowIcon {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.colorDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.wrapAnywhere {
+  overflow-wrap: anywhere;
+}
+
+.groupCount {
+  margin-inline-start: auto;
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nestedList {
+  padding-inline-start: 18px;
+}
+
+.nameButton {
+  width: 100%;
+  height: auto;
+  min-height: 26px;
+  padding: 3px 4px;
+  display: flex;
+  text-align: start;
+  white-space: normal;
+}
+
+.nameText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nameCount {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.timelineRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}

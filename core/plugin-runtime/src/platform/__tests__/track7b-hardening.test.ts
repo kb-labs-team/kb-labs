@@ -17,7 +17,7 @@ import {
   wrapStorage,
   wrapVectorStore,
 } from '../adapter-registry.js';
-import { createGovernedPlatformServices } from '../governed.js';
+import { applyPluginGovernance } from '../pipeline.js';
 import { wrapDocumentDatabase } from '../database-governance.js';
 import { computeAllowedIpcAdapters, createHostGovernedIpcPlatform } from '../host-ipc-governance.js';
 import { createStateAPI } from '../../api/state.js';
@@ -169,7 +169,7 @@ describe('Track 7B governance precision and IPC hardening', () => {
   });
 
   // case: S-382.4
-  it('scopes notifier emit and subscribe by tenantId and projectId and passes scope through createGovernedPlatformServices', async () => {
+  it('scopes notifier emit and subscribe by tenantId and projectId and passes scope through applyPluginGovernance', async () => {
     let listener: ((event: Record<string, unknown>) => Promise<void>) | undefined;
     const rawNotifier: INotifier = {
       notify: vi.fn(async (event) => {
@@ -193,7 +193,7 @@ describe('Track 7B governance precision and IPC hardening', () => {
     const basePlatform = createMockPlatform();
     const rawCacheSet = vi.fn(async () => {});
     const mockPlatform: PlatformServices = { ...basePlatform, cache: { ...basePlatform.cache, set: rawCacheSet } };
-    const governed = createGovernedPlatformServices(mockPlatform, { platform: { cache: true } }, 'plugin-a', scopeA);
+    const governed = applyPluginGovernance(mockPlatform, { platform: { cache: true } }, 'plugin-a', [], undefined, undefined, scopeA);
     await governed.cache.set('k', 'v');
     expect(rawCacheSet).toHaveBeenCalledWith('v1/t:tenant-a/p:proj-a/pl:plugin-a/k', 'v', undefined);
   });

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { UIButton, UIIcon, UIInput, UIModal, UIPopover, UIProgress, UISkeleton, UISwitch, UITooltip, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage, useUITheme } from '@kb-labs/sdk/studio';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
+import styles from './ContextInspector.module.css';
 
 interface ContextReport {
   sources: ContextSource[];
@@ -149,16 +150,16 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
   ].join(' · ');
   const captured = report?.capturedAt ? new Date(report.capturedAt) : undefined;
   const capturedLabel = captured && Number.isFinite(captured.getTime()) ? captured.toLocaleString(locale) : undefined;
-  const summary = <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+  const summary = <div className={styles.summaryRow}>
     {percent !== undefined && <UIProgress type="circle" size={72} percent={percent} strokeWidth={8}
       strokeColor={token.colorPrimary} trailColor={token.colorTextSecondary}
       format={() => tokens !== undefined && denominator && tokens > 0 && tokens < denominator / 100 ? '<1%' : `${Math.round(percent)}%`} />}
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div className={styles.summaryMeta}>
       <UITypographyText strong>{tokens === undefined ? t('context.estimatedContextUnknown', undefined, 'Estimated context · unknown') : t('context.estimatedContext', { tokens: tokenText(tokens) }, `Estimated context · ${tokenText(tokens)}`)}</UITypographyText>
       <UITypographyText type="secondary">{t('context.modelWindowValue', { value: windowSize ? tokenText(windowSize) : unknown }, `Model window · ${windowSize ? tokenText(windowSize) : unknown}`)}</UITypographyText>
       <UITypographyText type="secondary">{t('context.compactionThresholdValue', { value: threshold ? tokenText(threshold) : unknown }, `Compaction threshold · ${threshold ? tokenText(threshold) : unknown}`)}</UITypographyText>
-      {capturedLabel && <UITypographyText type="secondary" style={{ fontSize: 12 }}>{t('context.captured', { date: capturedLabel }, `Captured · ${capturedLabel}`)}</UITypographyText>}
-      {report && tokens === undefined && <UITypographyText type="secondary" style={{ fontSize: 12 }}>{t('context.noSnapshotYet', undefined, 'No request snapshot yet. An estimate will appear after the next model request.')}</UITypographyText>}
+      {capturedLabel && <UITypographyText type="secondary" className={styles.metaSm}>{t('context.captured', { date: capturedLabel }, `Captured · ${capturedLabel}`)}</UITypographyText>}
+      {report && tokens === undefined && <UITypographyText type="secondary" className={styles.metaSm}>{t('context.noSnapshotYet', undefined, 'No request snapshot yet. An estimate will appear after the next model request.')}</UITypographyText>}
       {report?.snapshotStale && <UITypographyText type="secondary">{t('context.snapshotStale', undefined, 'Latest request estimate · awaiting next request')}</UITypographyText>}
     </div>
   </div>;
@@ -169,29 +170,28 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
   return <>
     {holder}
     <UIPopover trigger="click" placement="topRight" open={summaryOpen && !open} onOpenChange={setSummaryOpen} destroyTooltipOnHide
-      content={<div role="dialog" aria-label={t('context.summaryAria', undefined, 'Context summary')} style={{ maxWidth: 340, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      content={<div role="dialog" aria-label={t('context.summaryAria', undefined, 'Context summary')} className={styles.popoverBody}>
         {summary}
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{windowSize ? t('context.ringModelWindow', undefined, 'Ring shows estimated input relative to the model window.') : threshold ? t('context.ringThreshold', undefined, 'Ring shows progress to the compaction trigger.') : t('context.ringUnavailable', undefined, 'Capacity and trigger unavailable.')}</UITypographyText>
+        <UITypographyText type="secondary" className={styles.metaSm}>{windowSize ? t('context.ringModelWindow', undefined, 'Ring shows estimated input relative to the model window.') : threshold ? t('context.ringThreshold', undefined, 'Ring shows progress to the compaction trigger.') : t('context.ringUnavailable', undefined, 'Capacity and trigger unavailable.')}</UITypographyText>
         <UIButton onClick={() => { setSummaryOpen(false); setOpen(true); }}>{t('context.inspect', undefined, 'Inspect context')}</UIButton>
       </div>}>
       <UITooltip title={indicatorLabel} trigger={['hover', 'focus']} open={summaryOpen ? false : undefined}>
-        <div style={{ position: 'relative', display: 'inline-flex', width: 30, height: 30, flexShrink: 0 }}>
+        <div className={styles.triggerWrap}>
           <UIButton size="small" variant="text" aria-label={inspectorLabel} aria-description={indicatorLabel}
-            style={{ position: 'absolute', inset: 0, width: 30, height: 30, padding: 0 }} />
-          <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', display: 'flex',
-            alignItems: 'center', justifyContent: 'center', lineHeight: 0 }}>
+            className={styles.triggerButton} />
+          <div aria-hidden="true" className={styles.triggerOverlay}>
             {percent !== undefined ? <UIProgress type="circle" size={20} percent={percent} showInfo={false} strokeWidth={12}
               strokeColor={token.colorPrimary} trailColor={token.colorTextSecondary} />
-              : <UIIcon name="InfoCircleOutlined" style={{ fontSize: 16 }} />}
+              : <UIIcon name="InfoCircleOutlined" className={styles.infoIcon} />}
           </div>
         </div>
       </UITooltip>
     </UIPopover>
     <UIModal open={open} title={inspectorLabel} onCancel={() => { setOpen(false); setUsageOpen(false); }}
       footer={null} width={620}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
+      <div className={styles.modalBody}>
         {context.isLoading && <UISkeleton active lines={3} />}
-        {contextUnavailable && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {contextUnavailable && <div className={styles.errorBlock}>
           <UITypographyText strong>{t('context.estimatedContextUnknown', undefined, 'Estimated context · unknown')}</UITypographyText>
           <UITypographyText type="secondary">{t('context.cachedInputUnknown', undefined, 'Cached input: unknown')}</UITypographyText>
           <UIButton onClick={() => void context.refetch()}>{t('context.retry', undefined, 'Retry context')}</UIButton>
@@ -199,7 +199,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
         {report && <>
           {summary}
           <ContextBreakdown sources={report.sources} total={report.totalTokens} />
-          <section style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 10 }}>
+          <section className={styles.section} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
             <UITypographyText type="secondary">{cacheLabel}</UITypographyText>
             <UIButton variant="text" size="small" aria-expanded={cacheOpen} onClick={() => setCacheOpen(!cacheOpen)}>{t('context.cacheDetails', undefined, 'Cache details')}</UIButton>
             {cacheOpen && <div><UITypographyText type="secondary">
@@ -211,16 +211,16 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
           <ContextTimeline timeline={report.timeline} />
         </>}
         {settingsUnavailable && <UIButton onClick={() => void settings.refetch()}>{t('context.retrySettings', undefined, 'Retry compaction settings')}</UIButton>}
-        {settingsValue && <section style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        {settingsValue && <section className={styles.settingsSection} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
+          <div className={styles.switchRow}>
             <UITypographyText strong>{t('context.autoCompaction', undefined, 'Automatic compaction')}</UITypographyText>
             <UISwitch checked={settingsValue.autoCompaction} disabled={save.isLoading}
               onChange={autoCompaction => void updateSettings({ ...settingsValue, autoCompaction })} />
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <label className={styles.thresholdLabel}>
             <UITypographyText>{t('context.compactionThreshold', undefined, 'Compaction threshold')}</UITypographyText>
             <UIInput aria-label={t('context.compactionThreshold', undefined, 'Compaction threshold')} type="number" min={1000} max={1000000} value={thresholdText}
-              style={{ width: 120 }} onChange={setThresholdText} onBlur={() => {
+              className={styles.thresholdInput} onChange={setThresholdText} onBlur={() => {
               const threshold = Number(thresholdText);
               if (Number.isSafeInteger(threshold) && threshold >= 1000 && threshold <= 1000000) {
                 if (threshold !== settingsValue.threshold) { void updateSettings({ ...settingsValue, threshold }); }
@@ -233,10 +233,10 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
         </section>}
         <UIInput aria-label={t('context.compactionInstructions', undefined, 'Compaction instructions')} placeholder={t('context.compactionInstructions', undefined, 'Compaction instructions')} value={instructions} onChange={setInstructions} />
         <UIButton disabled={propose.isLoading || compactionDisabled} onClick={() => void request()}>{t('context.proposeCompaction', undefined, 'Propose compaction')}</UIButton>
-        {proposal && <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <UITypographyText style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{proposal.summary}</UITypographyText>
+        {proposal && <section className={styles.proposalSection}>
+          <UITypographyText className={styles.proposalSummary}>{proposal.summary}</UITypographyText>
           <UITypographyText type="secondary">{t('context.estimatedTokensDelta', { before: format(proposal.beforeTokens), after: format(proposal.afterTokens) }, `Estimated tokens · ${format(proposal.beforeTokens)} → ${format(proposal.afterTokens)}`)}</UITypographyText>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className={styles.proposalActions}>
             <UIButton onClick={() => void decide(false)} disabled={apply.isLoading}>{t('context.declineCompaction', undefined, 'Decline compaction')}</UIButton>
             <UIButton variant="primary" onClick={() => void decide(true)} disabled={apply.isLoading || compactionDisabled}>{t('context.applyCompaction', undefined, 'Apply compaction')}</UIButton>
           </div>

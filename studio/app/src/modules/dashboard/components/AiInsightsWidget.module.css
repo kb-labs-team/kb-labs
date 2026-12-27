@@ -1,0 +1,134 @@
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card {
+  height: 100%;
+}
+
+.messagesArea {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.emptyState {
+  text-align: center;
+  padding: 40px 20px;
+}
+
+.emptyIcon {
+  font-size: 48px;
+  color: var(--border-primary);
+  margin-bottom: 16px;
+}
+
+.emptyDesc {
+  font-size: 13px;
+}
+
+.suggestionsWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.suggestionTag {
+  cursor: pointer;
+  padding: 4px 12px;
+}
+
+.messageRow {
+  display: flex;
+  gap: 12px;
+  flex-direction: row;
+}
+
+.messageRowUser {
+  display: flex;
+  gap: 12px;
+  flex-direction: row-reverse;
+}
+
+.avatarBot {
+  background-color: var(--link);
+  flex-shrink: 0;
+}
+
+.avatarUser {
+  background-color: var(--info);
+  flex-shrink: 0;
+}
+
+.bubbleBot {
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.bubbleUser {
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: var(--info);
+  color: var(--text-inverse);
+}
+
+.bubbleContent {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.contextRow {
+  margin-top: 8px;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.contextTag {
+  font-size: 10px;
+  margin: 0;
+}
+
+.copyBtn {
+  margin-top: 4px;
+  padding: 0 4px;
+  height: 20px;
+}
+
+.typingRow {
+  display: flex;
+  gap: 12px;
+}
+
+.typingBubble {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: var(--bg-tertiary);
+}
+
+.typingText {
+  margin-left: 8px;
+}
+
+.inputArea {
+  padding: 12px;
+  border-top: 1px solid var(--border-primary);
+  display: flex;
+  gap: 8px;
+}
+
+.inputControl {
+  flex: 1;
+}

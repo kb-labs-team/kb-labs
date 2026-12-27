@@ -1,0 +1,32 @@
+.taskChip {
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: 6px;
+  user-select: none;
+  transition: border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+  line-height: 22px;
+}
+
+.resultHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.resultMeta {
+  font-size: 11px;
+}
+
+.failureList {
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.summaryText {
+  font-size: 11px;
+}
+
+.summaryTag {
+  font-size: 11px;
+}

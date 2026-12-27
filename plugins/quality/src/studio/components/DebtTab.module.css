@@ -1,0 +1,57 @@
+.codeMd {
+  font-size: 12px;
+}
+
+.loadingSkeleton {
+  padding: 24px 0;
+}
+
+.sectionCard {
+  margin-bottom: 24px;
+}
+
+.listCard {
+  margin-bottom: 16px;
+}
+
+.detailAlert {
+  margin-bottom: 8px;
+}
+
+.metricStrip {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.metricItem {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.metricDivider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border-primary);
+}
+
+.metricBody {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.metricValue {
+  font-size: 20px;
+  font-weight: 700;
+  font-family: var(--font-heading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.metricLabel {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}

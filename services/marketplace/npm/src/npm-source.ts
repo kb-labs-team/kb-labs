@@ -11,7 +11,7 @@ import * as crypto from 'node:crypto';
 import * as os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { extract } from 'tar';
+import { extract, list as listTar } from 'tar';
 // Matches pnpm 11.4's published locator API; this is a runtime dependency so
 // staged verification uses the same peer and long-path encoding as the installer.
 import { depPathToFilename, refToRelative } from '@pnpm/deps.path';
@@ -53,12 +53,109 @@ export class PlatformArtifactPinsError extends Error {
   }
 }
 
+export const DEFAULT_QUARANTINE_MIN_RELEASE_AGE_MINUTES = 10_080;
+
+export type QuarantinePolicyMode = 'off' | 'warn' | 'enforce';
+
+export interface QuarantineWarningEvent {
+  packageId: string;
+  version: string;
+  publishedAt: string;
+  ageMinutes: number;
+  minReleaseAgeMinutes: number;
+  message: string;
+}
+
+export interface QuarantinePolicy {
+  /** 'off' (local dev UX default), 'warn' (report and allow), or 'enforce' (reject fresh releases). */
+  mode: QuarantinePolicyMode;
+  /** Minimum release age in minutes when mode is 'warn' or 'enforce'. Defaults to 10080 (7 days). */
+  minReleaseAgeMinutes?: number;
+  /** Optional callback invoked when mode is 'warn' and a release is younger than the threshold. */
+  onWarn?: (event: QuarantineWarningEvent) => void;
+}
+
+export interface QuarantineDecision {
+  allowed: boolean;
+  reason?: string;
+  warning?: QuarantineWarningEvent;
+}
+
+export function resolveQuarantineMode(value: string | undefined): QuarantinePolicyMode {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === 'warn' || normalized === 'enforce' || normalized === 'off') {
+    return normalized;
+  }
+  return 'off';
+}
+
+export function evaluateQuarantinePolicy(input: {
+  packageId: string;
+  version: string;
+  publishedAt?: string;
+  policy: QuarantinePolicy;
+  nowMs?: number;
+  hasSealedBootstrapPin?: boolean;
+}): QuarantineDecision {
+  if (input.policy.mode === 'off' || input.hasSealedBootstrapPin) {
+    return { allowed: true };
+  }
+  const minReleaseAgeMinutes =
+    input.policy.minReleaseAgeMinutes !== undefined && Number.isFinite(input.policy.minReleaseAgeMinutes) && input.policy.minReleaseAgeMinutes >= 0
+      ? input.policy.minReleaseAgeMinutes
+      : DEFAULT_QUARANTINE_MIN_RELEASE_AGE_MINUTES;
+  if (!input.publishedAt) {
+    if (input.policy.mode === 'enforce') {
+      return {
+        allowed: false,
+        reason: `Cannot verify release age for ${input.packageId}@${input.version}: missing publish timestamp under quarantine policy.`,
+      };
+    }
+    return { allowed: true };
+  }
+  const publishedMs = Date.parse(input.publishedAt);
+  if (!Number.isFinite(publishedMs)) {
+    if (input.policy.mode === 'enforce') {
+      return {
+        allowed: false,
+        reason: `Cannot verify release age for ${input.packageId}@${input.version}: invalid publish timestamp under quarantine policy.`,
+      };
+    }
+    return { allowed: true };
+  }
+  const nowMs = input.nowMs ?? Date.now();
+  const ageMinutes = Math.max(0, (nowMs - publishedMs) / 60_000);
+  if (ageMinutes >= minReleaseAgeMinutes) {
+    return { allowed: true };
+  }
+  const message =
+    `Package ${input.packageId}@${input.version} was published ${Math.floor(ageMinutes)}m ago, below the ${minReleaseAgeMinutes}m quarantine threshold.`;
+  if (input.policy.mode === 'warn') {
+    return {
+      allowed: true,
+      warning: {
+        packageId: input.packageId,
+        version: input.version,
+        publishedAt: input.publishedAt,
+        ageMinutes,
+        minReleaseAgeMinutes,
+        message,
+      },
+    };
+  }
+  return { allowed: false, reason: message };
+}
+
 export interface NpmPackageSourceOptions {
   registryUrl: string;
   redactSensitiveValues?: (value: string) => string;
   artifactCacheRoot?: string;
   /** Trusted platform root used only for platform-scoped adapter mutations. */
   platformRoot?: string;
+  /** Reject sha1-only SRI integrity hashes (default: true). */
+  requireStrongIntegrity?: boolean;
+  /** Release-age quarantine policy. Defaults to env KB_MARKETPLACE_QUARANTINE_MODE or 'off' (local dev UX). */
+  quarantinePolicy?: QuarantinePolicy;
 }
 
 export interface PackageManagerDiagnostic {
@@ -252,6 +349,9 @@ export class NpmPackageSource implements MarketplaceSource {
   private readonly redactSensitiveValues?: (value: string) => string;
   private readonly artifactCacheRoot?: string;
   private readonly platformRoot?: string;
+  private readonly requireStrongIntegrity: boolean;
+  private readonly quarantinePolicy: QuarantinePolicy;
+  private readonly publishedAtByVersion = new Map<string, string>();
   private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime; storeDir?: string; sharedRollback?: { reconciled: boolean } }>();
 
   constructor(options: NpmPackageSourceOptions) {
@@ -260,6 +360,10 @@ export class NpmPackageSource implements MarketplaceSource {
     this.redactSensitiveValues = options.redactSensitiveValues;
     this.artifactCacheRoot = options.artifactCacheRoot;
     this.platformRoot = options.platformRoot ? path.resolve(options.platformRoot) : undefined;
+    this.requireStrongIntegrity = options.requireStrongIntegrity ?? true;
+    this.quarantinePolicy = options.quarantinePolicy ?? {
+      mode: resolveQuarantineMode(process.env.KB_MARKETPLACE_QUARANTINE_MODE),
+    };
     const dependencyRegistry = new URL(this.registryUrl);
     dependencyRegistry.username = '';
     dependencyRegistry.password = '';
@@ -276,18 +380,39 @@ export class NpmPackageSource implements MarketplaceSource {
     return resolvePlatformPnpmStoreDir(installRoot);
   }
 
+  private enforceQuarantine(pkg: ResolvedPackage, opts?: MarketplaceInstallOptions): void {
+    const publishedAt = this.publishedAtByVersion.get(`${pkg.id}@${pkg.version}`);
+    const decision = evaluateQuarantinePolicy({
+      packageId: pkg.id,
+      version: pkg.version,
+      publishedAt,
+      policy: this.quarantinePolicy,
+      hasSealedBootstrapPin: Boolean(opts?.bootstrap),
+    });
+    if (decision.warning) {
+      this.quarantinePolicy.onWarn?.(decision.warning);
+    }
+    if (!decision.allowed) {
+      throw new PackageInstallError(
+        'RELEASE_TOO_FRESH',
+        `${pkg.id}@${pkg.version}`,
+        decision.reason ?? `Package ${pkg.id}@${pkg.version} is quarantined.`,
+      );
+    }
+  }
+
   async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void> {
     if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace candidate has an invalid SHA-256 pin.');
     }
-    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline);
+    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline, undefined, this.requireStrongIntegrity);
   }
 
   async rehydrateArtifactSha256(pkg: ResolvedPackage, installedPackageRoot: string, options?: { offline?: boolean; expectedSha256?: string }): Promise<string> {
     if (!pkg.integrity) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace source did not provide an integrity pin for verified archive rehydration.');
     }
-    return verifyCatalogTarball(pkg, options?.expectedSha256, this.artifactCacheRoot, options?.offline, installedPackageRoot);
+    return verifyCatalogTarball(pkg, options?.expectedSha256, this.artifactCacheRoot, options?.offline, installedPackageRoot, this.requireStrongIntegrity);
   }
 
   async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [], platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [], platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache')): Promise<void> {
@@ -306,7 +431,7 @@ export class NpmPackageSource implements MarketplaceSource {
     await fs.mkdir(options.pnpm.cacheDir, { recursive: true });
     const tempRoot = await fs.mkdtemp(path.join(options.pnpm.cacheDir, 'marketplace-runtime-'));
     try {
-      await extract({ file: resolved, cwd: tempRoot, filter: entry => entry === 'package/package.json' });
+      await extractTarballSafely(resolved, tempRoot, { strip: 0, filter: entry => entry === 'package/package.json' });
       const manifest = JSON.parse(await fs.readFile(path.join(tempRoot, 'package', 'package.json'), 'utf8')) as { name?: unknown; version?: unknown };
       if (manifest.name !== dependency.package || manifest.version !== dependency.version) {
         throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'Runtime dependency archive identity does not match its pin.');
@@ -353,6 +478,7 @@ export class NpmPackageSource implements MarketplaceSource {
     }
     const packument = await response.json() as {
       'dist-tags'?: { latest?: string };
+      time?: Record<string, string>;
       versions?: Record<string, {
         kb?: { manifest?: string; adapter?: unknown };
         dist?: { integrity?: string; tarball?: string };
@@ -370,11 +496,15 @@ export class NpmPackageSource implements MarketplaceSource {
       throw new PackageMetadataError('UNKNOWN_ENTITY_KIND', id, version,
         `Package ${id}@${version} does not declare kb.manifest or kb.adapter metadata`);
     }
+    const publishedAt = packument.time?.[version];
+    if (typeof publishedAt === 'string' && publishedAt.trim()) {
+      this.publishedAtByVersion.set(`${id}@${version}`, publishedAt);
+    }
 
     return {
       id,
       version,
-      integrity: isSRIIntegrity(metadata?.dist?.integrity)
+      integrity: isSRIIntegrity(metadata?.dist?.integrity, { requireStrong: this.requireStrongIntegrity })
         ? metadata.dist.integrity
         : '',
       source: 'marketplace',
@@ -402,14 +532,16 @@ export class NpmPackageSource implements MarketplaceSource {
     const useCachedArchive = Boolean(cached && bootstrap && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
     const artifactSha256 = bootstrap
       ? (await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }), bootstrap.sha256)
-      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot) : undefined;
+      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot, false, undefined, this.requireStrongIntegrity) : undefined;
+    this.enforceQuarantine(pkg, opts);
     const spec = useCachedArchive && bootstrap && this.artifactCacheRoot
       ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
       : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     // Keep local artifact-cache paths out of public errors. The pnpm invocation still
     // receives `spec`; diagnostics identify the resolved package independently.
     const errorSpec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
-    const args = ['add', spec, `--registry=${this.registryUrl}`];
+    // audit: INV-15 — disable lifecycle scripts on Marketplace pnpm installs.
+    const args = ['add', spec, `--registry=${this.registryUrl}`, '--ignore-scripts'];
     if (storeDir) { args.push(`--store-dir=${storeDir}`); }
     if (opts?.bootstrap?.pnpm.offline) {args.push('--offline');}
     if (opts?.dev) {args.push('--save-dev');}
@@ -623,6 +755,7 @@ export class NpmPackageSource implements MarketplaceSource {
       const cached = await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256);
       const useCachedArchive = Boolean(cached && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
       await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive });
+      this.enforceQuarantine(pkg, opts);
       const spec = useCachedArchive && this.artifactCacheRoot
         ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
         : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
@@ -631,7 +764,8 @@ export class NpmPackageSource implements MarketplaceSource {
     }));
 
     const storeDir = sharedPnpm!.storeDir;
-    const args = ['add', ...prepared.map(item => item.spec), `--registry=${this.registryUrl}`];
+    // audit: INV-15 — disable lifecycle scripts on Marketplace pnpm batch installs.
+    const args = ['add', ...prepared.map(item => item.spec), `--registry=${this.registryUrl}`, '--ignore-scripts'];
     if (storeDir) { args.push(`--store-dir=${storeDir}`); }
     if (sharedPnpm!.offline) { args.push('--offline'); }
     args.push('--ignore-workspace-root-check', '--reporter=ndjson');
@@ -2055,7 +2189,7 @@ async function reconcilePackageManagerState(
   storeDir?: string,
 ): Promise<void> {
   const hasLock = snapshot.some(entry => entry.name === 'pnpm-lock.yaml' && entry.contents !== undefined);
-  const args = ['install', '--offline', hasLock ? '--frozen-lockfile' : '--lockfile=false'];
+  const args = ['install', '--offline', '--ignore-scripts', hasLock ? '--frozen-lockfile' : '--lockfile=false'];
   const resolvedStoreDir = pnpm?.storeDir ?? storeDir;
   if (resolvedStoreDir) { args.push(`--store-dir=${resolvedStoreDir}`); }
   if (pnpm) {
@@ -2173,9 +2307,11 @@ async function readInstalledTarballIntegrity(root: string, packageId: string, ve
   return typeof integrity === 'string' ? integrity : undefined;
 }
 
-function isSRIIntegrity(value: unknown): value is string {
+function isSRIIntegrity(value: unknown, options: { requireStrong?: boolean } = {}): value is string {
   if (typeof value !== 'string' || value.trim() === '') { return false; }
-  return value.split(/\s+/).every(token => {
+  const tokens = value.split(/\s+/);
+  let hasStrong = false;
+  const allValid = tokens.every(token => {
     const separator = token.indexOf('-');
     if (separator <= 0) { return false; }
     const algorithm = token.slice(0, separator);
@@ -2183,11 +2319,20 @@ function isSRIIntegrity(value: unknown): value is string {
     if (!['sha1', 'sha256', 'sha384', 'sha512'].includes(algorithm) || !/^[A-Za-z0-9+/]+={0,2}$/.test(digest)) {
       return false;
     }
+    if (algorithm !== 'sha1') { hasStrong = true; }
     return Buffer.from(digest, 'base64').length === crypto.createHash(algorithm).digest().length;
   });
+  return allValid && (!options.requireStrong || hasStrong);
 }
 
-async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: string, artifactCacheRoot?: string, offline = false, installedPackageRoot?: string): Promise<string> {
+async function verifyCatalogTarball(
+  pkg: ResolvedPackage,
+  expectedSha256?: string,
+  artifactCacheRoot?: string,
+  offline = false,
+  installedPackageRoot?: string,
+  requireStrongIntegrity = true,
+): Promise<string> {
   let content = expectedSha256 ? await readCachedArtifact(artifactCacheRoot, expectedSha256) : undefined;
   if (!content) {
     if (offline) { throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Verified Marketplace archive is missing from the offline cache.'); }
@@ -2212,6 +2357,15 @@ async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: strin
   });
   const strengths: Record<string, number> = { sha1: 1, sha256: 2, sha384: 3, sha512: 4 };
   const strongest = Math.max(...expected.map(([algorithm]) => strengths[algorithm] ?? 0));
+  if (strongest <= 0) {
+    throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
+      `Registry tarball integrity uses an unsupported hash algorithm for ${pkg.id}@${pkg.version}.`);
+  }
+  // audit: INV-15 — reject sha1-only integrity pins when strong integrity is required.
+  if (requireStrongIntegrity && strongest < 2) {
+    throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
+      `SHA-1-only integrity hash is rejected for ${pkg.id}@${pkg.version}; sha256, sha384, or sha512 is required.`);
+  }
   const matches = expected
     .filter(([algorithm]) => strengths[algorithm] === strongest)
     .some(([algorithm, digest]) => crypto.createHash(algorithm).update(content).digest('base64') === digest);
@@ -2227,6 +2381,79 @@ async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: strin
   return actualSha256;
 }
 
+const DISALLOWED_TAR_ENTRY_TYPES = new Set([
+  'SymbolicLink',
+  'Link',
+  'BlockDevice',
+  'CharacterDevice',
+  'FIFO',
+]);
+
+function assertSafeTarEntry(
+  entryPath: string,
+  entryType: string | undefined,
+  linkpath: string | undefined,
+  resolvedRoot: string,
+  strip: number,
+): void {
+  if ((entryType && DISALLOWED_TAR_ENTRY_TYPES.has(entryType)) || (linkpath !== undefined && linkpath !== '')) {
+    throw new Error(`Tarball contains unsafe entry type "${entryType ?? 'link'}" at "${entryPath}".`);
+  }
+  if (entryPath.includes('\0')) {
+    throw new Error(`Tarball contains null byte in entry path "${entryPath}".`);
+  }
+  const normalized = entryPath.replaceAll('\\', '/');
+  if (path.posix.isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized)) {
+    throw new Error(`Tarball contains absolute path entry "${entryPath}".`);
+  }
+  const segments = normalized.split('/').filter(segment => segment.length > 0 && segment !== '.');
+  if (segments.includes('..')) {
+    throw new Error(`Tarball contains path traversal entry "${entryPath}".`);
+  }
+  if (strip > 0 && segments.length <= strip) {
+    return;
+  }
+  const stripped = segments.slice(strip).join('/');
+  if (!stripped) {
+    return;
+  }
+  const destination = path.resolve(resolvedRoot, stripped);
+  if (destination !== resolvedRoot && !destination.startsWith(`${resolvedRoot}${path.sep}`)) {
+    throw new Error(`Tarball entry "${entryPath}" escapes extraction root.`);
+  }
+}
+
+/**
+ * audit: INV-15 — Validate every tar entry before extraction and enforce path containment,
+ * rejecting path traversal, absolute paths, symlinks, hardlinks, and special devices.
+ */
+export async function extractTarballSafely(
+  tarballPath: string,
+  targetRoot: string,
+  options: { strip?: number; filter?: (entryPath: string) => boolean } = {},
+): Promise<void> {
+  const strip = options.strip ?? 1;
+  const resolvedRoot = path.resolve(targetRoot);
+  await listTar({
+    file: tarballPath,
+    onReadEntry(entry) {
+      assertSafeTarEntry(entry.path, entry.type, entry.linkpath, resolvedRoot, strip);
+    },
+  });
+  await extract({
+    file: tarballPath,
+    cwd: resolvedRoot,
+    strip,
+    preservePaths: false,
+    filter(entryPath, stat) {
+      const entryType = 'type' in stat && typeof stat.type === 'string' ? stat.type : undefined;
+      const linkpath = 'linkpath' in stat && typeof stat.linkpath === 'string' ? stat.linkpath : undefined;
+      assertSafeTarEntry(entryPath, entryType, linkpath, resolvedRoot, strip);
+      return options.filter ? options.filter(entryPath) : true;
+    },
+  });
+}
+
 export async function assertArchiveMatchesInstalledPackage(archive: Buffer, installedPackageRoot: string, identity: string): Promise<void> {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-archive-check-'));
   const extractedRoot = path.join(tempRoot, 'package');
@@ -2234,7 +2461,7 @@ export async function assertArchiveMatchesInstalledPackage(archive: Buffer, inst
   try {
     await fs.mkdir(extractedRoot, { recursive: true });
     await fs.writeFile(archivePath, archive);
-    await extract({ file: archivePath, cwd: extractedRoot, strip: 1 });
+    await extractTarballSafely(archivePath, extractedRoot, { strip: 1 });
     await assertPackageTreesMatch(extractedRoot, installedPackageRoot);
   } catch (error) {
     if (error instanceof Error && error.message.includes('does not match')) { throw error; }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
-import { validateOfficeDocumentBytes } from '../../src/rest/handlers/convert-handler.js';
+import {
+  buildLibreOfficeArgs,
+  LIBREOFFICE_TIMEOUT_MS,
+  validateOfficeDocumentBytes,
+} from '../../src/rest/handlers/convert-handler.js';
 
 describe('viewer convert-handler office validation', () => {
   // case: S-381.6
@@ -71,5 +75,29 @@ describe('viewer convert-handler office validation', () => {
       'word/document.xml': strToU8('<document/>'),
     });
     expect(() => validateOfficeDocumentBytes('.docx', Buffer.from(cleanDocx))).not.toThrow();
+  });
+
+  // audit: F-PL-03
+  it('builds hardened LibreOffice invocation flags with isolated UserInstallation and bounded timeout', () => {
+    const args = buildLibreOfficeArgs('/tmp/kb-viewer test/profile-1', '/tmp/kb-viewer test', '/tmp/doc.docx');
+    expect(args).toContain('--headless');
+    expect(args).toContain('--norestore');
+    expect(args).toContain('--nolockcheck');
+    expect(args).toContain('--nodefault');
+    expect(args).toContain('--nofirststartwizard');
+    expect(args).toContain('--nologo');
+    expect(args.some((arg) => arg.startsWith('-env:UserInstallation=file://'))).toBe(true);
+    expect(args).toContain('-env:UserInstallation=file:///tmp/kb-viewer%20test/profile-1');
+    expect(LIBREOFFICE_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(LIBREOFFICE_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
+  });
+
+  // audit: F-PL-03
+  it('rejects .docx archives with path traversal or high compression ratio bombs', () => {
+    const traversal = zipSync({ '../evil.xml': strToU8('<a/>') });
+    expect(() => validateOfficeDocumentBytes('.docx', Buffer.from(traversal))).toThrow(/unsafe path/i);
+
+    const bomb = zipSync({ 'word/media/huge.bin': new Uint8Array(5 * 1024 * 1024) }, { level: 9 });
+    expect(() => validateOfficeDocumentBytes('.docx', Buffer.from(bomb))).toThrow(/compression ratio/i);
   });
 });

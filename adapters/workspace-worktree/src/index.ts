@@ -43,8 +43,6 @@ export interface WorktreeWorkspaceAdapterConfig {
    * Set to [] to disable all symlinking.
    */
   toolDistPaths?: string[];
-  /** @deprecated use toolDistPaths: [] to disable */
-  symlinkPlatformDist?: boolean;
   workspace?: WorkspaceContext;
 }
 
@@ -122,7 +120,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     this.installDeps = config.installDeps ?? true;
     // Default: link only the kb CLI binary so `pnpm kb` works in the worktree.
     // Agent builds other packages fresh into the worktree's own dist/ directories.
-    this.toolDistPaths = config.toolDistPaths ?? (config.symlinkPlatformDist === false ? [] : ['cli/bin/dist']);
+    this.toolDistPaths = config.toolDistPaths ?? ['cli/bin/dist'];
   }
 
   private assertWorkspaceId(workspaceId: string): void {

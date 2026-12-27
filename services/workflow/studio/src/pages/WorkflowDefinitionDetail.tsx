@@ -287,8 +287,7 @@ export default function WorkflowDefinitionDetail() {
       width: 120,
       render: (id: string) => (
         <UITypographyText
-          className="typo-caption"
-          style={{ cursor: 'pointer', color: 'var(--color-link)', fontFamily: 'var(--font-mono, monospace)', whiteSpace: 'nowrap' }}
+          className={`typo-caption ${styles.runIdLink}`}
           title={id}
           onClick={(e: React.MouseEvent) => {
             e.stopPropagation();
@@ -445,7 +444,7 @@ export default function WorkflowDefinitionDetail() {
         title={defIdentity.title}
         description={defIdentity.subtitle}
         actions={
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className={styles.headerActionsRow}>
             {isStandalone && (
               <UIButton
                 onClick={() => navigate(`/p/workflows/studio/${encodeURIComponent(workflowDef.id)}`)}
@@ -471,7 +470,7 @@ export default function WorkflowDefinitionDetail() {
             label={translateStatus(String(workflowDef.status))}
           />
         )}
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+        <span className={styles.defIdWrap}>
           <UITypographyText code className="typo-caption text-tertiary" title={workflowDef.id}>{workflowDef.id}</UITypographyText>
           <UICopyButton value={workflowDef.id} size="small" />
         </span>
@@ -482,7 +481,7 @@ export default function WorkflowDefinitionDetail() {
         {workflowDef.version && <UITypographyText className="typo-caption text-tertiary">v{workflowDef.version}</UITypographyText>}
         {uniqueTags.length > 0 && (
           <>
-            <span style={{ width: 1, height: 14, background: 'var(--border-hairline, var(--border-primary))' }} />
+            <span className={styles.metaDivider} />
             <UISpace className="gap-tight">
               {uniqueTags.map((tag) => (
                 <UITypographyText key={tag} className="typo-caption text-secondary">{tag}</UITypographyText>
@@ -494,7 +493,7 @@ export default function WorkflowDefinitionDetail() {
 
       <section aria-labelledby="workflow-preview-heading" className={styles.definitionPreview}>
         <div className={styles.sectionHeaderRow}>
-          <UITypographyText id="workflow-preview-heading" style={{ fontSize: 14, fontWeight: 600 }}>
+          <UITypographyText id="workflow-preview-heading" className={styles.sectionHeadingInline}>
             {t('workflow.definitions.detail.executionPreview', undefined, 'Execution Preview')}
           </UITypographyText>
           {previewJobs.length > 0 && (
@@ -592,12 +591,12 @@ export default function WorkflowDefinitionDetail() {
       </section>
 
       <section aria-labelledby="workflow-inputs-heading" className={styles.definitionInputs}>
-        <UITypographyText id="workflow-inputs-heading" style={{ display: 'block', marginBottom: 8, fontSize: 14, fontWeight: 600 }}>{t('workflow.definitions.detail.inputs', undefined, 'Inputs')}</UITypographyText>
+        <UITypographyText id="workflow-inputs-heading" className={styles.sectionHeadingSm}>{t('workflow.definitions.detail.inputs', undefined, 'Inputs')}</UITypographyText>
         {Object.entries(workflowDef.inputs ?? {}).length === 0
           ? <UITypographyText className="typo-caption text-secondary">{t('workflow.definitions.detail.noDeclaredInputs', undefined, 'No declared inputs')}</UITypographyText>
           : Object.entries(workflowDef.inputs ?? {}).map(([name, input]) => (
             <div className={styles.inputRow} key={name}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', whiteSpace: 'nowrap' }}>
+              <div className={styles.inputNameGroup}>
                 <UITypographyText className="typo-body" strong>{name}</UITypographyText>
                 <UITypographyText className="typo-caption text-tertiary">{input.type}{input.required ? t('workflow.definitions.detail.requiredSuffix', undefined, ' · required') : ''}</UITypographyText>
               </div>
@@ -615,7 +614,7 @@ export default function WorkflowDefinitionDetail() {
       </section>
 
       <section>
-        <UITypographyText style={{ display: 'block', marginBottom: 8, fontSize: 14, fontWeight: 600 }}>{t('workflow.definitions.detail.recentRuns', undefined, 'Recent Runs')}</UITypographyText>
+        <UITypographyText className={styles.sectionHeadingSm}>{t('workflow.definitions.detail.recentRuns', undefined, 'Recent Runs')}</UITypographyText>
         {runsError && (
           <UIAlert
             variant="error"

@@ -4,7 +4,7 @@
  * workflow status adapter so Graph and other views never diverge.
  */
 
-import { GitBranch, Pause, Radio } from 'lucide-react';
+import { UIIcon } from '@kb-labs/sdk/studio';
 import {
   UIGraphHandle,
   type NodeProps,
@@ -18,6 +18,7 @@ import {
 } from '../../hooks/use-workflow-graph';
 import { formatWorkflowDuration } from '../shared/format-duration';
 import { translateWorkflowStatus } from '../shared/workflow-presentation';
+import styles from './StepNode.module.css';
 
 function formatDuration(ms?: number, locale?: string): string | null {
   return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null;
@@ -47,6 +48,12 @@ export function StepNode({ data, selected }: NodeProps) {
   const statusLabel = status === 'success'
     ? translateWorkflowStatus(status, t)
     : t(presentation.labelKey, undefined, presentation.fallbackLabel);
+  const nodeClass = [
+    styles.node,
+    hasBranches && styles.nodeHelp,
+    isSkipped && styles.nodeSkipped,
+    selected ? styles.nodeSelected : isActive ? styles.nodeActive : undefined,
+  ].filter(Boolean).join(' ');
 
   return (
     <div
@@ -65,131 +72,54 @@ export function StepNode({ data, selected }: NodeProps) {
             ? stepRun.skipReason
             : undefined
       }
-      style={{
-        cursor: hasBranches ? 'help' : 'pointer',
-        width: RUN_STEP_NODE_WIDTH,
-        padding: '8px 10px',
-        borderRadius: 8,
-        background: 'var(--bg-secondary)',
-        border: `1px ${isSkipped ? 'dashed' : 'solid'} ${
-          selected ? 'var(--link, #3b82f6)' : 'var(--border-primary)'
-        }`,
-        opacity: isSkipped ? 0.6 : 1,
-        boxShadow: selected
-          ? '0 0 0 1px var(--link, #3b82f6)'
-          : isActive
-            ? '0 0 0 1px var(--border-secondary)'
-            : 'none',
-        boxSizing: 'border-box',
-      }}
+      className={nodeClass}
+      style={{ width: RUN_STEP_NODE_WIDTH }}
     >
       <UIGraphHandle type="target" direction={direction} disabled />
       <UIGraphHandle type="source" direction={direction} disabled />
 
-      {jobName && (
-        <div
-          style={{
-            fontSize: 10,
-            fontWeight: 600,
-            letterSpacing: '0.02em',
-            color: 'var(--text-tertiary)',
-            marginBottom: 4,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {jobName}
-        </div>
-      )}
+      {jobName && <div className={styles.jobName}>{jobName}</div>}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
+      <div className={styles.titleRow}>
         <span
-          style={{
-            display: 'inline-block',
-            width: 7,
-            height: 7,
-            borderRadius: '50%',
-            background: isFilled ? color : 'transparent',
-            border: `2px solid ${color}`,
-            flexShrink: 0,
-          }}
+          className={styles.statusDot}
+          style={{ background: isFilled ? color : 'transparent', borderColor: color }}
         />
-        {isGate && <span style={{ fontSize: 11, flexShrink: 0 }}>◆</span>}
+        {isGate && <span className={styles.gateGlyph}>◆</span>}
         {isApproval && (
-          <Pause size={12} aria-hidden="true" style={{ color: 'var(--warning)', flexShrink: 0 }} />
+          <UIIcon name="pause" size="xs" color="warning" className={styles.iconWarning} />
         )}
         {!isApproval && isWaitingEvent && (
-          <Radio size={12} aria-hidden="true" style={{ color, flexShrink: 0 }} />
-        )}
-        {!isApproval && isWaitingChild && (
-          <GitBranch size={12} aria-hidden="true" style={{ color, flexShrink: 0 }} />
-        )}
-        <span
-          style={{
-            fontSize: 13,
-            fontWeight: 500,
-            color: 'var(--text-primary)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {stepRun.name}
-        </span>
-        {hasBranches && (
-          <span
-            style={{
-              fontSize: 10,
-              fontWeight: 600,
-              color: 'var(--text-tertiary)',
-              background: 'var(--bg-tertiary)',
-              borderRadius: 8,
-              padding: '1px 6px',
-              flexShrink: 0,
-            }}
-          >
-            ⑂ {branchCount}
+          <span style={{ color }} className={styles.iconDynamic}>
+            <UIIcon name="radio" size="xs" />
           </span>
         )}
+        {!isApproval && isWaitingChild && (
+          <span style={{ color }} className={styles.iconDynamic}>
+            <UIIcon name="git-branch" size="xs" />
+          </span>
+        )}
+        <span className={styles.stepName}>{stepRun.name}</span>
+        {hasBranches && <span className={styles.branchBadge}>⑂ {branchCount}</span>}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-        <span style={{ fontSize: 12, color }}>{statusLabel}</span>
+      <div className={styles.metaRow}>
+        <span className={styles.statusLabel} style={{ color }}>{statusLabel}</span>
         {formatDuration(stepRun.durationMs, locale) && (
-          <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+          <span className={styles.duration}>
             {formatDuration(stepRun.durationMs, locale)}
           </span>
         )}
       </div>
 
       {isGate && maxIterations !== undefined && (
-        <div
-          style={{
-            marginTop: 4,
-            fontSize: 11,
-            fontWeight: 600,
-            color: 'var(--warning)',
-          }}
-        >
+        <div className={styles.iterations}>
           ↩ {iterations ?? 0}/{maxIterations}
         </div>
       )}
 
       {isSkipped && stepRun.skipReason && (
-        <div
-          style={{
-            marginTop: 4,
-            fontSize: 11,
-            color: 'var(--text-tertiary)',
-            fontStyle: 'italic',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {stepRun.skipReason}
-        </div>
+        <div className={styles.skipReason}>{stepRun.skipReason}</div>
       )}
     </div>
   );

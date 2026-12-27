@@ -1,28 +1,24 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  deleteTask: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error {
-    constructor(public override message: string, public status: number, public code: string) {
-      super(message);
-    }
-  },
-}));
-
-import { requireApiKey, deleteTask } from '../../../src/core/index.js';
 import taskDeleteCommand from '../../../src/commands/task-delete.js';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
+
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:task.delete', () => {
   it('TD-01: deletes a task with --yes and prints success', async () => {
-    vi.mocked(deleteTask).mockResolvedValue(undefined);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskDeleteCommand.execute(
@@ -33,12 +29,15 @@ describe('clickup:task.delete', () => {
     expect(result).not.toHaveProperty('ok');
     expect(captured.success.length).toBeGreaterThan(0);
     expect(captured.success[0]?.message).toContain('task-001');
+    expect(server.requests[0]).toMatchObject({
+      method: 'DELETE',
+      pathname: '/api/v2/task/task-001',
+      authorization: 'test-api-key',
+    });
   });
 
-  it('TD-02: --json outputs { ok, deleted, taskId }', async () => {
-    vi.mocked(deleteTask).mockResolvedValue(undefined);
-
-    const { ui, captured } = createCapturedUI();
+  it('TD-02: --json outputs { deleted, taskId }', async () => {
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskDeleteCommand.execute(
       ctx,
@@ -50,7 +49,7 @@ describe('clickup:task.delete', () => {
   });
 
   it('TD-03: missing taskId returns exitCode 1', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskDeleteCommand.execute(
       ctx,
@@ -59,10 +58,11 @@ describe('clickup:task.delete', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
   it('TD-04: missing --yes returns exitCode 1 with hint', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskDeleteCommand.execute(
       ctx,
@@ -71,12 +71,13 @@ describe('clickup:task.delete', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('TD-05: core error returns exitCode 1', async () => {
-    vi.mocked(deleteTask).mockRejectedValue(new Error('Not found'));
+  it('TD-05: API error returns exitCode 1', async () => {
+    server.failNext(404, 'Not found', 'ITEM_015');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskDeleteCommand.execute(
       ctx,
@@ -87,7 +88,7 @@ describe('clickup:task.delete', () => {
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
   });
 
-  it('TD-06: --dry-run shows intent, deleteTask is NOT called', async () => {
+  it('TD-06: --dry-run shows intent, HTTP is NOT called', async () => {
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskDeleteCommand.execute(
@@ -96,7 +97,7 @@ describe('clickup:task.delete', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(deleteTask).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(0);
     expect(captured.infos.length).toBeGreaterThan(0);
     expect(captured.infos[0]?.message).toContain('Dry-run');
     expect(captured.infos[0]?.message).toContain('task-001');
@@ -111,7 +112,7 @@ describe('clickup:task.delete', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(deleteTask).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(0);
     expect(captured.infos.length).toBeGreaterThan(0);
   });
 });

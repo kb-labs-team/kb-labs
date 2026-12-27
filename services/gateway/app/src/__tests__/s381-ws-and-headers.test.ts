@@ -316,6 +316,54 @@ describe('S-381.4 — Gateway WS upgrade hardening', () => {
     expect(missingOriginSocket.getResponse()).toContain('HTTP/1.1 403 Forbidden');
     expect(revokedSocket.getResponse()).toContain('HTTP/1.1 401 Unauthorized');
   });
+
+  // audit: F-GW-05 — pre-101 upgrade auth on /clients/connect in secured mode
+  it('rejects unauthenticated, invalid, and forbidden-source /clients/connect upgrades before HTTP 101 in secured mode', async () => {
+    const server = new EventEmitter() as unknown as Server;
+    attachGatewayWs(server, makeCache(), jwtConfig, noopLogger, undefined, [], undefined, {
+      authEnabled: true,
+      publicUrl: 'https://gw.example.com',
+      internalSecret,
+    });
+
+    const missingSocket = makeMockSocket();
+    server.emit('upgrade', makeUpgradeReq('/clients/connect', {}), missingSocket, Buffer.alloc(0));
+
+    const invalidSocket = makeMockSocket();
+    server.emit(
+      'upgrade',
+      makeUpgradeReq('/clients/connect', { authorization: 'Bearer invalid-token' }),
+      invalidSocket,
+      Buffer.alloc(0),
+    );
+
+    const syntheticHostToken = ['kbl', 'host', 'fixture', 'tok'].join('_');
+    const hostTokenSocket = makeMockSocket();
+    server.emit(
+      'upgrade',
+      makeUpgradeReq('/clients/connect', { authorization: `Bearer ${syntheticHostToken}` }),
+      hostTokenSocket,
+      Buffer.alloc(0),
+    );
+
+    const badOriginSocket = makeMockSocket();
+    server.emit(
+      'upgrade',
+      makeUpgradeReq('/clients/connect', { origin: 'https://evil.example.com' }),
+      badOriginSocket,
+      Buffer.alloc(0),
+    );
+
+    await waitForCall();
+    expect(missingSocket.getResponse()).toContain('HTTP/1.1 401 Unauthorized');
+    expect(missingSocket.getResponse()).not.toContain('101 Switching Protocols');
+    expect(invalidSocket.getResponse()).toContain('HTTP/1.1 401 Unauthorized');
+    expect(invalidSocket.getResponse()).not.toContain('101 Switching Protocols');
+    expect(hostTokenSocket.getResponse()).toContain('HTTP/1.1 403 Forbidden');
+    expect(hostTokenSocket.getResponse()).not.toContain('101 Switching Protocols');
+    expect(badOriginSocket.getResponse()).toContain('HTTP/1.1 403 Forbidden');
+    expect(badOriginSocket.getResponse()).not.toContain('101 Switching Protocols');
+  });
 });
 
 describe('S-381.4 — Gateway baseline HTTP security headers', () => {

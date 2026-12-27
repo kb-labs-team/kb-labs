@@ -6,6 +6,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
 import type { DevkitRunOutput, DevkitCheckOutput, DevkitGateOutput } from '../../contracts/index.js';
+import styles from './RunTab.module.css';
 
 type TasksResponse = { tasks: string[]; defaultTasks: string[] | null };
 type RunResult = { raw: DevkitRunOutput; ok: boolean } | null;
@@ -93,18 +94,13 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
             <div
               key={task}
               onClick={() => toggle(task)}
+              className={styles.taskChip}
               style={{
-                cursor: 'pointer',
-                padding: '3px 10px',
-                borderRadius: 6,
                 border: `1px solid ${isSelected ? 'var(--text-primary)' : 'var(--border-hairline-strong, var(--border-primary))'}`,
                 background: isSelected ? 'var(--accent-pill-bg, var(--bg-tertiary))' : 'transparent',
                 fontSize: token.fontSizeSM,
                 fontWeight: isSelected ? 600 : 400,
                 color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                userSelect: 'none',
-                transition: 'border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
-                lineHeight: '22px',
               }}
             >
               {task}
@@ -129,9 +125,9 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
                     borderRadius: token.borderRadius,
                     background: failed ? token.colorErrorBg : token.colorSuccessBg,
                   }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <div className={styles.resultHeader}>
                       <span style={{ fontWeight: 600, fontSize: token.fontSizeSM }}>{task}</span>
-                      <span style={{ fontSize: 11, color: token.colorTextSecondary }}>
+                      <span className={styles.resultMeta} style={{ color: token.colorTextSecondary }}>
                         {counts.passed > 0 && t('run.passShort', { count: counts.passed }, `${counts.passed} pass`)}
                         {counts.passed > 0 && counts.failed > 0 && ' · '}
                         {counts.failed > 0 && (
@@ -145,7 +141,7 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
                     </div>
                     <UIProgress percent={pct} size="small" status={failed ? 'exception' : 'success'} showInfo={false} />
                     {counts.failures.length > 0 && (
-                      <div style={{ marginTop: 4, fontSize: 11, color: token.colorError }}>
+                      <div className={styles.failureList} style={{ color: token.colorError }}>
                         {counts.failures.slice(0, 2).map(p => <div key={p}>✗ {p}</div>)}
                         {counts.failures.length > 2 && (
                           <div style={{ color: token.colorTextSecondary }}>
@@ -159,8 +155,8 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
               );
             })}
             <UICol xs={24}>
-              <span style={{ fontSize: 11, color: token.colorTextSecondary }}>
-                <UITag color={result.ok ? 'success' : 'error'} style={{ fontSize: 11 }}>
+              <span className={styles.summaryText} style={{ color: token.colorTextSecondary }}>
+                <UITag color={result.ok ? 'success' : 'error'} className={styles.summaryTag}>
                   {result.ok
                     ? t('run.statusPassed', undefined, '✓ passed')
                     : t('run.statusFailed', undefined, '✗ failed')}

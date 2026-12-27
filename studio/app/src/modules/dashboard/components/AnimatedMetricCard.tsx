@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UICard, UIStatistic } from '@kb-labs/studio-ui-kit';
 import './AnimatedMetricCard.css';
+import styles from './AnimatedMetricCard.module.css';
 
 export interface AnimatedMetricCardProps {
   title: string;
@@ -76,8 +77,8 @@ export function AnimatedMetricCard({
       }}
       loading={loading}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ flex: 1 }}>
+      <div className={styles.row}>
+        <div className={styles.body}>
           <UIStatistic
             title={title}
             value={displayValue}
@@ -92,32 +93,15 @@ export function AnimatedMetricCard({
             }}
           />
           {hasChange && (
-            <div
-              style={{
-                marginTop: 8,
-                fontSize: 12,
-                color: isIncrease ? 'var(--success)' : 'var(--error)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
-            >
+            <div className={`${styles.delta} ${isIncrease ? styles.deltaUp : styles.deltaDown}`}>
               <span>{isIncrease ? '↑' : '↓'}</span>
               <span>{Math.abs(changePercent).toFixed(1)}%</span>
-              <span style={{ color: 'var(--text-tertiary)' }}>{t('dashboard.metricCard.fromPrevious', undefined, 'from previous')}</span>
+              <span className={styles.deltaLabel}>{t('dashboard.metricCard.fromPrevious', undefined, 'from previous')}</span>
             </div>
           )}
         </div>
         {icon && (
-          <div
-            style={{
-              fontSize: 48,
-              color,
-              opacity: 0.2,
-              transition: 'opacity var(--motion-slow) var(--ease-out)',
-            }}
-            className="metric-icon"
-          >
+          <div style={{ color }} className={`metric-icon ${styles.icon}`}>
             {icon}
           </div>
         )}

@@ -6,6 +6,7 @@ import * as React from 'react';
 import { UIAlert, UICard, UITag, UISkeleton, UISpace, UIEmptyState, UIIcon, UIFlex, useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { RegressionDetection } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
+import styles from './RegressionsTab.module.css';
 
 export function RegressionsTab() {
   const { antdToken: token } = useTheme();
@@ -112,7 +113,7 @@ export function RegressionsTab() {
         description={
           <div>
             <p>{t('regressions.actionRequiredDesc', undefined, 'Fix the regressions above before merging. Recommendations:')}</p>
-            <ol style={{ margin: 0, paddingLeft: 20 }}>
+            <ol className={styles.stepsList}>
               <li>
                 {t('regressions.step1Prefix', undefined, 'Run ')}
                 <code>kb qa run</code>

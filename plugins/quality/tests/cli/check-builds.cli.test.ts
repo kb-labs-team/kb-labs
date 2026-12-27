@@ -1,22 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  checkBuilds: vi.fn(),
-}));
-
-vi.mock('../../src/core/builds/index.js', () => ({
-  checkBuilds: mocks.checkBuilds,
-}));
-
 import checkBuildsCmd from '../../src/cli/commands/check-builds.js';
+import { createTempWorkspace, type TempWorkspace } from '../helpers/temp-workspace.js';
 
-beforeEach(() => {
-  vi.resetAllMocks();
+let ws: TempWorkspace | undefined;
+
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
 
 describe('quality:check-builds', () => {
-  it('returns cached passing result without re-running checkBuilds', async () => {
+  it('returns cached passing result without scanning workspace', async () => {
     const cached = {
       totalPackages: 2,
       passing: 2,
@@ -25,27 +20,27 @@ describe('quality:check-builds', () => {
       staleBuilds: [],
       duration: 120,
     };
-    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: '/project' });
+    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: '/nonexistent-cache-hit' });
     const get = vi.fn().mockResolvedValue(cached);
     const set = vi.fn().mockResolvedValue(undefined);
     Object.assign(ctx.platform, { cache: { get, set }, analytics: { track: vi.fn() } });
 
     const res = await checkBuildsCmd.execute(ctx as never, mockCLIInput({ flags: { json: true } }) as never);
     expect(res).toEqual(cached);
-    expect(mocks.checkBuilds).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
   });
 
-  it('runs checkBuilds on refresh and returns typed failure with diagnostics when builds fail', async () => {
-    const failed = {
-      totalPackages: 2,
-      passing: 1,
-      failing: 1,
-      failures: [{ package: '@kb-labs/app', error: 'TS2322: bad assignment' }],
-      staleBuilds: [],
-      duration: 300,
-    };
-    mocks.checkBuilds.mockResolvedValue(failed);
-    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: '/project' });
+  it('runs real build check on refresh and returns typed failure with diagnostics when build fails', async () => {
+    ws = createTempWorkspace('kb-quality-check-builds-');
+    ws.addPackage({
+      relDir: 'kb-labs-fixture/packages/app',
+      name: '@kb-labs/app',
+      scripts: {
+        build: 'node -e "console.error(\'TS2322: bad assignment\'); process.exit(1)"',
+      },
+    });
+
+    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir });
     const set = vi.fn().mockResolvedValue(undefined);
     const track = vi.fn().mockResolvedValue(undefined);
     Object.assign(ctx.platform, { cache: { get: vi.fn().mockResolvedValue(null), set }, analytics: { track } });

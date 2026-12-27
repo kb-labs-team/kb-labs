@@ -27,6 +27,7 @@ import type {
   TrainDryRunResponse,
 } from '../../../contracts/index.js';
 import { TRACK_DISPLAY_LABELS } from './train-logic';
+import styles from './RehearsalStep.module.css';
 
 export interface RehearsalStepProps {
   plan: ReleaseTrainManifest | null;
@@ -179,7 +180,7 @@ export function RehearsalStep({
                   extra: (
                     <UISpace size={6}>
                       {trackResult.digest && (
-                        <UITypographyText code style={{ fontSize: 11 }}>
+                        <UITypographyText code className={styles.digestText}>
                           {formatShortSha(trackResult.digest, 10)}
                         </UITypographyText>
                       )}
@@ -191,10 +192,10 @@ export function RehearsalStep({
                     </UISpace>
                   ),
                   children: (
-                    <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    <ul className={styles.actionsList}>
                       {trackResult.actions.map((action, idx) => (
-                        <li key={`${trackResult.track}-${idx}`} style={{ marginBottom: 4 }}>
-                          <UITypographyText code style={{ fontSize: 12 }}>
+                        <li key={`${trackResult.track}-${idx}`} className={styles.actionItem}>
+                          <UITypographyText code className={styles.actionCode}>
                             {action}
                           </UITypographyText>
                         </li>

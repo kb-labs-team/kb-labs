@@ -6,6 +6,7 @@ import * as React from 'react';
 import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISpace, UIButton, UITypographyText, UIIcon, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { StaleResponse, StalePackage, StaleChain } from '../../contracts/index.js';
+import styles from './StaleTab.module.css';
 
 const Text = UITypographyText;
 
@@ -16,7 +17,7 @@ export function StaleTab() {
   );
 
   if (isLoading) {
-    return <UISkeleton active lines={6} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
   }
 
   if (isError) {
@@ -121,11 +122,11 @@ export function StaleTab() {
           const sourceDate = new Date(record.sourceModified).toLocaleString();
           return (
             <UISpace direction="vertical" size={0}>
-              <Text type="secondary" style={{ fontSize: 12 }}>
+              <Text type="secondary" className={styles.metaText}>
                 {t('stale.sourceLabel', { date: sourceDate }, `Source: ${sourceDate}`)}
               </Text>
               {record.distModified && (
-                <Text type="secondary" style={{ fontSize: 12 }}>
+                <Text type="secondary" className={styles.metaText}>
                   {(() => {
                     const distDate = new Date(record.distModified).toLocaleString();
                     return t('stale.distLabel', { date: distDate }, `Dist: ${distDate}`);
@@ -205,7 +206,7 @@ export function StaleTab() {
               <UIButton size="small">{t('stale.exportReport', undefined, 'Export Report')}</UIButton>
             </UISpace>
           }
-          style={{ marginBottom: 24 }}
+          className={styles.sectionSpacing}
         />
       ) : (
         <UIAlert
@@ -217,7 +218,7 @@ export function StaleTab() {
             undefined,
             'No stale packages detected. Your monorepo build state is healthy.',
           )}
-          style={{ marginBottom: 24 }}
+          className={styles.sectionSpacing}
         />
       )}
 
@@ -225,7 +226,7 @@ export function StaleTab() {
       {data?.criticalChains && data.criticalChains.length > 0 && (
         <UICard
           title={t('stale.criticalChainsTitle', undefined, 'Critical Rebuild Chains')}
-          style={{ marginBottom: 24 }}
+          className={styles.sectionSpacing}
         >
           <UIAlert
             variant="warning"
@@ -236,7 +237,7 @@ export function StaleTab() {
               undefined,
               'These packages affect many downstream packages. Rebuilding them will trigger cascading rebuilds.',
             )}
-            style={{ marginBottom: 16 }}
+            className={styles.innerAlert}
           />
           <UITable
             dataSource={data.criticalChains}
@@ -256,8 +257,8 @@ export function StaleTab() {
           pagination={{ pageSize: 20 }}
           expandable={{
             expandedRowRender: (record) => (
-              <div style={{ padding: '8px 16px' }}>
-                <UISpace direction="vertical" size={8} style={{ width: '100%' }}>
+              <div className={styles.expandedRow}>
+                <UISpace direction="vertical" size={8} className={styles.expandedSpace}>
                   <div>
                     <Text strong>{t('stale.pathLabel', undefined, 'Path:')} </Text>
                     <Text type="secondary" code>
@@ -273,9 +274,9 @@ export function StaleTab() {
                           `Affected Packages (${record.affectedPackages.length}):`,
                         )}
                       </Text>
-                      <div style={{ marginTop: 8 }}>
+                      <div className={styles.affectedTags}>
                         {record.affectedPackages.slice(0, 10).map((pkg: string) => (
-                          <UITag key={pkg} style={{ marginBottom: 4 }}>
+                          <UITag key={pkg} className={styles.affectedTag}>
                             {pkg}
                           </UITag>
                         ))}

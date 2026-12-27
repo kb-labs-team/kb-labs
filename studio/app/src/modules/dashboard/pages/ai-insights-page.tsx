@@ -20,6 +20,7 @@ import {
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics, useIncidents } from '@kb-labs/studio-data-client';
 import { UIMarkdownViewer } from '@kb-labs/studio-ui-kit';
+import styles from './ai-insights-page.module.css';
 
 interface Message {
   id: string;
@@ -186,10 +187,10 @@ export function AIInsightsPage() {
   };
 
   return (
-    <div style={{ display: 'flex', gap: 24, height: 'calc(100vh - 280px)', minHeight: 500 }}>
+    <div className={styles.layout}>
       {/* Main Chat Panel */}
       <UICard
-        style={{ flex: 1, display: 'flex', flexDirection: 'column' }}
+        className={styles.chatCard}
         styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' } }}
         title={
           <UISpace>
@@ -214,26 +215,26 @@ export function AIInsightsPage() {
         }
       >
         {/* Messages Area */}
-        <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
+        <div className={styles.messagesArea}>
           {messages.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '48px 24px' }}>
-              <UIIcon name="bot" color="tertiary" style={{ fontSize: 48, marginBottom: 16 }} />
-              <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 24 }}>
+            <div className={styles.emptyState}>
+              <UIIcon name="bot" color="tertiary" className={styles.emptyIcon} />
+              <UITypographyText type="secondary" className={styles.emptyDesc}>
                 {t('dashboard.aiPage.emptyDescription', undefined, "Ask me anything about your system's performance, errors, or health. I'll analyze real-time metrics and provide actionable insights.")}
               </UITypographyText>
 
-              <div style={{ marginTop: 24 }}>
-                <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>
+              <div className={styles.suggestionsBlock}>
+                <UITypographyText strong className={styles.sectionHeading}>
                   <UIIcon name="lightbulb" /> {t('dashboard.aiPage.suggestedQuestions', undefined, 'Suggested questions:')}
                 </UITypographyText>
-                <UISpace wrap style={{ justifyContent: 'center' }}>
+                <UISpace wrap className={styles.suggestionsList}>
                   {SUGGESTED_QUESTIONS.map((q, i) => {
                     const text = t(`dashboard.aiPage.suggestions.${q.key}`, undefined, q.fallback);
                     return (
                       <UITag
                         key={i}
                         variant="info"
-                        style={{ cursor: 'pointer', padding: '4px 12px' }}
+                        className={styles.suggestionTag}
                         onClick={() => handleSuggestion(text)}
                       >
                         {text}
@@ -244,30 +245,18 @@ export function AIInsightsPage() {
               </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className={styles.messagesList}>
               {messages.map(msg => (
                 <div
                   key={msg.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                  }}
+                  className={msg.role === 'user' ? styles.messageRowUser : styles.messageRowAssistant}
                 >
-                  <div
-                    style={{
-                      maxWidth: '80%',
-                      padding: '12px 16px',
-                      borderRadius: 12,
-                      background: msg.role === 'user' ? 'var(--text-primary)' : 'var(--bg-tertiary)',
-                      color: msg.role === 'user' ? 'var(--bg-primary)' : 'var(--text-primary)',
-                      border: msg.role === 'user' ? 'none' : '1px solid var(--border-primary)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                  <div className={msg.role === 'user' ? styles.bubbleUser : styles.bubbleAssistant}>
+                    <div className={styles.bubbleInner}>
                       {msg.role === 'assistant' && (
-                        <UIIcon name="bot" color="accent" style={{ marginTop: 4 }} />
+                        <UIIcon name="bot" color="accent" className={styles.bubbleIcon} />
                       )}
-                      <div style={{ flex: 1 }}>
+                      <div className={styles.bubbleBody}>
                         {msg.thinking ? (
                           <UISpace>
                             <UISpin size="small" />
@@ -276,36 +265,30 @@ export function AIInsightsPage() {
                         ) : msg.role === 'assistant' ? (
                           <UIMarkdownViewer content={msg.content} className="ai-insights-markdown" />
                         ) : (
-                          <UITypographyParagraph
-                            style={{
-                              margin: 0,
-                              whiteSpace: 'pre-wrap',
-                              color: 'var(--bg-primary)',
-                            }}
-                          >
+                          <UITypographyParagraph className={styles.userText}>
                             {msg.content}
                           </UITypographyParagraph>
                         )}
                         {msg.context && msg.context.length > 0 && (
-                          <div style={{ marginTop: 8 }}>
+                          <div className={styles.contextRow}>
                             {msg.context.map(c => (
-                              <UITag key={c} color="default" style={{ fontSize: 10 }}>
+                              <UITag key={c} color="default" className={styles.contextTag}>
                                 {t(`dashboard.aiPage.contextChips.${c}`, undefined, c)}
                               </UITag>
                             ))}
                           </div>
                         )}
                       </div>
-                      {msg.role === 'user' && <UIIcon name="user" style={{ marginTop: 4 }} />}
+                      {msg.role === 'user' && <UIIcon name="user" className={styles.bubbleIcon} />}
                     </div>
                     {msg.role === 'assistant' && !msg.thinking && (
-                      <div style={{ marginTop: 8, textAlign: 'right' }}>
+                      <div className={styles.copyRow}>
                         <UIButton
                           variant="text"
                           size="small"
                           icon={copiedId === msg.id ? <UIIcon name="check" /> : <UIIcon name="copy" />}
                           onClick={() => handleCopy(msg.content, msg.id)}
-                          style={{ color: 'var(--text-secondary)' }}
+                          className={styles.copyButton}
                         >
                           {copiedId === msg.id ? t('dashboard.common.copied', undefined, 'Copied') : t('dashboard.common.copy', undefined, 'Copy')}
                         </UIButton>
@@ -320,8 +303,8 @@ export function AIInsightsPage() {
         </div>
 
         {/* Input Area */}
-        <div style={{ padding: 16, borderTop: '1px solid var(--border-hairline, var(--border-primary))' }}>
-          <UISpaceCompact style={{ width: '100%' }}>
+        <div className={styles.inputArea}>
+          <UISpaceCompact className={styles.fullWidth}>
             <UIInputTextArea
               ref={inputRef}
               value={input}
@@ -334,7 +317,7 @@ export function AIInsightsPage() {
                   handleSend();
                 }
               }}
-              style={{ flex: 1 }}
+              className={styles.flexOne}
             />
             <UIButton
               variant="primary"
@@ -346,7 +329,7 @@ export function AIInsightsPage() {
               {t('dashboard.aiPage.send', undefined, 'Send')}
             </UIButton>
           </UISpaceCompact>
-          <UITypographyText type="secondary" style={{ fontSize: 11, marginTop: 4, display: 'block' }}>
+          <UITypographyText type="secondary" className={styles.inputHint}>
             {t('dashboard.aiPage.inputHint', undefined, 'Press Enter to send, Shift+Enter for new line')}
           </UITypographyText>
         </div>
@@ -355,14 +338,14 @@ export function AIInsightsPage() {
       {/* Context Panel */}
       <UICard
         title={t('dashboard.aiPage.contextTitle', undefined, 'Context')}
-        style={{ width: 320, flexShrink: 0 }}
+        className={styles.contextPanel}
         styles={{ body: { padding: 16 } }}
       >
         {/* System Summary */}
         {contextSummary && (
-          <div style={{ marginBottom: 24 }}>
-            <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>{t('dashboard.aiPage.systemSummary', undefined, 'System Summary')}</UITypographyText>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className={styles.panelSection}>
+            <UITypographyText strong className={styles.sectionHeading}>{t('dashboard.aiPage.systemSummary', undefined, 'System Summary')}</UITypographyText>
+            <div className={styles.statsGrid}>
               <UIStatistic title={t('dashboard.common.requests', undefined, 'Requests')} value={contextSummary.requests} valueStyle={{ fontSize: 18 }} />
               <UIStatistic
                 title={t('dashboard.common.errorRate', undefined, 'Error Rate')}
@@ -381,23 +364,21 @@ export function AIInsightsPage() {
 
         {/* Recent Incidents */}
         {incidents && incidents.length > 0 && (
-          <div style={{ marginBottom: 24 }}>
-            <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>{t('dashboard.aiPage.recentIncidents', undefined, 'Recent Incidents')}</UITypographyText>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className={styles.panelSection}>
+            <UITypographyText strong className={styles.sectionHeading}>{t('dashboard.aiPage.recentIncidents', undefined, 'Recent Incidents')}</UITypographyText>
+            <div className={styles.incidentList}>
               {incidents.slice(0, 5).map(incident => (
                 <div
                   key={incident.id}
-                  style={{
-                    padding: 8,
-                    background: 'var(--bg-tertiary)',
-                    borderRadius: 4,
-                    borderLeft: `3px solid ${
-                      incident.severity === 'critical' ? 'var(--error)' :
-                      incident.severity === 'warning' ? 'var(--warning)' : 'var(--info)'
-                    }`,
-                  }}
+                  className={`${styles.incidentCard} ${
+                    incident.severity === 'critical'
+                      ? styles.incidentCritical
+                      : incident.severity === 'warning'
+                        ? styles.incidentWarning
+                        : ''
+                  }`}
                 >
-                  <UITypographyText style={{ fontSize: 12 }}>{incident.title}</UITypographyText>
+                  <UITypographyText className={styles.incidentTitle}>{incident.title}</UITypographyText>
                 </div>
               ))}
             </div>
@@ -406,10 +387,10 @@ export function AIInsightsPage() {
 
         {/* Context Configuration */}
         {showConfig && (
-          <div style={{ borderTop: '1px solid var(--border-hairline, var(--border-primary))', paddingTop: 16 }}>
-            <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>{t('dashboard.aiPage.contextSettings', undefined, 'Context Settings')}</UITypographyText>
+          <div className={styles.configSection}>
+            <UITypographyText strong className={styles.sectionHeading}>{t('dashboard.aiPage.contextSettings', undefined, 'Context Settings')}</UITypographyText>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className={styles.configList}>
               <UICheckbox
                 checked={contextConfig.includeMetrics}
                 onChange={(checked) => setContextConfig(prev => ({ ...prev, includeMetrics: checked }))}
@@ -430,7 +411,7 @@ export function AIInsightsPage() {
               </UICheckbox>
 
               <div>
-                <UITypographyText type="secondary" style={{ fontSize: 12, marginBottom: 4, display: 'block' }}>
+                <UITypographyText type="secondary" className={styles.fieldLabel}>
                   {t('dashboard.aiPage.timeRange', undefined, 'Time Range')}
                 </UITypographyText>
                 <UISelect
@@ -440,14 +421,14 @@ export function AIInsightsPage() {
                     value: option.value,
                     label: t(`dashboard.aiPage.timeRanges.${option.value}`, undefined, option.fallback),
                   }))}
-                  style={{ width: '100%' }}
+                  className={styles.fullWidth}
                   size="small"
                 />
               </div>
 
               {availablePlugins.length > 0 && (
                 <div>
-                  <UITypographyText type="secondary" style={{ fontSize: 12, marginBottom: 4, display: 'block' }}>
+                  <UITypographyText type="secondary" className={styles.fieldLabel}>
                     {t('dashboard.aiPage.focusPlugins', undefined, 'Focus on plugins')}
                   </UITypographyText>
                   <UISelect
@@ -455,7 +436,7 @@ export function AIInsightsPage() {
                     value={contextConfig.plugins}
                     onChange={value => setContextConfig(prev => ({ ...prev, plugins: value as string[] }))}
                     options={availablePlugins.map(p => ({ value: p, label: p }))}
-                    style={{ width: '100%' }}
+                    className={styles.fullWidth}
                     size="small"
                     placeholder={t('dashboard.aiPage.allPlugins', undefined, 'All plugins')}
                     maxTagCount={2}
@@ -467,11 +448,11 @@ export function AIInsightsPage() {
         )}
 
         {/* Suggested Questions */}
-        <div style={{ marginTop: 24 }}>
-          <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>
+        <div className={styles.quickQuestions}>
+          <UITypographyText strong className={styles.sectionHeading}>
             <UIIcon name="lightbulb" /> {t('dashboard.aiPage.quickQuestions', undefined, 'Quick Questions')}
           </UITypographyText>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className={styles.quickQuestionsList}>
             {SUGGESTED_QUESTIONS.slice(0, 4).map((q, i) => {
               const text = t(`dashboard.aiPage.suggestions.${q.key}`, undefined, q.fallback);
               return (
@@ -479,10 +460,10 @@ export function AIInsightsPage() {
                   key={i}
                   variant="text"
                   size="small"
-                  style={{ textAlign: 'left', height: 'auto', padding: '4px 8px' }}
+                  className={styles.quickQuestionBtn}
                   onClick={() => handleSuggestion(text)}
                 >
-                  <UITypographyText ellipsis style={{ fontSize: 12 }}>{text}</UITypographyText>
+                  <UITypographyText ellipsis className={styles.quickQuestionText}>{text}</UITypographyText>
                 </UIButton>
               );
             })}

@@ -72,17 +72,10 @@ function StatusDot({ status }: { status: string }) {
   injectCss()
   const color = S_COLOR[status] ?? 'var(--text-tertiary)'
   if (status === 'running') {
-    return <span style={{
-      display: 'inline-block', width: 8, height: 8, flexShrink: 0,
-      border: `2px solid ${color}`, borderTopColor: 'transparent',
-      borderRadius: '50%', animation: 'kb-spin 0.8s linear infinite' }} />
+    return <span className={styles.statusDotSpin} style={{ borderColor: color, borderTopColor: 'transparent' }} />
   }
   const filled = status === 'success' || status === 'failed' || status === 'waiting_approval'
-  return <span style={{
-    display: 'inline-block', width: 8, height: 8, flexShrink: 0,
-    borderRadius: '50%',
-    background: filled ? color : 'transparent',
-    border: `2px solid ${color}` }} />
+  return <span className={styles.statusDot} style={{ background: filled ? color : 'transparent', borderColor: color }} />
 }
 
 function formatDuration(ms?: number, locale?: string) {
@@ -138,26 +131,22 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
     ?? (errorMsg?.toLowerCase().includes('max iteration') ?? false)
 
   return (
-    <div style={{
-      margin: '2px 0 4px 18px',
-      padding: '8px 12px',
-      background: bgColor,
-      border: `1px solid color-mix(in srgb, ${color} 25%, transparent)`,
-      borderRadius: 5,
-      fontSize: 12,
-      lineHeight: 1.6 }}>
+    <div
+      className={styles.gateBanner}
+      style={{
+        background: bgColor,
+        border: `1px solid color-mix(in srgb, ${color} 25%, transparent)`,
+      }}
+    >
       {/* Header line */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-        <span style={{ color, fontWeight: 600 }}>
+      <div className={styles.gateBannerHeader}>
+        <span className={styles.gateBannerTitle} style={{ color }}>
           {isRestart
             ? t('workflow.pipeline.returnedForRework', undefined, '↩ Returned for rework')
             : t('workflow.pipeline.gateFailed', undefined, '✗ Gate failed')}
         </span>
         {iteration !== undefined && (
-          <span style={{
-            color: 'var(--text-tertiary)',
-            background: 'var(--bg-tertiary)',
-            padding: '0 5px', borderRadius: 4, fontSize: 11 }}>
+          <span className={styles.gateBannerIter}>
             {t('workflow.pipeline.iteration', { number: iteration + 1 }, `iteration ${iteration + 1}`)}
           </span>
         )}
@@ -165,14 +154,9 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
 
       {/* Decision value */}
       {decision !== undefined && decision !== null && (
-        <div style={{ color: 'var(--text-secondary)' }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>{t('workflow.pipeline.decisionLabel', undefined, 'Decision: ')}</span>
-          <code style={{
-            fontSize: 11,
-            background: 'var(--bg-tertiary)',
-            padding: '0 4px', borderRadius: 3,
-            color: color,
-            fontFamily: 'monospace' }}>
+        <div className={styles.gateBannerMeta}>
+          <span className={styles.gateBannerMuted}>{t('workflow.pipeline.decisionLabel', undefined, 'Decision: ')}</span>
+          <code className={styles.gateBannerCode} style={{ color }}>
             {String(decision)}
           </code>
         </div>
@@ -180,22 +164,22 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
 
       {/* Restart target */}
       {isRestart && targetStepName && (
-        <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>{t('workflow.pipeline.restartingFromLabel', undefined, 'Restarting from: ')}</span>
-          <span style={{ fontWeight: 500 }}>{targetStepName}</span>
+        <div className={styles.gateBannerRow}>
+          <span className={styles.gateBannerMuted}>{t('workflow.pipeline.restartingFromLabel', undefined, 'Restarting from: ')}</span>
+          <span className={styles.gateBannerStrong}>{targetStepName}</span>
         </div>
       )}
 
       {/* Max iterations reached */}
       {maxIterReached && (
-        <div style={{ color: 'var(--error)', marginTop: 2 }}>
+        <div className={styles.gateBannerError}>
           {t('workflow.pipeline.maxIterationsReached', undefined, 'Max iterations reached — pipeline stopped')}
         </div>
       )}
 
       {/* Error message (if not max iter) */}
       {errorMsg && !maxIterReached && (
-        <div style={{ color: 'var(--text-secondary)', marginTop: 2, fontStyle: 'italic' }}>
+        <div className={styles.gateBannerErrorDetail}>
           {errorMsg}
         </div>
       )}
@@ -249,11 +233,26 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
     ? { bg: 'color-mix(in srgb, var(--warning) 5%, var(--bg-secondary))', border: 'var(--warning)' }
     : null
 
+  const rowClassName = [
+    styles.stepRow,
+    styles.stepRowBase,
+    highlight && styles.stepRowHighlight,
+    isApproval && styles.stepRowApproval,
+    isSkipped && styles.stepRowSkipped,
+    reducedMotion && styles.stepRowNoMotion,
+  ].filter(Boolean).join(' ')
+  const nameClassName = [
+    styles.stepName,
+    (isQueued || isSkipped) && styles.stepNameMuted,
+    (isWaiting || isFailed) && styles.stepNameStrong,
+    isGate && styles.stepNameGate,
+  ].filter(Boolean).join(' ')
+
   return (
     <>
       <div
         ref={rowRef}
-        className={styles.stepRow}
+        className={rowClassName}
         role="button"
         tabIndex={0}
         aria-label={t(
@@ -266,104 +265,66 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick() }
         }}
         onClick={onClick}
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          gap: 10,
-          padding: highlight ? '10px 14px' : '7px 14px',
-          marginLeft: isApproval ? 28 : 0,
-          borderRadius: 6,
-          background: highlight?.bg ?? 'transparent',
-          border: highlight ? `1px solid ${highlight.border}` : '1px solid transparent',
-          cursor: 'pointer',
-          position: 'relative',
-          overflow: 'hidden',
-          transition: reducedMotion ? undefined : 'background var(--motion-instant) var(--ease-out)',
-          animation: reducedMotion ? undefined : 'kb-step-in 180ms ease',
-          opacity: isSkipped ? 0.65 : 1 }}
-        onMouseEnter={e => {
-          if (!highlight) {(e.currentTarget as HTMLDivElement).style.background = 'var(--bg-hover)'}
-        }}
-        onMouseLeave={e => {
-          if (!highlight) {(e.currentTarget as HTMLDivElement).style.background = 'transparent'}
-        }}
+        style={highlight ? { background: highlight.bg, borderColor: highlight.border } : undefined}
       >
-        {isRunning && (
-          <div style={{
-            position: 'absolute', top: 0, left: 0, height: 2, width: '45%',
-            background: 'linear-gradient(90deg, transparent, var(--warning), transparent)',
-            animation: 'kb-shimmer 1.4s ease-in-out infinite' }} />
-        )}
+        {isRunning && <div className={styles.shimmerBar} />}
 
         {/* Align dot with first line of text */}
-        <div style={{ paddingTop: 3, flexShrink: 0 }}>
+        <div className={styles.stepDotWrap}>
           <StatusDot status={status} />
         </div>
 
         {/* Name + optional second line (error preview / skip reason) */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <span style={{
-            fontSize: 14,
-            color: isQueued || isSkipped ? 'var(--text-tertiary)' : 'var(--text-primary)',
-            fontWeight: isWaiting || isFailed ? 500 : 400,
-            fontStyle: isGate ? 'italic' : 'normal' }}>
-            {isApproval && <span style={{ color: 'var(--info)', marginRight: 5, fontStyle: 'normal', fontSize: 12 }}>⏸</span>}
+        <div className={styles.stepBody}>
+          <span className={nameClassName}>
+            {isApproval && <span className={styles.approvalGlyph}>⏸</span>}
             {stepRun.name}
           </span>
 
           {isFailed && stepRun.error?.message && (
-            <span style={{
-              display: 'block', fontSize: 11,
-              color: 'var(--error)', opacity: 0.85,
-              marginTop: 2, lineHeight: 1.4,
-              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <span className={styles.stepErrorPreview}>
               {(stepRun.error?.message?.split('\n')?.[0] ?? '').slice(0, 90)}
             </span>
           )}
 
           {isSkipped && stepRun.skipReason && (
-            <span style={{
-              display: 'block', fontSize: 11,
-              color: 'var(--text-tertiary)', fontStyle: 'italic',
-              marginTop: 2 }}>
+            <span className={styles.stepSkipReason}>
               {stepRun.skipReason}
             </span>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, paddingTop: 2 }}>
+        <div className={styles.stepMetaRight}>
           {isReworkGate && iteration && (
-            <span style={{
-              fontSize: 11, fontWeight: 600, color: 'var(--warning)',
-              background: 'color-mix(in srgb, var(--warning) 12%, transparent)',
-              padding: '1px 7px', borderRadius: 8 }}>
+            <span className={styles.reworkBadge}>
               ↩ {iteration.current}/{iteration.max}
             </span>
           )}
           {/* Show elapsed timer while running, final duration when done */}
           {(isRunning && elapsed) ? (
-            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums', minWidth: 36, textAlign: 'right' }}>
+            <span className={styles.elapsedTime}>
               {elapsed}
             </span>
           ) : formatDuration(stepRun.durationMs, locale) ? (
-            <span style={{
-              fontSize: 12, color: 'var(--text-tertiary)',
-              animation: isSuccess ? 'kb-step-done 0.3s ease-out' : isFailed ? 'kb-step-fail 0.35s ease-out' : undefined }}>
+            <span
+              className={[
+                styles.stepDuration,
+                isSuccess && styles.stepDurationDone,
+                isFailed && styles.stepDurationFail,
+              ].filter(Boolean).join(' ')}
+            >
               {formatDuration(stepRun.durationMs, locale)}
             </span>
           ) : null}
           {isWaiting ? (
-            <span style={{
-              fontSize: 12, fontWeight: 600, color: 'var(--info)',
-              background: 'color-mix(in srgb, var(--info) 12%, transparent)',
-              padding: '2px 9px', borderRadius: 8 }}>
+            <span className={styles.reviewBadge}>
               {t('workflow.status.review', undefined, 'Review')}
             </span>
           ) : (
-            <span style={{
-              fontSize: 12,
-              color: S_COLOR[status] ?? 'var(--text-tertiary)',
-              minWidth: 44, textAlign: 'right' }}>
+            <span
+              className={styles.statusText}
+              style={{ color: S_COLOR[status] ?? 'var(--text-tertiary)' }}
+            >
               {statusLabel}
             </span>
           )}
@@ -389,7 +350,7 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
             )}
           </div>
           {stepRun.error?.message && (
-            <UIAlert variant="error" showIcon message={stepRun.error.message} style={{ marginBottom: 10 }} />
+            <UIAlert variant="error" showIcon message={stepRun.error.message} className={styles.inlineAlert} />
           )}
           {(() => {
             const outputs = stepRun.outputs ?? {}
@@ -447,7 +408,7 @@ function ReworkBracket({
   if (!pos || pos.height < 8) {return null}
   const color = isActive ? 'var(--warning)' : 'var(--border-primary)'
   return (
-    <div style={{ position: 'absolute', left: 0, top: pos.top, width: 8, height: pos.height, pointerEvents: 'none' }}>
+    <div className={styles.reworkBracket} style={{ top: pos.top, height: pos.height }}>
       <svg width={8} height={pos.height} overflow="visible">
         <line x1={5} y1={0} x2={5} y2={pos.height}
           stroke={color} strokeWidth={isActive ? 2 : 1.5}
@@ -512,12 +473,7 @@ function PhaseSection({
       {isAllDone && totalDuration > 0 && (
         <span className={styles.phaseDuration}>{formatDuration(totalDuration, locale)}</span>
       )}
-      {isActive && (
-        <span style={{
-          display: 'inline-block', width: 6, height: 6, flexShrink: 0,
-          border: '2px solid var(--warning)', borderTopColor: 'transparent',
-          borderRadius: '50%', animation: 'kb-spin 0.8s linear infinite' }} />
-      )}
+      {isActive && <span className={styles.phaseSpinner} />}
     </span>
   )
 
@@ -537,12 +493,12 @@ function PhaseSection({
             label: `${phaseLabel} (${doneCount}/${phase.steps.length})`,
             extra: phaseExtra,
             children: (
-              <div style={{
-                borderLeft: `2px solid color-mix(in srgb, ${color} 28%, var(--border-primary))`,
-                marginLeft: 4,
-                paddingLeft: 12,
-                paddingTop: 2,
-                paddingBottom: 2 }}>
+              <div
+                className={styles.phaseBody}
+                style={{
+                  borderLeft: `2px solid color-mix(in srgb, ${color} 28%, var(--border-primary))`,
+                }}
+              >
                 {phase.steps.map(step => {
                   const flatIdx = flatSteps.indexOf(step)
                   const isGateWithLoop = reworkLoop?.gateIndex === flatIdx
@@ -629,7 +585,7 @@ export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
   const reducedMotion = useReducedMotion()
 
   if (!model.steps.length) {
-    return <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>{t('workflow.runDetail.noExecutionData', undefined, 'No execution data yet.')}</div>
+    return <div className={styles.emptyState}>{t('workflow.runDetail.noExecutionData', undefined, 'No execution data yet.')}</div>
   }
 
   const { reworkLoop } = model
@@ -638,14 +594,14 @@ export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
   const stepEvents = events.filter(e => e.stepId === selected?.id && (!e.jobId || e.jobId === selected?.jobId))
 
   return (
-    <div style={{ marginTop: 14 }}>
+    <div className={styles.pipelineRoot}>
       {run.jobs?.length > 1 && <JobSelector jobs={run.jobs} runStatus={run.status} selectedJobId={selectedJob?.id ?? ''} onSelect={id => {
         setSelectedJobId(id)
         const job = run.jobs?.find(item => item.id === id)
         setSelectedStepId((job?.steps.find(step => step.status === 'failed') ?? job?.steps.find(step => step.status === 'running' || step.status === 'waiting_approval') ?? job?.steps[0])?.id ?? null)
         setDetailsOpen(false)
       }} />}
-      <div ref={containerRef} style={{ position: 'relative', paddingLeft: 10 }}>
+      <div ref={containerRef} className={styles.pipelineList}>
       {reworkLoop && gateStep && targetStep && (
         <ReworkBracket
           gateEl={rowRefs.current.get(gateStep.stepRun.id) ?? null}

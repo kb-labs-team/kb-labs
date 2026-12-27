@@ -1,39 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock ../../../src/core/index.js before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  requireTeamId: vi.fn().mockReturnValue('team-123'),
-  getWorkspaceHierarchy: vi.fn(),
-  createFolder: vi.fn(),
-  updateFolder: vi.fn(),
-  deleteFolder: vi.fn(),
-  createListInFolder: vi.fn(),
-  createListInSpace: vi.fn(),
-  updateList: vi.fn(),
-  deleteList: vi.fn(),
-  getListTasks: vi.fn(),
-  getListStatuses: vi.fn(),
-  createSpace: vi.fn(),
-  updateSpace: vi.fn(),
-  deleteSpace: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error { status = 0; code = ''; },
-}));
-
-import { requireApiKey, getListStatuses } from '../../../src/core/index.js';
 import listStatusesCommand from '../../../src/commands/list-statuses.js';
-import { mockStatuses } from '../helpers/fixtures.js';
+import type { ClickUpStatus } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
+
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:list.statuses', () => {
   it('LS-01: lists statuses — exitCode 0, table rendered', async () => {
-    vi.mocked(getListStatuses).mockResolvedValue(mockStatuses);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listStatusesCommand.execute(
@@ -43,13 +29,15 @@ describe('clickup:list.statuses', () => {
 
     expect(result).not.toHaveProperty('ok');
     expect(captured.table.length).toBeGreaterThan(0);
-    expect(vi.mocked(getListStatuses)).toHaveBeenCalledWith('test-api-key', 'list-1');
+    expect(server.requests[0]).toMatchObject({
+      method: 'GET',
+      pathname: '/api/v2/list/list-1',
+      authorization: 'test-api-key',
+    });
   });
 
   it('LS-02: --json outputs slim statuses array', async () => {
-    vi.mocked(getListStatuses).mockResolvedValue(mockStatuses);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listStatusesCommand.execute(
       ctx,
@@ -65,9 +53,7 @@ describe('clickup:list.statuses', () => {
   });
 
   it('LS-02b: --json --full outputs raw statuses array', async () => {
-    vi.mocked(getListStatuses).mockResolvedValue(mockStatuses);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listStatusesCommand.execute(
       ctx,
@@ -75,13 +61,13 @@ describe('clickup:list.statuses', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    const raw = (result as typeof mockStatuses)[0]!;
+    const raw = (result as ClickUpStatus[])[0]!;
     expect(raw.id).toBeDefined();
     expect(raw.orderindex).toBeDefined();
   });
 
   it('LS-03: missing listId argv — exitCode 1, error shown', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listStatusesCommand.execute(
       ctx,
@@ -90,12 +76,13 @@ describe('clickup:list.statuses', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('LS-04: core function throws — exitCode 1, error shown', async () => {
-    vi.mocked(getListStatuses).mockRejectedValue(new Error('API error'));
+  it('LS-04: API error response — exitCode 1, error shown', async () => {
+    server.failNext(500, 'API error', 'ERR_INTERNAL');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listStatusesCommand.execute(
       ctx,
