@@ -5625,19 +5625,13 @@ importers:
 
   services/workflow/studio:
     dependencies:
-      '@kb-labs/core-contracts':
-        specifier: workspace:*
-        version: link:../../../core/contracts
-      '@kb-labs/workflow-constants':
-        specifier: workspace:*
-        version: link:../constants
-      '@kb-labs/workflow-contracts':
-        specifier: workspace:*
-        version: link:../contracts
       yaml:
         specifier: ^2.8.0
         version: 2.9.1
     devDependencies:
+      '@kb-labs/core-contracts':
+        specifier: workspace:*
+        version: link:../../../core/contracts
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
@@ -5647,6 +5641,12 @@ importers:
       '@kb-labs/studio-plugin-tools':
         specifier: workspace:*
         version: link:../../../studio/plugin-tools
+      '@kb-labs/workflow-constants':
+        specifier: workspace:*
+        version: link:../constants
+      '@kb-labs/workflow-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@rspack/cli':
         specifier: ^2.2.8
         version: 2.2.8(@rspack/core@2.2.8(@module-federation/runtime-tools@2.3.3))(@rspack/dev-server@2.1.0(@rspack/core@2.2.8(@module-federation/runtime-tools@2.3.3)))
