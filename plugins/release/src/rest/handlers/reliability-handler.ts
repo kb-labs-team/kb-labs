@@ -15,6 +15,10 @@ import {
 import { computeReliabilityAnalytics } from '../../core/reliability-analytics.js';
 import { listReliabilityLedger } from '../../core/reliability-db.js';
 import { resolveReliabilityRepo } from '../../core/reliability-sync.js';
+import {
+  resolveEffectiveReleaseSettings,
+  toReleaseConfigOverlay,
+} from '../../core/settings-store.js';
 import type { ReleaseConfig } from '../../core/types.js';
 
 export default defineHandler({
@@ -24,7 +28,9 @@ export default defineHandler({
       const repoRoot = await findRepoRoot(cwd);
       const query = ReliabilityQuerySchema.parse(input.query ?? {});
       const config = await useConfig<ReleaseConfig>().catch(() => undefined);
-      const repo = await resolveReliabilityRepo({ repoRoot, config });
+      const effective = resolveEffectiveReleaseSettings(repoRoot, config);
+      const effectiveConfig = toReleaseConfigOverlay(effective.settings, config);
+      const repo = await resolveReliabilityRepo({ repoRoot, config: effectiveConfig });
 
       const ledger = await listReliabilityLedger(
         { repoRoot },
@@ -42,6 +48,9 @@ export default defineHandler({
         channel: query.channel,
         operation: query.operation,
         track: query.track,
+        cfrScope: effective.settings.reliability.cfrScope,
+        minSampleSize: effective.settings.reliability.minSampleSize,
+        staleAfterMs: effective.settings.reliability.staleAfterHours * 60 * 60 * 1000,
         limit: query.limit,
       });
     } catch (err) {

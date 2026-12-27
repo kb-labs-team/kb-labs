@@ -8,6 +8,7 @@
  */
 
 import type {
+  CfrScope,
   FailureTaxonomyItem,
   RateMetric,
   ReliabilityAnalyticsResponse,
@@ -15,6 +16,7 @@ import type {
   ReliabilityDeltas,
   ReliabilityExecutionDetail,
   ReliabilityHealthState,
+  ReliabilityHealthTone,
   ReliabilityMatrixRow,
   ReliabilityMetricsSummary,
   ReliabilityStorageStatus,
@@ -273,7 +275,33 @@ function computePercentiles(durations: number[]): {
   return { medianMs, p95Ms, maxMs };
 }
 
-function summarizeExecutions(records: ReleaseExecutionRecord[]): ReliabilityMetricsSummary {
+function isProductionExecution(exec: ReleaseExecutionRecord): boolean {
+  const op: string = exec.operation;
+  return op === 'promote' || op === 'deploy' || (op === 'publish' && exec.channel === 'stable');
+}
+
+function computeHealthTone(
+  metrics: ReliabilityMetricsSummary,
+  minSampleSize: number,
+): ReliabilityHealthTone {
+  if (metrics.sampleSize < minSampleSize) {
+    return 'muted';
+  }
+  const firstPass = metrics.firstPassSuccessRate.value ?? 0;
+  const effective = metrics.effectiveSuccessRate.value ?? 0;
+  if (firstPass < 0.5 || effective < 0.7) {
+    return 'error';
+  }
+  if (firstPass < 0.85 || effective < 0.85) {
+    return 'warning';
+  }
+  return 'success';
+}
+
+function summarizeExecutions(
+  records: ReleaseExecutionRecord[],
+  cfrScope: CfrScope = 'production',
+): ReliabilityMetricsSummary {
   const completed = records.filter((r) => COMPLETED_OUTCOMES.has(r.finalOutcome));
   const sampleSize = completed.length;
 
@@ -281,7 +309,11 @@ function summarizeExecutions(records: ReleaseExecutionRecord[]): ReliabilityMetr
   const effectiveOk = completed.filter((r) => r.finalOutcome === 'success').length;
   const firstPassFailed = completed.filter((r) => FAILURE_OUTCOMES.has(r.firstAttemptOutcome));
   const recovered = firstPassFailed.filter((r) => r.recoveredOnRetry && r.finalOutcome === 'success').length;
-  const changeFailures = completed.filter((r) => r.finalOutcome !== 'success' || r.isRollback).length;
+  const cfrPopulation =
+    cfrScope === 'production' ? completed.filter(isProductionExecution) : completed;
+  const changeFailures = cfrPopulation.filter(
+    (r) => r.finalOutcome !== 'success' || r.isRollback,
+  ).length;
 
   const rollbacks = completed.filter((r) => r.isRollback);
   const rollbackOk = rollbacks.filter((r) => r.finalOutcome === 'success').length;
@@ -296,7 +328,7 @@ function summarizeExecutions(records: ReleaseExecutionRecord[]): ReliabilityMetr
     firstPassSuccessRate: makeRate(firstPassOk, sampleSize),
     effectiveSuccessRate: makeRate(effectiveOk, sampleSize),
     retryRecoveryRate: makeRate(recovered, firstPassFailed.length),
-    changeFailureRate: makeRate(changeFailures, sampleSize),
+    changeFailureRate: makeRate(changeFailures, cfrPopulation.length),
     rollbackCount: rollbacks.length,
     rollbackSuccessRate: makeRate(rollbackOk, rollbacks.length),
     medianMs,
@@ -452,6 +484,9 @@ export interface ComputeReliabilityInput {
   channel?: ReliabilityChannel;
   operation?: ReleaseOperation;
   track?: ReleaseTrack;
+  cfrScope?: CfrScope;
+  minSampleSize?: number;
+  staleAfterMs?: number;
   limit?: number;
   now?: Date;
 }
@@ -460,6 +495,9 @@ export function computeReliabilityAnalytics(
   input: ComputeReliabilityInput,
 ): ReliabilityAnalyticsResponse {
   const now = input.now ?? new Date();
+  const cfrScope: CfrScope = input.cfrScope ?? 'production';
+  const minSampleSize = input.minSampleSize ?? MIN_RELIABILITY_SAMPLE_SIZE;
+  const staleAfterMs = input.staleAfterMs ?? RELIABILITY_STALE_THRESHOLD_MS;
   const windowMs = WINDOW_DURATION_MS[input.window];
   const windowEndMs = now.getTime();
   const windowStartMs = windowEndMs - windowMs;
@@ -472,12 +510,14 @@ export function computeReliabilityAnalytics(
     return {
       storageStatus: 'unavailable',
       healthState: 'degraded',
+      healthTone: 'muted',
+      cfrScope,
       window: input.window,
       windowStart,
       windowEnd,
       lastSyncedAt: null,
       stale: true,
-      minSampleSize: MIN_RELIABILITY_SAMPLE_SIZE,
+      minSampleSize,
       sampleSize: 0,
       repo: input.repo ?? null,
       metrics: null,
@@ -493,7 +533,7 @@ export function computeReliabilityAnalytics(
   const stale =
     !input.lastSyncedAt ||
     Number.isNaN(lastSyncMs) ||
-    windowEndMs - lastSyncMs > RELIABILITY_STALE_THRESHOLD_MS;
+    windowEndMs - lastSyncMs > staleAfterMs;
 
   const filtered = input.executions.filter((exec) => {
     if (input.channel && exec.channel !== input.channel) {
@@ -524,12 +564,13 @@ export function computeReliabilityAnalytics(
   }
 
   const currentCompleted = currentExecs.filter((r) => COMPLETED_OUTCOMES.has(r.finalOutcome));
-  const metrics = summarizeExecutions(currentExecs);
-  const priorWindowMetrics = summarizeExecutions(priorExecs);
+  const metrics = summarizeExecutions(currentExecs, cfrScope);
+  const priorWindowMetrics = summarizeExecutions(priorExecs, cfrScope);
   const deltas = computeDeltas(metrics, priorWindowMetrics);
 
   const healthState: ReliabilityHealthState =
-    metrics.sampleSize < MIN_RELIABILITY_SAMPLE_SIZE ? 'insufficient-data' : 'ok';
+    metrics.sampleSize < minSampleSize ? 'insufficient-data' : 'ok';
+  const healthTone = computeHealthTone(metrics, minSampleSize);
 
   const attemptsByExec = new Map<string, ReleaseAttemptRecord[]>();
   for (const att of input.attempts) {
@@ -571,12 +612,14 @@ export function computeReliabilityAnalytics(
   return {
     storageStatus: 'available',
     healthState,
+    healthTone,
+    cfrScope,
     window: input.window,
     windowStart,
     windowEnd,
     lastSyncedAt: input.lastSyncedAt,
     stale,
-    minSampleSize: MIN_RELIABILITY_SAMPLE_SIZE,
+    minSampleSize,
     sampleSize: metrics.sampleSize,
     repo: resolvedRepo,
     metrics,

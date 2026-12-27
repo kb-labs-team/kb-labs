@@ -98,6 +98,17 @@ export const ReliabilityHealthStateSchema = z.enum([
 ]);
 export type ReliabilityHealthState = z.infer<typeof ReliabilityHealthStateSchema>;
 
+export const ReliabilityHealthToneSchema = z.enum([
+  'success',
+  'warning',
+  'error',
+  'muted',
+]);
+export type ReliabilityHealthTone = z.infer<typeof ReliabilityHealthToneSchema>;
+
+export const CfrScopeSchema = z.enum(['production', 'all']);
+export type CfrScope = z.infer<typeof CfrScopeSchema>;
+
 export const ReliabilityWindowSchema = z.enum(['7d', '30d', '90d']);
 export type ReliabilityWindow = z.infer<typeof ReliabilityWindowSchema>;
 
@@ -255,6 +266,8 @@ export type ReliabilityQuery = z.infer<typeof ReliabilityQuerySchema>;
 export const ReliabilityAnalyticsResponseSchema = z.object({
   storageStatus: ReliabilityStorageStatusSchema,
   healthState: ReliabilityHealthStateSchema,
+  healthTone: ReliabilityHealthToneSchema.optional(),
+  cfrScope: CfrScopeSchema.optional(),
   window: ReliabilityWindowSchema,
   windowStart: z.string().min(1),
   windowEnd: z.string().min(1),

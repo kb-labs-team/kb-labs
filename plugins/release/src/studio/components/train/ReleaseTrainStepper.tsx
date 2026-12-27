@@ -14,6 +14,7 @@ import {
   UITypographyText,
   useAsyncAction,
   useData,
+  useMediaQuery,
   useMutateData,
   usePluginI18n,
   formatErrorMessage,
@@ -60,6 +61,7 @@ const DEFAULT_DRAFT: ScopeDraft = {
 
 export function ReleaseTrainStepper() {
   const { t } = usePluginI18n('@kb-labs/release');
+  const isNarrow = useMediaQuery('(max-width: 1024px)', false);
   const [searchParams, setSearchParams] = useSearchParams();
   const currentStep = resolveTrainStepIndex(searchParams.get('trainStep'));
   const persistedTrainId = React.useMemo(
@@ -364,6 +366,7 @@ export function ReleaseTrainStepper() {
             <UIButton
               size="small"
               variant="link"
+              disabled={currentStep === 0 && !plan}
               onClick={() => setCurrentStep(currentStep + 1)}
             >
               {t('stepper.next', undefined, 'Next')}
@@ -372,15 +375,26 @@ export function ReleaseTrainStepper() {
         </UISpace>
       </div>
 
-      <UISteps
-        size="small"
-        current={currentStep}
-        onChange={(nextIndex) => setCurrentStep(nextIndex)}
-        items={TRAIN_STEPS.map((step) => ({
-          title: t(`train.steps.${step.key}.title`, undefined, step.title),
-          description: t(`train.steps.${step.key}.description`, undefined, step.description),
-        }))}
-      />
+      <div className="kb-rel-stepper-wrap">
+        <UISteps
+          size="small"
+          direction={isNarrow ? 'vertical' : 'horizontal'}
+          current={currentStep}
+          onChange={(nextIndex) => {
+            if (!plan && nextIndex > 0 && nextIndex !== 5) {
+              return;
+            }
+            setCurrentStep(nextIndex);
+          }}
+          items={TRAIN_STEPS.map((step) => ({
+            title: t(`train.steps.${step.key}.title`, undefined, step.title),
+            description: isNarrow
+              ? t(`train.steps.${step.key}.description`, undefined, step.description)
+              : undefined,
+            disabled: !plan && step.index > 0 && step.index !== 5,
+          }))}
+        />
+      </div>
 
       {renderStepContent()}
     </UISpace>

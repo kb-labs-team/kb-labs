@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildReliabilityCliCommand,
+  failureClassBarColor,
   failureClassTagVariant,
+  formatAttemptRunUrl,
   formatDeltaBadge,
   formatRatePercent,
   formatRateWithDenominator,
+  formatRollbackSummary,
   isReliableSample,
+  localizeReliabilityEvent,
   outcomeTone,
   resolveOverviewHealthSummary,
+  resolveReliabilityHealthTone,
 } from '../../../src/studio/components/reliability-logic.js';
 import type { ReliabilityAnalyticsResponse } from '../../../src/contracts/schema/reliability.schema.js';
 
@@ -73,12 +78,12 @@ describe('reliability-logic pure helpers (S-461.5)', () => {
       resolveOverviewHealthSummary(
         makeResponse({ storageStatus: 'unavailable', healthState: 'degraded', metrics: null }),
       ),
-    ).toEqual({ kind: 'degraded' });
+    ).toEqual({ kind: 'degraded', healthTone: 'warning' });
     expect(
       resolveOverviewHealthSummary(
         makeResponse({ healthState: 'insufficient-data', sampleSize: 2, stale: true }),
       ),
-    ).toEqual({ kind: 'insufficient-data', sampleSize: 2, minSampleSize: 5, stale: true });
+    ).toEqual({ kind: 'insufficient-data', sampleSize: 2, minSampleSize: 5, stale: true, healthTone: 'default' });
     expect(resolveOverviewHealthSummary(makeResponse({}))).toEqual({
       kind: 'ok',
       firstPassText: '80% (8/10)',
@@ -86,7 +91,47 @@ describe('reliability-logic pure helpers (S-461.5)', () => {
       rollbackCount: 1,
       sampleSize: 10,
       stale: false,
+      healthTone: 'warning',
     });
+
+    // Honest health tone: 27% first-pass MUST be error, never green!
+    expect(
+      resolveReliabilityHealthTone(
+        makeResponse({
+          metrics: {
+            ...makeResponse({}).metrics!,
+            firstPassSuccessRate: { value: 15 / 56, numerator: 15, denominator: 56 },
+            effectiveSuccessRate: { value: 0.7, numerator: 39, denominator: 56 },
+          },
+        }),
+      ),
+    ).toBe('error');
+
+    // Clean rollback copy (no nested parentheses on zero)
+    expect(formatRollbackSummary(0, { value: null, numerator: 0, denominator: 0 }, 'en')).toBe('Rollbacks 0');
+    expect(formatRollbackSummary(0, { value: null, numerator: 0, denominator: 0 }, 'ru')).toBe('Откаты 0');
+    expect(formatRollbackSummary(2, { value: 1, numerator: 2, denominator: 2 }, 'en')).toBe('Rollbacks 2 (100% ok)');
+
+    // Non-green failure taxonomy bars
+    for (const fc of ['package-content', 'ci-infrastructure', 'environment', 'policy-gate', 'suspected-flake', 'test-harness', 'unknown'] as const) {
+      expect(failureClassBarColor(fc)).not.toMatch(/green|success|#[0-9a-f]{3,6}/i);
+    }
+
+    // Attempt-specific GitHub Actions run URL
+    expect(
+      formatAttemptRunUrl({
+        runUrl: 'https://github.com/acme/demo/actions/runs/52118170509',
+        attempt: 2,
+      }),
+    ).toBe('https://github.com/acme/demo/actions/runs/52118170509/attempts/2');
+
+    // Structured event localization
+    expect(
+      localizeReliabilityEvent(
+        { kind: 'retried', attempt: 2, summary: 'raw' },
+        (_k, _p, fallback) => fallback ?? _k,
+      ),
+    ).toBe('Retry attempt #2 started');
   });
 
   it('maps outcome tones, failure class variants, and CLI inspection command', () => {

@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { createInMemoryReleaseDb } from './helpers/in-memory-db.js';
 import {
+  GITHUB_SYNC_CONCURRENCY,
+  discoverGitHubWorkflows,
   parseGitHubRepoFromRemoteUrl,
   resolveReliabilityRepo,
   syncReleaseReliability,
 } from '../../src/core/reliability-sync.js';
+import { saveReleaseSettingsOverrides } from '../../src/core/settings-store.js';
 import { listReliabilityLedger } from '../../src/core/reliability-db.js';
 import { computeReliabilityAnalytics } from '../../src/core/reliability-analytics.js';
 
@@ -533,5 +536,186 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(res.healthState).toBe('degraded');
     expect(res.executionsSynced).toBe(0);
     expect(res.warnings.length).toBeGreaterThan(0);
+  });
+
+  // case: S-462.2
+  it('runs parallel direct-fetch requests with bounded concurrency, single token resolution, and per-attempt runUrl', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+    saveReleaseSettingsOverrides(repoRoot, {
+      repository: 'acme/parallel-repo',
+      channels: {
+        stableTag: 'latest',
+        canaryTag: 'canary',
+        requireApproval: true,
+        requireSmokeBeforePromote: false,
+      },
+      reliability: {
+        minSampleSize: 5,
+        staleAfterHours: 24,
+        maxSyncRuns: 10,
+        maxJobDetailFetches: 20,
+        cfrScope: 'production',
+        eligibleRerunJobs: [],
+        workflowMappings: [
+          { workflow: 'release-', operation: 'publish', track: 'npm' },
+        ],
+      },
+    });
+
+    const prevToken = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'test-bearer-token';
+    let activeFetches = 0;
+    let peakFetches = 0;
+    const authHeaders: Array<string | null> = [];
+
+    const workflows = Array.from({ length: 8 }, (_, idx) => ({
+      id: 400 + idx,
+      name: `Release Track ${idx}`,
+      path: `.github/workflows/release-${idx}.yml`,
+      state: 'active',
+    }));
+
+    const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+      activeFetches++;
+      peakFetches = Math.max(peakFetches, activeFetches);
+      authHeaders.push(new Headers(init?.headers).get('Authorization'));
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        const urlStr = String(url);
+        if (urlStr.endsWith('/actions/workflows?per_page=100')) {
+          return new Response(JSON.stringify({ total_count: workflows.length, workflows }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        const wfMatch = /\/actions\/workflows\/(\d+)\/runs\?/.exec(urlStr);
+        if (wfMatch) {
+          const wfId = Number(wfMatch[1]);
+          return new Response(
+            JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 5000 + wfId,
+                  name: `Release Track ${wfId - 400}`,
+                  path: `.github/workflows/release-${wfId - 400}.yml`,
+                  status: 'completed',
+                  conclusion: 'success',
+                  run_attempt: wfId === 400 ? 2 : 1,
+                  html_url: `https://github.com/acme/parallel-repo/actions/runs/${5000 + wfId}`,
+                  created_at: `2026-12-27T0${wfId - 400}:00:00.000Z`,
+                  run_started_at: `2026-12-27T0${wfId - 400}:00:05.000Z`,
+                  updated_at: `2026-12-27T0${wfId - 400}:02:00.000Z`,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (urlStr.endsWith('/actions/runs/5400/attempts/1')) {
+          return new Response(
+            JSON.stringify({
+              id: 5400,
+              run_attempt: 1,
+              status: 'completed',
+              conclusion: 'failure',
+              html_url: 'https://github.com/acme/parallel-repo/actions/runs/5400',
+              created_at: '2026-12-27T00:00:00.000Z',
+              run_started_at: '2026-12-27T00:00:05.000Z',
+              updated_at: '2026-12-27T00:01:00.000Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (urlStr.endsWith('/actions/runs/5400/attempts/1/jobs?per_page=100')) {
+          return new Response(JSON.stringify({ jobs: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      } finally {
+        activeFetches--;
+      }
+    };
+
+    try {
+      const result = await syncReleaseReliability(
+        { fetchFn: mockFetch, now: new Date('2026-12-27T12:00:00.000Z') },
+        { repoRoot, db },
+      );
+
+      expect(result.repo).toBe('acme/parallel-repo');
+      expect(result.executionsSynced).toBe(8);
+      expect(GITHUB_SYNC_CONCURRENCY).toBe(6);
+      expect(peakFetches).toBeGreaterThan(1);
+      expect(peakFetches).toBeLessThanOrEqual(GITHUB_SYNC_CONCURRENCY);
+      expect(authHeaders.every((h) => h === 'Bearer test-bearer-token')).toBe(true);
+
+      const ledger = await listReliabilityLedger({ repoRoot, db });
+      const attempts5400 = ledger.attempts
+        .filter((a) => a.externalRunId === '5400')
+        .sort((a, b) => a.attempt - b.attempt);
+      expect(attempts5400.map((a) => a.runUrl)).toEqual([
+        'https://github.com/acme/parallel-repo/actions/runs/5400/attempts/1',
+        'https://github.com/acme/parallel-repo/actions/runs/5400/attempts/2',
+      ]);
+    } finally {
+      if (prevToken === undefined) {
+        delete process.env.GITHUB_TOKEN;
+      } else {
+        process.env.GITHUB_TOKEN = prevToken;
+      }
+    }
+  });
+
+  // case: S-462.1
+  it('discovers all workflows and suggests operation, track, and channel', async () => {
+    const discovered = await discoverGitHubWorkflows({
+      repo: 'acme/demo',
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            total_count: 2,
+            workflows: [
+              {
+                id: 1,
+                name: 'Promote Stable Release',
+                path: '.github/workflows/promote-stable.yml',
+                state: 'active',
+              },
+              {
+                id: 2,
+                name: 'Publish Docker Images',
+                path: '.github/workflows/docker-canary.yml',
+                state: 'active',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    });
+
+    expect(discovered.repo).toBe('acme/demo');
+    expect(discovered.workflows).toEqual([
+      {
+        id: 1,
+        name: 'Promote Stable Release',
+        path: '.github/workflows/promote-stable.yml',
+        state: 'active',
+        suggestedOperation: 'promote',
+        suggestedTrack: 'other',
+        suggestedChannel: 'stable',
+      },
+      {
+        id: 2,
+        name: 'Publish Docker Images',
+        path: '.github/workflows/docker-canary.yml',
+        state: 'active',
+        suggestedOperation: 'publish',
+        suggestedTrack: 'images',
+        suggestedChannel: 'canary',
+      },
+    ]);
   });
 });

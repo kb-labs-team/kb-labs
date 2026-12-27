@@ -336,6 +336,8 @@ export interface ReleaseControlPlaneConfig {
   platformPackage?: string;
   /** Optional allowlist of GitHub Actions workflow filenames tracked in Control Plane. */
   workflowFiles?: string[];
+  /** Workflow filename used for candidate build dispatch. */
+  candidateWorkflow?: string;
   /** Workflow filename used for promotion dispatch (default: 'release-deliver-candidate.yml'). */
   promoteWorkflow?: string;
   /** Workflow filename used for smoke verification dispatch (default: 'release-public-canary.yml'). */
@@ -365,6 +367,18 @@ export interface ReleaseReliabilityConfig {
   repository?: string;
   /** Repo-agnostic workflow -> (operation, track, channel) mapping rules. */
   workflowMappings?: ReleaseReliabilityWorkflowMapping[];
+  /** Minimum completed executions before reporting ok healthState. */
+  minSampleSize?: number;
+  /** Hours before lastSyncedAt is considered stale. */
+  staleAfterHours?: number;
+  /** Default maximum runs fetched per sync. */
+  maxSyncRuns?: number;
+  /** Maximum failed-attempt job detail API fetches per sync. */
+  maxJobDetailFetches?: number;
+  /** Scope for Change Failure Rate ('production' | 'all'). */
+  cfrScope?: 'production' | 'all';
+  /** Job names eligible for targeted rerun. */
+  eligibleRerunJobs?: string[];
 }
 
 export interface ReleaseConfig {

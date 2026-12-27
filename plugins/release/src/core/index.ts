@@ -35,5 +35,8 @@ export * from './reliability-db.js';
 export * from './reliability-analytics.js';
 export * from './reliability-sync.js';
 
+// Repo-agnostic Release Settings store
+export * from './settings-store.js';
+
 // Independent Marketplace Registry publisher (`--target plugin:<id>` / `adapter:<id>`)
 export * from './marketplace-publisher.js';

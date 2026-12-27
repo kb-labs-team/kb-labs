@@ -1428,6 +1428,40 @@ export const manifest = {
         },
         timeoutMs: 120000,
       },
+      // GET /settings
+      {
+        method: 'GET',
+        path: RELEASE_ROUTES.SETTINGS,
+        handler: './rest/handlers/settings-get-handler.js#default',
+        output: {
+          zod: '@kb-labs/release/contracts#ReleaseSettingsResponseSchema',
+        },
+      },
+      // PUT /settings
+      {
+        method: 'PUT',
+        path: RELEASE_ROUTES.SETTINGS,
+        handler: './rest/handlers/settings-save-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#ReleaseSettingsSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#ReleaseSettingsResponseSchema',
+        },
+      },
+      // POST /settings/discover-workflows
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.SETTINGS_DISCOVER_WORKFLOWS,
+        handler: './rest/handlers/settings-discover-workflows-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#DiscoverWorkflowsRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#DiscoverWorkflowsResponseSchema',
+        },
+        timeoutMs: 60000,
+      },
     ],
   },
 
@@ -1436,23 +1470,91 @@ export const manifest = {
     version: 2 as const,
     remoteName: 'releasePlugin',
     navigation: { section: 'delivery' as const },
+    panel: { entry: './NavigationPanel' },
     pages: [
       {
         id: 'release.overview',
-        title: 'Release',
+        title: 'Overview',
         icon: 'RocketOutlined',
         route: '/p/release',
         entry: './ReleasePage',
         order: 1,
       },
+      {
+        id: 'release.versions',
+        title: 'Versions',
+        icon: 'TagsOutlined',
+        route: '/p/release/versions',
+        entry: './VersionsPage',
+        order: 2,
+      },
+      {
+        id: 'release.reliability',
+        title: 'Reliability',
+        icon: 'LineChartOutlined',
+        route: '/p/release/reliability',
+        entry: './ReliabilityPage',
+        order: 3,
+      },
+      {
+        id: 'release.prepare',
+        title: 'Prepare',
+        icon: 'PlayCircleOutlined',
+        route: '/p/release/prepare',
+        entry: './PreparePage',
+        order: 4,
+      },
+      {
+        id: 'release.settings',
+        title: 'Settings',
+        icon: 'SettingOutlined',
+        route: '/p/release/settings',
+        entry: './SettingsPage',
+        order: 5,
+      },
     ],
     menus: [
       {
         id: 'release',
-        label: 'Release',
+        label: 'Releases',
         icon: 'RocketOutlined',
         target: 'release.overview',
         order: 60,
+      },
+      {
+        id: 'release.overview',
+        label: 'Overview',
+        parentId: 'release',
+        target: 'release.overview',
+        order: 1,
+      },
+      {
+        id: 'release.versions',
+        label: 'Versions',
+        parentId: 'release',
+        target: 'release.versions',
+        order: 2,
+      },
+      {
+        id: 'release.reliability',
+        label: 'Reliability',
+        parentId: 'release',
+        target: 'release.reliability',
+        order: 3,
+      },
+      {
+        id: 'release.prepare',
+        label: 'Prepare',
+        parentId: 'release',
+        target: 'release.prepare',
+        order: 4,
+      },
+      {
+        id: 'release.settings',
+        label: 'Settings',
+        parentId: 'release',
+        target: 'release.settings',
+        order: 5,
       },
     ],
   },

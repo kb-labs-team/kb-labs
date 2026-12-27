@@ -131,6 +131,12 @@ export const RELEASE_ROUTES = {
   RELIABILITY: '/reliability',
   /** POST /reliability/sync - Sync local & GitHub Actions attempt-level execution ledger */
   RELIABILITY_SYNC: '/reliability/sync',
+
+  // === Settings ===
+  /** GET / PUT /settings - Read or persist repo-agnostic release settings */
+  SETTINGS: '/settings',
+  /** POST /settings/discover-workflows - Discover GitHub Actions workflows with suggestions */
+  SETTINGS_DISCOVER_WORKFLOWS: '/settings/discover-workflows',
 } as const;
 
 /**
@@ -175,6 +181,8 @@ export const RELEASE_FULL_ROUTES = {
   RUNS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RUNS}`,
   RELIABILITY: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RELIABILITY}`,
   RELIABILITY_SYNC: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RELIABILITY_SYNC}`,
+  SETTINGS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.SETTINGS}`,
+  SETTINGS_DISCOVER_WORKFLOWS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.SETTINGS_DISCOVER_WORKFLOWS}`,
 } as const;
 
 /**

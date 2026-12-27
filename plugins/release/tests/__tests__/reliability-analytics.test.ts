@@ -175,6 +175,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     const res = computeReliabilityAnalytics({
       storageStatus: 'available',
       window: '30d',
+      cfrScope: 'all',
       executions,
       attempts,
       events: [],
@@ -329,5 +330,126 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
         recoveredOnLaterAttempt: false,
       }).failureClass,
     ).toBe('unknown');
+  });
+
+  // case: S-462.3
+  it('scopes changeFailureRate to production executions by default and supports all scope', () => {
+    const now = new Date('2026-12-27T12:00:00.000Z');
+    const executions: ReleaseExecutionRecord[] = [
+      // Production: promote success, publish stable failure (1/2 = 0.5)
+      makeExecution({ executionId: 'prod-1', operation: 'promote', channel: 'stable', finalOutcome: 'success', firstAttemptOutcome: 'success' }),
+      makeExecution({ executionId: 'prod-2', operation: 'publish', channel: 'stable', finalOutcome: 'failure', firstAttemptOutcome: 'failure' }),
+      // Non-production: canary publish failure, verify failure, smoke success
+      makeExecution({ executionId: 'non-1', operation: 'publish', channel: 'canary', finalOutcome: 'failure', firstAttemptOutcome: 'failure' }),
+      makeExecution({ executionId: 'non-2', operation: 'verify', channel: 'unknown', finalOutcome: 'failure', firstAttemptOutcome: 'failure' }),
+      makeExecution({ executionId: 'non-3', operation: 'smoke', channel: 'canary', finalOutcome: 'success', firstAttemptOutcome: 'success' }),
+    ];
+
+    const prodRes = computeReliabilityAnalytics({
+      storageStatus: 'available',
+      window: '30d',
+      executions,
+      attempts: [],
+      events: [],
+      lastSyncedAt: now.toISOString(),
+      now,
+    });
+    expect(prodRes.cfrScope).toBe('production');
+    expect(prodRes.metrics?.changeFailureRate).toEqual({
+      value: 0.5,
+      numerator: 1,
+      denominator: 2,
+    });
+
+    const allRes = computeReliabilityAnalytics({
+      storageStatus: 'available',
+      window: '30d',
+      cfrScope: 'all',
+      executions,
+      attempts: [],
+      events: [],
+      lastSyncedAt: now.toISOString(),
+      now,
+    });
+    expect(allRes.cfrScope).toBe('all');
+    expect(allRes.metrics?.changeFailureRate).toEqual({
+      value: 3 / 5,
+      numerator: 3,
+      denominator: 5,
+    });
+  });
+
+  // case: S-462.3
+  it('computes honest healthTone thresholds from sampleSize, firstPass, and effective success rates', () => {
+    const now = new Date('2026-12-27T12:00:00.000Z');
+    const makeBatch = (count: number, firstOk: number, finalOk: number) =>
+      Array.from({ length: count }, (_, idx) =>
+        makeExecution({
+          executionId: `ht-${idx}`,
+          firstAttemptOutcome: idx < firstOk ? 'success' : 'failure',
+          finalOutcome: idx < finalOk ? 'success' : 'failure',
+          recoveredOnRetry: idx >= firstOk && idx < finalOk,
+        }),
+      );
+
+    expect(
+      computeReliabilityAnalytics({
+        storageStatus: 'available',
+        window: '30d',
+        executions: makeBatch(4, 4, 4),
+        attempts: [],
+        events: [],
+        lastSyncedAt: now.toISOString(),
+        now,
+      }).healthTone,
+    ).toBe('muted');
+
+    expect(
+      computeReliabilityAnalytics({
+        storageStatus: 'available',
+        window: '30d',
+        executions: makeBatch(10, 4, 9),
+        attempts: [],
+        events: [],
+        lastSyncedAt: now.toISOString(),
+        now,
+      }).healthTone,
+    ).toBe('error');
+
+    expect(
+      computeReliabilityAnalytics({
+        storageStatus: 'available',
+        window: '30d',
+        executions: makeBatch(10, 8, 6),
+        attempts: [],
+        events: [],
+        lastSyncedAt: now.toISOString(),
+        now,
+      }).healthTone,
+    ).toBe('error');
+
+    expect(
+      computeReliabilityAnalytics({
+        storageStatus: 'available',
+        window: '30d',
+        executions: makeBatch(10, 7, 9),
+        attempts: [],
+        events: [],
+        lastSyncedAt: now.toISOString(),
+        now,
+      }).healthTone,
+    ).toBe('warning');
+
+    expect(
+      computeReliabilityAnalytics({
+        storageStatus: 'available',
+        window: '30d',
+        executions: makeBatch(10, 9, 9),
+        attempts: [],
+        events: [],
+        lastSyncedAt: now.toISOString(),
+        now,
+      }).healthTone,
+    ).toBe('success');
   });
 });

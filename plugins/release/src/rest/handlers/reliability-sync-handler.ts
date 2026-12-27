@@ -10,6 +10,10 @@ import {
   type ReliabilitySyncResponse,
 } from '../../contracts/index.js';
 import { syncReleaseReliability } from '../../core/reliability-sync.js';
+import {
+  resolveEffectiveReleaseSettings,
+  toReleaseConfigOverlay,
+} from '../../core/settings-store.js';
 import { assertNoCredentialFields } from '../../core/train/index.js';
 import type { ReleaseConfig } from '../../core/types.js';
 
@@ -19,15 +23,22 @@ export default defineHandler({
       assertNoCredentialFields(input.body);
       const cwd = ctx.cwd ?? process.cwd();
       const repoRoot = await findRepoRoot(cwd);
+      const rawBody = input.body as { limit?: unknown } | undefined;
       const body = ReliabilitySyncRequestSchema.parse(input.body ?? {});
       const config = await useConfig<ReleaseConfig>().catch(() => undefined);
+      const effective = resolveEffectiveReleaseSettings(repoRoot, config);
+      const effectiveConfig = toReleaseConfigOverlay(effective.settings, config);
+      const limit =
+        rawBody !== null && typeof rawBody === 'object' && rawBody.limit !== undefined
+          ? body.limit
+          : effective.settings.reliability.maxSyncRuns;
 
       return await syncReleaseReliability(
         {
           repo: body.repo,
           scope: body.scope,
-          limit: body.limit,
-          config,
+          limit,
+          config: effectiveConfig,
         },
         { repoRoot },
       );

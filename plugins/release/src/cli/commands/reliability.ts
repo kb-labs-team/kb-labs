@@ -21,6 +21,10 @@ import {
 import { computeReliabilityAnalytics } from '../../core/reliability-analytics.js';
 import { listReliabilityLedger } from '../../core/reliability-db.js';
 import { resolveReliabilityRepo, syncReleaseReliability } from '../../core/reliability-sync.js';
+import {
+  resolveEffectiveReleaseSettings,
+  toReleaseConfigOverlay,
+} from '../../core/settings-store.js';
 import type { ReleaseConfig } from '../../core/types.js';
 import { findRepoRoot } from '../../shared/utils.js';
 
@@ -55,6 +59,8 @@ export default defineCommand({
       const { flags } = input;
       const repoRoot = await findRepoRoot(ctx.cwd || process.cwd());
       const config = await useConfig<ReleaseConfig>().catch(() => undefined);
+      const effective = resolveEffectiveReleaseSettings(repoRoot, config);
+      const effectiveConfig = toReleaseConfigOverlay(effective.settings, config);
       const query = ReliabilityQuerySchema.parse({
         window: flags.window ?? '30d',
         channel: flags.channel,
@@ -70,8 +76,8 @@ export default defineCommand({
           {
             repo: flags.repo,
             scope: query.scope,
-            limit: query.limit ?? 60,
-            config,
+            limit: query.limit ?? effective.settings.reliability.maxSyncRuns,
+            config: effectiveConfig,
           },
           { repoRoot },
         );
@@ -81,7 +87,7 @@ export default defineCommand({
       const repo = await resolveReliabilityRepo({
         repoRoot,
         explicitRepo: flags.repo,
-        config,
+        config: effectiveConfig,
       });
       const ledger = await listReliabilityLedger(
         { repoRoot },
@@ -99,6 +105,9 @@ export default defineCommand({
         channel: query.channel,
         operation: query.operation,
         track: query.track,
+        cfrScope: effective.settings.reliability.cfrScope,
+        minSampleSize: effective.settings.reliability.minSampleSize,
+        staleAfterMs: effective.settings.reliability.staleAfterHours * 60 * 60 * 1000,
         limit: query.limit,
       });
 

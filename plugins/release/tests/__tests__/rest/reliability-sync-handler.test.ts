@@ -61,9 +61,23 @@ describe('POST /reliability/sync handler (S-461.2, S-461.4)', () => {
     await expect(
       reliabilitySyncHandler.execute(
         ctx as never,
+        { body: { repo: 'acme/demo', githubToken: 'redacted-test-value' } } as never,
+      ),
+    ).rejects.toThrow(/githubToken/i);
+
+    await expect(
+      reliabilitySyncHandler.execute(
+        ctx as never,
         { body: { repo: 'acme/demo', npm_token: 'redacted-test-value' } } as never,
       ),
     ).rejects.toThrow(/npm_token/i);
+
+    await expect(
+      reliabilitySyncHandler.execute(
+        ctx as never,
+        { body: { repo: 'acme/demo', npmToken: 'redacted-test-value' } } as never,
+      ),
+    ).rejects.toThrow(/npmToken/i);
 
     await expect(
       reliabilitySyncHandler.execute(

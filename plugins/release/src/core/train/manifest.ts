@@ -278,7 +278,7 @@ export function createRollbackReceipt(params: {
 // ── Credential hygiene ──────────────────────────────────────────────────────
 
 const FORBIDDEN_CREDENTIAL_KEY_RE =
-  /^(npm_token|node_auth_token|github_token|gh_token|auth_?token|access_?token|api_?key|secret|password|private_?key|authorization|bearer|otp)$/i;
+  /^(npm_?token|node_?auth_?token|github_?token|gh_?token|auth_?token|access_?token|api_?key|private_?key|secret|password|authorization|bearer|otp)$/i;
 
 const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
   /ghp_[A-Za-z0-9]{20,}/g,

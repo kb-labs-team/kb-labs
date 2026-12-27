@@ -12,6 +12,7 @@ import type {
 } from '../../contracts/index.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import semver from 'semver';
 import { resolveScopePath } from '../../shared/utils';
 import { resolveScopeCurrentVersion } from './resolve-scope-version.js';
 
@@ -231,21 +232,28 @@ function calculateSuggestedBump(commits: GitCommit[]): 'major' | 'minor' | 'patc
 }
 
 /**
- * Bump semver version
+ * Bump semver version safely without ever emitting NaN.
+ * Handles prefixed and prerelease tags such as `platform-v2.121.0-rc.1`.
  */
-function bumpVersion(version: string, bump: 'major' | 'minor' | 'patch'): string {
-  const parts = version.split('.').map((v) => parseInt(v, 10));
-  const [major = 0, minor = 0, patch = 0] = parts;
+function bumpVersion(
+  version: string,
+  bump: 'major' | 'minor' | 'patch',
+): string | undefined {
+  const trimmed = version.trim();
+  const direct = semver.parse(trimmed);
+  const match = direct ? null : /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(trimmed);
+  const parsed = direct ?? (match?.[1] ? semver.parse(match[1]) : null);
+  if (!parsed) {
+    return undefined;
+  }
 
   switch (bump) {
     case 'major':
-      return `${major + 1}.0.0`;
+      return `${parsed.major + 1}.0.0`;
     case 'minor':
-      return `${major}.${minor + 1}.0`;
+      return `${parsed.major}.${parsed.minor + 1}.0`;
     case 'patch':
-      return `${major}.${minor}.${patch + 1}`;
-    default:
-      return version;
+      return `${parsed.major}.${parsed.minor}.${parsed.patch + 1}`;
   }
 }
 

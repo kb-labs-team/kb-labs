@@ -166,5 +166,6 @@ describe('ReleaseExecutionDrawer (S-461.5)', () => {
     expect(html).toContain('Retry attempt #2 started');
     expect(html).toContain('kb release reliability --window 30d --channel canary --operation publish');
     expect(html).toContain('abcdef1');
+    expect(html).toContain('Commit SHA');
   });
 });

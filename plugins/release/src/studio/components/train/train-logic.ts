@@ -33,12 +33,12 @@ export interface TrainStepDefinition {
 }
 
 export const TRAIN_STEPS: readonly TrainStepDefinition[] = [
-  { key: 'scope', index: 0, title: 'Scope & channel', description: 'Channel, version, and extensions' },
-  { key: 'plan', index: 1, title: 'Artifact plan', description: 'Tracks and compatibility toggles' },
-  { key: 'changelog', index: 2, title: 'Changelog & matrix', description: 'Notes and compatibility check' },
-  { key: 'rehearsal', index: 3, title: 'Rehearsal', description: 'Safe dry-run with zero mutations' },
-  { key: 'approval', index: 4, title: 'Approval', description: 'Confirm and choose execution mode' },
-  { key: 'execution', index: 5, title: 'Execution', description: 'Live progress, resume, and rollback' },
+  { key: 'scope', index: 0, title: 'Scope', description: 'Channel, version, and extensions' },
+  { key: 'plan', index: 1, title: 'Plan', description: 'Tracks and compatibility toggles' },
+  { key: 'changelog', index: 2, title: 'Changelog', description: 'Notes and compatibility check' },
+  { key: 'rehearsal', index: 3, title: 'Dry run', description: 'Safe dry-run with zero mutations' },
+  { key: 'approval', index: 4, title: 'Approve', description: 'Confirm and choose execution mode' },
+  { key: 'execution', index: 5, title: 'Execute', description: 'Live progress, resume, and rollback' },
 ] as const;
 
 export const TRAIN_STEP_INDEX: Record<TrainStepKey, number> = {

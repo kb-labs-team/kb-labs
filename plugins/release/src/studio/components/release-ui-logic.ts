@@ -17,7 +17,7 @@ import type {
   TrainStatusResponse,
 } from '../../contracts/index.js';
 
-export type ReleasePageTab = 'overview' | 'versions' | 'reliability' | 'prepare';
+export type ReleasePageTab = 'overview' | 'versions' | 'reliability' | 'prepare' | 'settings';
 export type TimelineChannelFilter = 'all' | 'stable' | 'canary' | 'other';
 export type ReleaseCompatibility = 'compatible' | 'breaking-migration' | 'unknown';
 
@@ -115,7 +115,50 @@ export function resolveReleaseTab(tabParam: string | null | undefined): ReleaseP
   if (tabParam === 'prepare' || tabParam === 'flow') {
     return 'prepare';
   }
+  if (tabParam === 'settings') {
+    return 'settings';
+  }
   return 'overview';
+}
+
+export function resolveLatestChannelRecord(
+  versions: readonly PublishedVersionRecord[] | undefined,
+  channels: readonly ChannelPointerRecord[] | undefined,
+  channel: 'stable' | 'canary',
+): PublishedVersionRecord | undefined {
+  const list = versions ?? [];
+  const pointer = (channels ?? []).find((c) => c.channel === channel);
+  if (pointer) {
+    const matched = list.find(
+      (v) => normalizeVersionKey(v.version) === normalizeVersionKey(pointer.currentVersion),
+    );
+    if (matched) {
+      return matched;
+    }
+  }
+  const byChannel = list.filter((v) => v.channel === channel);
+  if (byChannel.length === 0) {
+    return undefined;
+  }
+  return [...byChannel].sort((a, b) => {
+    const ta = Date.parse(a.publishedAt || '') || 0;
+    const tb = Date.parse(b.publishedAt || '') || 0;
+    return tb - ta;
+  })[0];
+}
+
+export function formatHistoryRowLabel(
+  entry: Pick<ReleaseHistoryItem, 'id' | 'version' | 'stage'>,
+  unversionedFallback: string,
+): string {
+  if (entry.version) {
+    return formatVersionDisplay(entry.version);
+  }
+  const shortId = entry.id
+    .replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}-\d{2})-\d{2}Z$/i, '$1 $2')
+    .replace(/_/g, ' ')
+    .slice(0, 16);
+  return shortId ? `${unversionedFallback} · ${shortId}` : unversionedFallback;
 }
 
 export function formatArtifactLabels(
@@ -199,9 +242,7 @@ export function deriveChannelSlots(input: {
 
   // ── Production (stable) ────────────────────────────────────────────────────
   const stablePointer = channels.find((c) => c.channel === 'stable');
-  const stableVersionRecord = stablePointer
-    ? versions.find((v) => normalizeVersionKey(v.version) === normalizeVersionKey(stablePointer.currentVersion))
-    : versions.find((v) => v.channel === 'stable');
+  const stableVersionRecord = resolveLatestChannelRecord(versions, channels, 'stable');
   const stableHistory = history.find((r) => r.channel === 'stable');
 
   const productionSlot: ChannelSlot = (() => {
@@ -214,7 +255,7 @@ export function deriveChannelSlots(input: {
             ? 'error'
             : smoke === 'pending'
               ? 'warning'
-              : 'default';
+              : 'success';
       const statusKey: ChannelSlot['statusKey'] =
         smoke === 'passed'
           ? 'smokePassed'
@@ -285,9 +326,7 @@ export function deriveChannelSlots(input: {
 
   // ── Canary ─────────────────────────────────────────────────────────────────
   const canaryPointer = channels.find((c) => c.channel === 'canary');
-  const canaryVersionRecord = canaryPointer
-    ? versions.find((v) => normalizeVersionKey(v.version) === normalizeVersionKey(canaryPointer.currentVersion))
-    : versions.find((v) => v.channel === 'canary');
+  const canaryVersionRecord = resolveLatestChannelRecord(versions, channels, 'canary');
   const canaryHistory = history.find((r) => r.channel === 'canary');
 
   const canarySlot: ChannelSlot = (() => {

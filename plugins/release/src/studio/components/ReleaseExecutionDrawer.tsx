@@ -9,7 +9,6 @@ import {
   UIAccordion,
   UIAlert,
   UICodeBlock,
-  UICopyButton,
   UIDrawer,
   UIEmptyState,
   UIKeyValueList,
@@ -23,6 +22,8 @@ import type { ReliabilityExecutionDetail } from '../../contracts/schema/reliabil
 import {
   buildReliabilityCliCommand,
   failureClassTagVariant,
+  formatAttemptRunUrl,
+  localizeReliabilityEvent,
   outcomeTone,
 } from './reliability-logic';
 import { formatReleaseDuration, formatVersionDisplay } from './release-ui-logic';
@@ -112,12 +113,12 @@ export function ReleaseExecutionDrawer({
       {
         key: 'operation',
         label: t('reliability.col.operation', undefined, 'Operation'),
-        value: execution.operation,
+        value: t(`reliability.operation.${execution.operation}`, undefined, execution.operation),
       },
       {
         key: 'track',
         label: t('reliability.col.track', undefined, 'Track'),
-        value: execution.track,
+        value: t(`reliability.track.${execution.track}`, undefined, execution.track),
       },
     ];
     if (execution.commitSha) {
@@ -144,7 +145,13 @@ export function ReleaseExecutionDrawer({
       open={open && Boolean(execution)}
       onClose={onClose}
       placement="right"
-      width={620}
+      width={560}
+      rootClassName="kb-rel-drawer-clamped"
+      styles={{
+        content: { background: 'var(--bg-primary)' },
+        header: { background: 'var(--bg-primary)' },
+        body: { background: 'var(--bg-primary)' },
+      }}
       mobileBottomSheet
       snapPoints={[0.72, 0.94]}
       title={title}
@@ -222,11 +229,14 @@ export function ReleaseExecutionDrawer({
                     )}
                     <div className="kb-rel-attempt-foot">
                       <UITimestamp value={att.startedAt} mode="datetime" />
-                      {att.runUrl && (
-                        <a href={att.runUrl} target="_blank" rel="noreferrer" className="kb-rel-link">
-                          {t('drawer.openRun', undefined, 'Workflow run')} ↗
-                        </a>
-                      )}
+                      {(() => {
+                        const attUrl = formatAttemptRunUrl(att);
+                        return attUrl ? (
+                          <a href={attUrl} target="_blank" rel="noreferrer" className="kb-rel-link">
+                            {t('drawer.openRun', undefined, 'Open in GitHub Actions')} ↗
+                          </a>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
                 ))}
@@ -245,7 +255,7 @@ export function ReleaseExecutionDrawer({
                     <span className="kb-rel-event-time">
                       <UITimestamp value={evt.occurredAt} mode="relative" />
                     </span>
-                    <span className="kb-rel-event-summary">{evt.summary}</span>
+                    <span className="kb-rel-event-summary">{localizeReliabilityEvent(evt, t)}</span>
                   </li>
                 ))}
               </ul>
@@ -272,14 +282,6 @@ export function ReleaseExecutionDrawer({
                   children: (
                     <div className="kb-rel-drawer-body">
                       <UIKeyValueList columns={2} items={techItems} />
-                      {execution.commitSha && (
-                        <div className="kb-rel-sha-row">
-                          <span className="kb-rel-mono" title={execution.commitSha}>
-                            {formatShortSha(execution.commitSha, 7)}
-                          </span>
-                          <UICopyButton value={execution.commitSha} size="small" />
-                        </div>
-                      )}
                       <UICodeBlock
                         title={t('drawer.tech.cliTitle', undefined, 'CLI command')}
                         language="bash"

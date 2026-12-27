@@ -2,13 +2,14 @@
  * Reliability tab — honest, calm release reliability analytics:
  *   - UIFilterBar (window 7d/30d/90d, channel/operation/track filters, quiet Sync action)
  *   - Honest storage/sample-size/stale notices (no fabricated zeros, no composite score)
- *   - 4-item UIMetricStrip with explicit denominators (n) and prior-window delta hints
- *   - Per-(operation × track) UITable with mobileCardRender
- *   - Failure Taxonomy distribution via UIChartCard + useChartColors()
+ *   - Responsive 4-col / 2×2 KPI grid (zero orphan dividers) with denominators & deltas
+ *   - Explicit CFR scope (`Production only` / `All runs`) + clean Rollbacks copy
+ *   - Interactive click-to-filter on matrix rows and Failure Taxonomy bars
  *   - Recent executions capped at 6 + "Show all (N)" opening ReleaseExecutionDrawer
  */
 
 import * as React from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   MEDIA_QUERIES,
   UIAlert,
@@ -18,7 +19,6 @@ import {
   UIErrorState,
   UIFilterBar,
   UIIcon,
-  UIMetricStrip,
   UISegmented,
   UISelect,
   UISkeleton,
@@ -28,12 +28,10 @@ import {
   UITimestamp,
   formatErrorMessage,
   useAsyncAction,
-  useChartColors,
   useData,
   useMediaQuery,
   useMutateData,
   usePluginI18n,
-  type UIMetricStripItem,
   type UITableColumn,
 } from '@kb-labs/sdk/studio';
 import type {
@@ -50,10 +48,12 @@ import type {
   ReleaseTrack,
 } from '../../contracts/schema/reliability.schema.js';
 import {
+  failureClassBarColor,
   failureClassTagVariant,
   formatDeltaBadge,
   formatRatePercent,
   formatRateWithDenominator,
+  formatRollbackSummary,
   outcomeTone,
 } from './reliability-logic';
 import { ReleaseExecutionDrawer } from './ReleaseExecutionDrawer';
@@ -89,15 +89,26 @@ const TRACKS: ReleaseTrack[] = [
 
 const CHANNELS: ReliabilityChannel[] = ['stable', 'canary', 'rc', 'candidate'];
 
+type KpiTone = 'default' | 'success' | 'warning' | 'error' | 'muted';
+
+interface KpiItem {
+  key: string;
+  label: string;
+  value: string;
+  tone: KpiTone;
+  hint?: string;
+}
+
 export function ReliabilityTab() {
   const { t, locale } = usePluginI18n('@kb-labs/release');
+  const navigate = useNavigate();
   const isMobile = useMediaQuery(MEDIA_QUERIES.mobile, false);
-  const palette = useChartColors();
 
   const [windowRange, setWindowRange] = React.useState<ReliabilityWindow>('30d');
   const [channel, setChannel] = React.useState<ReliabilityChannel | undefined>(undefined);
   const [operation, setOperation] = React.useState<ReleaseOperation | undefined>(undefined);
   const [track, setTrack] = React.useState<ReleaseTrack | undefined>(undefined);
+  const [failureClassFilter, setFailureClassFilter] = React.useState<ReleaseFailureClass | undefined>(undefined);
   const [showAllExecutions, setShowAllExecutions] = React.useState(false);
   const [selectedExecution, setSelectedExecution] = React.useState<ReliabilityExecutionDetail | null>(null);
 
@@ -207,15 +218,52 @@ export function ReliabilityTab() {
     [t],
   );
 
-  const activeFilterCount = Number(Boolean(channel)) + Number(Boolean(operation)) + Number(Boolean(track));
+  const channelLabel = React.useCallback(
+    (ch: ReliabilityChannel) => {
+      const fallbacks: Record<ReliabilityChannel, string> = {
+        stable: 'Stable',
+        canary: 'Canary',
+        rc: 'RC',
+        candidate: 'Candidate',
+        unknown: 'Other',
+      };
+      return t(`versions.channel.${ch}`, undefined, fallbacks[ch]);
+    },
+    [t],
+  );
+
+  const activeFilterCount =
+    Number(Boolean(channel)) +
+    Number(Boolean(operation)) +
+    Number(Boolean(track)) +
+    Number(Boolean(failureClassFilter));
+
   const resetFilters = () => {
     setChannel(undefined);
     setOperation(undefined);
     setTrack(undefined);
+    setFailureClassFilter(undefined);
     setShowAllExecutions(false);
   };
 
-  const metricsItems = React.useMemo<UIMetricStripItem[]>(() => {
+  const handleMatrixRowClick = (row: ReliabilityMatrixRow) => {
+    const isSame = operation === row.operation && track === row.track;
+    if (isSame) {
+      setOperation(undefined);
+      setTrack(undefined);
+    } else {
+      setOperation(row.operation);
+      setTrack(row.track);
+    }
+    setShowAllExecutions(false);
+  };
+
+  const handleTaxonomyClick = (fc: ReleaseFailureClass) => {
+    setFailureClassFilter((prev) => (prev === fc ? undefined : fc));
+    setShowAllExecutions(false);
+  };
+
+  const metricsItems = React.useMemo<KpiItem[]>(() => {
     const m = data?.metrics;
     const d = data?.deltas;
     if (!m) {
@@ -241,9 +289,9 @@ export function ReliabilityTab() {
         tone:
           m.firstPassSuccessRate.value === null
             ? 'muted'
-            : m.firstPassSuccessRate.value >= 0.9
+            : m.firstPassSuccessRate.value >= 0.85
               ? 'success'
-              : m.firstPassSuccessRate.value >= 0.7
+              : m.firstPassSuccessRate.value >= 0.5
                 ? 'warning'
                 : 'error',
         hint: [formatRateWithDenominator(m.firstPassSuccessRate), firstDelta ? `Δ ${firstDelta}` : null]
@@ -257,9 +305,9 @@ export function ReliabilityTab() {
         tone:
           m.effectiveSuccessRate.value === null
             ? 'muted'
-            : m.effectiveSuccessRate.value >= 0.95
+            : m.effectiveSuccessRate.value >= 0.85
               ? 'success'
-              : m.effectiveSuccessRate.value >= 0.8
+              : m.effectiveSuccessRate.value >= 0.7
                 ? 'warning'
                 : 'error',
         hint: [formatRateWithDenominator(m.effectiveSuccessRate), effDelta ? `Δ ${effDelta}` : null]
@@ -269,9 +317,11 @@ export function ReliabilityTab() {
       {
         key: 'retry',
         label: t('reliability.metric.retryRecovery', undefined, 'Retry recovery'),
-        value: formatRateWithDenominator(m.retryRecoveryRate),
+        value: formatRatePercent(m.retryRecoveryRate),
         tone: m.retryRecoveryRate.value === null ? 'muted' : 'default',
-        hint: retryDelta ? `Δ ${retryDelta}` : undefined,
+        hint: [formatRateWithDenominator(m.retryRecoveryRate), retryDelta ? `Δ ${retryDelta}` : null]
+          .filter(Boolean)
+          .join(' · '),
       },
       {
         key: 'duration',
@@ -290,24 +340,27 @@ export function ReliabilityTab() {
       key: 'operation',
       title: t('reliability.col.operation', undefined, 'Operation'),
       dataIndex: 'operation',
+      width: 120,
       render: (op: ReleaseOperation) => operationLabel(op),
     },
     {
       key: 'track',
       title: t('reliability.col.track', undefined, 'Track'),
       dataIndex: 'track',
+      width: 140,
       render: (tr: ReleaseTrack) => <UITag>{trackLabel(tr)}</UITag>,
     },
     {
       key: 'sampleSize',
       title: t('reliability.col.runs', undefined, 'Runs'),
       dataIndex: 'sampleSize',
-      width: 72,
+      width: 68,
       render: (n: number) => <span className="kb-rel-mono">{n}</span>,
     },
     {
       key: 'firstPass',
       title: t('reliability.col.firstPass', undefined, 'First-pass'),
+      width: 112,
       render: (_, row) => (
         <span className="kb-rel-mono">{formatRateWithDenominator(row.firstPassSuccessRate)}</span>
       ),
@@ -315,6 +368,7 @@ export function ReliabilityTab() {
     {
       key: 'effective',
       title: t('reliability.col.effective', undefined, 'Effective'),
+      width: 112,
       render: (_, row) => (
         <span className="kb-rel-mono">{formatRateWithDenominator(row.effectiveSuccessRate)}</span>
       ),
@@ -323,12 +377,13 @@ export function ReliabilityTab() {
       key: 'recovered',
       title: t('reliability.col.recovered', undefined, 'Recovered'),
       dataIndex: 'recoveredCount',
-      width: 96,
+      width: 84,
       render: (n: number) => <span className="kb-rel-mono">{n}</span>,
     },
     {
       key: 'duration',
       title: t('reliability.col.medianP95', undefined, 'Median / p95'),
+      width: 140,
       render: (_, row) => (
         <span className="kb-rel-mono">
           {formatReleaseDuration(row.medianMs, locale)} / {formatReleaseDuration(row.p95Ms, locale)}
@@ -338,6 +393,7 @@ export function ReliabilityTab() {
     {
       key: 'topFailure',
       title: t('reliability.col.topFailure', undefined, 'Top failure'),
+      width: 156,
       render: (_, row) =>
         row.topFailureClass ? (
           <UITag variant={failureClassTagVariant(row.topFailureClass)}>
@@ -350,10 +406,27 @@ export function ReliabilityTab() {
   ];
 
   const taxonomy: FailureTaxonomyItem[] = data?.failureTaxonomy ?? [];
-  const executions: ReliabilityExecutionDetail[] = data?.executions ?? [];
+  const allExecutions: ReliabilityExecutionDetail[] = data?.executions ?? [];
+  const executions = React.useMemo(
+    () =>
+      failureClassFilter
+        ? allExecutions.filter(
+            (exec) =>
+              exec.failureClass === failureClassFilter ||
+              exec.attempts.some((att) => att.failureClass === failureClassFilter),
+          )
+        : allExecutions,
+    [allExecutions, failureClassFilter],
+  );
   const visibleExecutions = showAllExecutions
     ? executions
     : executions.slice(0, DEFAULT_VISIBLE_EXECUTIONS);
+
+  const cfrScopeValue = data?.cfrScope ?? 'production';
+  const cfrScopeLabel =
+    cfrScopeValue === 'all'
+      ? t('reliability.cfrScope.all', undefined, 'All runs')
+      : t('reliability.cfrScope.production', undefined, 'Production only');
 
   const filterBar = (
     <UIFilterBar
@@ -377,31 +450,40 @@ export function ReliabilityTab() {
           <UISelect
             allowClear
             size="small"
-            style={{ minWidth: 120 }}
+            style={{ minWidth: 132 }}
             placeholder={t('reliability.filter.channel', undefined, 'Channel')}
             value={channel}
-            onChange={(val) => setChannel((val as ReliabilityChannel) || undefined)}
+            onChange={(val) => {
+              setChannel((val as ReliabilityChannel) || undefined);
+              setShowAllExecutions(false);
+            }}
             options={CHANNELS.map((c) => ({
-              label: c === 'stable' ? 'Stable' : c === 'canary' ? 'Canary' : c === 'rc' ? 'RC' : 'Candidate',
+              label: channelLabel(c),
               value: c,
             }))}
           />
           <UISelect
             allowClear
             size="small"
-            style={{ minWidth: 130 }}
+            style={{ minWidth: 148 }}
             placeholder={t('reliability.filter.operation', undefined, 'Operation')}
             value={operation}
-            onChange={(val) => setOperation((val as ReleaseOperation) || undefined)}
+            onChange={(val) => {
+              setOperation((val as ReleaseOperation) || undefined);
+              setShowAllExecutions(false);
+            }}
             options={OPERATIONS.map((op) => ({ label: operationLabel(op), value: op }))}
           />
           <UISelect
             allowClear
             size="small"
-            style={{ minWidth: 120 }}
+            style={{ minWidth: 168 }}
             placeholder={t('reliability.filter.track', undefined, 'Track')}
             value={track}
-            onChange={(val) => setTrack((val as ReleaseTrack) || undefined)}
+            onChange={(val) => {
+              setTrack((val as ReleaseTrack) || undefined);
+              setShowAllExecutions(false);
+            }}
             options={TRACKS.map((tr) => ({ label: trackLabel(tr), value: tr }))}
           />
         </>
@@ -461,7 +543,17 @@ export function ReliabilityTab() {
       {filterBar}
 
       {syncAction.error && (
-        <UIAlert variant="error" showIcon message={formatErrorMessage(syncAction.error)} />
+        <UIAlert
+          variant="error"
+          showIcon
+          message={t('reliability.syncErrorTitle', undefined, 'Sync failed')}
+          description={formatErrorMessage(syncAction.error)}
+          action={
+            <UIButton size="small" onClick={() => void syncAction.run()}>
+              {t('common.retry', undefined, 'Retry')}
+            </UIButton>
+          }
+        />
       )}
 
       {/* Honest storage / sample-size / staleness banners */}
@@ -508,34 +600,63 @@ export function ReliabilityTab() {
         />
       )}
 
-      {/* 4-item UIMetricStrip */}
-      <UIMetricStrip metrics={metricsItems} loading={isLoading} />
+      {/* Responsive 4-col / 2×2 KPI grid (zero orphan dividers) */}
+      <section
+        className="kb-rel-kpi-grid"
+        aria-label={t('page.reliability.title', undefined, 'Reliability')}
+      >
+        {metricsItems.map((item) => (
+          <div key={item.key} className="kb-rel-kpi-cell" title={item.hint}>
+            <span className={`kb-rel-kpi-value${item.tone !== 'default' ? ` kb-rel-kpi-value--${item.tone}` : ''}`}>
+              {item.value}
+            </span>
+            <span className="kb-rel-kpi-label">{item.label}</span>
+            {item.hint && <span className="kb-rel-kpi-hint">{item.hint}</span>}
+          </div>
+        ))}
+      </section>
 
-      {/* Explicit denominator & rollback summary line */}
+      {/* Explicit denominator, CFR scope & clean rollback summary line */}
       {data?.metrics && (
         <div className="kb-rel-inline-meta kb-rel-approval-desc">
           <span>
             {t(
-              'reliability.denominatorsLine',
+              'reliability.denominatorsLineClean',
               {
                 n: data.metrics.sampleSize,
                 cfr: formatRateWithDenominator(data.metrics.changeFailureRate),
-                rollbacks: data.metrics.rollbackCount,
-                rollbackRate: formatRateWithDenominator(data.metrics.rollbackSuccessRate),
+                cfrScope: cfrScopeLabel,
+                rollbacks: formatRollbackSummary(
+                  data.metrics.rollbackCount,
+                  data.metrics.rollbackSuccessRate,
+                  locale,
+                ),
               },
-              `n=${data.metrics.sampleSize} · Change failure ${formatRateWithDenominator(data.metrics.changeFailureRate)} · Rollbacks ${data.metrics.rollbackCount} (${formatRateWithDenominator(data.metrics.rollbackSuccessRate)})`,
+              `n=${data.metrics.sampleSize} · Change failure ${formatRateWithDenominator(data.metrics.changeFailureRate)} (${cfrScopeLabel}) · ${formatRollbackSummary(data.metrics.rollbackCount, data.metrics.rollbackSuccessRate, locale)}`,
             )}
           </span>
-          {data.repo && <span className="kb-rel-mono">{data.repo}</span>}
+          <div className="kb-rel-header-actions">
+            {data.repo && <span className="kb-rel-mono">{data.repo}</span>}
+            <UIButton
+              variant="text"
+              size="small"
+              onClick={() => navigate('/p/release/settings')}
+            >
+              {t('reliability.configureRules', undefined, 'Configure rules')} →
+            </UIButton>
+          </div>
         </div>
       )}
 
-      {/* Per-(operation × track) UITable */}
+      {/* Per-(operation × track) UITable — click row to filter */}
       <section className="kb-rel-surface">
         <div className="kb-rel-surface-header">
           <h2 className="kb-rel-surface-title">
             {t('reliability.matrix.title', undefined, 'By operation and track')}
           </h2>
+          <span className="kb-rel-surface-count">
+            {t('reliability.clickToFilter', undefined, 'Click a row to filter')}
+          </span>
         </div>
 
         {(data?.matrix?.length ?? 0) === 0 ? (
@@ -552,8 +673,25 @@ export function ReliabilityTab() {
             dataSource={data?.matrix ?? []}
             pagination={false}
             scroll={{ x: 'max-content' }}
+            onRow={(row) => ({
+              onClick: () => handleMatrixRowClick(row),
+              className: `kb-rel-matrix-row--clickable${
+                operation === row.operation && track === row.track ? ' kb-rel-matrix-row--active' : ''
+              }`,
+            })}
             mobileCardRender={(row) => (
-              <div className="kb-rel-mobile-card">
+              <div
+                className="kb-rel-mobile-card kb-rel-matrix-row--clickable"
+                role="button"
+                tabIndex={0}
+                onClick={() => handleMatrixRowClick(row)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleMatrixRowClick(row);
+                  }
+                }}
+              >
                 <div className="kb-rel-mobile-card-top">
                   <strong>{operationLabel(row.operation)}</strong>
                   <UITag>{trackLabel(row.track)}</UITag>
@@ -576,7 +714,7 @@ export function ReliabilityTab() {
         )}
       </section>
 
-      {/* Failure Taxonomy via UIChartCard + useChartColors() */}
+      {/* Failure Taxonomy via UIChartCard with non-green semantic colors + click-to-filter */}
       <UIChartCard
         title={t('reliability.taxonomy.title', undefined, 'Failure taxonomy')}
         subtitle={t('reliability.taxonomy.subtitle', undefined, 'Deterministic root-cause classes across failed attempts')}
@@ -586,40 +724,48 @@ export function ReliabilityTab() {
         height={180}
       >
         <div className="kb-rel-taxonomy-list">
-          {taxonomy.map((item, idx) => {
-            const barColor = palette.getColor(idx);
+          {taxonomy.map((item) => {
+            const barColor = failureClassBarColor(item.failureClass);
             const pct = Math.max(4, Math.round(item.share * 100));
+            const isActive = failureClassFilter === item.failureClass;
             return (
               <div key={item.failureClass} className="kb-rel-taxonomy-row">
-                <div className="kb-rel-taxonomy-head">
-                  <div className="kb-rel-taxonomy-label-group">
-                    <span
-                      className="kb-rel-taxonomy-swatch"
-                      style={{ backgroundColor: barColor }}
-                      aria-hidden="true"
-                    />
-                    <span className="kb-rel-taxonomy-label">{failureClassLabel(item.failureClass)}</span>
+                <button
+                  type="button"
+                  aria-pressed={isActive}
+                  className={`kb-rel-taxonomy-btn${isActive ? ' kb-rel-taxonomy-btn--active' : ''}`}
+                  onClick={() => handleTaxonomyClick(item.failureClass)}
+                >
+                  <div className="kb-rel-taxonomy-head">
+                    <div className="kb-rel-taxonomy-label-group">
+                      <span
+                        className="kb-rel-taxonomy-swatch"
+                        style={{ backgroundColor: barColor }}
+                        aria-hidden="true"
+                      />
+                      <span className="kb-rel-taxonomy-label">{failureClassLabel(item.failureClass)}</span>
+                    </div>
+                    <span className="kb-rel-mono">
+                      {item.count} ({Math.round(item.share * 100)}%)
+                    </span>
                   </div>
-                  <span className="kb-rel-mono">
-                    {item.count} ({Math.round(item.share * 100)}%)
-                  </span>
-                </div>
-                <div className="kb-rel-taxonomy-track">
-                  <div
-                    className="kb-rel-taxonomy-bar"
-                    style={{ width: `${pct}%`, backgroundColor: barColor }}
-                  />
-                </div>
-                {item.topSummary && (
-                  <div className="kb-rel-taxonomy-summary">{item.topSummary}</div>
-                )}
+                  <div className="kb-rel-taxonomy-track">
+                    <div
+                      className="kb-rel-taxonomy-bar"
+                      style={{ width: `${pct}%`, backgroundColor: barColor }}
+                    />
+                  </div>
+                  {item.topSummary && (
+                    <div className="kb-rel-taxonomy-summary">{item.topSummary}</div>
+                  )}
+                </button>
               </div>
             );
           })}
         </div>
       </UIChartCard>
 
-      {/* Recent executions capped at 6 + Show all (N) */}
+      {/* Recent executions capped at 6 + removable filter chips + Show all (N) */}
       <section className="kb-rel-surface">
         <div className="kb-rel-surface-header">
           <div className="kb-rel-surface-title-group">
@@ -634,6 +780,35 @@ export function ReliabilityTab() {
               )}
             </span>
           </div>
+
+          {activeFilterCount > 0 && (
+            <div className="kb-rel-filter-chips">
+              {channel && (
+                <UITag closable onClose={() => setChannel(undefined)}>
+                  {channelLabel(channel)}
+                </UITag>
+              )}
+              {operation && (
+                <UITag closable onClose={() => setOperation(undefined)}>
+                  {operationLabel(operation)}
+                </UITag>
+              )}
+              {track && (
+                <UITag closable onClose={() => setTrack(undefined)}>
+                  {trackLabel(track)}
+                </UITag>
+              )}
+              {failureClassFilter && (
+                <UITag
+                  variant={failureClassTagVariant(failureClassFilter)}
+                  closable
+                  onClose={() => setFailureClassFilter(undefined)}
+                >
+                  {failureClassLabel(failureClassFilter)}
+                </UITag>
+              )}
+            </div>
+          )}
         </div>
 
         {executions.length === 0 ? (
@@ -663,11 +838,7 @@ export function ReliabilityTab() {
                       <UITag>{trackLabel(exec.track)}</UITag>
                       {exec.channel !== 'unknown' && (
                         <UITag variant={channelSemanticVariant(exec.channel)}>
-                          {exec.channel === 'stable'
-                            ? 'Stable'
-                            : exec.channel === 'canary'
-                              ? 'Canary'
-                              : exec.channel}
+                          {channelLabel(exec.channel)}
                         </UITag>
                       )}
                       {exec.recoveredOnRetry && (

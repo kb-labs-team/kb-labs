@@ -26,6 +26,10 @@ import type {
   ReleaseOperation,
   ReleaseTrack,
 } from '../contracts/schema/reliability.schema.js';
+import type {
+  DiscoveredWorkflowItem,
+  DiscoverWorkflowsResponse,
+} from '../contracts/schema/settings.schema.js';
 import { dirToScope } from '../shared/utils.js';
 import {
   RELIABILITY_CLASSIFIER_VERSION,
@@ -43,12 +47,17 @@ import {
   upsertReleaseExecutions,
   type ReliabilityStoreOptions,
 } from './reliability-db.js';
+import {
+  resolveEffectiveReleaseSettings,
+  toReleaseConfigOverlay,
+} from './settings-store.js';
 import type { ReleaseConfig } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
 export const GITHUB_REST_API_VERSION = '2026-03-10' as const;
 export const DEFAULT_RELIABILITY_SYNC_LIMIT = 60;
+export const GITHUB_SYNC_CONCURRENCY = 6;
 
 export type GitExecFn = (args: string[], cwd: string) => Promise<string>;
 export type GhApiExecFn = (args: string[]) => Promise<string>;
@@ -104,6 +113,87 @@ async function defaultExecGh(args: string[]): Promise<string> {
     maxBuffer: 10 * 1024 * 1024,
   });
   return stdout;
+}
+
+/**
+ * Non-secret check indicating whether GitHub REST authentication is available
+ * via `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`.
+ */
+export async function hasGitHubAuth(): Promise<boolean> {
+  const envToken = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+  if (envToken.length > 0) {
+    return true;
+  }
+  try {
+    const { stdout } = await execFileAsync('gh', ['auth', 'token'], {
+      encoding: 'utf-8',
+      timeout: 5_000,
+    });
+    return stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveGitHubTokenOnce(opts: {
+  execGh?: GhApiExecFn;
+}): Promise<string | null> {
+  const envToken = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+  if (envToken.length > 0) {
+    return envToken;
+  }
+  // If a caller injected a custom execGh override for testing, avoid shelling out.
+  if (opts.execGh) {
+    return null;
+  }
+  try {
+    const { stdout } = await execFileAsync('gh', ['auth', 'token'], {
+      encoding: 'utf-8',
+      timeout: 5_000,
+    });
+    const token = stdout.trim();
+    return token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx]!, idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+function buildAttemptRunUrl(
+  attemptHtmlUrl: string | undefined,
+  runHtmlUrl: string | undefined,
+  attemptNum: number,
+): string | undefined {
+  const suffix = `/attempts/${attemptNum}`;
+  if (attemptHtmlUrl && attemptHtmlUrl.includes(suffix)) {
+    return attemptHtmlUrl;
+  }
+  const baseRaw = attemptHtmlUrl || runHtmlUrl;
+  if (!baseRaw) {
+    return undefined;
+  }
+  const base = baseRaw.replace(/\/attempts\/\d+\/?$/, '').replace(/\/+$/, '');
+  return `${base}${suffix}`;
 }
 
 export async function resolveReliabilityRepo(input: {
@@ -633,10 +723,15 @@ function compareRunsNewestFirst(a: GhApiRunItem, b: GhApiRunItem): number {
   return b.created_at.localeCompare(a.created_at);
 }
 
-async function listMatchingGitHubWorkflows(
+interface GitHubClientOpts {
+  fetchFn?: ReliabilityFetchFn;
+  execGh?: GhApiExecFn;
+  resolvedToken?: string | null;
+}
+
+async function listAllGitHubWorkflows(
   repo: string,
-  config: Pick<ReleaseConfig, 'reliability'> | undefined,
-  opts: { fetchFn?: ReliabilityFetchFn; execGh?: GhApiExecFn },
+  opts: GitHubClientOpts,
 ): Promise<GhApiWorkflowItem[]> {
   const workflows: GhApiWorkflowItem[] = [];
   for (let page = 1; page <= MAX_WORKFLOW_DISCOVERY_PAGES; page++) {
@@ -656,23 +751,76 @@ async function listMatchingGitHubWorkflows(
       break;
     }
   }
+  return workflows;
+}
+
+async function listMatchingGitHubWorkflows(
+  repo: string,
+  config: Pick<ReleaseConfig, 'reliability'> | undefined,
+  opts: GitHubClientOpts,
+): Promise<GhApiWorkflowItem[]> {
+  const workflows = await listAllGitHubWorkflows(repo, opts);
   return workflows.filter((wf) =>
     isReleaseRelatedWorkflow(wf.name ?? '', wf.path ?? '', config),
   );
 }
 
+/**
+ * Discover all GitHub Actions workflows in a repository and suggest
+ * repo-agnostic `(operation, track, channel)` mappings for each workflow.
+ */
+export async function discoverGitHubWorkflows(input: {
+  repo: string;
+  fetchFn?: ReliabilityFetchFn;
+  execGh?: GhApiExecFn;
+}): Promise<DiscoverWorkflowsResponse> {
+  const resolvedToken = await resolveGitHubTokenOnce({ execGh: input.execGh });
+  const workflows = await listAllGitHubWorkflows(input.repo, {
+    fetchFn: input.fetchFn,
+    execGh: input.execGh,
+    resolvedToken,
+  });
+
+  const items: DiscoveredWorkflowItem[] = workflows.map((wf) => {
+    const name = wf.name?.trim() || wf.path?.trim() || `workflow-${wf.id}`;
+    const path = wf.path?.trim() || name;
+    const hay = `${name} ${path}`;
+    return {
+      id: wf.id,
+      name,
+      path,
+      state: wf.state?.trim() || 'active',
+      suggestedOperation: inferOperation(hay),
+      suggestedTrack: inferTrack(hay),
+      suggestedChannel: inferChannel(hay),
+    };
+  });
+
+  return {
+    repo: input.repo,
+    workflows: items,
+  };
+}
+
 async function fetchGitHubJson<T>(
   path: string,
-  opts: { fetchFn?: ReliabilityFetchFn; execGh?: GhApiExecFn },
+  opts: GitHubClientOpts,
 ): Promise<T> {
-  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-  if (opts.fetchFn || token) {
-    const fetchImpl = opts.fetchFn ?? fetch;
+  const token =
+    opts.resolvedToken !== undefined
+      ? opts.resolvedToken
+      : opts.execGh
+        ? null
+        : (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim() || null;
+
+  const useFetch = Boolean(opts.fetchFn) || (token !== null && !opts.execGh);
+  if (useFetch) {
+    const fetchImpl = opts.fetchFn ?? globalThis.fetch;
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': GITHUB_REST_API_VERSION,
     };
-    if (token && !opts.fetchFn) {
+    if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
     const res = await fetchImpl(`https://api.github.com${path}`, { headers });
@@ -698,6 +846,7 @@ async function collectGitHubActionsAttempts(input: {
   repo: string;
   projectScope: string;
   limit: number;
+  maxJobDetailFetches: number;
   syncedAt: string;
   config?: Pick<ReleaseConfig, 'reliability'>;
   fetchFn?: ReliabilityFetchFn;
@@ -705,7 +854,12 @@ async function collectGitHubActionsAttempts(input: {
 }): Promise<CollectorBundle> {
   const bundle: CollectorBundle = { executions: [], attempts: [], events: [], warnings: [] };
   const limit = Math.max(1, Math.min(100, input.limit));
-  const ghOpts = { fetchFn: input.fetchFn, execGh: input.execGh };
+  const resolvedToken = await resolveGitHubTokenOnce({ execGh: input.execGh });
+  const ghOpts: GitHubClientOpts = {
+    fetchFn: input.fetchFn,
+    execGh: input.execGh,
+    resolvedToken,
+  };
 
   let matchingRuns: GhApiRunItem[] = [];
   let usedWorkflowDiscovery = false;
@@ -721,28 +875,42 @@ async function collectGitHubActionsAttempts(input: {
     const perWorkflowLimit = Math.min(20, Math.max(5, limit));
     const deduped = new Map<number, GhApiRunItem>();
 
-    for (const wf of matchingWorkflows) {
-      try {
-        const wfRunsPayload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
-          `/repos/${input.repo}/actions/workflows/${wf.id}/runs?per_page=${perWorkflowLimit}`,
-          ghOpts,
-        );
-        const wfRuns = Array.isArray(wfRunsPayload.workflow_runs)
-          ? wfRunsPayload.workflow_runs
-          : [];
-        for (const run of wfRuns) {
-          if (!deduped.has(run.id)) {
-            deduped.set(run.id, {
-              ...run,
-              name: run.name ?? wf.name,
-              path: run.path ?? wf.path,
-            });
-          }
+    const wfResults = await mapWithConcurrency(
+      matchingWorkflows,
+      GITHUB_SYNC_CONCURRENCY,
+      async (wf) => {
+        try {
+          const wfRunsPayload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
+            `/repos/${input.repo}/actions/workflows/${wf.id}/runs?per_page=${perWorkflowLimit}`,
+            ghOpts,
+          );
+          const wfRuns = Array.isArray(wfRunsPayload.workflow_runs)
+            ? wfRunsPayload.workflow_runs
+            : [];
+          return { wf, wfRuns, warning: null as string | null };
+        } catch (err) {
+          return {
+            wf,
+            wfRuns: [] as GhApiRunItem[],
+            warning: `GitHub Actions runs fetch failed for workflow ${wf.id}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+          };
         }
-      } catch (err) {
-        bundle.warnings.push(
-          `GitHub Actions runs fetch failed for workflow ${wf.id}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
-        );
+      },
+    );
+
+    for (const res of wfResults) {
+      if (res.warning) {
+        bundle.warnings.push(res.warning);
+        continue;
+      }
+      for (const run of res.wfRuns) {
+        if (!deduped.has(run.id)) {
+          deduped.set(run.id, {
+            ...run,
+            name: run.name ?? res.wf.name,
+            path: run.path ?? res.wf.path,
+          });
+        }
       }
     }
 
@@ -779,8 +947,76 @@ async function collectGitHubActionsAttempts(input: {
   }
 
   let jobDetailFetches = 0;
+  const maxJobDetailFetches = Math.max(0, input.maxJobDetailFetches);
 
+  // Fetch all prior attempts across runs in parallel with bounded concurrency.
+  const attemptRequests: Array<{ run: GhApiRunItem; externalRunId: string; attemptNum: number }> = [];
   for (const run of matchingRuns) {
+    const externalRunId = String(run.id);
+    const maxAttempt = Math.max(1, run.run_attempt ?? 1);
+    for (let attemptNum = 1; attemptNum < maxAttempt; attemptNum++) {
+      attemptRequests.push({ run, externalRunId, attemptNum });
+    }
+  }
+
+  const fetchedAttemptMap = new Map<string, GhApiRunItem[]>();
+  const attemptFetchResults = await mapWithConcurrency(
+    attemptRequests,
+    GITHUB_SYNC_CONCURRENCY,
+    async (req) => {
+      try {
+        const attPayload = await fetchGitHubJson<GhApiRunItem>(
+          `/repos/${input.repo}/actions/runs/${req.externalRunId}/attempts/${req.attemptNum}`,
+          ghOpts,
+        );
+        if (attPayload && typeof attPayload === 'object') {
+          return {
+            externalRunId: req.externalRunId,
+            item: {
+              ...attPayload,
+              run_attempt: attPayload.run_attempt ?? req.attemptNum,
+              created_at: attPayload.created_at || req.run.created_at,
+            } as GhApiRunItem,
+            warning: null as string | null,
+          };
+        }
+        return { externalRunId: req.externalRunId, item: null, warning: null };
+      } catch (err) {
+        return {
+          externalRunId: req.externalRunId,
+          item: null,
+          warning: `Could not fetch attempt #${req.attemptNum} for run ${req.externalRunId}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+        };
+      }
+    },
+  );
+
+  for (const res of attemptFetchResults) {
+    if (res.warning) {
+      bundle.warnings.push(res.warning);
+    }
+    if (res.item) {
+      const list = fetchedAttemptMap.get(res.externalRunId);
+      if (list) {
+        list.push(res.item);
+      } else {
+        fetchedAttemptMap.set(res.externalRunId, [res.item]);
+      }
+    }
+  }
+
+  // Build ordered attempt lists per run and queue failed-attempt job detail fetches.
+  interface PreparedRun {
+    run: GhApiRunItem;
+    externalRunId: string;
+    workflowName: string;
+    meta: { operation: ReleaseOperation; track: ReleaseTrack; channel: ReliabilityChannel };
+    version: string | undefined;
+    maxAttempt: number;
+    attemptItems: GhApiRunItem[];
+  }
+
+  const preparedRuns: PreparedRun[] = matchingRuns.map((run) => {
     const externalRunId = String(run.id);
     const workflowName = run.name ?? run.path ?? 'workflow';
     const workflowPath = run.path ?? '';
@@ -791,34 +1027,79 @@ async function collectGitHubActionsAttempts(input: {
 
     let attemptItems: GhApiRunItem[] = [run];
     if (maxAttempt > 1) {
-      const fetchedAttempts: GhApiRunItem[] = [];
-      for (let attemptNum = 1; attemptNum < maxAttempt; attemptNum++) {
-        try {
-          const attPayload = await fetchGitHubJson<GhApiRunItem>(
-            `/repos/${input.repo}/actions/runs/${externalRunId}/attempts/${attemptNum}`,
-            ghOpts,
-          );
-          if (attPayload && typeof attPayload === 'object') {
-            fetchedAttempts.push({
-              ...attPayload,
-              run_attempt: attPayload.run_attempt ?? attemptNum,
-              created_at: attPayload.created_at || run.created_at,
-            });
-          }
-        } catch (err) {
-          bundle.warnings.push(
-            `Could not fetch attempt #${attemptNum} for run ${externalRunId}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
-          );
-        }
-      }
-      fetchedAttempts.push({
-        ...run,
-        run_attempt: run.run_attempt ?? maxAttempt,
-      });
-      attemptItems = fetchedAttempts.sort(
+      const prior = fetchedAttemptMap.get(externalRunId) ?? [];
+      attemptItems = [...prior, { ...run, run_attempt: run.run_attempt ?? maxAttempt }].sort(
         (a, b) => (a.run_attempt ?? 1) - (b.run_attempt ?? 1),
       );
     }
+
+    return { run, externalRunId, workflowName, meta, version, maxAttempt, attemptItems };
+  });
+
+  const jobRequests: Array<{ key: string; externalRunId: string; attemptNum: number }> = [];
+  for (const prep of preparedRuns) {
+    for (let idx = 0; idx < prep.attemptItems.length; idx++) {
+      const att = prep.attemptItems[idx]!;
+      const attemptNum = att.run_attempt ?? idx + 1;
+      const outcome = mapGhOutcome(att.status, att.conclusion);
+      const failed = outcome === 'failure' || outcome === 'timed_out' || outcome === 'cancelled';
+      if (failed && jobDetailFetches < maxJobDetailFetches) {
+        jobDetailFetches++;
+        jobRequests.push({
+          key: `${prep.externalRunId}:${attemptNum}`,
+          externalRunId: prep.externalRunId,
+          attemptNum,
+        });
+      }
+    }
+  }
+
+  const failedJobsByAttempt = new Map<string, ReliabilityFailureJobSignal[]>();
+  const jobFetchResults = await mapWithConcurrency(
+    jobRequests,
+    GITHUB_SYNC_CONCURRENCY,
+    async (req) => {
+      try {
+        const jobsPayload = await fetchGitHubJson<{ jobs?: GhApiJobItem[] }>(
+          `/repos/${input.repo}/actions/runs/${req.externalRunId}/attempts/${req.attemptNum}/jobs?per_page=100`,
+          ghOpts,
+        );
+        const jobs = Array.isArray(jobsPayload.jobs) ? jobsPayload.jobs : [];
+        const failedJobs: ReliabilityFailureJobSignal[] = jobs
+          .filter((job) => Boolean(job.conclusion && FAILED_JOB_CONCLUSIONS.has(job.conclusion)))
+          .map((job) => {
+            const steps = Array.isArray(job.steps) ? job.steps : [];
+            const failedStep = steps.find(
+              (step) => Boolean(step.conclusion && FAILED_JOB_CONCLUSIONS.has(step.conclusion)),
+            );
+            return {
+              name: job.name ?? 'job',
+              conclusion: job.conclusion ?? null,
+              stepsCount: steps.length,
+              ...(failedStep?.name ? { failedStepName: failedStep.name } : {}),
+            };
+          });
+        return { key: req.key, failedJobs, warning: null as string | null };
+      } catch (err) {
+        return {
+          key: req.key,
+          failedJobs: [] as ReliabilityFailureJobSignal[],
+          warning: `Could not fetch jobs for run ${req.externalRunId} attempt #${req.attemptNum}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+        };
+      }
+    },
+  );
+
+  for (const res of jobFetchResults) {
+    if (res.warning) {
+      bundle.warnings.push(res.warning);
+    } else {
+      failedJobsByAttempt.set(res.key, res.failedJobs);
+    }
+  }
+
+  for (const prep of preparedRuns) {
+    const { run, externalRunId, workflowName, meta, version, maxAttempt, attemptItems } = prep;
 
     const executionId = buildExecutionKey({
       projectScope: input.projectScope,
@@ -840,38 +1121,11 @@ async function collectGitHubActionsAttempts(input: {
       const durationMs = computeDurationMs(startedAt, completedAt);
       const failed = outcome === 'failure' || outcome === 'timed_out' || outcome === 'cancelled';
 
-      let failedJobs: ReliabilityFailureJobSignal[] = [];
+      const failedJobs = failed
+        ? failedJobsByAttempt.get(`${externalRunId}:${attemptNum}`) ?? []
+        : [];
       let errorSummary = '';
       if (failed) {
-        if (jobDetailFetches < MAX_JOB_DETAIL_FETCHES) {
-          jobDetailFetches++;
-          try {
-            const jobsPayload = await fetchGitHubJson<{ jobs?: GhApiJobItem[] }>(
-              `/repos/${input.repo}/actions/runs/${externalRunId}/attempts/${attemptNum}/jobs?per_page=100`,
-              ghOpts,
-            );
-            const jobs = Array.isArray(jobsPayload.jobs) ? jobsPayload.jobs : [];
-            failedJobs = jobs
-              .filter((job) => Boolean(job.conclusion && FAILED_JOB_CONCLUSIONS.has(job.conclusion)))
-              .map((job) => {
-                const steps = Array.isArray(job.steps) ? job.steps : [];
-                const failedStep = steps.find(
-                  (step) => Boolean(step.conclusion && FAILED_JOB_CONCLUSIONS.has(step.conclusion)),
-                );
-                return {
-                  name: job.name ?? 'job',
-                  conclusion: job.conclusion ?? null,
-                  stepsCount: steps.length,
-                  ...(failedStep?.name ? { failedStepName: failedStep.name } : {}),
-                };
-              });
-          } catch (err) {
-            bundle.warnings.push(
-              `Could not fetch jobs for run ${externalRunId} attempt #${attemptNum}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
-            );
-          }
-        }
-
         const zeroStepJob = failedJobs.find((job) => job.stepsCount === 0);
         const primaryJob = zeroStepJob ?? failedJobs[0];
         if (primaryJob) {
@@ -899,6 +1153,8 @@ async function collectGitHubActionsAttempts(input: {
           })
         : undefined;
 
+      const attemptRunUrl = buildAttemptRunUrl(att.html_url, run.html_url, attemptNum);
+
       normalizedAttempts.push({
         attemptId: buildAttemptKey({
           projectScope: input.projectScope,
@@ -918,7 +1174,7 @@ async function collectGitHubActionsAttempts(input: {
         startedAt,
         ...(completedAt ? { completedAt } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
-        ...(att.html_url ? { runUrl: att.html_url } : {}),
+        ...(attemptRunUrl ? { runUrl: attemptRunUrl } : {}),
         ...(classification
           ? {
               failureClass: classification.failureClass,
@@ -1057,10 +1313,12 @@ export async function syncReleaseReliability(
 ): Promise<ReliabilitySyncResponse> {
   const syncedAt = (input.now ?? new Date()).toISOString();
   const projectScope = input.scope ?? 'root';
+  const effective = resolveEffectiveReleaseSettings(storeOpts.repoRoot, input.config);
+  const effectiveConfig = toReleaseConfigOverlay(effective.settings, input.config as ReleaseConfig | undefined);
   const resolvedRepo = await resolveReliabilityRepo({
     repoRoot: storeOpts.repoRoot,
     explicitRepo: input.repo,
-    config: input.config,
+    config: effectiveConfig,
     execGit: input.execGit,
   });
 
@@ -1092,9 +1350,10 @@ export async function syncReleaseReliability(
     ghBundle = await collectGitHubActionsAttempts({
       repo: resolvedRepo,
       projectScope,
-      limit: input.limit ?? DEFAULT_RELIABILITY_SYNC_LIMIT,
+      limit: input.limit ?? effective.settings.reliability.maxSyncRuns,
+      maxJobDetailFetches: effective.settings.reliability.maxJobDetailFetches,
       syncedAt,
-      config: input.config,
+      config: effectiveConfig,
       fetchFn: input.fetchFn,
       execGh: input.execGh,
     });
@@ -1116,7 +1375,7 @@ export async function syncReleaseReliability(
   return {
     ok: true,
     storageStatus: 'available',
-    healthState: execRes.count < 5 ? 'insufficient-data' : 'ok',
+    healthState: execRes.count < effective.settings.reliability.minSampleSize ? 'insufficient-data' : 'ok',
     syncedAt,
     repo: resolvedRepo,
     executionsSynced: execRes.count,

@@ -54,6 +54,7 @@ import {
   deriveChannelSlots,
   extractPendingApprovalBanner,
   filterTimelineEntries,
+  formatHistoryRowLabel,
   formatVersionDisplay,
   mergeTimelineEntries,
   parseChangelogGroups,
@@ -86,6 +87,7 @@ interface OverviewTabProps {
   onOpenTrainApproval: (trainId: string) => void;
   onOpenPromote: (version: string) => void;
   onViewReliability: () => void;
+  onBannerActive?: (active: boolean) => void;
 }
 
 function ReleaseInlinePreview({
@@ -152,6 +154,7 @@ export function OverviewTab({
   onOpenTrainApproval,
   onOpenPromote,
   onViewReliability,
+  onBannerActive,
 }: OverviewTabProps) {
   const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams] = useSearchParams();
@@ -259,6 +262,10 @@ export function OverviewTab({
     [firstPendingWorkflowApproval, activeTrainData, statusData, timelineData],
   );
 
+  React.useEffect(() => {
+    onBannerActive?.(Boolean(pendingBanner));
+  }, [pendingBanner, onBannerActive]);
+
   const approveAction = useAsyncAction(
     async () => {
       if (!pendingBanner || pendingBanner.source !== 'workflow' || !pendingBanner.jobId || !pendingBanner.stepId) {
@@ -334,8 +341,8 @@ export function OverviewTab({
     (e) => e.channel !== 'stable' && e.channel !== 'canary',
   );
 
-  if (scopesLoading && !selectedScope) {
-    return <UISkeleton active lines={6} />;
+  if (scopesLoading || (selectedScope && (statusLoading || timelineLoading || historyLoading) && !historyData && !statusData)) {
+    return <UISkeleton active lines={7} />;
   }
 
   if (!selectedScope) {
@@ -346,10 +353,6 @@ export function OverviewTab({
         />
       </div>
     );
-  }
-
-  if ((statusLoading || timelineLoading || historyLoading) && !historyData && !statusData) {
-    return <UISkeleton active lines={7} />;
   }
 
   if (statusError && historyError) {
@@ -667,7 +670,7 @@ export function OverviewTab({
 
             <div className="kb-rel-channel-foot">
               {slot.timestamp && <UITimestamp value={slot.timestamp} mode="relative" />}
-              {slot.timestamp && (slot.metaKey || slot.meta || slot.metaCount !== undefined) && (
+              {slot.timestamp && Boolean(renderChannelMeta(slot)) && (
                 <span className="kb-rel-dot-sep" aria-hidden="true">·</span>
               )}
               {renderChannelMeta(slot)}
@@ -718,7 +721,7 @@ export function OverviewTab({
             ) : (
               <>
                 <UIStatusMark
-                  tone={reliabilitySummary.stale ? 'warning' : 'success'}
+                  tone={reliabilitySummary.stale && reliabilitySummary.healthTone === 'success' ? 'warning' : reliabilitySummary.healthTone}
                   label={t(
                     'reliability.health.firstPass',
                     { value: reliabilitySummary.firstPassText },
@@ -814,9 +817,10 @@ export function OverviewTab({
           <>
             <div className="kb-rel-timeline-list">
               {visibleTimeline.map((entry, idx) => {
-                const versionText = entry.version
-                  ? formatVersionDisplay(entry.version)
-                  : t('timeline.unversioned', undefined, 'Release');
+                const versionText = formatHistoryRowLabel(
+                  entry,
+                  t('timeline.unversioned', undefined, 'Release'),
+                );
                 const showPreview = idx < INLINE_PREVIEW_COUNT;
 
                 return (

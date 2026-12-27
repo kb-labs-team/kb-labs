@@ -10,6 +10,10 @@ let mockQueryState: {
   refetch: () => Promise<void>;
 };
 
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => vi.fn(),
+}));
+
 vi.mock('@kb-labs/sdk/studio', () => ({
   MEDIA_QUERIES: { mobile: '(max-width: 768px)' },
   useMediaQuery: () => false,
@@ -153,7 +157,9 @@ describe('ReliabilityTab (S-461.5)', () => {
 
     const html = renderToStaticMarkup(React.createElement(ReliabilityTab));
     expect(html).toContain('Reliability storage unavailable');
-    expect(html).toContain('First-pass success:—');
+    expect(html).toContain('kb-rel-kpi-grid');
+    expect(html).toContain('First-pass success');
+    expect(html).toContain('kb-rel-kpi-value--muted">—</span><span class="kb-rel-kpi-label">First-pass success</span>');
   });
 
   it('renders explicit denominators, taxonomy, matrix, and caps recent executions at 6', () => {
@@ -223,6 +229,10 @@ describe('ReliabilityTab (S-461.5)', () => {
     expect(html).toContain('CI infrastructure');
     expect(html).toContain('Runner disconnected');
     expect(html).toContain('Recovered on retry');
+    expect(html).toContain('Rollbacks 0');
+    expect(html).not.toContain('— (n=0)');
+    expect(html).toContain('Production only');
+    expect(html).toContain('Configure rules');
     expect(html).toContain('Show all (8)');
     expect(html).toContain('v2.0.5-canary.1');
     expect(html).not.toContain('v2.0.6-canary.1');

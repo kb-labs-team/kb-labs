@@ -9,7 +9,6 @@ import {
   UIAlert,
   UIButton,
   UICodeBlock,
-  UICopyButton,
   UIDrawer,
   UIEmptyState,
   UIKeyValueList,
@@ -105,9 +104,13 @@ export function ReleaseDetailDrawer({
     [changelogData?.markdown],
   );
 
+  const hasVersion = Boolean(entry?.version);
   const displayVersion = entry?.version
     ? formatVersionDisplay(entry.version)
     : t('timeline.unversioned', undefined, 'Release');
+  const drawerTitle = hasVersion
+    ? t('drawer.title', { version: displayVersion }, `Release ${displayVersion}`)
+    : displayVersion;
 
   const canPromote = Boolean(
     entry?.matchedVersion &&
@@ -176,7 +179,10 @@ export function ReleaseDetailDrawer({
       {
         key: 'stage',
         label: t('drawer.tech.stage', undefined, 'Stage'),
-        value: reportData?.report?.stage ?? entry.stage,
+        value: (() => {
+          const stage = reportData?.report?.stage ?? entry.stage;
+          return t(`drawer.stage.${stage}`, undefined, stage);
+        })(),
       },
     ];
 
@@ -192,7 +198,7 @@ export function ReleaseDetailDrawer({
       items.push({
         key: 'strategy',
         label: t('drawer.tech.strategy', undefined, 'Strategy'),
-        value: planData.plan.strategy,
+        value: t(`drawer.strategy.${planData.plan.strategy}`, undefined, planData.plan.strategy),
       });
     }
 
@@ -243,10 +249,16 @@ export function ReleaseDetailDrawer({
       open={open && Boolean(entry)}
       onClose={onClose}
       placement="right"
-      width={640}
+      width={560}
+      rootClassName="kb-rel-drawer-clamped"
+      styles={{
+        content: { background: 'var(--bg-primary)' },
+        header: { background: 'var(--bg-primary)' },
+        body: { background: 'var(--bg-primary)' },
+      }}
       mobileBottomSheet
       snapPoints={[0.72, 0.94]}
-      title={t('drawer.title', { version: displayVersion }, `Release ${displayVersion}`)}
+      title={drawerTitle}
     >
       {entry && (
         <div className="kb-rel-drawer-body">
@@ -385,15 +397,6 @@ export function ReleaseDetailDrawer({
                         <UISkeleton active lines={3} />
                       ) : (
                         <UIKeyValueList columns={2} items={techItems} />
-                      )}
-
-                      {entry.commitSha && (
-                        <div className="kb-rel-sha-row">
-                          <span className="kb-rel-mono" title={entry.commitSha}>
-                            {formatShortSha(entry.commitSha, 7)}
-                          </span>
-                          <UICopyButton value={entry.commitSha} size="small" />
-                        </div>
                       )}
 
                       {planLoading && !planData ? (

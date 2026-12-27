@@ -8,11 +8,13 @@ import {
   extractPendingApprovalBanner,
   filterTimelineEntries,
   formatArtifactLabels,
+  formatHistoryRowLabel,
   formatReleaseDuration,
   formatVersionDisplay,
   mergeTimelineEntries,
   parseChangelogGroups,
   resolveDisplayCurrentVersion,
+  resolveLatestChannelRecord,
   resolveReleaseTab,
   smokeSemanticVariant,
 } from '../../../src/studio/components/release-ui-logic.js';
@@ -108,8 +110,53 @@ describe('Release Manager product UI logic', () => {
     expect(resolveReleaseTab('overview')).toBe('overview');
     expect(resolveReleaseTab('history')).toBe('overview');
     expect(resolveReleaseTab('versions')).toBe('versions');
+    expect(resolveReleaseTab('reliability')).toBe('reliability');
     expect(resolveReleaseTab('prepare')).toBe('prepare');
     expect(resolveReleaseTab('flow')).toBe('prepare');
+    expect(resolveReleaseTab('settings')).toBe('settings');
+  });
+
+  it('uses honest green dot for live Production and consistent newest-timestamp Canary selection', () => {
+    const liveUnknownSmoke: PublishedVersionRecord = {
+      version: '2.120.1',
+      channel: 'stable',
+      scope: 'platform',
+      smokeStatus: 'unknown',
+      publishedAt: '2026-12-20T10:00:00.000Z',
+      syncedAt: '2026-12-24T00:00:00.000Z',
+      artifacts: { npm: true },
+    };
+    const slots = deriveChannelSlots({ versions: [liveUnknownSmoke] });
+    expect(slots[0]?.tone).toBe('success');
+    expect(slots[0]?.statusKey).toBe('live');
+
+    const olderCanary: PublishedVersionRecord = {
+      version: '2.121.0-canary.1',
+      channel: 'canary',
+      scope: 'platform',
+      smokeStatus: 'unknown',
+      publishedAt: '2026-12-10T10:00:00.000Z',
+      syncedAt: '2026-12-24T00:00:00.000Z',
+      artifacts: { npm: true },
+    };
+    const newerCanary: PublishedVersionRecord = {
+      version: '2.122.0-canary.2',
+      channel: 'canary',
+      scope: 'platform',
+      smokeStatus: 'unknown',
+      publishedAt: '2026-12-22T10:00:00.000Z',
+      syncedAt: '2026-12-24T00:00:00.000Z',
+      artifacts: { npm: true },
+    };
+    expect(resolveLatestChannelRecord([olderCanary, newerCanary], [], 'canary')?.version).toBe(
+      '2.122.0-canary.2',
+    );
+    expect(
+      formatHistoryRowLabel(
+        { id: '2026-12-20T10-00-00Z', stage: 'publishing' },
+        'Release',
+      ),
+    ).toBe('Release · 2026-12-20 10-00');
   });
 
   it('derives honest 3-channel slots without faking green health for missing or unknown states', () => {
@@ -423,8 +470,10 @@ describe('Release Manager EN/RU localization parity & craft', () => {
     expect(ru.ui['channels.canary.label']).toBe('Canary');
     expect(ru.ui['timeline.filter.canary']).toBe('Canary');
     expect(ru.ui['timeline.filter.stable']).toBe('Stable');
-    expect(ru.ui['drawer.openRun']).toContain('Workflow');
+    expect(ru.ui['drawer.openRun']).toContain('GitHub Actions');
     expect(ru.ui['drawer.tech.cliTitle']).toContain('CLI');
+    expect(ru.ui['reliability.denominatorsLineClean']).toContain('Сбои релизов');
+    expect(ru.ui['reliability.denominatorsLineClean']).not.toContain('Ошибки изменений');
     expect(ru.ui['page.title']).toBe('Релизы');
     expect(en.ui['page.title']).toBe('Releases');
 
