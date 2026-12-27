@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 export interface FixtureTarballOptions {
@@ -77,6 +77,7 @@ export async function createLoopbackRegistry(
     url,
     origin: url,
     close: () => new Promise<void>((resolve, reject) => {
+      server.closeAllConnections?.();
       server.close(err => (err ? reject(err) : resolve()));
     }),
   };
@@ -181,11 +182,21 @@ export function installPathShim(binDir: string, name: string, scriptBody: string
   const shimPath = join(binDir, name);
   const content = scriptBody.startsWith('#!') ? scriptBody : `#!/usr/bin/env node\n${scriptBody}`;
   writeFileSync(shimPath, content, 'utf-8');
-  chmodSync(shimPath, 0o755);
+  if (process.platform === 'win32') {
+    const cmdPath = join(binDir, `${name}.cmd`);
+    writeFileSync(cmdPath, `@echo off\r\nnode "${shimPath}" %*\r\n`, 'utf-8');
+  } else {
+    chmodSync(shimPath, 0o755);
+  }
 
-  const previousPath = process.env.PATH ?? '';
-  process.env.PATH = `${binDir}:${previousPath}`;
+  const hadPath = Object.hasOwn(process.env, 'PATH');
+  const previousPath = process.env.PATH;
+  process.env.PATH = previousPath ? `${binDir}${delimiter}${previousPath}` : binDir;
   return () => {
-    process.env.PATH = previousPath;
+    if (hadPath) {
+      process.env.PATH = previousPath;
+    } else {
+      delete process.env.PATH;
+    }
   };
 }

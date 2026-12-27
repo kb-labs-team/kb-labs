@@ -9,6 +9,8 @@ import {
 import { ArtifactViewer } from '../components/artifacts/ArtifactViewer';
 
 const VALID_SHA256 = 'a'.repeat(64);
+const SHOT_LIGHT_URL = '/gallery/run_0001/shot-light-en.png';
+const SHOT_ONE_URL = '/gallery/run_0001/shot-1.png';
 
 describe('GalleryViewer artifact validation and rendering', () => {
   afterEach(() => {
@@ -31,11 +33,13 @@ describe('GalleryViewer artifact validation and rendering', () => {
             viewport: '1440x900',
             state: 'default',
             alt: 'Light desktop view',
+            url: SHOT_LIGHT_URL,
           },
           {
             artifactId: 'shot-svg',
             mime: 'image/svg+xml',
             alt: 'Unsafe SVG',
+            url: '/gallery/run_0001/shot.svg',
           },
           {
             artifactId: 'shot-data-url',
@@ -55,8 +59,9 @@ describe('GalleryViewer artifact validation and rendering', () => {
 
     expect(normalized.items.map((item) => item.artifactId)).toEqual(['shot-light-en', 'shot-webp']);
     expect(resolveGalleryArtifactUrl(normalized.items[0]!, normalized.projectId, normalized.runId)).toBe(
-      '/api/v1/projects/prj_0001/workflow/runs/run_0001/artifacts/shot-light-en',
+      SHOT_LIGHT_URL,
     );
+    expect(resolveGalleryArtifactUrl(normalized.items[1]!, normalized.projectId, normalized.runId)).toBeNull();
   });
 
   it('renders an empty state when no safe screenshot artifacts are present', () => {
@@ -90,6 +95,7 @@ describe('GalleryViewer artifact validation and rendering', () => {
             locale: 'en',
             viewport: '1440x900',
             alt: 'Captured screen',
+            url: SHOT_ONE_URL,
           },
         ]}
       />,
@@ -100,10 +106,10 @@ describe('GalleryViewer artifact validation and rendering', () => {
       expect(img.getAttribute('src')).toBe('blob:gallery-shot-1');
     });
     expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/v1/projects/prj_0001/workflow/runs/run_0001/artifacts/shot-1',
+      SHOT_ONE_URL,
       expect.objectContaining({
         method: 'GET',
-        credentials: 'include',
+        credentials: 'same-origin',
         redirect: 'error',
       }),
     );

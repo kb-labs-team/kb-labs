@@ -10,7 +10,6 @@ import {
   UIText,
   UITypographyText,
 } from '@kb-labs/sdk/studio';
-import { projectWorkflowRoute } from '@kb-labs/workflow-contracts/routes';
 import { useWorkflowStudioI18n } from '../../i18n/messages';
 import { toSafeArtifactHref } from './LinkViewer';
 import styles from './GalleryViewer.module.css';
@@ -123,22 +122,30 @@ export function normalizeGalleryData(
   };
 }
 
+function isSameOriginUrl(rawUrl: string): boolean {
+  if (typeof window === 'undefined') {
+    return rawUrl.startsWith('/') && !rawUrl.startsWith('//');
+  }
+  try {
+    return new URL(rawUrl, window.location.origin).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveGalleryArtifactUrl(
   item: GalleryArtifactItem,
-  projectId?: string,
-  runId?: string,
+  _projectId?: string,
+  _runId?: string,
 ): string | null {
-  if (item.url) {
-    return toSafeArtifactHref(item.url);
-  }
-  if (!projectId || !runId) {
+  if (!item.url) {
     return null;
   }
-  const route = projectWorkflowRoute(
-    projectId,
-    `runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(item.artifactId)}`,
-  );
-  return toSafeArtifactHref(route);
+  const safe = toSafeArtifactHref(item.url);
+  if (!safe || !isSameOriginUrl(safe)) {
+    return null;
+  }
+  return safe;
 }
 
 function formatByteSize(bytes: number): string {
@@ -167,13 +174,13 @@ interface GalleryImageState {
   objectUrl?: string;
 }
 
-function useGalleryImage(url: string | null): GalleryImageState {
+function useGalleryImage(url: string | null, expectedMime?: string): GalleryImageState {
   const [state, setState] = useState<GalleryImageState>(() =>
     url ? { status: 'loading' } : { status: 'error' },
   );
 
   useEffect(() => {
-    if (!url) {
+    if (!url || !isSameOriginUrl(url)) {
       setState({ status: 'error' });
       return;
     }
@@ -185,7 +192,7 @@ function useGalleryImage(url: string | null): GalleryImageState {
 
     fetch(url, {
       method: 'GET',
-      credentials: 'include',
+      credentials: 'same-origin',
       redirect: 'error',
       signal: controller.signal,
     })
@@ -196,6 +203,16 @@ function useGalleryImage(url: string | null): GalleryImageState {
         const contentType = normalizeMime(res.headers.get('content-type'));
         if (!ALLOWED_GALLERY_MIMES.has(contentType)) {
           throw new Error(`Disallowed media type: ${contentType || 'unknown'}`);
+        }
+        if (expectedMime && contentType !== normalizeMime(expectedMime)) {
+          throw new Error(`Mismatched media type: ${contentType}`);
+        }
+        const contentLengthHeader = res.headers.get('content-length');
+        if (contentLengthHeader !== null) {
+          const declaredBytes = Number(contentLengthHeader);
+          if (Number.isFinite(declaredBytes) && declaredBytes > MAX_GALLERY_IMAGE_BYTES) {
+            throw new Error('Artifact image exceeds maximum size');
+          }
         }
         const blob = await res.blob();
         if (blob.size > MAX_GALLERY_IMAGE_BYTES) {
@@ -220,7 +237,7 @@ function useGalleryImage(url: string | null): GalleryImageState {
         URL.revokeObjectURL(activeObjectUrl);
       }
     };
-  }, [url]);
+  }, [url, expectedMime]);
 
   return state;
 }
@@ -235,7 +252,7 @@ function GalleryCard({
   onSelect: (item: GalleryArtifactItem, objectUrl?: string) => void;
 }) {
   const { t } = useWorkflowStudioI18n();
-  const imageState = useGalleryImage(resolvedUrl);
+  const imageState = useGalleryImage(resolvedUrl, item.mime);
   const altText = item.alt ?? item.state ?? item.artifactId;
   const openLabel = t('workflow.artifacts.gallery.preview', undefined, 'Preview');
 
@@ -379,16 +396,17 @@ export function GalleryViewer({ data, label, projectId, runId }: GalleryViewerPr
         />
       ) : (
         <div className={styles.grid}>
-          {filteredItems.map((item) => {
+          {filteredItems.map((item, idx) => {
             const resolvedUrl = resolveGalleryArtifactUrl(item, normalized.projectId, normalized.runId);
+            const itemKey = `${item.artifactId}:${item.theme ?? ''}:${item.locale ?? ''}:${item.viewport ?? ''}:${idx}`;
             return (
               <GalleryCard
-                key={item.artifactId}
+                key={itemKey}
                 item={item}
                 resolvedUrl={resolvedUrl}
-                onSelect={(selected, objectUrl) => {
-                  if (objectUrl) {
-                    setPreview({ item: selected, objectUrl });
+                onSelect={(selected) => {
+                  if (resolvedUrl) {
+                    setPreview({ item: selected, objectUrl: resolvedUrl });
                   }
                 }}
               />
@@ -397,13 +415,28 @@ export function GalleryViewer({ data, label, projectId, runId }: GalleryViewerPr
         </div>
       )}
 
+      <GalleryPreviewModal preview={preview} onClose={() => setPreview(null)} />
+    </div>
+  );
+}
+
+function GalleryPreviewModal({
+  preview,
+  onClose,
+}: {
+  preview: { item: GalleryArtifactItem; objectUrl: string } | null;
+  onClose: () => void;
+}) {
+  const { t } = useWorkflowStudioI18n();
+  const modalImage = useGalleryImage(preview?.objectUrl ?? null, preview?.item.mime);
+  return (
       <UIModal
         open={preview !== null}
         title={preview?.item.alt ?? preview?.item.state ?? preview?.item.artifactId}
         width="large"
-        onCancel={() => setPreview(null)}
+        onCancel={onClose}
         footer={
-          <UIButton onClick={() => setPreview(null)}>
+          <UIButton onClick={onClose}>
             {t('workflow.artifacts.gallery.close', undefined, 'Close')}
           </UIButton>
         }
@@ -411,11 +444,19 @@ export function GalleryViewer({ data, label, projectId, runId }: GalleryViewerPr
         {preview && (
           <>
             <div className={styles.modalImageFrame}>
-              <img
-                src={preview.objectUrl}
-                alt={preview.item.alt ?? preview.item.state ?? preview.item.artifactId}
-                className={styles.modalImage}
-              />
+              {modalImage.status === 'ready' && modalImage.objectUrl ? (
+                <img
+                  src={modalImage.objectUrl}
+                  alt={preview.item.alt ?? preview.item.state ?? preview.item.artifactId}
+                  className={styles.modalImage}
+                />
+              ) : modalImage.status === 'loading' ? (
+                <UISpin />
+              ) : (
+                <UIText size="sm" color="tertiary">
+                  {t('workflow.artifacts.gallery.unavailable', undefined, 'Image unavailable')}
+                </UIText>
+              )}
             </div>
             <div className={styles.modalMeta}>
               <div className={styles.metaRow}>
@@ -435,6 +476,5 @@ export function GalleryViewer({ data, label, projectId, runId }: GalleryViewerPr
           </>
         )}
       </UIModal>
-    </div>
   );
 }

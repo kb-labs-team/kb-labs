@@ -209,6 +209,29 @@ jobs:
           verifyMarketplaceBundleBinding('.kb/release/bundle', '.kb/release/marketplace-artifacts');
           NODE
 
+      - name: Sign release index
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          EXPECTED_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_INDEX_SIGNING_KEY" ]]; then
+            if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+              echo "RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured." >&2
+              exit 1
+            fi
+            echo "RELEASE_INDEX_SIGNING_KEY is unset; publishing the release index without an Ed25519 signature. Configure the secret to enable signed index delivery."
+            exit 0
+          fi
+          public_key="$(node tools/kb-create/scripts/sign-release-index.mjs .kb/release/bundle/release-index.json .kb/release/release-index.json.sig)"
+          if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" && "$public_key" != "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+            echo 'RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY.' >&2
+            exit 1
+          fi
+          echo "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+          test -s .kb/release/release-index.json.sig
+
       - name: Deliver exact candidate tarballs
         env:
           KB_PLATFORM_ADAPTERS: builtin
@@ -260,29 +283,6 @@ jobs:
             --platform-version "$VERSION" \
             "${registry_args[@]}" \
             --tag "$CANDIDATE_TAG"
-
-      - name: Sign release index
-        if: inputs.flow == 'platform'
-        env:
-          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
-          EXPECTED_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$RELEASE_INDEX_SIGNING_KEY" ]]; then
-            if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
-              echo "RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured." >&2
-              exit 1
-            fi
-            echo "RELEASE_INDEX_SIGNING_KEY is unset; publishing the release index without an Ed25519 signature. Configure the secret to enable signed index delivery."
-            exit 0
-          fi
-          public_key="$(node tools/kb-create/scripts/sign-release-index.mjs .kb/release/bundle/release-index.json .kb/release/release-index.json.sig)"
-          if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" && "$public_key" != "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
-            echo 'RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY.' >&2
-            exit 1
-          fi
-          echo "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
-          test -s .kb/release/release-index.json.sig
 
       - name: Deliver exact binary assets
         if: inputs.flow == 'platform'

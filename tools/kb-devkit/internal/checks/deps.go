@@ -376,7 +376,10 @@ func resolveRelativeImport(fromFile, spec string) (string, bool) {
 				return candidate, true
 			}
 		}
-		return "", false
+		switch ext {
+		case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json":
+			return "", false
+		}
 	}
 	for _, ext := range []string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"} {
 		candidate := base + ext

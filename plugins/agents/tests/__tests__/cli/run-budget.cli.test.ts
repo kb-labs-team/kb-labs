@@ -38,7 +38,10 @@ async function makeRoot(): Promise<string> {
 }
 
 describe('agent run token budget CLI precedence', () => {
+  let previousFactory: ReturnType<typeof AgentSDK.getRunnerFactory> = null;
+
   beforeEach(() => {
+    previousFactory = AgentSDK.getRunnerFactory();
     harness.config = undefined;
     harness.runnerConfig = undefined;
     AgentSDK.setRunnerFactory((config) => {
@@ -61,6 +64,7 @@ describe('agent run token budget CLI precedence', () => {
   });
 
   afterEach(async () => {
+    AgentSDK.setRunnerFactory(previousFactory);
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 

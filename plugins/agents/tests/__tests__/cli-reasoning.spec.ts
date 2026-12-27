@@ -46,7 +46,10 @@ async function makeRoot(): Promise<string> {
 }
 
 describe('agent run reasoning effort', () => {
+  let previousFactory: ReturnType<typeof AgentSDK.getRunnerFactory> = null;
+
   beforeEach(() => {
+    previousFactory = AgentSDK.getRunnerFactory();
     harness.supported = [];
     harness.runnerConfig = undefined;
     harness.starts = 0;
@@ -74,6 +77,7 @@ describe('agent run reasoning effort', () => {
   });
 
   afterEach(async () => {
+    AgentSDK.setRunnerFactory(previousFactory);
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 

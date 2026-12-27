@@ -82,7 +82,10 @@ async function waitForSessionIdle(root: string, sessionId: string): Promise<void
 }
 
 describe('agent run Activity entrypoints', () => {
+  let previousFactory: ReturnType<typeof AgentSDK.getRunnerFactory> = null;
+
   beforeEach(() => {
+    previousFactory = AgentSDK.getRunnerFactory();
     vi.clearAllMocks();
     harness.runnerConfig = undefined;
     harness.onEvent = undefined;
@@ -116,6 +119,7 @@ describe('agent run Activity entrypoints', () => {
   });
 
   afterEach(async () => {
+    AgentSDK.setRunnerFactory(previousFactory);
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 

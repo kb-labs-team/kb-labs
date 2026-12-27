@@ -44,7 +44,7 @@ export const ALLOWED_STAGE_STATUSES = new Set(['pass', 'fail', 'warn', 'skipped'
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 const GIT_SHA_RE = /^[a-f0-9]{7,40}$/i;
 const SAFE_ARTIFACT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-const DATA_URL_RE = /\bdata:image\/[a-z0-9.+-]+;base64,/i;
+const DATA_URL_RE = /\bdata:image\/[a-z0-9.+-]+[;,]/i;
 const CARD_META_RE = /<!--\s*kb-labs-assurance-meta:\s*(\{[^\n]*\})\s*-->/;
 
 function isPlainObject(value) {
@@ -142,10 +142,8 @@ export function validateGalleryManifest(manifest) {
       }
     }
 
-    if (item.url !== undefined) {
-      if (typeof item.url !== 'string' || DATA_URL_RE.test(item.url) || !isSafeHttpOrRelativeUrl(item.url)) {
-        errors.push(`${prefix}.url must be a safe http(s) or relative path without inline data URIs.`);
-      }
+    if (typeof item.url !== 'string' || DATA_URL_RE.test(item.url) || !isSafeHttpOrRelativeUrl(item.url)) {
+      errors.push(`${prefix}.url must be a non-empty safe http(s) or relative path without inline data URIs.`);
     }
 
     if (item.checks !== undefined) {
@@ -278,9 +276,10 @@ export function renderAssuranceCard(card) {
     ...(card.updatedAt ? { updatedAt: card.updatedAt } : {}),
   };
 
+  const safeMetaJson = JSON.stringify(meta).replace(/-->/g, '--\\u003e');
   const lines = [
     ASSURANCE_CARD_MARKER,
-    `<!-- kb-labs-assurance-meta: ${JSON.stringify(meta)} -->`,
+    `<!-- kb-labs-assurance-meta: ${safeMetaJson} -->`,
     `### KB Labs Assurance`,
     '',
     `[KB Labs](${CANONICAL_SITE_URL}) · [kb-labs-team/kb-labs](${CANONICAL_REPO_URL})`,
@@ -296,7 +295,8 @@ export function renderAssuranceCard(card) {
     lines.push(`| Diff Stat | \`${escapeCell(card.diffStat)}\` |`);
   }
   if (card.runUrl) {
-    lines.push(`| Studio Run | [Open run artifacts](${card.runUrl}) |`);
+    const safeRunUrl = String(card.runUrl).replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\|/g, '%7C');
+    lines.push(`| Studio Run | [Open run artifacts](${safeRunUrl}) |`);
   }
 
   lines.push('', '| Stage | Status | Summary |', '| --- | --- | --- |');
@@ -373,24 +373,22 @@ export function shouldReplaceAssuranceCard(existingMarkdown, nextCard) {
   if (!existingMeta) {
     return { replace: true, reason: 'no-existing-card' };
   }
+  const existingMs = existingMeta.updatedAt ? Date.parse(existingMeta.updatedAt) : Number.NaN;
+  const nextMs = nextCard.updatedAt ? Date.parse(nextCard.updatedAt) : Number.NaN;
+  if (!Number.isNaN(existingMs) && Number.isNaN(nextMs)) {
+    return { replace: false, reason: 'missing-incoming-timestamp' };
+  }
   if (
     typeof existingMeta.headSha === 'string' &&
     existingMeta.headSha.toLowerCase() === nextCard.headSha.trim().toLowerCase() &&
-    existingMeta.updatedAt &&
-    nextCard.updatedAt
+    !Number.isNaN(existingMs) &&
+    !Number.isNaN(nextMs) &&
+    nextMs < existingMs
   ) {
-    const existingMs = Date.parse(existingMeta.updatedAt);
-    const nextMs = Date.parse(nextCard.updatedAt);
-    if (!Number.isNaN(existingMs) && !Number.isNaN(nextMs) && nextMs < existingMs) {
-      return { replace: false, reason: 'stale-run-for-same-sha' };
-    }
+    return { replace: false, reason: 'stale-run-for-same-sha' };
   }
-  if (existingMeta.updatedAt && nextCard.updatedAt) {
-    const existingMs = Date.parse(existingMeta.updatedAt);
-    const nextMs = Date.parse(nextCard.updatedAt);
-    if (!Number.isNaN(existingMs) && !Number.isNaN(nextMs) && nextMs < existingMs) {
-      return { replace: false, reason: 'stale-timestamp' };
-    }
+  if (!Number.isNaN(existingMs) && !Number.isNaN(nextMs) && nextMs < existingMs) {
+    return { replace: false, reason: 'stale-timestamp' };
   }
   return { replace: true, reason: 'newer-or-updated-card' };
 }
@@ -418,7 +416,6 @@ function main() {
     const input = JSON.parse(fs.readFileSync(args.renderCard, 'utf8'));
     const markdown = renderAssuranceCard(input);
     process.stdout.write(markdown);
-    writeCheckResult([]);
     return;
   }
 

@@ -35,6 +35,7 @@ function buildFullMatrixItems() {
           viewport,
           state: 'default',
           alt: `Studio ${theme} ${locale} ${viewport}`,
+          url: `/gallery/run-20261227-01/shot-${theme}-${locale}-${viewport}.${theme === 'dark' ? 'webp' : 'png'}`,
           checks: {
             consoleErrors: 0,
             pageErrors: 0,
@@ -115,6 +116,7 @@ test('rejects SVG, base64 fields, data URLs, duplicate ids, bad sha256, and runt
   assert.ok(errors.some((e) => e.includes('SVG is rejected')));
   assert.ok(errors.some((e) => e.includes('duplicated')));
   assert.ok(errors.some((e) => e.includes('base64 is forbidden')));
+  assert.ok(errors.some((e) => e.includes('non-empty safe http(s) or relative path')));
   assert.ok(errors.some((e) => e.includes('without inline data URIs')));
   assert.ok(errors.some((e) => e.includes('sha256')));
   assert.ok(errors.some((e) => e.includes('consoleErrors')));
@@ -161,6 +163,13 @@ test('prevents stale workflow runs from overwriting a newer assurance card', () 
     buildCardInput({ updatedAt: '2026-12-27T17:15:00.000Z' }),
   );
   assert.equal(freshCheck.replace, true);
+
+  const missingTimestampCheck = shouldReplaceAssuranceCard(
+    newerCard,
+    buildCardInput({ updatedAt: undefined }),
+  );
+  assert.equal(missingTimestampCheck.replace, false);
+  assert.equal(missingTimestampCheck.reason, 'missing-incoming-timestamp');
 });
 
 test('CLI validates gallery JSON and assurance card markdown files', () => {
@@ -168,13 +177,22 @@ test('CLI validates gallery JSON and assurance card markdown files', () => {
   try {
     const galleryPath = path.join(tmpDir, 'gallery.json');
     const cardPath = path.join(tmpDir, 'card.md');
+    const cardInputPath = path.join(tmpDir, 'card.json');
+    const cardInput = buildCardInput();
     fs.writeFileSync(galleryPath, JSON.stringify({ requireFullMatrix: true, items: buildFullMatrixItems() }));
-    fs.writeFileSync(cardPath, renderAssuranceCard(buildCardInput()));
+    fs.writeFileSync(cardPath, renderAssuranceCard(cardInput));
+    fs.writeFileSync(cardInputPath, JSON.stringify(cardInput));
 
     const scriptPath = path.resolve('scripts/ci/ui-ux-verification.mjs');
     execFileSync(process.execPath, [scriptPath, '--validate-gallery', galleryPath, '--validate-card', cardPath], {
       stdio: 'pipe',
     });
+
+    const rendered = execFileSync(process.execPath, [scriptPath, '--render-card', cardInputPath], {
+      encoding: 'utf8',
+    });
+    assert.ok(!rendered.includes('{"issues":'));
+    assert.deepEqual(validateAssuranceCardMarkdown(rendered), []);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
