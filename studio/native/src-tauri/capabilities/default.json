@@ -1,17 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for KB Labs Studio native shell (macOS and iOS)",
+  "description": "Local bundled launcher capability for KB Labs Studio native shell (macOS and iOS)",
+  "local": true,
   "windows": ["main"],
-  "remote": {
-    "urls": [
-      "http://localhost:*/*",
-      "http://127.0.0.1:*/*",
-      "https://*/*"
-    ]
-  },
   "permissions": [
-    "core:default",
-    "opener:default"
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://*" },
+        { "url": "http://*" }
+      ]
+    }
   ]
 }
