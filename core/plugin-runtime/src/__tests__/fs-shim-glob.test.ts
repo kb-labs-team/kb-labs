@@ -505,4 +505,98 @@ describe('fs-shim glob pattern matching', () => {
       ).rejects.toThrow(PermissionError);
     });
   });
+
+  describe('security boundaries', () => {
+    // case: S-384.6
+    it('blocks sibling directory prefix escapes on non-glob grants', async () => {
+      const parentDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-prefix-'));
+      const projDir = path.join(parentDir, 'proj');
+      const siblingDir = path.join(parentDir, 'proj-secrets');
+      try {
+        await fs.mkdir(path.join(projDir, '.kb', 'output'), { recursive: true });
+        await fs.mkdir(siblingDir, { recursive: true });
+        await fs.writeFile(path.join(siblingDir, 'secret.txt'), 'top-secret');
+
+        const runtime = createRuntimeAPI({
+          pluginId: 'test-plugin',
+          permissions: {},
+          cwd: projDir,
+        });
+
+        await expect(
+          runtime.fs.readFile(path.join(siblingDir, 'secret.txt'))
+        ).rejects.toThrow(PermissionError);
+        await expect(
+          runtime.fs.writeFile(path.join(projDir, '.kb', 'output-escape', 'pwn.txt'), 'nope')
+        ).rejects.toThrow(PermissionError);
+      } finally {
+        await fs.rm(parentDir, { recursive: true, force: true });
+      }
+    });
+
+    // case: S-384.6
+    it('anchors glob regexes so suffix extensions cannot bypass read grants', async () => {
+      await fs.writeFile(path.join(testDir, 'config', 'app.json'), '{"ok":true}');
+      await fs.writeFile(path.join(testDir, 'config', 'app.json.bak'), 'backup-secret');
+
+      const runtime = createRuntimeAPI({
+        pluginId: 'test-plugin',
+        permissions: { fs: { read: ['config/*.json'] } },
+        cwd: testDir,
+        strictFilesystemPermissions: true,
+      });
+
+      await expect(runtime.fs.readFile('config/app.json')).resolves.toBe('{"ok":true}');
+      await expect(runtime.fs.readFile('config/app.json.bak')).rejects.toThrow(PermissionError);
+    });
+
+    // case: S-384.6
+    it('checks nested denied files and outside symlinks during recursive copy()', async () => {
+      const copySrc = path.join(testDir, 'copy-src');
+      await fs.mkdir(copySrc, { recursive: true });
+      await fs.writeFile(path.join(copySrc, 'ok.txt'), 'ok');
+      await fs.writeFile(path.join(copySrc, '.env'), 'SECRET=leak');
+
+      const runtime = createRuntimeAPI({
+        pluginId: 'test-plugin',
+        permissions: {},
+        cwd: testDir,
+      });
+
+      await expect(
+        runtime.fs.copy('copy-src', '.kb/output/copied-env')
+      ).rejects.toThrow(PermissionError);
+
+      await fs.rm(path.join(copySrc, '.env'));
+      const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-outside-'));
+      try {
+        await fs.writeFile(path.join(outsideDir, 'outside.txt'), 'outside-secret');
+        await fs.symlink(path.join(outsideDir, 'outside.txt'), path.join(copySrc, 'escape.txt'));
+
+        await expect(
+          runtime.fs.copy('copy-src', '.kb/output/copied-link')
+        ).rejects.toThrow(PermissionError);
+      } finally {
+        await fs.rm(outsideDir, { recursive: true, force: true });
+      }
+    });
+
+    // case: S-384.6
+    it('omits denied files from glob() results', async () => {
+      await fs.writeFile(path.join(testDir, 'visible.txt'), 'public');
+      await fs.writeFile(path.join(testDir, '.env'), 'SECRET=1');
+      await fs.writeFile(path.join(testDir, 'config', 'api.key'), 'KEY=2');
+
+      const runtime = createRuntimeAPI({
+        pluginId: 'test-plugin',
+        permissions: {},
+        cwd: testDir,
+      });
+
+      const matches = await runtime.fs.glob('**');
+      expect(matches).toContain('visible.txt');
+      expect(matches).not.toContain('.env');
+      expect(matches).not.toContain(path.join('config', 'api.key'));
+    });
+  });
 });

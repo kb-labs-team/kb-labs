@@ -14,7 +14,9 @@ import {
 import type {
   SerializableBuffer,
   SerializableDate,
-  SerializableError} from './types';
+  SerializableError,
+  SerializableValue,
+} from './types';
 import {
   SerializationError,
   DeserializationError
@@ -367,6 +369,29 @@ describe('serializer', () => {
       expect(Buffer.isBuffer(deserialized.buf)).toBe(true);
       expect(deserialized.date instanceof Date).toBe(true);
       expect(deserialized.nested.value).toBe(100);
+    });
+
+    // case: S-384.6
+    it('strips __proto__ keys during serialize and deserialize without mutating prototypes', () => {
+      const parsed = JSON.parse(
+        '{"safe":1,"__proto__":{"polluted":true,"isAdmin":true},"nested":{"__proto__":{"x":1},"ok":true}}',
+      ) as SerializableValue;
+
+      const deserialized = deserialize(parsed) as Record<string, unknown>;
+      expect(Object.getPrototypeOf(deserialized)).toBe(Object.prototype);
+      expect(Object.hasOwn(deserialized, '__proto__')).toBe(false);
+      expect('polluted' in deserialized).toBe(false);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(deserialized.safe).toBe(1);
+      const nested = deserialized.nested as Record<string, unknown>;
+      expect(nested.ok).toBe(true);
+      expect('x' in nested).toBe(false);
+
+      const reserialized = serialize(parsed) as Record<string, unknown>;
+      expect(Object.getPrototypeOf(reserialized)).toBe(Object.prototype);
+      expect(Object.hasOwn(reserialized, '__proto__')).toBe(false);
+      expect('polluted' in reserialized).toBe(false);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     });
   });
 

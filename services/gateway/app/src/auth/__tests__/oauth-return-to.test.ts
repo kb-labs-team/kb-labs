@@ -39,4 +39,19 @@ describe('validateReturnTo', () => {
     expect(validateReturnTo('dashboard')).toBe('/');
     expect(validateReturnTo(42 as unknown as string)).toBe('/');
   });
+
+  // case: S-380.6
+  it('rejects ASCII control characters, backslashes, and whitespace padding', () => {
+    expect(validateReturnTo('/\t/evil.com')).toBe('/');
+    expect(validateReturnTo('/\r/evil.com')).toBe('/');
+    expect(validateReturnTo('/\n/evil.com')).toBe('/');
+    expect(validateReturnTo('/\u0000/evil.com')).toBe('/');
+    expect(validateReturnTo('/\x7f/evil.com')).toBe('/');
+    expect(validateReturnTo('/dashboard\\evil')).toBe('/');
+    expect(validateReturnTo(' /dashboard')).toBe('/');
+    expect(validateReturnTo('/dashboard ')).toBe('/');
+    expect(validateReturnTo('/settings/connections?tab=mcp#done')).toBe(
+      '/settings/connections?tab=mcp#done',
+    );
+  });
 });

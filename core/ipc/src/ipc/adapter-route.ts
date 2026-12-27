@@ -47,14 +47,42 @@ export function resolveIPCAdapter(
   return adapter;
 }
 
-/** Resolve a callable wire method without exposing host-only analytics reads. */
+const FORBIDDEN_OBJECT_METHODS = new Set<string>([
+  ...Object.getOwnPropertyNames(Object.prototype),
+  '__proto__',
+  'prototype',
+]);
+
+function createAllowedIPCMethodMap(): Partial<Record<AdapterType, ReadonlySet<string>>> {
+  const allowed: Partial<Record<AdapterType, ReadonlySet<string>>> = {
+    analytics: new Set(['track', 'identify', 'flush']),
+  };
+
+  for (const policy of Object.values(platformAdapterTransportPolicy)) {
+    if (policy.mode === 'ipc') {
+      allowed[policy.adapter] = new Set(Object.keys(policy.operations));
+    }
+  }
+
+  return Object.freeze(allowed);
+}
+
+const ALLOWED_IPC_METHODS = createAllowedIPCMethodMap();
+
+/** Resolve a callable wire method without exposing Object.prototype or host-only analytics reads. */
 export function resolveIPCMethod(adapterType: AdapterType, adapter: unknown, method: string): (...args: unknown[]) => unknown {
-  if ((adapterType === 'analytics' && !['track', 'identify', 'flush'].includes(method)) ||
-      (adapterType === 'analyticsReadHost' && !['getDailyStats', 'getEvents', 'getStats', 'getEventTypeStats'].includes(method))) {
+  if (!adapter || (typeof adapter !== 'object' && typeof adapter !== 'function')) {
+    throw new Error(`Adapter '${adapterType}' is not configured for IPC`);
+  }
+  if (!method || FORBIDDEN_OBJECT_METHODS.has(method)) {
+    throw new Error(`Method '${method}' is not exposed on adapter '${adapterType}'`);
+  }
+  const allowlist = ALLOWED_IPC_METHODS[adapterType];
+  if (allowlist && !allowlist.has(method)) {
     throw new Error(`Method '${method}' is not exposed on adapter '${adapterType}'`);
   }
   const operation = (adapter as Record<string, unknown>)[method];
-  if (typeof operation !== 'function') {
+  if (typeof operation !== 'function' || operation === Object || operation === Function) {
     throw new Error(`Method '${method}' not found on adapter '${adapterType}'`);
   }
   return operation as (...args: unknown[]) => unknown;

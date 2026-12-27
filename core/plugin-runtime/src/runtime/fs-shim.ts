@@ -83,7 +83,7 @@ function globToRegex(pattern: string): RegExp {
     .replace(/\*/g, '[^/]*')              // * matches anything except /
     .replace(/\?/g, '.')                   // ? matches single char
     .replace(/{{GLOBSTAR}}/g, '.*');      // ** matches anything including /
-  return new RegExp(escaped);
+  return new RegExp(`^${escaped}$`);
 }
 
 export interface CreateFSShimOptions {
@@ -106,7 +106,7 @@ function matchesGlobPattern(filePath: string, pattern: string, cwd: string): boo
   // If pattern doesn't contain glob chars, treat as prefix match
   if (!pattern.includes('*') && !pattern.includes('?')) {
     const resolvedPattern = path.resolve(cwd, pattern);
-    return filePath.startsWith(resolvedPattern);
+    return isWithinPath(filePath, resolvedPattern);
   }
 
   // Convert glob to regex and match
@@ -288,7 +288,14 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
-      await fs.cp(resolvedSrc, resolvedDest, { recursive: true });
+      await fs.cp(resolvedSrc, resolvedDest, {
+        recursive: true,
+        filter: async (sourceItem, destItem) => {
+          await checkReadPermission(sourceItem);
+          await checkWritePermission(destItem);
+          return true;
+        },
+      });
     },
 
     async move(src: string, dest: string): Promise<void> {
@@ -330,7 +337,12 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
           if (entry.isDirectory()) {
             await walk(fullPath);
           } else if (entry.isFile() && matchesGlobPattern(fullPath, pattern, searchCwd)) {
-            // Check if file matches pattern
+            // Check if file is readable and does not match denied patterns
+            try {
+              await checkReadPermission(fullPath);
+            } catch {
+              continue;
+            }
             matches.push(options?.absolute ? fullPath : relativePath);
           }
         }

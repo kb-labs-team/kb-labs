@@ -141,6 +141,9 @@ function serializeValue(value: unknown, seen: WeakSet<object>): SerializableValu
   if (typeof value === 'object' && value.constructor === Object) {
     const result: SerializableObject = {};
     for (const [key, val] of Object.entries(value)) {
+      if (key === '__proto__') {
+        continue;
+      }
       result[key] = serializeValue(val, seen);
     }
     return result;
@@ -255,6 +258,9 @@ export function deserialize(value: SerializableValue): unknown {
   // Plain object
   const result: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(value)) {
+    if (key === '__proto__') {
+      continue;
+    }
     result[key] = deserialize(val);
   }
   return result;
