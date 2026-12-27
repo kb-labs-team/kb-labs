@@ -51,6 +51,7 @@ import {
   GatewayAuthError,
   assertIamImpactAllowed,
   assertOwnerMutationAllowed,
+  extractCallerActorId,
   type AutomationGrantsStore,
   type AutomationTriggerKind,
   type DirectRoleImpactDescriptor,
@@ -123,7 +124,13 @@ export function buildHostPrincipalFromRequest(
       assurance: "none",
     };
   }
-  if (!auth || auth.userId === "local-admin") {
+  const isLocalGatewayPrincipal =
+    !auth ||
+    (auth.type === "machine" &&
+      auth.userId === "local-admin" &&
+      auth.namespaceId === "local" &&
+      !auth.tokenId);
+  if (isLocalGatewayPrincipal) {
     return {
       kind: "local",
       principalId: "local-admin",
@@ -361,11 +368,22 @@ export function createProjectsRoutes(
   const requestAuth = (request: FastifyRequest): AuthContext | undefined =>
     (request as FastifyRequest & { authContext?: AuthContext }).authContext;
 
+  const hasVerifiedRequestIdentity = (request: FastifyRequest): boolean => {
+    const req = request as FastifyRequest & {
+      principal?: AuthenticatedPrincipal;
+      authContext?: AuthContext;
+    };
+    return Boolean(req.principal || req.authContext);
+  };
+
   async function canReadProject(request: FastifyRequest, projectId: string): Promise<boolean> {
     const rbac = options.getRbac?.();
     const rawAuth = requestAuth(request);
     if (!authEnabled && !rbac) {
       return true;
+    }
+    if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+      return false;
     }
     const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
     const principal = buildHostPrincipalFromRequest(request, tenantId);
@@ -390,6 +408,16 @@ export function createProjectsRoutes(
     const rawAuth = requestAuth(request);
     if (!authEnabled && !rbac) {
       return true;
+    }
+    if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_REQUIRED", {
+          details: { gatewayUrl: request.url },
+          message: "Authentication required.",
+        }),
+      );
+      return false;
     }
     const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
     const principal = buildHostPrincipalFromRequest(request, tenantId);
@@ -608,10 +636,19 @@ export function createProjectsRoutes(
       return sendEnvelope(reply, projectErrorEnvelope(error));
     }
 
+    if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+      return sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_REQUIRED", {
+          details: { gatewayUrl: request.url },
+          message: "Authentication required.",
+        }),
+      );
+    }
     const rawAuth = requestAuth(request);
     const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
     const callerPrincipal = buildHostPrincipalFromRequest(request, tenantId);
-    const actorId = callerPrincipal.kind === "human" ? callerPrincipal.userId : "admin";
+    const actorId = extractCallerActorId(callerPrincipal);
 
     try {
       await rbac.roles.ensureBuiltInRoles(tenantId);
@@ -959,6 +996,15 @@ export function createProjectsRoutes(
             members: [],
           });
         }
+        if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
+        }
         const rawAuth = requestAuth(request);
         const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
         const principal = buildHostPrincipalFromRequest(request, tenantId);
@@ -1182,6 +1228,15 @@ export function createProjectsRoutes(
         if (!rbac?.automationGrants) {
           return sendData(reply, { projectId, grants: [] });
         }
+        if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
+        }
         const rawAuth = requestAuth(request);
         const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
         const principal = buildHostPrincipalFromRequest(request, tenantId);
@@ -1255,10 +1310,19 @@ export function createProjectsRoutes(
         ? body.allowedPermissions.map((p) => String(p))
         : [];
 
+      if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+        return sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_REQUIRED", {
+            details: { gatewayUrl: request.url },
+            message: "Authentication required.",
+          }),
+        );
+      }
       const rawAuth = requestAuth(request);
       const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
       const callerPrincipal = buildHostPrincipalFromRequest(request, tenantId);
-      const configuredByUserId = callerPrincipal.kind === "human" ? callerPrincipal.userId : "admin";
+      const configuredByUserId = extractCallerActorId(callerPrincipal);
 
       try {
         const impliedPluginPerms = allowedPluginIds.map((id) => pluginAccessPermissionId(id));
@@ -1413,6 +1477,15 @@ export function createProjectsRoutes(
               message: "Automation grant not found.",
             }),
           });
+        }
+        if (authEnabled && !hasVerifiedRequestIdentity(request)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
         }
         const rawAuth = requestAuth(request);
         const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;

@@ -221,7 +221,36 @@ export function requireMarketplaceTrustIdentity(
     });
     return { ok: false };
   }
-  return { ok: true, grantedBy: identity.auth.userId ?? identity.auth.source ?? 'admin' };
+  const auth = identity.auth;
+  const userId = auth.userId?.trim();
+  const tokenId = auth.tokenId?.trim();
+  let grantedBy: string | undefined;
+  if (auth.source === 'api-token') {
+    grantedBy = tokenId && userId ? `pat:${tokenId}:${userId}` : userId ? `pat:${userId}` : undefined;
+  } else if (
+    auth.type === 'machine' &&
+    userId === 'local-admin' &&
+    auth.namespaceId === 'local' &&
+    !tokenId &&
+    !isSecuredTopology()
+  ) {
+    grantedBy = 'local-admin';
+  } else if (auth.type === 'machine') {
+    grantedBy = userId ? `machine:${userId}` : undefined;
+  } else {
+    grantedBy = userId || undefined;
+  }
+  if (!grantedBy) {
+    reply.code(401).send({
+      ok: false,
+      error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+        message: 'Authenticated identity is missing a caller identifier.',
+        hint: 'Send trust changes through Gateway with a verified identity.',
+      }),
+    });
+    return { ok: false };
+  }
+  return { ok: true, grantedBy };
 }
 
 export function requireOwnerReauthenticatedForAuthProvider(

@@ -386,6 +386,7 @@ export {
   assertMinimumAssurance,
   assertOwnerMutationAllowed,
   assertIamImpactAllowed,
+  extractCallerActorId,
 } from './iam-guards.js';
 export type {
   IamAdminPermission,

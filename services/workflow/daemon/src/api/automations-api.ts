@@ -15,6 +15,7 @@ import { createErrorEnvelope } from '@kb-labs/core-platform';
 import {
   GatewayAuthError,
   assertIamImpactAllowed,
+  extractCallerActorId,
   type AutomationTriggerKind,
 } from '@kb-labs/gateway-auth';
 import {
@@ -329,8 +330,16 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
     const tenantId =
       identity.kind === 'identity' ? identity.auth.namespaceId : rbac.defaultTenantId;
     const callerPrincipal = identityToCallerPrincipal(identity, tenantId);
-    const configuredByUserId =
-      callerPrincipal.kind === 'human' ? callerPrincipal.userId : 'local-admin';
+    const configuredByUserId = extractCallerActorId(callerPrincipal).trim();
+    if (!configuredByUserId) {
+      return reply.code(401).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+          message: 'Authenticated caller identity is required.',
+          hint: 'Authenticate through the gateway with a valid principal identifier.',
+        }),
+      });
+    }
 
     try {
       await rbac.roles.ensureBuiltInRoles(tenantId);
