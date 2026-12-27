@@ -105,7 +105,7 @@ test('compact run header keeps secondary information in Details @S-021.15', asyn
   await header.getByRole('button', { name: 'Details' }).click();
   const details = page.getByRole('dialog', { name: 'Run details' });
   await expect(details.getByText(runId, { exact: true })).toBeVisible();
-  await expect(details.getByRole('button', { name: 'Copy ID' })).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Copy Run ID' })).toBeVisible();
   await expect(details.getByRole('link', { name: 'Inspect run logs' })).toBeVisible();
   await details.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('tab', { name: 'Execution' })).toHaveAttribute('aria-selected', 'true');
