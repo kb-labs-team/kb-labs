@@ -125,7 +125,7 @@ process.exit(1);
       repoRoot: repo.root,
       scopeCwd: repo.root,
       shell: testShell,
-      config: { bump: 'patch', channel: 'canary', registry: registryServer.url },
+      config: { bump: 'patch', channel: 'canary', publish: { npmRegistry: registryServer.url } },
       skipChecks: true,
       skipBuild: true,
       skipVerify: true,

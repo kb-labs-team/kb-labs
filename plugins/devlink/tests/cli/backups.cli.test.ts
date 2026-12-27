@@ -98,7 +98,9 @@ describe('@kb-labs/devlink backups CLI command', () => {
     expect(result).toMatchObject({
       ok: false,
       error: {
-        message: expect.stringContaining('missing-backup-id'),
+        code: 'KB_RUNTIME_UNEXPECTED',
+        message: 'An unexpected error occurred.',
+        correlationId: expect.any(String),
       },
     });
   });

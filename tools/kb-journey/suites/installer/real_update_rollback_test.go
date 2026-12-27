@@ -34,7 +34,7 @@ const updateLifecycleTimeout = 10 * time.Minute
 // It also executes the versioned kb-create binary through each active root,
 // runs doctor --recover after the rollback, and asserts zero leaked
 // host/supervisor processes and zero edits to ambient user state.
-// case: S-023.9
+// Covers the live install, update, rollback, and failed-apply preservation lifecycle.
 func TestRealUpdateRollbackLifecycle(t *testing.T) {
 	kbCreateBin := strings.TrimSpace(os.Getenv("KB_CREATE_BIN"))
 	indexV1Path := strings.TrimSpace(os.Getenv("KB_RELEASE_INDEX_V1"))

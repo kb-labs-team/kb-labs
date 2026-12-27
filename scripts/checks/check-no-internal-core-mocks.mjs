@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { CHECK_RESULT_FILE_ENV, writeCheckResult } from './lib/check-result.mjs';
 
 const MOCK_CALL_RE = /\bvi\.mock\s*\(\s*(['"`])([^'"`]+)\1/g;
 
@@ -264,8 +265,38 @@ function parseArgs(argv) {
 }
 
 function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const opts = parseArgs(argv);
+  const hasRootFlag = argv.includes('--root');
+  const hasResultFileEnv = Boolean(process.env[CHECK_RESULT_FILE_ENV]);
+  let stdinText = '';
+  if (!hasRootFlag && !process.stdin.isTTY && (hasResultFileEnv || (!opts.json && !opts.reportOnly))) {
+    stdinText = readFileSync(0, 'utf8').trim();
+    if (stdinText) {
+      const input = JSON.parse(stdinText);
+      const workspaceRoot = input.workspaceRoot ?? input.WorkspaceRoot;
+      if (workspaceRoot) {
+        opts.root = path.resolve(workspaceRoot);
+      }
+    }
+  }
+  const devkitMode = hasResultFileEnv || (Boolean(stdinText) && !hasRootFlag && !opts.json && !opts.reportOnly);
   const result = scanInternalCoreMocks(opts.root);
+
+  if (devkitMode) {
+    const issues = result.violations.map((v) => ({
+      check: 'no-internal-core-mocks',
+      severity: 'error',
+      file: v.file,
+      line: v.line,
+      message: `Forbidden ${v.kind} mock: vi.mock('${v.specifier}')`,
+    }));
+    writeCheckResult(issues);
+    if (issues.length > 0 && !opts.reportOnly) {
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));

@@ -9434,17 +9434,17 @@
 
 - **GET /health (public)**
   - returns 200 without auth
-- **POST /hosts/register (public)**
+- **POST /hosts/register (enrollment auth)**
   - registers a host and returns 201 with hostId + machineToken
   - returns 400 for missing required fields
   - returns 400 for invalid capability enum value
-  - does not require auth
+  - returns 401 without credentials
 - **Auth middleware**
   - returns 401 for protected routes without Authorization
   - returns 401 for unknown Bearer token (no CLI fallback)
   - passes protected routes with valid machine token
   - /health is public — no 401
-  - /hosts/register is public — no 401
+  - /hosts/register requires credentials — returns 401 without auth
   - machine token resolves correctly
 - **POST /internal/dispatch**
   - returns 403 with wrong secret

@@ -179,11 +179,11 @@ describe('release:checks', () => {
       error: {
         diagnostics: expect.arrayContaining([
           expect.objectContaining({
-            message: expect.stringContaining('pack-install (a)'),
+            message: expect.stringContaining('pack-install (@scope/a)'),
             path: repo.packagePaths['@scope/a'],
           }),
           expect.objectContaining({
-            message: expect.stringContaining('pack-install (b)'),
+            message: expect.stringContaining('pack-install (@scope/b)'),
             path: repo.packagePaths['@scope/b'],
           }),
         ]),

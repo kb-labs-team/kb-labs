@@ -20,6 +20,7 @@ const noopLogger = new NoOpLogger();
 
 // Build a minimal Fastify app matching server.ts structure (without proxy)
 const stubJwtConfig: JwtConfig = { secret: 'test-secret' };
+const TEST_ENROLLMENT_TOKEN = ['kbl', 'enroll', 'test-token'].join('_');
 
 async function buildApp(cache: ICache): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
@@ -76,7 +77,7 @@ describe('GET /health (public)', () => {
   });
 });
 
-describe('POST /hosts/register (public)', () => {
+describe('POST /hosts/register (enrollment auth)', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
@@ -90,7 +91,10 @@ describe('POST /hosts/register (public)', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/hosts/register',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${TEST_ENROLLMENT_TOKEN}`,
+      },
       body: JSON.stringify({
         name: 'laptop',
         namespaceId: 'ns-1',
@@ -110,7 +114,10 @@ describe('POST /hosts/register (public)', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/hosts/register',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${TEST_ENROLLMENT_TOKEN}`,
+      },
       body: JSON.stringify({ name: 'laptop' }), // missing namespaceId, capabilities, workspacePaths
     });
 
@@ -124,7 +131,10 @@ describe('POST /hosts/register (public)', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/hosts/register',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${TEST_ENROLLMENT_TOKEN}`,
+      },
       body: JSON.stringify({
         name: 'h',
         namespaceId: 'ns',
@@ -136,7 +146,7 @@ describe('POST /hosts/register (public)', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('does not require auth', async () => {
+  it('returns 401 without credentials', async () => {
     // No Authorization header
     const res = await app.inject({
       method: 'POST',
@@ -144,7 +154,7 @@ describe('POST /hosts/register (public)', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'h', namespaceId: 'ns', capabilities: [], workspacePaths: [] }),
     });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode).toBe(401);
   });
 });
 
@@ -180,9 +190,13 @@ describe('Auth middleware', () => {
     const regRes = await localApp.inject({
       method: 'POST',
       url: '/hosts/register',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${TEST_ENROLLMENT_TOKEN}`,
+      },
       body: JSON.stringify({ name: 'h', namespaceId: 'ns', capabilities: [], workspacePaths: [] }),
     });
+    expect(regRes.statusCode).toBe(201);
     const { machineToken } = regRes.json();
 
     const res = await localApp.inject({
@@ -199,14 +213,14 @@ describe('Auth middleware', () => {
     expect(res.statusCode).not.toBe(401);
   });
 
-  it('/hosts/register is public — no 401', async () => {
+  it('/hosts/register requires credentials — returns 401 without auth', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/hosts/register',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'h', namespaceId: 'ns', capabilities: [], workspacePaths: [] }),
     });
-    expect(res.statusCode).not.toBe(401);
+    expect(res.statusCode).toBe(401);
   });
 
   it('machine token resolves correctly', async () => {
@@ -217,9 +231,13 @@ describe('Auth middleware', () => {
     const regRes = await localApp.inject({
       method: 'POST',
       url: '/hosts/register',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${TEST_ENROLLMENT_TOKEN}`,
+      },
       body: JSON.stringify({ name: 'h', namespaceId: 'ns', capabilities: [], workspacePaths: [] }),
     });
+    expect(regRes.statusCode).toBe(201);
     const { machineToken } = regRes.json();
 
     // Use machine token on protected route
