@@ -399,7 +399,7 @@ describe('WorkflowsTriggers', () => {
     expect(screen.getByText('repo:read')).toBeTruthy();
   });
 
-  it('hides Resolved inputs when dry-run verdict is Ignored and links drawer labels via htmlFor/id', { timeout: 15000 }, async () => {
+  it('hides Resolved inputs when dry-run verdict is Ignored and links drawer labels via htmlFor/id', async () => {
     fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {
         return {

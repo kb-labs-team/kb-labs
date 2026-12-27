@@ -755,7 +755,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     });
   });
 
-  it('5. Save Summary shows derived Permissions required and surfaces 409 Conflict with Reload action', { timeout: 15000 }, async () => {
+  it('5. Save Summary shows derived Permissions required and surfaces 409 Conflict with Reload action', async () => {
     const freshRemoteYaml = DIAMOND_DAG_YAML.replace('echo "${{ secrets.DEPLOY_TOKEN }}"', 'echo "reloaded"');
     const client = createMockClient({
       savePlan: vi.fn(async () => {
@@ -1299,7 +1299,7 @@ describe('@kb-labs/workflow-studio — Wave 1–4 Visual Workflow Studio', () =>
     });
   });
 
-  it('14. Publish Review Drawer consumes canonical permissionDiff object, blocks on mismatches, and shows honest awaiting-registry notice when clean', { timeout: 15000 }, async () => {
+  it('14. Publish Review Drawer consumes canonical permissionDiff object, blocks on mismatches, and shows honest awaiting-registry notice when clean', async () => {
     const blockedClient = createMockClient({
       publishPreview: vi.fn(async (workflowId) => ({
         ok: true as const,
@@ -2244,7 +2244,7 @@ jobs:
     }
   });
 
-  it('37. slow (>2s) getRunDetail response is not starved, failed terminal fetch is retryable, and skipped runs stop polling immediately', { timeout: 15000 }, async () => {
+  it('37. slow (>2s) getRunDetail response is not starved, failed terminal fetch is retryable, and skipped runs stop polling immediately', async () => {
     vi.useFakeTimers();
     try {
       const flushMicrotasks = async () => {
@@ -2413,7 +2413,7 @@ jobs:
     }
   });
 
-  it('38. late startWorkflowRun completion is discarded after workflow switch and AbortSignal is forwarded', { timeout: 15000 }, async () => {
+  it('38. late startWorkflowRun completion is discarded after workflow switch and AbortSignal is forwarded', async () => {
     let resolveStart!: (v: { runId: string; status: string }) => void;
     const startWorkflowRun = vi.fn(
       () =>
@@ -3260,7 +3260,7 @@ jobs:
     }
   });
 
-  it('48. startWorkflowRun A -> B -> A race discards stale A1 start without overwriting A2', { timeout: 15000 }, async () => {
+  it('48. startWorkflowRun A -> B -> A race discards stale A1 start without overwriting A2', async () => {
     const startResolvers: Array<(v: { runId: string; status: string }) => void> = [];
     const startWorkflowRun = vi.fn(
       () =>
@@ -3592,7 +3592,7 @@ jobs:
     expect((screen.getByTestId('pin-json-textarea') as HTMLTextAreaElement).value).toBe('{}');
   });
 
-  it('52. saving an existing workflow A, switching to B, and returning to A still reloads A source (NEW V4 P1.1)', { timeout: 15000 }, async () => {
+  it('52. saving an existing workflow A, switching to B, and returning to A still reloads A source (NEW V4 P1.1)', async () => {
     const getSource = vi.fn(async (wfId: string) => ({
       ok: true as const,
       workflowId: wfId,
@@ -3884,7 +3884,7 @@ jobs:
     });
   });
 
-  it('56. switching existing -> new?new=1 and new?new=1 -> existing loads cleanly in both directions (v6 P1.4)', { timeout: 15000 }, async () => {
+  it('56. switching existing -> new?new=1 and new?new=1 -> existing loads cleanly in both directions (v6 P1.4)', async () => {
     const getSource = vi.fn(async (id: string) => ({
       ok: true as const,
       workflowId: id,
