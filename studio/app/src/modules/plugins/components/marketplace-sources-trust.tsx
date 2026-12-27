@@ -28,7 +28,6 @@ import {
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { Building2, Package, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import {
@@ -106,20 +105,20 @@ function SourceIcon({ source }: { source: MarketplaceSourceRecord }) {
   if (source.tier === 'official') {
     return (
       <span className={`${styles.mark} ${styles.tone4}`} aria-hidden>
-        <ShieldCheck size={16} strokeWidth={1.7} />
+        <UIIcon name="shield-check" size="base" />
       </span>
     );
   }
   if (source.tier === 'corporate') {
     return (
       <span className={`${styles.mark} ${styles.tone1}`} aria-hidden>
-        <Building2 size={16} strokeWidth={1.7} />
+        <UIIcon name="building-2" size="base" />
       </span>
     );
   }
   return (
     <span className={`${styles.mark} ${styles.tone0}`} aria-hidden>
-      <Package size={16} strokeWidth={1.7} />
+      <UIIcon name="package" size="base" />
     </span>
   );
 }
@@ -282,7 +281,7 @@ function AddRegistrySourceModal({
             placeholder={t('plugins.sources.keyPlaceholder', undefined, '-----BEGIN PUBLIC KEY----- ...')}
             value={signingPublicKey}
             autoSize={{ minRows: 3, maxRows: 6 }}
-            style={{ fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, monospace)', fontSize: 12 }}
+            className={styles.modalKeyInput}
             onChange={(e) => { setSigningPublicKey(e.target.value); if (formError) setFormError(null); }}
           />
           <span className={styles.modalHint}>
@@ -657,8 +656,8 @@ export function MarketplaceSourcesTrust({
         )}
       >
         {pendingRemoveSource && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
+          <div className={styles.confirmModalBody}>
+            <p className={styles.confirmModalText}>
               {t(
                 'plugins.sources.removeConfirmDesc',
                 { name: pendingRemoveSource.name, url: pendingRemoveSource.url },
@@ -695,7 +694,7 @@ export function MarketplaceSourcesTrust({
           </>
         )}
       >
-        <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
+        <p className={styles.confirmModalText}>
           {t(
             'plugins.sources.revokeConfirmDesc',
             undefined,

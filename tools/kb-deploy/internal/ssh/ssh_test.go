@@ -4,11 +4,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	gossh "golang.org/x/crypto/ssh"
@@ -88,7 +88,7 @@ func TestNew_FailsClosedWhenKnownHostsMissingOrEmpty(t *testing.T) {
 	defer stop()
 
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
-	t.Setenv("SSH_KNOWN_HOSTS_FILE", missing)
+	t.Setenv("KB_SSH_KNOWN_HOSTS", missing)
 	if _, err := New(host, "deploy", clientPriv, port); err == nil {
 		t.Fatalf("expected error when known_hosts file is missing")
 	}
@@ -97,9 +97,15 @@ func TestNew_FailsClosedWhenKnownHostsMissingOrEmpty(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0o600); err != nil {
 		t.Fatalf("write empty file: %v", err)
 	}
-	t.Setenv("SSH_KNOWN_HOSTS_FILE", empty)
+	t.Setenv("KB_SSH_KNOWN_HOSTS", empty)
 	if _, err := New(host, "deploy", clientPriv, port); err == nil {
 		t.Fatalf("expected error when known_hosts file is empty")
+	}
+
+	directory := t.TempDir()
+	t.Setenv("KB_SSH_KNOWN_HOSTS", directory)
+	if _, err := New(host, "deploy", clientPriv, port); err == nil {
+		t.Fatalf("expected error when known_hosts override is not a readable file")
 	}
 }
 
@@ -118,7 +124,7 @@ func TestNew_VerifiesHostKeyMatchAndRejectsMismatch(t *testing.T) {
 	if err := os.WriteFile(matchingPath, []byte(okLine), 0o600); err != nil {
 		t.Fatalf("write matching known_hosts: %v", err)
 	}
-	t.Setenv("SSH_KNOWN_HOSTS_FILE", matchingPath)
+	t.Setenv("KB_SSH_KNOWN_HOSTS", matchingPath)
 
 	client, err := New(host, "deploy", clientPriv, port)
 	if err != nil {
@@ -126,17 +132,30 @@ func TestNew_VerifiesHostKeyMatchAndRejectsMismatch(t *testing.T) {
 	}
 	client.Close()
 
+	// A trusted key for a different host must not authorize this server.
+	unknownPath := filepath.Join(t.TempDir(), "known_hosts_other")
+	otherLine := knownhosts.Line([]string{"other.test"}, hostPub) + "\n"
+	if err := os.WriteFile(unknownPath, []byte(otherLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KB_SSH_KNOWN_HOSTS", unknownPath)
+	_, err = New(host, "deploy", clientPriv, port)
+	var unknown *knownhosts.KeyError
+	if !errors.As(err, &unknown) || len(unknown.Want) != 0 {
+		t.Fatalf("expected unknown host rejection, got %v", err)
+	}
+
 	// Mismatched key fails closed.
 	mismatchPath := filepath.Join(t.TempDir(), "known_hosts_bad")
 	badLine := knownhosts.Line([]string{addr}, wrongPub) + "\n"
 	if err := os.WriteFile(mismatchPath, []byte(badLine), 0o600); err != nil {
 		t.Fatalf("write mismatched known_hosts: %v", err)
 	}
-	t.Setenv("SSH_KNOWN_HOSTS_FILE", mismatchPath)
+	t.Setenv("KB_SSH_KNOWN_HOSTS", mismatchPath)
 
-	if _, err := New(host, "deploy", clientPriv, port); err == nil {
-		t.Fatalf("expected mismatch to fail closed")
-	} else if !strings.Contains(err.Error(), "dial") {
-		t.Fatalf("expected dial/hostkey error, got: %v", err)
+	_, err = New(host, "deploy", clientPriv, port)
+	var mismatch *knownhosts.KeyError
+	if !errors.As(err, &mismatch) || len(mismatch.Want) == 0 {
+		t.Fatalf("expected host key mismatch, got %v", err)
 	}
 }

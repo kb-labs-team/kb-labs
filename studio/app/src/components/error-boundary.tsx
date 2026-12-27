@@ -25,7 +25,7 @@ export function ErrorBoundary() {
       padding: '2rem',
       backgroundColor: 'var(--bg-tertiary)',
     }}>
-      <UICard style={{ maxWidth: 640, width: '100%', borderRadius: 16, backgroundColor: 'var(--bg-secondary)' }}>
+      <UICard style={{ maxWidth: 640, width: '100%', backgroundColor: 'var(--bg-secondary)' }}>
         <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
           <UITypographyText strong style={{ fontSize: '1.5rem' }}>
             {t('error.routeTitle', undefined, 'Studio could not open this page')}

@@ -332,22 +332,10 @@
       "hardcodedInlineStyles": 2,
       "shadowUiPrimitives": 0
     },
-    "services/workflow/studio/src/components/AiProposalDrawer.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
     "services/workflow/studio/src/components/ApprovalModal.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 11,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/NewWorkflowModal.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
     "services/workflow/studio/src/components/NodeInspector.tsx": {
@@ -362,40 +350,10 @@
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
-    "services/workflow/studio/src/components/RerunModal.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
     "services/workflow/studio/src/components/RunWorkflowModal.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 11,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/StudioHeader.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/WorkflowCanvas.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/WorkflowGallery.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/artifacts/ArtifactViewer.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
       "shadowUiPrimitives": 0
     },
     "services/workflow/studio/src/components/artifacts/LinkViewer.tsx": {
@@ -446,28 +404,10 @@
       "hardcodedInlineStyles": 11,
       "shadowUiPrimitives": 0
     },
-    "services/workflow/studio/src/components/shared/JobSelector.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/shared/PhaseProgressBar.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
     "services/workflow/studio/src/components/triage/RunCard.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 1,
       "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/components/triage/TriageView.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
       "shadowUiPrimitives": 0
     },
     "services/workflow/studio/src/pages/WorkflowDefinitionDetail.tsx": {
@@ -482,46 +422,16 @@
       "hardcodedInlineStyles": 31,
       "shadowUiPrimitives": 0
     },
-    "services/workflow/studio/src/pages/WorkflowsJobs.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "services/workflow/studio/src/pages/WorkflowsTriggers.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
     "services/workflow/studio/src/panels/NavigationPanel.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 5,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/auth/guards.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/components/devtools/devtools-log-feed.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 1,
       "hardcodedInlineStyles": 12,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/components/devtools/devtools-panel.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/components/error-boundary.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
       "shadowUiPrimitives": 0
     },
     "studio/app/src/components/page-header.tsx": {
@@ -560,20 +470,8 @@
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/components/ui/kb-notification-bell.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/components/ui/kb-page-layout.tsx": {
       "directUiVendorImports": 2,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/components/ui/kb-quick-search.tsx": {
-      "directUiVendorImports": 1,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
@@ -590,39 +488,15 @@
       "hardcodedInlineStyles": 27,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/components/ui/theme-transition-overlay.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/components/widget-error-boundary.tsx": {
       "directUiVendorImports": 1,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 9,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/modules/activity/components/AsyncEvidencePanel.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/modules/activity/pages/activity-page.tsx": {
       "directUiVendorImports": 1,
       "rawHtmlControls": 1,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/activity/pending-requests.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/admin/admin-navigation.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
@@ -632,22 +506,10 @@
       "hardcodedInlineStyles": 1,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/modules/admin/node-logs-drawer.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/modules/admin/platform-adapters-editor.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 1,
       "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/admin/platform-connections-page.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
     "studio/app/src/modules/admin/platform-overview-page.tsx": {
@@ -668,12 +530,6 @@
       "hardcodedInlineStyles": 3,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/modules/dashboard/components/FirstWinMissionCard.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/modules/dashboard/components/PlatformStatusWidget.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
@@ -686,34 +542,10 @@
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/modules/dashboard/components/dashboard-metrics-widget.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/dashboard/components/dashboard-requests-widget.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/modules/dashboard/pages/ai-insights-page.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 35,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/observability/components/LogInspectorDrawer.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/observability/pages/logs-page.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
     "studio/app/src/modules/observability/pages/prometheus-metrics-page.tsx": {
@@ -752,34 +584,10 @@
       "hardcodedInlineStyles": 6,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/modules/plugins/components/marketplace-panel.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/modules/plugins/components/marketplace-removal-dialog.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 3,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/plugins/components/marketplace-sources-trust.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 3,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/plugins/components/marketplace-trust-gate.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/plugins/components/plugin-detail/capabilities-tab.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
       "shadowUiPrimitives": 0
     },
     "studio/app/src/modules/plugins/components/plugin-detail/cli-commands-table.tsx": {
@@ -830,25 +638,7 @@
       "hardcodedInlineStyles": 3,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/modules/projects/pages/projects-page.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/modules/settings/components/data-privacy-settings.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/settings/components/navigation-settings.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/modules/settings/settings-navigation.tsx": {
       "directUiVendorImports": 1,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 0,
@@ -860,75 +650,15 @@
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/pages/activate-page.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/pages/admin-invites-page.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/pages/admin-roles-page.tsx": {
       "directUiVendorImports": 0,
       "rawHtmlControls": 0,
       "hardcodedInlineStyles": 5,
       "shadowUiPrimitives": 0
     },
-    "studio/app/src/pages/login-page.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/pages/not-found-page.tsx": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/pages/project-access-page.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/pages/recover-owner-page.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 1,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/providers/project-bootstrap-gate.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/providers/project-switch-loading.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
     "studio/app/src/router.tsx": {
       "directUiVendorImports": 1,
       "rawHtmlControls": 2,
-      "hardcodedInlineStyles": 0,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/routes/plugin-page-v2.tsx": {
-      "directUiVendorImports": 0,
-      "rawHtmlControls": 0,
-      "hardcodedInlineStyles": 2,
-      "shadowUiPrimitives": 0
-    },
-    "studio/app/src/utils/commands.ts": {
-      "directUiVendorImports": 1,
-      "rawHtmlControls": 0,
       "hardcodedInlineStyles": 0,
       "shadowUiPrimitives": 0
     }

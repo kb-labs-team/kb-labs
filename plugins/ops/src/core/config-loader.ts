@@ -81,7 +81,6 @@ export interface ResolvedSshConnection {
   port: number;
   connectTimeoutSec: number;
   forceCommand: boolean;
-  extraArgs: string[];
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -129,7 +128,6 @@ export function resolveHostSsh(hostCfg: HostConfig, overrides?: CliOverrides): R
     port,
     connectTimeoutSec: hostCfg.ssh.connectTimeoutSec,
     forceCommand: hostCfg.ssh.forceCommand,
-    extraArgs: hostCfg.ssh.extraArgs ?? [],
   };
 }
 

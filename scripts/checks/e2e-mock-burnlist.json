@@ -6,10 +6,6 @@
       "maxRouteMocks": 2,
       "maxUiEvalFetch": 0
     },
-    "e2e/studio/fixture-cases/internationalization.spec.ts": {
-      "maxRouteMocks": 10,
-      "maxUiEvalFetch": 0
-    },
     "e2e/studio/fixture-cases/marketplace.spec.ts": {
       "maxRouteMocks": 3,
       "maxUiEvalFetch": 0
@@ -18,20 +14,8 @@
       "maxRouteMocks": 1,
       "maxUiEvalFetch": 0
     },
-    "e2e/studio/fixture-cases/navigation-sections.spec.ts": {
-      "maxRouteMocks": 1,
-      "maxUiEvalFetch": 0
-    },
-    "e2e/studio/fixture-cases/observability-console.spec.ts": {
-      "maxRouteMocks": 15,
-      "maxUiEvalFetch": 0
-    },
     "e2e/studio/fixture-cases/plugin-navigation.spec.ts": {
       "maxRouteMocks": 4,
-      "maxUiEvalFetch": 0
-    },
-    "e2e/studio/fixture-cases/responsive-navigation.spec.ts": {
-      "maxRouteMocks": 5,
       "maxUiEvalFetch": 0
     },
     "e2e/studio/fixtures/marketplace.ts": {

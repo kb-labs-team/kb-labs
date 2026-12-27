@@ -83,7 +83,7 @@ function DevToolsPanelInner() {
       >
         <span className={`${styles.toggleArrow} ${open ? styles.arrowDown : styles.arrowUp}`} />
         <span>DevTools</span>
-        {errorCount > 0 && <UIBadge count={errorCount} size="small" style={{ marginLeft: 2 }} />}
+        {errorCount > 0 && <UIBadge count={errorCount} size="small" />}
       </button>
 
       {/* Floating panel */}

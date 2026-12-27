@@ -1,5 +1,5 @@
 import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
-import { UICard, UIRow, UICol, UIIcon } from '@kb-labs/studio-ui-kit';
+import { UIBox, UICard, UIRow, UICol, UIIcon } from '@kb-labs/studio-ui-kit';
 import { usePrometheusMetrics } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { KBStatCard } from '@/components/ui';
@@ -68,15 +68,17 @@ export function DashboardMetricsWidget() {
           />
         </UICol>
       </UIRow>
-      <UIRow gutter={[16, 16]} style={{ marginTop: '16px' }}>
-        <UICol span={6}>
-          <KBStatCard
-            label={t('dashboard.metrics.uptime', undefined, 'Uptime')}
-            value={formatUptime(uptime)}
-            variant="positive"
-          />
-        </UICol>
-      </UIRow>
+      <UIBox mt={4}>
+        <UIRow gutter={[16, 16]}>
+          <UICol span={6}>
+            <KBStatCard
+              label={t('dashboard.metrics.uptime', undefined, 'Uptime')}
+              value={formatUptime(uptime)}
+              variant="positive"
+            />
+          </UICol>
+        </UIRow>
+      </UIBox>
     </UICard>
   );
 }

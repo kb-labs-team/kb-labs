@@ -4,11 +4,7 @@
  */
 
 import { createElement, type ReactNode } from 'react';
-import {
-  Activity, Boxes, CircleGauge, ClipboardList, FileJson, FileText, FlaskConical,
-  Folder, KeyRound, Keyboard, ListTree, Mail, PanelsTopLeft, Palette, Radio, RefreshCw, Shield,
-  ShieldCheck, Trash2, Users, ChartNoAxesCombined, Copy, Moon, Store, Sun,
-} from 'lucide-react';
+import { UIIcon } from '@kb-labs/studio-ui-kit';
 import { formatShortcut } from './hotkeys';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import type { getStudioAccess } from '@/auth/studio-access';
@@ -47,7 +43,7 @@ export interface CommandsConfig {
   t?: (key: string, params?: Record<string, unknown>, fallback?: string) => string;
 }
 
-const icon = (component: typeof PanelsTopLeft) => createElement(component, { size: 16, 'aria-hidden': true });
+const icon = (name: string) => createElement(UIIcon, { name, size: 'base' });
 
 /** Available shell destinations and actions. */
 export function getCommands(config: CommandsConfig): Command[] {
@@ -55,66 +51,66 @@ export function getCommands(config: CommandsConfig): Command[] {
   const tr = (key: string, fallback: string) => (t ? t(key, undefined, fallback) : fallback);
   const commands: Command[] = [
     { id: 'nav-dashboard', title: 'Dashboard', description: 'Main overview', category: 'navigation',
-      path: '/', icon: icon(PanelsTopLeft), shortcut: formatShortcut('goDashboard'), tags: ['home', 'main', 'overview'], priority: 100 },
+      path: '/', icon: icon('panels-top-left'), shortcut: formatShortcut('goDashboard'), tags: ['home', 'main', 'overview'], priority: 100 },
     { id: 'nav-activity', title: 'Activity', category: 'navigation', path: '/p/activity',
-      icon: icon(Activity), shortcut: formatShortcut('goActivity'), tags: ['tasks', 'events', 'notifications'], priority: 95 },
+      icon: icon('activity'), shortcut: formatShortcut('goActivity'), tags: ['tasks', 'events', 'notifications'], priority: 95 },
     { id: 'nav-projects', title: 'Projects', category: 'navigation', path: '/projects',
-      icon: icon(Folder), shortcut: formatShortcut('goProjects'), priority: 90 },
+      icon: icon('folder'), shortcut: formatShortcut('goProjects'), priority: 90 },
     { id: 'nav-project-access', title: 'Project access', description: 'Manage project visibility, members, and exclusions',
-      category: 'navigation', path: '/settings/access', icon: icon(KeyRound), tags: ['rbac', 'members', 'permissions'], priority: 72 },
+      category: 'navigation', path: '/settings/access', icon: icon('key'), tags: ['rbac', 'members', 'permissions'], priority: 72 },
     { id: 'nav-marketplace', title: 'Marketplace', category: 'navigation', path: '/marketplace',
-      icon: icon(Store), shortcut: formatShortcut('goMarketplace'), tags: ['plugins', 'install', 'discover'], priority: 85 },
+      icon: icon('store'), shortcut: formatShortcut('goMarketplace'), tags: ['plugins', 'install', 'discover'], priority: 85 },
     { id: 'nav-administration', title: 'Administration', category: 'navigation', path: '/admin',
-      icon: icon(Shield), description: 'Manage the platform installation', priority: 80 },
+      icon: icon('shield'), description: 'Manage the platform installation', priority: 80 },
     { id: 'nav-platform-overview', title: 'Overview', category: 'navigation',
-      path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: icon(CircleGauge), priority: 70 },
+      path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: icon('circle-gauge'), priority: 70 },
     { id: 'nav-platform-adapters', title: 'Adapters', category: 'navigation',
-      path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: icon(Boxes), priority: 70 },
+      path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: icon('boxes'), priority: 70 },
     { id: 'nav-platform-configuration', title: 'Platform configuration', category: 'navigation',
-      path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: icon(FileJson), priority: 70 },
+      path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: icon('file-json'), priority: 70 },
     { id: 'nav-api-routes', title: 'API routes', category: 'navigation',
-      path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon(ListTree), priority: 70 },
+      path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon('list-tree'), priority: 70 },
     { id: 'nav-users', title: 'People', category: 'navigation', path: '/admin/users',
-      icon: icon(Users), tags: ['users', 'members', 'invites'], priority: 70 },
+      icon: icon('users'), tags: ['users', 'members', 'invites'], priority: 70 },
     { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
-      icon: icon(Mail), tags: ['invites', 'members', 'onboarding'], priority: 69 },
+      icon: icon('mail'), tags: ['invites', 'members', 'onboarding'], priority: 69 },
     { id: 'nav-roles', title: 'Roles & permissions', category: 'navigation', path: '/admin/roles',
-      icon: icon(ShieldCheck), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
+      icon: icon('shield-check'), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
     { id: 'nav-state-broker', title: tr('observability.stateBroker.title', 'State Broker'), category: 'navigation',
-      path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon(Radio), priority: 70 },
+      path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon('radio'), priority: 70 },
     { id: 'nav-system-events', title: tr('observability.systemEvents.title', 'System Events'), category: 'navigation',
-      path: OBSERVABILITY_PATHS.EVENTS, icon: icon(ClipboardList), priority: 70 },
+      path: OBSERVABILITY_PATHS.EVENTS, icon: icon('clipboard-list'), priority: 70 },
     { id: 'nav-logs', title: tr('observability.logs.title', 'Logs'), category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
-      icon: icon(FileText), shortcut: formatShortcut('goLogs'), tags: ['observability'], priority: 75 },
+      icon: icon('file-text'), shortcut: formatShortcut('goLogs'), tags: ['observability'], priority: 75 },
     { id: 'nav-metrics', title: tr('observability.metrics.title', 'Metrics'), category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
-      icon: icon(ChartNoAxesCombined), tags: ['observability', 'monitoring'], priority: 75 },
+      icon: icon('chart-no-axes-combined'), tags: ['observability', 'monitoring'], priority: 75 },
     { id: 'nav-settings', title: 'General settings', category: 'navigation', path: '/settings',
-      icon: icon(Palette), shortcut: formatShortcut('settings'), tags: ['preferences', 'appearance', 'theme', 'backup', 'reset', 'devtools'], priority: 88 },
+      icon: icon('palette'), shortcut: formatShortcut('settings'), tags: ['preferences', 'appearance', 'theme', 'backup', 'reset', 'devtools'], priority: 88 },
     { id: 'nav-settings-navigation', title: 'Navigation settings', category: 'setting',
-      path: '/settings/navigation', icon: icon(ListTree), priority: 60 },
+      path: '/settings/navigation', icon: icon('list-tree'), priority: 60 },
     { id: 'nav-personal-mcp', title: 'Personal MCP servers', description: 'Manage your personal MCP server connections',
-      category: 'setting', path: '/account/connections', icon: icon(KeyRound),
+      category: 'setting', path: '/account/connections', icon: icon('key'),
       tags: ['mcp', 'connections', 'personal'], priority: 70 },
     { id: 'nav-api-tokens', title: 'API tokens', description: 'Create and revoke personal API tokens',
-      category: 'setting', path: '/account/tokens', icon: icon(KeyRound),
+      category: 'setting', path: '/account/tokens', icon: icon('key'),
       tags: ['tokens', 'pat', 'mcp', 'agent', 'ci', 'account'], priority: 72 },
     { id: 'action-toggle-theme', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`,
       description: 'Change the Studio appearance', category: 'action', path: '', action: toggleTheme,
       shortcut: formatShortcut('toggleTheme'),
-      icon: icon(resolvedTheme === 'dark' ? Sun : Moon),
+      icon: icon(resolvedTheme === 'dark' ? 'sun' : 'moon'),
       tags: ['theme', 'dark', 'light', 'appearance', 'toggle dark mode'], priority: 90 },
     { id: 'action-shortcuts-help', title: 'Keyboard shortcuts',
       description: 'View Studio shortcuts and layout rules', category: 'action', path: '',
       action: config.onOpenShortcuts, shortcut: formatShortcut('shortcutsHelp'),
-      icon: icon(Keyboard), tags: ['hotkeys', 'keys', 'shortcuts', 'help'], priority: 78 },
+      icon: icon('keyboard'), tags: ['hotkeys', 'keys', 'shortcuts', 'help'], priority: 78 },
     { id: 'action-refresh-registry', title: 'Refresh Registry', description: 'Fetch latest registry data',
-      category: 'action', path: '', action: refreshRegistry, icon: icon(RefreshCw),
+      category: 'action', path: '', action: refreshRegistry, icon: icon('refresh'),
       tags: ['refresh', 'reload', 'update'], priority: 85 },
     { id: 'action-invalidate-cache', title: 'Invalidate Cache & Re-discover',
       description: 'Force full plugin re-discovery', category: 'action', path: '', action: invalidateCache,
-      icon: icon(Trash2), tags: ['cache', 'clear', 'discover', 'plugins'], priority: 80 },
+      icon: icon('trash'), tags: ['cache', 'clear', 'discover', 'plugins'], priority: 80 },
     { id: 'action-copy-registry-url', title: 'Copy Registry URL',
-      description: 'Copy REST API registry endpoint', category: 'action', path: '', icon: icon(Copy),
+      description: 'Copy REST API registry endpoint', category: 'action', path: '', icon: icon('copy'),
       action: config.copyRegistryUrl, tags: ['copy', 'url', 'api'], priority: 50 },
   ];
 
@@ -153,11 +149,11 @@ export function getPluginPaletteItems(
     if (/:[^/]+/.test(page.route) || seenPaths.has(page.route)
       || !canOpenPluginPage(plugin, page.id, permissions, options)) { return []; }
     seenPaths.add(page.route);
-    const Icon = (page.icon && AVAILABLE_ICONS[page.icon]) || FileText;
+    const iconName = page.icon && AVAILABLE_ICONS[page.icon] ? page.icon : 'file-text';
     return [{
       id: `plugin-${plugin.pluginId}-${page.id}`, title: page.title,
       description: plugin.displayName ?? plugin.pluginId, category: 'plugin' as const,
-      path: page.route, icon: createElement(Icon, { style: { fontSize: 16 }, 'aria-hidden': true }),
+      path: page.route, icon: icon(iconName),
     }];
   }));
 }

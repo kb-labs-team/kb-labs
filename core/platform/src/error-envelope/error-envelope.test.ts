@@ -840,3 +840,38 @@ it('validates required runtime parameters and honors catalog overrides', () => {
   expect(overridden.code).toBe('KB_RUNTIME_COMMAND_FAILED');
   expect(overridden.hint).toBe('Retry the command.');
 });
+
+// audit: INV-08
+it('redacts unregistered secret patterns one-way from ErrorEnvelope.cause', () => {
+  const openAiKey = ['sk', 'fixture', '1234567890abcdefghij'].join('-');
+  const hostToken = ['kbl', 'host', 'fixture', '1234567890ab'].join('_');
+  const dbUri = ['postgres://', 'svc', ':', 'secretpw', '@db.internal:5432/app'].join('');
+
+  const created = createErrorEnvelope('KB_RUNTIME_COMMAND_FAILED', {
+    message: 'Command failed.',
+    hint: 'Fix the issue and retry.',
+    cause: `request failed with ${openAiKey} and ${hostToken} against ${dbUri}`,
+  });
+  expect(created.cause).not.toContain(openAiKey);
+  expect(created.cause).not.toContain(hostToken);
+  expect(created.cause).not.toContain('secretpw');
+  expect(created.cause).toContain('[REDACTED:openai-key]');
+  expect(created.cause).toContain('[REDACTED:kb-labs-token]');
+  expect(created.cause).toContain('[REDACTED:postgres-uri]');
+
+  const converted = toErrorEnvelope(
+    new AdapterOperationError('llm', 'complete', `upstream rejected ${openAiKey}`),
+  );
+  expect(converted.cause).not.toContain(openAiKey);
+  expect(converted.cause).toContain('[REDACTED:openai-key]');
+
+  const decoded = decodeErrorEnvelope({
+    ...createErrorEnvelope('KB_RUNTIME_COMMAND_FAILED', {
+      message: 'Command failed.',
+      hint: 'Fix the issue and retry.',
+    }),
+    cause: `remote leaked ${hostToken}`,
+  }, { presentation: 'handler' });
+  expect(decoded.cause).not.toContain(hostToken);
+  expect(decoded.cause).toContain('[REDACTED:kb-labs-token]');
+});

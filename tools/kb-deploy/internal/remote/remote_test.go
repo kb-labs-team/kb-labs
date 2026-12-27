@@ -67,15 +67,6 @@ func TestServiceID_BadJSONIsError(t *testing.T) {
 	}
 }
 
-func TestShellQuote(t *testing.T) {
-	if got := shellQuote("simple"); got != "'simple'" {
-		t.Errorf("got %q", got)
-	}
-	if got := shellQuote("with 'quote' inside"); got != `'with '\''quote'\'' inside'` {
-		t.Errorf("got %q", got)
-	}
-}
-
 func TestBuildInstallCmd_AllOptions(t *testing.T) {
 	h := &Host{Name: "p1", PlatformPath: "/opt/kb-platform"}
 	cmd := h.buildInstallCmd(InstallOpts{

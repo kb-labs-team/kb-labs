@@ -19,6 +19,7 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import {
   UIAlert,
+  UIBox,
   UIButton,
   UIEmptyState,
   UIField,
@@ -378,14 +379,16 @@ function ProjectAccessContent() {
       />
 
       {error && (
-        <div style={{ marginBottom: 16 }}>
+        <UIBox mb={4}>
           <UIAlert variant="error" message={error} showIcon />
-        </div>
+        </UIBox>
       )}
       {statusMessage && (
-        <div style={{ marginBottom: 16 }} role="status">
-          <UIAlert variant="success" message={statusMessage} showIcon />
-        </div>
+        <UIBox mb={4}>
+          <div role="status">
+            <UIAlert variant="success" message={statusMessage} showIcon />
+          </div>
+        </UIBox>
       )}
 
       {loading ? (

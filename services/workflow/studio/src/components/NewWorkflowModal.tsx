@@ -2,17 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   UIButton,
   UIField,
+  UIIcon,
   UIInput,
   UIModal,
   UITag,
 } from '@kb-labs/sdk/studio';
-import {
-  Clock,
-  FileCode2,
-  GitPullRequest,
-  Puzzle,
-  Rocket,
-} from 'lucide-react';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -212,15 +206,15 @@ function slugifyWorkflowId(input: string): string {
 function renderTemplateIcon(id: StarterTemplateId): React.ReactNode {
   switch (id) {
     case 'ci-auto-fix':
-      return <GitPullRequest size={16} aria-hidden="true" />;
+      return <UIIcon name="git-pull-request" size="base" />;
     case 'release-approval':
-      return <Rocket size={16} aria-hidden="true" />;
+      return <UIIcon name="rocket" size="base" />;
     case 'scheduled-check':
-      return <Clock size={16} aria-hidden="true" />;
+      return <UIIcon name="clock" size="base" />;
     case 'plugin-action':
-      return <Puzzle size={16} aria-hidden="true" />;
+      return <UIIcon name="puzzle" size="base" />;
     default:
-      return <FileCode2 size={16} aria-hidden="true" />;
+      return <UIIcon name="file-code-2" size="base" />;
   }
 }
 

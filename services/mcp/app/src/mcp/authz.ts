@@ -4,7 +4,7 @@
  * command execution (ADR-0063 §5).
  */
 
-import { can, type Policy, type Identity } from '@kb-labs/core-policy';
+import { can, type Policy, type PolicyRule, type Identity } from '@kb-labs/core-policy';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import {
   buildPluginCallerDescriptor,
@@ -41,6 +41,143 @@ export function createPermits(policy: Policy, auth: AuthContext): Permits {
   const identity = toIdentity(auth);
   return (operationType, resource) =>
     can(policy, identity, actionForOperation(operationType), resource);
+}
+
+function matchesPolicyAction(ruleAction: string, action: string): boolean {
+  if (ruleAction === '*' || ruleAction === action) {
+    return true;
+  }
+  if (ruleAction.endsWith('.*')) {
+    return action.startsWith(ruleAction.slice(0, -1));
+  }
+  return false;
+}
+
+function matchesPolicyResource(ruleResource: string | undefined, resource: string | undefined): boolean {
+  if (!ruleResource) {
+    return true;
+  }
+  if (!resource) {
+    return false;
+  }
+  if (ruleResource === '*' || ruleResource === resource) {
+    return true;
+  }
+  if (ruleResource.endsWith('*')) {
+    return resource.startsWith(ruleResource.slice(0, -1));
+  }
+  return false;
+}
+
+function matchesPolicyRoles(requiredRoles: readonly string[], identityRoles: readonly string[]): boolean {
+  if (requiredRoles.includes('*')) {
+    return true;
+  }
+  return identityRoles.some((role) => requiredRoles.includes(role));
+}
+
+function sanitizeRuleForStrictServiceToolCheck(rule: PolicyRule): PolicyRule | null {
+  const allow = rule.allow?.filter((entry) => entry !== '*');
+  const deny = rule.deny;
+  const hasAllow = Boolean(allow && allow.length > 0);
+  const hasDeny = Boolean(deny && deny.length > 0);
+  if (!hasAllow && !hasDeny) {
+    return null;
+  }
+  return {
+    action: rule.action,
+    ...(rule.resource !== undefined ? { resource: rule.resource } : {}),
+    ...(hasAllow ? { allow } : {}),
+    ...(hasDeny ? { deny } : {}),
+  };
+}
+
+function hasExplicitPolicyDeny(
+  rules: readonly PolicyRule[],
+  identity: Identity,
+  action: string,
+  resource: string,
+): boolean {
+  return rules.some(
+    (rule) =>
+      Boolean(rule.deny && rule.deny.length > 0) &&
+      matchesPolicyAction(rule.action, action) &&
+      matchesPolicyResource(rule.resource, resource) &&
+      matchesPolicyRoles(rule.deny!, identity.roles),
+  );
+}
+
+/**
+ * Return `true` when a policy would implicitly allow callers through an empty
+ * rule list (`can()` returns `true` for `rules: []`) or any rule granting
+ * wildcard `allow: ['*']` (such as `DEFAULT_POLICY` from `resolvePolicy({})`).
+ */
+export function isWildcardAllowAllPolicy(policy: Policy): boolean {
+  if (!policy.rules || policy.rules.length === 0) {
+    return true;
+  }
+  return policy.rules.some((rule) => Boolean(rule.allow?.includes('*')));
+}
+
+export interface CanExecuteServiceToolInput {
+  readonly policy: Policy;
+  readonly authCtx: AuthContext | null;
+  readonly authMode: 'local' | 'secured';
+  readonly callerPermissions: readonly string[];
+  readonly serviceId: string;
+  readonly permits: Permits | null;
+  readonly hasSimulatedPermissions?: boolean;
+}
+
+/**
+ * Authorize a `serviceTools` listing or call (`F-GW-07`).
+ *
+ * Secured-mode, PAT, and simulated/zero-permission callers are NEVER evaluated
+ * through wildcard `allow: ['*']` or empty `rules: []` defaults. Access fails
+ * closed unless either:
+ *   1. An explicit non-wildcard policy rule allows the caller (with no matching
+ *      explicit deny rule), or
+ *   2. The caller carries a real wildcard permission grant (`'*'`) in
+ *      `callerPermissions` and no explicit deny rule forbids execution.
+ */
+export function canExecuteServiceTool(input: CanExecuteServiceToolInput): boolean {
+  if (!input.permits) {
+    return false;
+  }
+
+  const isUnrestrictedLocal =
+    input.authMode === 'local' &&
+    !input.hasSimulatedPermissions &&
+    input.authCtx?.source !== 'api-token';
+
+  if (isUnrestrictedLocal) {
+    return input.permits('execute', input.serviceId);
+  }
+
+  const identity: Identity = input.authCtx
+    ? toIdentity(input.authCtx)
+    : { user: 'local-simulated', roles: [...input.callerPermissions] };
+  const action = actionForOperation('execute');
+  const strictRules = (input.policy.rules ?? [])
+    .map(sanitizeRuleForStrictServiceToolCheck)
+    .filter((rule): rule is PolicyRule => rule !== null);
+
+  if (hasExplicitPolicyDeny(strictRules, identity, action, input.serviceId)) {
+    return false;
+  }
+
+  if (
+    strictRules.length > 0 &&
+    can({ ...input.policy, rules: strictRules }, identity, action, input.serviceId)
+  ) {
+    return true;
+  }
+
+  if (input.callerPermissions.length === 0) {
+    return false;
+  }
+
+  return input.callerPermissions.includes('*');
 }
 
 export function deriveMcpPrincipalType(

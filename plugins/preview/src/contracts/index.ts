@@ -1,3 +1,4 @@
+import { isReservedPreviewPort } from './ports.js';
 import { createErrorEnvelope } from '@kb-labs/sdk';
 
 export const PREVIEW_BASE_PATH = '/v1/plugins/preview' as const;
@@ -194,6 +195,12 @@ export function validateStartPreviewInput(input: StartPreviewInput): ValidatedSt
     issues.push({
       field: 'port',
       message: 'Port must be an integer between 1 and 65535.',
+    });
+  } else if (isReservedPreviewPort(input.port)) {
+    hasExposureViolation = true;
+    issues.push({
+      field: 'port',
+      message: 'This port is reserved for an internal platform or database service.',
     });
   }
 

@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isToolPermittedByAccessProfile, type ThreadAccessProfileId } from './access-profile.js';
+import { canonicalizeWriteTarget, isSensitiveWritePath } from '../../tools/utils.js';
 
 export type ToolPolicyMode = 'ask' | 'auto' | 'full';
 export interface ToolAuthorityRequest {
@@ -35,6 +36,29 @@ export interface ToolAuthorityResult {
 }
 
 const approvedWrites = new Set(['fs_write', 'fs_patch', 'fs_replace', 'mass_replace']);
+
+function isSensitiveFilesystemWrite(request: ToolAuthorityRequest): boolean {
+  if (request.name === 'mass_replace') {
+    const rawScope = request.input.scope;
+    const scope = typeof rawScope === 'string' && rawScope.trim() !== '' ? rawScope : '.';
+    const target = canonicalizeWriteTarget(request.workingDir, scope);
+    if (target.escapes || isSensitiveWritePath(target.relative)) {
+      return true;
+    }
+    const filesPattern = request.input.files;
+    if (typeof filesPattern === 'string' && isSensitiveWritePath(filesPattern)) {
+      return true;
+    }
+    return false;
+  }
+
+  const rawPath = request.input.path;
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+    return true;
+  }
+  const target = canonicalizeWriteTarget(request.workingDir, rawPath);
+  return target.escapes || isSensitiveWritePath(target.relative);
+}
 
 // A low score can only clear a simple, non-mutating command. Never infer
 // shell semantics from a prefix or let an assessment authorize arbitrary code.
@@ -125,8 +149,16 @@ export async function authorizeTool(
   if (mode === 'full') {
     return { allowed: true, reason: 'Operation permitted within granted scope' };
   }
-  if ((request.capability === 'filesystem' && approvedWrites.has(request.name)) ||
-      (request.capability === 'delegation' && ['task_submit', 'task_status', 'task_collect'].includes(request.name)) ||
+  if (request.capability === 'filesystem' && approvedWrites.has(request.name)) {
+    if (isSensitiveFilesystemWrite(request)) {
+      // Never auto-approve or delegate sensitive path writes (.git/**, .kb/**,
+      // .github/workflows/**, .env* except .env.example/.env.sample) to an LLM
+      // risk classifier where prompt injection could downgrade the score.
+      return requireApproval(request, services, { risk: 'high', tokens: null });
+    }
+    return { allowed: true, reason: 'Scoped write permitted' };
+  }
+  if ((request.capability === 'delegation' && ['task_submit', 'task_status', 'task_collect'].includes(request.name)) ||
       (request.capability === 'planning' && ['plan_write', 'plan_validate'].includes(request.name))) {
     return { allowed: true, reason: 'Scoped write permitted' };
   }

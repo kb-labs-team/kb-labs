@@ -5,6 +5,8 @@
  * Example: ● Planning ━━━ ◉ Implementation ━━━ ○ Quality ━━━ ○ Delivery
  */
 
+import { UIText } from '@kb-labs/sdk/studio';
+
 export interface PhaseStatus {
   label: string
   status: 'done' | 'active' | 'pending'
@@ -71,21 +73,20 @@ export function PhaseProgressBar({ phases, compact }: PhaseProgressBarProps) {
           <div key={phase.label} style={{ display: 'flex', alignItems: 'center', gap: compact ? 4 : 6 }}>
             <PhaseDot status={phase.status} />
             {!compact && (
-              <span style={{
-                fontSize: 11,
-                fontWeight: phase.status === 'active' ? 600 : 400,
-                color: PHASE_COLORS[phase.status],
-                whiteSpace: 'nowrap',
-              }}>
+              <UIText
+                size="xs"
+                weight={phase.status === 'active' ? 'semibold' : 'normal'}
+                style={{ color: PHASE_COLORS[phase.status], whiteSpace: 'nowrap' }}
+              >
                 {phase.label}
-              </span>
+              </UIText>
             )}
             {!isLast && (
               <div style={{
                 width: compact ? 12 : 24,
                 height: 2,
                 background: lineColor,
-                borderRadius: 1,
+                borderRadius: 'var(--radius-xs, 2px)',
                 flexShrink: 0,
               }} />
             )}

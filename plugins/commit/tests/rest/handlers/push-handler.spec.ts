@@ -87,6 +87,15 @@ describe('push-handler analytics sanitization and vault delegation', () => {
     expect(sanitizeRemoteForAnalytics('origin')).toBe('origin');
   });
 
+  it('rejects option-like remotes before invoking the push delegate', async () => {
+    const { ctx } = makeContext();
+    const vaultPush = vi.fn();
+    await expect(createPushHandler({ vaultPush }).execute(ctx, {
+      body: { scope: 'root', remote: '--mirror', force: false },
+    })).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_GIT_REMOTE' });
+    expect(vaultPush).not.toHaveBeenCalled();
+  });
+
   // case: S-422.1
   it('fails closed on cloud execution nodes when no vault push delegate or URL is configured', async () => {
     process.env.KB_EXECUTION_HOST_TYPE = 'cloud';

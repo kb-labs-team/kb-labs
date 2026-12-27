@@ -4,22 +4,17 @@ import {
   UIButton,
   UIDrawer,
   UIField,
+  UIIcon,
   UIInputTextArea,
   UISelect,
   UITag,
+  UIText,
 } from '@kb-labs/sdk/studio';
 import type {
   AiGraphPatchOp,
   AiProposalWire,
   DerivedPermissionsSummary,
 } from '@kb-labs/workflow-contracts/authoring';
-import {
-  Check,
-  Edit3,
-  Shield,
-  Sparkles,
-  X,
-} from 'lucide-react';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
 
@@ -310,7 +305,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
       mobileBottomSheet
       title={
         <span className={styles.inlineTitle}>
-          <Sparkles size={15} aria-hidden="true" />
+          <UIIcon name="sparkles" size="sm" />
           {t('ai.title')}
         </span>
       }
@@ -442,9 +437,9 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                                 ? `− ${t('ai.badge.removed')}`
                                 : `~ ${t('ai.badge.modified')}`}
                           </UITag>
-                          <span className={styles.inputMono} style={{ fontSize: 11 }}>
+                          <UIText size="xs" mono className={styles.inputMono}>
                             {op.targetNodeId}
-                          </span>
+                          </UIText>
                         </div>
 
                         <div className={styles.aiOpSummary}>{op.summary}</div>
@@ -495,7 +490,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                             size="sm"
                             variant={isAccepted ? 'primary' : 'default'}
                             disabled={submitting}
-                            icon={<Check size={12} aria-hidden="true" />}
+                            icon={<UIIcon name="check" size="xs" />}
                             aria-pressed={isAccepted}
                             aria-disabled={isBlocked ? 'true' : undefined}
                             onClick={() => handleAccept(op)}
@@ -507,7 +502,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                             size="sm"
                             danger={isRejected}
                             disabled={submitting}
-                            icon={<X size={12} aria-hidden="true" />}
+                            icon={<UIIcon name="close" size="xs" />}
                             aria-pressed={isRejected}
                             onClick={() => handleReject(op)}
                             data-testid={`ai-reject-${op.opId}`}
@@ -517,7 +512,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                           <UIButton
                             size="sm"
                             disabled={submitting}
-                            icon={<Edit3 size={12} aria-hidden="true" />}
+                            icon={<UIIcon name="edit-3" size="xs" />}
                             onClick={() => handleStartTweak(op)}
                             data-testid={`ai-tweak-${op.opId}`}
                           >
@@ -535,7 +530,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                   data-testid="ai-recalculated-permissions"
                 >
                   <div className={styles.aiPermissionsTitle}>
-                    <Shield size={13} aria-hidden="true" />
+                    <UIIcon name="shield" size="sm" />
                     {t('save.permissionsTitle')}
                   </div>
                   {recalculatedPermissions.length === 0 ? (
@@ -549,7 +544,7 @@ export const AiProposalDrawer: React.FC<AiProposalDrawerProps> = ({
                       ))}
                     </div>
                   )}
-                  <div className={styles.stepSublabel} style={{ marginTop: 6 }}>
+                  <div className={styles.stepSublabel}>
                     {t('ai.draftOnlyHint')}
                   </div>
                 </section>

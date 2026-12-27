@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/kb-labs/kb-monitor/internal/monitor"
 	"github.com/spf13/cobra"
@@ -47,7 +46,6 @@ func runExec(cmd *cobra.Command, args []string) error {
 	if len(remoteArgs) == 0 {
 		return fmt.Errorf("no command specified — use: kb-monitor exec %s -- <cmd>", name)
 	}
-	remoteCmd := strings.Join(remoteArgs, " ")
 
 	client, err := connectTarget(t)
 	if err != nil {
@@ -55,7 +53,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 	}
 	defer client.Close()
 
-	out, err := monitor.ExecContainer(client, t.Remote.ComposeFile, t.Remote.Service, remoteCmd)
+	out, err := monitor.ExecContainer(client, t.Remote.ComposeFile, t.Remote.Service, remoteArgs)
 	if err != nil {
 		if jsonMode {
 			return JSONOut(map[string]any{"ok": false, "target": name, "hint": err.Error(), "output": out})

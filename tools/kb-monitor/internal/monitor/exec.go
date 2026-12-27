@@ -2,17 +2,33 @@ package monitor
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kb-labs/kb-monitor/internal/ssh"
 )
 
-// ExecContainer runs cmd inside the compose service container.
-// Uses docker compose exec -T to avoid TTY allocation over SSH.
-func ExecContainer(client *ssh.Client, composeFile, service, cmd string) (string, error) {
-	remote := fmt.Sprintf(
-		"docker compose -f %s exec -T %s sh -c %q",
-		composeFile, service, cmd,
-	)
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func composePath(path string) string {
+	if suffix, ok := strings.CutPrefix(path, "~/"); ok {
+		return `"$HOME"/` + shellQuote(suffix)
+	}
+	return shellQuote(path)
+}
+
+func execCommand(composeFile, service string, args []string) string {
+	parts := []string{"docker compose -f", composePath(composeFile), "exec -T --", shellQuote(service)}
+	for _, arg := range args {
+		parts = append(parts, shellQuote(arg))
+	}
+	return strings.Join(parts, " ")
+}
+
+// ExecContainer passes the original argv directly to Compose without a second shell.
+func ExecContainer(client *ssh.Client, composeFile, service string, args []string) (string, error) {
+	remote := execCommand(composeFile, service, args)
 	out, err := client.Run(remote)
 	if err != nil {
 		return out, fmt.Errorf("exec: %w", err)

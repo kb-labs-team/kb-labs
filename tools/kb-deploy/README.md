@@ -45,6 +45,12 @@ ssh-keygen -t ed25519 -f ~/.ssh/deploy_key -C "kb-deploy"
 ssh-copy-id -i ~/.ssh/deploy_key.pub ubuntu@your-vps.example.com
 ```
 
+Verify the server's SSH fingerprint with your administrator before adding its key to `~/.ssh/known_hosts`. kb-deploy refuses the connection if the file is unreadable, the host is unknown, or the key has changed. To use a separate file of verified keys, set its path in your shell.
+
+```bash
+export KB_SSH_KNOWN_HOSTS="$HOME/.ssh/deploy_known_hosts"
+```
+
 Export the path so kb-deploy can find it:
 
 ```bash

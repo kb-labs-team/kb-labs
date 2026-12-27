@@ -7,7 +7,7 @@ import { useWorkflowStudioI18n } from '../../i18n/messages';
 
 import { Component } from 'react'
 import type { ReactNode } from 'react'
-import { UIJsonViewer } from '@kb-labs/sdk/studio';
+import { UIJsonViewer, UIText } from '@kb-labs/sdk/studio';
 import { MarkdownViewer } from './MarkdownViewer'
 import { IssuesViewer } from './IssuesViewer'
 import { TableViewer } from './TableViewer'
@@ -30,9 +30,9 @@ class ArtifactErrorBoundary extends Component<{ children: ReactNode; errorText: 
   override render() {
     if (this.state.error) {
       return (
-        <span style={{ color: 'var(--text-tertiary)', fontSize: 12, fontStyle: 'italic' }}>
+        <UIText size="xs" color="tertiary" style={{ fontStyle: 'italic' }}>
           {this.props.errorText}
-        </span>
+        </UIText>
       )
     }
     return this.props.children

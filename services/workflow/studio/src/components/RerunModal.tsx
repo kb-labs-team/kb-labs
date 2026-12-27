@@ -2,17 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   UIAlert,
   UIButton,
+  UIIcon,
   UIModal,
   UITag,
 } from '@kb-labs/sdk/studio';
 import type { RerunMode } from '@kb-labs/workflow-contracts/authoring';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Play,
-  RefreshCw,
-  RotateCcw,
-} from 'lucide-react';
 import type { RerunCompatibilityResponse } from '../api/authoring-client';
 import type { TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
@@ -126,9 +120,9 @@ export const RerunModal: React.FC<RerunModalProps> = ({
                 data-testid={`rerun-mode-${entry.id}`}
               >
                 <div className={styles.rerunModeHeader}>
-                  {entry.id === 'replay_original' && <RotateCcw size={13} aria-hidden="true" />}
-                  {entry.id === 'run_again' && <RefreshCw size={13} aria-hidden="true" />}
-                  {entry.id === 'rerun_from_here' && <Play size={13} aria-hidden="true" />}
+                  {entry.id === 'replay_original' && <UIIcon name="rotate-ccw" size="sm" />}
+                  {entry.id === 'run_again' && <UIIcon name="refresh" size="sm" />}
+                  {entry.id === 'rerun_from_here' && <UIIcon name="play" size="sm" />}
                   <span>{t(entry.titleKey)}</span>
                 </div>
                 <div className={styles.rerunModeDesc}>{t(entry.descKey)}</div>
@@ -166,7 +160,7 @@ export const RerunModal: React.FC<RerunModalProps> = ({
             <div className={styles.rerunCompatRow}>
               <div className={styles.rerunCompatCol}>
                 <div className={styles.rerunCompatLabel}>
-                  <CheckCircle2 size={12} aria-hidden="true" className={styles.textSuccess} />
+                  <UIIcon name="check-circle" size="xs" className={styles.textSuccess} />
                   {t('rerun.reusableNodes', { count: reusable.length })}
                 </div>
                 {reusable.length === 0 ? (
@@ -184,7 +178,7 @@ export const RerunModal: React.FC<RerunModalProps> = ({
 
               <div className={styles.rerunCompatCol}>
                 <div className={styles.rerunCompatLabel}>
-                  <AlertTriangle size={12} aria-hidden="true" className={styles.textWarning} />
+                  <UIIcon name="alert-triangle" size="xs" className={styles.textWarning} />
                   {t('rerun.invalidatedNodes', { count: invalidated.length })}
                 </div>
                 {invalidated.length === 0 ? (

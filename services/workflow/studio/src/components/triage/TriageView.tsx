@@ -4,7 +4,7 @@ import { useWorkflowStudioI18n } from '../../i18n/messages';
  */
 
 import * as React from 'react';
-import { UIAlert, UIButton, UICard, UISkeleton, UITag, UITypographyText } from '@kb-labs/sdk/studio';
+import { UIAlert, UIBox, UIButton, UICard, UISkeleton, UITag, UITypographyText } from '@kb-labs/sdk/studio';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { StatusDot } from '../pipeline/shared';
 import {
@@ -95,7 +95,7 @@ export function TriageView({ runs, loading = false, error = null, onRetry, onRun
   }
 
   if (runs.length === 0) {
-    return <div style={{ padding: '32px 0', color: 'var(--text-secondary)' }}><UITypographyText className="typo-description text-secondary">{t('workflow.runs.noRunsFound', undefined, 'No runs found')}</UITypographyText></div>;
+    return <UIBox pt={8} pb={8} style={{ color: 'var(--text-secondary)' }}><UITypographyText className="typo-description text-secondary">{t('workflow.runs.noRunsFound', undefined, 'No runs found')}</UITypographyText></UIBox>;
   }
 
   const toggleCluster = (key: string) => {
@@ -118,10 +118,10 @@ export function TriageView({ runs, loading = false, error = null, onRetry, onRun
         const failureEntries = group.key === 'failed' ? clusterRepeatedFailures(groupRuns) : null;
         return (
           <section key={group.key} aria-label={label}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '0 4px 8px' }}>
+            <UIBox pl={1} pr={1} pb={2} style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
               <UITypographyText className="typo-label" style={{ color: 'var(--text-secondary)' }}>{label}</UITypographyText>
               <UITypographyText className="typo-caption text-tertiary" style={{ fontVariantNumeric: 'tabular-nums' }}>{groupRuns.length}</UITypographyText>
-            </div>
+            </UIBox>
             <UICard size="sm" className={styles.groupCard}>
               {failureEntries ? failureEntries.map((entry) => {
                 if (entry.kind === 'single') {

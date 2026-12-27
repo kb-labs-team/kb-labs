@@ -19,7 +19,7 @@ type Client struct {
 }
 
 func resolveKnownHostsPath() (string, error) {
-	if custom := strings.TrimSpace(os.Getenv("SSH_KNOWN_HOSTS_FILE")); custom != "" {
+	if custom := os.Getenv("KB_SSH_KNOWN_HOSTS"); custom != "" {
 		return custom, nil
 	}
 	home, err := os.UserHomeDir()
@@ -32,9 +32,9 @@ func resolveKnownHostsPath() (string, error) {
 func loadHostKeyCallback(path string) (gossh.HostKeyCallback, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("read known_hosts %q: %w (set SSH_KNOWN_HOSTS_FILE or populate ~/.ssh/known_hosts)", path, err)
+		return nil, fmt.Errorf("read known_hosts %q: %w (set KB_SSH_KNOWN_HOSTS or populate ~/.ssh/known_hosts)", path, err)
 	}
-	if info.IsDir() || info.Size() == 0 {
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, fmt.Errorf("known_hosts %q is empty or not a regular file", path)
 	}
 	cb, err := knownhosts.New(path)
@@ -45,7 +45,7 @@ func loadHostKeyCallback(path string) (gossh.HostKeyCallback, error) {
 }
 
 // New dials host:port using the given private key PEM and returns a connected
-// Client. Host keys are strictly verified against SSH_KNOWN_HOSTS_FILE (when
+// Client. Host keys are strictly verified against KB_SSH_KNOWN_HOSTS (when
 // set) or ~/.ssh/known_hosts; missing or mismatched entries fail closed.
 // If port is zero the standard SSH port (22) is used.
 func New(host, user, keyPEM string, port int) (*Client, error) {

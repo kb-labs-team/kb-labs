@@ -20,11 +20,18 @@ export function createMissingSecretError(provider: SecretProvider, name: string)
 export interface EnvSecretProviderOptions {
   /** Prefix applied when looking up secrets in environment variables. Defaults to `KB_SECRET_`. */
   prefix?: string
-  /** When true (default), plain and prefixed environment variable names are checked. */
+  /** When true, plain and prefixed environment variable names are checked. Defaults to `false` in secured mode (`KB_SECURED_MODE=true` or `KB_TOPOLOGY=secured`), `true` otherwise. */
   allowPlain?: boolean
 }
 
 const PLATFORM_SECRET_ENV_KEYS = new Set([
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'DATABASE_URL',
+  'REDIS_URL',
+  'MONGODB_URI',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
   'GATEWAY_INTERNAL_SECRET',
   'GATEWAY_JWT_SECRET',
   'KB_STATE_DAEMON_SECRET',
@@ -33,9 +40,31 @@ const PLATFORM_SECRET_ENV_KEYS = new Set([
   'KB_RUNTIME_TOKEN',
 ])
 
+const BLOCKED_PLATFORM_SECRET_ENV_PREFIXES = [
+  'SOPS_AGE_KEY',
+  'KB_MCP_VAULT_',
+  'GATEWAY_',
+] as const
+
 function isBlockedPlatformSecretEnvKey(name: string): boolean {
   const upper = name.toUpperCase()
-  return PLATFORM_SECRET_ENV_KEYS.has(upper) || upper.endsWith('_INTERNAL_SECRET')
+  return (
+    PLATFORM_SECRET_ENV_KEYS.has(upper) ||
+    upper.endsWith('_INTERNAL_SECRET') ||
+    BLOCKED_PLATFORM_SECRET_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  )
+}
+
+function isSecuredEnv(): boolean {
+  const isSecuredTopology =
+    process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured'
+  const explicitLocal =
+    (process.env.KB_DEPLOYMENT_MODE === 'local' || process.env.KB_MCP_AUTH_MODE === 'local') &&
+    !isSecuredTopology
+  if (explicitLocal) {
+    return false
+  }
+  return isSecuredTopology || Boolean(process.env.GATEWAY_INTERNAL_SECRET)
 }
 
 export class EnvSecretProvider implements SecretProvider {
@@ -44,7 +73,7 @@ export class EnvSecretProvider implements SecretProvider {
 
   constructor(options: EnvSecretProviderOptions = {}) {
     this.prefix = options.prefix ?? 'KB_SECRET_'
-    this.allowPlain = options.allowPlain ?? true
+    this.allowPlain = options.allowPlain ?? !isSecuredEnv()
   }
 
   sourceFor(name: string): string {
@@ -147,32 +176,40 @@ export function redactSecretString(value: string): string {
   return result
 }
 
-export function redactSecretsDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+export function redactSecretsDeep(value: unknown, active: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === 'string') {
     return redactSecretString(value)
   }
   if (value === null || typeof value !== 'object') {
     return value
   }
-  if (seen.has(value)) {
-    return value
+  if (active.has(value)) {
+    return '[Circular]'
   }
   if (Array.isArray(value)) {
-    seen.add(value)
-    return value.map((item) => redactSecretsDeep(item, seen))
+    active.add(value)
+    try {
+      return value.map((item) => redactSecretsDeep(item, active))
+    } finally {
+      active.delete(value)
+    }
   }
   const proto = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) {
     return value
   }
-  seen.add(value)
-  const redacted: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    if (isSecretKeyName(key) && entry !== null && entry !== undefined) {
-      redacted[key] = '[REDACTED]'
-    } else {
-      redacted[key] = redactSecretsDeep(entry, seen)
+  active.add(value)
+  try {
+    const redacted: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      if (isSecretKeyName(key) && entry !== null && entry !== undefined) {
+        redacted[key] = '[REDACTED]'
+      } else {
+        redacted[key] = redactSecretsDeep(entry, active)
+      }
     }
+    return redacted
+  } finally {
+    active.delete(value)
   }
-  return redacted
 }

@@ -163,7 +163,7 @@ function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
           }
         />
       ) : (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-3, 12px)' }}>
           <UIButton variant="primary" icon={<UIIcon name="plus" size="sm" />} onClick={() => setInviteModalOpen(true)}>
             {t('admin.invites.inviteMember', undefined, 'Invite member')}
           </UIButton>

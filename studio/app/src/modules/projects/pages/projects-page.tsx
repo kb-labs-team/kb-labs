@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { CalendarClock, Check, Ellipsis, Folder, FolderOpen, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
   UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
   UIPage, UIPageHeader, UISkeleton, UIStatusBadge, UITable, UITimestamp,
@@ -92,17 +91,17 @@ function ProjectActions({ project, current, onSwitch, onPending }: {
   return (
     <div onClick={event => event.stopPropagation()}>
       <div className={styles.actions}>
-        {current ? <span className={styles.current}><Check size={14} />{t('projects.status.current', undefined, 'Current')}</span>
+        {current ? <span className={styles.current}><UIIcon name="check" size="sm" />{t('projects.status.current', undefined, 'Current')}</span>
           : <UIButton size="sm" disabled={!pathExists || busy} onClick={onSwitch}>{t('projects.actions.switch', undefined, 'Switch')}</UIButton>}
         <UIDropdown trigger={['click']} menu={{ items: [
-          { key: 'rename', label: t('projects.actions.rename', undefined, 'Rename'), icon: <Pencil size={15} />, onClick: () => open('rename') },
+          { key: 'rename', label: t('projects.actions.rename', undefined, 'Rename'), icon: <UIIcon name="pencil" size="sm" />, onClick: () => open('rename') },
           { key: 'runtime', label: running ? t('projects.actions.restart', undefined, 'Restart') : t('projects.actions.start', undefined, 'Start'), disabled: !pathExists || transitioning,
-            icon: running ? <RotateCw size={15} /> : <Play size={15} />,
+            icon: <UIIcon name={running ? 'rotate-cw' : 'play'} size="sm" />,
             onClick: () => running ? open('restart') : void submit('start') },
           { type: 'divider' },
-          { key: 'remove', label: t('projects.actions.remove', undefined, 'Remove'), danger: true, icon: <Trash2 size={15} />, onClick: () => open('remove') },
+          { key: 'remove', label: t('projects.actions.remove', undefined, 'Remove'), danger: true, icon: <UIIcon name="trash" size="sm" />, onClick: () => open('remove') },
         ] }}>
-          <UIButton variant="text" disabled={busy} aria-label={t('projects.actions.menuAria', { name: project.name }, `Actions for ${project.name}`)} icon={<Ellipsis size={17} />} />
+          <UIButton variant="text" disabled={busy} aria-label={t('projects.actions.menuAria', { name: project.name }, `Actions for ${project.name}`)} icon={<UIIcon name="more-horizontal" size="base" />} />
         </UIDropdown>
         {dialog && <UIModal open centered width={440} closable={!busy} maskClosable={false}
           title={dialog === 'rename'
@@ -148,9 +147,9 @@ export function ProjectsPage() {
     : null;
   const columns: UITableColumn<ProjectEntry>[] = [
     { key: 'name', title: t('projects.columns.project', undefined, 'Project'), render: (_, project) => {
-      const FolderIcon = projectId === project.id ? FolderOpen : Folder;
+      const folderIconName = projectId === project.id ? 'folder-open' : 'folder';
       return <div className={styles.identity}>
-        <FolderIcon size={18} aria-hidden />
+        <UIIcon name={folderIconName} size="lg" />
         <div>
           <div className={styles.name}>{project.name}</div>
           <UITooltip title={project.path}>
@@ -207,7 +206,7 @@ export function ProjectsPage() {
             className: styles.clickableRow,
           })}
           mobileCardRender={(project) => {
-            const FolderIcon = projectId === project.id ? FolderOpen : Folder;
+            const folderIconName = projectId === project.id ? 'folder-open' : 'folder';
             const action = pending[project.id];
             const state = action === 'start' ? 'starting' : action === 'restart' ? 'restarting' : project.runtime.state;
             const count = project.runtime.keptRunningSchedules;
@@ -215,7 +214,7 @@ export function ProjectsPage() {
               <div className={styles.mobileCard}>
                 <div className={styles.mobileCardHeader}>
                   <div className={styles.identity} style={{ minWidth: 0, flex: '1 1 auto' }}>
-                    <FolderIcon size={18} aria-hidden />
+                    <UIIcon name={folderIconName} size="lg" />
                     <div className={styles.name}>{project.name}</div>
                   </div>
                   <UIStatusBadge status={state} />
@@ -291,12 +290,12 @@ export function ProjectsPage() {
                     className={styles.detailLink}
                     onClick={() => setSelectedProjectId(null)}
                   >
-                    <CalendarClock size={14} aria-hidden="true" />
+                    <UIIcon name="calendar-clock" size="sm" />
                     <span>{schedulesLinkLabel}</span>
                   </Link>
                 ) : (
                   <a href="/p/workflows/crons" className={styles.detailLink}>
-                    <CalendarClock size={14} aria-hidden="true" />
+                    <UIIcon name="calendar-clock" size="sm" />
                     <span>{schedulesLinkLabel}</span>
                   </a>
                 )}

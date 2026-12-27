@@ -42,6 +42,64 @@ describe('executeCommandV3 environment', () => {
     expect(execute).toHaveBeenCalledOnce();
     expect(process.env.KB_GATEWAY_URL).toBe(previousGatewayUrl);
   });
+
+  // audit: F-RT-01
+  it('strips sensitive host and platform secrets from implicit process.env forwarding', async () => {
+    const injected: Record<string, string> = {
+      OPENAI_API_KEY: ['openai', 'fixture'].join('-'),
+      DATABASE_URL: ['postgres://', 'u', ':', 'p', '@localhost/db'].join(''),
+      GATEWAY_CUSTOM_SECRET: 'gw-val',
+      KB_STATE_DAEMON_SECRET: 'state-val',
+      KB_MCP_VAULT_KEY: 'vault-val',
+      SOPS_AGE_KEY_FILE: '/tmp/age.key',
+      MY_PRIVATE_KEY: 'priv-val',
+      KB_TEST_NON_SECRET_FOO: 'bar',
+    };
+    const previous = new Map<string, string | undefined>();
+    for (const [key, value] of Object.entries(injected)) {
+      previous.set(key, process.env[key]);
+      process.env[key] = value;
+    }
+
+    let capturedEnv: Record<string, string | undefined> | undefined;
+    const execute = vi.fn(async (request: ExecutionRequest) => {
+      capturedEnv = request.env;
+      return { ok: true, data: null, executionTimeMs: 0 };
+    });
+    const platformContainer = {
+      executionBackend: { execute },
+    } as unknown as PlatformContainer;
+
+    try {
+      await executeCommandV3({
+        binaryName: 'kb',
+        pluginId: '@kb-labs/test-plugin',
+        pluginVersion: '1.0.0',
+        commandPath: 'test run',
+        pluginRoot: '/tmp/test-plugin',
+        handlerPath: 'dist/commands/test.js',
+        argv: [],
+        flags: {},
+        ui: noopUI,
+        platform: {} as unknown as PlatformServices,
+        platformContainer,
+      });
+
+      expect(capturedEnv?.KB_TEST_NON_SECRET_FOO).toBe('bar');
+      for (const key of Object.keys(injected)) {
+        if (key === 'KB_TEST_NON_SECRET_FOO') { continue; }
+        expect(capturedEnv?.[key], key).toBeUndefined();
+      }
+    } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+  });
 });
 
 describe('executeCommandV3 plugin command result output', () => {

@@ -32,7 +32,6 @@ import { useLogStream, usePluginsRegistry } from '@kb-labs/studio-data-client';
 import type { LogQuerySummary, LogRecord } from '@kb-labs/studio-data-client';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
-import { ArrowDown, SlidersHorizontal } from 'lucide-react';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useProjectContext } from '../../../providers/project-context-provider';
 import { LogRow } from '../components/LogRow';
@@ -1027,7 +1026,7 @@ export function LogsPage() {
                 >
                   <UIButton
                     className={styles.moreBtn}
-                    icon={<SlidersHorizontal size={14} />}
+                    icon={<UIIcon name="sliders-horizontal" size="sm" />}
                     variant={moreActiveCount > 0 ? 'default' : 'default'}
                   >
                     {moreActiveCount > 0
@@ -1312,7 +1311,7 @@ export function LogsPage() {
                     size="small"
                     variant="primary"
                     className={styles.jumpLatestBtn}
-                    icon={<ArrowDown size={13} />}
+                    icon={<UIIcon name="arrow-down" size="sm" />}
                     onClick={handleJumpToLatest}
                   >
                     {newWhilePausedCount > 0

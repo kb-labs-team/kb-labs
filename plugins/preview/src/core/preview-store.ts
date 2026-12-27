@@ -240,6 +240,7 @@ export function createHttpPreviewGatewayBridge(
 
   return {
     async createTunnel({ projectId, tunnel }) {
+      validateStartPreviewInput({ port: tunnel.targetPort, host: tunnel.targetHost });
       const extraHeaders = (await options.getHeaders?.()) ?? {};
       const response = await fetchImpl(`${baseUrl}/api/v1/previews`, {
         method: 'POST',

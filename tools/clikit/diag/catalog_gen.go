@@ -393,6 +393,7 @@ const (
 	KB_SCENARIO_SECRET                            = "KB_SCENARIO_SECRET"
 	KB_SOCKET_HASH                                = "KB_SOCKET_HASH"
 	KB_SOCKET_PATH                                = "KB_SOCKET_PATH"
+	KB_SSH_KNOWN_HOSTS                            = "KB_SSH_KNOWN_HOSTS"
 	KB_STUDIO_PORT                                = "KB_STUDIO_PORT"
 	KB_STUDIO_URL                                 = "KB_STUDIO_URL"
 	KB_TELEMETRY                                  = "KB_TELEMETRY"
@@ -464,6 +465,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_SCENARIO_SECRET,
 		KB_SOCKET_HASH,
 		KB_SOCKET_PATH,
+		KB_SSH_KNOWN_HOSTS,
 		KB_STUDIO_PORT,
 		KB_STUDIO_URL,
 		KB_TELEMETRY,

@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { GitBranch, KeyRound, Plus, RefreshCw, ShieldAlert, Webhook } from 'lucide-react';
 import {
   UIAlert,
   UIButton,
@@ -8,6 +7,7 @@ import {
   UIDrawer,
   UIEmptyState,
   UIField,
+  UIIcon,
   UIInput,
   UIPage,
   UIPageHeader,
@@ -85,7 +85,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     auth: { type: 'hmac', header: 'X-Hub-Signature-256', prefix: 'sha256=' },
     descriptionEn: 'CI runs, pull requests, and repository events.',
     descriptionRu: 'Запуски CI, pull request и события репозитория.',
-    icon: <GitBranch size={16} aria-hidden="true" />,
+    icon: <UIIcon name="git-branch" size="base" />,
   },
   {
     id: 'argocd',
@@ -93,7 +93,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     auth: { type: 'secret', header: 'X-Argo-Webhook-Secret' },
     descriptionEn: 'Sync failures, health changes, and rollouts.',
     descriptionRu: 'Сбои синхронизации, статусы и выкладки.',
-    icon: <RefreshCw size={16} aria-hidden="true" />,
+    icon: <UIIcon name="refresh" size="base" />,
   },
   {
     id: 'sentry',
@@ -101,7 +101,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     auth: { type: 'hmac', header: 'Sentry-Hook-Signature' },
     descriptionEn: 'Error spikes and production issue alerts.',
     descriptionRu: 'Всплески ошибок и алерты из продакшена.',
-    icon: <ShieldAlert size={16} aria-hidden="true" />,
+    icon: <UIIcon name="shield-alert" size="base" />,
   },
   {
     id: 'custom',
@@ -109,7 +109,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     auth: { type: 'hmac', header: 'X-Webhook-Signature' },
     descriptionEn: 'Signed JSON webhooks from any external tool.',
     descriptionRu: 'Подписанные JSON-вебхуки из любого сервиса.',
-    icon: <Webhook size={16} aria-hidden="true" />,
+    icon: <UIIcon name="webhook" size="base" />,
   },
 ];
 
@@ -537,7 +537,7 @@ export function PlatformConnectionsPage() {
           <div className={styles.panel}>
             <div className={styles.emptyWrap}>
               <UIEmptyState
-                icon={<Webhook size={24} />}
+                icon={<UIIcon name="webhook" size="xl" />}
                 title={t('admin.connections.emptyTitle', undefined, 'No connections yet')}
                 description={t(
                   'admin.connections.emptyDescription',
@@ -545,7 +545,7 @@ export function PlatformConnectionsPage() {
                   'Choose a provider above to generate a webhook URL and signing secret.',
                 )}
                 action={
-                  <UIButton variant="default" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
+                  <UIButton variant="default" icon={<UIIcon name="plus" size="base" />} onClick={() => openCreateDrawer('github')}>
                     {t('admin.connections.newConnection', undefined, 'New connection')}
                   </UIButton>
                 }
@@ -607,7 +607,7 @@ export function PlatformConnectionsPage() {
                       <UIButton
                         size="small"
                         disabled={isBusy}
-                        icon={<KeyRound size={14} />}
+                        icon={<UIIcon name="key" size="sm" />}
                         onClick={() => setRotateTarget(connection)}
                       >
                         {t('admin.connections.rotateSecret', undefined, 'Rotate secret')}
@@ -680,7 +680,7 @@ export function PlatformConnectionsPage() {
             />
           </div>
           <UIButton
-            icon={<RefreshCw size={14} />}
+            icon={<UIIcon name="refresh" size="sm" />}
             disabled={!selectedConnectionId || deliveriesLoading}
             onClick={() => void loadDeliveries(selectedConnectionId)}
           >
@@ -706,7 +706,7 @@ export function PlatformConnectionsPage() {
                 'Accepted and rejected webhook requests will appear here.',
               )}
               action={
-                <UIButton variant="primary" icon={<Plus size={16} />} onClick={() => openCreateDrawer('github')}>
+                <UIButton variant="primary" icon={<UIIcon name="plus" size="base" />} onClick={() => openCreateDrawer('github')}>
                   {t('admin.connections.newConnection', undefined, 'New connection')}
                 </UIButton>
               }
@@ -766,7 +766,7 @@ export function PlatformConnectionsPage() {
             <div className={styles.headerActions}>
               <UIButton
                 variant="primary"
-                icon={<Plus size={16} />}
+                icon={<UIIcon name="plus" size="base" />}
                 onClick={() => openCreateDrawer('github')}
               >
                 {t('admin.connections.newConnection', undefined, 'New connection')}

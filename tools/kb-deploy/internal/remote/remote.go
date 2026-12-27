@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/kb-deploy/internal/shell"
 )
 
 // Runner executes shell commands on a host. The SSH-backed implementation
@@ -74,30 +75,30 @@ func (h *Host) InstallService(opts InstallOpts) (*InstallResult, error) {
 func (h *Host) buildInstallCmd(opts InstallOpts) string {
 	var b strings.Builder
 	b.WriteString("kb-create install-service ")
-	b.WriteString(shellQuote(opts.ServicePkg + "@" + opts.Version))
+	b.WriteString(shell.Quote(opts.ServicePkg + "@" + opts.Version))
 	b.WriteString(" --output json")
 	if h.PlatformPath != "" {
 		b.WriteString(" --platform ")
-		b.WriteString(shellQuote(h.PlatformPath))
+		b.WriteString(shell.QuotePath(h.PlatformPath))
 	}
 	if opts.Registry != "" {
 		b.WriteString(" --registry ")
-		b.WriteString(shellQuote(opts.Registry))
+		b.WriteString(shell.Quote(opts.Registry))
 	}
 	if opts.KeepReleases > 0 {
 		b.WriteString(fmt.Sprintf(" --keep-releases %d", opts.KeepReleases))
 	}
 	if opts.ReleaseID != "" {
 		b.WriteString(" --release-id ")
-		b.WriteString(shellQuote(opts.ReleaseID))
+		b.WriteString(shell.Quote(opts.ReleaseID))
 	}
 	if len(opts.Adapters) > 0 {
 		b.WriteString(" --adapters ")
-		b.WriteString(shellQuote(joinAdapters(opts.Adapters)))
+		b.WriteString(shell.Quote(joinAdapters(opts.Adapters)))
 	}
 	if len(opts.Plugins) > 0 {
 		b.WriteString(" --plugins ")
-		b.WriteString(shellQuote(joinPlugins(opts.Plugins)))
+		b.WriteString(shell.Quote(joinPlugins(opts.Plugins)))
 	}
 	return b.String()
 }
@@ -124,7 +125,7 @@ func (h *Host) ServiceID(servicePkg, serviceShort string) (string, error) {
 	// prune) is the root mitigation; this is defence in depth.
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		out, err := h.Runner.Run("cat " + shellQuote(manifestPath))
+		out, err := h.Runner.Run("cat " + shell.QuotePath(manifestPath))
 		if err != nil {
 			lastErr = fmt.Errorf("read service manifest on %s: %w (output: %s)", h.Name, err, out)
 			continue
@@ -153,7 +154,7 @@ func (h *Host) ServiceID(servicePkg, serviceShort string) (string, error) {
 func (h *Host) ReconcileDevservices() (string, error) {
 	cmd := "kb-create reconcile-devservices"
 	if h.PlatformPath != "" {
-		cmd += " --platform " + shellQuote(h.PlatformPath)
+		cmd += " --platform " + shell.QuotePath(h.PlatformPath)
 	}
 	out, err := h.Runner.Run(cmd)
 	if err != nil {
@@ -174,9 +175,9 @@ func (h *Host) ReconcileDevservices() (string, error) {
 // bug this guards against.
 func (h *Host) PackageIntegrity(servicePkg, version, registry string) (string, error) {
 	spec := servicePkg + "@" + version
-	cmd := "npm view " + shellQuote(spec) + " dist.integrity --silent"
+	cmd := "npm view " + shell.Quote(spec) + " dist.integrity --silent"
 	if registry != "" {
-		cmd += " --registry " + shellQuote(registry)
+		cmd += " --registry " + shell.Quote(registry)
 	}
 	out, err := h.Runner.Run(cmd)
 	if err != nil {
@@ -199,12 +200,12 @@ func (h *Host) PackageIntegrity(servicePkg, version, registry string) (string, e
 // moves it off its manifest defaults (e.g. Studio's port) is launched wrong.
 func (h *Host) Swap(servicePkg, releaseID string, env map[string]string) error {
 	cmd := fmt.Sprintf("kb-create swap %s %s",
-		shellQuote(servicePkg), shellQuote(releaseID))
+		shell.Quote(servicePkg), shell.Quote(releaseID))
 	if h.PlatformPath != "" {
-		cmd += " --platform " + shellQuote(h.PlatformPath)
+		cmd += " --platform " + shell.QuotePath(h.PlatformPath)
 	}
 	for _, k := range sortedKeys(env) {
-		cmd += " --env " + shellQuote(k+"="+env[k])
+		cmd += " --env " + shell.Quote(k+"="+env[k])
 	}
 	out, err := h.Runner.Run(cmd)
 	if err != nil {
@@ -228,9 +229,9 @@ func sortedKeys(m map[string]string) []string {
 
 // Rollback swaps current back to previous on the target.
 func (h *Host) Rollback(servicePkg string) error {
-	cmd := fmt.Sprintf("kb-create rollback %s", shellQuote(servicePkg))
+	cmd := fmt.Sprintf("kb-create rollback %s", shell.Quote(servicePkg))
 	if h.PlatformPath != "" {
-		cmd += " --platform " + shellQuote(h.PlatformPath)
+		cmd += " --platform " + shell.QuotePath(h.PlatformPath)
 	}
 	out, err := h.Runner.Run(cmd)
 	if err != nil {
@@ -244,7 +245,7 @@ func (h *Host) Rollback(servicePkg string) error {
 func (h *Host) CurrentReleases() (*ReleasesReport, error) {
 	cmd := "kb-create releases --json"
 	if h.PlatformPath != "" {
-		cmd += " --platform " + shellQuote(h.PlatformPath)
+		cmd += " --platform " + shell.QuotePath(h.PlatformPath)
 	}
 	out, err := h.Runner.Run(cmd)
 	if err != nil {
@@ -282,14 +283,14 @@ type ReleaseListItem struct {
 // contract). This decouples kb-dev from cwd on the target.
 func (h *Host) RestartAndWaitHealthy(serviceShort string, timeout time.Duration) error {
 	cfgFlag := h.devservicesFlag()
-	restart := fmt.Sprintf("kb-dev %srestart %s", cfgFlag, shellQuote(serviceShort))
+	restart := fmt.Sprintf("kb-dev %srestart %s", cfgFlag, shell.Quote(serviceShort))
 	if out, err := h.Runner.Run(restart); err != nil {
 		return fmt.Errorf("restart %s on %s: %w (output: %s)", serviceShort, h.Name, err, out)
 	}
 	// kb-dev exposes --json as a global flag and uses exit status to signal
 	// readiness; callers only need the boolean outcome, so --json is not set.
 	ready := fmt.Sprintf("kb-dev %sready %s --timeout %s",
-		cfgFlag, shellQuote(serviceShort), timeout.String())
+		cfgFlag, shell.Quote(serviceShort), timeout.String())
 	out, err := h.Runner.Run(ready)
 	if err != nil {
 		return fmt.Errorf("health gate %s on %s: %w (output: %s)", serviceShort, h.Name, err, out)
@@ -305,16 +306,10 @@ func (h *Host) devservicesFlag() string {
 	if h.PlatformPath == "" {
 		return ""
 	}
-	return "--config " + shellQuote(h.PlatformPath+"/.kb/devservices.yaml") + " "
+	return "--config " + shell.QuotePath(h.PlatformPath+"/.kb/devservices.yaml") + " "
 }
 
 // --- helpers ----------------------------------------------------------------
-
-// shellQuote wraps s in single quotes and escapes any embedded single quotes.
-// Safe for bash/sh argument passing.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
 
 // joinAdapters encodes "role=spec,role=spec" for --adapters.
 func joinAdapters(m map[string]string) string {
