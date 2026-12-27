@@ -227,6 +227,12 @@
       "default": false
     },
     {
+      "id": "@kb-labs/workflow-studio",
+      "pkg": "@kb-labs/workflow-studio",
+      "description": "Visual Workflow Studio and runs UI",
+      "default": false
+    },
+    {
       "id": "@kb-labs/quality",
       "pkg": "@kb-labs/quality",
       "description": "Code quality, architecture analysis",

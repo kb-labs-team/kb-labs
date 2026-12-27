@@ -11,13 +11,14 @@ import (
 
 func TestOfficialPluginsDeclareRelease1SetWithCommitDefault(t *testing.T) {
 	plugins := OfficialPlugins()
-	wantIDs := []string{"agents", "mind", "review", "commit", "release"}
+	wantIDs := []string{"agents", "mind", "review", "commit", "release", "workflow-studio"}
 	wantSpecs := []string{
 		"@kb-labs/agents",
 		"@kb-labs/mind",
 		"@kb-labs/review",
 		"@kb-labs/commit",
 		"@kb-labs/release",
+		"@kb-labs/workflow-studio",
 	}
 	if len(plugins) != len(wantIDs) {
 		t.Fatalf("OfficialPlugins() len = %d, want %d (%#v)", len(plugins), len(wantIDs), plugins)
@@ -34,8 +35,8 @@ func TestOfficialPluginsDeclareRelease1SetWithCommitDefault(t *testing.T) {
 		}
 	}
 	defaults := DefaultOfficialPlugins()
-	if len(defaults) != 1 || defaults[0].Spec != "@kb-labs/commit" {
-		t.Fatalf("DefaultOfficialPlugins() = %#v, want [@kb-labs/commit]", defaults)
+	if len(defaults) != 2 || defaults[0].Spec != "@kb-labs/commit" || defaults[1].Spec != "@kb-labs/workflow-studio" {
+		t.Fatalf("DefaultOfficialPlugins() = %#v, want [@kb-labs/commit @kb-labs/workflow-studio]", defaults)
 	}
 	// Mutating the returned slice must not affect subsequent calls.
 	plugins[0].ID = "mutated"
@@ -45,7 +46,7 @@ func TestOfficialPluginsDeclareRelease1SetWithCommitDefault(t *testing.T) {
 }
 
 func TestResolveOfficialPluginsHandlesIDsSpecsDeduplicationAndErrors(t *testing.T) {
-	got, err := ResolveOfficialPlugins([]string{" agents ", "@kb-labs/mind", "REVIEW", "agents", "@kb-labs/commit", "", "release"})
+	got, err := ResolveOfficialPlugins([]string{" agents ", "@kb-labs/mind", "REVIEW", "agents", "@kb-labs/commit", "", "release", "workflow-studio"})
 	if err != nil {
 		t.Fatalf("ResolveOfficialPlugins() error = %v", err)
 	}
@@ -55,6 +56,7 @@ func TestResolveOfficialPluginsHandlesIDsSpecsDeduplicationAndErrors(t *testing.
 		"@kb-labs/review",
 		"@kb-labs/commit",
 		"@kb-labs/release",
+		"@kb-labs/workflow-studio",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ResolveOfficialPlugins() = %#v, want %#v", got, want)
@@ -62,7 +64,7 @@ func TestResolveOfficialPluginsHandlesIDsSpecsDeduplicationAndErrors(t *testing.
 	if empty, err := ResolveOfficialPlugins(nil); err != nil || empty != nil {
 		t.Fatalf("ResolveOfficialPlugins(nil) = %#v, %v, want nil, nil", empty, err)
 	}
-	if _, err := ResolveOfficialPlugins([]string{"unknown-plugin"}); err == nil || !strings.Contains(err.Error(), "agents, mind, review, commit, release") {
+	if _, err := ResolveOfficialPlugins([]string{"unknown-plugin"}); err == nil || !strings.Contains(err.Error(), "agents, mind, review, commit, release, workflow-studio") {
 		t.Fatalf("expected unknown plugin error listing available IDs, got %v", err)
 	}
 }
@@ -92,7 +94,7 @@ func TestCompileDeduplicatesMarketplaceSpecsAndKeepsPluginsEmpty(t *testing.T) {
 	if len(request.Plugins) != 0 {
 		t.Fatalf("request.Plugins must remain empty, got %#v", request.Plugins)
 	}
-	want := []string{"@kb-labs/agents", "@kb-labs/commit"}
+	want := []string{"@kb-labs/agents", "@kb-labs/commit", "@kb-labs/workflow-studio"}
 	if !reflect.DeepEqual(request.MarketplaceInstallSpecs, want) {
 		t.Fatalf("MarketplaceInstallSpecs = %#v, want %#v", request.MarketplaceInstallSpecs, want)
 	}

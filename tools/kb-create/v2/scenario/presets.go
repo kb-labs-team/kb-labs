@@ -49,7 +49,7 @@ var productPresets = []Preset{
 		ScenarioID:      "explore",
 		AccessMode:      "local",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"agents", "mind", "review", "commit", "release"},
+		OfficialPlugins: []string{"agents", "mind", "review", "commit", "release", "workflow-studio"},
 		UsesAI:          true,
 	},
 	{
@@ -59,7 +59,7 @@ var productPresets = []Preset{
 		ScenarioID:      "explore",
 		AccessMode:      "local",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"agents", "mind"},
+		OfficialPlugins: []string{"agents", "mind", "workflow-studio"},
 		UsesAI:          true,
 	},
 	{
@@ -69,7 +69,7 @@ var productPresets = []Preset{
 		ScenarioID:      "explore",
 		AccessMode:      "local",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"commit", "review", "release", "mind"},
+		OfficialPlugins: []string{"commit", "review", "release", "mind", "workflow-studio"},
 		UsesAI:          false,
 	},
 	{
@@ -79,7 +79,7 @@ var productPresets = []Preset{
 		ScenarioID:      "custom",
 		AccessMode:      "secured",
 		Components:      []string{"mcp", "studio", "workflow"},
-		OfficialPlugins: []string{"agents", "mind", "review", "commit", "release"},
+		OfficialPlugins: []string{"agents", "mind", "review", "commit", "release", "workflow-studio"},
 		UsesAI:          false,
 	},
 	{
