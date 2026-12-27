@@ -12,7 +12,7 @@ describe('loadPlatformConfig process secret registration', () => {
   let root: string | undefined;
 
   afterEach(async () => {
-    if (root) await rm(root, { recursive: true, force: true });
+    if (root) {await rm(root, { recursive: true, force: true });}
     root = undefined;
   });
 

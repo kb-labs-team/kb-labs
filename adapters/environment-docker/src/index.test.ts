@@ -3,7 +3,6 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EnvironmentProvisioningError, EnvironmentTeardownError } from '@kb-labs/sdk/adapters';
 import { DockerEnvironmentAdapter } from './index.js';
 
 describe('DockerEnvironmentAdapter', () => {
@@ -19,9 +18,9 @@ describe('DockerEnvironmentAdapter', () => {
     const imageFailure = new DockerEnvironmentAdapter({
       defaultImage: 'registry.example.test/plugin:1.2.3',
       execDocker: async ([command]) => {
-        if (command === 'info') return 'ok';
-        if (command === 'image') throw new Error('image missing');
-        if (command === 'pull') throw new Error('pull failed');
+        if (command === 'info') { return 'ok'; }
+        if (command === 'image') { throw new Error('image missing'); }
+        if (command === 'pull') { throw new Error('pull failed'); }
         throw new Error('unexpected start');
       },
     });

@@ -73,9 +73,9 @@ describe("launchPlatform", () => {
     resetPlatformRuntime();
     await rm(projectRoot, { recursive: true, force: true });
     await rm(kbHome, { recursive: true, force: true });
-    if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
-    if (previousKbHome === undefined) delete process.env.KB_HOME; else process.env.KB_HOME = previousKbHome;
-    if (previousPlatformRoot === undefined) delete process.env.KB_PLATFORM_ROOT; else process.env.KB_PLATFORM_ROOT = previousPlatformRoot;
+    if (previousHome === undefined) {delete process.env.HOME;} else {process.env.HOME = previousHome;}
+    if (previousKbHome === undefined) {delete process.env.KB_HOME;} else {process.env.KB_HOME = previousKbHome;}
+    if (previousPlatformRoot === undefined) {delete process.env.KB_PLATFORM_ROOT;} else {process.env.KB_PLATFORM_ROOT = previousPlatformRoot;}
     delete process.env.PLATFORM_LAUNCH_TEST;
     if (previousSocketHash === undefined) {
       delete process.env.KB_SOCKET_HASH;

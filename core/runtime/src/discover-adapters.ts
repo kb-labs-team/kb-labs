@@ -31,7 +31,7 @@ export function findDiscoveredAdapter(
   const match = [...discovered.entries()]
     .filter(([packagePath]) => adapterPath === packagePath || adapterPath.startsWith(`${packagePath}/`))
     .sort(([left], [right]) => right.length - left.length)[0];
-  if (!match) return undefined;
+  if (!match) {return undefined;}
   const [packagePath, adapter] = match;
   const remainder = adapterPath.slice(packagePath.length);
   return { adapter, packagePath, subpath: remainder.startsWith('/') ? remainder.slice(1) : '' };

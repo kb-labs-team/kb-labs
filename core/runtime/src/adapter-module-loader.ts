@@ -151,7 +151,7 @@ export async function loadCatalogAdapterEntries(
       try {
         await fs.access(modulePath);
       } catch {
-        if (slot) throw configuredWorkspaceAdapterNotBuiltError(slot, id);
+        if (slot) {throw configuredWorkspaceAdapterNotBuiltError(slot, id);}
         continue;
       }
     }
@@ -160,7 +160,7 @@ export async function loadCatalogAdapterEntries(
     try {
       loaded = await import(pathToFileURL(modulePath).href) as Record<string, unknown>;
     } catch (error) {
-      if (entry.source === 'workspace') throw error;
+      if (entry.source === 'workspace') {throw error;}
       continue;
     }
 
@@ -168,7 +168,7 @@ export async function loadCatalogAdapterEntries(
       throw configuredWorkspaceAdapterInvalidError(slot, id, 'its module does not export createAdapter');
     }
     const createAdapter = loaded.createAdapter;
-    if (typeof createAdapter !== 'function') continue;
+    if (typeof createAdapter !== 'function') {continue;}
 
     const adapter: DiscoveredAdapter = {
       packageName,

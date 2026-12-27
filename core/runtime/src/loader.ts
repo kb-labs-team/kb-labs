@@ -899,7 +899,7 @@ export async function initPlatform(
           });
         }
       } catch (error) {
-        if (error instanceof AdapterConfigError) throw error;
+        if (error instanceof AdapterConfigError) {throw error;}
         if (OPTIONAL_ADAPTER_SLOTS.has(name)) {
           platform.logger.warn('Optional platform adapter unavailable; capability disabled', {
             adapterSlot: name,

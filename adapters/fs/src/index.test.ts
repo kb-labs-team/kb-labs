@@ -48,8 +48,11 @@ describe("FilesystemStorageAdapter", () => {
       expect(existsSync(join(tmpDir, ".kb"))).toBe(false);
     } finally {
       process.chdir(previousCwd);
-      if (previousKbHome === undefined) delete process.env.KB_HOME;
-      else process.env.KB_HOME = previousKbHome;
+      if (previousKbHome === undefined) {
+        delete process.env.KB_HOME;
+      } else {
+        process.env.KB_HOME = previousKbHome;
+      }
     }
   });
 

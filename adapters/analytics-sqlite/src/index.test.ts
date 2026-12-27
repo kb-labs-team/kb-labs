@@ -367,8 +367,11 @@ describe('SQLiteAnalytics', () => {
       expect(databasePath).toContain(join(kbHome, 'state'));
       restarted.close();
     } finally {
-      if (previousKbHome === undefined) delete process.env.KB_HOME;
-      else process.env.KB_HOME = previousKbHome;
+      if (previousKbHome === undefined) {
+        delete process.env.KB_HOME;
+      } else {
+        process.env.KB_HOME = previousKbHome;
+      }
     }
   });
 
