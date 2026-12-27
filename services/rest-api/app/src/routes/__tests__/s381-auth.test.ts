@@ -330,9 +330,9 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
       let chunk = '';
       for (let i = 0; i < 10 && !chunk.includes('log-1'); i += 1) {
         const readPromise = reader.read();
-        const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) =>
-          setTimeout(() => resolve({ done: true, value: undefined }), 1000),
-        );
+        const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) => {
+          setTimeout(() => resolve({ done: true, value: undefined }), 1000);
+        });
         const { done, value } = await Promise.race([readPromise, timeoutPromise]);
         if (value) {
           chunk += decoder.decode(value, { stream: true });
