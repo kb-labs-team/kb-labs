@@ -528,43 +528,78 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       authoritativeSurface === 'recovery' || recoveryMeta?.kind === 'recovery';
 
     const csrfHeader = request.headers['x-csrf-token'];
-    const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
-    const originHeader =
-      typeof request.headers.origin === 'string' ? request.headers.origin : undefined;
-    const secFetchSite =
-      typeof request.headers['sec-fetch-site'] === 'string'
-        ? request.headers['sec-fetch-site']
-        : undefined;
-    let sameOriginOk: boolean;
-    if (originHeader) {
+    const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+    const rawOrigin = request.headers.origin;
+    const hasOrigin = rawOrigin !== undefined;
+    const originHeader = typeof rawOrigin === 'string' ? rawOrigin : undefined;
+    const rawSecFetchSite = request.headers['sec-fetch-site'];
+    const hasSecFetchSite = rawSecFetchSite !== undefined;
+    const secFetchSite = typeof rawSecFetchSite === 'string' ? rawSecFetchSite : undefined;
+    let originMatches = false;
+    if (originHeader !== undefined) {
       if (typeof hostHeader === 'string') {
         try {
           const expected = new URL(`${request.protocol}://${hostHeader}`).origin;
-          sameOriginOk = originHeader === expected;
+          originMatches = originHeader === expected;
         } catch {
-          sameOriginOk = false;
+          originMatches = false;
         }
       } else {
-        sameOriginOk = false;
+        originMatches = false;
       }
+    }
+
+    const csrfValid =
+      isSafeMethod ||
+      verifyCsrfToken(
+        cookies?.[COOKIE_CSRF],
+        typeof csrfHeader === 'string' ? csrfHeader : undefined,
+      );
+
+    // Fail closed with 403 for all cookie-authenticated unsafe mutations
+    // (browser, CLI-in-cookie, recovery, unclassified legacy) when Origin,
+    // Sec-Fetch-Site, or double-submit CSRF fails validation.
+    if (cookieToken && !isSafeMethod) {
+      if (hasOrigin && !originMatches) {
+        return sendForbidden(
+          request,
+          reply,
+          'csrf',
+          'Cross-origin cookie-authenticated mutation rejected.',
+        );
+      }
+      if (hasSecFetchSite && secFetchSite !== 'same-origin') {
+        return sendForbidden(
+          request,
+          reply,
+          'csrf',
+          'Cross-site cookie-authenticated mutation rejected.',
+        );
+      }
+      if (!csrfValid) {
+        return sendForbidden(
+          request,
+          reply,
+          'csrf',
+          'Missing or invalid CSRF token.',
+        );
+      }
+    }
+
+    let sameOriginOk: boolean;
+    if (hasOrigin) {
+      sameOriginOk = originMatches;
     } else if (isSafeMethod) {
       sameOriginOk = true;
     } else {
       // H1: for unsafe browser mutations with absent Origin, require explicit Sec-Fetch-Site: same-origin.
       sameOriginOk = secFetchSite === 'same-origin';
     }
-    if (sameOriginOk && secFetchSite !== undefined && !isSafeMethod) {
+    if (sameOriginOk && hasSecFetchSite && !isSafeMethod) {
       sameOriginOk = secFetchSite === 'same-origin';
     }
 
-    const browserVerified =
-      Boolean(cookieToken) &&
-      sameOriginOk &&
-      (isSafeMethod ||
-        verifyCsrfToken(
-          cookies?.[COOKIE_CSRF],
-          typeof csrfHeader === 'string' ? csrfHeader : undefined,
-        ));
+    const browserVerified = Boolean(cookieToken) && sameOriginOk && csrfValid;
 
     let authSource: AuthContext['source'];
     let assurance: HumanAssurance;
