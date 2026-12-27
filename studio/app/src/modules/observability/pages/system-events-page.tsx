@@ -14,6 +14,7 @@ import { useSystemEvents } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { RegistryEvent, HealthEvent } from '@kb-labs/studio-data-client';
 import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
+import styles from './system-events-page.module.css';
 
 function formatTime(timestamp: string): string {
   const parsed = new Date(timestamp);
@@ -115,7 +116,7 @@ export function SystemEventsPage() {
         title={t('observability.systemEvents.title', undefined, 'System Events')}
         description={t('observability.systemEvents.description', undefined, 'Real-time health and registry event stream')}
         actions={
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <div className={styles.headerActions}>
             <UIStatusMark tone={statusTone} label={statusLabel} />
             <UIButton
               size="small"
@@ -140,7 +141,7 @@ export function SystemEventsPage() {
         }
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className={styles.stack}>
         {error && connectionStatus === 'error' && (
           <UIErrorState
             layout="panel"
@@ -161,7 +162,7 @@ export function SystemEventsPage() {
         <UICard
           title={t('observability.systemEvents.liveEventFeed', undefined, 'Live event feed')}
           extra={
-            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+            <span className={styles.extraCount}>
               {t(
                 'observability.systemEvents.eventCount',
                 { count: visibleEvents.length },
@@ -180,19 +181,13 @@ export function SystemEventsPage() {
                     key: index,
                     dot: (
                       <span
-                        style={{
-                          display: 'inline-block',
-                          width: 8,
-                          height: 8,
-                          borderRadius: '999px',
-                          background: ok ? 'var(--success)' : 'var(--error)',
-                        }}
+                        className={`${styles.dot} ${ok ? styles.dotSuccess : styles.dotError}`}
                       />
                     ),
                     children: (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
+                      <div className={styles.eventItem}>
+                        <div className={styles.eventHeader}>
+                          <span className={styles.eventTitle}>
                             {t(
                               'observability.systemEvents.healthItemTitle',
                               { status: localizedHealthStatus(healthEvent.status) },
@@ -200,20 +195,13 @@ export function SystemEventsPage() {
                             )}
                           </span>
                           {!healthEvent.ready && healthEvent.reason && (
-                            <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>{healthEvent.reason}</span>
+                            <span className={styles.eventWarning}>{healthEvent.reason}</span>
                           )}
-                          <span
-                            style={{
-                              fontSize: 12,
-                              color: 'var(--text-tertiary)',
-                              fontVariantNumeric: 'tabular-nums',
-                              fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-                            }}
-                          >
+                          <span className={styles.eventTime}>
                             {formatTime(healthEvent.ts)}
                           </span>
                         </div>
-                        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                        <div className={styles.eventMeta}>
                           {healthEvent.pluginsMounted !== undefined && healthEvent.pluginsFailed !== undefined
                             ? t(
                                 'observability.systemEvents.pluginsSummary',
@@ -243,19 +231,13 @@ export function SystemEventsPage() {
                   key: index,
                   dot: (
                     <span
-                      style={{
-                        display: 'inline-block',
-                        width: 8,
-                        height: 8,
-                        borderRadius: '999px',
-                        background: registryEvent.stale ? 'var(--warning)' : 'var(--text-tertiary)',
-                      }}
+                      className={`${styles.dot} ${registryEvent.stale ? styles.dotWarning : styles.dotNeutral}`}
                     />
                   ),
                   children: (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
+                    <div className={styles.eventItem}>
+                      <div className={styles.eventHeader}>
+                        <span className={styles.eventTitle}>
                           {t(
                             'observability.systemEvents.registryItemTitle',
                             { rev: String(registryEvent.rev).substring(0, 8) },
@@ -263,32 +245,19 @@ export function SystemEventsPage() {
                           )}
                         </span>
                         {(registryEvent.stale || registryEvent.partial) && (
-                          <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>
+                          <span className={styles.eventWarning}>
                             {[
                               registryEvent.stale ? t('observability.systemEvents.flagStale', undefined, 'stale') : '',
                               registryEvent.partial ? t('observability.systemEvents.flagPartial', undefined, 'partial') : '',
                             ].filter(Boolean).join(', ')}
                           </span>
                         )}
-                        <span
-                          style={{
-                            fontSize: 12,
-                            color: 'var(--text-tertiary)',
-                            fontVariantNumeric: 'tabular-nums',
-                            fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-                          }}
-                        >
+                        <span className={styles.eventTime}>
                           {formatTime(registryEvent.generatedAt)}
                         </span>
                       </div>
                       {registryEvent.checksum && (
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: 'var(--text-secondary)',
-                            fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-                          }}
-                        >
+                        <div className={styles.eventChecksum}>
                           {registryEvent.checksum.substring(0, 16)}
                           {registryEvent.previousChecksum
                             ? t('observability.systemEvents.checksumUpdated', undefined, ' (updated)')
@@ -301,11 +270,11 @@ export function SystemEventsPage() {
               })}
             />
           ) : connectionStatus === 'error' ? (
-            <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
+            <div className={styles.emptyState}>
               {t('observability.systemEvents.emptyDisconnected', undefined, 'No events received while disconnected.')}
             </div>
           ) : connectionStatus === 'connected' ? (
-            <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
+            <div className={styles.emptyState}>
               {t('observability.systemEvents.listening', undefined, 'Listening for health and registry events…')}
             </div>
           ) : (

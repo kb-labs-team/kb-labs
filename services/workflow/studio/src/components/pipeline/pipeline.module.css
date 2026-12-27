@@ -67,3 +67,289 @@
   .inlineDetail { margin-left: 8px; }
   .inlineMeta { display: grid; }
 }
+
+.statusDotSpin {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: kb-spin 0.8s linear infinite;
+}
+
+.statusDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}
+
+.gateBanner {
+  margin: 2px 0 4px 18px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.gateBannerHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.gateBannerTitle {
+  font-weight: 600;
+}
+
+.gateBannerIter {
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.gateBannerMeta {
+  color: var(--text-secondary);
+}
+
+.gateBannerMuted {
+  color: var(--text-tertiary);
+}
+
+.gateBannerCode {
+  font-size: 11px;
+  background: var(--bg-tertiary);
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: monospace;
+}
+
+.gateBannerRow {
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.gateBannerStrong {
+  font-weight: 500;
+}
+
+.gateBannerError {
+  color: var(--error);
+  margin-top: 2px;
+}
+
+.gateBannerErrorDetail {
+  color: var(--text-secondary);
+  margin-top: 2px;
+  font-style: italic;
+}
+
+.stepRowBase {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: background var(--motion-instant) var(--ease-out);
+  animation: kb-step-in 180ms ease;
+}
+
+.stepRowBase:hover {
+  background: var(--bg-hover);
+}
+
+.stepRowHighlight {
+  padding: 10px 14px;
+}
+
+.stepRowHighlight:hover {
+  background: inherit;
+}
+
+.stepRowApproval {
+  margin-left: 28px;
+}
+
+.stepRowSkipped {
+  opacity: 0.65;
+}
+
+.stepRowNoMotion {
+  transition: none;
+  animation: none;
+}
+
+.shimmerBar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, var(--warning), transparent);
+  animation: kb-shimmer 1.4s ease-in-out infinite;
+}
+
+.stepDotWrap {
+  padding-top: 3px;
+  flex-shrink: 0;
+}
+
+.stepBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.stepName {
+  font-size: 14px;
+  color: var(--text-primary);
+  font-weight: 400;
+  font-style: normal;
+}
+
+.stepNameMuted {
+  color: var(--text-tertiary);
+}
+
+.stepNameStrong {
+  font-weight: 500;
+}
+
+.stepNameGate {
+  font-style: italic;
+}
+
+.approvalGlyph {
+  color: var(--info);
+  margin-right: 5px;
+  font-style: normal;
+  font-size: 12px;
+}
+
+.stepErrorPreview {
+  display: block;
+  font-size: 11px;
+  color: var(--error);
+  opacity: 0.85;
+  margin-top: 2px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stepSkipReason {
+  display: block;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-style: italic;
+  margin-top: 2px;
+}
+
+.stepMetaRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.reworkBadge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  padding: 1px 7px;
+  border-radius: 8px;
+}
+
+.elapsedTime {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: right;
+}
+
+.stepDuration {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.stepDurationDone {
+  animation: kb-step-done 0.3s ease-out;
+}
+
+.stepDurationFail {
+  animation: kb-step-fail 0.35s ease-out;
+}
+
+.reviewBadge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  padding: 2px 9px;
+  border-radius: 8px;
+}
+
+.statusText {
+  font-size: 12px;
+  min-width: 44px;
+  text-align: right;
+}
+
+.inlineAlert {
+  margin-bottom: 10px;
+}
+
+.reworkBracket {
+  position: absolute;
+  left: 0;
+  width: 8px;
+  pointer-events: none;
+}
+
+.phaseSpinner {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border: 2px solid var(--warning);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: kb-spin 0.8s linear infinite;
+}
+
+.phaseBody {
+  margin-left: 4px;
+  padding-left: 12px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.emptyState {
+  padding: 24px 0;
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.pipelineRoot {
+  margin-top: 14px;
+}
+
+.pipelineList {
+  position: relative;
+  padding-left: 10px;
+}

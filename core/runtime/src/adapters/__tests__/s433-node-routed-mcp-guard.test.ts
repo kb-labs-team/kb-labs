@@ -278,7 +278,7 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0071 / S-442
         res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
       });
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
     const addr = server.address();
     if (!addr || typeof addr === "string") {
       throw new Error("Expected TCP address");
@@ -286,7 +286,7 @@ describe("PlatformMcpClient.callTool() with NodeRoutedMcpGuard (ADR-0071 / S-442
     return {
       url: `http://127.0.0.1:${addr.port}/mcp`,
       getCalls: () => calls,
-      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+      close: () => new Promise<void>((resolve) => { server.close(() => resolve()); }),
     };
   }
 
@@ -503,7 +503,7 @@ describe("PlatformMcpClient.searchTools() with NodeRoutedMcpGuard (ADR-0071 / S-
         res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
       });
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
     const addr = server.address();
     if (!addr || typeof addr === "string") {
       throw new Error("Expected TCP address");
@@ -512,7 +512,7 @@ describe("PlatformMcpClient.searchTools() with NodeRoutedMcpGuard (ADR-0071 / S-
       url: `http://127.0.0.1:${addr.port}/mcp`,
       getRequests: () => requests,
       getMethods: () => [...methods],
-      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+      close: () => new Promise<void>((resolve) => { server.close(() => resolve()); }),
     };
   }
 

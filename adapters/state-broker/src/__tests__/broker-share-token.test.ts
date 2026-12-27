@@ -30,7 +30,7 @@ describe('HttpBroker share-token keys', () => {
       response.writeHead(request.method === 'GET' ? 200 : 404, { 'content-type': 'application/json' });
       response.end(request.method === 'GET' ? JSON.stringify({ pkg: 'owner/plugin' }) : 'null');
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
     const address = server.address();
     if (!address || typeof address === 'string') { throw new Error('Expected TCP listener'); }
 
@@ -59,7 +59,7 @@ describe('HttpBroker share-token keys', () => {
       await expect(cache.get(digestKey)).resolves.toEqual({ pkg: 'owner/plugin' });
       expect(calls[2]?.path).toBe(`/state/${encodeURIComponent(`${prefix}${digestKey}`)}`);
     } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); });
     }
   });
 
@@ -70,7 +70,7 @@ describe('HttpBroker share-token keys', () => {
       response.writeHead(404, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: 'Route not found' }));
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
     const address = server.address();
     if (!address || typeof address === 'string') { throw new Error('Expected TCP listener'); }
 
@@ -84,7 +84,7 @@ describe('HttpBroker share-token keys', () => {
         '/state/lookup',
       ]);
     } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); });
     }
   });
 

@@ -28,6 +28,7 @@ import type { ProjectPluginEntry } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjectContext } from '@/providers/project-context-provider';
+import styles from './project-plugins-page.module.css';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import {
   canOpenPluginSettings,
@@ -96,7 +97,7 @@ export function ProjectPluginsPage() {
       render: (_value, plugin) => (
         <div>
           <div>{plugin.id}</div>
-          <div style={{ opacity: 0.6, fontSize: 12 }}>{plugin.version}</div>
+          <div className={styles.versionText}>{plugin.version}</div>
         </div>
       ),
     },
@@ -132,7 +133,7 @@ export function ProjectPluginsPage() {
           ? resolvePluginSettingsTarget(plugin.id, plugin.settingsMeta!, registry.plugins)
           : undefined;
         return (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className={styles.actionsRow}>
             {settingsTarget && (
               <UIButton
                 variant="text"
@@ -156,13 +157,13 @@ export function ProjectPluginsPage() {
         title={t('plugins.projectPlugins.title', undefined, 'Plugins')}
         description={t('plugins.projectPlugins.description', undefined, 'Enable or disable plugins for the selected project.')}
         actions={(
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className={styles.headerControls}>
             <UIInput
               aria-label={t('plugins.projectPlugins.specAria', undefined, 'Plugin package and version')}
               placeholder="@scope/plugin@1.2.3"
               value={spec}
               onChange={setSpec}
-              style={{ width: 240 }}
+              className={styles.searchInput}
             />
             <UIButton variant="primary" disabled={!projectId || !spec.trim()} loading={installPlugin.isPending} onClick={handleInstall}>
               {t('plugins.projectPlugins.install', undefined, 'Install')}
@@ -176,7 +177,7 @@ export function ProjectPluginsPage() {
           message={installError.message}
           description={installError.hint}
           showIcon
-          style={{ marginBottom: 16 }}
+          className={styles.alertGap}
         />
       )}
       {!projectId ? null : isLoading ? (
@@ -194,9 +195,9 @@ export function ProjectPluginsPage() {
           pagination={false}
           scroll={{ x: 'max-content' }}
           mobileCardRender={(plugin) => (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{plugin.id}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{plugin.version}</div>
+            <div className={styles.mobileCard}>
+              <div className={styles.mobileCardTitle}>{plugin.id}</div>
+              <div className={styles.mobileCardVersion}>{plugin.version}</div>
             </div>
           )}
         />

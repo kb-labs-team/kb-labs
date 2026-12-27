@@ -1,0 +1,95 @@
+.dropdown {
+  padding: 12px 16px;
+  min-width: 280px;
+  background-color: var(--bg-primary);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px var(--shadow-hover);
+}
+
+.noDataText {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.statusHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.statusTitle {
+  font-size: 14px;
+}
+
+.reasonText {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+  padding-left: 26px;
+}
+
+.divider {
+  margin: 12px 0;
+}
+
+.sectionRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sectionRowLast {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.sectionIcon {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.sectionBody {
+  flex: 1;
+}
+
+.sectionTitle {
+  font-size: 13px;
+}
+
+.sectionMeta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.errorMeta {
+  color: var(--error-text);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.successMeta {
+  color: var(--success-text);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.loadingButton {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.triggerButton {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.triggerWrapper {
+  display: inline-flex;
+  align-items: center;
+}

@@ -145,3 +145,30 @@ test('flags EventSource, WebSocket, and navigator.clipboard monkeypatches and en
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('counts direct, bracket and descriptor overrides without flagging real API use', () => {
+  const sample = [
+    'window.EventSource === EventSource',
+    'globalThis.WebSocket == undefined',
+    'await navigator.clipboard.writeText(value)',
+    'await navigator.clipboard.readText()',
+    '// navigator.clipboard = fake',
+    'window["EventSource"] = FakeEvents',
+    'Object.defineProperty(globalThis, "WebSocket", descriptor)',
+    'navigator.clipboard = fake',
+    'window.navigator.clipboard.writeText = fakeWrite',
+    'Object.defineProperty(navigator.clipboard, "readText", descriptor)',
+    'Object.defineProperty(globalThis.navigator, "clipboard", descriptor)',
+  ].join('\n');
+  const file = 'e2e/browser/patch.spec.ts';
+  assert.deepEqual(scanE2EFile(sample, file).globalPatchLines.map(hit => hit.line), [6, 7, 8, 9, 10, 11]);
+  const repo = makeTempRepo({ [file]: sample });
+  try {
+    assert.deepEqual(checkE2EZeroMocks(repo, { entries: { [file]: { maxGlobalPatches: 6 } } }), []);
+    const issues = checkE2EZeroMocks(repo, { entries: { [file]: { maxGlobalPatches: 5 } } });
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /increased from burnlist max 5 to 6/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

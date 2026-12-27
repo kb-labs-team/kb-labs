@@ -1,53 +1,40 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  analyzeLayering: vi.fn(),
-  useConfig: vi.fn(),
-}));
-
-vi.mock('../../../src/core/index.js', () => ({
-  analyzeLayering: mocks.analyzeLayering,
-}));
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return { ...actual, useConfig: mocks.useConfig };
-});
-
 import checkLayersCommand from '../../../src/cli/commands/check-layers.js';
+import { createTempWorkspace, type TempWorkspace } from '../../helpers/temp-workspace.js';
 
-const violation = {
-  file: 'src/cli.ts',
-  fromPackage: '@kb-labs/core-runtime',
-  fromLayer: 1,
-  toPackage: '@kb-labs/studio',
-  toLayer: 4,
-  importSpecifier: '@kb-labs/studio',
-};
+let ws: TempWorkspace | undefined;
 
-beforeEach(() => {
-  vi.resetAllMocks();
-  mocks.useConfig.mockResolvedValue(undefined);
-  mocks.analyzeLayering.mockResolvedValue({
-    violations: [violation],
-    totalViolations: 1,
-    affectedPackages: ['@kb-labs/core-runtime'],
-    layerMap: {},
-  });
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
 
 describe('quality:check-layers', () => {
   // case: S-203.1
   it('returns the same typed failure with structured diagnostics in JSON and human modes', async () => {
-    const jsonUI = createCapturedUI().ui;
+    ws = createTempWorkspace('kb-quality-check-layers-');
+    ws.addPackage({
+      relDir: 'core/runtime',
+      name: '@kb-labs/core-runtime',
+      files: {
+        'src/cli.ts': "import '@kb-labs/studio';\nexport const value = 1;\n",
+      },
+    });
+    ws.addPackage({
+      relDir: 'studio/app',
+      name: '@kb-labs/studio',
+      files: {
+        'src/index.ts': 'export const studio = true;\n',
+      },
+    });
+
     const jsonResult = await checkLayersCommand.execute(
-      createMockContext({ ui: jsonUI, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { json: true } }),
     );
-    const humanUI = createCapturedUI().ui;
     const humanResult = await checkLayersCommand.execute(
-      createMockContext({ ui: humanUI, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: {} }),
     );
 
@@ -59,7 +46,7 @@ describe('quality:check-layers', () => {
         diagnostics: [{
           code: 'KB_QUALITY_LAYERING_VIOLATION',
           severity: 'error',
-          path: 'src/cli.ts',
+          path: expect.stringContaining('src/cli.ts'),
         }],
       },
     });

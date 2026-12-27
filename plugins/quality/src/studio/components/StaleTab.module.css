@@ -1,0 +1,31 @@
+.loadingSkeleton {
+  padding: 24px 0;
+}
+
+.metaText {
+  font-size: 12px;
+}
+
+.sectionSpacing {
+  margin-bottom: 24px;
+}
+
+.innerAlert {
+  margin-bottom: 16px;
+}
+
+.expandedRow {
+  padding: 8px 16px;
+}
+
+.expandedSpace {
+  width: 100%;
+}
+
+.affectedTags {
+  margin-top: 8px;
+}
+
+.affectedTag {
+  margin-bottom: 4px;
+}

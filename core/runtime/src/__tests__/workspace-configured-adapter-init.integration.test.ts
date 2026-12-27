@@ -16,7 +16,7 @@ describe('workspace development adapter initialization', () => {
   afterEach(async () => {
     resetPlatform();
     vi.unstubAllEnvs();
-    if (root) await rm(root, { recursive: true, force: true });
+    if (root) {await rm(root, { recursive: true, force: true });}
     root = undefined;
   });
 

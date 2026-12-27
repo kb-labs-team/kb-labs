@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { UIButton, UICheckbox, UIIcon, UITypographyText, useMutateData, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
 import type { ToolConfirmation } from '../../contracts/index.js';
+import styles from './ToolApprovals.module.css';
 
 type Answer = {
   id: string;
@@ -45,31 +46,28 @@ function ToolApproval({ request, hidden, setHidden }: {
   const cwd = request.cwd?.trim();
   const { token } = useUITheme();
   if (hidden) { return null; }
-  return <div style={{ display: 'grid', gap: 10, padding: '14px 16px' }}>
-    <div role="alert" style={{ display: 'grid', gap: 8, overflowWrap: 'anywhere' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-        <UIIcon name="SafetyCertificateOutlined" style={{ color: token.colorWarning, fontSize: 17 }} />
+  return <div className={styles.card}>
+    <div role="alert" className={styles.alertBody}>
+      <div className={styles.header}>
+        <UIIcon name="SafetyCertificateOutlined" className={styles.headerIcon} style={{ color: token.colorWarning }} />
         {command ? t('approvals.allowCommand', undefined, 'Allow this command?') : t('approvals.allowOperation', undefined, 'Allow this operation?')}
       </div>
-      {command ? <code style={{
-        display: 'block', padding: '8px 10px', borderRadius: 6, background: token.colorFillSecondary,
-        fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', whiteSpace: 'pre-wrap',
-      }}>{command}</code> : <div style={{ whiteSpace: 'pre-wrap' }}>{request.prompt}</div>}
+      {command ? <code className={styles.commandCode} style={{ background: token.colorFillSecondary }}>{command}</code> : <div className={styles.prompt}>{request.prompt}</div>}
       {cwd && cwd !== '.' && cwd !== './' && <div style={{ color: token.colorTextSecondary }}>
         {t('approvals.workingDirectory', undefined, 'Working directory')} <code>{cwd}</code>
       </div>}
     </div>
-    <div role="status" style={{ color: token.colorTextSecondary, fontSize: 12 }}>
+    <div role="status" className={styles.status} style={{ color: token.colorTextSecondary }}>
       {expired ? t('approvals.expired', undefined, 'Request expired') : t('approvals.waiting', undefined, 'Waiting for approval')}
       {!expired && request.risk && ` · ${t('approvals.riskSuffix', { risk: request.risk }, `${request.risk} risk`)}`}
     </div>
     {!expired && <>
       {failed && <div role="alert"><UITypographyText type="danger">{t('approvals.sendError', undefined, 'Could not send the decision. Try again.')}</UITypographyText></div>}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+      <div className={styles.actionsRow}>
         <div>{request.rememberable && <UICheckbox checked={remember} disabled={mutation.isLoading} onChange={setRemember}>
           {t('approvals.rememberProject', undefined, 'Remember for this project')}
         </UICheckbox>}</div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className={styles.buttons}>
           <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('decline')}>{t('approvals.deny', undefined, 'Deny')}</UIButton>
           <UIButton size="small" variant="primary" disabled={mutation.isLoading} onClick={() => answer(remember ? 'approve_project' : 'approve')}>
             {remember ? t('approvals.allowProject', undefined, 'Allow for project') : t('approvals.allowOnce', undefined, 'Allow once')}
@@ -92,11 +90,14 @@ export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
     });
   }
   if (!requests.length) { return null; }
-  return <section aria-label={t('approvals.ariaLabel', undefined, 'Tool approval')} style={{
-    maxHeight: '40dvh', overflowY: 'auto', display: requests.every(request => hiddenIds.has(request.id)) ? 'none' : 'grid',
-    borderBottom: '1px solid ' + token.colorBorderSecondary,
-    color: token.colorText, fontSize: 13,
-  }}>
+  return <section
+    aria-label={t('approvals.ariaLabel', undefined, 'Tool approval')}
+    className={`${styles.container} ${requests.every(request => hiddenIds.has(request.id)) ? styles.containerHidden : styles.containerVisible}`}
+    style={{
+      borderBottom: '1px solid ' + token.colorBorderSecondary,
+      color: token.colorText,
+    }}
+  >
     {requests.map(request => <ToolApproval key={request.id} request={request} hidden={hiddenIds.has(request.id)} setHidden={setHidden} />)}
   </section>;
 }

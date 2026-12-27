@@ -1,0 +1,52 @@
+.codeText {
+  font-size: 12px;
+}
+
+.sizeText {
+  font-size: 12px;
+}
+
+.summaryCard {
+  margin-bottom: 16px;
+}
+
+.summaryHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.metricLabel {
+  display: block;
+  font-size: 12px;
+}
+
+.metricValue {
+  margin: 0;
+}
+
+.actionsBlock {
+  margin-top: 16px;
+}
+
+.buildAlert {
+  margin-top: 12px;
+}
+
+.fileTypesBlock {
+  margin-top: 24px;
+}
+
+.fileTypesLabel {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.packageCard {
+  margin-bottom: 16px;
+}
+
+.progressWrap {
+  margin-bottom: 16px;
+}

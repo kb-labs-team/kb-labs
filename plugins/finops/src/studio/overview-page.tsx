@@ -29,6 +29,7 @@ import {
   type FinopsOverviewPayload,
   type RenewalItemView,
 } from './types';
+import styles from './overview-page.module.css';
 
 function Surface({
   title,
@@ -40,31 +41,12 @@ function Surface({
   children: React.ReactNode;
 }) {
   return (
-    <section
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        border: '1px solid var(--border-primary)',
-        borderRadius: 10,
-        background: 'var(--bg-secondary)',
-        overflow: 'hidden',
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          padding: '12px 16px',
-          borderBottom: '1px solid var(--border-primary)',
-        }}
-      >
-        <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{title}</h2>
+    <section className={styles.surface}>
+      <div className={styles.surfaceHeader}>
+        <h2 className={styles.surfaceTitle}>{title}</h2>
         {action}
       </div>
-      <div style={{ flex: 1, padding: '8px 16px 12px' }}>{children}</div>
+      <div className={styles.surfaceBody}>{children}</div>
     </section>
   );
 }
@@ -194,42 +176,31 @@ export default function OverviewPage() {
         }
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div className={styles.pageStack}>
         <UIMetricStrip metrics={metrics} />
 
         <Surface title={t('overview.attentionTitle', undefined, 'Needs attention')}>
           {topAnomalies.length === 0 ? (
-            <div style={{ padding: '12px 0', fontSize: 13, color: 'var(--text-secondary)' }}>
+            <div className={styles.emptyText}>
               {t('overview.attentionEmpty', undefined, 'No active cost or renewal anomalies.')}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <div className={styles.list}>
               {topAnomalies.map((anomaly, idx) => (
                 <div
                   key={`${anomaly.entityId}-${idx}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 10,
-                    padding: '10px 0',
-                    borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)',
-                  }}
+                  className={styles.anomalyRow}
+                  style={{ borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)' }}
                 >
                   <span
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: '50%',
-                      marginTop: 6,
-                      background: severityColor(anomaly.severity),
-                      flexShrink: 0,
-                    }}
+                    className={styles.anomalyDot}
+                    style={{ background: severityColor(anomaly.severity) }}
                   />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className={styles.rowBody}>
+                    <div className={styles.rowTitle}>
                       {anomaly.title}
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    <div className={styles.anomalyEvidence}>
                       {anomaly.evidence}
                     </div>
                   </div>
@@ -255,23 +226,18 @@ export default function OverviewPage() {
                   description={t('renewals.emptyDescription', undefined, 'Add items under plugins.finops.items in .kb/kb.config.local.jsonc.')}
                 />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <div className={styles.list}>
                   {upcomingItems.map((item, idx) => (
                     <div
                       key={item.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '10px 0',
-                        borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)',
-                      }}
+                      className={styles.itemRow}
+                      style={{ borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)' }}
                     >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div className={styles.rowBody}>
+                        <div className={styles.rowTitleEllipsis}>
                           {item.name}
                         </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                        <div className={styles.itemSub}>
                           {item.nextDueDate} · {formatDueDelta(item.daysUntilDue, t)}
                         </div>
                       </div>
@@ -303,27 +269,22 @@ export default function OverviewPage() {
                   description={t('ci.emptyDescription', undefined, 'Configure plugins.finops.githubActions and click Sync now.')}
                 />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <div className={styles.list}>
                   {topJobs.map((job, idx) => (
                     <div
                       key={`${job.repoLabel}-${job.workflow}-${job.name}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '10px 0',
-                        borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)',
-                      }}
+                      className={styles.itemRow}
+                      style={{ borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)' }}
                     >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div className={styles.rowBody}>
+                        <div className={styles.rowTitleEllipsis}>
                           {job.name}
                         </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div className={styles.jobSub}>
                           {job.workflow} · {job.os}
                         </div>
                       </div>
-                      <span style={{ fontSize: 13, fontWeight: 500, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)', flexShrink: 0 }}>
+                      <span className={styles.jobMinutes}>
                         {t('common.minutesShort', { value: formatNumber(job.billableMinutes) }, '{value}m')}
                       </span>
                     </div>

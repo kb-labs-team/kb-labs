@@ -44,7 +44,7 @@ type p0CLIResult struct {
 }
 
 // NewP0CoreSuite returns a Go Journey suite claiming the core P0 product
-// steps for S-010, S-023, S-041, S-054, S-187, and S-348.9.
+// steps for S-010, S-023, S-054, S-187, and S-348.9.
 func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 	resolved := normalizeP0CoreConfig(cfg)
 	suite := cases.NewSuite("installer-p0-core")
@@ -191,6 +191,8 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		return err
 	})
 
+	// Unit/contract tests cover S-023.12-23 in tools/kb-create/v2/cmd/kb-create-v2/update*_test.go;
+	// dedicated multi-version update interruption journey is tracked for Wave 7.
 	suite.Step("verify update channel inheritance, digest guards, and rollback recovery", []string{"S-023.12", "S-023.13", "S-023.14", "S-023.15", "S-023.16", "S-023.17", "S-023.18", "S-023.19", "S-023.20", "S-023.21", "S-023.22", "S-023.23"}, func(ctx *cases.Context) error {
 		badRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "update", "--json", "--platform-root", resolved.PlatformRoot, "--index", filepath.Join(resolved.ProjectDir, "missing-index.json"))
 		if err != nil {
@@ -232,13 +234,28 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 			return fmt.Errorf("GET /auth/me returned non-JSON response (status=%d): %w", resp.StatusCode, err)
 		}
 		if strings.Contains(string(body), "sk-") || strings.Contains(string(body), "Bearer ") {
-			return fmt.Errorf("GET /auth/me leaked secret material: %s", strings.TrimSpace(string(body)))
+			return errors.New("GET /auth/me leaked secret material")
 		}
 		switch resp.StatusCode {
 		case http.StatusOK:
 		case http.StatusUnauthorized:
 			if !strings.Contains(string(body), "KB_AUTH_REQUIRED") {
-				return fmt.Errorf("secured GET /auth/me 401 omitted KB_AUTH_REQUIRED: %s", strings.TrimSpace(string(body)))
+				return errors.New("secured GET /auth/me 401 omitted KB_AUTH_REQUIRED")
+			}
+			// S-041.15: proxied /health/auth must behave like an unknown route (404 KB_RUNTIME_RESOURCE_NOT_FOUND).
+			proxiedReq, err := http.NewRequestWithContext(parent, http.MethodGet, base+"/health/auth", nil)
+			if err != nil {
+				return err
+			}
+			proxiedReq.Header.Set("X-Forwarded-For", "203.0.113.9")
+			proxiedResp, err := resolved.HTTPClient.Do(proxiedReq)
+			if err != nil {
+				return err
+			}
+			proxiedBody, _ := io.ReadAll(proxiedResp.Body)
+			_ = proxiedResp.Body.Close()
+			if proxiedResp.StatusCode != http.StatusNotFound || !strings.Contains(string(proxiedBody), "KB_RUNTIME_RESOURCE_NOT_FOUND") {
+				return fmt.Errorf("proxied GET /health/auth returned status=%d, want 404 KB_RUNTIME_RESOURCE_NOT_FOUND", proxiedResp.StatusCode)
 			}
 		default:
 			return fmt.Errorf("GET /auth/me returned unexpected status %d", resp.StatusCode)
@@ -256,7 +273,7 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 			tokBody, _ := io.ReadAll(tokResp.Body)
 			_ = tokResp.Body.Close()
 			if tokResp.StatusCode != http.StatusForbidden || !strings.Contains(string(tokBody), "KB_AUTH_FORBIDDEN") {
-				return fmt.Errorf("API token GET /auth/tokens returned status=%d body=%s, want 403 KB_AUTH_FORBIDDEN", tokResp.StatusCode, strings.TrimSpace(string(tokBody)))
+				return fmt.Errorf("API token GET /auth/tokens returned status=%d, want 403 KB_AUTH_FORBIDDEN", tokResp.StatusCode)
 			}
 		}
 		return nil

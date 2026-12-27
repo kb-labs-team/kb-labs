@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { UIAlert, UIButton, UICard, UICol, UIColumnChart, UIInput, UIPage, UIPageHeader, UIRow, UISelect, UIFlex, UISkeleton, UIStack, UIStatistic, UITable, UIText, UITitle, useData, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { LlmReport } from '../report.js';
+import styles from './usage-page.module.css';
 
 function usd(value: number | null, locale: string) {
   if (value === null) { return '—'; }
@@ -88,24 +89,24 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
         <UIInput aria-label={t('usage.endDateAria', undefined, 'End date')} type="date" value={end} onChange={setEnd} />
         {!valid && <UIText color="secondary">{t('usage.customRangeHint', undefined, 'Choose a UTC range of 1 to 31 days.')}</UIText>}
       </UIFlex>}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+      <div className={styles.filterRow}>
         {resource === 'llm' && <form onSubmit={event => {
           event.preventDefault();
           const next = new URLSearchParams(searchParams);
           if (runInput.trim()) { next.set('runId', runInput.trim()); } else { next.delete('runId'); }
           setModel('');
           setSearchParams(next, { replace: true });
-        }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', flex: '1 1 260px', minWidth: 0 }}>
-          <UIInput aria-label={t('usage.runIdAria', undefined, 'Run ID')} placeholder={t('usage.runIdPlaceholder', undefined, 'Run ID')} value={runInput} onChange={setRunInput} style={{ flex: '1 1 160px', minWidth: 0 }} />
+        }} className={styles.runForm}>
+          <UIInput aria-label={t('usage.runIdAria', undefined, 'Run ID')} placeholder={t('usage.runIdPlaceholder', undefined, 'Run ID')} value={runInput} onChange={setRunInput} className={styles.runInput} />
           <UIButton htmlType="submit">{t('usage.filterRun', undefined, 'Filter run')}</UIButton>
           {runId && <UIButton onClick={() => {
             const next = new URLSearchParams(searchParams);
             next.delete('runId'); setRunInput(''); setSearchParams(next, { replace: true });
           }}>{t('usage.clearRunFilter', undefined, 'Clear run filter')}</UIButton>}
         </form>}
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flex: '0 1 auto', minWidth: 0 }}>
+        <div className={styles.modelFilterGroup}>
           <UISelect aria-label={t('usage.modelAria', undefined, 'Model')} disabled={!!runId} placeholder={t('usage.allModels', undefined, 'All models')} allowClear showSearch value={model || undefined}
-            style={{ minWidth: 180, maxWidth: '100%' }}
+            className={styles.modelSelect}
             options={(all.data?.models ?? []).map(row => ({ label: row.model, value: row.model }))}
             onChange={value => setModel(typeof value === 'string' ? value : '')} />
           {model && <UIButton aria-label={t('usage.clearModelFilter', undefined, 'Clear model filter')} onClick={() => setModel('')}>{t('usage.clearModelFilter', undefined, 'Clear model filter')}</UIButton>}
@@ -171,14 +172,14 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
             pagination={false}
             scroll={{ x: 'max-content' }}
             mobileCardRender={(row) => (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <UIButton variant="link" style={{ padding: 0, height: 'auto', alignSelf: 'flex-start', fontWeight: 600 }} onClick={() => setModel(row.model)}>
+              <div className={styles.mobileCard}>
+                <UIButton variant="link" className={styles.mobileCardLink} onClick={() => setModel(row.model)}>
                   {row.model}
                 </UIButton>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                <div className={styles.mobileCardStats}>
                   <span>{t('usage.mobile.priced', { priced: row.current.priced, calls: row.current.calls }, '{priced} / {calls} priced')}</span>
                   <span>{t('usage.mobile.tokens', { tokens: row.current.tokens.toLocaleString(locale) }, '{tokens} tok')}</span>
-                  <strong style={{ color: 'var(--text-primary)' }}>{usd(row.current.usd, locale)}</strong>
+                  <strong className={styles.mobileCardStrong}>{usd(row.current.usd, locale)}</strong>
                   <span>{change(row.changeUsd, locale)}</span>
                 </div>
               </div>

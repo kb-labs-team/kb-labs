@@ -64,7 +64,12 @@ test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-
   }
 
   const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`
+  const metadataPath = '/' + encodeURIComponent(packageJson.name).replace('%40', '@')
   const registry = createServer((request, response) => {
+    if (request.method !== 'GET' || (request.url !== metadataPath && request.url !== '/adapter.tgz')) {
+      response.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Not found' }))
+      return
+    }
     if (request.url === '/adapter.tgz') {
       response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(tarball)
       return
@@ -89,6 +94,9 @@ test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-
   let catalog
   try {
     const registryUrl = `http://127.0.0.1:${registry.address().port}`
+    const missing = await fetch(registryUrl + '/unknown-package')
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toEqual({ error: 'Not found' })
     const service = new MarketplaceService({
       platformRoot,
       logger: platform.logger,

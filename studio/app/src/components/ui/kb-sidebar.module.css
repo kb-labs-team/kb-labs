@@ -1,15 +1,17 @@
 .sider {
   position: fixed;
   inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
   height: 100dvh;
   overflow: hidden;
   background: var(--bg-sidebar) !important;
   color: var(--text-secondary);
-
   box-shadow: none;
   z-index: var(--z-sidebar);
   font-family: var(--font-body);
   font-size: 13px;
+  transition: width var(--motion-normal) var(--ease-out);
 }
 
 .sider :global(.ant-layout-sider-children) {
@@ -132,7 +134,7 @@
   padding: 0 0 8px;
 }
 
-.sider:global(.ant-layout-sider-collapsed) .rail {
+.sider[data-collapsed='true'] .rail {
   border-right: 0;
 }
 

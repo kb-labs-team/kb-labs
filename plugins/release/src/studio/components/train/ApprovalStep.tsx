@@ -37,6 +37,7 @@ import {
   isApprovalReady,
   type LiveCompatibilityState,
 } from './train-logic';
+import styles from './ApprovalStep.module.css';
 
 export interface ApprovalStepProps {
   plan: ReleaseTrainManifest | null;
@@ -270,12 +271,12 @@ export function ApprovalStep({
           </UICheckbox>
 
           {blockerReason && (
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.blockerText}>
               {blockerReason}
             </UITypographyText>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div className={styles.actions}>
             <UIButton
               variant="primary"
               size="large"

@@ -571,6 +571,9 @@ const runHandler = defineHandler({
         reasoningEffort: settings.effort === 'default' ? undefined : settings.effort,
         mode: body.mode === 'plan' ? { mode: 'plan', context: { mode: 'plan', task: body.task } } : undefined,
         tokenBudget: agentsConfig?.tokenBudget,
+        ...(securedMode && ctx.caller?.authenticated
+          ? { rbac: { permissions: ctx.caller.permissions } }
+          : {}),
         toolPolicy: {
           mode: policyMode,
           accessProfile: effectiveAccessProfile,

@@ -23,7 +23,7 @@
 
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-import type { IEntityRegistry, MarketplaceLock } from '@kb-labs/plugin-contracts';
+import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import {
   createPnpmInstaller,

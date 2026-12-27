@@ -1,22 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  analyzeTypes: vi.fn(),
-}));
-
-vi.mock('../../src/core/types/index.js', () => ({
-  analyzeTypes: mocks.analyzeTypes,
-}));
-
 import checkTypesCmd from '../../src/cli/commands/check-types.js';
+import { createTempWorkspace, type TempWorkspace } from '../helpers/temp-workspace.js';
 
-beforeEach(() => {
-  vi.resetAllMocks();
+let ws: TempWorkspace | undefined;
+
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
 
 describe('quality:check-types', () => {
-  it('returns cached clean type analysis without invoking analyzeTypes', async () => {
+  it('returns cached clean type analysis without scanning workspace', async () => {
     const cached = {
       totalPackages: 2,
       packagesWithErrors: 0,
@@ -26,26 +21,37 @@ describe('quality:check-types', () => {
       duration: 100,
       packages: [],
     };
-    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: '/project' });
+    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: '/nonexistent-cache-hit' });
     const get = vi.fn().mockResolvedValue(cached);
-    Object.assign(ctx.platform, { cache: { get, set: vi.fn() }, analytics: { track: vi.fn() } });
+    const set = vi.fn().mockResolvedValue(undefined);
+    Object.assign(ctx.platform, { cache: { get, set }, analytics: { track: vi.fn() } });
 
     const res = await checkTypesCmd.execute(ctx as never, mockCLIInput({ flags: { json: true } }) as never);
     expect(res).toEqual(cached);
-    expect(mocks.analyzeTypes).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
   });
 
-  it('returns typed failure with per-package diagnostics when type errors exist', async () => {
-    mocks.analyzeTypes.mockResolvedValue({
-      totalPackages: 1,
-      packagesWithErrors: 1,
-      totalErrors: 3,
-      totalWarnings: 0,
-      avgCoverage: 80,
-      duration: 200,
-      packages: [{ name: '@kb-labs/sdk', errors: 3, warnings: 0, coverage: 80, anyCount: 0, tsIgnoreCount: 0 }],
+  it('runs real TypeScript analysis on refresh and returns typed failure with per-package diagnostics', async () => {
+    ws = createTempWorkspace('kb-quality-check-types-');
+    ws.addPackage({
+      relDir: 'kb-labs-fixture/packages/sdk',
+      name: '@kb-labs/sdk',
+      tsconfig: {
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+        },
+        include: ['src/**/*.ts'],
+      },
+      files: {
+        'src/index.ts': "export const bad: number = 'not-a-number';\n",
+      },
     });
-    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: '/project' });
+
+    const ctx = createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir });
     const set = vi.fn().mockResolvedValue(undefined);
     const track = vi.fn().mockResolvedValue(undefined);
     Object.assign(ctx.platform, { cache: { get: vi.fn().mockResolvedValue(null), set }, analytics: { track } });
@@ -56,7 +62,7 @@ describe('quality:check-types', () => {
       error: {
         code: 'KB_RUNTIME_COMMAND_FAILED',
         message: 'Type errors found',
-        diagnostics: [{ code: 'KB_QUALITY_TYPE_ERRORS', path: '@kb-labs/sdk', message: '3 type error(s).' }],
+        diagnostics: [{ code: 'KB_QUALITY_TYPE_ERRORS', path: '@kb-labs/sdk', message: expect.stringContaining('type error(s).') }],
       },
     });
   });

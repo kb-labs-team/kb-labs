@@ -1,0 +1,25 @@
+.rootRow {
+  margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.rootLabel {
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.rootCode {
+  font-size: 12px;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.pre {
+  overflow: auto;
+  max-height: calc(100vh - 160px);
+  margin: 0;
+}

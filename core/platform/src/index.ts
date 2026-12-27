@@ -484,3 +484,15 @@ export type { UsagePricingConfig, LLMTokenRates, EmbeddingTokenRates, PricingSou
 export type { IPluginAnalytics } from './adapters/analytics.js';
 
 export { isTransientEventTopic, withTransientEventBus } from './transient-event-bus.js';
+
+export {
+  PLATFORM_SECRET_ENV_KEYS,
+  HOST_SECRET_ENV_KEYS,
+  SENSITIVE_HOST_ENV_KEYS,
+  PLATFORM_SECRET_ENV_PREFIXES,
+  SENSITIVE_HOST_ENV_SUFFIXES,
+  isPlatformSecretEnvKey,
+  isSensitiveHostEnvKey,
+  filterPlatformSecretEnv,
+  filterSensitiveHostEnv,
+} from './sandbox-env.js';

@@ -4,9 +4,11 @@ import { classifyMarkdownLink } from '../workspace-link';
 
 export function WorkspaceMarkdown({
   content,
+  className,
   style,
 }: {
   content: string;
+  className?: string;
   style?: React.CSSProperties;
 }) {
   const { navigate } = useNavigation();
@@ -49,7 +51,7 @@ export function WorkspaceMarkdown({
 
   return (
     <div onClick={handleClick} style={{ minWidth: 0 }}>
-      <UIMarkdownViewer content={content} style={style} />
+      <UIMarkdownViewer content={content} className={className} style={style} />
     </div>
   );
 }

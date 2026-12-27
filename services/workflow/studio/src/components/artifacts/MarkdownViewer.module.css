@@ -1,0 +1,26 @@
+.textarea {
+  min-height: 200px;
+  font-family: monospace;
+  font-size: 13px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.container {
+  position: relative;
+}
+
+.editButton {
+  float: right;
+}
+
+.viewer {
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}

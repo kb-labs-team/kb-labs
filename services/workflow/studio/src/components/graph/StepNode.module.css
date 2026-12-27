@@ -1,0 +1,120 @@
+.node {
+  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+.nodeHelp {
+  cursor: help;
+}
+
+.nodeSkipped {
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+.nodeSelected {
+  border-color: var(--link);
+  box-shadow: 0 0 0 1px var(--link);
+}
+
+.nodeActive {
+  box-shadow: 0 0 0 1px var(--border-secondary);
+}
+
+.jobName {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+}
+
+.statusDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  flex-shrink: 0;
+}
+
+.gateGlyph {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.iconWarning {
+  color: var(--warning);
+  flex-shrink: 0;
+}
+
+.iconDynamic {
+  flex-shrink: 0;
+}
+
+.stepName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branchBadge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  border-radius: 8px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.statusLabel {
+  font-size: 12px;
+}
+
+.duration {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.iterations {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.skipReason {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

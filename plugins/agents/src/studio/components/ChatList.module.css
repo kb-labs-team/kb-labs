@@ -1,0 +1,111 @@
+.navButton {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 8px;
+}
+
+.topControls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+.listScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+.groupSection {
+  margin-top: 12px;
+}
+
+.groupLabel {
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.chatRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 32px;
+  padding-right: 2px;
+  border-radius: 6px;
+}
+
+.renameRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.chatButton {
+  display: flex;
+  justify-content: flex-start;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  text-align: left;
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.chatLabel {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unreadLabel {
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.statusDot {
+  flex: 0 0 6px;
+  height: 6px;
+  margin: 0 3px;
+  border-radius: 50%;
+}
+
+.actionsButton {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 5px;
+}
+
+.footer {
+  padding-top: 8px;
+  margin-top: 8px;
+}

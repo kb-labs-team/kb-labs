@@ -53,7 +53,7 @@ import { SessionArtifactStore } from '../../store/index.js';
 import { LinearExecutionLoop } from '../execution/linear-execution-loop.js';
 import { createDefaultRunEvaluator } from '../execution/default-run-evaluator.js';
 import { MiddlewarePipeline } from '../middleware/pipeline.js';
-import { ToolManager } from '../tools/tool-manager.js';
+import { ToolManager, resolveRequiredToolRbacPermission } from '../tools/tool-manager.js';
 import { createCoreToolPack } from '../tools/core-tool-pack.js';
 import { authorizeTool, hasGrantedToolScope } from '../tools/tool-authority.js';
 import { assessToolRisk } from '../tools/tool-policy-runtime.js';
@@ -304,6 +304,7 @@ export class SDKAgentRunner implements IAgentRunner {
 
     // ── 2. ToolManager ───────────────────────────────────────────────────────
     const toolManager = new ToolManager({
+      ...(this.config.rbac ? { rbac: this.config.rbac } : {}),
       authorize: async (tool, input) => {
         if (tool.shortName === 'report') { await runtimeEngine?.waitForEvidence(); }
         return this.authorizeToolCall(tool.shortName, tool.readOnly, tool.capability, input, false, tool.source === 'mcp');
@@ -1035,7 +1036,19 @@ export class SDKAgentRunner implements IAgentRunner {
       const tool = pack.tools.find(item => item.definition.function.name === name);
       const planDenied = this.config.mode?.mode === 'plan' && !tool?.readOnly &&
         !['report', 'plan_write', 'plan_validate', 'ask_user', 'ask_parent'].includes(name);
-      return this.authorizeToolCall(name, tool?.readOnly ?? false, tool?.capability, input, !tool || planDenied);
+      let rbacDenied = false;
+      if (this.config.rbac) {
+        const required = resolveRequiredToolRbacPermission({
+          shortName: name,
+          capability: tool?.capability,
+          readOnly: tool?.readOnly ?? false,
+        });
+        if (required) {
+          const permissionSet = new Set(this.config.rbac.permissions);
+          rbacDenied = !permissionSet.has('*') && !permissionSet.has(required);
+        }
+      }
+      return this.authorizeToolCall(name, tool?.readOnly ?? false, tool?.capability, input, !tool || planDenied || rbacDenied);
     });
 
     const handler = await getModeHandler(this.config.mode);

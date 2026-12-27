@@ -1,0 +1,56 @@
+.scoreStrip {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.scorePrimary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.scoreValue {
+  font-size: 28px;
+  font-weight: 700;
+  font-family: var(--font-heading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.scoreSuffix {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.metricItem {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border-primary);
+}
+
+.metricContent {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.metricValue {
+  font-size: 20px;
+  font-weight: 700;
+  font-family: var(--font-heading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.metricLabel {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}

@@ -13,6 +13,7 @@ import {
 import type { UITableColumn, UITagVariant } from '@kb-labs/sdk/studio';
 import type { LayeringResponse, CouplingResponse } from '../../contracts/index.js';
 import type { LayeringViolation, PackageCoupling } from '../../contracts/index.js';
+import styles from './ArchitectureTab.module.css';
 
 function instabilityVariant(instability: number): UITagVariant {
   if (instability >= 0.8) return 'error';
@@ -39,7 +40,7 @@ export function ArchitectureTab() {
       title: t('table.package', undefined, 'Package'),
       dataIndex: 'name',
       key: 'name',
-      render: (name: string) => <code style={{ fontSize: 12 }}>{name}</code>,
+      render: (name: string) => <code className={styles.codeMd}>{name}</code>,
       ellipsis: true,
     },
     {
@@ -73,7 +74,7 @@ export function ArchitectureTab() {
       dataIndex: 'file',
       key: 'file',
       ellipsis: true,
-      render: (f: string) => <code style={{ fontSize: 11 }}>{f.replace(/^.*\/src\//, 'src/')}</code>,
+      render: (f: string) => <code className={styles.codeSm}>{f.replace(/^.*\/src\//, 'src/')}</code>,
     },
     {
       title: t('architecture.col.from', undefined, 'From'),
@@ -82,7 +83,7 @@ export function ArchitectureTab() {
       render: (_, r) => (
         <UISpace size={4}>
           <UITag>{r.fromPackage}</UITag>
-          <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>L{r.fromLayer}</span>
+          <span className={styles.layerText}>L{r.fromLayer}</span>
         </UISpace>
       ),
     },
@@ -93,7 +94,7 @@ export function ArchitectureTab() {
       render: (_, r) => (
         <UISpace size={4}>
           <UITag variant="error">{r.toPackage}</UITag>
-          <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>L{r.toLayer}</span>
+          <span className={styles.layerText}>L{r.toLayer}</span>
         </UISpace>
       ),
     },
@@ -102,12 +103,12 @@ export function ArchitectureTab() {
       dataIndex: 'importSpecifier',
       key: 'importSpecifier',
       ellipsis: true,
-      render: (s: string) => <code style={{ fontSize: 11 }}>{s}</code>,
+      render: (s: string) => <code className={styles.codeSm}>{s}</code>,
     },
   ], [t]);
 
   if (couplingLoading || layersLoading) {
-    return <UISkeleton active lines={10} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={10} className={styles.loadingSkeleton} />;
   }
 
   const totalViolations = layersData?.totalViolations ?? 0;
@@ -116,8 +117,8 @@ export function ArchitectureTab() {
   return (
     <div>
       {/* Summary strip — single row, not three separate cards */}
-      <UICard styles={{ body: { padding: '18px 24px' } }} style={{ marginBottom: 24 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
+      <UICard styles={{ body: { padding: '18px 24px' } }} className={styles.sectionCard}>
+        <div className={styles.metricStrip}>
           {[
             {
               key: 'violations',
@@ -136,17 +137,13 @@ export function ArchitectureTab() {
               value: layersData?.affectedPackages?.length ?? 0,
             },
           ].map((metric, i) => (
-            <div key={metric.key} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
-              {i > 0 && <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />}
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                <span style={{
-                  fontSize: 20, fontWeight: 700, fontFamily: 'var(--font-heading)',
-                  fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em',
-                  color: metric.color,
-                }}>
+            <div key={metric.key} className={styles.metricItem}>
+              {i > 0 && <span className={styles.metricDivider} />}
+              <div className={styles.metricBody}>
+                <span className={styles.metricValue} style={{ color: metric.color }}>
                   {metric.value}
                 </span>
-                <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{metric.label}</span>
+                <span className={styles.metricLabel}>{metric.label}</span>
               </div>
             </div>
           ))}
@@ -169,11 +166,11 @@ export function ArchitectureTab() {
             undefined,
             'Lower-layer packages are importing from higher-layer packages, breaking the dependency rules.',
           )}
-          style={{ marginBottom: 16 }}
+          className={styles.alertMargin}
         />
       )}
 
-      <UICard title={t('architecture.layeringViolations', undefined, 'Layering Violations')} style={{ marginBottom: 24 }}>
+      <UICard title={t('architecture.layeringViolations', undefined, 'Layering Violations')} className={styles.sectionCard}>
         {!hasViolations ? (
           <UIAlert
             variant="success"

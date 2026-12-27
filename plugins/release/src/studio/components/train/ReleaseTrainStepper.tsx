@@ -47,6 +47,7 @@ import { ChangelogCompatStep } from './ChangelogCompatStep';
 import { RehearsalStep } from './RehearsalStep';
 import { ApprovalStep } from './ApprovalStep';
 import { ExecutionStep } from './ExecutionStep';
+import styles from './ReleaseTrainStepper.module.css';
 
 const DEFAULT_DRAFT: ScopeDraft = {
   channel: 'canary',
@@ -329,17 +330,9 @@ export function ReleaseTrainStepper() {
 
   return (
     <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 8,
-        }}
-      >
+      <div className={styles.header}>
         <UISpace wrap size={8}>
-          <UITypographyText strong style={{ fontSize: 13 }}>
+          <UITypographyText strong className={styles.title}>
             {t('train.title', undefined, 'Release Train')}
           </UITypographyText>
           {activeTrainId && (

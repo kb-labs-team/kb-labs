@@ -1,35 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock clickup-core before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  getTask: vi.fn(),
-  getTaskComments: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error {
-    constructor(public override message: string, public status: number, public code: string) {
-      super(message);
-    }
-  },
-}));
-
-import { requireApiKey, getTask, getTaskComments } from '../../../src/core/index.js';
 import taskGetCommand from '../../../src/commands/task-get.js';
-import { mockTask, mockComment } from '../helpers/fixtures.js';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
 
-const mockComments = [{ ...mockComment, id: 'comment-1', comment_text: 'Hello' }];
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:task.get', () => {
   it('TG-01: retrieves task and renders sideBox', async () => {
-    vi.mocked(getTask).mockResolvedValue(mockTask);
-    vi.mocked(getTaskComments).mockResolvedValue(mockComments);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskGetCommand.execute(
       ctx,
@@ -37,13 +27,13 @@ describe('clickup:task.get', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
+    expect(server.requests.map((r) => `${r.method} ${r.pathname}`)).toEqual(
+      expect.arrayContaining(['GET /api/v2/task/task-001', 'GET /api/v2/task/task-001/comment']),
+    );
   });
 
   it('TG-02: --json outputs slim task object', async () => {
-    vi.mocked(getTask).mockResolvedValue(mockTask);
-    vi.mocked(getTaskComments).mockResolvedValue(mockComments);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskGetCommand.execute(
       ctx,
@@ -62,10 +52,7 @@ describe('clickup:task.get', () => {
   });
 
   it('TG-02b: --json --full outputs { task, comments }', async () => {
-    vi.mocked(getTask).mockResolvedValue(mockTask);
-    vi.mocked(getTaskComments).mockResolvedValue(mockComments);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskGetCommand.execute(
       ctx,
@@ -77,7 +64,7 @@ describe('clickup:task.get', () => {
   });
 
   it('TG-03: missing taskId returns exitCode 1', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskGetCommand.execute(
       ctx,
@@ -86,13 +73,13 @@ describe('clickup:task.get', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('TG-04: core error returns exitCode 1', async () => {
-    vi.mocked(getTask).mockRejectedValue(new Error('Not found'));
-    vi.mocked(getTaskComments).mockResolvedValue([]);
+  it('TG-04: API error returns exitCode 1', async () => {
+    server.failNext(404, 'Not found', 'ITEM_015');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskGetCommand.execute(
       ctx,

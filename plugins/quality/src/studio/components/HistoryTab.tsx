@@ -15,6 +15,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { UITableColumn, UITagVariant } from '@kb-labs/sdk/studio';
 import type { HistoryResponse, QualitySnapshot } from '../../contracts/index.js';
+import styles from './HistoryTab.module.css';
 
 function gradeVariant(grade?: string): UITagVariant {
   return ({ A: 'success', B: 'info', C: 'warning', D: 'error', F: 'error' } as Record<string, UITagVariant>)[grade ?? ''] ?? 'default';
@@ -44,28 +45,28 @@ export function HistoryTab() {
     { title: t('dimensions.architecture', undefined, 'Architecture'), key: 'arch', width: 110,
       render: (_, r) => (
         <UISpace size={4}>
-          <UITag variant={gradeVariant(r.dimensions.architecture.grade)} style={{ fontSize: 11 }}>
+          <UITag variant={gradeVariant(r.dimensions.architecture.grade)} className={styles.dimTag}>
             {r.dimensions.architecture.grade}
           </UITag>
-          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.architecture.score}</span>
+          <span className={styles.dimScore}>{r.dimensions.architecture.score}</span>
         </UISpace>
       ) },
     { title: t('dimensions.typescript', undefined, 'TypeScript'), key: 'ts', width: 110,
       render: (_, r) => (
         <UISpace size={4}>
-          <UITag variant={gradeVariant(r.dimensions.typescript.grade)} style={{ fontSize: 11 }}>
+          <UITag variant={gradeVariant(r.dimensions.typescript.grade)} className={styles.dimTag}>
             {r.dimensions.typescript.grade}
           </UITag>
-          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.typescript.score}</span>
+          <span className={styles.dimScore}>{r.dimensions.typescript.score}</span>
         </UISpace>
       ) },
     { title: t('dimensions.deadCode', undefined, 'Dead Code'), key: 'dc', width: 110,
       render: (_, r) => (
         <UISpace size={4}>
-          <UITag variant={gradeVariant(r.dimensions.deadCode.grade)} style={{ fontSize: 11 }}>
+          <UITag variant={gradeVariant(r.dimensions.deadCode.grade)} className={styles.dimTag}>
             {r.dimensions.deadCode.grade}
           </UITag>
-          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.deadCode.score}</span>
+          <span className={styles.dimScore}>{r.dimensions.deadCode.score}</span>
         </UISpace>
       ) },
     { title: t('history.col.violations', undefined, 'Violations'), key: 'violations', width: 95,
@@ -77,9 +78,9 @@ export function HistoryTab() {
     { title: t('history.col.any', undefined, 'Any'), key: 'any', width: 70, render: (_, r) => r.counters.anyCount },
     { title: t('history.col.unused', undefined, 'Unused'), key: 'unused', width: 80, render: (_, r) => r.counters.unusedFiles },
     { title: t('history.col.branch', undefined, 'Branch'), key: 'branch', width: 120, ellipsis: true,
-      render: (_, r) => <code style={{ fontSize: 11 }}>{r.git.branch || '—'}</code> },
+      render: (_, r) => <code className={styles.codeSm}>{r.git.branch || '—'}</code> },
     { title: t('history.col.commit', undefined, 'Commit'), key: 'commit', width: 90,
-      render: (_, r) => <code style={{ fontSize: 11 }}>{r.git.commit ? r.git.commit.slice(0, 7) : '—'}</code> },
+      render: (_, r) => <code className={styles.codeSm}>{r.git.commit ? r.git.commit.slice(0, 7) : '—'}</code> },
   ], [t]);
 
   function handleSnapshot() {
@@ -96,7 +97,7 @@ export function HistoryTab() {
   }
 
   if (isLoading) {
-    return <UISkeleton active lines={8} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={8} className={styles.loadingSkeleton} />;
   }
 
   const snapshots = data?.snapshots ?? [];
@@ -106,20 +107,20 @@ export function HistoryTab() {
   return (
     <div>
       {delta && (
-        <UICard title={t('overview.changesSinceLastSnapshot', undefined, 'Changes since last snapshot')} style={{ marginBottom: 24 }}>
+        <UICard title={t('overview.changesSinceLastSnapshot', undefined, 'Changes since last snapshot')} className={styles.deltaCard}>
           {!hasAnyDelta ? (
-            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+            <span className={styles.noChanges}>
               {t('history.noChanges', undefined, 'No changes since last snapshot')}
             </span>
           ) : (
-            <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('history.delta.score', undefined, 'Score')} </span>{deltaCell(delta.score, false)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('history.delta.violations', undefined, 'Violations')} </span>{deltaCell(delta.layeringViolations)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.anyCount', undefined, 'Any count')} </span>{deltaCell(delta.anyCount)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('history.delta.tsIgnore', undefined, 'Ts-ignore')} </span>{deltaCell(delta.tsIgnoreCount)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.unusedFiles', undefined, 'Unused files')} </span>{deltaCell(delta.unusedFiles)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.unusedDeps', undefined, 'Unused deps')} </span>{deltaCell(delta.unusedDeps)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.avgInstability', undefined, 'Avg instability')} </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
+            <div className={styles.deltaRow}>
+              <div><span className={styles.deltaLabel}>{t('history.delta.score', undefined, 'Score')} </span>{deltaCell(delta.score, false)}</div>
+              <div><span className={styles.deltaLabel}>{t('history.delta.violations', undefined, 'Violations')} </span>{deltaCell(delta.layeringViolations)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.anyCount', undefined, 'Any count')} </span>{deltaCell(delta.anyCount)}</div>
+              <div><span className={styles.deltaLabel}>{t('history.delta.tsIgnore', undefined, 'Ts-ignore')} </span>{deltaCell(delta.tsIgnoreCount)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.unusedFiles', undefined, 'Unused files')} </span>{deltaCell(delta.unusedFiles)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.unusedDeps', undefined, 'Unused deps')} </span>{deltaCell(delta.unusedDeps)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.avgInstability', undefined, 'Avg instability')} </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
             </div>
           )}
         </UICard>
@@ -151,17 +152,17 @@ export function HistoryTab() {
             pagination={{ pageSize: 20 }}
             scroll={{ x: 1200 }}
             mobileCardRender={(r) => (
-              <div style={{ padding: '12px 14px', border: '1px solid var(--border-primary)', borderRadius: 12, background: 'var(--bg-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+              <div className={styles.mobileCard}>
+                <div className={styles.mobileHeader}>
+                  <span className={styles.mobileTimestamp}>
                     {new Date(r.timestamp).toLocaleString()}
                   </span>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{r.score}</strong>
-                    <UITag color={gradeColor(r.grade)} style={{ marginInlineEnd: 0 }}>{r.grade}</UITag>
+                  <div className={styles.mobileScoreGroup}>
+                    <strong className={styles.mobileScore}>{r.score}</strong>
+                    <UITag variant={gradeVariant(r.grade)} className={styles.mobileGradeTag}>{r.grade}</UITag>
                   </div>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                <div className={styles.mobileDims}>
                   <span>{t('history.mobile.arch', undefined, 'Arch')}: {r.dimensions.architecture.grade} ({r.dimensions.architecture.score})</span>
                   <span>{t('history.mobile.ts', undefined, 'TS')}: {r.dimensions.typescript.grade} ({r.dimensions.typescript.score})</span>
                   <span>{t('history.mobile.dead', undefined, 'Dead')}: {r.dimensions.deadCode.grade} ({r.dimensions.deadCode.score})</span>

@@ -20,7 +20,7 @@ import {
   createPermitsFunction
 } from '@kb-labs/core-policy';
 import { KbError, ERROR_HINTS } from '@kb-labs/core-config';
-import { resolveWorkspaceRoot } from '@kb-labs/core-workspace';
+import { resolveProjectRoot } from '@kb-labs/core-workspace';
 import type { LoadBundleOptions, Bundle } from '../types/types';
 
 /**
@@ -38,11 +38,11 @@ export async function loadBundle<T = any>(opts: LoadBundleOptions): Promise<Bund
   } = opts;
   const fsProduct = toFsProduct(product);
 
-  const workspaceResolution = await resolveWorkspaceRoot({
+  const projectResolution = await resolveProjectRoot({
     cwd: requestedCwd,
     startDir: requestedCwd ?? process.cwd(),
   });
-  const cwd = workspaceResolution.rootDir;
+  const cwd = projectResolution.rootDir;
   const executionPath = requestedCwd ? path.resolve(requestedCwd) : process.cwd();
 
   const workspaceConfig = await readWorkspaceConfig(cwd);

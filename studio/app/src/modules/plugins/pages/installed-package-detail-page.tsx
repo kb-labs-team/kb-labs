@@ -2,7 +2,7 @@ import { useState } from 'react';
 import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIMessage, UIPage, UIPageHeader, UISkeleton, UISwitch, UITabs, UITag } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIMessage, UIPage, UIPageHeader, UISkeleton, UISwitch, UITable, UITabs, UITag } from '@kb-labs/studio-ui-kit';
 import {
   usePlatformAdapters,
   usePlatformPlugins,
@@ -256,32 +256,44 @@ export function InstalledPackageDetailPage() {
         <h3 className={styles.adapterSectionTitle}>{t('plugins.adapters.configEnvTitle', undefined, 'Configuration & environment variables')}</h3>
         {adapterMeta?.configHints?.length ? (
           <div className={styles.configTableWrap}>
-            <table className={styles.configTable}>
-              <thead>
-                <tr>
-                  <th>{t('plugins.adapters.configKey', undefined, 'Option')}</th>
-                  <th>{t('plugins.adapters.configEnvVar', undefined, 'Environment variable')}</th>
-                  <th>{t('plugins.adapters.configFlags', undefined, 'Attributes')}</th>
-                  <th>{t('plugins.adapters.configDescription', undefined, 'Description')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {adapterMeta.configHints.map((hint) => (
-                  <tr key={hint.key}>
-                    <td><code>{hint.key}</code></td>
-                    <td>{hint.env ? <code>{hint.env}</code> : <span className={styles.mutedText}>—</span>}</td>
-                    <td>
-                      <div className={styles.configFlags}>
-                        {hint.required && <UITag variant="warning">{t('plugins.adapters.configRequired', undefined, 'Required')}</UITag>}
-                        {hint.secret && <UITag>{t('plugins.adapters.configSecret', undefined, 'Secret')}</UITag>}
-                        {!hint.required && !hint.secret && <span className={styles.mutedText}>—</span>}
-                      </div>
-                    </td>
-                    <td>{hint.description || <span className={styles.mutedText}>—</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <UITable
+              className={styles.configTable}
+              size="small"
+              pagination={false}
+              rowKey="key"
+              dataSource={adapterMeta.configHints}
+              columns={[
+                {
+                  key: 'key',
+                  title: t('plugins.adapters.configKey', undefined, 'Option'),
+                  dataIndex: 'key',
+                  render: (value: string) => <code>{value}</code>,
+                },
+                {
+                  key: 'env',
+                  title: t('plugins.adapters.configEnvVar', undefined, 'Environment variable'),
+                  dataIndex: 'env',
+                  render: (value?: string) => (value ? <code>{value}</code> : <span className={styles.mutedText}>—</span>),
+                },
+                {
+                  key: 'flags',
+                  title: t('plugins.adapters.configFlags', undefined, 'Attributes'),
+                  render: (_: unknown, hint: NonNullable<typeof adapterMeta.configHints>[number]) => (
+                    <div className={styles.configFlags}>
+                      {hint.required && <UITag variant="warning">{t('plugins.adapters.configRequired', undefined, 'Required')}</UITag>}
+                      {hint.secret && <UITag>{t('plugins.adapters.configSecret', undefined, 'Secret')}</UITag>}
+                      {!hint.required && !hint.secret && <span className={styles.mutedText}>—</span>}
+                    </div>
+                  ),
+                },
+                {
+                  key: 'description',
+                  title: t('plugins.adapters.configDescription', undefined, 'Description'),
+                  dataIndex: 'description',
+                  render: (value?: string) => value || <span className={styles.mutedText}>—</span>,
+                },
+              ]}
+            />
           </div>
         ) : (
           <p className={styles.mutedText}>{t('plugins.adapters.configEnvEmpty', undefined, 'No configuration options declared.')}</p>

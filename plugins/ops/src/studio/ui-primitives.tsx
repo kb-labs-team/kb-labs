@@ -1,5 +1,6 @@
 import React from 'react';
 import './ops-studio.css';
+import styles from './ui-primitives.module.css';
 
 export type StatusTone = 'ok' | 'warn' | 'error' | 'neutral';
 
@@ -26,12 +27,10 @@ export function StatusDot({
       role="status"
       aria-label={label}
       title={label}
+      className={styles.dot}
       style={{
-        display: 'inline-block',
-        flexShrink: 0,
         width: size,
         height: size,
-        borderRadius: '50%',
         background: statusToneColor(tone),
       }}
     />
@@ -56,54 +55,31 @@ export function Surface({
   const hasHeader = Boolean(title || subtitle || extra);
   return (
     <section
-      style={{
-        background: 'var(--bg-secondary)',
-        border: '1px solid var(--border-primary)',
-        borderRadius: 8,
-        overflow: 'hidden',
-        ...style,
-      }}
+      className={styles.surface}
+      style={style}
     >
       {hasHeader && (
-        <header
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-            padding: '12px 16px',
-            borderBottom: '1px solid var(--border-primary)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
+        <header className={styles.surfaceHeader}>
+          <div className={styles.surfaceTitleGroup}>
             {title && (
-              <h3
-                style={{
-                  margin: 0,
-                  fontSize: 15,
-                  lineHeight: '22px',
-                  fontWeight: 600,
-                  color: 'var(--text-primary)',
-                }}
-              >
+              <h3 className={styles.surfaceTitle}>
                 {title}
               </h3>
             )}
             {subtitle && (
-              <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--text-secondary)' }}>
+              <span className={styles.surfaceSubtitle}>
                 {subtitle}
               </span>
             )}
           </div>
           {extra && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <div className={styles.surfaceExtra}>
               {extra}
             </div>
           )}
         </header>
       )}
-      <div style={{ padding: noPadding ? 0 : 16 }}>
+      <div className={noPadding ? styles.surfaceBodyNoPadding : styles.surfaceBody}>
         {children}
       </div>
     </section>
@@ -139,30 +115,18 @@ export function MetricBand({ items }: { items: MetricBandItem[] }) {
               : 'var(--text-primary)';
         const content = (
           <>
-            <div style={{ fontSize: 12, lineHeight: '18px', color: 'var(--text-secondary)', marginBottom: 4 }}>
+            <div className={styles.metricLabel}>
               {item.label}
             </div>
             <div
-              style={{
-                fontSize: 20,
-                lineHeight: '28px',
-                fontWeight: 500,
-                fontVariantNumeric: 'tabular-nums',
-                color: valueColor,
-              }}
+              className={styles.metricValue}
+              style={{ color: valueColor }}
             >
               {item.value}
             </div>
             {item.sub && (
               <div
-                style={{
-                  fontSize: 12,
-                  lineHeight: '18px',
-                  color: 'var(--text-tertiary)',
-                  fontVariantNumeric: 'tabular-nums',
-                  marginTop: 2,
-                  overflowWrap: 'anywhere',
-                }}
+                className={styles.metricSub}
                 title={item.sub}
               >
                 {item.sub}
@@ -177,14 +141,7 @@ export function MetricBand({ items }: { items: MetricBandItem[] }) {
               key={item.key}
               type="button"
               onClick={item.onClick}
-              style={{
-                all: 'unset',
-                display: 'block',
-                minWidth: 0,
-                cursor: 'pointer',
-                borderRadius: 6,
-                textAlign: 'left',
-              }}
+              className={styles.metricButton}
             >
               {content}
             </button>
@@ -192,7 +149,7 @@ export function MetricBand({ items }: { items: MetricBandItem[] }) {
         }
 
         return (
-          <div key={item.key} style={{ minWidth: 0 }}>
+          <div key={item.key} className={styles.metricCell}>
             {content}
           </div>
         );

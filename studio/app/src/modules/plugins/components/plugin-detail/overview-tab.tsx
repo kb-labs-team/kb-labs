@@ -204,16 +204,16 @@ export function OverviewTab({
           icon={<UIIcon name="CloseCircleOutlined" />}
           message={t('plugins.detail.validationFailed', { count: plugin.validation.errors.length }, 'Manifest validation failed ({count, plural, one {# error} other {# errors}})')}
           description={
-            <ul style={{ margin: '8px 0 0', paddingLeft: 20 }}>
+            <ul className={styles.validationList}>
               {plugin.validation.errors.map((error, idx) => (
-                <li key={idx} style={{ marginBottom: 4 }}>
-                  <UITypographyText code style={{ fontSize: 12 }}>{error}</UITypographyText>
+                <li key={idx} className={styles.validationItem}>
+                  <UITypographyText code className={styles.validationCode}>{error}</UITypographyText>
                 </li>
               ))}
             </ul>
           }
           showIcon
-          style={{ marginBottom: 20 }}
+          className={styles.validationAlert}
         />
       )}
 
@@ -250,7 +250,7 @@ export function OverviewTab({
                   size="small"
                   icon={<UIIcon name="CodeOutlined" size="sm" />}
                   onClick={onOpenRawManifest}
-                  style={{ paddingInline: 0, color: 'var(--text-secondary)' }}
+                  className={styles.manifestJsonButton}
                 >
                   {t('plugins.detail.viewManifestJson', undefined, 'View manifest JSON')}
                 </UIButton>

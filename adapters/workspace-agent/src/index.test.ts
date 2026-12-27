@@ -40,6 +40,9 @@ describe('S-385.1 AgentWorkspaceAdapter containment', () => {
     mockDispatchFiles([{ path: 'src/hello.ts', content: 'export const ok = true;\n' }]);
     const adapter = new AgentWorkspaceAdapter({ cacheDir, internalSecret: 's' });
     const desc = await adapter.materialize({ workspaceId: 'ws_safe_1', sourceRef: '.' });
+    if (!desc.rootPath) {
+      throw new Error('Expected materialized workspace descriptor to include rootPath');
+    }
     expect(await readFile(join(desc.rootPath, 'src/hello.ts'), 'utf8')).toBe('export const ok = true;\n');
   });
 
@@ -65,6 +68,9 @@ describe('S-385.1 AgentWorkspaceAdapter containment', () => {
     const adapter = new AgentWorkspaceAdapter({ cacheDir, internalSecret: 's' });
     mockDispatchFiles([{ path: 'seed.txt', content: 'ok' }]);
     const seeded = await adapter.materialize({ workspaceId: 'ws_symlink', sourceRef: '.' });
+    if (!seeded.rootPath) {
+      throw new Error('Expected seeded workspace descriptor to include rootPath');
+    }
     await symlink(targetFile, join(seeded.rootPath, 'escape.txt'));
 
     mockDispatchFiles([{ path: 'escape.txt', content: 'overwritten' }]);

@@ -701,7 +701,7 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
       } catch (error) {
         daemonFailure = error;
       }
-      await new Promise<void>((resolvePoll) => setTimeout(resolvePoll, CONTAINER_TEARDOWN_POLL_MS));
+      await new Promise<void>((resolvePoll) => { setTimeout(resolvePoll, CONTAINER_TEARDOWN_POLL_MS); });
     }
 
     if (present) {

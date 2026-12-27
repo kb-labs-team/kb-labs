@@ -1,17 +1,9 @@
 import * as React from 'react';
-import { Layout, type MenuProps } from 'antd';
 import { useHostBridge, useLocale } from '@kb-labs/studio-hooks';
-import { UIDropdown, UIInput, UITooltip } from '@kb-labs/studio-ui-kit';
-import {
-  AudioLines, Blocks, ChevronDown, ChevronRight, CircleGauge, CircleHelp,
-  FlaskConical, MoreHorizontal, PanelsTopLeft, PanelLeftClose, PanelLeftOpen,
-  Search, Settings2, ShieldCheck, Store, Workflow, type LucideIcon,
-} from 'lucide-react';
+import { UIButton, UIDropdown, UIIcon, UIInput, UITooltip, type UIMenuProps } from '@kb-labs/studio-ui-kit';
 import { KBNotificationBell, type KBNotificationBellProps } from './kb-notification-bell';
 import styles from './kb-sidebar.module.css';
 import { readNavigationHistory, writeNavigationHistory } from '../../utils/navigation-history';
-
-const { Sider: AntSider } = Layout;
 
 export interface NavigationItem {
   key: string;
@@ -22,7 +14,7 @@ export interface NavigationItem {
   children?: NavigationItem[];
   type?: 'group' | 'divider';
   collapsible?: boolean;
-  actions?: MenuProps['items'];
+  actions?: UIMenuProps['items'];
   attentionLabel?: string;
   /** True when the user pinned this app to the rail / mobile bottom bar. */
   pinned?: boolean;
@@ -48,7 +40,7 @@ export interface KBSidebarProps {
   scope?: string;
   onNavigate?: (path: string) => void;
   onLogout?: () => void;
-  profileMenuItems?: MenuProps['items'];
+  profileMenuItems?: UIMenuProps['items'];
   userAvatar?: string;
   userName?: string;
   onOpenSearch?: () => void;
@@ -78,15 +70,20 @@ export interface KBSidebarProps {
   onNotificationClick?: KBNotificationBellProps['onNotificationClick'];
 }
 
-const railIcons: Record<string, LucideIcon> = {
-  home: PanelsTopLeft, plugins: Store, apps: Blocks, workflows: Workflow,
-  observability: AudioLines, admin: ShieldCheck, settings: Settings2,
+const railIconNames: Record<string, string> = {
+  home: 'panels-top-left',
+  plugins: 'store',
+  apps: 'blocks',
+  workflows: 'workflow',
+  observability: 'audio-lines',
+  admin: 'shield-check',
+  settings: 'settings-2',
 };
 
 export function RailIcon({ item }: { item: NavigationItem }) {
   if (item.icon) return <>{item.icon}</>;
-  const Icon = railIcons[item.key] ?? CircleGauge;
-  return <Icon size={17} strokeWidth={1.6} aria-hidden="true" />;
+  const iconName = railIconNames[item.key] ?? 'circle-gauge';
+  return <UIIcon name={iconName} size="base" />;
 }
 
 export function firstPath(item: NavigationItem): string | undefined {
@@ -352,14 +349,14 @@ export function KBSidebar({
       : item.label;
     return (
       <UITooltip key={item.key} title={tooltipTitle} placement="right" trigger={['hover', 'focus']}>
-        <button type="button" role="menuitem" aria-label={item.label}
+        <UIButton variant="text" htmlType="button" role="menuitem" aria-label={item.label}
           aria-current={containsItem(item, activeRailKey) ? 'page' : undefined}
           aria-description={item.attentionLabel}
           className={[styles.railButton, containsItem(item, activeRailKey) && styles.railButtonActive].filter(Boolean).join(' ')}
           onClick={() => selectRail(item)}>
           <RailIcon item={item} />
           {item.attentionLabel && <span className={styles.attentionIndicator} aria-hidden="true" />}
-        </button>
+        </UIButton>
       </UITooltip>
     );
   };
@@ -382,7 +379,7 @@ export function KBSidebar({
             aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
             onClick={(event) => event.stopPropagation()}
           >
-            <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+            <UIIcon name="more-horizontal" size="sm" />
           </button>
         </UITooltip>
       </UIDropdown>
@@ -411,7 +408,7 @@ export function KBSidebar({
                 onClick={() => toggleExpanded(item.key)}
               >
                 <span className={styles.panelChevron} aria-hidden="true">
-                  {isExpanded ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
+                  <UIIcon name={isExpanded ? 'chevron-down' : 'chevron-right'} size="xs" />
                 </span>
                 {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
                 <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
@@ -439,10 +436,10 @@ export function KBSidebar({
               title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
               placement="right"
             >
-              <button type="button" role="menuitem" aria-label={item.label}
+              <UIButton variant="text" htmlType="button" role="menuitem" aria-label={item.label}
                 className={styles.panelLink}
                 aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-                onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.shortLabel ?? item.label}</button>
+                onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.shortLabel ?? item.label}</UIButton>
             </UITooltip>
           )
           : <div className={groupClass}>{item.shortLabel ?? item.label}</div>}
@@ -457,13 +454,13 @@ export function KBSidebar({
             title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
             placement="right"
           >
-            <button type="button" role="menuitem" aria-label={item.label}
+            <UIButton variant="text" htmlType="button" role="menuitem" aria-label={item.label}
               className={styles.panelLink}
               aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
               onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
               {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
               <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
-            </button>
+            </UIButton>
           </UITooltip>
           {renderActionsButton(item)}
         </div>
@@ -476,18 +473,18 @@ export function KBSidebar({
         title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
         placement="right"
       >
-        <button type="button" role="menuitem" aria-label={item.label}
+        <UIButton variant="text" htmlType="button" role="menuitem" aria-label={item.label}
           className={styles.panelLink}
           aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
           onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
           {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
           <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
-        </button>
+        </UIButton>
       </UITooltip>
     );
   });
 
-  const profileItems: MenuProps['items'] = profileMenuItems || [
+  const profileItems: UIMenuProps['items'] = profileMenuItems || [
     { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => onNavigate?.('/settings') },
     ...(onLogout ? [{ key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: onLogout }] : []),
   ];
@@ -513,7 +510,7 @@ export function KBSidebar({
     },
   ];
   const renderPopoverMenu = (
-    menuItems: MenuProps['items'],
+    menuItems: UIMenuProps['items'],
     opts: { header?: string; ariaLabel: string; onClose: () => void },
   ) => (
     <div
@@ -577,10 +574,10 @@ export function KBSidebar({
       <div className={styles.panelHeader}>
         <span>{panelTitle}</span>
         <UITooltip title={t('shell.collapsePanel', undefined, 'Collapse sidebar')}>
-          <button type="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
+          <UIButton variant="text" htmlType="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
             onClick={() => setCollapsed(true)}>
-            <PanelLeftClose size={16} strokeWidth={1.6} />
-          </button>
+            <UIIcon name="panel-left-close" size="base" />
+          </UIButton>
         </UITooltip>
       </div>
       {showFilter && (
@@ -590,7 +587,7 @@ export function KBSidebar({
             placeholder={t('shell.filterApps', undefined, 'Filter apps')}
             size="small"
             allowClear
-            prefix={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
+            prefix={<UIIcon name="search" size="xs" />}
             value={filterQuery}
             onChange={(value) => setFilterQuery(value)}
             onKeyDown={(event) => {
@@ -625,9 +622,9 @@ export function KBSidebar({
           })
         }
       >
-        <button type="button" className={styles.helpLink} aria-expanded={helpOpen}>
-          <CircleHelp size={16} strokeWidth={1.6} aria-hidden="true" /> {t('shell.help', undefined, 'Help')}
-        </button>
+        <UIButton variant="text" htmlType="button" className={styles.helpLink} aria-expanded={helpOpen}>
+          <UIIcon name="help-circle" size="base" /> {t('shell.help', undefined, 'Help')}
+        </UIButton>
       </UIDropdown>
     </section>
   );
@@ -641,8 +638,11 @@ export function KBSidebar({
           onClick={() => setCollapsed(true)}
         />
       )}
-      <AntSider collapsible collapsed={overlayPanel ? true : collapsed} width={width} collapsedWidth={collapsedWidth}
-        trigger={null} className={styles.sider} theme="light">
+      <aside
+        data-collapsed={(overlayPanel ? true : collapsed) ? 'true' : undefined}
+        className={styles.sider}
+        style={{ width: overlayPanel || collapsed ? collapsedWidth : width }}
+      >
         <div className={styles.sidebarBody}>
           <div className={styles.rail}>
             <div className={styles.projectHeader}>
@@ -660,16 +660,16 @@ export function KBSidebar({
                     }}
                   >
                     <span className={styles.projectMark} aria-hidden="true">
-                      <FlaskConical size={14} strokeWidth={1.8} />
+                      <UIIcon name="flask" size="sm" />
                     </span>
                   </button>
                 </UITooltip>
               )}
             </div>
             {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover', 'focus']}>
-              <button type="button" className={styles.railButton} aria-label={t('shell.expandPanel', undefined, 'Expand sidebar')} onClick={() => setCollapsed(false)}>
-                <PanelLeftOpen size={16} strokeWidth={1.6} />
-              </button>
+              <UIButton variant="text" htmlType="button" className={styles.railButton} aria-label={t('shell.expandPanel', undefined, 'Expand sidebar')} onClick={() => setCollapsed(false)}>
+                <UIIcon name="panel-left-open" size="base" />
+              </UIButton>
             </UITooltip>}
             <div className={styles.railDivider} />
             <nav className={styles.railScroll} aria-label={t('shell.workspaceNavigation', undefined, 'Workspace navigation')}>
@@ -712,7 +712,7 @@ export function KBSidebar({
           </div>
           {!overlayPanel && panelElement}
         </div>
-      </AntSider>
+      </aside>
       {overlayPanel && panelElement}
     </>
   );

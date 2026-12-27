@@ -1,0 +1,27 @@
+.loadingSkeleton {
+  padding: 24px 0;
+}
+
+.sectionSpacing {
+  margin-bottom: 24px;
+}
+
+.packageSelect {
+  width: 400px;
+}
+
+.expandedRow {
+  padding: 8px 0;
+}
+
+.tagList {
+  margin-top: 8px;
+}
+
+.tagItem {
+  margin-bottom: 4px;
+}
+
+.cycleAlert {
+  margin-bottom: 12px;
+}

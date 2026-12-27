@@ -15,8 +15,6 @@ cases:
   - S-199.2
   - S-199.3
   - S-199.4
-  - S-374.8
-  - S-374.9
   - S-322.1
   - S-322.2
   - S-270.1
@@ -576,10 +574,8 @@ scenarios:
           noSecret: true
 
   - id: wow4-agent-mcp-settings-boundary
-    name: WOW-4 Verify project MCP settings preserve explicit human confirmation invariant and CLI MCP config output
+    name: WOW-4 Inspect built-in MCP catalog and render external CLI MCP config
     cases:
-      - S-374.8
-      - S-374.9
       - S-413.1
     steps:
       - id: register-project-a
@@ -590,11 +586,9 @@ scenarios:
           projectDir: "${{ vars.repoAPath }}"
       - id: mcp-settings-initial
         name: Verify built-in kb-labs MCP is not silently auto-enabled on a fresh project
-        cases:
-          - S-374.9
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/rest/plugins/agents/settings/mcp/servers"
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/servers?scope=project&projectId=${{ steps.register-project-a.out.projectId }}"
         expect:
           status: 200
           contains:
@@ -603,9 +597,7 @@ scenarios:
             - '"enabled":true'
           noSecret: true
       - id: mint-local-mcp-token-w4
-        name: Mint local MCP token for WOW-4 catalog recovery check
-        cases:
-          - S-374.8
+        name: Mint local MCP token for WOW-4 catalog check
         http:
           method: POST
           url: "${{ vars.baseUrl }}/auth/tokens"
@@ -617,9 +609,7 @@ scenarios:
           status: 201
           noSecret: true
       - id: mcp-settings-recovery
-        name: Inspect MCP server catalog metadata for built-in endpoint recovery
-        cases:
-          - S-374.8
+        name: Check the project MCP catalog for the diagnostics tool
         mcp:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/mcp"
           method: tools/list

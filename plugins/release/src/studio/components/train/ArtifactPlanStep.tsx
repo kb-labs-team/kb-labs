@@ -30,6 +30,7 @@ import type {
 } from '../../../contracts/index.js';
 import { CompatibilityMatrixTable } from './CompatibilityMatrixTable';
 import type { LiveCompatibilityState } from './train-logic';
+import styles from './ArtifactPlanStep.module.css';
 
 export interface ArtifactPlanStepProps {
   plan: ReleaseTrainManifest | null;
@@ -90,7 +91,7 @@ export function ArtifactPlanStep({
         <div>
           <UITypographyText strong>{pkg}</UITypographyText>
           <div>
-            <UITypographyText type="secondary" style={{ fontSize: 11 }}>
+            <UITypographyText type="secondary" className={styles.metaXs}>
               {record.kind} · {record.source}
             </UITypographyText>
           </div>
@@ -116,11 +117,11 @@ export function ArtifactPlanStep({
       render: (version: string, record) => (
         <UISpace size={4} wrap>
           {record.previousVersion && record.action === 'publish' && (
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.metaSm}>
               {record.previousVersion} →
             </UITypographyText>
           )}
-          <UITypographyText code style={{ fontSize: 12 }}>{version}</UITypographyText>
+          <UITypographyText code className={styles.metaSm}>{version}</UITypographyText>
         </UISpace>
       ),
     },
@@ -131,7 +132,7 @@ export function ArtifactPlanStep({
       width: 150,
       render: (sha: string) => (
         <UISpace size={4}>
-          <UITypographyText code style={{ fontSize: 12 }} title={sha}>
+          <UITypographyText code className={styles.metaSm} title={sha}>
             {formatShortSha(sha, 10)}
           </UITypographyText>
           <UICopyButton value={sha} aria-label={`Copy digest ${sha}`} />
@@ -143,7 +144,7 @@ export function ArtifactPlanStep({
       title: t('train.plan.colRanges', undefined, 'Compatibility ranges'),
       dataIndex: 'platformRange',
       render: (_value: unknown, record) => (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+        <UITypographyText type="secondary" className={styles.metaSm}>
           {t('train.compat.colPlatformRange', undefined, 'Host range')}: {record.platformRange ?? 'default'}
           {record.sdkRange ? ` · SDK ${record.sdkRange}` : ''}
         </UITypographyText>
@@ -309,7 +310,7 @@ export function ArtifactPlanStep({
         size="small"
         title={t('train.plan.extTableTitle', undefined, 'Extensions disposition')}
         extra={
-          <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+          <UITypographyText type="secondary" className={styles.metaSm}>
             {t('train.plan.extSummary', { published: publishedCount, reused: reusedCount }, `${publishedCount} changed · ${reusedCount} reused`)}
           </UITypographyText>
         }
@@ -329,16 +330,8 @@ export function ArtifactPlanStep({
             pagination={false}
             scroll={{ x: 'max-content' }}
             mobileCardRender={(record) => (
-              <div
-                style={{
-                  padding: '12px 14px',
-                  borderBottom: '1px solid var(--border-hairline, var(--border-primary))',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <div className={styles.mobileCard}>
+                <div className={styles.mobileHeader}>
                   <UITypographyText strong>{record.package}</UITypographyText>
                   {record.action === 'publish'
                     ? <UITag variant="warning">{t('train.plan.badgePublish', undefined, 'Changed · Publish')}</UITag>
@@ -346,8 +339,8 @@ export function ArtifactPlanStep({
                 </div>
                 <UISpace wrap size={6}>
                   <UITag>{record.kind}</UITag>
-                  <UITypographyText code style={{ fontSize: 12 }}>{record.version}</UITypographyText>
-                  <UITypographyText code style={{ fontSize: 11 }}>{formatShortSha(record.sha256, 8)}</UITypographyText>
+                  <UITypographyText code className={styles.metaSm}>{record.version}</UITypographyText>
+                  <UITypographyText code className={styles.metaXs}>{formatShortSha(record.sha256, 8)}</UITypographyText>
                 </UISpace>
               </div>
             )}
@@ -363,7 +356,7 @@ export function ArtifactPlanStep({
       />
 
       {overrides.length > 0 && (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+        <UITypographyText type="secondary" className={styles.metaSm}>
           {t(
             'train.plan.overridesNote',
             { count: overrides.length },

@@ -1,0 +1,38 @@
+.section {
+  margin-top: 32px;
+}
+
+.header {
+  margin-bottom: 16px;
+}
+
+.subtitle {
+  margin: 2px 0 0;
+}
+
+.version {
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.mobileRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobileBody {
+  min-width: 0;
+}
+
+.mobileTitle {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mobileVersion {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}

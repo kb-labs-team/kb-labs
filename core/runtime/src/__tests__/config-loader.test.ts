@@ -47,7 +47,7 @@ describe('loadPlatformConfig', () => {
   let originalCwd: string
   async function loadConfig(options: Parameters<typeof loadPlatformConfig>[0]) {
     const env: NodeJS.ProcessEnv = { ...options?.env, KB_HOME: path.join(tmpDir, 'kb-home') }
-    if (env.KB_PLATFORM_ROOT) env.KB_PLATFORM_ROOT = realpathSync(env.KB_PLATFORM_ROOT)
+    if (env.KB_PLATFORM_ROOT) {env.KB_PLATFORM_ROOT = realpathSync(env.KB_PLATFORM_ROOT)}
     const startDir = realpathSync(options?.startDir ?? process.cwd())
     const registry = createProjectRegistry({ env })
   const existing = (await registry.list()).projects.find((entry) => entry.project.path === startDir)

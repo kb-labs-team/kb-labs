@@ -34,7 +34,16 @@ import {
   getAdapterStatusRegistry,
   resetAdapterStatus,
 } from './adapter-status.js';
-import { ADAPTER_DEFAULTS, AdapterConfigError, AdapterUnavailableError, type AdapterSlot, type HostServiceEnvironment, type ReservedEnvironment } from '@kb-labs/core-platform';
+import {
+  ADAPTER_DEFAULTS,
+  AdapterConfigError,
+  AdapterUnavailableError,
+  filterPlatformSecretEnv,
+  filterSensitiveHostEnv,
+  type AdapterSlot,
+  type HostServiceEnvironment,
+  type ReservedEnvironment,
+} from '@kb-labs/core-platform';
 import { inmemoryFactories } from '@kb-labs/core-platform/inmemory';
 import { noopFactories } from '@kb-labs/core-platform/noop';
 import { WorkflowEngine } from './core/workflow-engine.js';
@@ -43,94 +52,7 @@ import type { ExecutionRequest } from '@kb-labs/plugin-execution-factory';
 
 const OPTIONAL_ADAPTER_SLOTS = new Set(['logPersistence', 'logRingBuffer']);
 
-/**
- * Host credentials and platform secret keys stripped before forwarding host
- * environment into container execution policies. Mirrors
- * `@kb-labs/plugin-runtime`'s `filterSensitiveHostEnv` (`core-runtime` cannot
- * depend on `plugin-runtime` directly because `plugin-execution-factory`
- * sits between them).
- */
-const PLATFORM_SECRET_ENV_KEYS = new Set([
-  'GATEWAY_INTERNAL_SECRET',
-  'GATEWAY_JWT_SECRET',
-  'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
-  'KB_STATE_DAEMON_SECRET',
-  'KB_HOST_CONTROL_TOKEN',
-  'KB_REGISTRY_SIGNING_KEY',
-  'KB_INTERNAL_SECRET',
-  'KB_PLATFORM_SOCKET_TOKEN',
-  'KB_PLATFORM_SOCKET_PATH',
-  'KB_AUTH_SECRET',
-  'KB_PROJECT_RUNTIME_TOKEN',
-  'KB_RUNTIME_TOKEN',
-]);
-
-const SENSITIVE_HOST_ENV_KEYS = new Set([
-  ...PLATFORM_SECRET_ENV_KEYS,
-  'OPENAI_API_KEY',
-  'ANTHROPIC_API_KEY',
-  'DATABASE_URL',
-  'REDIS_URL',
-  'MONGODB_URI',
-  'AWS_SECRET_ACCESS_KEY',
-  'AWS_SESSION_TOKEN',
-]);
-
-const SENSITIVE_HOST_ENV_PREFIXES = [
-  'GATEWAY_',
-  'KB_MCP_VAULT_',
-  'KB_MCP_OAUTH_',
-  'SOPS_AGE_KEY',
-] as const;
-
-const SENSITIVE_HOST_ENV_SUFFIXES = [
-  '_INTERNAL_SECRET',
-  '_PRIVATE_KEY',
-] as const;
-
-/** Return a copy of `env` without undefined values or platform secret keys. */
-export function filterPlatformSecretEnv(
-  env: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-  const filtered: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) {
-      continue;
-    }
-    const upper = key.toUpperCase();
-    if (
-      PLATFORM_SECRET_ENV_KEYS.has(upper) ||
-      SENSITIVE_HOST_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix)) ||
-      SENSITIVE_HOST_ENV_SUFFIXES.some((suffix) => upper.endsWith(suffix))
-    ) {
-      continue;
-    }
-    filtered[key] = value;
-  }
-  return filtered;
-}
-
-/** Return a copy of `env` without undefined values, host credentials, or platform secrets. */
-export function filterSensitiveHostEnv(
-  env: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-  const filtered: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) {
-      continue;
-    }
-    const upper = key.toUpperCase();
-    if (
-      SENSITIVE_HOST_ENV_KEYS.has(upper) ||
-      SENSITIVE_HOST_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix)) ||
-      SENSITIVE_HOST_ENV_SUFFIXES.some((suffix) => upper.endsWith(suffix))
-    ) {
-      continue;
-    }
-    filtered[key] = value;
-  }
-  return filtered;
-}
+export { filterPlatformSecretEnv, filterSensitiveHostEnv };
 
 interface AdapterLoadFailureRecord {
   packageName: string;
@@ -977,7 +899,7 @@ export async function initPlatform(
           });
         }
       } catch (error) {
-        if (error instanceof AdapterConfigError) throw error;
+        if (error instanceof AdapterConfigError) {throw error;}
         if (OPTIONAL_ADAPTER_SLOTS.has(name)) {
           platform.logger.warn('Optional platform adapter unavailable; capability disabled', {
             adapterSlot: name,

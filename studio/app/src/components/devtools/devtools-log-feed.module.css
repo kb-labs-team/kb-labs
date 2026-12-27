@@ -163,3 +163,56 @@
   padding: 24px 16px;
   text-align: center;
 }
+
+.warningTag {
+  margin-bottom: 8px;
+}
+
+.detailText {
+  font-size: 12px;
+}
+
+.chevron {
+  font-size: 10px;
+  width: 8px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.timestamp {
+  font-size: 11px;
+  color: var(--text-secondary);
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.channelTag {
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.summary {
+  font-size: 12px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.inlineTag {
+  margin-left: 6px;
+  font-size: 10px;
+}
+
+.meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.toolbarLabel {
+  font-size: 12px;
+}

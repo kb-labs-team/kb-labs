@@ -20,6 +20,7 @@ import {
 import type { ProjectPluginEntry } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjectContext } from '@/providers/project-context-provider';
+import styles from './installed-project-plugins.module.css';
 
 export function InstalledProjectPlugins() {
   const { t } = useLocale();
@@ -75,7 +76,7 @@ export function InstalledProjectPlugins() {
       render: (_value, plugin) => (
         <div>
           <div>{plugin.id}</div>
-          <div style={{ opacity: 0.6, fontSize: 12 }}>{plugin.version}</div>
+          <div className={styles.version}>{plugin.version}</div>
         </div>
       ),
     },
@@ -111,10 +112,10 @@ export function InstalledProjectPlugins() {
 
   return (
     <section aria-labelledby="installed-plugins-heading">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16 }}>
+      <div className={styles.header}>
         <div>
           <UIText as="h2" id="installed-plugins-heading" variant="section-title">{t('plugins.installed.pluginsTitle', undefined, 'Plugins')}</UIText>
-          <UIText as="p" variant="body-sm" color="secondary" style={{ margin: '2px 0 0' }}>{t('plugins.installed.pluginsSubtitle', undefined, 'Installed in the selected project.')}</UIText>
+          <UIText as="p" variant="body-sm" color="secondary" className={styles.subtitle}>{t('plugins.installed.pluginsSubtitle', undefined, 'Installed in the selected project.')}</UIText>
         </div>
       </div>
       {!projectId ? (
@@ -146,11 +147,11 @@ export function InstalledProjectPlugins() {
           pagination={false}
           scroll={{ x: 'max-content' }}
           mobileCardRender={(plugin) => (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{plugin.id}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{plugin.version}</div>
+            <div className={styles.mobileCard}>
+              <div className={styles.mobileRow}>
+                <div className={styles.mobileBody}>
+                  <div className={styles.mobileTitle}>{plugin.id}</div>
+                  <div className={styles.mobileVersion}>{plugin.version}</div>
                 </div>
                 <UISwitch
                   checked={plugin.enabled}
@@ -158,7 +159,7 @@ export function InstalledProjectPlugins() {
                   onChange={(checked) => handleToggle(plugin, checked)}
                 />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div className={styles.mobileRow}>
                 <UITag>{plugin.source}</UITag>
                 <UIButton variant="text" size="small" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
                   {t('plugins.common.remove', undefined, 'Remove')}

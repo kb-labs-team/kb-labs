@@ -12,6 +12,7 @@ import { fetchTrustStore } from '../api/trust-sources-client';
 import { canManageInstalledPackage, canManagePackage } from '../model/marketplace-access';
 import { packageDetailPath } from '../model/marketplace-catalog';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
+import styles from './marketplace-direct-install-modal.module.css';
 
 type InstallMode = 'spec' | 'local';
 type ImportScope = 'project' | 'platform';
@@ -181,7 +182,7 @@ export function MarketplaceDirectInstallModal({ open, onClose }: {
           </>
         )}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className={styles.stack}>
           {isLocalTopology && (
             <UISegmented
               block
@@ -201,9 +202,9 @@ export function MarketplaceDirectInstallModal({ open, onClose }: {
           {effectiveMode === 'spec' ? (
             <>
               {projectId ? (
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                <div className={styles.targetProject}>
                   <span>{t('plugins.directInstall.targetProject', undefined, 'Target project')}: </span>
-                  <strong style={{ color: 'var(--text-primary)' }}>{activeProject?.name ?? projectId}</strong>
+                  <strong className={styles.targetProjectName}>{activeProject?.name ?? projectId}</strong>
                 </div>
               ) : (
                 <UIAlert
@@ -218,9 +219,9 @@ export function MarketplaceDirectInstallModal({ open, onClose }: {
                   event.preventDefault();
                   handleReview();
                 }}
-                style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                className={styles.fieldGroup}
               >
-                <label htmlFor="marketplace-direct-spec" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                <label htmlFor="marketplace-direct-spec" className={styles.fieldLabel}>
                   {t('plugins.directInstall.packageSpecLabel', undefined, 'Package specification')}
                 </label>
                 <UIInput
@@ -230,19 +231,19 @@ export function MarketplaceDirectInstallModal({ open, onClose }: {
                   placeholder={t('plugins.directInstall.specPlaceholder', undefined, '@scope/plugin, @scope/plugin@1.2.3, or ./pkg.tgz')}
                   allowClear
                 />
-                <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                <span className={styles.fieldHint}>
                   {t('plugins.directInstall.examples', undefined, 'Examples:')} <code>@kb-labs/commit</code>, <code>@kb-labs/commit@2.1.0</code>, <code>./my-plugin.tgz</code>
                 </span>
               </form>
             </>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label htmlFor="marketplace-import-folder" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+            <div className={styles.localSection}>
+              <div className={styles.fieldGroup}>
+                <label htmlFor="marketplace-import-folder" className={styles.fieldLabel}>
                   {t('plugins.directInstall.folderLabel', undefined, 'Package folder')}
                 </label>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                <div className={styles.pickerRow}>
+                  <div className={styles.pickerInputWrap}>
                     <UIInput
                       id="marketplace-import-folder"
                       value={folderPath}
@@ -261,14 +262,14 @@ export function MarketplaceDirectInstallModal({ open, onClose }: {
                       : t('plugins.directInstall.chooseFolder', undefined, 'Choose folder…')}
                   </UIButton>
                 </div>
-                <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                <span className={styles.fieldHint}>
                   {t('plugins.directInstall.folderHint', undefined, 'Select a local directory containing package.json and manifest.json (plugin or adapter).')}
                 </span>
               </div>
 
               {canLinkPlatform && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                <div className={styles.fieldGroup}>
+                  <span className={styles.fieldLabel}>
                     {t('plugins.common.scope', undefined, 'Scope')}
                   </span>
                   <UISegmented

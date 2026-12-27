@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { UIButton, UIConfirmModal, UIIcon, UIMessage, UIUpload } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIConfirmModal, UIIcon, UIMessage, UIUpload, type UIUploadProps } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
-import type { UploadProps } from 'antd/es/upload';
 import { useSettings } from '@/providers/settings-provider';
 import { useStudioTheme } from '@/hooks/use-studio-theme';
 import styles from '../pages/settings.module.css';
@@ -23,7 +22,7 @@ export function DataPrivacySettings() {
     }
   };
 
-  const handleImport: UploadProps['beforeUpload'] = (file) => {
+  const handleImport: UIUploadProps['beforeUpload'] = (file) => {
     const reader = new FileReader();
     reader.onload = (event) => {
       try {

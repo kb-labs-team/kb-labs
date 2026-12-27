@@ -4,6 +4,7 @@ import { UIButton, UIPopover, UITypographyText, useData, useMutateData, usePlugi
 import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js';
 import { supportedEfforts } from '../model-efforts';
 import { ControlChoices, ControlMenu, ControlTrigger } from './WorkspaceControls';
+import styles from './ModelControls.module.css';
 export type { ModelSettings } from '../../contracts/index.js';
 export type ModelTier = ModelSettings['tier'];
 export function ModelControls({ sessionId, value, onChange, disabled, children, open: controlledOpen, onOpenChange }: {
@@ -61,9 +62,9 @@ export function ModelControls({ sessionId, value, onChange, disabled, children, 
             ? <ControlChoices label={t('model.effortLabel', undefined, 'Reasoning effort')} value={value.effort}
                 options={supportedEfforts(capabilities.data, value.tier).map(effort => ({ value: effort, label: effortLabel(effort) }))}
                 onChange={effort => void change({ ...value, effort: effort as ModelSettings['effort'] })} />
-            : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{t('model.effortLabel', undefined, 'Reasoning effort')}</UITypographyText>
-                <UITypographyText style={{ fontSize: 13 }}>{t('model.providerDefault', undefined, 'Provider default')}</UITypographyText>
+            : <div className={styles.defaultRow}>
+                <UITypographyText type="secondary" className={styles.defaultLabel}>{t('model.effortLabel', undefined, 'Reasoning effort')}</UITypographyText>
+                <UITypographyText className={styles.defaultValue}>{t('model.providerDefault', undefined, 'Provider default')}</UITypographyText>
               </div>}
         </>}
         {children}

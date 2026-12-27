@@ -25,6 +25,7 @@ import type {
   CompatibilityMatrix,
   CompatibilityMatrixEntry,
 } from '../../../contracts/index.js';
+import styles from './CompatibilityMatrixTable.module.css';
 
 type MatrixFilter = 'all' | 'breaking' | 'attention';
 
@@ -129,17 +130,17 @@ export function CompatibilityMatrixTable({
         const meta = breakingByTarget.get(target);
         return (
           <div>
-            <UITypographyText strong style={{ fontSize: 13 }}>{target}</UITypographyText>
+            <UITypographyText strong className={styles.targetName}>{target}</UITypographyText>
             {meta?.source === 'explicit' && (
               <div>
-                <UITypographyText type="secondary" style={{ fontSize: 11 }}>
+                <UITypographyText type="secondary" className={styles.metaXs}>
                   {t('train.compat.sourceExplicit', undefined, 'Explicit override')}
                 </UITypographyText>
               </div>
             )}
             {record.breaking && meta?.source === 'commit' && (
               <div>
-                <UITypographyText type="secondary" style={{ fontSize: 11 }}>
+                <UITypographyText type="secondary" className={styles.metaXs}>
                   {t('train.compat.sourceCommit', undefined, 'Detected from commit')}
                 </UITypographyText>
               </div>
@@ -161,7 +162,7 @@ export function CompatibilityMatrixTable({
       dataIndex: 'version',
       width: 160,
       render: (version: string) => (
-        <UITypographyText code style={{ fontSize: 12 }}>{version}</UITypographyText>
+        <UITypographyText code className={styles.metaSm}>{version}</UITypographyText>
       ),
     },
     {
@@ -170,7 +171,7 @@ export function CompatibilityMatrixTable({
       dataIndex: 'platformRange',
       width: 160,
       render: (range: string) => (
-        <UITypographyText code style={{ fontSize: 12 }}>{range}</UITypographyText>
+        <UITypographyText code className={styles.metaSm}>{range}</UITypographyText>
       ),
     },
     {
@@ -180,7 +181,7 @@ export function CompatibilityMatrixTable({
       width: 120,
       render: (range?: string) => (
         range
-          ? <UITypographyText code style={{ fontSize: 12 }}>{range}</UITypographyText>
+          ? <UITypographyText code className={styles.metaSm}>{range}</UITypographyText>
           : <UITypographyText type="secondary">—</UITypographyText>
       ),
     },
@@ -242,8 +243,8 @@ export function CompatibilityMatrixTable({
       dataIndex: 'migrationHint',
       render: (hint?: string) => (
         hint
-          ? <UITypographyText style={{ fontSize: 12 }}>{hint}</UITypographyText>
-          : <UITypographyText type="secondary" style={{ fontSize: 12 }}>—</UITypographyText>
+          ? <UITypographyText className={styles.metaSm}>{hint}</UITypographyText>
+          : <UITypographyText type="secondary" className={styles.metaSm}>—</UITypographyText>
       ),
     },
   ];
@@ -261,7 +262,7 @@ export function CompatibilityMatrixTable({
           <UITag variant={isBreakingMigration ? 'error' : 'success'}>
             {isBreakingMigration ? 'breaking-migration' : 'drop-in'}
           </UITag>
-          <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+          <UITypographyText type="secondary" className={styles.summaryText}>
             {t(
               'train.compat.summary',
               {
@@ -291,10 +292,10 @@ export function CompatibilityMatrixTable({
         <UIAlert
           variant="info"
           showIcon
-          style={{ marginBottom: 12 }}
+          className={styles.editorAlert}
           message={t('train.compat.editNoteTitle', { target: editingRow.target }, `Edit breaking-change note for ${editingRow.target}`)}
           description={
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 8 }}>
+            <div className={styles.editorGrid}>
               <UIField
                 label={t('train.compat.reasonLabel', undefined, 'Reason')}
                 htmlFor={`breaking-reason-${editingRow.target}`}
@@ -319,7 +320,7 @@ export function CompatibilityMatrixTable({
                   onChange={setHintDraft}
                 />
               </UIField>
-              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+              <div className={styles.editorActions}>
                 <UIButton size="small" variant="primary" onClick={() => handleSaveNote(editingRow)}>
                   {t('train.compat.applyNote', undefined, 'Apply note')}
                 </UIButton>
@@ -343,16 +344,8 @@ export function CompatibilityMatrixTable({
         mobileCardRender={(record) => {
           const existing = breakingByTarget.get(record.target);
           return (
-            <div
-              style={{
-                padding: '12px 14px',
-                borderBottom: '1px solid var(--border-hairline, var(--border-primary))',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div className={styles.mobileCard}>
+              <div className={styles.mobileHeader}>
                 <UITypographyText strong>{record.target}</UITypographyText>
                 <UIStatusBadge
                   status={record.status}
@@ -362,18 +355,18 @@ export function CompatibilityMatrixTable({
               </div>
               <UISpace wrap size={6}>
                 <UITag>{record.kind}</UITag>
-                <UITypographyText code style={{ fontSize: 12 }}>{record.version}</UITypographyText>
-                <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+                <UITypographyText code className={styles.metaSm}>{record.version}</UITypographyText>
+                <UITypographyText type="secondary" className={styles.metaSm}>
                   {record.platformRange}
                 </UITypographyText>
               </UISpace>
               {record.migrationHint && (
-                <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+                <UITypographyText type="secondary" className={styles.metaSm}>
                   {record.migrationHint}
                 </UITypographyText>
               )}
               {!readOnly && onToggleBreaking && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+                <div className={styles.mobileFooter}>
                   <UISwitch
                     size="small"
                     checked={record.breaking}

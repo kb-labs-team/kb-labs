@@ -1,0 +1,416 @@
+.loadingSkeleton {
+  min-height: 240px;
+}
+
+.errorState {
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.errorIcon {
+  font-size: 24px;
+}
+
+.emptyState {
+  padding: 24px 20px;
+}
+
+.turnsList {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 20px 24px;
+  gap: 24px;
+}
+
+.turnSection {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.turnWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.turnUser {
+  align-items: flex-end;
+}
+
+.turnAssistant {
+  align-items: stretch;
+}
+
+.userBubble {
+  max-width: min(85%, 640px);
+  padding: 8px 13px;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.failureAlert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.failureIcon {
+  font-size: 15px;
+  margin-top: 3px;
+}
+
+.wrapAnywhere {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.messageActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.markdownZero {
+  padding: 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.detailsList {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.detailsValue {
+  margin: 0;
+}
+
+.minWidth0 {
+  min-width: 0;
+}
+
+.toolGroupButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 4px;
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+  text-align: left;
+}
+
+.chevronTiny {
+  font-size: 10px;
+}
+
+.groupStatusMeta {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.toolGroupError {
+  font-size: 13px;
+  padding-left: 8px;
+  overflow-wrap: anywhere;
+  max-height: 80px;
+  overflow: auto;
+}
+
+.toolGroupBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 4px 8px;
+  padding-left: 12px;
+}
+
+.thinkingRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.thinkingMarkdown {
+  font-size: 13px;
+  padding: 0;
+}
+
+.stepRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.stepIcon {
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+.stepIconFixed {
+  font-size: 13px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.flex1 {
+  flex: 1;
+}
+
+.flex1Min0 {
+  flex: 1;
+  min-width: 0;
+}
+
+.stepText {
+  font-size: 13px;
+}
+
+.stepName {
+  font-weight: 500;
+}
+
+.stepDuration {
+  margin-left: 6px;
+  font-size: 11px;
+}
+
+.stepError {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.stepErrorWrap {
+  margin: 4px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.subagentTask {
+  margin-left: 6px;
+}
+
+.errorCode {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.toolRowButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  font-size: 13px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+
+.toolBadge {
+  font-size: 11px;
+  padding: 0 5px;
+}
+
+.toolMetaText {
+  font-size: 11px;
+}
+
+.expandChevron {
+  font-size: 9px;
+}
+
+.toolSummary {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.mcpPreviewStack {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.mcpPreviewItem {
+  padding: 2px 0;
+}
+
+.jsonPreview {
+  max-height: 280px;
+}
+
+.toolDetailsWrap {
+  margin-top: 6px;
+}
+
+.codePre {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 300px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.fileHeader {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.markdownOutput {
+  font-size: 12px;
+  padding: 0;
+}
+
+.diffPre {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 300px;
+  white-space: pre;
+}
+
+.copyPathButton {
+  padding-inline: 0;
+}
+
+.copyPathStatus {
+  font-size: 12px;
+}
+
+.changesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.changesTitle {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.fileChangeItem {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 2px 0;
+}
+
+.fileChangeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.fileChangeButton {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding-inline: 0;
+  text-align: left;
+  height: auto;
+}
+
+.fileChangeName {
+  flex: 1;
+  font-family: monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileChangeDir {
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.fileChangeActions {
+  display: flex;
+  gap: 4px;
+}
+
+.fileChangeDiff {
+  margin-top: 4px;
+  margin-left: 4px;
+}
+
+.diffError {
+  font-size: 12px;
+}
+
+.todoBox {
+  margin-top: 6px;
+  padding: 8px 10px;
+}
+
+.todoCount {
+  font-size: 11px;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+.todoItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 2px 0;
+}
+
+.todoBullet {
+  font-size: 12px;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  line-height: 1;
+}
+
+.todoText {
+  flex: 1;
+  min-width: 0;
+}
+
+.todoTextDone {
+  flex: 1;
+  min-width: 0;
+  text-decoration: line-through;
+}
+
+.todoPriority {
+  font-size: 11px;
+  flex-shrink: 0;
+}

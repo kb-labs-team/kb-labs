@@ -1,0 +1,59 @@
+.typeSelect {
+  min-width: 160px;
+  max-width: 100%;
+}
+
+.sourceSelect {
+  min-width: 140px;
+  max-width: 100%;
+}
+
+.dateRange {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.dateInput {
+  width: 150px;
+  max-width: 100%;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.mobileCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobileCardLink {
+  padding: 0;
+  height: auto;
+  font-weight: 600;
+}
+
+.mobileCardTime {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobileCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.paginationBar {
+  margin-top: 12px;
+}

@@ -53,6 +53,11 @@ type doctorCommandInput struct {
 
 func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperationResult, *diag.Diag) {
 	in := input
+	if in.Recover.Enabled {
+		if failure := in.validateRecovery(); failure != nil {
+			return nil, failure
+		}
+	}
 	root, resolveDiag := resolvePlatformRoot(in.PlatformRoot, in.Executable)
 	if resolveDiag != nil {
 		return nil, resolveDiag

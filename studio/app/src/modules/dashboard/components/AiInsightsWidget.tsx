@@ -3,6 +3,7 @@ import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UIIcon, UITypographyText, UITypographyParagraph, UITitle, UIAvatar, UISpin, UITag, UICard, UIInputTextArea } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics, useAdaptersLLMUsage } from '@kb-labs/studio-data-client';
+import styles from './AiInsightsWidget.module.css';
 
 interface Message {
   id: string;
@@ -212,38 +213,31 @@ export function AIInsightsWidget() {
   return (
     <UICard
       title={
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className={styles.titleRow}>
           <span>{t('dashboard.aiWidget.title', undefined, 'AI Insights')}</span>
           <UITag variant="info">{t('dashboard.aiWidget.beta', undefined, 'Beta')}</UITag>
         </div>
       }
-      style={{ height: '100%' }}
+      className={styles.card}
       styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column', height: 450 } }}
     >
       {/* Messages Area */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: 16,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 12,
-      }}>
+      <div className={styles.messagesArea}>
         {messages.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px 20px' }}>
-            <UIIcon name="lightbulb" style={{ fontSize: 48, color: 'var(--border-primary)', marginBottom: 16 }} />
+          <div className={styles.emptyState}>
+            <UIIcon name="lightbulb" className={styles.emptyIcon} />
             <UITitle level={5}>{t('dashboard.aiWidget.emptyTitle', undefined, 'Ask me anything about your system')}</UITitle>
-            <UITypographyParagraph type="secondary" style={{ fontSize: 13 }}>
+            <UITypographyParagraph type="secondary" className={styles.emptyDesc}>
               {t('dashboard.aiWidget.emptyDescription', undefined, 'I can analyze costs, performance, health metrics, and suggest optimizations.')}
             </UITypographyParagraph>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 16 }}>
+            <div className={styles.suggestionsWrap}>
               {SUGGESTED_QUESTIONS.slice(0, 4).map((q, i) => {
                 const text = t(`dashboard.aiWidget.suggestions.${q.key}`, undefined, q.fallback);
                 return (
                   <UITag
                     key={i}
                     color={getCategoryColor(q.category)}
-                    style={{ cursor: 'pointer', padding: '4px 12px' }}
+                    className={styles.suggestionTag}
                     onClick={() => sendMessage(text)}
                   >
                     {text}
@@ -256,36 +250,23 @@ export function AIInsightsWidget() {
           messages.map(msg => (
             <div
               key={msg.id}
-              style={{
-                display: 'flex',
-                gap: 12,
-                flexDirection: msg.role === 'user' ? 'row-reverse' : 'row',
-              }}
+              className={msg.role === 'user' ? styles.messageRowUser : styles.messageRow}
             >
               <UIAvatar
                 size={32}
                 icon={msg.role === 'user' ? <UIIcon name="user" /> : <UIIcon name="bot" />}
-                style={{
-                  backgroundColor: msg.role === 'user' ? 'var(--info)' : 'var(--link)',
-                  flexShrink: 0,
-                }}
+                className={msg.role === 'user' ? styles.avatarUser : styles.avatarBot}
               />
-              <div style={{
-                maxWidth: '80%',
-                padding: '10px 14px',
-                borderRadius: 12,
-                backgroundColor: msg.role === 'user' ? 'var(--info)' : 'var(--bg-tertiary)',
-                color: msg.role === 'user' ? 'var(--text-inverse)' : 'var(--text-primary)',
-              }}>
-                <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.6 }}>
+              <div className={msg.role === 'user' ? styles.bubbleUser : styles.bubbleBot}>
+                <div className={styles.bubbleContent}>
                   {msg.content.split('**').map((part, i) =>
                     i % 2 === 1 ? <strong key={i}>{part}</strong> : part
                   )}
                 </div>
                 {msg.context && msg.context.length > 0 && (
-                  <div style={{ marginTop: 8, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  <div className={styles.contextRow}>
                     {msg.context.map((ctx, i) => (
-                      <UITag key={i} style={{ fontSize: 10, margin: 0 }}>{ctx}</UITag>
+                      <UITag key={i} className={styles.contextTag}>{ctx}</UITag>
                     ))}
                   </div>
                 )}
@@ -294,7 +275,7 @@ export function AIInsightsWidget() {
                     variant="text"
                     size="small"
                     icon={copiedId === msg.id ? <UIIcon name="check" /> : <UIIcon name="copy" />}
-                    style={{ marginTop: 4, padding: '0 4px', height: 20 }}
+                    className={styles.copyBtn}
                     onClick={() => copyToClipboard(msg.content, msg.id)}
                   />
                 )}
@@ -304,14 +285,10 @@ export function AIInsightsWidget() {
         )}
 
         {isTyping && (
-          <div style={{ display: 'flex', gap: 12 }}>
-            <UIAvatar size={32} icon={<UIIcon name="bot" />} style={{ backgroundColor: 'var(--link)' }} />
-            <div style={{
-              padding: '10px 14px',
-              borderRadius: 12,
-              backgroundColor: 'var(--bg-tertiary)',
-            }}>
-              <UISpin size="small" /> <UITypographyText type="secondary" style={{ marginLeft: 8 }}>{t('dashboard.aiWidget.analyzing', undefined, 'Analyzing...')}</UITypographyText>
+          <div className={styles.typingRow}>
+            <UIAvatar size={32} icon={<UIIcon name="bot" />} className={styles.avatarBot} />
+            <div className={styles.typingBubble}>
+              <UISpin size="small" /> <UITypographyText type="secondary" className={styles.typingText}>{t('dashboard.aiWidget.analyzing', undefined, 'Analyzing...')}</UITypographyText>
             </div>
           </div>
         )}
@@ -319,12 +296,7 @@ export function AIInsightsWidget() {
       </div>
 
       {/* Input Area */}
-      <div style={{
-        padding: 12,
-        borderTop: '1px solid var(--border-primary)',
-        display: 'flex',
-        gap: 8,
-      }}>
+      <div className={styles.inputArea}>
         <UIInputTextArea
           value={input}
           onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setInput(e.target.value)}
@@ -336,7 +308,7 @@ export function AIInsightsWidget() {
               sendMessage(input);
             }
           }}
-          style={{ flex: 1 }}
+          className={styles.inputControl}
         />
         <UIButton
           variant="primary"

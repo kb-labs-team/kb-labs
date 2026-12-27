@@ -92,7 +92,11 @@ func (h *initialOrderHost) Start(_ context.Context, _ contracts.HostSpec) (func(
 
 // case: S-375.8
 func TestInitialInstallPublishesVerifiedReceiptAndExactLockBeforeHostStart(t *testing.T) {
-	home := t.TempDir()
+	// Match the installer's canonical root even when TMPDIR is a symlink.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("KB_HOME", filepath.Join(home, ".kb"))
 	root := filepath.Join(home, "platform")
@@ -118,9 +122,7 @@ func TestInitialInstallPublishesVerifiedReceiptAndExactLockBeforeHostStart(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(index, data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, index, data)
 	verified, err := catalog.VerifyCatalog(release)
 	if err != nil {
 		t.Fatal(err)

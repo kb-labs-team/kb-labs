@@ -1,0 +1,57 @@
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.statusTag {
+  margin-left: 4px;
+}
+
+.card {
+  height: 100%;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.errorsHeading {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.errorsIcon {
+  margin-right: 4px;
+}
+
+.errorCard {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--error-bg, rgba(255, 77, 79, 0.06));
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.errorTitle {
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
+.errorMessage {
+  color: var(--error);
+  word-break: break-all;
+}
+
+.healthyRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--success);
+  font-size: 13px;
+  padding: 8px 0;
+}

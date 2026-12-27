@@ -1,0 +1,17 @@
+.emptyHint {
+  font-size: 12px;
+}
+
+.previewContainer {
+  max-height: 500px;
+  overflow: auto;
+}
+
+.unsavedNotice {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.unsavedText {
+  font-size: 12px;
+}

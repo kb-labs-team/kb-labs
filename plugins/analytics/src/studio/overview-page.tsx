@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { UIButton, UICard, UICol, UIPage, UIPageHeader, UIRow, UISelect, UISkeleton, UIStack, UIStatistic, UITable, UIText, UIAlert, useData, useNavigation, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { Overview } from './types.js';
+import styles from './overview-page.module.css';
 
 function usd(value: number | null, locale: string) {
   return value === null ? '—' : value.toLocaleString(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
@@ -94,7 +95,7 @@ export default function OverviewPage() {
         {data.eventTrends && <UICard
           title={t('overview.eventTypeTrends', undefined, 'Event type trends')}
           subtitle={trendsSubtitle}
-          style={{ minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}
+          className={styles.trendsCard}
         >
           <UITable<(typeof types)[number]>
             ariaLabel={t('overview.eventTypeTrends', undefined, 'Event type trends')}
@@ -105,10 +106,10 @@ export default function OverviewPage() {
             mobileBreakpoint={768}
             scroll={{ x: 'max-content' }}
             mobileCardRender={(row) => (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 13.5, overflowWrap: 'anywhere' }}>{row.type}</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                  <span>{t('overview.mobile.current', undefined, 'Current:')} <strong style={{ color: 'var(--text-primary)' }}>{fmtInt(row.count, locale)}</strong></span>
+              <div className={styles.mobileCard}>
+                <div className={styles.mobileCardTitle}>{row.type}</div>
+                <div className={styles.mobileCardStats}>
+                  <span>{t('overview.mobile.current', undefined, 'Current:')} <strong className={styles.mobileCardStrong}>{fmtInt(row.count, locale)}</strong></span>
                   <span>{t('overview.mobile.previous', { value: fmtInt(row.previous, locale) }, 'Previous: {value}')}</span>
                   <span>{t('overview.mobile.change', { value: fmtDelta(row.count, row.previous, locale, trendNewLabel) }, 'Change: {value}')}</span>
                 </div>
@@ -121,7 +122,7 @@ export default function OverviewPage() {
                 dataIndex: 'type',
                 ellipsis: true,
                 render: (value: unknown) => (
-                  <span style={{ overflowWrap: 'anywhere' }}>{String(value)}</span>
+                  <span className={styles.wrapAnywhere}>{String(value)}</span>
                 ),
               },
               {
@@ -131,7 +132,7 @@ export default function OverviewPage() {
                 width: 96,
                 align: 'right',
                 render: (value: unknown) => (
-                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtInt(Number(value ?? 0), locale)}</span>
+                  <span className={styles.tabular}>{fmtInt(Number(value ?? 0), locale)}</span>
                 ),
               },
               {
@@ -141,7 +142,7 @@ export default function OverviewPage() {
                 width: 96,
                 align: 'right',
                 render: (value: unknown) => (
-                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtInt(Number(value ?? 0), locale)}</span>
+                  <span className={styles.tabular}>{fmtInt(Number(value ?? 0), locale)}</span>
                 ),
               },
               {
@@ -150,7 +151,7 @@ export default function OverviewPage() {
                 width: 100,
                 align: 'right',
                 render: (_, row) => (
-                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtDelta(row.count, row.previous, locale, trendNewLabel)}</span>
+                  <span className={styles.tabular}>{fmtDelta(row.count, row.previous, locale, trendNewLabel)}</span>
                 ),
               },
             ]}

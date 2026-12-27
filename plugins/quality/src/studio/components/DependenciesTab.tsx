@@ -12,6 +12,7 @@ import type {
   UnusedDependency,
   MissingDependency,
 } from '../../contracts/index.js';
+import styles from './DependenciesTab.module.css';
 
 export function DependenciesTab() {
   const { t } = usePluginI18n('@kb-labs/quality');
@@ -20,7 +21,7 @@ export function DependenciesTab() {
   );
 
   if (isLoading) {
-    return <UISkeleton active lines={6} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
   }
 
   if (isError) {
@@ -108,14 +109,14 @@ export function DependenciesTab() {
           )}
           variant="success"
           showIcon
-          style={{ marginBottom: 24 }}
+          className={styles.sectionSpacing}
         />
       )}
 
       {/* Duplicates */}
       <UICard
         title={t('dependencies.duplicatesTitle', { count: dupCount }, `Duplicate Dependencies (${dupCount})`)}
-        style={{ marginBottom: 24 }}
+        className={styles.sectionSpacing}
       >
         <UITable
           dataSource={data?.duplicates ?? []}
@@ -128,7 +129,7 @@ export function DependenciesTab() {
       {/* Unused */}
       <UICard
         title={t('dependencies.unusedTitle', { count: unusedCount }, `Unused Dependencies (${unusedCount})`)}
-        style={{ marginBottom: 24 }}
+        className={styles.sectionSpacing}
       >
         <UITable
           dataSource={data?.unused ?? []}

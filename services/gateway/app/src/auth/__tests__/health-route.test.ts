@@ -13,7 +13,11 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import type { AuthReadiness } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../middleware.js';
-import { registerAuthHealthRoute, isLocalOperatorRequest } from '../health-route.js';
+import {
+  registerAuthHealthRoute,
+  isLocalOperatorRequest,
+  isVerifiedLocalOperatorRequest,
+} from '../health-route.js';
 import { registerGatewayUxErrorResponses } from '../../ux-boundary.js';
 import { logAuthReadiness } from '../../bootstrap.js';
 
@@ -113,8 +117,18 @@ describe('GET /health/auth — denied with the catalogued not-found 404 (never 4
 });
 
 describe('isLocalOperatorRequest', () => {
-  const req = (over: { remote?: string; headers?: Record<string, string> }) =>
-    ({ socket: { remoteAddress: over.remote }, headers: over.headers ?? {} }) as never;
+  const req = (over: {
+    remote?: string;
+    headers?: Record<string, string>;
+    rawHeaders?: string[];
+    protocol?: string;
+  }) =>
+    ({
+      protocol: over.protocol ?? 'http',
+      socket: { remoteAddress: over.remote },
+      headers: over.headers ?? {},
+      raw: over.rawHeaders ? { rawHeaders: over.rawHeaders } : undefined,
+    }) as never;
 
   it('is false without a socket address', () => {
     expect(isLocalOperatorRequest(req({ headers: { host: 'localhost' } }))).toBe(false);
@@ -124,6 +138,54 @@ describe('isLocalOperatorRequest', () => {
   });
   it('is true for a local, unproxied, loopback-Host request', () => {
     expect(isLocalOperatorRequest(req({ remote: '::1', headers: { host: '[::1]:4000' } }))).toBe(true);
+  });
+  // audit: F-GW-01
+  it('rejects extended proxy headers, arbitrary x-forwarded-* headers, malformed hosts, and duplicate Host headers', () => {
+    const proxyHeaders: Record<string, string>[] = [
+      { via: '1.1 edge' },
+      { 'cf-connecting-ip': '198.51.100.1' },
+      { 'true-client-ip': '198.51.100.1' },
+      { 'x-forwarded-port': '443' },
+      { 'x-forwarded-custom': '1' },
+    ];
+    for (const extra of proxyHeaders) {
+      expect(isLocalOperatorRequest(req({ remote: '127.0.0.1', headers: { host: 'localhost:4000', ...extra } }))).toBe(false);
+    }
+    for (const host of ['localhost:4000/evil', 'localhost:4000@evil', '[::1', 'localhost.']) {
+      expect(isLocalOperatorRequest(req({ remote: '127.0.0.1', headers: { host } }))).toBe(false);
+    }
+    expect(isLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: 'localhost:4000' },
+      rawHeaders: ['Host', 'localhost:4000', 'host', 'evil.example'],
+    }))).toBe(false);
+  });
+  // audit: F-GW-01 — UX-01 split-port local Studio provenance
+  it('preserves UX-01 split-port local Studio origins on direct loopback while rejecting cross-site and proxied spoofing', () => {
+    expect(isVerifiedLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site' },
+    }), { mutating: true })).toBe(true);
+    expect(isVerifiedLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: '127.0.0.1:4000', origin: 'http://localhost:5173', 'sec-fetch-site': 'same-site' },
+    }), { mutating: true })).toBe(true);
+    expect(isVerifiedLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: 'localhost:4000', origin: 'http://127.0.0.1:3000', 'sec-fetch-site': 'same-site' },
+    }), { mutating: true })).toBe(true);
+    expect(isVerifiedLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'cross-site' },
+    }), { mutating: true })).toBe(false);
+    expect(isVerifiedLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: 'localhost:4000', origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site', 'x-forwarded-for': '203.0.113.5' },
+    }), { mutating: true })).toBe(false);
+    expect(isVerifiedLocalOperatorRequest(req({
+      remote: '127.0.0.1',
+      headers: { host: 'localhost:4000', origin: 'http://localhost:9999', 'sec-fetch-site': 'same-site' },
+    }), { mutating: true })).toBe(false);
   });
 });
 

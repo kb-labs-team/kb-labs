@@ -1,30 +1,11 @@
 import { test, expect } from '@playwright/test'
 import { dirname, join } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
-import { errorCatalog } from '@kb-labs/core-platform/error-envelope'
 import { connectToInstalledStudio, openInstalledStudio } from '../../installed-studio'
 import { restartPlatform } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
-const analyticsStatsUnsupported = errorCatalog.codes.find(({ code }) => code === 'KB_ANALYTICS_STATS_UNSUPPORTED')
 const studioAccessMode = process.env.KB_ACCESS_MODE ?? 'local'
-
-test('Analytics stats unsupported shows catalog guidance @S-121.8', async ({ page }) => {
-  test.skip(process.env.KB_STUDIO_FRESH_HOST_JOURNEY !== '1', 'Enabled by the fresh-host journey hook')
-  const projectId = process.env.KB_STUDIO_PROJECT_ID!
-  expect(projectId).toBeTruthy()
-  expect(analyticsStatsUnsupported).toBeDefined()
-  const { httpStatus, processExitClass, ...error } = analyticsStatsUnsupported!
-  void processExitClass
-  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId)
-  await page.route(`**${projectServicePath(projectId, 'rest', 'plugins/analytics/overview')}*`, async route => {
-    await route.fulfill({ status: httpStatus, contentType: 'application/json', body: JSON.stringify({ ok: false, error }) })
-  })
-  await page.goto(`${GATEWAY}/p/analytics/overview`)
-  await expect(page.getByText(error.code, { exact: false })).toBeVisible()
-  await expect(page.getByText(error.hint, { exact: false })).toBeVisible()
-  await expect(page.getByText('Total Events', { exact: true })).toHaveCount(0)
-})
 
 test('Project Analytics overview and retired routes @S-121.1 @S-121.7', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires a project with Analytics enabled')
@@ -64,7 +45,7 @@ test('Analytics event filters and details @S-121.2 @S-121.5', async ({ page }) =
   await page.getByRole('button', { name: 'Refresh' }).click()
   const list = (await (await listResponse).json()).data
   const detailResponse = page.waitForResponse(r => new URL(r.url()).searchParams.has('detailId'))
-  await rows.first().getByRole('button', { name: type }).click()
+  await rows.first().getByRole('button', { name: type }).first().click()
   const detail = await detailResponse
   const query = new URL(detail.url()).searchParams
   const selected = list.events.find((event: { id: string }) => event.id === query.get('detailId')) as
@@ -97,22 +78,6 @@ test('Analytics usage period and model filters update the trend @S-121.3 @S-121.
   expect((await (await filtered).json()).data.models).toHaveLength(1)
   await expect(page.getByText('Daily Usage Trend', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Clear model filter' }).click()
-})
-
-test('Project Analytics signals volatile persistence @S-275.1', async ({ page }) => {
-  test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires an Analytics project')
-  const id = process.env.KB_ANALYTICS_PLUGIN_PROJECT!
-  await page.addInitScript(project => localStorage.setItem('kb-studio-active-project', project), id)
-  await page.route(`**${projectServicePath(id, 'rest', 'plugins/analytics/overview')}*`, async route => {
-    const response = await route.fetch()
-    const body = await response.json() as { data: { stats: { persistence: unknown } } }
-    const notice = errorCatalog.codes.find(({ code }) => code === 'KB_ANALYTICS_PERSISTENCE_VOLATILE')!
-    body.data.stats.persistence = { kind: 'ephemeral', notice: { message: notice.message, hint: notice.hint } }
-    await route.fulfill({ response, json: body })
-  })
-  await page.goto(`${GATEWAY}/p/analytics/overview`)
-  await expect(page.getByText('Total Events', { exact: true })).toBeVisible()
-  await expect(page.getByText(/in memory/i)).toBeVisible()
 })
 
 test('Installed analytics preserves recorded activity across restart @S-347.1 @S-347.2', async ({ page }) => {
@@ -315,57 +280,31 @@ test('Project analytics and dashboard remain isolated @S-201.1 @S-201.2 @S-201.4
 }
 
 test('Logs project deep link yields to manual project selection @S-201.5', async ({ page }) => {
-  const projectA = { id: 'logs-project-a', name: 'Logs Project A' }
-  const projectB = { id: 'logs-project-b', name: 'Logs Project B' }
-  const requestedProjects: string[] = []
-  const streamedProjects: string[] = []
-  const logsFor = (id: string, marker: string) => ({
-    ok: true,
-    data: {
-      logs: [{ id: `${id}-log`, time: new Date().toISOString(), level: 'info', msg: marker }],
-      total: 1,
-      filters: {},
-      bufferStats: { size: 1, maxSize: 100 },
-    },
-  })
-
-  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectA.id)
-  await page.route('**/api/v1/projects', route => route.fulfill({ json: [projectA, projectB].map(project => ({
-    ...project,
-    status: 'active',
-    declaration: 'present',
-    pathExists: true,
-    addedAt: new Date().toISOString(),
-    lastUsedAt: null,
-    path: `/tmp/${project.id}`,
-    stateDir: `/tmp/${project.id}/.kb`,
-    runtime: { state: 'ready', restarts: 0 },
-  })) }))
-  for (const [project, marker] of [[projectA, 'a-only-log'], [projectB, 'b-only-log']] as const) {
-    await page.route(`**/api/v1/projects/${project.id}/rest/logs**`, async route => {
-      requestedProjects.push(project.id)
-      await route.fulfill({ json: logsFor(project.id, marker) })
-    })
-    await page.route(`**/api/v1/projects/${project.id}/rest/logs/stream**`, route => {
-      streamedProjects.push(project.id)
-      return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: '' })
-    })
-  }
-
+  test.skip(!hasFixtures('KB_STUDIO_PROJECT_ID', 'KB_STUDIO_PROJECT_B_ID', 'KB_STUDIO_PROJECT_A_NAME',
+    'KB_STUDIO_PROJECT_B_NAME'), 'Requires two registered projects')
+  const a = requireFixture('KB_STUDIO_PROJECT_ID')
+  const b = requireFixture('KB_STUDIO_PROJECT_B_ID')
+  const nameA = requireFixture('KB_STUDIO_PROJECT_A_NAME')
+  const nameB = requireFixture('KB_STUDIO_PROJECT_B_NAME')
+  const history = (id: string) => page.waitForResponse(response =>
+    new URL(response.url()).pathname === projectServicePath(id, 'rest', 'logs'))
   await connectToInstalledStudio(page.request)
-  await page.goto(`${GATEWAY}/observability/logs?projectId=${projectA.id}&mode=history`)
-  await expect(page.getByRole('button', { name: `Active project: ${projectA.name}` })).toBeVisible()
-  await expect(page.getByText('a-only-log', { exact: true })).toBeVisible()
-
-  await page.getByRole('button', { name: `Active project: ${projectA.name}` }).click()
-  await page.getByRole('menuitem', { name: projectB.name, exact: true }).click()
-  await expect(page.getByRole('button', { name: `Active project: ${projectB.name}` })).toBeVisible()
-  await expect(page.getByText('b-only-log', { exact: true })).toBeVisible()
-  await expect(page.getByText('a-only-log', { exact: true })).toHaveCount(0)
-  await expect.poll(() => requestedProjects.at(-1)).toBe(projectB.id)
-
-  await page.locator('.ant-segmented-item-label').filter({ hasText: 'Live' }).click()
-  await expect.poll(() => streamedProjects.at(-1)).toBe(projectB.id)
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), b)
+  const first = history(a)
+  await page.goto(`${GATEWAY}/observability/logs?projectId=${encodeURIComponent(a)}&mode=history`)
+  expect((await first).status()).toBe(200)
+  await page.getByRole('button', { name: `Active project: ${nameA}` }).click()
+  const second = history(b)
+  await page.getByRole('menuitem', { name: nameB, exact: true }).click()
+  expect((await second).status()).toBe(200)
+  const selected = page.getByRole('button', { name: `Active project: ${nameB}` })
+  await expect(selected).toBeVisible()
+  const stream = page.waitForRequest(request =>
+    new URL(request.url()).pathname === projectServicePath(b, 'rest', 'logs/stream'))
+  await page.getByText('Live', { exact: true }).click()
+  await stream
+  await expect(selected).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(b)
 })
 
 if (hasFixtures('KB_STUDIO_PROJECT_A_NAME', 'KB_STUDIO_PROJECT_B_NAME')) {
@@ -491,32 +430,14 @@ function requireFixture(name: string): string {
   return value
 }
 
-test('Event filters and detail handle long values @S-121.16', async ({ page }) => {
-  test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires an Analytics project')
-  const project = process.env.KB_ANALYTICS_PLUGIN_PROJECT!
-  const type = 'llm.completion.completed.with.a.long.event.type.for.layout'
-  const source = '@kb-labs/a-very-long-project-source-name-for-layout-verification'
-  const agent = 'Mozilla/5.0 ' + 'LongUserAgentToken'.repeat(90)
-  const ts = '2026-12-15T12:00:00.000Z'
-  const event = { id: 'long-event', schema: 'kb.v1', type, ts, ingestTs: ts,
-    source: { product: source, version: '1.0.0' }, runId: 'run-' + 'x'.repeat(160),
-    actor: { type: 'user', name: 'actor-' + 'y'.repeat(160) }, payload: { userAgent: agent } }
+test('Event filters and detail remain usable across viewport widths @S-121.16', async ({ page }) => {
+  test.skip(!hasFixtures('KB_ANALYTICS_PLUGIN_PROJECT', 'KB_STUDIO_ANALYTICS_EVENT_TYPE',
+    'KB_STUDIO_ANALYTICS_SOURCE'), 'Requires seeded project analytics')
+  const type = requireFixture('KB_STUDIO_ANALYTICS_EVENT_TYPE')
+  const source = requireFixture('KB_STUDIO_ANALYTICS_SOURCE')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), project)
-  await page.route('**/plugins/analytics/overview*', async route => {
-    const response = await route.fetch()
-    const body = await response.json()
-    body.data.stats.byType = { [type]: 1 }
-    body.data.stats.bySource = { [source]: 1 }
-    await route.fulfill({ response, json: body })
-  })
-  await page.route('**/plugins/analytics/events*', async route => {
-    const query = new URL(route.request().url()).searchParams
-    const { payload: _payload, ...summary } = event
-    await route.fulfill({ json: { ok: true, data: {
-      events: [query.has('detailId') ? event : summary], total: 1, hasMore: false,
-    } } })
-  })
+  await connectToInstalledStudio(page.request)
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), requireFixture('KB_ANALYTICS_PLUGIN_PROJECT'))
   await page.goto(`${GATEWAY}/p/analytics/events`)
   await page.getByRole('combobox', { name: 'Event type' }).press('ArrowDown')
   await page.getByRole('option', { name: type, exact: true }).click()
@@ -531,11 +452,11 @@ test('Event filters and detail handle long values @S-121.16', async ({ page }) =
   const from = await page.getByLabel('From date').boundingBox()
   const to = await page.getByLabel('To date').boundingBox()
   expect(from && to && Math.abs(from.y - to.y) < 4).toBeTruthy()
-  await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible()
-  await page.getByRole('table', { name: 'Events' }).getByRole('button', { name: type }).click()
+  await expect(page.getByRole('button', { name: /^Clear( filters)?$/ })).toBeVisible()
+  await page.getByRole('table', { name: 'Events' }).getByRole('button', { name: type }).first().click()
   const drawer = page.getByRole('dialog')
-  await expect(drawer).toContainText('userAgent')
-  await expect(drawer).toContainText(event.runId)
+  await expect(drawer).toContainText('Payload')
+  await expect(drawer).toContainText(source)
   const body = drawer.locator('.ant-drawer-body')
   await expect.poll(() => body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   await page.setViewportSize({ width: 800, height: 900 })

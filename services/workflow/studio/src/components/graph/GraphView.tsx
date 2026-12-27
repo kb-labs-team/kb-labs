@@ -57,7 +57,7 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
   const totalSteps = showAllJobs ? allSteps.length : (job?.steps.length ?? 0);
   if (totalSteps === 0) {
     return (
-      <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>
+      <div className={styles.empty}>
         {t('workflow.runDetail.noExecutionData', undefined, 'No execution data yet.')}
       </div>
     );
@@ -87,7 +87,7 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
   );
 
   return (
-    <div style={{ position: 'relative', marginTop: 14 }}>
+    <div className={styles.container}>
       {hasMultipleJobs && (
         <JobSelector
           jobs={run.jobs}
@@ -102,33 +102,24 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
         />
       )}
       {hasArcs && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 16,
-            fontSize: 12,
-            color: 'var(--text-tertiary)',
-            marginBottom: 8,
-          }}
-        >
-          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span style={{ width: 16, height: 0, borderTop: '1.5px solid var(--border-primary)' }} />
+        <div className={styles.legend}>
+          <span className={styles.legendItem}>
+            <span className={styles.legendLineNormal} />
             {t('workflow.graph.normalPath', undefined, 'normal path')}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span style={{ width: 16, height: 0, borderTop: '2px dashed var(--warning)' }} />
+          <span className={styles.legendItem}>
+            <span className={styles.legendLineRework} />
             {t('workflow.graph.reworkLoop', undefined, '↩ rework loop (hover the gate)')}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span style={{ width: 16, height: 0, borderTop: '1.5px dotted var(--text-tertiary)' }} />
+          <span className={styles.legendItem}>
+            <span className={styles.legendLineSkip} />
             {t('workflow.graph.forwardSkip', undefined, '⇥ forward skip (hover the gate)')}
           </span>
         </div>
       )}
       <div
         key={fitKey}
-        className={`${styles.canvas} ${isCompactSingle ? styles.canvasCompact : ''}`}
+        className={`${styles.canvas} ${isCompactSingle ? styles.canvasCompact : ''} ${styles.canvasFrame}`}
         role="region"
         aria-label={t(
           'workflow.graph.regionAria',
@@ -136,12 +127,6 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
           `Execution graph for ${regionJobName}`,
         )}
         tabIndex={0}
-        style={{
-          border: '1px solid var(--border-primary)',
-          borderRadius: 8,
-          overflow: 'hidden',
-          background: 'var(--bg-primary)',
-        }}
       >
         <UIGraphCanvas
           className={styles.graphInner}

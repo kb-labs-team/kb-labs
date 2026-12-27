@@ -33,6 +33,7 @@ import {
   suggestNextVersions,
   validateScopeInput,
 } from './train-logic';
+import styles from './ScopeChannelStep.module.css';
 
 export interface ScopeDraft {
   channel: TrainChannel;
@@ -173,13 +174,7 @@ export function ScopeChannelStep({
             <UIAlert variant="error" showIcon message={inlineError} />
           )}
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-              gap: 16,
-            }}
-          >
+          <div className={styles.primaryGrid}>
             <UIField
               label={t('train.scope.channelLabel', undefined, 'Channel')}
               required
@@ -214,7 +209,7 @@ export function ScopeChannelStep({
                 />
                 {suggestions.length > 0 && (
                   <UISpace size={6} wrap>
-                    <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+                    <UITypographyText type="secondary" className={styles.metaSm}>
                       {t('train.scope.suggestionsLabel', undefined, 'Suggested:')}
                     </UITypographyText>
                     {suggestions.map((suggestion) => (
@@ -247,19 +242,13 @@ export function ScopeChannelStep({
                     )}
                   </UITag>
                 ) : (
-                  <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+                  <UITypographyText type="secondary" className={styles.metaSm}>
                     {t('train.scope.advancedOptional', undefined, 'Optional')}
                   </UITypographyText>
                 ),
                 children: (
                   <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                        gap: 16,
-                      }}
-                    >
+                    <div className={styles.advancedGrid}>
                       <UIField
                         label={t('train.scope.commitLabel', undefined, 'Commit / ref SHA')}
                         htmlFor="train-commit-sha"
@@ -341,7 +330,7 @@ export function ScopeChannelStep({
             ]}
           />
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <div className={styles.actions}>
             <UIButton
               variant="primary"
               loading={createAction.isPending}
@@ -361,8 +350,8 @@ export function ScopeChannelStep({
             key: 'reconnect',
             label: t('train.scope.reconnectTitle', undefined, 'Resume an existing release'),
             children: (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
-                <div style={{ flex: '1 1 280px' }}>
+              <div className={styles.reconnectRow}>
+                <div className={styles.reconnectField}>
                   <UIField
                     label={t('train.scope.reconnectLabel', undefined, 'Release ID')}
                     htmlFor="train-reconnect-id"

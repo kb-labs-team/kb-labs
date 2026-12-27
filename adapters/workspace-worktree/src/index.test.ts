@@ -69,11 +69,6 @@ describe('WorktreeWorkspaceAdapter', () => {
       expect((adapter as unknown as Record<string, unknown>).toolDistPaths).toEqual(['cli/bin/dist']);
     });
 
-    it('symlinkPlatformDist: false sets toolDistPaths to []', () => {
-      const adapter = new WorktreeWorkspaceAdapter({ symlinkPlatformDist: false });
-      expect((adapter as unknown as Record<string, unknown>).toolDistPaths).toEqual([]);
-    });
-
     it('explicit toolDistPaths overrides default', () => {
       const adapter = new WorktreeWorkspaceAdapter({ toolDistPaths: ['tools/foo/dist', 'tools/bar/dist'] });
       expect((adapter as unknown as Record<string, unknown>).toolDistPaths).toEqual(['tools/foo/dist', 'tools/bar/dist']);

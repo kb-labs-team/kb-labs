@@ -13,22 +13,13 @@ import {
   type OverviewPayload,
 } from './types';
 import { StatusDot, type StatusTone } from './ui-primitives';
+import styles from './navigation-panel.module.css';
 
 const DESTINATION_ICONS: Record<string, string> = {
   'ops.overview': 'DashboardOutlined',
   'ops.containers': 'DeploymentUnitOutlined',
   'ops.backups': 'DatabaseOutlined',
   'ops.endpoints': 'GlobalOutlined',
-};
-
-const SECTION_LABEL_STYLE: React.CSSProperties = {
-  padding: '4px 10px',
-  fontSize: 11,
-  fontWeight: 500,
-  lineHeight: '18px',
-  letterSpacing: '0.04em',
-  textTransform: 'uppercase',
-  color: 'var(--text-tertiary)',
 };
 
 function hostTone(host: OverviewPayload['hosts'][number]): StatusTone {
@@ -77,17 +68,14 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
     if (destId === 'ops.overview') {
       if (openIncidents.length === 0) { return null; }
       return (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+        <span className={styles.metaRow}>
           <StatusDot
             tone={criticalIncidents > 0 ? 'error' : 'warn'}
             label={t('panel.openIncidents', { count: openIncidents.length }, `${openIncidents.length} open incidents`)}
           />
           <span
-            style={{
-              fontSize: 11,
-              fontVariantNumeric: 'tabular-nums',
-              color: criticalIncidents > 0 ? 'var(--error)' : 'var(--warning)',
-            }}
+            className={styles.metaText}
+            style={{ color: criticalIncidents > 0 ? 'var(--error)' : 'var(--warning)' }}
           >
             {openIncidents.length}
           </span>
@@ -98,12 +86,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
       const hasIssues = data.containers.unhealthy > 0 || data.containers.missing > 0;
       return (
         <span
-          style={{
-            fontSize: 11,
-            fontVariantNumeric: 'tabular-nums',
-            flexShrink: 0,
-            color: hasIssues ? 'var(--error)' : 'var(--text-tertiary)',
-          }}
+          className={styles.metaText}
+          style={{ color: hasIssues ? 'var(--error)' : 'var(--text-tertiary)' }}
         >
           {data.containers.healthy}/{data.containers.total}
         </span>
@@ -118,7 +102,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
             ? 'var(--warning)'
             : 'var(--text-tertiary)';
       return (
-        <span style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', flexShrink: 0, color }}>
+        <span className={styles.metaText} style={{ color }}>
           {Math.round(primaryBucket.quotaPct)}%
         </span>
       );
@@ -128,12 +112,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
       const hasFail = healthyEndpoints < totalEndpoints;
       return (
         <span
-          style={{
-            fontSize: 11,
-            fontVariantNumeric: 'tabular-nums',
-            flexShrink: 0,
-            color: hasFail ? 'var(--error)' : 'var(--text-tertiary)',
-          }}
+          className={styles.metaText}
+          style={{ color: hasFail ? 'var(--error)' : 'var(--text-tertiary)' }}
         >
           {healthyEndpoints}/{totalEndpoints}
         </span>
@@ -145,17 +125,9 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
   return (
     <nav
       aria-label={t('panel.navAriaLabel', undefined, 'Ops navigation')}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100%',
-        height: '100%',
-        minHeight: 0,
-        boxSizing: 'border-box',
-        paddingTop: 2,
-      }}
+      className={styles.nav}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      <div className={styles.destList}>
         {destinations.map((dest) => {
           const isActive =
             pathname === dest.path ||
@@ -171,43 +143,19 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
               onClick={() => navigate(dest.id)}
               onMouseEnter={() => setHoveredId(`nav:${dest.id}`)}
               onMouseLeave={() => setHoveredId(null)}
+              className={styles.destButton}
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                width: '100%',
-                height: 32,
-                padding: '0 10px',
-                border: 0,
-                borderRadius: 6,
                 background: isActive ? 'var(--bg-tertiary)' : isHovered ? 'var(--bg-hover)' : 'transparent',
                 color: isActive || isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: 13,
-                lineHeight: '20px',
                 fontWeight: isActive ? 500 : 400,
-                textAlign: 'left',
-                cursor: 'pointer',
-                transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
               }}
             >
               <UIIcon
                 name={iconName}
-                style={{
-                  fontSize: 15,
-                  width: 16,
-                  flexShrink: 0,
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                }}
+                className={styles.destIcon}
+                style={{ color: isActive ? 'var(--text-primary)' : 'var(--text-tertiary)' }}
               />
-              <span
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
+              <span className={styles.truncate}>
                 {dest.label}
               </span>
               {renderMeta(dest.id)}
@@ -218,11 +166,11 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
 
       {data && (
         <>
-          <div style={{ height: 1, background: 'var(--border-primary)', margin: '10px 4px' }} />
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'thin' }}>
+          <div className={styles.divider} />
+          <div className={styles.scrollArea}>
             {data.hosts.length > 0 && (
               <section aria-label={t('panel.hosts', undefined, 'Hosts')}>
-                <div style={SECTION_LABEL_STYLE}>{t('panel.hosts', undefined, 'Hosts')}</div>
+                <div className={styles.sectionLabel}>{t('panel.hosts', undefined, 'Hosts')}</div>
                 {data.hosts.map((host) => {
                   const key = `host:${host.hostId}`;
                   const isHovered = hoveredId === key;
@@ -236,21 +184,10 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                       onClick={() => navigate('ops.overview')}
                       onMouseEnter={() => setHoveredId(key)}
                       onMouseLeave={() => setHoveredId(null)}
+                      className={styles.subItemButton}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        width: '100%',
-                        height: 30,
-                        padding: '0 10px',
-                        border: 0,
-                        borderRadius: 6,
                         background: isHovered ? 'var(--bg-hover)' : 'transparent',
                         color: isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        fontSize: 13,
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
                       }}
                     >
                       <StatusDot
@@ -265,23 +202,13 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                       />
                       <span
                         title={host.hostname ? `${hostLabel} (${host.hostname})` : hostLabel}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
+                        className={styles.truncate}
                       >
                         {hostLabel}
                       </span>
                       <span
-                        style={{
-                          fontSize: 11,
-                          fontVariantNumeric: 'tabular-nums',
-                          flexShrink: 0,
-                          color: isErr ? 'var(--error)' : 'var(--text-tertiary)',
-                        }}
+                        className={styles.metaText}
+                        style={{ color: isErr ? 'var(--error)' : 'var(--text-tertiary)' }}
                       >
                         {isErr ? t('panel.errShort', undefined, 'err') : `${Math.round(host.memory.usedPct)}%`}
                       </span>
@@ -292,8 +219,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
             )}
 
             {data.buckets.length > 0 && (
-              <section aria-label={t('panel.storage', undefined, 'Storage')} style={{ marginTop: 12 }}>
-                <div style={SECTION_LABEL_STYLE}>{t('panel.storage', undefined, 'Storage')}</div>
+              <section aria-label={t('panel.storage', undefined, 'Storage')} className={styles.subSection}>
+                <div className={styles.sectionLabel}>{t('panel.storage', undefined, 'Storage')}</div>
                 {data.buckets.map((bucket) => {
                   const key = `bucket:${bucket.bucketId}`;
                   const isHovered = hoveredId === key;
@@ -311,43 +238,22 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                       onClick={() => navigate('ops.backups')}
                       onMouseEnter={() => setHoveredId(key)}
                       onMouseLeave={() => setHoveredId(null)}
+                      className={styles.subItemButton}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        width: '100%',
-                        height: 30,
-                        padding: '0 10px',
-                        border: 0,
-                        borderRadius: 6,
                         background: isHovered ? 'var(--bg-hover)' : 'transparent',
                         color: isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        fontSize: 13,
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
                       }}
                     >
                       <StatusDot tone={tone} label={`${bucketLabel} ${bucket.thresholdState}`} />
                       <span
                         title={bucketLabel}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
+                        className={styles.truncate}
                       >
                         {bucketLabel}
                       </span>
                       <span
-                        style={{
-                          fontSize: 11,
-                          fontVariantNumeric: 'tabular-nums',
-                          flexShrink: 0,
-                          color: 'var(--text-tertiary)',
-                        }}
+                        className={styles.metaText}
+                        style={{ color: 'var(--text-tertiary)' }}
                       >
                         {formatBytes(bucket.usedBytes)}
                       </span>
@@ -358,36 +264,24 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
             )}
 
             {openIncidents.length > 0 && (
-              <section aria-label={t('panel.attention', undefined, 'Attention')} style={{ marginTop: 12 }}>
-                <div style={SECTION_LABEL_STYLE}>{t('panel.attention', undefined, 'Attention')}</div>
+              <section aria-label={t('panel.attention', undefined, 'Attention')} className={styles.subSection}>
+                <div className={styles.sectionLabel}>{t('panel.attention', undefined, 'Attention')}</div>
                 <button
                   type="button"
                   onClick={() => navigate('ops.overview')}
                   onMouseEnter={() => setHoveredId('attention')}
                   onMouseLeave={() => setHoveredId(null)}
+                  className={styles.attentionButton}
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    height: 30,
-                    padding: '0 10px',
-                    border: 0,
-                    borderRadius: 6,
                     background: hoveredId === 'attention' ? 'var(--bg-hover)' : 'transparent',
                     color: criticalIncidents > 0 ? 'var(--error)' : 'var(--warning)',
-                    fontSize: 12,
-                    fontWeight: 500,
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    transition: 'background var(--motion-fast) var(--ease-out)',
                   }}
                 >
                   <StatusDot
                     tone={criticalIncidents > 0 ? 'error' : 'warn'}
                     label={t('panel.activeIncidentsAria', undefined, 'Active incidents')}
                   />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span className={styles.attentionLabel}>
                     {t(
                       'common.activeIncidents',
                       { count: openIncidents.length },
@@ -401,31 +295,12 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
         </>
       )}
 
-      {!data && <div style={{ flex: 1 }} />}
+      {!data && <div className={styles.spacer} />}
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          borderTop: '1px solid var(--border-primary)',
-          padding: '8px 6px 2px',
-          marginTop: 8,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            minWidth: 0,
-            fontSize: 12,
-            color: 'var(--text-secondary)',
-          }}
-        >
+      <div className={styles.footer}>
+        <div className={styles.status}>
           <StatusDot tone={overall.tone} label={overall.label} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span className={styles.statusText}>
             {overall.label}
             {data?.checkedAt ? ` · ${formatRelativeTime(data.checkedAt, t)}` : ''}
           </span>
@@ -436,9 +311,9 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
           aria-label={t('common.collectNow', undefined, 'Collect now')}
           title={t('common.collectNow', undefined, 'Collect now')}
           disabled={collectMutation.isLoading}
-          icon={<UIIcon name="SyncOutlined" spin={collectMutation.isLoading} style={{ fontSize: 13 }} />}
+          icon={<UIIcon name="SyncOutlined" spin={collectMutation.isLoading} className={styles.syncIcon} />}
           onClick={() => void onCollect()}
-          style={{ width: 26, height: 26, padding: 0, flexShrink: 0, color: 'var(--text-tertiary)' }}
+          className={styles.collectButton}
         />
       </div>
     </nav>

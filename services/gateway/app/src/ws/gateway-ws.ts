@@ -132,9 +132,19 @@ async function authenticateWsUpgrade(
   jwtConfig: JwtConfig,
   options?: GatewayWsOptions,
   hostRegistry?: HostRegistry,
+  wsOptions?: { allowQueryToken?: boolean },
 ): Promise<WsAuthResult> {
-  const bearer = extractBearerToken(req.headers.authorization);
+  let queryToken: string | undefined;
+  if (wsOptions?.allowQueryToken) {
+    try {
+      queryToken = new URL(req.url ?? '/', 'http://localhost').searchParams.get('access_token')?.trim() || undefined;
+    } catch {
+      return { kind: 'unauthorized' };
+    }
+  }
   const cookieToken = parseCookieValue(req.headers.cookie, COOKIE_ACCESS);
+  // Match clients/ws-handler precedence: Authorization > cookie > query token.
+  const bearer = extractBearerToken(req.headers.authorization) ?? (cookieToken ? undefined : queryToken);
   const userAuth = options?.userAuth;
   const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
 
@@ -545,22 +555,81 @@ export function attachGatewayWs(
     }
 
     if (GATEWAY_WS_PATHS.has(pathname)) {
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        const handlerPromise =
-          pathname === '/hosts/connect' ? hostsHandler(ws, req) : clientsHandler(ws, req);
-        handlerPromise.catch((err) => {
-          logger.error(
-            'Unhandled WS handler error',
-            err instanceof Error ? err : new Error(String(err)),
-            { pathname },
-          );
-          try {
-            ws.close(1011, 'Internal error');
-          } catch {
-            /* already closed */
-          }
+      const upgradeToGatewayWs = (): void => {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          const handlerPromise =
+            pathname === '/hosts/connect' ? hostsHandler(ws, req) : clientsHandler(ws, req);
+          handlerPromise.catch((err) => {
+            logger.error(
+              'Unhandled WS handler error',
+              err instanceof Error ? err : new Error(String(err)),
+              { pathname },
+            );
+            try {
+              ws.close(1011, 'Internal error');
+            } catch {
+              /* already closed */
+            }
+          });
         });
-      });
+      };
+
+      // audit: F-GW-05 — enforce pre-101 upgrade auth on /clients/connect in secured mode.
+      if (pathname === '/clients/connect' && options?.authEnabled === true) {
+        if (hasDuplicateAuthorizationHeader(req.rawHeaders)) {
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        if (req.headers.origin !== undefined) {
+          const trustedOrigin = isTrustedGatewayOrigin(
+            {
+              origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+              host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+              peerAddress: req.socket?.remoteAddress,
+              localPort: req.socket?.localPort,
+            },
+            { authEnabled: true, publicUrl: options.publicUrl },
+          );
+          if (!trustedOrigin) {
+            socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+            return;
+          }
+        }
+        authenticateWsUpgrade(req, cache, jwtConfig, options, hostRegistry, {
+          allowQueryToken: true,
+        })
+          .then((result) => {
+            if (socket.destroyed) {
+              return;
+            }
+            if (result.kind === 'forbidden') {
+              socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+              return;
+            }
+            if (result.kind !== 'ok') {
+              socket.end(
+                'HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+              );
+              return;
+            }
+            upgradeToGatewayWs();
+          })
+          .catch((err) => {
+            logger.error(
+              'WS upgrade auth error',
+              err instanceof Error ? err : new Error(String(err)),
+              { pathname },
+            );
+            if (!socket.destroyed) {
+              socket.end(
+                'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+              );
+            }
+          });
+        return;
+      }
+
+      upgradeToGatewayWs();
       return;
     }
 

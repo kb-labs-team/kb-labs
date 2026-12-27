@@ -13,6 +13,7 @@ import {
 } from '@kb-labs/studio-ui-kit';
 import { usePlatformHealth } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
+import styles from './PlatformStatusWidget.module.css';
 
 export function PlatformStatusWidget() {
   const { t } = useLocale();
@@ -29,11 +30,11 @@ export function PlatformStatusWidget() {
   const registryDegraded = Boolean(registry?.partial || registry?.stale);
 
   const title = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <div className={styles.titleRow}>
       <UIIcon name="dashboard" />
       <span>{t('dashboard.platformStatus.title', undefined, 'Platform Status')}</span>
       {data && (
-        <UITag color={statusColor} style={{ marginLeft: 4 }}>
+        <UITag color={statusColor} className={styles.statusTag}>
           {statusLabel}
         </UITag>
       )}
@@ -41,7 +42,7 @@ export function PlatformStatusWidget() {
   );
 
   return (
-    <UICard title={title} style={{ height: '100%' }}>
+    <UICard title={title} className={styles.card}>
       {isLoading ? (
         <UISkeleton active lines={4} />
       ) : !data ? (
@@ -50,7 +51,7 @@ export function PlatformStatusWidget() {
           description={t('dashboard.platformStatus.empty', undefined, 'Platform health unavailable')}
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className={styles.stack}>
           {registry && (
             <UIRow gutter={[16, 16]}>
               <UICol span={8}>
@@ -93,43 +94,21 @@ export function PlatformStatusWidget() {
 
           {failedComponents.length > 0 && (
             <div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                <UIIcon name="bug" style={{ marginRight: 4 }} />
+              <div className={styles.errorsHeading}>
+                <UIIcon name="bug" className={styles.errorsIcon} />
                 {t('dashboard.platformStatus.loadErrors', undefined, 'Plugin load errors')}
               </div>
               {failedComponents.map(c => (
-                <div
-                  key={c.id}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: 6,
-                    background: 'var(--error-bg, rgba(255,77,79,0.06))',
-                    marginBottom: 6,
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ fontWeight: 500, color: 'var(--text-primary)', marginBottom: 2 }}>
-                    {c.id}
-                  </div>
-                  <div style={{ color: 'var(--error)', wordBreak: 'break-all' }}>
-                    {c.lastError}
-                  </div>
+                <div key={c.id} className={styles.errorCard}>
+                  <div className={styles.errorTitle}>{c.id}</div>
+                  <div className={styles.errorMessage}>{c.lastError}</div>
                 </div>
               ))}
             </div>
           )}
 
           {!registryDegraded && failedComponents.length === 0 && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                color: 'var(--success)',
-                fontSize: 13,
-                padding: '8px 0',
-              }}
-            >
+            <div className={styles.healthyRow}>
               <UIIcon name="check-circle" color="success" />
               <span>{t('dashboard.platformStatus.allOperational', undefined, 'All systems operational')}</span>
             </div>

@@ -6,6 +6,7 @@
 import * as React from 'react';
 import { UITitle, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { ReactNode } from 'react';
+import styles from './page-header.module.css';
 
 export interface PageHeaderProps {
   title: string;
@@ -25,24 +26,23 @@ export function PageHeader({
   style,
 }: PageHeaderProps): React.ReactElement {
   return (
-    <div className={className} style={{ marginBottom: '24px', ...style }}>
-      {breadcrumbs && <div style={{ marginBottom: '12px' }}>{breadcrumbs}</div>}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <UITitle level={1} className="typo-page-title" style={{ margin: 0, marginBottom: description ? '8px' : 0, color: 'var(--text-primary)' }}>
+    <div className={className ? `${styles.header} ${className}` : styles.header} style={style}>
+      {breadcrumbs && <div className={styles.breadcrumbs}>{breadcrumbs}</div>}
+      <div className={styles.row}>
+        <div className={styles.titleBlock}>
+          <UITitle
+            level={1}
+            className={`typo-page-title ${description ? styles.titleWithDescription : styles.title}`}
+          >
             {title}
           </UITitle>
           {description && (
-            <UITypographyText className="typo-description" style={{ color: 'var(--text-secondary)', display: 'block' }}>
+            <UITypographyText className={`typo-description ${styles.description}`}>
               {description}
             </UITypographyText>
           )}
         </div>
-        {actions && (
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            {actions}
-          </div>
-        )}
+        {actions && <div className={styles.actions}>{actions}</div>}
       </div>
     </div>
   );

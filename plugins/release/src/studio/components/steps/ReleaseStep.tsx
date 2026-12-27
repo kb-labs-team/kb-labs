@@ -36,6 +36,7 @@ import type {
   ResetPlanResponse,
 } from '../../../contracts/index.js';
 import { formatReleaseDuration } from '../release-ui-logic';
+import styles from './ReleaseStep.module.css';
 
 type CheckStatus = 'pending' | 'running' | 'success' | 'error';
 
@@ -211,7 +212,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
           extra={[
             <UIButton
               key="rollback"
-              icon={<UIIcon name="RollbackOutlined" />}
+              icon={<UIIcon name="undo-2" />}
               loading={rollbackLoading || rollbackAction.isPending}
               danger
               onClick={() => setRollbackOpen(true)}
@@ -244,7 +245,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
             {anyCheckFailed && <UIBadge variant="error">{t('release.checks.failed', undefined, 'Failed')}</UIBadge>}
           </UISpace>
         }
-        style={{ marginBottom: 16 }}
+        className={styles.checksCard}
       >
         <UISpace direction="vertical" style={{ width: '100%' }} size="middle">
           {checksConfigLoading && checks.length === 0 && <UISkeleton active lines={4} title={false} />}
@@ -254,14 +255,12 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
           {checks.map((check) => (
             <div
               key={check.id}
+              className={styles.checkItem}
               style={{
-                padding: '10px 12px',
-                borderRadius: 8,
-                background: 'var(--bg-tertiary)',
                 border: `1px solid ${check.status === 'error' ? 'var(--status-error-border, var(--border-primary))' : check.status === 'success' ? 'var(--status-success-border, var(--border-primary))' : 'var(--border-hairline, var(--border-primary))'}`,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div className={styles.checkHeader}>
                 <UISpace>
                   {getCheckStatusIcon(check.status)}
                   <div>
@@ -270,12 +269,15 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
                       {check.optional && <UITag>{t('release.checks.optional', undefined, 'optional')}</UITag>}
                     </UISpace>
                     {check.error && (
-                      <div style={{ marginTop: 4 }}>
-                        <pre style={{
-                          margin: 0, padding: '8px 12px', fontSize: 11, lineHeight: 1.5,
-                          color: token.colorError, background: token.colorErrorBg, borderRadius: token.borderRadiusSM,
-                          maxHeight: 200, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
-                        }}>
+                      <div className={styles.checkErrorWrap}>
+                        <pre
+                          className={styles.checkErrorPre}
+                          style={{
+                            color: token.colorError,
+                            background: token.colorErrorBg,
+                            borderRadius: token.borderRadiusSM,
+                          }}
+                        >
                           {check.error}
                         </pre>
                       </div>
@@ -286,7 +288,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               </div>
             </div>
           ))}
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className={styles.checkActions}>
             <UIButton
               variant="primary"
               icon={<UIIcon name="BuildOutlined" />}
@@ -310,7 +312,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
             description={t('release.publish.checksFirstDesc', undefined, 'All checks must pass before you can publish to npm.')}
             variant="info"
             showIcon
-            style={{ marginBottom: 16 }}
+            className={styles.publishAlert}
           />
         )}
         {releaseError && (
@@ -321,7 +323,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
             showIcon
             closable
             onClose={() => setReleaseError(null)}
-            style={{ marginBottom: 16 }}
+            className={styles.publishAlert}
           />
         )}
         <UISpace direction="vertical" style={{ width: '100%' }} size="middle">
@@ -335,10 +337,10 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
                 children: (
                   <div>
                     {planData.plan.packages.map((pkg) => (
-                      <div key={pkg.name} style={{ marginBottom: 4 }}>
+                      <div key={pkg.name} className={styles.summaryRow}>
                         <UITypographyText code>{pkg.name}</UITypographyText>
                         <UITypographyText type="secondary"> {pkg.currentVersion} → </UITypographyText>
-                        <UITypographyText strong style={{ color: 'var(--success-text)' }}>{pkg.nextVersion}</UITypographyText>
+                        <UITypographyText strong className={styles.nextVersion}>{pkg.nextVersion}</UITypographyText>
                       </div>
                     ))}
                   </div>
@@ -346,13 +348,13 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               }]}
             />
           )}
-          <UIDivider style={{ margin: '8px 0' }} />
+          <UIDivider className={styles.divider} />
           <div>
-            <UITypographyText strong style={{ display: 'block', marginBottom: 8 }}>
+            <UITypographyText strong className={styles.otpLabel}>
               {t('release.publish.otpLabel', undefined, 'npm One-Time Password (OTP)')}{' '}
               <UITypographyText type="secondary" style={{ fontWeight: 'normal' }}>{t('release.publish.otpOptional', undefined, '— optional')}</UITypographyText>
             </UITypographyText>
-            <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.otpHint}>
               {t('release.publish.otpHint', undefined, 'Required only if your npm account uses 2FA. Leave empty to publish via NPM_TOKEN.')}
             </UITypographyText>
             <UIInput
@@ -361,17 +363,17 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               value={otp}
               onChange={(value) => { setOtp(value.replace(/\D/g, '').slice(0, 6)); setOtpError(''); }}
               maxLength={6}
-              style={{ width: 200, fontSize: 18, letterSpacing: 8 }}
+              className={styles.otpInput}
               status={otpError ? 'error' : undefined}
               disabled={!allChecksPassed || releaseStarted}
             />
             {otpError && (
-              <UITypographyText type="danger" style={{ display: 'block', marginTop: 4, fontSize: 12 }}>
+              <UITypographyText type="danger" className={styles.otpError}>
                 {otpError}
               </UITypographyText>
             )}
           </div>
-          <UIDivider style={{ margin: '8px 0' }} />
+          <UIDivider className={styles.divider} />
           <UIButton
             variant="primary"
             size="large"
@@ -383,7 +385,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
           >
             {t('release.publish.button', undefined, 'Publish to npm')}
           </UIButton>
-          <UITypographyText type="secondary" style={{ textAlign: 'center', display: 'block', fontSize: 12 }}>
+          <UITypographyText type="secondary" className={styles.footerHint}>
             {t('release.publish.footerHint', undefined, 'This action will publish packages to the npm registry')}
           </UITypographyText>
         </UISpace>

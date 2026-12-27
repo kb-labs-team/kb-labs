@@ -1,5 +1,6 @@
-import { UITable, UISpace, UICard, UIText, UITag, UITitle, useUITheme, type UITableColumn } from '@kb-labs/studio-ui-kit';
+import { UITable, UISpace, UICard, UIText, UITag, UITitle, type UITableColumn } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
+import styles from './cli-commands-table.module.css';
 
 interface CLICommandsTableProps {
   commands: any[];
@@ -7,7 +8,6 @@ interface CLICommandsTableProps {
 
 export function CLICommandsTable({ commands }: CLICommandsTableProps) {
   const { t } = useLocale();
-  const { token } = useUITheme();
 
   const columns: UITableColumn<any>[] = [
     {
@@ -16,7 +16,7 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
       key: 'path',
       width: '28%',
       render: (path: string) => (
-        <UIText weight="semibold" style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+        <UIText weight="semibold" className={styles.commandPath}>
           {path}
         </UIText>
       ),
@@ -26,7 +26,7 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
       dataIndex: 'describe',
       key: 'describe',
       render: (desc) => (
-        <UIText style={{ fontSize: 12.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+        <UIText className={styles.description}>
           {typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'}
         </UIText>
       ),
@@ -45,7 +45,7 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
         return (
           <UISpace wrap size={4}>
             {visible.map((flag: any) => (
-              <UITag key={flag.name} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <UITag key={flag.name} className={styles.flagTag}>
                 --{flag.name}
                 {flag.required && <UIText color="error">*</UIText>}
               </UITag>
@@ -70,8 +70,8 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
         scroll={{}}
         pagination={false}
         mobileCardRender={(record: any) => (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <UIText weight="semibold" style={{ fontFamily: token.fontFamilyCode, fontSize: 13 }}>{record.path}</UIText>
+          <div className={styles.mobileCard}>
+            <UIText weight="semibold" className={styles.mobileCommandPath}>{record.path}</UIText>
             {record.describe && (
               <UIText variant="body-sm" color="secondary">{typeof record.describe === 'string' ? record.describe : JSON.stringify(record.describe)}</UIText>
             )}
@@ -90,20 +90,20 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
           rowExpandable: (record) => Boolean((record.flags && record.flags.length > 0) || record.handler),
           expandedRowRender: (record) =>
             (record.flags && record.flags.length > 0) || record.handler ? (
-              <div style={{ margin: 0, paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className={styles.expanded}>
                 {record.handler && (
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  <div className={styles.handlerRow}>
                     <strong>{t('plugins.common.handler', undefined, 'Handler')}: </strong>
-                    <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere' }}>{record.handler}</UIText>
+                    <UIText className={styles.handlerCode}>{record.handler}</UIText>
                   </div>
                 )}
                 {record.flags && record.flags.length > 0 && (
                   <div>
                     <UITitle level={5}>{t('plugins.common.flags', undefined, 'Flags')}</UITitle>
                     {record.flags.map((flag: any) => (
-                      <div key={flag.name} style={{ marginBottom: 8 }}>
+                      <div key={flag.name} className={styles.flagRow}>
                         <UISpace wrap size={6}>
-                          <UIText style={{ fontFamily: token.fontFamilyCode }}>
+                          <UIText className={styles.mono}>
                             --{flag.name}
                           </UIText>
                           {flag.alias && <UIText color="secondary">(-{flag.alias})</UIText>}

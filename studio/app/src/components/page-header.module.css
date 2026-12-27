@@ -1,0 +1,42 @@
+.header {
+  margin-bottom: 24px;
+}
+
+.breadcrumbs {
+  margin-bottom: 12px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.titleBlock {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.titleWithDescription {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+}
+
+.description {
+  color: var(--text-secondary);
+  display: block;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}

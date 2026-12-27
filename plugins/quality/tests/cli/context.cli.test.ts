@@ -1,41 +1,27 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  scanWorkspace: vi.fn(),
-  buildPackageMap: vi.fn(),
-  useConfig: vi.fn(),
-}));
-
-vi.mock('../../src/core/index.js', () => ({
-  scanWorkspace: mocks.scanWorkspace,
-  buildPackageMap: mocks.buildPackageMap,
-}));
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return { ...actual, useConfig: mocks.useConfig };
-});
-
 import contextCmd from '../../src/cli/commands/context.js';
+import { createTempWorkspace, type TempWorkspace } from '../helpers/temp-workspace.js';
 
-const pkgCore = { name: '@kb-labs/core', layer: 0, dir: '/project/core/a', deps: [], devDeps: [] };
-const pkgApp = { name: '@kb-labs/app', layer: 3, dir: '/project/plugins/app', deps: ['@kb-labs/core'], devDeps: [] };
+let ws: TempWorkspace | undefined;
 
-beforeEach(() => {
-  vi.resetAllMocks();
-  mocks.useConfig.mockResolvedValue(undefined);
-  mocks.scanWorkspace.mockReturnValue([pkgCore, pkgApp]);
-  mocks.buildPackageMap.mockReturnValue(new Map([
-    [pkgCore.name, pkgCore],
-    [pkgApp.name, pkgApp],
-  ]));
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
 
 describe('quality:context', () => {
   it('returns workspace layer summary when no package is given', async () => {
+    ws = createTempWorkspace('kb-quality-context-summary-');
+    ws.addPackage({ relDir: 'core/a', name: '@kb-labs/core' });
+    ws.addPackage({
+      relDir: 'plugins/app/main',
+      name: '@kb-labs/app',
+      dependencies: { '@kb-labs/core': 'workspace:*' },
+    });
+
     const res = await contextCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { json: true } }),
     );
     expect(res).toEqual({
@@ -48,8 +34,16 @@ describe('quality:context', () => {
   });
 
   it('computes coupling and dependents for a package and rejects unknown package names', async () => {
+    ws = createTempWorkspace('kb-quality-context-pkg-');
+    ws.addPackage({ relDir: 'core/a', name: '@kb-labs/core' });
+    ws.addPackage({
+      relDir: 'plugins/app/main',
+      name: '@kb-labs/app',
+      dependencies: { '@kb-labs/core': 'workspace:*' },
+    });
+
     const ctxRes = await contextCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { package: '@kb-labs/core', json: true } }),
     );
     expect(ctxRes).toMatchObject({
@@ -62,7 +56,7 @@ describe('quality:context', () => {
     });
 
     const errRes = await contextCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { package: '@kb-labs/missing' } }),
     );
     expect(errRes).toMatchObject({

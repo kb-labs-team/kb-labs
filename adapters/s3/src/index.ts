@@ -106,7 +106,7 @@ export class S3StorageAdapter implements IStorage {
    * Non-fatal — if bucket creation fails (e.g. already exists), proceeds anyway.
    */
   private async ensureBucket(): Promise<void> {
-    if (this.bucketEnsured) return;
+    if (this.bucketEnsured) {return;}
     this.bucketEnsured = true;
 
     try {
@@ -127,10 +127,10 @@ export class S3StorageAdapter implements IStorage {
       const result = await this.client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: path }),
       );
-      if (!result.Body) return null;
+      if (!result.Body) {return null;}
       return streamToBuffer(result.Body as NodeJS.ReadableStream);
     } catch (err: unknown) {
-      if (isNotFoundError(err)) return null;
+      if (isNotFoundError(err)) {return null;}
       throw err;
     }
   }
@@ -196,7 +196,7 @@ export class S3StorageAdapter implements IStorage {
       );
 
       for (const obj of result.Contents ?? []) {
-        if (obj.Key) keys.push(obj.Key);
+        if (obj.Key) {keys.push(obj.Key);}
       }
 
       continuationToken = result.IsTruncated ? result.NextContinuationToken : undefined;
@@ -213,7 +213,7 @@ export class S3StorageAdapter implements IStorage {
       );
       return true;
     } catch (err: unknown) {
-      if (isNotFoundError(err)) return false;
+      if (isNotFoundError(err)) {return false;}
       throw err;
     }
   }
@@ -224,14 +224,14 @@ export class S3StorageAdapter implements IStorage {
       const result = await this.client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: path }),
       );
-      if (!result.Body) return null;
+      if (!result.Body) {return null;}
       // AWS SDK v3 Body may be a web ReadableStream — convert to Node.js Readable
       const body = result.Body;
-      if (body instanceof Readable) return body;
+      if (body instanceof Readable) {return body;}
       // Web Streams API → Node.js Readable (Node 18+)
       return Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]);
     } catch (err: unknown) {
-      if (isNotFoundError(err)) return null;
+      if (isNotFoundError(err)) {return null;}
       throw err;
     }
   }
@@ -256,7 +256,7 @@ export class S3StorageAdapter implements IStorage {
         etag: result.ETag,
       };
     } catch (err: unknown) {
-      if (isNotFoundError(err)) return null;
+      if (isNotFoundError(err)) {return null;}
       throw err;
     }
   }
@@ -297,7 +297,7 @@ export class S3StorageAdapter implements IStorage {
  * Check if an S3 error indicates a conditional write conflict (object already exists).
  */
 function isConditionalConflictError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
+  if (!err || typeof err !== "object") {return false;}
   const typed = err as {
     name?: string;
     Code?: string;
@@ -317,7 +317,7 @@ function isConditionalConflictError(err: unknown): boolean {
  * Check if an S3 error indicates the object/bucket was not found.
  */
 function isNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
+  if (!err || typeof err !== "object") {return false;}
   const code = (err as { name?: string; $metadata?: { httpStatusCode?: number } }).name;
   const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
   return (

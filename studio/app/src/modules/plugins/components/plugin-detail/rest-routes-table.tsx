@@ -1,5 +1,6 @@
-import { UITable, UICard, UIText, UITag, UITitle, useUITheme, type UITableColumn, type UITagVariant } from '@kb-labs/studio-ui-kit';
+import { UITable, UICard, UIText, UITag, UITitle, type UITableColumn, type UITagVariant } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
+import styles from './rest-routes-table.module.css';
 
 interface RestRoutesTableProps {
   routes: any[];
@@ -9,7 +10,6 @@ interface RestRoutesTableProps {
 
 export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTableProps) {
   const { locale, t } = useLocale();
-  const { token } = useUITheme();
 
   // Combine API base path with plugin base path, avoiding duplicate /v1
   const fullBasePath =
@@ -42,7 +42,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       key: 'path',
       width: '38%',
       render: (path) => (
-        <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+        <UIText className={styles.routePath}>
           {fullBasePath}
           {path}
         </UIText>
@@ -53,7 +53,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       dataIndex: 'description',
       key: 'description',
       render: (desc) => (
-        <UIText style={{ fontSize: 12.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+        <UIText className={styles.description}>
           {typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'}
         </UIText>
       ),
@@ -79,22 +79,9 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
   return (
     <UICard styles={{ body: { padding: 0 } }}>
       {fullBasePath && (
-        <div
-          style={{
-            padding: '10px 16px',
-            borderBottom: '1px solid var(--border-hairline, var(--border-primary))',
-            fontSize: 12.5,
-            color: 'var(--text-secondary)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-          }}
-        >
+        <div className={styles.basePathBar}>
           <span>{t('plugins.capabilities.basePath', undefined, 'Base path')}</span>
-          <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12.5 }}>
-            {fullBasePath}
-          </UIText>
+          <UIText className={styles.basePathCode}>{fullBasePath}</UIText>
         </div>
       )}
       <UITable
@@ -106,10 +93,10 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
         scroll={{}}
         pagination={false}
         mobileCardRender={(record: any) => (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className={styles.mobileCard}>
+            <div className={styles.mobileHeader}>
               <UITag variant={record.method === 'GET' ? 'success' : record.method === 'POST' ? 'info' : record.method === 'DELETE' ? 'error' : 'warning'}>{record.method}</UITag>
-              <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12.5, overflowWrap: 'anywhere' }}>{fullBasePath}{record.path}</UIText>
+              <UIText className={styles.mobileRoutePath}>{fullBasePath}{record.path}</UIText>
             </div>
             {record.description && (
               <UIText variant="body-sm" color="secondary">{typeof record.description === 'string' ? record.description : JSON.stringify(record.description)}</UIText>
@@ -130,13 +117,13 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
             }
 
             return (
-              <div style={{ margin: 0, paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className={styles.expanded}>
                 {(hasHandler || hasTimeout) && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 20px', fontSize: 12, color: 'var(--text-secondary)' }}>
+                  <div className={styles.metaRow}>
                     {hasHandler && (
                       <span>
                         <strong>{t('plugins.common.handler', undefined, 'Handler')}: </strong>
-                        <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12, overflowWrap: 'anywhere' }}>{record.handler}</UIText>
+                        <UIText className={styles.handlerCode}>{record.handler}</UIText>
                       </span>
                     )}
                     {hasTimeout && (
@@ -152,7 +139,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                     <UITitle level={5}>
                       {record.method === 'GET' ? t('plugins.capabilities.queryParameters', undefined, 'Query Parameters') : t('plugins.capabilities.requestBody', undefined, 'Request Body')}
                     </UITitle>
-                    <UIText style={{ fontFamily: token.fontFamilyCode, overflowWrap: 'anywhere' }}>
+                    <UIText className={styles.schemaRef}>
                       {formatSchemaRef(record.input)}
                     </UIText>
                   </div>
@@ -160,7 +147,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                 {hasOutput && (
                   <div>
                     <UITitle level={5}>{t('plugins.capabilities.response', undefined, 'Response')}</UITitle>
-                    <UIText style={{ fontFamily: token.fontFamilyCode, overflowWrap: 'anywhere' }}>
+                    <UIText className={styles.schemaRef}>
                       {formatSchemaRef(record.output)}
                     </UIText>
                   </div>
@@ -169,7 +156,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                   <div>
                     <UITitle level={5}>{t('plugins.capabilities.errorResponses', undefined, 'Error Responses')}</UITitle>
                     {record.errors.map((error: any, idx: number) => (
-                      <div key={idx} style={{ marginBottom: 8 }}>
+                      <div key={idx} className={styles.errorRow}>
                         <UITag variant="error">{error.code}</UITag>
                         <UIText>{error.message || '--'}</UIText>
                       </div>

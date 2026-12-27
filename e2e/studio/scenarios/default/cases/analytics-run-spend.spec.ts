@@ -1,24 +1,33 @@
 import { test, expect } from '@playwright/test';
-import { openInstalledStudio, readStudioRegistry } from '../../installed-studio';
+import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
+import { openInstalledStudio } from '../../installed-studio';
 
-test('AI spend filters by run and separates usage categories @S-370.4', async ({ page, request }) => {
-  const plugins = await readStudioRegistry(request);
-  test.skip(!plugins.some(p => p.pluginId === '@kb-labs/analytics' || p.pluginId === 'analytics'), 'Analytics is not installed');
-  const requests: string[] = [];
-  await page.route(/\/plugins\/analytics\/report/, route => {
-    const url = new URL(route.request().url());
-    requests.push(url.href);
-    const runId = url.searchParams.get('runId');
-    const totals = { calls: 1, priced: 0, tokens: 12, usd: null };
-    return route.fulfill({ json: {
-      schema: 'kb.llm-report/v1', from: '2026-12-01', to: '2026-12-15', days: 15,
-      current: totals, previous: { calls: 0, priced: 0, tokens: 0, usd: null },
-      daily: [], models: [], changeUsd: null,
-      runId, categories: runId ? [{ category: 'safety', ...totals }] : [],
-    } });
+test('AI spend filters by run and separates usage categories @S-370.4', async ({ page }) => {
+  const projectId = process.env.KB_ANALYTICS_PLUGIN_PROJECT;
+  const runId = process.env.KB_STUDIO_DIAGNOSTIC_RUN_ID;
+  test.skip(!projectId || !runId, 'Requires a registered analytics project and seeded workflow run');
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId!);
+  const reportResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === projectServicePath(projectId!, 'rest', 'plugins/analytics/report')
+      && url.searchParams.get('runId') === runId;
   });
-  await openInstalledStudio(page, '/p/analytics/llm?runId=run-1');
-  await expect(page.getByRole('textbox', { name: 'Run ID' })).toHaveValue('run-1');
-  await expect(page.getByText('Safety checks', { exact: true })).toBeVisible();
-  expect(requests.some(url => new URL(url).searchParams.get('runId') === 'run-1')).toBe(true);
+  await openInstalledStudio(page, `/p/analytics/llm?runId=${encodeURIComponent(runId!)}`);
+  await expect(page.getByRole('textbox', { name: 'Run ID' })).toHaveValue(runId!);
+  const response = await reportResponse;
+  expect(response.status()).toBe(200);
+  const { data } = await response.json() as { data: {
+    runId: string;
+    current: { calls: number };
+    categories: Array<{ category: string; calls: number; tokens: number | null; priced: number }>;
+  } };
+  expect(data.runId).toBe(runId);
+  expect(data.categories.reduce((total, row) => total + row.calls, 0)).toBe(data.current.calls);
+  const labels = { main: 'Main execution', child: 'Child tasks', safety: 'Safety checks', compaction: 'Compaction', unknown: 'Unattributed' };
+  for (const [category, label] of Object.entries(labels)) {
+    const row = data.categories.find(item => item.category === category);
+    const line = page.getByText(label, { exact: true }).locator('..');
+    await expect(line).toContainText(row ? `${row.tokens ?? 'Unknown'} recorded tokens` : 'No recorded calls');
+    if (row && row.priced < row.calls) await expect(line).toContainText('partial or unknown pricing');
+  }
 });

@@ -10,6 +10,7 @@ import { ChangelogStep } from './steps/ChangelogStep';
 import { PreviewStep } from './steps/PreviewStep';
 import { ReleaseStep } from './steps/ReleaseStep';
 import type { ResetPlanRequest, ResetPlanResponse } from '../../contracts/index.js';
+import styles from './ReleaseStepper.module.css';
 
 type StepKey = 'plan' | 'changelog' | 'preview' | 'release';
 
@@ -115,18 +116,11 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
 
   return (
     <div>
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '8px 12px',
-        marginBottom: 16,
-        paddingBottom: 8,
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
-      }}
+      <div
+        className={styles.header}
+        style={{ borderBottom: `1px solid ${token.colorBorderSecondary}` }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13 }}>
+        <div className={styles.steps}>
           {steps.map((step, index) => {
             const isCurrent = index === currentStep;
             const isDone = index < currentStep;
@@ -148,7 +142,7 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
             );
           })}
         </div>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div className={styles.navActions}>
           <UIButton variant="text" onClick={handlePrev} disabled={currentStep === 0} size="small">
             {t('stepper.back', undefined, 'Back')}
           </UIButton>

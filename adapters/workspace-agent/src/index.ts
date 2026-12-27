@@ -25,7 +25,7 @@
  */
 
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
-import { join, dirname, resolve, relative, isAbsolute, sep } from 'node:path';
+import { dirname, resolve, relative, isAbsolute, sep } from 'node:path';
 import { resolveRuntimeStatePath } from '@kb-labs/sdk/adapters';
 import { getHostServiceAddress } from '@kb-labs/sdk';
 import { randomUUID } from 'node:crypto';
