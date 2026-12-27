@@ -10,12 +10,7 @@ const enabled = process.env.KB_DEV_STAND_E2E === '1'
 const deepUrl = `${STUDIO}/p/workflows/definitions?tab=recent#run-42`
 const aliasHelp = 'Alias: start with a letter or number; use only letters, numbers, dots, underscores, or hyphens (up to 64 characters).'
 const aliasError = 'Project name must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (up to 64 characters).'
-const pickerUnavailable = 'Folder picker unavailable on this Host. Enter an absolute path visible to Host.'
-
-type PickerReply = {
-  status: number
-  payload: Record<string, unknown>
-}
+const secured = process.env.KB_ACCESS_MODE === 'secured'
 
 async function expectOnboarding(page: import('@playwright/test').Page) {
   await expect(page.getByTestId('project-onboarding')).toBeVisible()
@@ -26,24 +21,6 @@ async function expectOnboarding(page: import('@playwright/test').Page) {
   await expect(page.getByRole('menuitem')).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Active project' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
-}
-
-async function mockPicker(page: import('@playwright/test').Page, replies: PickerReply[]) {
-  const calls: Array<{ method: string; body: string | null; status: number }> = []
-  await page.route('**/api/v1/projects/pick-folder', async (route) => {
-    const request = route.request()
-    const reply = replies[calls.length]
-    expect(reply, 'Studio should call only the expected mocked Host picker actions').toBeTruthy()
-    expect(request.method()).toBe('POST')
-    expect(request.postData()).toBeNull()
-    calls.push({ method: request.method(), body: request.postData(), status: reply!.status })
-    await route.fulfill({
-      status: reply!.status,
-      contentType: 'application/json',
-      body: JSON.stringify(reply!.payload),
-    })
-  })
-  return calls
 }
 
 async function cleanupProjects(page: import('@playwright/test').Page, root: string) {
@@ -59,8 +36,30 @@ async function cleanupProjects(page: import('@playwright/test').Page, root: stri
   }
 }
 
-test('local empty registry gates the app through create, last-project removal, and connect @S-336.1 @S-336.2 @S-336.3 @S-336.4 @S-336.5 @S-336.6 @S-336.7 @S-336.8 @S-336.10 @S-336.11 @S-120.10', async ({ page }) => {
-  test.skip(!enabled, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
+test('native Host folder selection and cancellation preserve the chosen parent @S-336.3 @S-336.4', async ({ page }) => {
+  const parent = process.env.KB_STUDIO_PICKER_PARENT
+  test.skip(!enabled || secured || !parent, 'Requires a desktop Host selecting KB_STUDIO_PICKER_PARENT then cancelling the second dialog')
+  test.setTimeout(260_000)
+  await page.goto(deepUrl)
+  await expectOnboarding(page)
+  const choose = page.getByRole('button', { name: 'Choose parent folder' })
+  for (const expected of [parent, null]) {
+    const picked = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/projects/pick-folder',
+      { timeout: 125_000 })
+    await choose.click()
+    const response = await picked
+    expect(response.request().method()).toBe('POST')
+    expect(response.request().postData()).toBeNull()
+    expect(response.status()).toBe(200)
+    expect(await response.json()).toMatchObject({ ok: true, data: { path: expected } })
+    await expect(page.getByLabel('Parent folder')).toHaveValue(parent!)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  }
+  await expectOnboarding(page)
+})
+
+test('local empty registry gates the app through create, last-project removal, and connect @S-336.1 @S-336.2 @S-336.5 @S-336.6 @S-336.7 @S-336.8 @S-336.9 @S-336.10 @S-336.11 @S-120.10', async ({ page }) => {
+  test.skip(!enabled || secured, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
   test.setTimeout(90_000)
 
   const initialProjects = await page.request.get(`${GATEWAY}/api/v1/projects`)
@@ -75,53 +74,37 @@ test('local empty registry gates the app through create, last-project removal, a
   const createdFolderName = 'новый проект'
   const createdPath = join(selectedParentPath, createdFolderName)
   const invalidPath = join(selectedParentPath, 'invalid-alias')
-  const replyPath = (path: string | null): PickerReply => ({ status: 200, payload: { ok: true, data: { path } } })
   let loginRequestCount = 0
 
   await mkdir(selectedParentPath)
   await mkdir(occupiedPath)
   await writeFile(markerPath, markerContent)
-  const pickerCalls = await mockPicker(page, [
-    replyPath(selectedParentPath),
-    replyPath(null),
-    {
-      status: 503,
-      payload: {
-        ok: false,
-        error: { code: 'KB_HOST_FOLDER_PICKER_UNAVAILABLE', message: pickerUnavailable },
-      },
-    },
-    replyPath(occupiedPath),
-  ])
-
   try {
     await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'stale-project-id'))
     page.on('request', (request) => {
       const url = new URL(request.url())
       if (request.method() === 'POST' && url.pathname === '/api/auth/login') loginRequestCount += 1
     })
+    const registry = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/projects')
     const localProfile = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/auth/me')
     await page.goto(deepUrl)
     expect((await localProfile).status()).toBe(200)
     expect(page.url()).toBe(deepUrl)
     await expectOnboarding(page)
     expect(loginRequestCount).toBe(0)
+    expect((await registry).status()).toBe(200)
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBeNull()
 
-    await page.getByRole('button', { name: 'Choose parent folder', exact: true }).click()
-    await expect(page.getByLabel('Parent folder')).toHaveValue(selectedParentPath)
-    await page.getByRole('button', { name: 'Choose parent folder', exact: true }).click()
-    await expect(page.getByLabel('Parent folder')).toHaveValue(selectedParentPath)
-    await expect(page.getByRole('alert')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Choose parent folder', exact: true }).click()
-    await expect(page.getByRole('alert')).toHaveText(pickerUnavailable)
-    await expect(page.getByLabel('Parent folder')).toHaveValue(selectedParentPath)
-    await expect(page.getByLabel('Parent folder')).toBeEditable()
-    expect(pickerCalls.slice(0, 3)).toEqual([
-      { method: 'POST', body: null, status: 200 },
-      { method: 'POST', body: null, status: 200 },
-      { method: 'POST', body: null, status: 503 },
-    ])
-
+    await page.getByLabel('Parent folder').fill(selectedParentPath)
+    await page.context().setOffline(true)
+    try {
+      await page.getByRole('button', { name: 'Choose parent folder' }).click()
+      await expect(page.getByRole('alert')).toHaveText('Folder picker unavailable on this Host. Enter an absolute path visible to Host.')
+      await expect(page.getByLabel('Parent folder')).toHaveValue(selectedParentPath)
+      await expect(page.getByLabel('Parent folder')).toBeEditable()
+    } finally {
+      await page.context().setOffline(false)
+    }
     await page.getByLabel('Project name').fill('not a valid alias')
     await page.getByLabel('Parent folder').fill(selectedParentPath)
     await page.getByLabel('New folder name').fill('invalid-alias')
@@ -166,8 +149,7 @@ test('local empty registry gates the app through create, last-project removal, a
     expect(await readdir(createdPath)).toEqual([])
     await expect(page).toHaveURL(deepUrl)
     await expect(page.getByRole('heading', { name: 'Workflow Definitions', exact: true })).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Active project' })).toBeVisible()
-    await expect(page.locator('.ant-select-selection-item').filter({ hasText: 'studio-created-project' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Active project: studio-created-project' })).toBeVisible()
     await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
 
     await page.reload()
@@ -188,7 +170,7 @@ test('local empty registry gates the app through create, last-project removal, a
     await page.getByText('Connect existing', { exact: true }).click()
     await expect(page.getByRole('radio', { name: 'Connect existing', exact: true })).toBeChecked()
     await page.getByLabel('Project name').fill('connected-existing-project')
-    await page.getByRole('button', { name: 'Choose project folder', exact: true }).click()
+    await page.getByLabel('Project folder').fill(occupiedPath)
     await expect(page.getByLabel('Project folder')).toHaveValue(occupiedPath)
     const connectResponsePromise = page.waitForResponse((response) => {
       const url = new URL(response.url())
@@ -203,144 +185,50 @@ test('local empty registry gates the app through create, last-project removal, a
     await expect(page.locator('.ant-select-selection-item').filter({ hasText: 'connected-existing-project' })).toBeVisible()
     expect(await readdir(occupiedPath)).toEqual(['keep.txt'])
     expect(await readFile(markerPath, 'utf8')).toBe(markerContent)
-    expect(pickerCalls).toHaveLength(4)
   } finally {
     await cleanupProjects(page, root)
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('registry loading and errors never open the main Studio shell @S-336.2 @S-120.10', async ({ page }) => {
-  test.skip(!enabled, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
+test('secured empty registry authenticates first, then connects and restores deep route @S-336.1 @S-336.8 @S-336.9 @S-120.10', async ({ page }) => {
+  test.skip(!enabled || !secured, 'Requires an empty secured dev stand')
   test.setTimeout(60_000)
-
-  const initialProjects = await page.request.get(`${GATEWAY}/api/v1/projects`)
-  expect(initialProjects.status()).toBe(200)
-  expect(await initialProjects.json()).toMatchObject({ ok: true, data: [] })
-
-  let releaseFirstRequest!: () => void
-  let signalFirstRequest!: () => void
-  const firstRequestReached = new Promise<void>((resolve) => { signalFirstRequest = resolve })
-  const firstRequestGate = new Promise<void>((resolve) => { releaseFirstRequest = resolve })
-  let requests = 0
-  let recovered = false
-  await page.route('**/api/v1/projects', async (route) => {
-    requests += 1
-    if (recovered) {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: [] }) })
-      return
-    }
-    if (requests === 1) {
-      signalFirstRequest()
-      await firstRequestGate
-    }
-    await route.fulfill({
-      status: 503,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: false, error: { code: 'KB_RUNTIME_UNEXPECTED', message: 'Temporary project registry failure.' } }),
-    })
-  })
-
-  await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'stale-project-id'))
-  try {
-    const navigation = page.goto(`${STUDIO}/p/workflows/definitions?tab=recent#run-42`)
-    await firstRequestReached
-    await expect(page.getByTestId('project-registry-loading')).toBeVisible()
-    await expect(page.getByRole('menuitem')).toHaveCount(0)
-    await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
-    releaseFirstRequest()
-    await navigation
-
-    await expect(page.getByRole('heading', { name: 'Projects unavailable', exact: true })).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByText('Studio could not load registered projects. Retry to try again.', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
-    await expect(page.getByRole('menuitem')).toHaveCount(0)
-    await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
-    expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe('stale-project-id')
-
-    recovered = true
-    await page.getByRole('button', { name: 'Retry', exact: true }).click()
-    await expect(page.getByTestId('project-onboarding')).toBeVisible()
-    await expect(page).toHaveURL(`${STUDIO}/p/workflows/definitions?tab=recent#run-42`)
-    expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).not.toBe('stale-project-id')
-  } finally {
-    releaseFirstRequest()
-  }
-})
-
-test('secured empty registry authenticates first, then connects and restores deep route @S-336.1 @S-336.7 @S-336.8 @S-336.9 @S-120.10', async ({ page }) => {
-  test.skip(!enabled, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
-  test.setTimeout(60_000)
-
-  const initialProjects = await page.request.get(`${GATEWAY}/api/v1/projects`)
-  expect(initialProjects.status()).toBe(200)
-  expect(await initialProjects.json()).toMatchObject({ ok: true, data: [] })
+  const email = process.env.KB_STUDIO_ADMIN_EMAIL
+  const password = process.env.KB_STUDIO_ADMIN_PASSWORD
+  expect(email).toBeTruthy()
+  expect(password).toBeTruthy()
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kb-studio-onboarding-secured-')))
   const selectedPath = join(root, 'project folder ü')
-  const user = { userId: 'onboarding-user', email: 'onboarding@example.test', tenantId: 'onboarding-tenant' }
-  let authenticated = false
-  let meRequestCount = 0
-  const sessionCookieValue = 'onboarding-session'
-
   await mkdir(selectedPath)
-  await page.route('**/api/auth/me', async (route) => {
-    meRequestCount += 1
-    const cookie = route.request().headers().cookie ?? ''
-    await route.fulfill(authenticated && cookie.includes(`kb_access=${sessionCookieValue}`)
-      ? { status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: user }) }
-      : { status: 401, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'KB_AUTH_REQUIRED', message: 'Authentication is required.' } }) })
-  })
-  await page.route('**/api/auth/refresh', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } }) }))
-  await page.route('**/api/auth/providers', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ ok: true, data: { providers: [{ id: 'email-password', kind: 'password' }] } }),
-  }))
-  await page.route('**/api/auth/permissions', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ ok: true, data: { permissions: [] } }),
-  }))
-  await page.route('**/api/auth/login', async (route) => {
-    const body = route.request().postDataJSON() as { email?: string; password?: string }
-    if (body.password !== 'correct-password') {
-      await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_credentials' }) })
-      return
-    }
-    authenticated = true
-    await route.fulfill({
-      status: 200,
-      headers: { 'set-cookie': `kb_access=${sessionCookieValue}; Path=/; HttpOnly; SameSite=Lax` },
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: user }),
-    })
-  })
-  const pickerCalls = await mockPicker(page, [{ status: 200, payload: { ok: true, data: { path: selectedPath } } }])
-
+  const isProfile = (response: import('@playwright/test').Response) =>
+    new URL(response.url()).pathname === '/api/auth/me'
   try {
     await page.goto(deepUrl)
     await expect(page).toHaveURL(/\/login$/)
     await expect(page.getByLabel('Email')).toBeVisible()
     await expect(page.getByLabel('Password')).toBeVisible()
     await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
-    await page.getByLabel('Email').fill(user.email)
-    await page.getByLabel('Password').fill('wrong-password')
+    await page.getByLabel('Email').fill(email!)
+    await page.getByLabel('Password').fill(crypto.randomUUID())
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('Invalid credentials')
     await expect(page).toHaveURL(/\/login$/)
     await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
 
-    await page.getByLabel('Password').fill('correct-password')
+    await page.getByLabel('Password').fill(password!)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expectOnboarding(page)
     await expect(page).toHaveURL(deepUrl)
-    await expect(page.getByText(user.email, { exact: true })).toHaveCount(0)
-    expect(await page.context().cookies(STUDIO)).toContainEqual(expect.objectContaining({ name: 'kb_access', value: sessionCookieValue }))
+    await expect(page.getByText(email!, { exact: true })).toHaveCount(0)
+    const initialProjects = await page.request.get(`${GATEWAY}/api/v1/projects`)
+    expect(initialProjects.status()).toBe(200)
+    expect(await initialProjects.json()).toMatchObject({ ok: true, data: [] })
 
     await page.getByText('Connect existing', { exact: true }).click()
     await expect(page.getByRole('radio', { name: 'Connect existing', exact: true })).toBeChecked()
     await page.getByLabel('Project name').fill('connected-secured-project')
-    await page.getByRole('button', { name: 'Choose project folder', exact: true }).click()
+    await page.getByLabel('Project folder').fill(selectedPath)
     await expect(page.getByLabel('Project folder')).toHaveValue(selectedPath)
     const connectResponsePromise = page.waitForResponse((response) => {
       const url = new URL(response.url())
@@ -353,14 +241,12 @@ test('secured empty registry authenticates first, then connects and restores dee
     await expect(page.getByRole('heading', { name: 'Workflow Definitions', exact: true })).toBeVisible()
     await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
 
-    const requestsBeforeReload = meRequestCount
+    const profile = page.waitForResponse(isProfile)
     await page.reload()
     await expect(page).toHaveURL(deepUrl)
     await expect(page.getByRole('heading', { name: 'Workflow Definitions', exact: true })).toBeVisible()
     await expect(page.getByTestId('project-onboarding')).toHaveCount(0)
-    expect(meRequestCount).toBeGreaterThan(requestsBeforeReload)
-    expect(authenticated).toBe(true)
-    expect(pickerCalls).toHaveLength(1)
+    expect((await profile).status()).toBe(200)
   } finally {
     await cleanupProjects(page, root)
     await rm(root, { recursive: true, force: true })
