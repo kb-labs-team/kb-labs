@@ -134,11 +134,17 @@ async function authenticateWsUpgrade(
   hostRegistry?: HostRegistry,
   wsOptions?: { allowQueryToken?: boolean },
 ): Promise<WsAuthResult> {
-  const queryToken = wsOptions?.allowQueryToken
-    ? new URL(req.url ?? '/', 'http://localhost').searchParams.get('access_token')?.trim() || undefined
-    : undefined;
-  const bearer = extractBearerToken(req.headers.authorization) ?? queryToken;
+  let queryToken: string | undefined;
+  if (wsOptions?.allowQueryToken) {
+    try {
+      queryToken = new URL(req.url ?? '/', 'http://localhost').searchParams.get('access_token')?.trim() || undefined;
+    } catch {
+      return { kind: 'unauthorized' };
+    }
+  }
   const cookieToken = parseCookieValue(req.headers.cookie, COOKIE_ACCESS);
+  // Match clients/ws-handler precedence: Authorization > cookie > query token.
+  const bearer = extractBearerToken(req.headers.authorization) ?? (cookieToken ? undefined : queryToken);
   const userAuth = options?.userAuth;
   const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
 

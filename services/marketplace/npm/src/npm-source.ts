@@ -501,11 +501,24 @@ export class NpmPackageSource implements MarketplaceSource {
       this.publishedAtByVersion.set(`${id}@${version}`, publishedAt);
     }
 
+    const rawIntegrity = metadata?.dist?.integrity;
+    if (
+      typeof rawIntegrity === 'string' &&
+      rawIntegrity.trim().length > 0 &&
+      !isSRIIntegrity(rawIntegrity, { requireStrong: this.requireStrongIntegrity })
+    ) {
+      throw new PackageInstallError(
+        'INTEGRITY_MISMATCH',
+        `${id}@${version}`,
+        `Package ${id}@${version} provides a weak or malformed dist.integrity hash`,
+      );
+    }
+
     return {
       id,
       version,
-      integrity: isSRIIntegrity(metadata?.dist?.integrity, { requireStrong: this.requireStrongIntegrity })
-        ? metadata.dist.integrity
+      integrity: isSRIIntegrity(rawIntegrity, { requireStrong: this.requireStrongIntegrity })
+        ? rawIntegrity
         : '',
       source: 'marketplace',
       primaryKind,

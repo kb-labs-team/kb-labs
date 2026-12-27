@@ -60,6 +60,10 @@ export function inspectZipSecurity(bytes: Buffer, limits: ZipSecurityLimits): vo
     throw new ViewerInputError('Invalid ZIP archive structure');
   }
   const eocdOffset = findEndOfCentralDirectory(bytes);
+  const commentLength = bytes.readUInt16LE(eocdOffset + 20);
+  if (eocdOffset + 22 + commentLength !== bytes.length) {
+    throw new ViewerInputError('Invalid ZIP archive structure: unexpected trailing bytes');
+  }
   const totalEntries = bytes.readUInt16LE(eocdOffset + 10);
   const cdSize = bytes.readUInt32LE(eocdOffset + 12);
   const cdOffset = bytes.readUInt32LE(eocdOffset + 16);
@@ -90,6 +94,9 @@ export function inspectZipSecurity(bytes: Buffer, limits: ZipSecurityLimits): vo
     const flags = bytes.readUInt16LE(cursor + 8);
     const compressedSize = bytes.readUInt32LE(cursor + 20);
     const uncompressedSize = bytes.readUInt32LE(cursor + 24);
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff) {
+      throw new ViewerInputError('Unsupported ZIP64 entry size sentinel');
+    }
     const fileNameLength = bytes.readUInt16LE(cursor + 28);
     const extraFieldLength = bytes.readUInt16LE(cursor + 30);
     const fileCommentLength = bytes.readUInt16LE(cursor + 32);
