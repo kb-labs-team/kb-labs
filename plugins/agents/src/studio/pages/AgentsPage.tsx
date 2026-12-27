@@ -121,6 +121,7 @@ function ComposerSettings({
         <UISegmented
           block
           size="small"
+          name={responseLabel}
           aria-label={responseLabel}
           value={responseMode}
           onChange={(v) => setResponseMode(v as AgentResponseMode)}
@@ -1077,6 +1078,7 @@ function AgentsPage() {
                       <UISegmented
                         block
                         size="small"
+                        name={t('page.runnerLabel', undefined, 'Runner')}
                         aria-label={t('page.runnerLabel', undefined, 'Runner')}
                         value={backendId}
                         onChange={(v) => setBackendId(String(v))}

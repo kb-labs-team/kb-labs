@@ -351,7 +351,13 @@ it('filters commands, resolves an extension locally and inserts enabled skills w
   expect(screen.queryByRole('option', { name: /worktree|disabled/ })).toBeNull();
   expect(screen.getByRole('option', { name: /review/ })).toHaveTextContent('Review changes');
   await user.click(screen.getByRole('option', { name: /\/help/ }));
-  const help = await screen.findByRole('dialog', { name: 'Composer commands' });
+  // rc-util hardcodes useId() to 'test-id' in NODE_ENV=test, colliding aria-labelledby across AntD portals.
+  let help!: HTMLElement;
+  await waitFor(() => {
+    const dialog = screen.getAllByRole('dialog').find(el => within(el).queryByText('Composer commands'));
+    expect(dialog).toBeDefined();
+    help = dialog!;
+  });
   await waitFor(() => expect(help).toBeVisible());
   expect(help).toHaveTextContent('/outline');
   expect(help).not.toHaveTextContent('/worktree');
