@@ -51,8 +51,8 @@ func TestRequestScenarioDefaultDoesNotPromptForOfficialPlugins(t *testing.T) {
 	if len(request.Plugins) != 0 {
 		t.Fatalf("request.Plugins must stay empty, got %#v", request.Plugins)
 	}
-	if !reflect.DeepEqual(request.MarketplaceInstallSpecs, []string{"@kb-labs/commit"}) {
-		t.Fatalf("MarketplaceInstallSpecs = %#v, want [@kb-labs/commit]", request.MarketplaceInstallSpecs)
+	if !reflect.DeepEqual(request.MarketplaceInstallSpecs, []string{"@kb-labs/commit", "@kb-labs/workflow-studio"}) {
+		t.Fatalf("MarketplaceInstallSpecs = %#v, want [@kb-labs/commit @kb-labs/workflow-studio]", request.MarketplaceInstallSpecs)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestRequestScenarioOfficialPluginSelectionMatchesAcrossPaths(t *testing.T) 
 		t.Fatalf("interactive RequestScenario() error = %v", err)
 	}
 
-	wantSpecs := []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/commit"}
+	wantSpecs := []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/commit", "@kb-labs/workflow-studio"}
 	for name, req := range map[string]contracts.InstallRequest{
 		"machine":     machine,
 		"arrayAnswer": fromArray,
@@ -143,7 +143,8 @@ func TestRequestScenarioOfficialPluginSelectionMatchesAcrossPaths(t *testing.T) 
 		"review", "@kb-labs/review",
 		"commit", "@kb-labs/commit, default",
 		"release", "@kb-labs/release",
-		"blank for scenario default: @kb-labs/commit",
+		"workflow-studio", "@kb-labs/workflow-studio, default",
+		"blank for scenario default: @kb-labs/commit, @kb-labs/workflow-studio",
 	} {
 		if !strings.Contains(promptOutput.String(), want) {
 			t.Errorf("prompt missing %q:\n%s", want, promptOutput.String())
@@ -207,7 +208,7 @@ func TestRequestScenarioMarketplacePluginsPrecedenceBlankAndErrors(t *testing.T)
 		Components:               &components,
 		PromptMarketplacePlugins: true,
 	})
-	if err != nil || nonTTYOut.Len() != 0 || !reflect.DeepEqual(nonTTYReq.MarketplaceInstallSpecs, []string{"@kb-labs/commit"}) {
+	if err != nil || nonTTYOut.Len() != 0 || !reflect.DeepEqual(nonTTYReq.MarketplaceInstallSpecs, []string{"@kb-labs/commit", "@kb-labs/workflow-studio"}) {
 		t.Fatalf("non-TTY request=%#v out=%q err=%v", nonTTYReq, nonTTYOut.String(), err)
 	}
 

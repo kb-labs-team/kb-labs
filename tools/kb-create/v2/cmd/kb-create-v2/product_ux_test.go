@@ -346,17 +346,17 @@ func TestPresetPlanMatchesWizardCompilePresetRequest(t *testing.T) {
 		{
 			id:             "ai-control-plane",
 			wantComponents: []string{"mcp", "studio", "workflow"},
-			wantPlugins:    []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release"},
+			wantPlugins:    []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
 		},
 		{
 			id:             "custom-plugins",
 			wantComponents: []string{"mcp", "studio", "workflow"},
-			wantPlugins:    []string{"@kb-labs/agents", "@kb-labs/mind"},
+			wantPlugins:    []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/workflow-studio"},
 		},
 		{
 			id:             "git-release",
 			wantComponents: []string{"mcp", "studio", "workflow"},
-			wantPlugins:    []string{"@kb-labs/commit", "@kb-labs/review", "@kb-labs/release", "@kb-labs/mind"},
+			wantPlugins:    []string{"@kb-labs/commit", "@kb-labs/review", "@kb-labs/release", "@kb-labs/mind", "@kb-labs/workflow-studio"},
 		},
 		{
 			id:             "minimal",

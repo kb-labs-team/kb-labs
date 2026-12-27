@@ -410,6 +410,7 @@ jobs:
           case "$E2E_SUITE" in
             studio)
               docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace install @kb-labs/commit --scope platform
+              docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace install @kb-labs/workflow-studio --scope platform
               # The running REST API owns an in-memory registry snapshot. Restart
               # the disposable platform so it discovers the newly installed fixture.
               docker compose exec -T --workdir /workspace/kb-e2e platform kb-create restart --platform-root /workspace/kb-e2e
@@ -424,8 +425,9 @@ jobs:
               fi
               # Under S-433.3, unsigned npm plugins stay hidden from /studio/registry
               # until explicitly trusted. Grant pinned trust after restart so the CLI
-              # can resolve @kb-labs/commit's manifest permissions from the registry.
+              # can resolve manifest permissions from the registry.
               docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace trust grant @kb-labs/commit --scope platform
+              docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace trust grant @kb-labs/workflow-studio --scope platform
               ;;
             plugins)
               for plugin in @kb-labs/commit @kb-labs/review @kb-labs/quality; do

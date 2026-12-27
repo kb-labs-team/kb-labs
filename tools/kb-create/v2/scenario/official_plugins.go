@@ -44,6 +44,12 @@ var officialPlugins = []OfficialPlugin{
 		Spec:        "@kb-labs/release",
 		Description: "Version bumps, changelogs, and release automation",
 	},
+	{
+		ID:          "workflow-studio",
+		Spec:        "@kb-labs/workflow-studio",
+		Description: "Visual Workflow Studio — runs, definitions, triggers, and DAG editor",
+		Default:     true,
+	},
 }
 
 // OfficialPlugins returns a copy of the declared Release 1 Marketplace plugins

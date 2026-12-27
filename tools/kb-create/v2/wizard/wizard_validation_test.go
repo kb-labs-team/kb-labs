@@ -162,7 +162,7 @@ func TestRequestScenarioInlineValidationAndRetryAcrossAllPrompts(t *testing.T) {
 	if req.Components == nil || !reflect.DeepEqual(*req.Components, []string{"studio", "workflow"}) {
 		t.Errorf("Components = %#v, want [studio workflow]", req.Components)
 	}
-	if !reflect.DeepEqual(req.MarketplaceInstallSpecs, []string{"@kb-labs/commit", "@kb-labs/mind"}) {
+	if !reflect.DeepEqual(req.MarketplaceInstallSpecs, []string{"@kb-labs/commit", "@kb-labs/mind", "@kb-labs/workflow-studio"}) {
 		t.Errorf("MarketplaceInstallSpecs = %#v", req.MarketplaceInstallSpecs)
 	}
 	if req.Values["gateway.access.mode"] != `"secured"` ||

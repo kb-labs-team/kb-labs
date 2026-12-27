@@ -23,7 +23,7 @@ test('the platform release config binds every persistent built-in used by a fres
   assert.deepEqual(config.marketplaceSources, DEFAULT_MARKETPLACE_SOURCES);
   assert.deepEqual(config.marketplacePlugins, [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-    '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics',
+    '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
   ]);
   assert.ok(!config.marketplacePlugins.some(name => /e2e|fixture/.test(name)),
     'test-only plugin packages are not Marketplace release roots');
@@ -205,6 +205,17 @@ test('every workspace plugin package in plugins/* is explicitly classified in pl
     const manifestPath = path.join(pluginsDir, entry.name, 'package.json');
     if (!existsSync(manifestPath)) continue;
     const pkg = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    assert.equal(typeof pkg.name, 'string', `${manifestPath} must declare a package name`);
+    assert.ok(pkg.name.length > 0, `${manifestPath} must declare a non-empty package name`);
+    workspacePluginPackages.add(pkg.name);
+  }
+  const servicesDir = path.join(repoRoot, 'services');
+  for (const entry of readdirSync(servicesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const manifestPath = path.join(servicesDir, entry.name, 'studio', 'package.json');
+    if (!existsSync(manifestPath)) continue;
+    const pkg = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (!pkg.kb?.manifest) continue;
     assert.equal(typeof pkg.name, 'string', `${manifestPath} must declare a package name`);
     assert.ok(pkg.name.length > 0, `${manifestPath} must declare a non-empty package name`);
     workspacePluginPackages.add(pkg.name);

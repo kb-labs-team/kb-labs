@@ -126,10 +126,10 @@ func presetTestCatalog() catalog.Catalog {
 func TestCompilePresetResolvesAllPresets(t *testing.T) {
 	src := presetTestCatalog()
 	wantPluginsByPreset := map[string][]string{
-		"ai-control-plane": {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release"},
-		"custom-plugins":   {"@kb-labs/agents", "@kb-labs/mind"},
-		"git-release":      {"@kb-labs/commit", "@kb-labs/review", "@kb-labs/release", "@kb-labs/mind"},
-		"team-gateway":     {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release"},
+		"ai-control-plane": {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
+		"custom-plugins":   {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/workflow-studio"},
+		"git-release":      {"@kb-labs/commit", "@kb-labs/review", "@kb-labs/release", "@kb-labs/mind", "@kb-labs/workflow-studio"},
+		"team-gateway":     {"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/review", "@kb-labs/commit", "@kb-labs/release", "@kb-labs/workflow-studio"},
 		"minimal":          nil,
 	}
 	for _, p := range ProductPresets() {
