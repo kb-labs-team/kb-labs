@@ -38,6 +38,18 @@
         "plugins/**/studio/**"
       ]
     },
+    "kb-labs-testing": {
+      "paths": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/__tests__/**",
+        "**/tests/**",
+        "**/*_test.go",
+        "e2e/**",
+        "tools/kb-journey/**"
+      ]
+    },
     "kb-labs-troubleshoot": {},
     "kb-labs-update": {},
     "kb-labs-web-visual": {
@@ -47,7 +59,15 @@
     }
   },
   "claudeInstructionDirs": [
-    "infra/devkit"
+    "infra/devkit",
+    "e2e",
+    "core",
+    "sdk",
+    "adapters",
+    "services",
+    "plugins",
+    "studio",
+    "tools"
   ],
   "claudeAssetSkills": [
     "kb-labs-create-plugin",
@@ -55,6 +75,7 @@
     "kb-labs-dev-stand",
     "kb-labs-explore",
     "kb-labs-quickstart",
+    "kb-labs-testing",
     "kb-labs-troubleshoot",
     "kb-labs-update"
   ]

@@ -6,6 +6,8 @@ place that tells us a package manifest or generated configuration is wrong.
 
 ## Ownership by shard
 
+> **Zero-Mock E2E policy (2026-12-27):** Every test under `e2e/**` and `tools/kb-journey/**` must run against real KB Labs services with **zero** `page.route`, `context.route`, `routeWebSocket`, `vi.mock`, `MSW`, or UI-button `fetch()` bypasses. See the normative standard [protective-testing-and-zero-mock-e2e.md](../standards/protective-testing-and-zero-mock-e2e.md), enforced by `scripts/checks/check-e2e-zero-mocks.mjs` and its shrink-only burnlist.
+
 | Shard | Owns | Evidence | Network |
 | --- | --- | --- | --- |
 | launcher resolver | compatibility, pins, providers, topology and exact plan | `tools/kb-create/v2/{catalog,resolve}` tests | none |

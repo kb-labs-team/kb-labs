@@ -38,3 +38,29 @@ test('test-pyramid check writes its structured result to the shared file channel
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('test-pyramid recognizes V3 src/cli/commands covered under tests/ and flags uncovered ones', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'test-pyramid-v3-'));
+  const resultPath = path.join(root, 'result.json');
+  try {
+    mkdirSync(path.join(root, 'src/cli/commands'), { recursive: true });
+    mkdirSync(path.join(root, 'tests/cli'), { recursive: true });
+    writeFileSync(path.join(root, 'src/cli/commands/status.ts'), 'export {};');
+    writeFileSync(path.join(root, 'src/cli/commands/diagnose.ts'), 'export {};');
+    writeFileSync(path.join(root, 'tests/cli/status.cli.test.ts'), 'export {};');
+
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      env: { ...process.env, [CHECK_RESULT_FILE_ENV]: resultPath, KB_DEVKIT_CHECK_NAME: 'test-pyramid' },
+      input: JSON.stringify({ package: { name: 'v3-fixture' } }),
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const output = JSON.parse(readFileSync(resultPath, 'utf8'));
+    assert.equal(output.issues.length, 1);
+    assert.equal(output.issues[0].file, 'tests/cli/diagnose.cli.test.ts');
+    assert.equal(output.issues[0].severity, 'warning');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

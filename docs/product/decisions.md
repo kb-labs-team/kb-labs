@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2026-12-27
+
+### Zero-Mock E2E and protective scenario-driven testing
+
+- **Zero mocks in E2E and Journey layers:** Mocking KB Labs HTTP APIs, WebSockets, SSE streams, or frontend responses (`page.route`, `context.route`, `routeWebSocket`, `vi.mock`, `MSW`, `nock`) is prohibited across `e2e/**` and `tools/kb-journey/**`. Canned-data layout/state tests belong strictly in unit/component tests inside `<pkg>/src/**/__tests__/` or `<pkg>/tests/` and do not count as E2E or Journey evidence. Enforced mechanically via `scripts/checks/check-e2e-zero-mocks.mjs` and its shrink-only burnlist (`scripts/checks/e2e-mock-burnlist.json`).
+- **Real user gestures and visible feedback:** UI E2E tests must execute the actual button click / form submission rather than asserting `.toBeVisible()` and invoking `page.evaluate(fetch)` or `request.*`. Every active CTA click must result in an observable outcome or an in-viewport error (`0` silent failures).
+- **Strict external protocol doubles & no theater assertions:** Local loopback doubles for third-party providers (OAuth IdP, GitHub, S3, npm) must enforce real protocol constraints (for example rejecting `http://` CIMD `client_id` URLs and requiring PKCE `S256`). Trivial assertions (`expect(true).toBe(true)`), loose `status() < 500` checks, conditional `if (await el.isVisible())` guards, and mock-call-only tests are disallowed; regression tests must be sabotage-checked to fail when the target handler breaks.
+- **Stabilization precedes refactoring:** Burn down mocked `e2e/studio/` specs (`38 → 0`), fix dead clicks, and close critical scenario coverage gaps before structural Waves 1–4 refactoring.
+
+Standard: [protective-testing-and-zero-mock-e2e.md](../standards/protective-testing-and-zero-mock-e2e.md). Cases: S-436, S-437, S-438 (plus tracked burnlist specs).
+
 ## 2026-12-26
 
 ### Unified Studio Administration & Settings IA, mode-aware visibility, and auth-aware Query layer
@@ -21,7 +32,7 @@ Cases: S-102.4, S-106, S-107, S-108.4, S-183.6, S-362, S-397.14.
 - **Fail-closed Untrusted isolation + reassuring Developer Trust Gate:** Side-loaded / unsigned packages (`local`, `.tgz`, npm, unsigned) execute only inside confirmed container isolation when available and fail closed when container isolation is unavailable (`ADR-0061`, `S-244.4`). Studio UI is withheld server-side before Module Federation (`remoteEntry.js`) and untrusted adapters are blocked before dynamic import (`adapter-manifest-loader.ts`). Instead of a scary error, Studio and CLI render a calm **Trust required** gate offering `Trust this version` (pinned to `(canonicalId, kind, version, artifactSha256, source, keyId, scope, permissionsFingerprint)`) or, in `local` topology for `--link`, `Trust live dev path`, stored in protected platform state outside editable project `marketplace.lock`. Install and update share an authoritative server-side `PermissionDiffGate`, where CLI `--yes` never implies `--approve-permissions` or `--trust`.
 - **Unified flat `kb marketplace <action>` CLI preserving `kb hub` and `kb scaffold`:** All consumer/operator/admin commands consolidate under `kb marketplace` (`link`/`unlink` separate from `install`/`remove`, `slots` separate from `list --kind adapter`, plus `bind`, `unbind`, `info`, `trust`, `sources`), removing `kb adapter *`, `kb marketplace plugins *`, and unused `cli/commands/src/commands/system/plugins/` registrations cleanly without legacy aliases. `kb hub` (`plugins/marketplace-registry`) stays the dedicated author publishing/sharing CLI (`S-264.4`), and `kb scaffold run plugin` remains unchanged (`S-003.1`).
 
-Cases: S-440, S-441, S-442, S-443, S-444. Related: ADR-0026, ADR-0050, ADR-0061, ADR-0063, ADR-0064, ADR-0065, ADR-0066.
+Cases: S-431, S-432, S-433, S-434, S-435. Related: ADR-0026, ADR-0050, ADR-0061, ADR-0063, ADR-0064, ADR-0065, ADR-0066.
 
 ### Marketplace MCP server catalog, OAuth 2.1 Host token vault, and `mcp.json` import
 
@@ -30,7 +41,7 @@ Cases: S-440, S-441, S-442, S-443, S-444. Related: ADR-0026, ADR-0050, ADR-0061,
 - **OAuth 2.1 + encrypted Host vault + Host-side execution:** Shared servers default to per-user OAuth grants, with optional explicit admin `service-account` grants governed by `allowSharedOAuthGrants`. Tokens and dynamic client secrets are stored only in Host's AES-256-GCM vault (AAD-bound, versioned keys, fail-closed on missing key, refresh-locked, instant revoke on disconnect); `launcher.ts` strips `KB_MCP_VAULT_*` env vars from child runtimes. OAuth-backed MCP calls execute strictly through Host (`POST /api/v1/platform/mcp/execute`).
 - **`mcp.json` import:** Supports Cursor/Claude (`mcpServers`) and VS Code (`servers`) schemas with preview, secret rejection without echoing values, and ADR-0068 scope/transport enforcement.
 
-Cases: S-445, S-446, S-447. See [ADR-0071](../adr/0069-marketplace-mcp-catalog-and-oauth.md).
+Cases: S-436, S-437, S-438. See [ADR-0069](../adr/0069-marketplace-mcp-catalog-and-oauth.md).
 
 ### Observability console navigation, honest metrics, and dead legacy page retirement
 

@@ -83,15 +83,20 @@ Dependencies flow **strictly downward**. A package in `core/` must never import 
 
 ### Plugin Structure
 
-Every plugin follows the same pattern:
+Every plugin is one sealed package under `plugins/<id>/`:
 
 ```
-plugins/your-plugin/
-├── entry/              Manifest + CLI commands + Studio pages (thin wiring)
-├── contracts/          Types only, zero runtime dependencies
-├── core/               Business logic
-├── daemon/             (optional) HTTP service
-└── docs/adr/           Architecture decisions
+plugins/<id>/
+├── src/
+│   ├── manifest.ts     # ManifestV3 + permissions + rbac + i18n
+│   ├── contracts/      # zod schemas, DTOs, errors (browser-safe)
+│   ├── core/           # stateless domain logic (via @kb-labs/sdk)
+│   ├── cli/            # thin CLI commands
+│   ├── rest/           # thin REST handlers
+│   ├── jobs/           # (optional) background workflow jobs
+│   └── studio/         # (optional) federated Studio UI
+├── tests/              # unit/integration/CLI tests
+└── docs/adr/           # Architecture decisions
 ```
 
 ## What to Contribute
@@ -142,6 +147,7 @@ pnpm check:affected      # build + lint + type-check + test (only changed packag
 - **Types go in `contracts/`** — not in `core/` or `entry/`
 - **No `as any`, `@ts-ignore`** — fix the root cause
 - **No stub/mock files as workarounds** — fix the underlying issue
+- **Zero-Mock E2E ([protective-testing-and-zero-mock-e2e.md](docs/standards/protective-testing-and-zero-mock-e2e.md)):** never mock KB Labs APIs/UI/WS inside `e2e/**` or `tools/kb-journey/**`, never bypass UI buttons with `fetch()`, and never write `expect(true).toBe(true)` or `status() < 500` assertions
 - **Build with `pnpm build`** (uses kb-devkit) — not `pnpm -r run build`
 
 ### Workspace health

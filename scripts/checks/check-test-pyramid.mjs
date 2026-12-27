@@ -3,15 +3,9 @@ import { writeCheckResult } from './lib/check-result.mjs';
 /**
  * check-test-pyramid custom check
  *
- * Validates that plugin-entry packages have CLI handler tests:
- *   - src/__tests__/cli/ directory exists
- *   - each src/commands/<name>.ts has a matching src/__tests__/cli/<name>.cli.test.ts
- * `test:cli` presence is governed by the manifest-derived plugin-cli-test-policy check.
- *
- * Output format consumed by kb-devkit's external-check contract:
- *   { issues: [{ check, severity, message, file, fix? }] }
- *
- * Runs as a package-scoped source-tree check; script-presence policy is separate.
+ * Validates that plugin-entry packages have CLI handler tests for both
+ * legacy (src/commands/) and V3 (src/cli/commands/) layouts.
+ * Searches both src/__tests__/cli/ and tests/.
  */
 
 import { existsSync, readdirSync } from 'node:fs';
@@ -19,49 +13,75 @@ import { join, basename, extname } from 'node:path';
 
 const cwd = process.cwd();
 
+function collectTsFiles(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectTsFiles(full, out);
+    } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
 async function main() {
   const items = [];
-  const commandsDir = join(cwd, 'src/commands');
+  const legacyCommandsDir = join(cwd, 'src/commands');
+  const v3CommandsDir = join(cwd, 'src/cli/commands');
   const testCliDir = join(cwd, 'src/__tests__/cli');
+  const testsRootDir = join(cwd, 'tests');
 
-  // ── 1. Collect commands ─────────────────────────────────────────────────────
-
-  const commandFiles = existsSync(commandsDir)
-    ? readdirSync(commandsDir).filter(
-        (f) => f.endsWith('.ts') && !f.startsWith('_') && !f.startsWith('index'),
-      )
+  const legacyFiles = existsSync(legacyCommandsDir)
+    ? readdirSync(legacyCommandsDir)
+        .filter((f) => f.endsWith('.ts') && !f.startsWith('_') && !f.startsWith('index') && !f.endsWith('.test.ts') && !f.endsWith('.spec.ts'))
+        .map((f) => ({ file: f, layout: 'legacy' }))
     : [];
 
-  // ── 2. Collect existing test files ─────────────────────────────────────────
+  const v3Files = existsSync(v3CommandsDir)
+    ? collectTsFiles(v3CommandsDir)
+        .map((full) => basename(full))
+        .filter((f) => !f.startsWith('_') && !f.startsWith('index') && !f.startsWith('helpers') && !f.endsWith('.test.ts') && !f.endsWith('.spec.ts'))
+        .map((f) => ({ file: f, layout: 'v3' }))
+    : [];
 
-  const testFiles = existsSync(testCliDir)
+  const commandFiles = [...legacyFiles, ...v3Files];
+
+  // Collect exact filenames in src/__tests__/cli/ and basenames in tests/
+  const exactCliTests = existsSync(testCliDir)
     ? new Set(readdirSync(testCliDir).filter((f) => f.endsWith('.cli.test.ts')))
     : new Set();
+  const discoveredTestBasenames = new Set();
+  for (const full of [...collectTsFiles(testCliDir), ...collectTsFiles(testsRootDir)]) {
+    const match = basename(full).match(/^(.+?)(?:\.cli|\.integration|\.e2e)?\.(?:test|spec)\.ts$/);
+    if (match) discoveredTestBasenames.add(match[1]);
+  }
 
-  // ── 3. Per-command coverage check ──────────────────────────────────────────
-
-  for (const commandFile of commandFiles) {
-    const name = basename(commandFile, extname(commandFile)); // e.g. "task-create"
+  for (const { file: commandFile, layout } of commandFiles) {
+    const name = basename(commandFile, extname(commandFile));
     const expectedTest = `${name}.cli.test.ts`;
+    const targetPath = layout === 'legacy' ? `src/__tests__/cli/${expectedTest}` : `tests/cli/${expectedTest}`;
 
-    if (!testFiles.has(expectedTest)) {
+    const covered = exactCliTests.has(expectedTest) || discoveredTestBasenames.has(name);
+    if (!covered) {
       items.push({
-        target: `src/__tests__/cli/${expectedTest}`,
+        target: targetPath,
         severity: 'warning',
-        message: `Command "${name}.ts" has no handler test. Add src/__tests__/cli/${expectedTest}.`,
-        fix: `touch src/__tests__/cli/${expectedTest}`,
+        message: `Command "${commandFile}" has no handler test. Add ${targetPath}.`,
+        fix: `touch ${targetPath}`,
       });
     }
   }
 
-  // ── 4. No __tests__/cli/ at all (and commands exist) ───────────────────────
-
-  if (commandFiles.length > 0 && !existsSync(testCliDir)) {
+  const hasAnyTestsDir = existsSync(testCliDir) || existsSync(testsRootDir) || existsSync(join(cwd, 'src/__tests__'));
+  if (commandFiles.length > 0 && !hasAnyTestsDir) {
     items.push({
-      target: 'src/__tests__/cli/',
+      target: legacyFiles.length > 0 ? 'src/__tests__/cli/' : 'tests/cli/',
       severity: 'error',
       message: `No CLI handler tests directory. ${commandFiles.length} command(s) uncovered.`,
-      fix: 'mkdir -p src/__tests__/cli',
+      fix: legacyFiles.length > 0 ? 'mkdir -p src/__tests__/cli' : 'mkdir -p tests/cli',
     });
   }
 
