@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest } from "../mcp/auth-mode.js";
+import { isMcpCorsPreflight, isMcpSecuredTopology, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, resolveEffectiveMcpAuthMode } from "../mcp/auth-mode.js";
 
 describe("MCP access mode", () => {
   it("allows tokenless requests in local mode", () => {
@@ -9,6 +9,16 @@ describe("MCP access mode", () => {
   it("requires a verified gateway token in secured mode", () => {
     expect(rejectsUnauthenticatedRequest("secured", false)).toBe(true);
     expect(rejectsUnauthenticatedRequest("secured", true)).toBe(false);
+  });
+
+  it("forces secured mode when KB_TOPOLOGY=secured or KB_SECURED_MODE=true even if configured local", () => {
+    expect(isMcpSecuredTopology({ KB_TOPOLOGY: "secured" })).toBe(true);
+    expect(isMcpSecuredTopology({ KB_SECURED_MODE: "true" })).toBe(true);
+    expect(isMcpSecuredTopology({ KB_TOPOLOGY: "local" })).toBe(false);
+    expect(resolveEffectiveMcpAuthMode("local", { KB_TOPOLOGY: "secured" })).toBe("secured");
+    expect(resolveEffectiveMcpAuthMode("local", { KB_SECURED_MODE: "true" })).toBe("secured");
+    expect(resolveEffectiveMcpAuthMode("local", { KB_TOPOLOGY: "local" })).toBe("local");
+    expect(resolveEffectiveMcpAuthMode(undefined, {})).toBe("secured");
   });
 
   it('returns HTTP 401 with the catalog envelope before MCP protocol handling', () => {

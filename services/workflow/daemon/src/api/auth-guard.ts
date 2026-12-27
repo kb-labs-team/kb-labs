@@ -20,13 +20,14 @@ export type WorkflowRequestIdentity =
   | Extract<ForwardedIdentityResult, { kind: 'identity' }>;
 
 export function isWorkflowSecuredMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const isSecuredTopology = env.KB_SECURED_MODE === 'true' || env.KB_TOPOLOGY === 'secured';
   const explicitLocal =
     (env.KB_DEPLOYMENT_MODE === 'local' || env.KB_MCP_AUTH_MODE === 'local') &&
-    env.KB_SECURED_MODE !== 'true';
+    !isSecuredTopology;
   if (explicitLocal) {
     return false;
   }
-  return env.KB_SECURED_MODE === 'true' || Boolean(env.GATEWAY_INTERNAL_SECRET);
+  return isSecuredTopology || Boolean(env.GATEWAY_INTERNAL_SECRET);
 }
 
 export function requireWorkflowIdentity(

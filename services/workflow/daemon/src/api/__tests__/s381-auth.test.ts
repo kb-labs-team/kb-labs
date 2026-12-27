@@ -318,4 +318,18 @@ describe('Workflow daemon API auth guards (S-381.2)', () => {
     expect(response.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } });
     expect(hostService.listJobs).not.toHaveBeenCalled();
   });
+
+  // case: S-381.2
+  it('fails closed with 401 when KB_TOPOLOGY=secured even if secret is unset or KB_DEPLOYMENT_MODE=local', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', '');
+    vi.stubEnv('KB_TOPOLOGY', 'secured');
+    vi.stubEnv('KB_DEPLOYMENT_MODE', 'local');
+    const { app, hostService } = setup();
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/jobs' });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } });
+    expect(hostService.listJobs).not.toHaveBeenCalled();
+  });
 });

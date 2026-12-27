@@ -132,7 +132,7 @@ async function isInitiatingCredentialActive(
   }
   if (ref.principalKind === 'local') {
     return {
-      active: process.env.KB_SECURED_MODE !== 'true' && !process.env.GATEWAY_INTERNAL_SECRET,
+      active: !isWorkflowSecuredMode() && !process.env.GATEWAY_INTERNAL_SECRET,
     };
   }
   return { active: false };
@@ -260,8 +260,7 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         return fail(reply, { code: 'KB_RUNTIME_APPROVAL_NOT_PENDING', message: `Step is not waiting for approval (current status: ${step.status})` });
       }
 
-      const isSecured =
-        process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+      const isSecured = isWorkflowSecuredMode();
       const nowMs = (options.now ?? Date.now)();
       const runTimestamps = run as { startedAt?: string; createdAt?: string };
       const pausedSinceIso = step.startedAt ?? runTimestamps.startedAt ?? runTimestamps.createdAt;
