@@ -10,6 +10,7 @@ import {
   syncReleaseReliability,
 } from '../../src/core/reliability-sync.js';
 import { listReliabilityLedger } from '../../src/core/reliability-db.js';
+import { computeReliabilityAnalytics } from '../../src/core/reliability-analytics.js';
 
 const tempDirs: string[] = [];
 
@@ -144,30 +145,31 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
         );
       }
 
-      if (urlStr.includes('/actions/runs/777001/attempts')) {
+      if (urlStr.endsWith('/actions/runs/777001/attempts/1')) {
         return new Response(
           JSON.stringify({
-            total_count: 2,
-            workflow_runs: [
+            id: 777001,
+            run_attempt: 1,
+            status: 'completed',
+            conclusion: 'failure',
+            html_url: 'https://github.com/acme/demo/actions/runs/777001/attempts/1',
+            created_at: '2026-12-26T10:00:00.000Z',
+            run_started_at: '2026-12-26T10:00:05.000Z',
+            updated_at: '2026-12-26T10:05:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/actions/runs/777001/attempts/1/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
               {
-                id: 777001,
-                run_attempt: 1,
+                name: 'Publish npm packages',
                 status: 'completed',
                 conclusion: 'failure',
-                html_url: 'https://github.com/acme/demo/actions/runs/777001/attempts/1',
-                created_at: '2026-12-26T10:00:00.000Z',
-                run_started_at: '2026-12-26T10:00:05.000Z',
-                updated_at: '2026-12-26T10:05:00.000Z',
-              },
-              {
-                id: 777001,
-                run_attempt: 2,
-                status: 'completed',
-                conclusion: 'success',
-                html_url: 'https://github.com/acme/demo/actions/runs/777001/attempts/2',
-                created_at: '2026-12-26T10:00:00.000Z',
-                run_started_at: '2026-12-26T10:07:00.000Z',
-                updated_at: '2026-12-26T10:12:00.000Z',
+                steps: [],
               },
             ],
           }),
@@ -198,6 +200,9 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(result.storageStatus).toBe('available');
     expect(result.healthState).not.toBe('degraded');
     expect(seenUrls.some((u) => u.includes('/repos/acme/demo/actions/runs?'))).toBe(true);
+    expect(seenUrls.some((u) => u.endsWith('/actions/runs/777001/attempts'))).toBe(false);
+    expect(seenUrls.some((u) => u.endsWith('/actions/runs/777001/attempts/1'))).toBe(true);
+    expect(seenUrls.some((u) => u.endsWith('/actions/runs/777001/attempts/1/jobs?per_page=100'))).toBe(true);
     expect(seenHeaders.length).toBeGreaterThan(0);
     expect(seenHeaders.every((h) => h === '2026-03-10')).toBe(true);
 
@@ -212,11 +217,44 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
       firstAttemptOutcome: 'failure',
       finalOutcome: 'success',
       recoveredOnRetry: true,
+      failureClass: 'ci-infrastructure',
+      failureSummary: 'Publish npm packages (0 steps — runner starvation)',
     });
 
     const ghAttempts = ledger.attempts.filter((a) => a.externalRunId === '777001');
     expect(ghAttempts).toHaveLength(2);
     expect(ghAttempts.map((a) => a.outcome)).toEqual(['failure', 'success']);
+    expect(ghAttempts[0]).toMatchObject({
+      attempt: 1,
+      failureClass: 'ci-infrastructure',
+      failureRule: 'zero-step-runner-starvation',
+      failureSummary: 'Publish npm packages (0 steps — runner starvation)',
+    });
+
+    const analytics = computeReliabilityAnalytics({
+      storageStatus: 'available',
+      window: '30d',
+      executions: ledger.executions.filter((e) => e.externalRunId === '777001'),
+      attempts: ghAttempts,
+      events: ledger.events.filter((e) => e.externalRunId === '777001'),
+      lastSyncedAt: '2026-12-27T12:00:00.000Z',
+      now: new Date('2026-12-27T12:00:00.000Z'),
+    });
+    expect(analytics.metrics?.firstPassSuccessRate).toEqual({
+      value: 0,
+      numerator: 0,
+      denominator: 1,
+    });
+    expect(analytics.metrics?.effectiveSuccessRate).toEqual({
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+    });
+    expect(analytics.metrics?.retryRecoveryRate).toEqual({
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+    });
 
     const localFail = ledger.executions.find((e) => e.externalRunId === 'rel-001');
     expect(localFail?.failureSummary).not.toContain(fakeNpm);
@@ -305,6 +343,25 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
         );
       }
 
+      if (urlStr.endsWith('/repos/acme/busy-mono/actions/runs/900999/attempts/1/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                name: 'Publish Packages',
+                status: 'completed',
+                conclusion: 'failure',
+                steps: [
+                  { name: 'Checkout', conclusion: 'success' },
+                  { name: 'Verify provenance SHA', conclusion: 'failure' },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
       if (urlStr.includes('/repos/acme/busy-mono/actions/workflows/2002/runs?')) {
         return new Response(
           JSON.stringify({
@@ -381,6 +438,88 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     const ledger = await listReliabilityLedger({ repoRoot, db });
     expect(ledger.executions.map((e) => e.externalRunId)).toEqual(['900202', '900101']);
     expect(result.executionsSynced).toBe(2);
+  });
+
+  // case: S-461.4
+  it('fetches job and failing step details on failed attempts to produce concise classified failure summaries', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+    const requestedUrls: string[] = [];
+
+    const mockFetch = async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+
+      if (urlStr.endsWith('/repos/acme/demo/actions/workflows?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            total_count: 1,
+            workflows: [
+              { id: 301, name: 'Release train', path: '.github/workflows/release-train.yml' },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/repos/acme/demo/actions/workflows/301/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 888001,
+                name: 'Release train',
+                path: '.github/workflows/release-train.yml',
+                status: 'completed',
+                conclusion: 'failure',
+                run_attempt: 1,
+                display_title: 'release v4.0.0',
+                created_at: '2026-12-27T10:00:00.000Z',
+                run_started_at: '2026-12-27T10:00:05.000Z',
+                updated_at: '2026-12-27T10:05:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/demo/actions/runs/888001/attempts/1/jobs?per_page=100')) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                name: 'Verify candidate',
+                status: 'completed',
+                conclusion: 'failure',
+                steps: [
+                  { name: 'Setup Node', conclusion: 'success' },
+                  { name: 'Run smoke journey', conclusion: 'failure' },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response('not found', { status: 404 });
+    };
+
+    const result = await syncReleaseReliability(
+      { repo: 'acme/demo', limit: 10, fetchFn: mockFetch, now: new Date('2026-12-27T12:00:00.000Z') },
+      { repoRoot, db },
+    );
+
+    expect(result.warnings).toEqual([]);
+    expect(requestedUrls.some((u) => u.endsWith('/actions/runs/888001/attempts/1/jobs?per_page=100'))).toBe(true);
+
+    const ledger = await listReliabilityLedger({ repoRoot, db });
+    const exec = ledger.executions.find((e) => e.externalRunId === '888001');
+    expect(exec).toMatchObject({
+      failureClass: 'test-harness',
+      failureSummary: 'Verify candidate: Run smoke journey',
+    });
   });
 
   // case: S-461.2

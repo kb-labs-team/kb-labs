@@ -231,4 +231,103 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     expect(safe).not.toContain('eyJccc');
     expect(safe).toContain('[REDACTED]');
   });
+
+  // case: S-461.3
+  it('classifies GitHub job and step signals deterministically with zero-step and step priority', () => {
+    expect(
+      classifyReliabilityFailure({
+        failedJobs: [{ name: 'Build packages', conclusion: 'failure', stepsCount: 0 }],
+      }),
+    ).toMatchObject({
+      failureClass: 'ci-infrastructure',
+      rule: 'zero-step-runner-starvation',
+      summary: 'Build packages (0 steps — runner starvation)',
+    });
+
+    expect(
+      classifyReliabilityFailure({
+        error: 'Build and release: Run e2e smoke check',
+        failedJobs: [
+          {
+            name: 'Build and release',
+            conclusion: 'failure',
+            stepsCount: 4,
+            failedStepName: 'Run e2e smoke check',
+          },
+        ],
+      }).failureClass,
+    ).toBe('test-harness');
+
+    expect(
+      classifyReliabilityFailure({
+        failedJobs: [
+          {
+            name: 'Publish',
+            conclusion: 'failure',
+            stepsCount: 3,
+            failedStepName: 'Deliver tarball to npm registry (HTTP 429)',
+          },
+        ],
+      }).failureClass,
+    ).toBe('environment');
+
+    expect(
+      classifyReliabilityFailure({
+        failedJobs: [
+          {
+            name: 'Publish',
+            conclusion: 'failure',
+            stepsCount: 3,
+            failedStepName: 'Verify provenance SHA mismatch',
+          },
+        ],
+      }).failureClass,
+    ).toBe('policy-gate');
+
+    expect(
+      classifyReliabilityFailure({
+        failedJobs: [
+          {
+            name: 'Release CI',
+            conclusion: 'failure',
+            stepsCount: 5,
+            failedStepName: 'pnpm typecheck and bundle',
+          },
+        ],
+      }).failureClass,
+    ).toBe('package-content');
+
+    expect(
+      classifyReliabilityFailure({
+        error: 'Generic failure on attempt 1',
+        failedJobs: [
+          {
+            name: 'Custom job',
+            conclusion: 'failure',
+            stepsCount: 2,
+            failedStepName: 'Custom step',
+          },
+        ],
+        recoveredOnLaterAttempt: true,
+      }),
+    ).toMatchObject({
+      failureClass: 'suspected-flake',
+      rule: 'recovered-on-retry',
+    });
+
+    expect(
+      classifyReliabilityFailure({
+        error: 'Generic failure',
+        failedJobs: [
+          {
+            name: 'Custom job',
+            conclusion: 'failure',
+            stepsCount: 2,
+            failedStepName: 'Custom step',
+          },
+        ],
+        recoveredOnLaterAttempt: false,
+      }).failureClass,
+    ).toBe('unknown');
+  });
 });

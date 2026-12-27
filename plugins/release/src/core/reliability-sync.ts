@@ -31,6 +31,7 @@ import {
   RELIABILITY_CLASSIFIER_VERSION,
   classifyReliabilityFailure,
   redactAndTruncateSummary,
+  type ReliabilityFailureJobSignal,
 } from './reliability-analytics.js';
 import {
   buildAttemptKey,
@@ -591,6 +592,22 @@ interface GhApiWorkflowItem {
 }
 
 const MAX_WORKFLOW_DISCOVERY_PAGES = 3;
+const MAX_JOB_DETAIL_FETCHES = 40;
+const FAILED_JOB_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled']);
+
+interface GhApiJobStepItem {
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+}
+
+interface GhApiJobItem {
+  id?: number;
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  steps?: GhApiJobStepItem[];
+}
 
 interface GhApiRunItem {
   id: number;
@@ -761,6 +778,8 @@ async function collectGitHubActionsAttempts(input: {
       .slice(0, limit);
   }
 
+  let jobDetailFetches = 0;
+
   for (const run of matchingRuns) {
     const externalRunId = String(run.id);
     const workflowName = run.name ?? run.path ?? 'workflow';
@@ -772,21 +791,33 @@ async function collectGitHubActionsAttempts(input: {
 
     let attemptItems: GhApiRunItem[] = [run];
     if (maxAttempt > 1) {
-      try {
-        const attemptsPayload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
-          `/repos/${input.repo}/actions/runs/${externalRunId}/attempts`,
-          { fetchFn: input.fetchFn, execGh: input.execGh },
-        );
-        if (Array.isArray(attemptsPayload.workflow_runs) && attemptsPayload.workflow_runs.length > 0) {
-          attemptItems = [...attemptsPayload.workflow_runs].sort(
-            (a, b) => (a.run_attempt ?? 1) - (b.run_attempt ?? 1),
+      const fetchedAttempts: GhApiRunItem[] = [];
+      for (let attemptNum = 1; attemptNum < maxAttempt; attemptNum++) {
+        try {
+          const attPayload = await fetchGitHubJson<GhApiRunItem>(
+            `/repos/${input.repo}/actions/runs/${externalRunId}/attempts/${attemptNum}`,
+            ghOpts,
+          );
+          if (attPayload && typeof attPayload === 'object') {
+            fetchedAttempts.push({
+              ...attPayload,
+              run_attempt: attPayload.run_attempt ?? attemptNum,
+              created_at: attPayload.created_at || run.created_at,
+            });
+          }
+        } catch (err) {
+          bundle.warnings.push(
+            `Could not fetch attempt #${attemptNum} for run ${externalRunId}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
           );
         }
-      } catch (err) {
-        bundle.warnings.push(
-          `Could not fetch attempts for run ${externalRunId}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
-        );
       }
+      fetchedAttempts.push({
+        ...run,
+        run_attempt: run.run_attempt ?? maxAttempt,
+      });
+      attemptItems = fetchedAttempts.sort(
+        (a, b) => (a.run_attempt ?? 1) - (b.run_attempt ?? 1),
+      );
     }
 
     const executionId = buildExecutionKey({
@@ -796,23 +827,79 @@ async function collectGitHubActionsAttempts(input: {
       externalRunId,
     });
 
-    const normalizedAttempts: ReleaseAttemptRecord[] = attemptItems.map((att, idx) => {
+    const finalItem = attemptItems[attemptItems.length - 1]!;
+    const finalItemOutcome = mapGhOutcome(finalItem.status, finalItem.conclusion);
+
+    const normalizedAttempts: ReleaseAttemptRecord[] = [];
+    for (let idx = 0; idx < attemptItems.length; idx++) {
+      const att = attemptItems[idx]!;
       const attemptNum = att.run_attempt ?? idx + 1;
       const outcome = mapGhOutcome(att.status, att.conclusion);
       const startedAt = att.run_started_at || att.created_at || run.created_at;
       const completedAt = att.status === 'completed' ? att.updated_at || startedAt : undefined;
       const durationMs = computeDurationMs(startedAt, completedAt);
       const failed = outcome === 'failure' || outcome === 'timed_out' || outcome === 'cancelled';
+
+      let failedJobs: ReliabilityFailureJobSignal[] = [];
+      let errorSummary = '';
+      if (failed) {
+        if (jobDetailFetches < MAX_JOB_DETAIL_FETCHES) {
+          jobDetailFetches++;
+          try {
+            const jobsPayload = await fetchGitHubJson<{ jobs?: GhApiJobItem[] }>(
+              `/repos/${input.repo}/actions/runs/${externalRunId}/attempts/${attemptNum}/jobs?per_page=100`,
+              ghOpts,
+            );
+            const jobs = Array.isArray(jobsPayload.jobs) ? jobsPayload.jobs : [];
+            failedJobs = jobs
+              .filter((job) => Boolean(job.conclusion && FAILED_JOB_CONCLUSIONS.has(job.conclusion)))
+              .map((job) => {
+                const steps = Array.isArray(job.steps) ? job.steps : [];
+                const failedStep = steps.find(
+                  (step) => Boolean(step.conclusion && FAILED_JOB_CONCLUSIONS.has(step.conclusion)),
+                );
+                return {
+                  name: job.name ?? 'job',
+                  conclusion: job.conclusion ?? null,
+                  stepsCount: steps.length,
+                  ...(failedStep?.name ? { failedStepName: failedStep.name } : {}),
+                };
+              });
+          } catch (err) {
+            bundle.warnings.push(
+              `Could not fetch jobs for run ${externalRunId} attempt #${attemptNum}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+            );
+          }
+        }
+
+        const zeroStepJob = failedJobs.find((job) => job.stepsCount === 0);
+        const primaryJob = zeroStepJob ?? failedJobs[0];
+        if (primaryJob) {
+          errorSummary =
+            primaryJob.stepsCount === 0
+              ? `${primaryJob.name} (0 steps — runner starvation)`
+              : primaryJob.failedStepName
+                ? `${primaryJob.name}: ${primaryJob.failedStepName}`
+                : `${primaryJob.name}: ${primaryJob.conclusion ?? outcome}`;
+        } else {
+          errorSummary =
+            outcome === 'timed_out'
+              ? `Workflow timed out (${workflowName}, attempt ${attemptNum})`
+              : `Workflow ${outcome} (${workflowName}, attempt ${attemptNum})`;
+        }
+      }
+
+      const recoveredOnLaterAttempt =
+        attemptNum < maxAttempt && finalItemOutcome === 'success';
       const classification = failed
         ? classifyReliabilityFailure({
-            error:
-              outcome === 'timed_out'
-                ? `Workflow timed out (${workflowName}, attempt ${attemptNum})`
-                : `Workflow ${outcome} (${workflowName}, attempt ${attemptNum})`,
+            error: errorSummary,
+            failedJobs,
+            recoveredOnLaterAttempt,
           })
         : undefined;
 
-      return {
+      normalizedAttempts.push({
         attemptId: buildAttemptKey({
           projectScope: input.projectScope,
           provider: 'github-actions',
@@ -841,8 +928,8 @@ async function collectGitHubActionsAttempts(input: {
           : {}),
         classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
         syncedAt: input.syncedAt,
-      };
-    });
+      });
+    }
 
     const firstAttempt = normalizedAttempts[0]!;
     const finalAttempt = normalizedAttempts[normalizedAttempts.length - 1]!;

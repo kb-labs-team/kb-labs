@@ -53,6 +53,14 @@ const POLICY_GATE_RE =
 const TEST_HARNESS_RE =
   /playwright|vitest|\bjest\b|kb-journey|e2e assertion|test suite failed|assertion failed|snapshot mismatch|smoke (?:check|test|assertion) failed|expect\(.*\) to/i;
 
+const JOB_TEST_HARNESS_RE = /smoke|e2e|journey|fixture|test-harness/i;
+const JOB_ENVIRONMENT_RE =
+  /deliver|registry|tarball|\bnpm\b|\b404\b|\b429\b|\b5xx\b|\b5\d\d\b|network|timeout|rate[- ]?limit/i;
+const JOB_POLICY_GATE_RE =
+  /gate|policy|approval|provenance|\bsha\b|mismatch|protection|security/i;
+const JOB_PACKAGE_CONTENT_RE =
+  /build|pack|typecheck|lint|compile|bundle|undeclared/i;
+
 const COMPLETED_OUTCOMES = new Set<ReleaseAttemptOutcome>([
   'success',
   'failure',
@@ -87,6 +95,18 @@ export function redactAndTruncateSummary(
   return `${collapsed.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
 }
 
+export interface ReliabilityFailureJobSignal {
+  name: string;
+  conclusion: string | null;
+  stepsCount: number;
+  failedStepName?: string;
+}
+
+export interface ReliabilityFailureSignals extends FailureSignals {
+  failedJobs?: ReliabilityFailureJobSignal[];
+  recoveredOnLaterAttempt?: boolean;
+}
+
 export interface ReliabilityClassification {
   failureClass: ReleaseFailureClass;
   rule: string;
@@ -94,12 +114,51 @@ export interface ReliabilityClassification {
   classifierVersion: string;
 }
 
-export function classifyReliabilityFailure(signals: FailureSignals): ReliabilityClassification {
-  const combined = [signals.error, signals.stderr, signals.stdout].filter(Boolean).join('\n');
+function classifyJobText(text: string): { failureClass: ReleaseFailureClass; rule: string } | null {
+  if (!text) {
+    return null;
+  }
+  if (JOB_TEST_HARNESS_RE.test(text)) {
+    return { failureClass: 'test-harness', rule: 'job-test-harness' };
+  }
+  if (JOB_ENVIRONMENT_RE.test(text)) {
+    return { failureClass: 'environment', rule: 'job-environment' };
+  }
+  if (JOB_POLICY_GATE_RE.test(text)) {
+    return { failureClass: 'policy-gate', rule: 'job-policy-gate' };
+  }
+  if (JOB_PACKAGE_CONTENT_RE.test(text)) {
+    return { failureClass: 'package-content', rule: 'job-package-content' };
+  }
+  return null;
+}
 
-  // 1. Reuse existing deterministic classifier for content / infra / environment / flake
+export function classifyReliabilityFailure(
+  signals: ReliabilityFailureSignals,
+): ReliabilityClassification {
+  const combined = [signals.error, signals.stderr, signals.stdout].filter(Boolean).join('\n');
+  const failedJobs = signals.failedJobs ?? [];
+
+  // 1. Zero-step failing job -> runner starvation (CI infrastructure)
+  const zeroStepJob = failedJobs.find((j) => j.stepsCount === 0);
+  if (zeroStepJob) {
+    return {
+      failureClass: 'ci-infrastructure',
+      rule: 'zero-step-runner-starvation',
+      summary: redactAndTruncateSummary(
+        signals.error || `${zeroStepJob.name} (0 steps — runner starvation)`,
+      ),
+      classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+    };
+  }
+
+  // 2. Reuse existing deterministic classifier for explicit error/log signatures
   const base = classifyFailure(signals);
-  if (base.classification === 'package-content' || base.classification === 'ci-infrastructure' || base.classification === 'environment') {
+  if (
+    base.classification === 'package-content' ||
+    base.classification === 'ci-infrastructure' ||
+    base.classification === 'environment'
+  ) {
     return {
       failureClass: base.classification,
       rule: base.rule,
@@ -108,7 +167,7 @@ export function classifyReliabilityFailure(signals: FailureSignals): Reliability
     };
   }
 
-  // 2. Policy & approval gates
+  // 3. Policy & approval gates in error text
   if (POLICY_GATE_RE.test(combined)) {
     return {
       failureClass: 'policy-gate',
@@ -118,7 +177,7 @@ export function classifyReliabilityFailure(signals: FailureSignals): Reliability
     };
   }
 
-  // 3. Test harness & E2E/smoke assertions
+  // 4. Test harness & E2E/smoke assertions in error text
   if (TEST_HARNESS_RE.test(combined)) {
     return {
       failureClass: 'test-harness',
@@ -128,7 +187,33 @@ export function classifyReliabilityFailure(signals: FailureSignals): Reliability
     };
   }
 
-  // 4. Suspected flake (transient network / timeout)
+  // 5. GitHub Actions job/step signals (failed step names take priority over job names)
+  if (failedJobs.length > 0) {
+    const failedStepText = failedJobs
+      .map((j) => j.failedStepName)
+      .filter((s): s is string => Boolean(s))
+      .join('\n');
+    const stepMatch = classifyJobText(failedStepText);
+    if (stepMatch) {
+      return {
+        ...stepMatch,
+        summary: redactAndTruncateSummary(signals.error || failedStepText),
+        classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+      };
+    }
+
+    const jobNameText = failedJobs.map((j) => j.name).filter(Boolean).join('\n');
+    const jobMatch = classifyJobText(jobNameText);
+    if (jobMatch) {
+      return {
+        ...jobMatch,
+        summary: redactAndTruncateSummary(signals.error || jobNameText),
+        classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+      };
+    }
+  }
+
+  // 6. Suspected flake (transient network / timeout)
   if (base.classification === 'suspected-flake') {
     return {
       failureClass: 'suspected-flake',
@@ -138,7 +223,17 @@ export function classifyReliabilityFailure(signals: FailureSignals): Reliability
     };
   }
 
-  // 5. Fallback
+  // 7. Retried and succeeded on a later attempt with no stronger signal
+  if (signals.recoveredOnLaterAttempt) {
+    return {
+      failureClass: 'suspected-flake',
+      rule: 'recovered-on-retry',
+      summary: redactAndTruncateSummary(signals.error || 'Recovered on subsequent retry attempt'),
+      classifierVersion: RELIABILITY_CLASSIFIER_VERSION,
+    };
+  }
+
+  // 8. Fallback
   return {
     failureClass: 'unknown',
     rule: base.rule,
