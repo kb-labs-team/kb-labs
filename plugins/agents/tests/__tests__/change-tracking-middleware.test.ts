@@ -97,10 +97,25 @@ describe('ChangeTrackingMiddleware', () => {
     expect(mw.config.failPolicy).toBe('fail-open');
   });
 
-  it('onStart captures requestId as runId', () => {
-    mw.onStart(runCtx);
-    // Internal runId set — verified indirectly by save/query tests
-    expect(true).toBe(true); // just ensure no throw
+  it('onStart captures requestId as runId', async () => {
+    const reqCtx = makeRunCtx({ requestId: 'req-captured-run-42' });
+    mw.onStart(reqCtx);
+    const ctx = makeToolCtx(reqCtx, 'fs_write', { path: 'src/run-id-check.ts' });
+    await mw.afterToolExec(ctx, makeSuccess({
+      changeSnapshot: {
+        operation: 'write',
+        beforeContent: undefined,
+        afterContent: 'export const ok = true;',
+        isOverwrite: false,
+      },
+    }));
+    const summaries = getFileChangeSummaries(reqCtx);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]!.filePath).toBe('src/run-id-check.ts');
+    const saved = await mw.changeStore.listRun('sess-mw-test', 'req-captured-run-42');
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.runId).toBe('req-captured-run-42');
+    expect(saved[0]!.filePath).toBe('src/run-id-check.ts');
   });
 
   describe('afterToolExec — ignored cases', () => {

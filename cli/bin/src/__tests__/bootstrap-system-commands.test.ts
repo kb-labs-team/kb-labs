@@ -404,11 +404,6 @@ describe('Bootstrap System Commands', () => {
       expect(mockSystemCommand.run).toHaveBeenCalledOnce();
       // System command should execute directly, not via subprocess
     });
-
-    it('should route plugin commands to plugin-executor (not tested here)', () => {
-      // Plugin commands go through executePlugin() in plugin-executor.ts
-      expect(true).toBe(true);
-    });
   });
 
   // Removed: EnhancedCliContext is removed - context is pure PluginContextV3

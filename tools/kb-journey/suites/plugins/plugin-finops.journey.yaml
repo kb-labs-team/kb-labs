@@ -65,6 +65,9 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          contains:
+            - "{"
+            - '"ok":'
           noSecret: true
       - id: finops-due-json
         name: Invoke kb finops due list --json and confirm structured output without leaking secrets
@@ -79,6 +82,9 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          contains:
+            - "{"
+            - '"ok":'
           noSecret: true
       - id: finops-anomalies-json
         name: Invoke kb finops anomalies list --json and confirm structured output without leaking secrets
@@ -93,6 +99,9 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          contains:
+            - "{"
+            - '"ok":'
           noSecret: true
       - id: uninstall-finops
         name: Uninstall @kb-labs/finops cleanly from the project

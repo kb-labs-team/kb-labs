@@ -9,15 +9,16 @@ test('GW-EX-01: POST /api/v1/execute without token returns 401', async ({ reques
   expect([401, 403]).toContain(res.status())
 })
 
-test('GW-EX-02: POST /api/v1/execute with invalid handlerRef returns 4xx', async ({ request }) => {
+test('GW-EX-02: POST /api/v1/execute missing required pluginId returns 400 ErrorEnvelope', async ({ request }) => {
   const token = await getAccessToken(request)
   const res = await request.post(`${GATEWAY}/api/v1/execute`, {
     headers: { Authorization: `Bearer ${token}` },
     data: { handlerRef: 'nonexistent-handler-xyz#default', input: {} },
   })
-  // Must return a client error, not a server crash
-  expect(res.status()).toBeGreaterThanOrEqual(400)
-  expect(res.status()).toBeLessThan(500)
+  expect(res.status()).toBe(400)
+  const body = await res.json() as { ok?: boolean; error?: { code?: string } }
+  expect(body.ok).toBe(false)
+  expect(body.error?.code).toBe('KB_RUNTIME_INPUT_INVALID')
 })
 
 test('GW-EX-03: POST /api/v1/execute/:id/cancel with unknown id returns 404 or 410', async ({ request }) => {

@@ -225,7 +225,6 @@ const KNOWN_PHASE2_MOCKED_STUDIO_SPECS = new Set([
   'scenarios/default/cases/agent-parallel-tools.spec.ts',
   'scenarios/default/cases/agent-streaming.spec.ts',
   'scenarios/default/cases/marketplace.spec.ts',
-  'scenarios/default/cases/navigation-scope.spec.ts',
   'scenarios/default/cases/workflow-collections.spec.ts',
 ])
 

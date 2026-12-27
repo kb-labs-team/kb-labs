@@ -12,7 +12,7 @@ export default defineConfig({
     ...baseConfig.test,
     globals: true,
     environment: 'node',
-    include: ['tests/**/*.spec.ts']
+    include: ['tests/**/*.{test,spec}.ts']
   },
   resolve: {
     alias: {

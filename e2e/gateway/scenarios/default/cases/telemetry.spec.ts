@@ -34,6 +34,8 @@ test('GW-TEL-03: POST /telemetry/v1/ingest with invalid body returns 4xx', async
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     data: 'not-valid-json-object',
   })
-  expect(res.status()).toBeGreaterThanOrEqual(400)
-  expect(res.status()).toBeLessThan(500)
+  expect(res.status()).toBe(400)
+  const body = await res.json() as { ok?: boolean; error?: { code?: string } }
+  expect(body.ok).toBe(false)
+  expect(body.error?.code).toBe('KB_RUNTIME_INPUT_INVALID')
 })

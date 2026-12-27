@@ -1,172 +1,18 @@
-import http from 'node:http';
 import crypto from 'node:crypto';
-import type { AddressInfo } from 'node:net';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import {
+  startFailingOAuthLoopbackServer,
+  startStrictOAuthMcpLoopbackServer,
+} from '@kb-labs/e2e-shared/strict-oauth-loopback.js';
+import {
+  assertDeadClickFeedback,
+  buildStudioMutationHeaders,
+  trackPageErrors,
+} from '@kb-labs/e2e-shared/studio-guards.js';
 import { connectToInstalledStudio } from '../../installed-studio';
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
 const STUDIO = (process.env.STUDIO_URL ?? GATEWAY).replace(/\/+$/, '');
-
-async function mutationHeaders(page: Page, withJson: boolean): Promise<Record<string, string>> {
-  const cookies = await page.context().cookies(GATEWAY).catch(() => []);
-  const csrf = cookies.find((c) => c.name === 'kb_csrf')?.value;
-  return {
-    Origin: GATEWAY,
-    ...(withJson ? { 'Content-Type': 'application/json' } : {}),
-    ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}),
-  };
-}
-
-async function startMockOAuthMcpServer() {
-  const issuedCodes = new Map<string, string>();
-  const mockBearer = ['mock', 'oauth', 'e2e', crypto.randomBytes(4).toString('hex')].join('_');
-  let baseUrl = '';
-  let dcrCalled = false;
-  let lastClientId = '';
-
-  const server = http.createServer((req, res) => {
-    const u = new URL(req.url ?? '/', baseUrl || 'http://127.0.0.1');
-    if (u.pathname === '/.well-known/oauth-authorization-server') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          issuer: baseUrl,
-          authorization_endpoint: `${baseUrl}/authorize`,
-          token_endpoint: `${baseUrl}/token`,
-          registration_endpoint: `${baseUrl}/register`,
-          revocation_endpoint: `${baseUrl}/revoke`,
-          client_id_metadata_document_supported: true,
-          code_challenge_methods_supported: ['S256'],
-        }),
-      );
-      return;
-    }
-    if (u.pathname === '/register' && req.method === 'POST') {
-      dcrCalled = true;
-      const chunks: Buffer[] = [];
-      req.on('data', (c: Buffer) => chunks.push(c));
-      req.on('end', () => {
-        const clientId = `dcr_e2e_client_${crypto.randomBytes(4).toString('hex')}`;
-        res.writeHead(201, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ client_id: clientId }));
-      });
-      return;
-    }
-    if (u.pathname === '/authorize' && req.method === 'GET') {
-      const redirectUri = u.searchParams.get('redirect_uri');
-      const state = u.searchParams.get('state');
-      const codeChallenge = u.searchParams.get('code_challenge');
-      const clientId = u.searchParams.get('client_id') ?? '';
-      lastClientId = clientId;
-      // Mirror real providers (Linear/Figma/Notion): reject non-HTTPS client_id metadata URLs.
-      if (clientId.startsWith('http://')) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'invalid_client', error_description: 'HTTPS CIMD URL required' }));
-        return;
-      }
-      if (!redirectUri || !state || !codeChallenge) {
-        res.writeHead(400).end('missing params');
-        return;
-      }
-      const code = `code_${crypto.randomBytes(6).toString('hex')}`;
-      issuedCodes.set(code, codeChallenge);
-      const dest = new URL(redirectUri);
-      dest.searchParams.set('code', code);
-      dest.searchParams.set('state', state);
-      dest.searchParams.set('iss', baseUrl);
-      res.writeHead(302, { Location: dest.href });
-      res.end();
-      return;
-    }
-    if (u.pathname === '/token' && req.method === 'POST') {
-      const chunks: Buffer[] = [];
-      req.on('data', (c: Buffer) => chunks.push(c));
-      req.on('end', () => {
-        const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-        const expectedChallenge = issuedCodes.get(form.get('code') ?? '');
-        const verifier = form.get('code_verifier') ?? '';
-        const computed = crypto.createHash('sha256').update(verifier).digest('base64url');
-        if (!expectedChallenge || computed !== expectedChallenge) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'invalid_grant' }));
-          return;
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            access_token: mockBearer,
-            token_type: 'Bearer',
-            expires_in: 3600,
-            scope: 'read',
-          }),
-        );
-      });
-      return;
-    }
-    if (u.pathname === '/revoke' && req.method === 'POST') {
-      res.writeHead(200).end();
-      return;
-    }
-    if (u.pathname === '/mcp' && req.method === 'POST') {
-      if (req.headers.authorization !== `Bearer ${mockBearer}`) {
-        res.writeHead(401).end();
-        return;
-      }
-      const chunks: Buffer[] = [];
-      req.on('data', (c: Buffer) => chunks.push(c));
-      req.on('end', () => {
-        const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method: string };
-        if (rpc.id === undefined) {
-          res.writeHead(202).end();
-          return;
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        if (rpc.method === 'initialize') {
-          res.end(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: rpc.id,
-              result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'mock-e2e', version: '1.0' } },
-            }),
-          );
-          return;
-        }
-        if (rpc.method === 'tools/list') {
-          res.end(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: rpc.id,
-              result: {
-                tools: [{ name: 'e2e_ping', description: 'Ping from mock OAuth MCP', inputSchema: { type: 'object' } }],
-              },
-            }),
-          );
-          return;
-        }
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'e2e-pong' }] } }));
-      });
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await new Promise<void>((r) => {
-    server.listen(0, '127.0.0.1', r);
-  });
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return {
-    baseUrl,
-    mockBearer,
-    wasDcrCalled: () => dcrCalled,
-    getLastClientId: () => lastClientId,
-    close: () =>
-      new Promise<void>((r) => {
-        server.close(() => {
-          r();
-        });
-      }),
-  };
-}
 
 // case: S-436.1, S-436.3, S-436.4, S-436.5
 test('unmocked Marketplace MCP catalog renders curated entries, enforces allowedRemoteDomains, opens detail page, and shows toast on Connect @S-436.1 @S-436.3 @S-436.4 @S-436.5', async ({ page }) => {
@@ -237,13 +83,13 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
 
     // 3) Real domain allowlist enforcement via PATCH /policy + PUT /servers.
     const patchRes = await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
-      headers: await mutationHeaders(page, true),
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
       data: { allowedRemoteDomains: ['mcp.figma.com'] },
     });
     expect(patchRes.status()).toBe(200);
 
     const blockedRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
-      headers: await mutationHeaders(page, true),
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
       data: {
         scope: 'platform',
         config: {
@@ -259,7 +105,7 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
     expect(blockedRes.status()).toBe(403);
 
     const allowedRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
-      headers: await mutationHeaders(page, true),
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
       data: {
         scope: 'platform',
         config: {
@@ -274,11 +120,11 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
     });
     expect(allowedRes.status()).toBe(200);
   } finally {
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/context7?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${allowedId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${blockedId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/context7?scope=platform`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${allowedId}?scope=platform`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${blockedId}?scope=platform`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
     await request.patch(`${GATEWAY}/api/v1/platform/mcp/policy`, {
-      headers: await mutationHeaders(page, true),
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
       data: { allowedRemoteDomains: originalPolicy.allowedRemoteDomains ?? [] },
     }).catch(() => undefined);
   }
@@ -288,7 +134,7 @@ test('unmocked Marketplace MCP catalog renders curated entries, enforces allowed
 test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecycle without leaking tokens @S-437.1', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const request = page.request;
-  const mock = await startMockOAuthMcpServer();
+  const mock = await startStrictOAuthMcpLoopbackServer();
   const serverId = `e2e-oauth-${crypto.randomBytes(3).toString('hex')}`;
   try {
     const infoRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
@@ -297,7 +143,7 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     const securedMode = Boolean(info.data?.securedMode);
 
     const saveRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
-      headers: await mutationHeaders(page, true),
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
       data: {
         scope: 'platform',
         config: {
@@ -319,49 +165,42 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     }
     expect(saveRes.status()).toBe(200);
 
+    const pageErrors = trackPageErrors(page);
+
+    // Exercise the actual UI Authorize button (no page.evaluate(fetch) bypass!).
     await page.goto(`${STUDIO}/marketplace/mcp/${serverId}`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByText(/Authorization required|Требуется авторизация/i).first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole('button', { name: /Authorize with E2E OAuth Mock|Авторизовать через E2E OAuth Mock/i })).toBeVisible();
+    const authorizeButton = page.getByRole('button', {
+      name: /Authorize with E2E OAuth Mock|Авторизовать через E2E OAuth Mock/i,
+    });
+    await expect(authorizeButton).toBeVisible();
 
-    await page.goto(`${STUDIO}/admin/platform/mcp`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText('E2E OAuth Mock').first()).toBeVisible({ timeout: 15_000 });
-
-    // Start real OAuth flow inside browser context so HttpOnly SameSite=Lax tx cookie is stored.
-    const startResult = await page.evaluate(async (id) => {
-      const csrf = document.cookie.match(/(?:^|;\s*)kb_csrf=([^;]+)/)?.[1];
-      const r = await fetch('/api/v1/platform/mcp/oauth/start', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          scope: 'platform',
-          serverId: id,
-          grantKind: 'per-user',
-          returnPath: '/admin/platform/mcp',
-        }),
-      });
-      return { status: r.status, body: await r.json().catch(() => null) };
-    }, serverId);
-
-    expect(startResult.status, JSON.stringify(startResult)).toBe(200);
-    const authUrl = (startResult.body as { data?: { authorizationUrl?: string } })?.data?.authorizationUrl;
-    expect(authUrl).toBeTruthy();
+    const startResponsePromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/platform/mcp/oauth/start') && res.request().method() === 'POST',
+      { timeout: 15_000 },
+    );
+    await authorizeButton.click();
+    const startResponse = await startResponsePromise;
+    expect(startResponse.status()).toBe(200);
+    // Avoid reading response body after the browser has already navigated away via window.location.assign(authUrl).
     expect(mock.wasDcrCalled()).toBe(true);
-    expect(new URL(authUrl!).searchParams.get('client_id')).toMatch(/^dcr_e2e_client_/);
 
-    // Navigate through mock AS -> Host callback -> Studio redirect with ?oauth=connected.
-    await page.goto(authUrl!, { waitUntil: 'domcontentloaded' });
+    // Real browser follows window.location.assign(authUrl) -> mock AS (strict HTTPS CIMD + PKCE S256)
+    // -> Host callback -> Studio redirect with ?oauth=connected.
     await expect(page).toHaveURL(new RegExp(`oauth=connected.*serverId=${serverId}`), { timeout: 15_000 });
     expect(mock.getLastClientId()).toMatch(/^dcr_e2e_client_/);
     const pageText = await page.locator('body').innerText();
     expect(pageText).not.toContain(mock.mockBearer);
+    pageErrors.assertNone();
+
+    // Confirm detail page now reflects the connected OAuth state after real round-trip.
+    await page.goto(`${STUDIO}/marketplace/mcp/${serverId}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(/Connected|Подключено/i).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: /Authorize with E2E OAuth Mock|Авторизовать через E2E OAuth Mock/i })).toHaveCount(0);
 
     // Real Host-side discovery test using the encrypted Vault token.
     const testRes = await request.post(`${GATEWAY}/api/v1/platform/mcp/test`, {
-      headers: await mutationHeaders(page, true),
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
       data: { scope: 'platform', id: serverId },
     });
     expect(testRes.status()).toBe(200);
@@ -372,14 +211,76 @@ test('unmocked OAuth 2.1 start, callback, test discovery, and disconnect lifecyc
     // Real disconnect clears the encrypted Vault grant.
     const delGrantRes = await request.delete(
       `${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`,
-      { headers: await mutationHeaders(page, false) },
+      { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) },
     );
     expect(delGrantRes.status()).toBe(200);
     expect((await delGrantRes.json()).data?.removed).toBe(true);
   } finally {
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${serverId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/oauth/grants/${serverId}?scope=platform&grantKind=per-user`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${serverId}?scope=platform`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
     await mock.close();
+  }
+});
+
+// case: S-437.1
+test('clicking Authorize on a broken OAuth provider surfaces a visible error alert and toast (no dead click) @S-437.1', async ({ page }) => {
+  await connectToInstalledStudio(page.request);
+  const request = page.request;
+  const serverId = `e2e-oauth-fail-${crypto.randomBytes(3).toString('hex')}`;
+  // Real local loopback HTTP server returning 503 on OAuth metadata discovery (zero page.route mocks).
+  const failingAs = await startFailingOAuthLoopbackServer({
+    status: 503,
+    error: 'temporarily_unavailable',
+    errorDescription: 'Provider offline',
+  });
+  try {
+    const infoRes = await request.get(`${GATEWAY}/api/v1/platform/mcp/servers?scope=platform`);
+    expect(infoRes.status()).toBe(200);
+    const info = (await infoRes.json()) as { data?: { securedMode?: boolean } };
+    if (Boolean(info.data?.securedMode)) {
+      return;
+    }
+
+    const saveRes = await request.put(`${GATEWAY}/api/v1/platform/mcp/servers`, {
+      headers: await buildStudioMutationHeaders(page, GATEWAY, { json: true }),
+      data: {
+        scope: 'platform',
+        config: {
+          id: serverId,
+          name: 'Broken OAuth AS',
+          transport: 'http',
+          url: `${failingAs.baseUrl}/mcp`,
+          auth: { type: 'oauth', credentialMode: 'per-user', authorizationServer: failingAs.baseUrl },
+          enabled: true,
+          allowedTools: [],
+        },
+      },
+    });
+    expect(saveRes.status()).toBe(200);
+
+    const pageErrors = trackPageErrors(page);
+
+    await page.goto(`${STUDIO}/marketplace/mcp/${serverId}`, { waitUntil: 'domcontentloaded' });
+    const authorizeButton = page.getByRole('button', {
+      name: /Authorize with Broken OAuth AS|Авторизовать через Broken OAuth AS/i,
+    });
+    await expect(authorizeButton).toBeVisible({ timeout: 15_000 });
+    // Dead-click invariant: user MUST see both an in-viewport alert/banner and a visible React 19 message toast.
+    const startResponsePromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/platform/mcp/oauth/start') && res.request().method() === 'POST',
+      { timeout: 10_000 },
+    );
+    await authorizeButton.click();
+    const startResponse = await startResponsePromise;
+    expect(startResponse.status()).toBeGreaterThanOrEqual(400);
+    expect(failingAs.requestCount()).toBeGreaterThan(0);
+
+    await assertDeadClickFeedback(page);
+    await expect(page).toHaveURL(new RegExp(`/marketplace/mcp/${serverId}`));
+    pageErrors.assertNone();
+  } finally {
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${serverId}?scope=platform`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
+    await failingAs.close();
   }
 });
 
@@ -441,6 +342,6 @@ test('unmocked Import mcp.json drawer rejects plaintext secrets without echoing 
       }, { timeout: 10_000 })
       .toBe(true);
   } finally {
-    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${validId}?scope=platform`, { headers: await mutationHeaders(page, false) }).catch(() => undefined);
+    await request.delete(`${GATEWAY}/api/v1/platform/mcp/servers/${validId}?scope=platform`, { headers: await buildStudioMutationHeaders(page, GATEWAY, { json: false }) }).catch(() => undefined);
   }
 });
