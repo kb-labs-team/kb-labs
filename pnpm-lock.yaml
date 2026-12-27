@@ -5085,6 +5085,9 @@ importers:
       '@kb-labs/core-sys':
         specifier: workspace:*
         version: link:../../../core/sys
+      '@kb-labs/gateway-contracts':
+        specifier: workspace:*
+        version: link:../../gateway/contracts
       '@kb-labs/plugin-contracts':
         specifier: workspace:*
         version: link:../../../core/plugin-contracts
