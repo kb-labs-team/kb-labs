@@ -1843,7 +1843,8 @@ async function main() {
   if (!cliSessionToken) throw new Error(`POST /auth/login/cli missing accessToken: ${JSON.stringify(cliLoginBody)}`);
 
   const hostToken = `kbl_host_${randomUUID().replace(/-/g, '')}`;
-  await cache.set(`host:token:${hostToken}`, { hostId: 'host-matrix', namespaceId: TENANT_ID, permissions: ['host:connect', 'projects:read'], kind: 'host-runner' }, 3600_000);
+  const hostTokenVerifier = `sha256:${createHash('sha256').update(hostToken).digest('hex')}`;
+  await cache.set(`host:token:${hostTokenVerifier}`, { hostId: 'host-matrix', namespaceId: TENANT_ID, permissions: ['host:connect', 'projects:read'], kind: 'host-runner' }, 3600_000);
 
   const autoJwt = await signAccessToken(
     { hostId: 'auto-matrix', namespaceId: TENANT_ID, tier: 'pro', type: 'machine_access', permissions: ['workflows:read'] },

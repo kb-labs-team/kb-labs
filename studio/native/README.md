@@ -14,6 +14,15 @@ Thin native wrapper for KB Labs Studio supporting **macOS** and **iOS**.
   - `copyText(text)`
   - `openServerSwitcher()` (also bound to `Cmd+Shift+S` and the macOS menu bar)
 
+## Security
+
+- **Split capabilities (no wildcard HTTPS remote access):**
+  - `src-tauri/capabilities/default.json` applies only to the local bundled launcher (`local: true`, no `remote` URLs) and grants only `opener:allow-open-url` scoped to `http://*` and `https://*`.
+  - `src-tauri/capabilities/loopback.json` applies only to explicit loopback Studio origins (`local: false`, `http://localhost:*/*` and `http://127.0.0.1:*/*`) and grants only `opener:allow-open-url` scoped to `http://*` and `https://*`.
+  - Neither capability grants `https://*/*`, `core:default`, or `opener:default` (no `reveal_item_in_dir`, `open_path`, `mailto:*`, or `tel:*`). Remote VPS/Tailscale HTTPS Studio origins still load as first-party web pages, but receive zero Tauri IPC privileges (`openExternal` falls back to `window.open(..., '_blank', 'noopener,noreferrer')`).
+- **`withGlobalTauri: true`:** Retained intentionally because there is no bundler step or `@tauri-apps/api` dependency—both `launcher/app.js` and the injected `window.__KB_HOST__` bridge in `src-tauri/src/lib.rs` invoke `window.__TAURI__.core.invoke` and `window.__TAURI__.opener.openUrl`. `studio/app/` accesses only `window.__KB_HOST__`.
+- **Content Security Policy & navigation guard:** `tauri.conf.json` sets a restrictive `security.csp` on the bundled launcher (`script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`; `connect-src` allows `ipc: http://ipc.localhost http: https:` so the launcher can probe user-saved Studio URLs). `on_navigation` in `src-tauri/src/lib.rs` permits only `about:blank`, `tauri://localhost`, and credential-free `http://`/`https://` URLs with a host.
+
 ## macOS (works immediately with Rust toolchain)
 
 ```bash

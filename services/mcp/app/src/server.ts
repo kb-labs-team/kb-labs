@@ -64,7 +64,7 @@ import {
   validateToolArguments,
 } from './mcp/request-handler.js';
 import { McpObservabilityCollector } from './observability/collector.js';
-import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, type McpAuthMode } from './mcp/auth-mode.js';
+import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, resolveEffectiveMcpAuthMode, type McpAuthMode } from './mcp/auth-mode.js';
 import { executeAuthTokenToolCall, extractCallerAuthHeaders, isAuthTokenToolName, listAuthTokenTools } from './mcp/auth-tokens.js';
 import {
   executePluginProposeEnableToolCall,
@@ -248,7 +248,7 @@ export class McpDaemonServer {
       const authHeader = request.headers.authorization;
       const forwardedIdentity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
       const authCtx = forwardedIdentity.kind === 'identity' ? forwardedIdentity.auth : null;
-      const effectiveAuthMode: 'local' | 'secured' = (this.opts.authMode ?? 'secured') === 'local' ? 'local' : 'secured';
+      const effectiveAuthMode: 'local' | 'secured' = resolveEffectiveMcpAuthMode(this.opts.authMode);
       const isPatCaller = authCtx?.source === 'api-token';
       const authorityExpired =
         (effectiveAuthMode === 'secured' || isPatCaller) &&
@@ -427,7 +427,7 @@ export class McpDaemonServer {
             result = await executePluginProposeEnableToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
-              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              allowLocalAnonymous: Boolean(permits) && effectiveAuthMode === 'local' && this.opts.localMcpAuth === 'optional',
               projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),
@@ -437,7 +437,7 @@ export class McpDaemonServer {
             result = await executeMcpProposeServerToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
-              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              allowLocalAnonymous: Boolean(permits) && effectiveAuthMode === 'local' && this.opts.localMcpAuth === 'optional',
               projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),
@@ -447,7 +447,7 @@ export class McpDaemonServer {
             result = await executeTriggerProposeToolCall({
               args: (params.arguments ?? {}) as Record<string, unknown>,
               authCtx,
-              allowLocalAnonymous: Boolean(permits) && this.opts.authMode === 'local' && this.opts.localMcpAuth === 'optional',
+              allowLocalAnonymous: Boolean(permits) && effectiveAuthMode === 'local' && this.opts.localMcpAuth === 'optional',
               projectId: this.opts.projectId,
               gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
               callerHeaders: extractCallerAuthHeaders(request.headers),

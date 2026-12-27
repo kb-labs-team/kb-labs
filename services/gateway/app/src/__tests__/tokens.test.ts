@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { authRejectionEnvelope, resolveToken, extractBearerToken } from '../auth/tokens.js';
 import { signAccessToken } from '@kb-labs/gateway-auth';
+import { HOST_TOKEN_HASH_PREFIX, hashHostToken } from '@kb-labs/gateway-core';
 import type { ICache } from '@kb-labs/core-platform';
 import { mockCache } from '@kb-labs/shared-testing';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
@@ -94,7 +95,7 @@ describe('resolveToken', () => {
   it('resolves host-registry opaque token from cache (issued by /hosts/register)', async () => {
     const token = 'host-registry-uuid';
     const cache = makeCache({
-      [`host:token:${token}`]: { hostId: 'host-1', namespaceId: 'ns-1' },
+      [`host:token:${hashHostToken(token)}`]: { hostId: 'host-1', namespaceId: 'ns-1' },
     });
 
     const ctx = await resolveToken(token, cache, stubJwtConfig);
@@ -105,6 +106,34 @@ describe('resolveToken', () => {
     expect(ctx.payload.userId).toBe('host-1');
     expect(ctx.payload.namespaceId).toBe('ns-1');
     expect(ctx.payload.permissions).toContain('host:connect');
+  });
+
+  it('rejects legacy plaintext host:token:<raw> cache entries', async () => {
+    const token = 'legacy-raw-token';
+    const cache = makeCache({
+      [`host:token:${token}`]: { hostId: 'host-1', namespaceId: 'ns-1' },
+    });
+
+    const ctx = await resolveToken(token, cache, stubJwtConfig);
+    expect(ctx).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('rejects pass-the-hash sha256:<hex> bearer inputs before hashing or resolver lookup', async () => {
+    const rawToken = 'host-registry-uuid';
+    const verifier = hashHostToken(rawToken);
+    expect(verifier.startsWith(HOST_TOKEN_HASH_PREFIX)).toBe(true);
+
+    const cache = makeCache({
+      [`host:token:${verifier}`]: { hostId: 'host-1', namespaceId: 'ns-1' },
+      [`host:token:${hashHostToken(verifier)}`]: { hostId: 'host-1', namespaceId: 'ns-1' },
+    });
+    const hostTokenResolver = {
+      resolveToken: vi.fn(async () => ({ hostId: 'host-1', namespaceId: 'ns-1' })),
+    };
+
+    const ctx = await resolveToken(verifier, cache, stubJwtConfig, hostTokenResolver);
+    expect(ctx).toEqual({ ok: false, reason: 'invalid' });
+    expect(hostTokenResolver.resolveToken).not.toHaveBeenCalled();
   });
 
   it('returns a typed invalid category for an unknown token', async () => {

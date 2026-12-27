@@ -197,9 +197,13 @@ export function authContextToPrincipal(
     };
   }
 
+  const isSecured =
+    process.env.KB_SECURED_MODE === 'true' ||
+    process.env.KB_TOPOLOGY === 'secured';
   if (
-    auth.source === 'local-studio' ||
-    (auth.type === 'machine' && auth.userId === 'local-admin' && auth.namespaceId === 'local')
+    !isSecured &&
+    (auth.source === 'local-studio' ||
+      (auth.type === 'machine' && auth.userId === 'local-admin' && auth.namespaceId === 'local' && !auth.tokenId))
   ) {
     return {
       kind: 'local',

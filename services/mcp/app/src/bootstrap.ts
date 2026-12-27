@@ -4,6 +4,7 @@ import { noopUI, resolveServiceAuthMode } from "@kb-labs/plugin-contracts";
 import { requireProjectContext } from "@kb-labs/core-runtime";
 import { runService } from "@kb-labs/shared-daemon";
 import { callOutput } from "./mcp/output-capture.js";
+import { isMcpSecuredTopology } from "./mcp/auth-mode.js";
 import { createBufferedUI } from "./mcp/ui.js";
 import { McpDaemonServer } from "./server.js";
 import type { ServiceContext } from "@kb-labs/shared-daemon";
@@ -31,6 +32,7 @@ export async function setupProjectMcp(
   const { mode: authMode, enforcePluginRbac } = resolveServiceAuthMode({
     env: process.env,
     modeEnvVar: "KB_MCP_AUTH_MODE",
+    ...(isMcpSecuredTopology() ? { explicitMode: "secured" as const } : {}),
   });
   const server = new McpDaemonServer({
     port: ctx.port,
@@ -103,6 +105,7 @@ export async function bootstrap(): Promise<void> {
       const { mode: authMode, enforcePluginRbac } = resolveServiceAuthMode({
         env: process.env,
         modeEnvVar: "KB_MCP_AUTH_MODE",
+        ...(isMcpSecuredTopology() ? { explicitMode: "secured" as const } : {}),
       });
       const server = new McpDaemonServer({
         port,

@@ -56,6 +56,7 @@ import type { HostRoutes, PlatformAdminCapabilities, PlatformAdminMeta } from "@
 import {
   GatewayAuthError,
   assertMinimumAssurance,
+  extractCallerActorId,
   type SecurityAuditStore,
   type UnifiedPolicyDecisionPoint,
 } from "@kb-labs/gateway-auth";
@@ -563,10 +564,7 @@ async function recordAudit(
   outcome: "allow" | "deny",
   metadata: Record<string, unknown>,
 ): Promise<void> {
-  const actorId =
-    principal.kind === "human" || principal.kind === "local"
-      ? principal.userId ?? "local-admin"
-      : "system";
+  const actorId = extractCallerActorId(principal);
   if (rbac?.securityAudit) {
     await rbac.securityAudit.append({
       tenantId: principal.tenantId,
@@ -727,10 +725,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
             ).binding;
       const manifestSchema = await resolveSchemaForBinding(options.platformRoot, effectiveBinding, installed);
 
-      const actorId =
-        principal.kind === "human" || principal.kind === "local"
-          ? principal.userId ?? "local-admin"
-          : undefined;
+      const actorId = extractCallerActorId(principal);
 
       try {
         const result = await stagePlatformAdapterPatch({
@@ -819,10 +814,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
       const body = isRecord(request.body) ? request.body : {};
       const interrupt = body.interrupt === true;
       const staged = await readStagedPlatformConfig(options.platformRoot);
-      const actorId =
-        principal.kind === "human" || principal.kind === "local"
-          ? principal.userId ?? "local-admin"
-          : undefined;
+      const actorId = extractCallerActorId(principal);
 
       try {
         const prepared = await options.launcherClient.prepareRestart({

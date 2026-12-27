@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Filter } from 'lucide-react';
 import { useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { useCan } from '@/auth/auth-provider';
@@ -9,6 +8,7 @@ import {
   UICodeBlock,
   UICopyButton,
   UIErrorState,
+  UIIcon,
   UIInput,
   UIPage,
   UISkeleton,
@@ -614,7 +614,7 @@ export function LogDetailPage() {
                                 className={styles.railActionLink}
                                 aria-label={`${filterTooltip}: ${item.label}`}
                               >
-                                <Filter size={11} aria-hidden="true" />
+                                <UIIcon name="filter" size="xs" />
                                 <span>{filterLabel}</span>
                               </Link>
                             </UITooltip>

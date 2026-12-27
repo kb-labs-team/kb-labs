@@ -265,4 +265,53 @@ describe('StateDaemonServer security guards (S-381.1)', () => {
       else { process.env.KB_STATE_DAEMON_SECRET = prevStateSecret; }
     }
   });
+
+  it('fails closed with 503 KB_AUTH_REQUIRED and redacts /health when KB_TOPOLOGY=secured and secret is unset', async () => {
+    const prevSecured = process.env.KB_SECURED_MODE;
+    const prevTopology = process.env.KB_TOPOLOGY;
+    const prevGatewaySecret = process.env.GATEWAY_INTERNAL_SECRET;
+    const prevStateSecret = process.env.KB_STATE_DAEMON_SECRET;
+    delete process.env.KB_SECURED_MODE;
+    delete process.env.GATEWAY_INTERNAL_SECRET;
+    delete process.env.KB_STATE_DAEMON_SECRET;
+    process.env.KB_TOPOLOGY = 'secured';
+
+    let securedPort = 0;
+    const unconfiguredServer = new StateDaemonServer({
+      port: 0,
+      host: '127.0.0.1',
+      logger: new ConsoleLogger(),
+      publishListenAddress: async (address) => { securedPort = address.port; },
+    });
+    await unconfiguredServer.start();
+    try {
+      for (const path of ['/state/any-key', '/stats']) {
+        const res = await sendRawRequest(securedPort, {
+          path,
+          headers: { host: `localhost:${securedPort}` },
+        });
+        expect(res.status, path).toBe(503);
+        expect((JSON.parse(res.body) as { error: { code: string } }).error.code).toBe('KB_AUTH_REQUIRED');
+      }
+
+      const healthRes = await sendRawRequest(securedPort, {
+        path: '/health',
+        headers: { host: `localhost:${securedPort}` },
+      });
+      expect(healthRes.status).toBe(200);
+      const healthBody = JSON.parse(healthRes.body) as Record<string, unknown>;
+      expect(healthBody.namespaces).toBeUndefined();
+      expect(healthBody.byTenant).toBeUndefined();
+    } finally {
+      await unconfiguredServer.stop();
+      if (prevSecured === undefined) { delete process.env.KB_SECURED_MODE; }
+      else { process.env.KB_SECURED_MODE = prevSecured; }
+      if (prevTopology === undefined) { delete process.env.KB_TOPOLOGY; }
+      else { process.env.KB_TOPOLOGY = prevTopology; }
+      if (prevGatewaySecret === undefined) { delete process.env.GATEWAY_INTERNAL_SECRET; }
+      else { process.env.GATEWAY_INTERNAL_SECRET = prevGatewaySecret; }
+      if (prevStateSecret === undefined) { delete process.env.KB_STATE_DAEMON_SECRET; }
+      else { process.env.KB_STATE_DAEMON_SECRET = prevStateSecret; }
+    }
+  });
 });

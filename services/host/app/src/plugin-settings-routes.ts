@@ -321,12 +321,26 @@ export function createPluginSettingsRoutes(options: PluginSettingsRoutesOptions)
     | { allowed: false }
   > {
     const rawAuth = requestAuthContext(request);
+    const hasPrincipal = Boolean(
+      (request as FastifyRequest & { principal?: AuthenticatedPrincipal }).principal,
+    );
     const rbac = options.getRbac?.();
     const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? (authEnabled ? "default" : "local");
     const isPatCaller = rawAuth?.source === "api-token";
 
     if (!authEnabled && !isPatCaller && !rbac?.pdp) {
       return { allowed: true, tenantId, userId: rawAuth?.userId ?? "local-admin" };
+    }
+
+    if (authEnabled && !rawAuth && !hasPrincipal) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_REQUIRED", {
+          details: { gatewayUrl: request.url },
+          message: "Authenticated project identity is required.",
+        }),
+      );
+      return { allowed: false };
     }
 
     const principal = buildHostPrincipalFromRequest(request, tenantId);

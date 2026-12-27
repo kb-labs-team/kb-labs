@@ -22,6 +22,7 @@ import type { ICache, ILLM, IAnalytics } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
+import { hashHostToken } from '@kb-labs/gateway-core';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerPlatformRoutes } from '../platform/routes.js';
 import type { LlmBudgetGuard } from '../llm/budget-guard.js';
@@ -76,7 +77,7 @@ const TEST_AUTH = `Bearer ${TEST_TOKEN}`;
 
 async function buildApp(): Promise<{ app: FastifyInstance; cache: ICache }> {
   const cache = makeAuthCache();
-  await cache.set(`host:token:${TEST_TOKEN}`, {
+  await cache.set(`host:token:${hashHostToken(TEST_TOKEN)}`, {
     hostId: 'host-test',
     namespaceId: 'ns-test',
   });

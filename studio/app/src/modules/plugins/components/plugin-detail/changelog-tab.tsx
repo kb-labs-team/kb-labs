@@ -3,11 +3,11 @@ import {
   UIButton,
   UIEmptyState,
   UIErrorState,
+  UIIcon,
   UIInput,
   UIMarkdownViewer,
   UISkeleton,
 } from '@kb-labs/studio-ui-kit';
-import { Search } from 'lucide-react';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { parseChangelogSections, type ChangelogSection } from './changelog-parser';
 import styles from './changelog-tab.module.css';
@@ -96,7 +96,7 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
               aria-label={t('plugins.changelog.filterAria', undefined, 'Filter releases')}
               placeholder={t('plugins.changelog.filterPlaceholder', undefined, 'Filter releases…')}
               allowClear
-              prefix={<Search size={14} strokeWidth={1.6} aria-hidden="true" />}
+              prefix={<UIIcon name="search" size="sm" />}
               value={query}
               onChange={(value) => setQuery(value)}
             />

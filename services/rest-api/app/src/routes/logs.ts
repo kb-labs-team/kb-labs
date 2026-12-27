@@ -21,7 +21,7 @@ import {
 } from "@kb-labs/core-contracts";
 import { readForwardedIdentity } from "@kb-labs/gateway-contracts";
 import { createSseStream } from "@kb-labs/shared-http";
-import { requireRestOperatorWhenSecured } from "./operator-authorization.js";
+import { isSecuredRestMode, requireRestOperatorWhenSecured } from "./operator-authorization.js";
 
 interface LogAccessScope {
   readonly tenantId?: string;
@@ -1067,8 +1067,7 @@ export async function registerLogRoutes(
       const isAllowedDevOrigin = origin === "http://localhost:3000" || origin === "http://localhost:5173";
       const headers: Record<string, string> = isAllowedDevOrigin
         ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true" }
-        : !(process.env.KB_MCP_AUTH_MODE === "local" && process.env.KB_SECURED_MODE !== "true") &&
-            (process.env.GATEWAY_INTERNAL_SECRET || process.env.KB_SECURED_MODE === "true")
+        : isSecuredRestMode()
           ? {}
           : { "Access-Control-Allow-Origin": "*" };
       const stream = createSseStream(request, reply, {

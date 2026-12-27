@@ -129,7 +129,7 @@ export function PluginDetailPage() {
       <UIPage>
         <UIPageHeader title={t('plugins.detail.notFoundTitle', undefined, 'Plugin Not Found')} />
         <UIEmptyState description={t('plugins.detail.notFoundDesc', undefined, 'Plugin not found in registry')} />
-        <div style={{ textAlign: 'center', marginTop: 24 }}>
+        <div className={styles.notFoundAction}>
           <UIButton variant="primary" onClick={() => navigate('/marketplace')}>
             {t('plugins.detail.backToPlugins', undefined, 'Back to Plugins')}
           </UIButton>

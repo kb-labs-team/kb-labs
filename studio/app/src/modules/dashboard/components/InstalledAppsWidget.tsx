@@ -1,6 +1,5 @@
 import { createElement, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Blocks } from 'lucide-react';
 import { usePlatformAdapters, usePluginsRegistry } from '@kb-labs/studio-data-client';
 import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import {
@@ -129,7 +128,7 @@ export function InstalledAppsWidget() {
             return (
               <Link key={app.pluginId} to={app.route} className={styles.row}>
                 <span className={styles.rowIcon} aria-hidden="true">
-                  {Icon ? createElement(Icon) : <Blocks size={15} strokeWidth={1.7} />}
+                  {Icon ? createElement(Icon) : <UIIcon name="blocks" size="base" />}
                 </span>
                 <span className={styles.identity}>
                   <span className={styles.name}>{app.name}</span>

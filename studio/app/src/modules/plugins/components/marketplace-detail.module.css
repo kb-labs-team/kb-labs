@@ -643,3 +643,8 @@
   line-height: 1.5;
   color: var(--text-tertiary);
 }
+
+.notFoundAction {
+  text-align: center;
+  margin-top: 24px;
+}

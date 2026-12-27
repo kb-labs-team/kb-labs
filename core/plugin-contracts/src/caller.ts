@@ -253,7 +253,7 @@ export function resolveServiceAuthMode(
   options: ResolveServiceAuthModeOptions = {},
 ): ResolvedServiceAuthMode {
   const env = options.env;
-  const forcedSecured = env?.KB_SECURED_MODE === 'true';
+  const forcedSecured = env?.KB_SECURED_MODE === 'true' || env?.KB_TOPOLOGY === 'secured';
 
   let mode: ServiceAuthMode;
   if (options.explicitMode !== undefined) {

@@ -103,13 +103,13 @@
       "maxUiEvalFetch": 0
     },
     "e2e/studio/scenarios/default/cases/command-actions.spec.ts": {
-      "maxRouteMocks": 3,
+      "maxRouteMocks": 1,
       "maxUiEvalFetch": 0,
       "maxGlobalPatches": 3
     },
     "e2e/studio/scenarios/default/cases/fresh-host.spec.ts": {
       "maxRouteMocks": 3,
-      "maxUiEvalFetch": 1
+      "maxUiEvalFetch": 0
     },
     "e2e/studio/scenarios/default/cases/marketplace.spec.ts": {
       "maxRouteMocks": 5,

@@ -22,6 +22,20 @@ export function mcpCorsPreflightResponse(): {
   };
 }
 
+export function isMcpSecuredTopology(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.KB_SECURED_MODE === 'true' || env.KB_TOPOLOGY === 'secured';
+}
+
+export function resolveEffectiveMcpAuthMode(
+  configuredMode: McpAuthMode | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): McpAuthMode {
+  if (isMcpSecuredTopology(env)) {
+    return 'secured';
+  }
+  return (configuredMode ?? 'secured') === 'local' ? 'local' : 'secured';
+}
+
 export function rejectsUnauthenticatedRequest(
   mode: McpAuthMode,
   authenticated: boolean,

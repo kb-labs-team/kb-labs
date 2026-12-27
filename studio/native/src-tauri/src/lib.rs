@@ -121,6 +121,20 @@ fn tail_output(bytes: &[u8], max_lines: usize, max_chars: usize) -> String {
     joined.chars().skip(skip).collect()
 }
 
+/// Allow navigation only to the bundled launcher (`tauri://localhost`),
+/// credential-free `http://`/`https://` Studio origins, or `about:blank`.
+/// Note: Tauri IPC ACL still denies all commands on non-loopback remote origins.
+pub fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.has_host() && url.username().is_empty() && url.password().is_none(),
+        _ => false,
+    }
+}
+
 /// Validate and normalize a user-supplied Studio server URL.
 /// Only `http://` and `https://` URLs without embedded credentials are permitted.
 pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
@@ -186,7 +200,9 @@ pub fn build_host_bridge_script(platform: &str) -> String {
       }}
       const opener = window.__TAURI__ && window.__TAURI__.opener;
       if (opener && typeof opener.openUrl === 'function') {{
-        return opener.openUrl(parsed.toString());
+        return Promise.resolve(opener.openUrl(parsed.toString())).catch(function () {{
+          window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+        }});
       }}
       window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
     }} catch (_err) {{}}
@@ -427,7 +443,14 @@ pub fn run() {
 
             let mut win_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .initialization_script(&init_script);
+                    .initialization_script(&init_script)
+                    .on_navigation(is_allowed_navigation_url)
+                    .on_new_window(|url, _features| {
+                        if matches!(url.scheme(), "http" | "https") && is_allowed_navigation_url(&url) {
+                            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+                        }
+                        tauri::webview::NewWindowResponse::Deny
+                    });
 
             #[cfg(not(mobile))]
             {
@@ -462,6 +485,43 @@ mod tests {
             normalize_server_url("  https://studio.example.com///#top "),
             Ok("https://studio.example.com".to_string())
         );
+    }
+
+    // case: S-411.4
+    #[test]
+    fn navigation_guard_allows_only_safe_origins_and_blocks_dangerous_schemes() {
+        for allowed in [
+            "about:blank",
+            "tauri://localhost/?switch=1",
+            "http://localhost:3000/dashboard",
+            "http://127.0.0.1:3000/",
+            "https://studio.example.com/app",
+        ] {
+            let parsed = tauri::Url::parse(allowed).expect("valid url");
+            assert!(
+                is_allowed_navigation_url(&parsed),
+                "expected navigation to be allowed: {allowed}"
+            );
+        }
+
+        for rejected in [
+            "about:srcdoc",
+            "tauri://evil.example/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "ftp://example.com/file",
+            "mailto:user@example.com",
+            "https://user:pass@studio.example.com/",
+            "https://user@studio.example.com/",
+            "https://:pass@studio.example.com/",
+        ] {
+            let parsed = tauri::Url::parse(rejected).expect("valid url");
+            assert!(
+                !is_allowed_navigation_url(&parsed),
+                "expected navigation to be blocked: {rejected}"
+            );
+        }
     }
 
     #[test]
