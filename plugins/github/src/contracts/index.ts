@@ -137,6 +137,7 @@ export const DispatchWorkflowInputSchema = z.object({
   pollIntervalMs: z.number().int().positive().optional().default(2_000),
   token: z.string().optional(),
   useReleaseBot: z.boolean().optional(),
+  allowCliFallback: z.boolean().optional(),
 })
 export type DispatchWorkflowInput = z.infer<typeof DispatchWorkflowInputSchema>
 
@@ -146,8 +147,124 @@ export const DispatchWorkflowOutputSchema = z.object({
   ref: z.string(),
   runId: z.number().optional(),
   runUrl: z.string().optional(),
+  htmlUrl: z.string().optional(),
 })
 export type DispatchWorkflowOutput = z.infer<typeof DispatchWorkflowOutputSchema>
+
+// ─── get-workflow-run ─────────────────────────────────────────────────────────
+
+export const WorkflowRunJobSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  stepsCount: z.number().int().nonnegative(),
+  failedStepName: z.string().optional(),
+})
+export type WorkflowRunJob = z.infer<typeof WorkflowRunJobSchema>
+
+export const GetWorkflowRunInputSchema = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  runId: z.number().int().positive(),
+  attempt: z.number().int().positive().optional(),
+  token: z.string().optional(),
+  useReleaseBot: z.boolean().optional(),
+  allowCliFallback: z.boolean().optional(),
+})
+export type GetWorkflowRunInput = z.infer<typeof GetWorkflowRunInputSchema>
+
+export const GetWorkflowRunOutputSchema = z.object({
+  runId: z.number(),
+  name: z.string(),
+  workflowId: z.number(),
+  path: z.string(),
+  branch: z.string(),
+  headSha: z.string(),
+  runNumber: z.number(),
+  attempt: z.number(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  htmlUrl: z.string(),
+  createdAt: z.string(),
+  runStartedAt: z.string().nullable(),
+  updatedAt: z.string(),
+  queueMs: z.number().nullable(),
+  durationMs: z.number().nullable(),
+  jobs: z.array(WorkflowRunJobSchema),
+  failureSummary: z.string().max(240).optional(),
+})
+export type GetWorkflowRunOutput = z.infer<typeof GetWorkflowRunOutputSchema>
+
+// ─── list-workflow-runs ───────────────────────────────────────────────────────
+
+export const WorkflowRunSummarySchema = z.object({
+  runId: z.number(),
+  name: z.string(),
+  workflowId: z.number(),
+  path: z.string(),
+  branch: z.string(),
+  headSha: z.string(),
+  runNumber: z.number(),
+  attempt: z.number(),
+  event: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  htmlUrl: z.string(),
+  createdAt: z.string(),
+  runStartedAt: z.string().nullable(),
+  updatedAt: z.string(),
+  queueMs: z.number().nullable(),
+  durationMs: z.number().nullable(),
+})
+export type WorkflowRunSummary = z.infer<typeof WorkflowRunSummarySchema>
+
+export const ListWorkflowRunsInputSchema = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  workflow: z.string().optional(),
+  branch: z.string().optional(),
+  status: z.string().optional(),
+  event: z.string().optional(),
+  created: z.string().optional(),
+  perPage: z.number().int().min(1).max(100).optional(),
+  page: z.number().int().min(1).optional(),
+  token: z.string().optional(),
+  useReleaseBot: z.boolean().optional(),
+  allowCliFallback: z.boolean().optional(),
+})
+export type ListWorkflowRunsInput = z.infer<typeof ListWorkflowRunsInputSchema>
+
+export const ListWorkflowRunsOutputSchema = z.object({
+  totalCount: z.number().int().nonnegative(),
+  runs: z.array(WorkflowRunSummarySchema),
+})
+export type ListWorkflowRunsOutput = z.infer<typeof ListWorkflowRunsOutputSchema>
+
+// ─── rerun-failed-jobs ────────────────────────────────────────────────────────
+
+export const RerunFailedJobsInputSchema = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  runId: z.number().int().positive(),
+  attempt: z.number().int().positive().optional(),
+  eligibleJobs: z.array(z.string()).optional(),
+  enableDebugLogging: z.boolean().optional(),
+  token: z.string().optional(),
+  useReleaseBot: z.boolean().optional(),
+  allowCliFallback: z.boolean().optional(),
+})
+export type RerunFailedJobsInput = z.infer<typeof RerunFailedJobsInputSchema>
+
+export const RerunFailedJobsOutputSchema = z.object({
+  rerun: z.literal(true),
+  runId: z.number(),
+  attempt: z.number(),
+  failedJobs: z.array(z.string()).optional(),
+})
+export type RerunFailedJobsOutput = z.infer<typeof RerunFailedJobsOutputSchema>
 
 // ─── publish-release ──────────────────────────────────────────────────────────
 
