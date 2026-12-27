@@ -11,10 +11,6 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    "./testing/build-failure": {
-      "types": "./tests/__tests__/build-failure-fixture.ts",
-      "development": "./tests/__tests__/build-failure-fixture.ts"
-    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

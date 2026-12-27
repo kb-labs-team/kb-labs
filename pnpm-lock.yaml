@@ -1317,9 +1317,6 @@ importers:
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../infra/devkit
-      '@kb-labs/release':
-        specifier: workspace:*
-        version: link:../../plugins/release
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
@@ -4802,15 +4799,9 @@ importers:
         specifier: '>=5.12.8'
         version: 5.12.8
     devDependencies:
-      '@kb-labs/analytics':
-        specifier: workspace:*
-        version: link:../../../plugins/analytics
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
-      '@kb-labs/ops':
-        specifier: workspace:*
-        version: link:../../../plugins/ops
       '@kb-labs/shared-testing-e2e':
         specifier: workspace:*
         version: link:../../../shared/testing-e2e

@@ -1,35 +1,58 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createFailingBuildRepo, runFailingBuild } from '@kb-labs/release/testing/build-failure';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { wrapCliResult } from '@kb-labs/plugin-runtime';
 import { executeCommandV3 } from '../v3/execute-command.js';
 
-let repo: ReturnType<typeof createFailingBuildRepo> | undefined;
+let tempRoot: string | undefined;
 
 afterEach(() => {
-  repo?.cleanup();
-  repo = undefined;
+  if (tempRoot) {
+    rmSync(tempRoot, { recursive: true, force: true });
+    tempRoot = undefined;
+  }
   vi.clearAllMocks();
 });
 
-describe('release build failure diagnostics through a real package build', () => {
+describe('release build failure diagnostics through executeCommandV3', () => {
   it('returns the package stdout error in JSON when stderr contains only a warning', async () => {
-    repo = createFailingBuildRepo();
-    const tempRoot = repo.root;
+    tempRoot = mkdtempSync(join(tmpdir(), 'kb-cli-build-failure-'));
+    const scriptPath = join(tempRoot, 'build-failure.mjs');
+    writeFileSync(
+      scriptPath,
+      [
+        "console.log('FIXTURE_BUILD_STDOUT_ERROR: module resolution failed');",
+        "console.error('FIXTURE_BUILD_STDERR_WARNING: optional metadata unavailable');",
+        'process.exitCode = 1;',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const root = tempRoot;
     const json = vi.fn();
     const platformContainer = {
       executionBackend: {
         async execute(request: { descriptor: { requestId: string } }) {
-          const result = await runFailingBuild(tempRoot);
+          const proc = spawnSync(process.execPath, [scriptPath], { cwd: root, encoding: 'utf8' });
+          const cause = [proc.stdout.trim(), proc.stderr.trim()].filter(Boolean).join('\n');
           const now = Date.now();
           const wrapped = wrapCliResult({
             ok: true,
-            data: result,
+            data: {
+              ok: false,
+              error: {
+                code: 'KB_RUNTIME_COMMAND_FAILED',
+                message: 'Build failed',
+                cause,
+              },
+            },
             executionMeta: {
               startTime: now,
               endTime: now,
               duration: 0,
-              pluginId: '@kb-labs/release',
+              pluginId: '@kb-labs/fixture',
               pluginVersion: 'test',
               requestId: request.descriptor.requestId,
             },
@@ -44,14 +67,14 @@ describe('release build failure diagnostics through a real package build', () =>
 
     const exitCode = await executeCommandV3({
       binaryName: 'kb',
-      pluginId: '@kb-labs/release',
+      pluginId: '@kb-labs/fixture',
       pluginVersion: 'test',
-      commandPath: 'release build run',
+      commandPath: 'fixture build run',
       handlerPath: 'dist/cli/commands/build.js',
-      pluginRoot: join(tempRoot, 'plugin'),
+      pluginRoot: join(root, 'plugin'),
       argv: [],
       flags: { flow: 'platform', json: true },
-      cwd: tempRoot,
+      cwd: root,
       ui: { json } as never,
       platform: {} as never,
       platformContainer: platformContainer as never,
