@@ -820,7 +820,7 @@ describe('WorkflowEngine', () => {
         jobs: {
           main: {
             runsOn: 'local',
-            retries: 2,
+            retries: { max: 2, backoff: 'exp', initialIntervalMs: 100 },
             steps: [{ name: 'Step', uses: 'builtin:shell' }],
           },
         },
