@@ -12,7 +12,7 @@ import { SessionManager } from '@kb-labs/sdk/gateway';
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { MarketplaceService } from '@kb-labs/marketplace-core';
-import { createServer as createMarketplaceServer } from '../../../../services/marketplace/api/src/server.js';
+import { createServer as createMarketplaceServer } from '@kb-labs/marketplace-api';
 
 const cliPath = path.resolve(process.cwd(), 'dist/bin.js');
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');

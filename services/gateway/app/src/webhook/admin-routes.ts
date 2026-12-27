@@ -89,6 +89,7 @@ export function registerWebhookAdminRoutes(
 
   scope.get<{ Params: { webhookId: string } }>(
     '/api/v1/webhooks/history/:webhookId',
+    { config: { authScope: 'organization' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_READ)) {
@@ -114,7 +115,7 @@ export function registerWebhookAdminRoutes(
 
   // ── POST /api/v1/webhooks/provision ─────────────────────────────────────────
 
-  scope.post('/api/v1/webhooks/provision', async (request, reply) => {
+  scope.post('/api/v1/webhooks/provision', { config: { authScope: 'organization' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_WRITE)) {
       return;
@@ -168,7 +169,7 @@ export function registerWebhookAdminRoutes(
 
   // ── GET /api/v1/webhooks ─────────────────────────────────────────────────────
 
-  scope.get('/api/v1/webhooks', async (request, reply) => {
+  scope.get('/api/v1/webhooks', { config: { authScope: 'organization' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_READ)) {
       return;
@@ -216,6 +217,7 @@ export function registerWebhookAdminRoutes(
 
   scope.delete<{ Params: { pluginId: string; event: string } }>(
     '/api/v1/webhooks/:pluginId/:event',
+    { config: { authScope: 'organization' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_WRITE)) {
@@ -242,6 +244,7 @@ export function registerWebhookAdminRoutes(
 
   scope.delete<{ Params: { pluginId: string; event: string; instanceId: string } }>(
     '/api/v1/webhooks/:pluginId/:event/:instanceId',
+    { config: { authScope: 'organization' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_WRITE)) {

@@ -2,6 +2,10 @@
   "name": "@kb-labs/e2e-marketplace-registry",
   "version": "1.0.0",
   "private": true,
+  "exports": {
+    "./fixtures/identity.js": "./fixtures/identity.ts",
+    "./fixtures/create-test-tarball.js": "./fixtures/create-test-tarball.ts"
+  },
   "scripts": {
     "e2e": "kb-labs-e2e-runner"
   },

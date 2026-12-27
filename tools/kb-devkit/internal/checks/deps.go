@@ -356,9 +356,27 @@ func forEachSourceFile(root string, ws *workspace.Workspace, visit func(path str
 
 func resolveRelativeImport(fromFile, spec string) (string, bool) {
 	base := filepath.Clean(filepath.Join(filepath.Dir(fromFile), filepath.FromSlash(spec)))
-	if filepath.Ext(base) != "" {
-		info, err := os.Stat(base)
-		return base, err == nil && !info.IsDir()
+	if ext := filepath.Ext(base); ext != "" {
+		if info, err := os.Stat(base); err == nil && !info.IsDir() {
+			return base, true
+		}
+		// TypeScript sources can refer to the emitted JavaScript filename.
+		var sources []string
+		switch ext {
+		case ".js", ".jsx":
+			sources = []string{".ts", ".tsx"}
+		case ".mjs":
+			sources = []string{".mts"}
+		case ".cjs":
+			sources = []string{".cts"}
+		}
+		for _, suffix := range sources {
+			candidate := strings.TrimSuffix(base, ext) + suffix
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, true
+			}
+		}
+		return "", false
 	}
 	for _, ext := range []string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"} {
 		candidate := base + ext

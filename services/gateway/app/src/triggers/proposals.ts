@@ -682,7 +682,7 @@ export function registerTriggerProposalRoutes(
 
   app.post<{ Params: { projectId: string } }>(
     '/api/v1/projects/:projectId/trigger-proposals',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireAuth(request, reply, projectId);
       if (!auth) {
@@ -789,7 +789,7 @@ export function registerTriggerProposalRoutes(
   app.get<{
     Params: { projectId: string };
     Querystring: { status?: string };
-  }>('/api/v1/projects/:projectId/trigger-proposals', async (request, reply) => {
+  }>('/api/v1/projects/:projectId/trigger-proposals', { config: { authScope: 'project' } }, async (request, reply) => {
     const { projectId } = request.params;
     const auth = requireAuth(request, reply, projectId);
     if (!auth) {
@@ -823,7 +823,7 @@ export function registerTriggerProposalRoutes(
 
   app.post<{ Params: { projectId: string; proposalId: string } }>(
     '/api/v1/projects/:projectId/trigger-proposals/:proposalId/approve',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, proposalId } = request.params;
       const auth = requireOperatorApproval(
         request,
@@ -1121,7 +1121,7 @@ export function registerTriggerProposalRoutes(
 
   app.post<{ Params: { projectId: string; proposalId: string } }>(
     '/api/v1/projects/:projectId/trigger-proposals/:proposalId/reject',
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, proposalId } = request.params;
       const auth = requireOperatorApproval(
         request,

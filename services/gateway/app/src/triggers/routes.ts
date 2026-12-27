@@ -877,7 +877,7 @@ export function registerTriggerRoutes(
     app.get<{
       Params: { projectId: string };
       Querystring: { includeDeleted?: string; enabled?: string };
-    }>(`${prefix}/triggers`, async (request, reply) => {
+    }>(`${prefix}/triggers`, { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireAuth(request, reply, projectId);
       if (!auth) {
@@ -907,18 +907,18 @@ export function registerTriggerRoutes(
 
     app.post<{ Params: { projectId: string; subscriptionId: string } }>(
       `${prefix}/triggers/:subscriptionId/enable`,
-      setTriggerEnabled(true),
+      { config: { authScope: 'project' } }, setTriggerEnabled(true),
     );
     app.post<{ Params: { projectId: string; subscriptionId: string } }>(
       `${prefix}/triggers/:subscriptionId/disable`,
-      setTriggerEnabled(false),
+      { config: { authScope: 'project' } }, setTriggerEnabled(false),
     );
 
     // ── POST .../triggers ──────────────────────────────────────────────────
 
     app.post<{ Params: { projectId: string } }>(
       `${prefix}/triggers`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'create triggers');
       if (!auth) {
@@ -1078,7 +1078,7 @@ export function registerTriggerRoutes(
 
   app.patch<{ Params: { projectId: string; subscriptionId: string } }>(
     `${prefix}/triggers/:subscriptionId`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'update triggers');
       if (!auth) {
@@ -1335,7 +1335,7 @@ export function registerTriggerRoutes(
 
   app.post<{ Params: { projectId: string; subscriptionId: string } }>(
     `${prefix}/triggers/:subscriptionId/pause-admission`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const caller = requirePauseAdmission(request, reply, projectId, securedMode);
       if (!caller) {
@@ -1389,7 +1389,7 @@ export function registerTriggerRoutes(
 
   app.delete<{ Params: { projectId: string; subscriptionId: string } }>(
     `${prefix}/triggers/:subscriptionId`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'delete triggers');
       if (!auth) {
@@ -1431,7 +1431,7 @@ export function registerTriggerRoutes(
 
   app.post<{ Params: { projectId: string; subscriptionId: string } }>(
     `${prefix}/triggers/:subscriptionId/test`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, subscriptionId } = request.params;
       const auth = requireOperatorMutation(request, reply, projectId, securedMode, 'test triggers');
       if (!auth) {
@@ -1580,7 +1580,7 @@ export function registerTriggerRoutes(
 
   app.post<{ Params: { projectId: string } }>(
     `${prefix}/triggers/import/preview`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireOperatorMutation(
         request,
@@ -1638,7 +1638,7 @@ export function registerTriggerRoutes(
 
   app.post<{ Params: { projectId: string } }>(
     `${prefix}/triggers/import/apply`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId } = request.params;
       const auth = requireOperatorMutation(
         request,
@@ -1834,7 +1834,7 @@ export function registerTriggerRoutes(
 
   app.post<{ Params: { projectId: string } }>(
     `${prefix}/triggers/import`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId } = request.params;
       if (!isRecord(request.body)) {
         return sendBadRequest(reply, 'Request body must be a JSON object.');
@@ -2115,7 +2115,7 @@ export function registerTriggerRoutes(
       status?: string;
       limit?: string;
     };
-  }>(`${prefix}/deliveries`, async (request, reply) => {
+  }>(`${prefix}/deliveries`, { config: { authScope: 'project' } }, async (request, reply) => {
     const { projectId } = request.params;
     const auth = requireAuth(request, reply, projectId);
     if (!auth) {
@@ -2157,7 +2157,7 @@ export function registerTriggerRoutes(
 
   app.post<{ Params: { projectId: string; deliveryId: string } }>(
     `${prefix}/deliveries/:deliveryId/replay`,
-    async (request, reply) => {
+    { config: { authScope: 'project' } }, async (request, reply) => {
       const { projectId, deliveryId } = request.params;
       const auth = requireOperatorMutation(
         request,
@@ -2262,7 +2262,7 @@ export function registerTriggerRoutes(
   app.get<{
     Params: { projectId: string };
     Querystring: { limit?: string };
-  }>(`${prefix}/correlations`, async (request, reply) => {
+  }>(`${prefix}/correlations`, { config: { authScope: 'project' } }, async (request, reply) => {
     const { projectId } = request.params;
     const auth = requireAuth(request, reply, projectId);
     if (!auth) {
@@ -2297,7 +2297,7 @@ export function registerTriggerRoutes(
 
   app.get<{
     Params: { projectId: string; correlationId: string };
-  }>('/api/v1/projects/:projectId/correlations/:correlationId/rollup', async (request, reply) => {
+  }>('/api/v1/projects/:projectId/correlations/:correlationId/rollup', { config: { authScope: 'project' } }, async (request, reply) => {
     const { projectId, correlationId } = request.params;
     const auth = requireAuth(request, reply, projectId);
     if (!auth) {
@@ -2323,7 +2323,7 @@ export function registerTriggerRoutes(
   app.get<{
     Params: { correlationId: string };
     Querystring: { projectIds?: string };
-  }>('/api/v1/correlations/:correlationId/rollup', async (request, reply) => {
+  }>('/api/v1/correlations/:correlationId/rollup', { config: { authScope: 'project' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       void sendAuthError(reply, 401, undefined, 'Authentication required.', 'KB_AUTH_REQUIRED');

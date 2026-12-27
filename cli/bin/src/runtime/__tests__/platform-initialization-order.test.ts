@@ -3,8 +3,7 @@ import { mkdtemp, rm, access, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { canonicalizeProjectPath, createProjectRegistry } from "@kb-labs/core-project-registry";
-import { registry } from "@kb-labs/cli-commands";
-import { workflowGroup } from '../../../../../cli/commands/src/commands/system/workflow.js';
+import { registry, workflowGroup } from "@kb-labs/cli-commands";
 import { createJsonPresenter } from "@kb-labs/cli-runtime";
 import type { LoadPlatformConfigResult } from "@kb-labs/core-runtime";
 
@@ -19,10 +18,6 @@ vi.mock("../platform-init.js", () => ({
   resolveProjectConfig: mocks.resolveProjectConfig,
   initializePlatform: mocks.initializePlatform,
 }));
-
-// Exercise the current workflow handler without relying on a previously built dist.
-vi.mock('../../../../../services/workflow/entry/dist/index.js', async () =>
-  import('../../../../../services/workflow/entry/src/index.js'));
 
 import { executeCli as executeCliBase, type CliRuntimeOptions } from "../bootstrap.js";
 import { createPlatformConfigFixture } from './fixtures/platform-config.js';

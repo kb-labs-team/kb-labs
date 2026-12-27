@@ -14,8 +14,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { CredentialsManager } from '../../../../../sdk/sdk/src/gateway/credentials.js';
-import { SessionManager } from '../../../../../sdk/sdk/src/gateway/session.js';
+import { CredentialsManager, SessionManager } from '@kb-labs/sdk/gateway';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';

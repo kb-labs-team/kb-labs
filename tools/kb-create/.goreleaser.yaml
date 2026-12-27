@@ -17,6 +17,9 @@ builds:
       - -X main.version={{.Version}}
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
+      # Empty by default for local and test builds. Release workflows can pin
+      # the trusted standard-base64 raw Ed25519 public key through this env.
+      - -X github.com/kb-labs/create/v2/catalog.pinnedReleaseIndexKey={{ index .Env "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" }}
     goos:
       - darwin
       - linux

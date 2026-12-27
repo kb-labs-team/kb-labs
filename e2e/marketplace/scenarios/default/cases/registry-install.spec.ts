@@ -1,7 +1,7 @@
 import { request as playwrightRequest, test, expect, type APIRequestContext } from '@playwright/test'
 import { MARKETPLACE, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
-import { createRegistryIdentity } from '../../../../marketplace-registry/fixtures/identity.js'
-import { createTestTarball, testManifestIdentity } from '../../../../marketplace-registry/fixtures/create-test-tarball.js'
+import { createRegistryIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/identity.js'
+import { createTestTarball, testManifestIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/create-test-tarball.js'
 
 // ── Marketplace install via KB Registry ───────────────────────────────────────
 // Requires: kb-dev start (gateway + marketplace :5070 + registry :5071 running)

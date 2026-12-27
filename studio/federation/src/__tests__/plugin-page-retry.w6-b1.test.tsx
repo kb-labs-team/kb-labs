@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { PageContainer, resetFederation } from '@kb-labs/studio-federation';
+import { PageContainer, resetFederation } from '../index.js';
 
 const loader = vi.hoisted(() => ({ ready: false, calls: 0 }));
 vi.mock('@module-federation/runtime', () => ({

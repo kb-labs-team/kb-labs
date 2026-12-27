@@ -99,9 +99,15 @@ export {
 export { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
 export { serialize, deserialize } from '@kb-labs/core-platform/serializable';
 export {
+  ActivityError,
   ActivityHost,
+  createConfiguredActivityService,
   ActivityService,
   bindPluginActivity,
   issueActivityScope,
   type ActivityContext,
+  type ActivityEvent,
+  type ActivityInteraction,
+  type ActivityRecord,
+  type ActivityScopeIdentity,
 } from '@kb-labs/core-platform';
