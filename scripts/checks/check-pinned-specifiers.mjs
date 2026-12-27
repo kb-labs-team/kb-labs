@@ -43,6 +43,10 @@ if (workspaceRoot === undefined) {
       workspacePackageNames.add(pkg.name);
     }
     const manifestPath = path.join(packageDir, 'package.json');
+    const relDir = path.relative(workspaceRoot, packageDir).split(path.sep).join('/');
+    // Standalone fixture tarballs installed via marketplace outside the pnpm workspace
+    // intentionally declare published semver peer ranges (e.g. "^2.120.1").
+    if (relDir.startsWith('e2e/fixtures/journey/')) continue;
     let manifest;
     try {
       manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
