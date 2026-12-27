@@ -70,7 +70,22 @@ export const manifest = {
       {
         id: 'dispatch-workflow',
         handler: './dist/handlers/dispatch-workflow.js#default',
-        describe: 'Dispatch a GitHub Actions workflow and optionally poll for its run ID',
+        describe: 'Dispatch a GitHub Actions workflow and return direct run details or poll for its run ID',
+      },
+      {
+        id: 'get-workflow-run',
+        handler: './dist/handlers/get-workflow-run.js#default',
+        describe: 'Fetch metadata, attempt-specific jobs, and a redacted failure summary for a GitHub Actions workflow run',
+      },
+      {
+        id: 'list-workflow-runs',
+        handler: './dist/handlers/list-workflow-runs.js#default',
+        describe: 'List historical GitHub Actions workflow runs with attempt-aware metadata',
+      },
+      {
+        id: 'rerun-failed-jobs',
+        handler: './dist/handlers/rerun-failed-jobs.js#default',
+        describe: 'Rerun failed jobs for a GitHub Actions workflow run with optional job allowlist enforcement',
       },
       {
         id: 'publish-release',
