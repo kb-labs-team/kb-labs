@@ -12,68 +12,57 @@ export interface RemoteCollectorOptions {
   includeRestic: boolean;
 }
 
-// Executed on the monitored host. Never send the env file back over SSH.
-export const RESTIC_ENV_PARSER = String.raw`
-const fs = require('node:fs');
-const ALLOWED = new Set([
-  'RESTIC_REPOSITORY', 'RESTIC_PASSWORD', 'RESTIC_PASSWORD_FILE',
-  'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_DEFAULT_REGION', 'AWS_REGION',
-  'B2_ACCOUNT_ID', 'B2_ACCOUNT_KEY',
-  'AZURE_ACCOUNT_NAME', 'AZURE_ACCOUNT_KEY',
-  'GOOGLE_PROJECT_ID', 'GOOGLE_APPLICATION_CREDENTIALS',
-]);
-function parseEnvFile(file) {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-  let contents;
-  try {
-    if (!fs.fstatSync(fd).isFile()) throw new Error('not a regular file');
-    contents = fs.readFileSync(fd, 'utf8');
-  } finally {
-    fs.closeSync(fd);
-  }
-  const values = {};
-  for (const raw of contents.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
-    if (!match) throw new Error('invalid assignment');
-    const [, key] = match;
-    let value = match[2];
-    if (!ALLOWED.has(key)) throw new Error('unsupported key');
-    if (value.includes('$(') || value.includes('\x60')) throw new Error('command substitution is forbidden');
-    if (value.length >= 2 && value[0] === value[value.length - 1] && (value[0] === '"' || value[0] === "'")) {
-      value = value.slice(1, -1);
-    }
-    values[key] = value;
-  }
-  return values;
+export const PYTHON_RESTIC_ENV_PARSER = String.raw`
+ALLOWED_RESTIC_ENV_KEYS = {
+    'RESTIC_REPOSITORY', 'RESTIC_PASSWORD', 'RESTIC_PASSWORD_FILE',
+    'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_DEFAULT_REGION', 'AWS_REGION',
+    'B2_ACCOUNT_ID', 'B2_ACCOUNT_KEY',
+    'AZURE_ACCOUNT_NAME', 'AZURE_ACCOUNT_KEY',
+    'GOOGLE_PROJECT_ID', 'GOOGLE_APPLICATION_CREDENTIALS',
 }
-`;
 
-const NODE_RESTIC_SCRIPT = RESTIC_ENV_PARSER + String.raw`
-const { spawnSync } = require('node:child_process');
-try {
-  const env = { ...process.env, ...parseEnvFile(process.argv[1]) };
-  delete env.RESTIC_PASSWORD_COMMAND;
-  const result = spawnSync('restic', ['snapshots', '--json'], {
-    env, encoding: 'utf8', timeout: 40000, maxBuffer: 16 * 1024 * 1024,
-  });
-  if (result.status !== 0 || result.error) process.exit(1);
-  process.stdout.write(result.stdout);
-} catch {
-  process.exit(1);
-}
-`;
+def parse_restic_env_file(file_path):
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    fd = os.open(file_path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('not a regular file')
+        with os.fdopen(fd, 'r', encoding='utf-8') as f:
+            fd = -1
+            contents = f.read()
+    finally:
+        if fd != -1:
+            os.close(fd)
+    values = {}
+    for raw in contents.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        line = re.sub(r'^export\s+', '', line)
+        match = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', line)
+        if not match:
+            raise ValueError('invalid assignment')
+        key, value = match.group(1), match.group(2)
+        if key not in ALLOWED_RESTIC_ENV_KEYS:
+            raise ValueError('unsupported key')
+        if '$(' in value or chr(96) in value or '\n' in value or '\r' in value:
+            raise ValueError('command substitution is forbidden')
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
+        values[key] = value
+    return values
+`.trim();
 
 /**
  * Self-contained read-only Python 3 script executed on the target host.
  * Never reads Docker Config.Env or prints environment variables/secrets.
  */
 export const REMOTE_COLLECTOR_PY = String.raw`
-import base64, datetime, json, os, pathlib, pwd, re, shutil, socket, subprocess, sys, time
+import base64, datetime, json, os, pathlib, pwd, re, shutil, socket, stat, subprocess, sys, time
 
 OPTS = json.loads(base64.b64decode(sys.argv[1]).decode('utf-8'))
-NODE_RESTIC_SCRIPT = ${JSON.stringify(NODE_RESTIC_SCRIPT)}
+
+${PYTHON_RESTIC_ENV_PARSER}
 
 ERRORS = set()
 SNAPSHOT = OPTS.get('fixedSnapshot', False)
@@ -361,9 +350,19 @@ def collect_backup(cfg, include_restic):
     snaps = []
     env_file = cfg.get('resticEnvFile')
     if include_restic and env_file:
-        rp = run(['node', '-e', NODE_RESTIC_SCRIPT, '--', env_file], 45)
-        if rp and rp.returncode == 0 and rp.stdout.strip():
-            try:
+        try:
+            restic_env = dict(os.environ)
+            restic_env.update(parse_restic_env_file(env_file))
+            restic_env.pop('RESTIC_PASSWORD_COMMAND', None)
+            rp = subprocess.run(
+                ['restic', 'snapshots', '--json'],
+                env=restic_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=40,
+            )
+            if rp.returncode == 0 and rp.stdout.strip():
                 parsed = json.loads(rp.stdout)
                 parsed.sort(key=lambda s: s.get('time', ''), reverse=True)
                 for s in parsed[:20]:
@@ -373,8 +372,8 @@ def collect_backup(cfg, include_restic):
                         'tags': s.get('tags') or [],
                         'hostname': s.get('hostname'),
                     })
-            except Exception:
-                pass
+        except Exception:
+            pass
     exit_code = None
     if str(data.get('ExecMainStatus', '')).isdigit():
         exit_code = int(data['ExecMainStatus'])

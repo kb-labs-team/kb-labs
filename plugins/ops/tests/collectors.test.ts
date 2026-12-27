@@ -20,7 +20,7 @@ import type { BucketConfig, EndpointConfig, HostConfig } from '../src/contracts/
 import { collectHostSnapshot, fetchContainerLogs, redactLogSecrets } from '../src/core/ssh-collector.js';
 import { collectBucketSample, signS3Request } from '../src/core/s3-collector.js';
 import { probeEndpoint } from '../src/core/endpoint-collector.js';
-import { RESTIC_ENV_PARSER, REMOTE_COLLECTOR_PY } from '../src/core/remote-script.js';
+import { PYTHON_RESTIC_ENV_PARSER, REMOTE_COLLECTOR_PY } from '../src/core/remote-script.js';
 import { OpsError } from '../src/contracts/errors.js';
 
 const HOST_CFG: HostConfig = {
@@ -246,20 +246,23 @@ describe('@kb-labs/ops collectors', () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
-  it('reads restic environment files as literal assignments without shell evaluation', () => {
-    expect(REMOTE_COLLECTOR_PY).toContain("['node', '-e', NODE_RESTIC_SCRIPT, '--', env_file]");
+  it('reads restic environment files in Python as literal assignments without shell or node execution', () => {
+    expect(REMOTE_COLLECTOR_PY).toContain('parse_restic_env_file(env_file)');
+    expect(REMOTE_COLLECTOR_PY).not.toContain("'node', '-e'");
     expect(REMOTE_COLLECTOR_PY).not.toContain('bash -c');
     expect(REMOTE_COLLECTOR_PY).not.toContain(". \"$1\"");
 
     const dir = mkdtempSync(join(tmpdir(), 'ops-restic-env-'));
     const envFile = join(dir, 'restic.env');
-    const parse = (file: string) => spawnSync(process.execPath, [
-      '-e', RESTIC_ENV_PARSER + 'console.log(JSON.stringify(parseEnvFile(process.argv[1])))', '--', file,
+    const parse = (file: string) => spawnSync('python3', [
+      '-c',
+      `import json, os, re, stat, sys\n${PYTHON_RESTIC_ENV_PARSER}\nprint(json.dumps(parse_restic_env_file(sys.argv[1])))`,
+      file,
     ], { encoding: 'utf8' });
     try {
       expect(parse(envFile).status).toBe(1);
       expect(parse(dir).status).toBe(1);
-      writeFileSync(envFile, '# backup\nRESTIC_REPOSITORY="/backups/daily=1"\nAWS_REGION=ru-central1\n');
+      writeFileSync(envFile, '# backup\nexport RESTIC_REPOSITORY="/backups/daily=1"\nAWS_REGION=ru-central1\n');
       const parsed = parse(envFile);
       expect(parsed.status).toBe(0);
       expect(JSON.parse(parsed.stdout)).toEqual({ RESTIC_REPOSITORY: '/backups/daily=1', AWS_REGION: 'ru-central1' });
