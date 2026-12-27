@@ -1616,6 +1616,14 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               }),
             );
           }
+          if (err instanceof McpOAuthError && err.code === "KB_MCP_OAUTH_RATE_LIMITED") {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_RUNTIME_RATE_LIMITED", {
+                message: err.message,
+              }),
+            );
+          }
           if (err instanceof McpOAuthError) {
             return sendEnvelope(
               reply,
