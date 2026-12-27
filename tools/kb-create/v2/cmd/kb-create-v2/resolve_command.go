@@ -408,7 +408,7 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	if sourceErr != nil {
 		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
 	}
-	source, err := catalog.LoadFile(input.Index)
+	source, err := catalog.LoadReleaseIndex(input.Index, explicitIndex)
 	if err != nil {
 		if !explicitIndex && !input.Direct.Offline && binarySource != "" {
 			selector := preferredRefreshSelector(input)
@@ -447,9 +447,11 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	} else if !explicitIndex && !input.Direct.Offline && binarySource != "" {
 		selector := preferredRefreshSelector(input)
 		if (selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector) {
-			if refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL); refreshErr == nil {
-				source = refreshed
+			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
+			if refreshErr != nil {
+				return resolvedPlan{}, indexFailure(refreshErr, "Check the release source and its Ed25519 signature.")
 			}
+			source = refreshed
 		}
 	}
 	registryRoot := input.Direct.PlatformRoot

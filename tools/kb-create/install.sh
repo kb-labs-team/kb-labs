@@ -305,6 +305,15 @@ if curl_download_with_fallback "$INDEX_REL_PATH" "$TMP_INDEX" 2>/dev/null; then
       exit 1
     fi
     mkdir -p "$(dirname "$INDEX_DEST")"
+    # kb-create checks this detached signature with its independent Ed25519
+    # trust root before parsing the cached index.
+    TMP_SIG="$(mktemp)"
+    if ! curl_download_with_fallback "${INDEX_REL_PATH}.sig" "$TMP_SIG"; then
+      rm -f "$TMP_INDEX" "$TMP_SIG"
+      err "Missing release-index.json.sig"
+      exit 1
+    fi
+    mv "$TMP_SIG" "$INDEX_DEST.sig"
     mv "$TMP_INDEX" "$INDEX_DEST"
     (umask 077; printf '%s\n' "$ACTIVE_DOWNLOAD_BASE_URL" > "$(dirname "$INDEX_DEST")/binary-source")
     chmod 600 "$(dirname "$INDEX_DEST")/binary-source"
@@ -375,7 +384,7 @@ else
 fi
 ok "Installation completed in ${ELAPSED}s"
 if [ -n "$INDEX_DEST" ]; then
-  ok "Release index verified and saved to $INDEX_DEST"
+  ok "Release index checksum checked and signature saved to $INDEX_DEST"
 fi
 echo ""
 if [ -z "${KB_INSTALL_NO_LAUNCH:-}" ] && [ -t 1 ] && [ -r /dev/tty ]; then

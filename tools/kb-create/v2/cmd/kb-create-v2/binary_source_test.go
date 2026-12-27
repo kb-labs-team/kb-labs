@@ -44,10 +44,11 @@ func writeInstallerSource(t *testing.T, home, source string) {
 			t.Fatal(err)
 		}
 	}
+	writeSignedTestIndex(t, indexPath, index)
 	curl := `#!/bin/sh
 url= out=
 while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift;; http*) url=$1;; esac; shift; done
-case "$url" in */checksums.txt) input=$FIXTURE_SUMS;; */release-index.json) input=$FIXTURE_INDEX;; *) input=$FIXTURE_BINARY;; esac
+case "$url" in */release-index.json.sig) input=$FIXTURE_INDEX.sig;; */checksums.txt) input=$FIXTURE_SUMS;; */release-index.json) input=$FIXTURE_INDEX;; *) input=$FIXTURE_BINARY;; esac
 if [ -n "$out" ]; then cp "$input" "$out"; else cat "$input"; fi
 `
 	mktemp := `#!/bin/sh
@@ -176,9 +177,7 @@ func TestCanaryBinaryDownloadRetriesThroughApplyCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(indexPath, encoded, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, indexPath, encoded)
 	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	defer mirror.Close()
 	root := filepath.Join(home, "platform")
@@ -246,9 +245,7 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = os.WriteFile(indexPath, encoded, 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeSignedTestIndex(t, indexPath, encoded)
 			t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", "")
 			var requests []string
 			mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -411,9 +408,7 @@ func TestCanaryDownloadPhaseUsesBothSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(indexPath, encoded, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, indexPath, encoded)
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, r.URL.Path)
@@ -500,9 +495,7 @@ func TestCanaryInstallNpm404IsOneSourceAwareFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(indexPath, encoded, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, indexPath, encoded)
 	var attempted string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "-binaries/") {

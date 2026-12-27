@@ -140,7 +140,7 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		if err := preflight.CheckInstallResources(root); err != nil {
 			return applyCommandResult{}, asDiag(err)
 		}
-		source, err := catalog.LoadFile(index)
+		source, err := catalog.LoadReleaseIndex(index, input.Index != "")
 		if err != nil {
 			return applyCommandResult{}, withErrorDocLink(indexFailure(err, "supply a valid immutable V2 release index"))
 		}
