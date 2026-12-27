@@ -5,13 +5,29 @@ const studio = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:3020').replace(/\/+
 const workflow = { id: 'launch-check', name: 'Launch Check', source: 'standalone', inputs: { message: { type: 'string', required: true } } }
 const project = { id: 'project-a', name: 'Project A', status: 'active', declaration: 'present', pathExists: true, addedAt: '2026-01-01T00:00:00Z', lastUsedAt: null, path: '/workspace/project-a', stateDir: '/state/project-a', runtime: { state: 'ready', restarts: 0, keptRunningSchedules: 0 } }
 
+async function resolveRealProjectId(page: Page): Promise<string | undefined> {
+  const fromEnv = process.env.KB_PROJECT_ID || process.env.KB_STUDIO_PROJECT_ID
+  if (fromEnv) return fromEnv
+  const res = await page.request.get(`${studio}/api/v1/projects`)
+  if (!res.ok()) return undefined
+  const body = await res.json() as { data?: Array<{ id?: string }>; projects?: Array<{ id?: string }> }
+  return body.data?.[0]?.id ?? body.projects?.[0]?.id
+}
+
 async function setup(page: Page, launch: (attempt: number) => Promise<{ status: number; body: object }>, detailGate?: Promise<void>) {
+  await connectToInstalledStudio(page.request)
+  const realProjectId = await resolveRealProjectId(page)
   let attempts = 0
   await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'project-a'))
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (path === '/api/v1/projects') return route.fulfill({ json: { ok: true, data: [project] } })
+    if (path.startsWith('/api/v1/projects/project-a/rest/') && realProjectId) {
+      const realUrl = request.url().replace('/projects/project-a/', `/projects/${encodeURIComponent(realProjectId)}/`)
+      const upstream = await route.fetch({ url: realUrl })
+      return route.fulfill({ response: upstream })
+    }
     if (!path.includes('/projects/project-a/workflow/')) return route.continue()
     if (request.method() !== 'GET') {
       if (request.method() !== 'POST' || !path.endsWith('/workflows/launch-check/runs')) return route.abort()

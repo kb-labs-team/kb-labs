@@ -56,7 +56,7 @@ test('execution switches between Pipeline and Graph, and Logs remains available 
   await page.getByRole('tab', { name: 'Execution' }).click();
   await expect(page.getByText('Pipeline', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Build report/ }).click();
-  await page.getByRole('button', { name: 'Open step details' }).click();
+  await page.getByRole('tabpanel', { name: 'Execution' }).getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByText('Graph', { exact: true }).click();
@@ -66,8 +66,7 @@ test('execution switches between Pipeline and Graph, and Logs remains available 
   await graph.locator('.react-flow__node').first().click();
   await expect(page.getByText('Build report', { exact: true }).last()).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
-  const fitView = page.getByRole('button', { name: /fit view/i });
+  const fitView = page.getByRole('button', { name: /fit(?: to)? view/i });
   await expect(fitView).toBeVisible();
   await fitView.click();
   await page.getByRole('tab', { name: 'Logs' }).click();
@@ -95,7 +94,7 @@ test('running step exposes its live state in Overview @S-021.11', async ({ page 
 
 test('pending approval exposes review action and stays undecided @S-021.11', async ({ page }) => {
   await openFixture(page, 'approval');
-  await expect(page.getByRole('button', { name: 'Review & Decide' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review & Decide' }).first()).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Logs' })).toBeVisible();
 });
