@@ -1,57 +1,59 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-
-const mocks = vi.hoisted(() => ({
-  analyzeLayering: vi.fn(),
-  history: vi.fn(),
-  useConfig: vi.fn(),
-}));
-
-vi.mock('../../src/core/index.js', () => ({
-  analyzeLayering: mocks.analyzeLayering,
-  QualitySnapshotStore: vi.fn().mockImplementation(function () {
-    return { history: mocks.history };
-  }),
-}));
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return { ...actual, useConfig: mocks.useConfig };
-});
-
+import { QualitySnapshotStore } from '../../src/core/index.js';
 import gateCmd from '../../src/cli/commands/gate.js';
+import { createTempWorkspace, type TempWorkspace } from '../helpers/temp-workspace.js';
 
-beforeEach(() => {
-  vi.resetAllMocks();
-  mocks.useConfig.mockResolvedValue(undefined);
+let ws: TempWorkspace | undefined;
+
+afterEach(() => {
+  ws?.cleanup();
+  ws = undefined;
 });
 
 describe('quality:gate', () => {
   it('passes when no new violations exceed snapshot baseline and fails in strict mode', async () => {
-    const violation = {
-      file: 'src/a.ts',
-      fromPackage: '@kb-labs/core',
-      fromLayer: 0,
-      toPackage: '@kb-labs/studio',
-      toLayer: 4,
-      importSpecifier: '@kb-labs/studio',
-    };
-    mocks.analyzeLayering.mockResolvedValue({
-      violations: [violation],
-      totalViolations: 1,
-      affectedPackages: ['@kb-labs/core'],
-      layerMap: {},
+    ws = createTempWorkspace('kb-quality-gate-');
+    ws.addPackage({
+      relDir: 'core/core',
+      name: '@kb-labs/core',
+      files: { 'src/a.ts': "import '@kb-labs/studio';\nexport const a = 1;\n" },
     });
-    mocks.history.mockReturnValue({ latest: { counters: { layeringViolations: 1 } } });
+    ws.addPackage({
+      relDir: 'studio/app',
+      name: '@kb-labs/studio',
+      files: { 'src/index.ts': 'export const studio = true;\n' },
+    });
+
+    new QualitySnapshotStore(ws.rootDir).save({
+      score: 90,
+      grade: 'A',
+      dimensions: {
+        architecture: { score: 90, grade: 'A', details: [] },
+        typescript: { score: 100, grade: 'A', details: [] },
+        deadCode: { score: 100, grade: 'A', details: [] },
+        depHygiene: { score: 100, grade: 'A', details: [] },
+        testCoverage: { score: 100, grade: 'A', details: [] },
+      },
+      counters: {
+        layeringViolations: 1,
+        avgInstability: 0,
+        anyCount: 0,
+        tsIgnoreCount: 0,
+        unusedFiles: 0,
+        unusedDeps: 0,
+      },
+      git: { commit: 'abc1234', branch: 'main', message: 'baseline' },
+    });
 
     const passRes = await gateCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { json: true } }),
     );
     expect(passRes).toMatchObject({ passed: true, current: 1, baseline: 1, newViolations: 0 });
 
     const strictRes = await gateCmd.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createMockContext({ ui: createCapturedUI().ui, cwd: ws.rootDir }) as never,
       mockCLIInput({ flags: { strict: true } }),
     );
     expect(strictRes).toMatchObject({

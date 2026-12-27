@@ -3958,11 +3958,6 @@
 
 #### Unit tests
 
-**`plugins/commit/src/core/contained-path.test.ts`**
-
-- **contained-path**
-  - allows normal relative files inside scope and rejects traversal, symlinks, and .git/
-
 **`plugins/commit/tests/build-layout.test.ts`**
 
 - **commit build inputs**
@@ -4007,6 +4002,11 @@
   - returns the typed adapter envelope in JSON mode when the LLM is unconfigured
   - returns one typed missing OpenAI key envelope through the shared result boundary
   - returns a typed missing OpenAI key envelope in JSON mode when OpenAI is bound
+
+**`plugins/commit/tests/contained-path.test.ts`**
+
+- **contained-path**
+  - allows normal relative files inside scope and rejects traversal, symlinks, and .git/
 
 **`plugins/commit/tests/contracts/contracts.manifest.test.ts`**
 
@@ -15899,7 +15899,7 @@
 
 - **quality:history**
   - informs user when no snapshots exist
-  - returns recent snapshots reversed with delta in JSON mode
+  - returns recent snapshots reversed with computed delta in JSON mode
 
 **`plugins/quality/tests/cli/visualize.cli.test.ts`**
 

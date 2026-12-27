@@ -43,7 +43,7 @@ async function resolveContext(ctx: PluginCommandContextV3, flags: CommitFlags) {
   const fileConfig = await useConfig<Partial<CommitPluginConfig>>();
   const env = commitEnv.parse(ctx.runtime);
   const config = resolveCommitConfig(fileConfig ?? {}, env);
-  const effectiveScope = flags.scope ?? config.scope?.default ?? 'root';
+  const effectiveScope = flags.scope?.trim() || config.scope?.default?.trim() || 'root';
   const scopeCwd = resolveScopePath(cwd, effectiveScope, config.scope?.scopes);
   const rawPlatformConfig = await ctx.platform.config.getRawConfig();
   const llmConfigured = hasConfiguredLLM(rawPlatformConfig);
