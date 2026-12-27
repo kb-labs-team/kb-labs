@@ -15,7 +15,7 @@ import { createProjectRegistry } from '../../../../../core/project-registry/src/
 import type { PackageSource, MarketplaceSource, InstalledPackage, ResolvedPackage, MarketplaceEntryWithId } from '@kb-labs/marketplace-contracts';
 import type { IExtensionStore, InstallPackageRequest, ResolvedStoreEntry } from '@kb-labs/core-extension-store';
 import { IntegrityMismatchError } from '@kb-labs/core-extension-store';
-import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry, computePackageIntegrity } from '@kb-labs/core-discovery';
+import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry, computePackageIntegrity, DiscoveryManager } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { createErrorEnvelope, toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { MarketplaceService, MarketplaceVersionError, mergeScopedEntries, type MarketplaceServiceOptions } from '../marketplace-service.js';
@@ -439,6 +439,42 @@ describe('MarketplaceService', () => {
         .resolves.toMatchObject({ installed: [{ spec: '@kb-labs/commit@^1.0.0', id: '@kb-labs/commit', source: 'registry', signatureStatus: 'verified' }] });
       const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
       expect(lock?.plugins['@kb-labs/commit']).toMatchObject({ marketplaceSource: 'registry', signatureStatus: 'verified' });
+    });
+
+    it('persists treeIntegrity for Registry installs whose tarball sha256 differs from directory-tree hash', async () => {
+      const { dir } = await createPluginDir(tmpDir, 'commit-registry-tree', '@kb-labs/commit');
+      const expectedTreeIntegrity = await computePackageIntegrity(dir);
+      const tarballBytes = Buffer.from('registry-tarball-bytes-for-commit');
+      const tarballSha256Hex = crypto.createHash('sha256').update(tarballBytes).digest('hex');
+      const tarballIntegrity = `sha256-${crypto.createHash('sha256').update(tarballBytes).digest('base64')}`;
+      expect(tarballIntegrity).not.toBe(expectedTreeIntegrity);
+
+      const registrySource: PackageSource = {
+        async resolve() {
+          return { id: '@kb-labs/commit', version: '2.123.0', integrity: tarballIntegrity, source: 'marketplace', primaryKind: 'plugin' };
+        },
+        async install(pkg) {
+          return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: tarballIntegrity, artifactSha256: tarballSha256Hex };
+        },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const service = makeMarketplaceService({ platformRoot: tmpDir, registrySource });
+
+      await service.install({ scope: 'platform' }, ['@kb-labs/commit']);
+      const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lock?.plugins['@kb-labs/commit']).toMatchObject({
+        integrity: tarballIntegrity,
+        treeIntegrity: expectedTreeIntegrity,
+        artifactSha256: tarballSha256Hex,
+        marketplaceSource: 'registry',
+        signatureStatus: 'verified',
+      });
+
+      const dm = new DiscoveryManager({ root: tmpDir, verifyIntegrity: true });
+      const discovered = await dm.discover();
+      expect(discovered.plugins).toHaveLength(1);
+      expect(discovered.plugins[0]!.id).toBe('@kb-labs/commit');
+      expect(discovered.diagnostics.filter(d => d.code === 'INTEGRITY_MISMATCH')).toHaveLength(0);
     });
 
     // case: S-268.27
@@ -2274,7 +2310,9 @@ describe('MarketplaceService', () => {
     async function rehashPluginPin(root: string, id: string, dir: string): Promise<void> {
       const lockPath = path.join(root, '.kb', 'marketplace.lock');
       const lock = JSON.parse(await fs.readFile(lockPath, 'utf8'));
-      lock.plugins[id].integrity = await computePackageIntegrity(dir);
+      const hash = await computePackageIntegrity(dir);
+      lock.plugins[id].integrity = hash;
+      if (lock.plugins[id].treeIntegrity !== undefined) { lock.plugins[id].treeIntegrity = hash; }
       await fs.writeFile(lockPath, JSON.stringify(lock, null, 2));
     }
 

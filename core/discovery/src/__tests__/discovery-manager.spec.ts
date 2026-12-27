@@ -490,4 +490,49 @@ describe('DiscoveryManager', () => {
     expect(mismatch).toBeDefined();
     expect(mismatch!.severity).toBe('error');
   });
+
+  it('discovers Registry-installed plugin with sha256 tarball integrity and matching treeIntegrity, and rejects tampering', async () => {
+    const pluginDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'commit');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/commit', version: '2.123.0',
+    }), 'utf-8');
+    await fs.writeFile(path.join(pluginDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: '@kb-labs/commit', version: '2.123.0',
+    }), 'utf-8');
+
+    const treeIntegrity = await computePackageIntegrity(pluginDir);
+    const tarballIntegrity = `sha256-${Buffer.alloc(32, 3).toString('base64')}`;
+    expect(tarballIntegrity).not.toBe(treeIntegrity);
+
+    const lock = createEmptyLock();
+    lock.plugins['@kb-labs/commit'] = createMarketplaceEntry({
+      version: '2.123.0',
+      integrity: tarballIntegrity,
+      treeIntegrity,
+      artifactSha256: '3'.repeat(64),
+      package: '@kb-labs/commit',
+      resolvedPath: './node_modules/@kb-labs/commit',
+      source: 'marketplace',
+      marketplaceSource: 'registry',
+      signatureStatus: 'verified',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+    });
+    await writeMarketplaceLock(tmpDir, lock);
+
+    const dm = new DiscoveryManager({ root: tmpDir, verifyIntegrity: true });
+    const okResult = await dm.discover();
+    expect(okResult.plugins).toHaveLength(1);
+    expect(okResult.plugins[0]!.id).toBe('@kb-labs/commit');
+    expect(okResult.diagnostics.filter(d => d.code === 'INTEGRITY_MISMATCH')).toHaveLength(0);
+
+    // Tampering a file inside the extracted plugin directory must still fail closed.
+    await fs.writeFile(path.join(pluginDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: '@kb-labs/commit', version: '2.123.0', tampered: true,
+    }), 'utf-8');
+    const tamperedResult = await dm.discover();
+    expect(tamperedResult.plugins).toEqual([]);
+    expect(tamperedResult.diagnostics.some(d => d.code === 'INTEGRITY_MISMATCH')).toBe(true);
+  });
 });
