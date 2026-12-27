@@ -31,11 +31,12 @@ import {
 
 const FULL_SHA = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
 
-test('loadOfficialAllowlist loads configured adapters, seven official plugins, and excluded plugins', () => {
+test('loadOfficialAllowlist loads configured adapters, eight official plugins, and excluded plugins', () => {
   const allowlist = loadOfficialAllowlist();
   assert.ok(allowlist.adapters.has('@kb-labs/adapters-fs'));
   assert.ok(allowlist.plugins.has('@kb-labs/commit'));
-  assert.equal(allowlist.plugins.size, 7);
+  assert.ok(allowlist.plugins.has('@kb-labs/workflow-studio'));
+  assert.equal(allowlist.plugins.size, 8);
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/quality'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/steward'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/viewer'));
