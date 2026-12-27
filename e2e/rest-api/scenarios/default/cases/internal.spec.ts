@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { test, expect, request as playwrightRequest } from '@playwright/test'
-import { loginAdmin } from '@kb-labs/e2e-shared/auth.js'
+import { csrfHeadersFromContext, loginAdmin } from '@kb-labs/e2e-shared/auth.js'
 import { REST, REST_API_PREFIX } from '@kb-labs/e2e-shared/urls.js'
 
 const BASE = `${REST}${REST_API_PREFIX}`
@@ -21,6 +21,7 @@ test('RA-IN-01: POST /internal/adapter-call without x-internal-secret returns 40
   try {
     await loginAdmin(adminContext)
     const res = await adminContext.post(`${BASE}/internal/adapter-call`, {
+      headers: await csrfHeadersFromContext(adminContext),
       data: cacheRead,
     })
     expect(res.status()).toBe(403)
@@ -36,7 +37,10 @@ test('RA-IN-02: POST /internal/adapter-call with wrong secret returns 401 or 403
   try {
     await loginAdmin(adminContext)
     const res = await adminContext.post(`${BASE}/internal/adapter-call`, {
-      headers: { 'x-internal-secret': invalidSecret },
+      headers: {
+        ...(await csrfHeadersFromContext(adminContext)),
+        'x-internal-secret': invalidSecret,
+      },
       data: cacheRead,
     })
     expect(res.status()).toBe(403)
@@ -51,7 +55,9 @@ test('RA-IN-03: POST /internal/adapter-call with no body returns 401/403 (auth c
   const adminContext = await playwrightRequest.newContext()
   try {
     await loginAdmin(adminContext)
-    const res = await adminContext.post(`${BASE}/internal/adapter-call`)
+    const res = await adminContext.post(`${BASE}/internal/adapter-call`, {
+      headers: await csrfHeadersFromContext(adminContext),
+    })
     expect([400, 401, 403, 422]).toContain(res.status())
     // Must NOT be 500
     expect(res.status()).not.toBe(500)

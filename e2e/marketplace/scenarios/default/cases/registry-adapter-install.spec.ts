@@ -5,7 +5,7 @@ import { request as playwrightRequest, test, expect, type APIRequestContext } fr
 import { promisify } from 'node:util'
 import { resolve } from 'node:path'
 import { GATEWAY, REGISTRY, REST } from '@kb-labs/e2e-shared/urls.js'
-import { loginAdmin } from '@kb-labs/e2e-shared/auth.js'
+import { csrfHeadersFromContext, loginAdmin } from '@kb-labs/e2e-shared/auth.js'
 import { createRegistryIdentity } from '../../../../marketplace-registry/fixtures/identity.js'
 import { createTestAdapterTarball } from '../../../../marketplace-registry/fixtures/create-test-tarball.js'
 
@@ -124,6 +124,7 @@ test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signe
 
   try {
     await loginAdmin(admin)
+    const adminCsrfHeaders = await csrfHeadersFromContext(admin)
     await createProjectRoot(projectRoot)
     await publishAdapter(publisher, publisherActor, packageName, canonicalIdentity, goodVersion)
     await publishAdapter(publisher, publisherActor, packageName, canonicalIdentity, badVersion, '@kb-labs/adapters-wrong-e2e-id')
@@ -153,6 +154,7 @@ test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signe
     expect((await projectEntries(admin, projectRoot)).some(entry => entry.id === canonicalIdentity)).toBe(false)
 
     const installed = await admin.post(`${GATEWAY}/api/v1/marketplace/packages/adapters/install`, {
+      headers: adminCsrfHeaders,
       data: { spec: `${canonicalIdentity}@${goodVersion}` },
       timeout: 60_000,
     })
@@ -186,6 +188,7 @@ test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signe
     expect(await platformConfig(admin)).toEqual(configBefore)
 
     const mismatched = await admin.post(`${GATEWAY}/api/v1/marketplace/packages/adapters/install`, {
+      headers: adminCsrfHeaders,
       data: { spec: `${canonicalIdentity}@${badVersion}` },
       timeout: 60_000,
     })
@@ -202,6 +205,7 @@ test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signe
     const installed = (await platformEntries(admin).catch(() => [])).some(entry => entry.id === canonicalIdentity)
     if (installed) {
       const removed = await admin.post(`${GATEWAY}/api/v1/marketplace/packages/uninstall`, {
+        headers: await csrfHeadersFromContext(admin),
         data: { packageIds: [canonicalIdentity], scope: 'platform' },
         timeout: 30_000,
       })

@@ -326,8 +326,21 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
       streamCallback?.(sampleLog);
 
       const reader = response.body!.getReader();
-      const { value } = await reader.read();
-      const chunk = new TextDecoder().decode(value);
+      const decoder = new TextDecoder();
+      let chunk = '';
+      for (let i = 0; i < 10 && !chunk.includes('log-1'); i += 1) {
+        const readPromise = reader.read();
+        const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) => {
+          setTimeout(() => resolve({ done: true, value: undefined }), 1000);
+        });
+        const { done, value } = await Promise.race([readPromise, timeoutPromise]);
+        if (value) {
+          chunk += decoder.decode(value, { stream: true });
+        }
+        if (done) {
+          break;
+        }
+      }
       expect(chunk).toContain('log-1');
       expect(chunk).not.toContain('log-untagged');
       expect(chunk).not.toContain('log-tenant-b');
@@ -339,10 +352,17 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
   // case: S-381.2
   it('clamps GET /api/v1/logs?limit=99999 to 1000', async () => {
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    const wildcardOperatorHeaders = forwardedIdentityHeaders({
+      type: 'user',
+      userId: 'admin-1',
+      namespaceId: 'tenant-a',
+      tier: 'pro',
+      permissions: ['*'],
+    }, internalSecret);
     const res = await app.inject({
       method: 'GET',
       url: '/api/v1/logs?limit=99999',
-      headers: operatorHeaders,
+      headers: wildcardOperatorHeaders,
     });
     expect(res.statusCode).toBe(200);
     expect(mockLogs.query).toHaveBeenCalledWith(
@@ -411,6 +431,11 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
       { message: 'Auth failed token=[REDACTED:kb-labs-token] db=[REDACTED:postgres-uri]', count: 1 },
       { message: 'Auth failed token=[REDACTED:kb-runtime-token] db=[REDACTED:postgres-uri]', count: 1 },
     ]);
+    const unknownGroup = llmRes.json().data.summary.groups.unknown as Array<Record<string, unknown>>;
+    expect(unknownGroup).toHaveLength(2);
+    for (const secret of [syntheticKbToken, syntheticRuntimeToken, syntheticJwt, 'admin:secret']) {
+      expect(JSON.stringify(unknownGroup)).not.toContain(secret);
+    }
     expect(llmRes.json().data.aiSummary).toBe(
       'Echoed [REDACTED:kb-labs-token] and [REDACTED:jwt] and [REDACTED:postgres-uri]',
     );
