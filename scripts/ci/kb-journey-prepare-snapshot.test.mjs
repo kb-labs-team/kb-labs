@@ -14,6 +14,7 @@ import {
   aggregateTimingReports,
   buildCrossCompileCommands,
   formatMarkdownSummary,
+  loadShardsManifest,
   normalizeOsFilter,
   normalizeTierFilter,
   parseShardFilter,
@@ -66,9 +67,10 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
   assert.throws(() => buildCrossCompileCommands(''), /non-empty/);
 });
 
-test('selectShardsForOS returns 15 shards for linux, 4 for macos, and throws for unknown OS', () => {
+test('selectShardsForOS returns all manifest shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 15);
+  assert.equal(linux.length, 16);
+  assert.ok(linux.includes('plugin-finops'));
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
@@ -165,7 +167,8 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
     encoding: 'utf8',
   });
   const matrix = JSON.parse(matrixRaw);
-  assert.equal(matrix.linux.length, 15);
+  assert.equal(matrix.linux.length, ALL_SHARDS.length);
+  assert.ok(matrix.linux.includes('plugin-finops'));
   assert.equal(matrix.macos.length, 4);
 
   const ghOutput = execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--github-output'], {
@@ -421,9 +424,45 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
       'plugin-release',
       'plugin-analytics',
       'plugin-ops',
+      'plugin-finops',
     ],
     macos: [],
   });
+});
+
+test('loadShardsManifest parses shards.yaml and rejects invalid manifests', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-shards-manifest-'));
+  try {
+    const validPath = path.join(tmpDir, 'shards.yaml');
+    fs.writeFileSync(
+      validPath,
+      [
+        'schema: kb.journey-shards/v1',
+        'shards:',
+        '  - name: alpha',
+        '    tier: core',
+        '    specs:',
+        '      - suites/alpha.journey.yaml',
+        '  - name: plugin-beta',
+        '    tier: plugin',
+        '    plugin: "@kb-labs/beta"',
+        '',
+      ].join('\n'),
+    );
+    const parsed = loadShardsManifest(validPath);
+    assert.deepEqual(parsed.allShards, ['alpha', 'plugin-beta']);
+    assert.deepEqual(parsed.shardTiers, { alpha: 'core', 'plugin-beta': 'plugin' });
+
+    const missingTierPath = path.join(tmpDir, 'missing-tier.yaml');
+    fs.writeFileSync(missingTierPath, 'shards:\n  - name: orphan\n');
+    assert.throws(() => loadShardsManifest(missingTierPath), /invalid tier/);
+
+    const emptyPath = path.join(tmpDir, 'empty.yaml');
+    fs.writeFileSync(emptyPath, 'schema: kb.journey-shards/v1\nshards:\n');
+    assert.throws(() => loadShardsManifest(emptyPath), /No shards declared/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts alias safely', () => {
