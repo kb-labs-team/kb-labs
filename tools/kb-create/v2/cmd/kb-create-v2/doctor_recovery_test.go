@@ -200,3 +200,20 @@ func TestDoctorRecoverScrubsAnyRecoverySecretsFromJSONAndTextOutput(t *testing.T
 		})
 	}
 }
+
+// audit: INV-15
+func TestRejectInvalidRecoveryBeforePlatformAccess(t *testing.T) {
+	for _, args := range [][]string{
+		{"--generate", "--password-stdin"}, {"--select-owner", "usr_1", "--generate"},
+		{"--select-owner", "usr_1", "--email", "admin@example.test"},
+		{"--tenant=--generate"}, {"--tenant="}, {"--select-owner= "}, {"--email=bad"},
+		{"--email=admin@example.test\n"}, {"--fix"}, {"--doctor-input=other.json"},
+	} {
+		var out, stderr bytes.Buffer
+		cmd := append([]string{"doctor", "--platform-root", filepath.Join(t.TempDir(), "absent"), "--recover", "--yes", "--json"}, args...)
+		status := clikitcommand.Execute(newRootCommand(), cmd, &out, &stderr)
+		if status.Code() == 0 || !strings.Contains(out.String()+stderr.String(), contracts.CodeInputRequired) {
+			t.Errorf("%q: %s %s", args, out.String(), stderr.String())
+		}
+	}
+}

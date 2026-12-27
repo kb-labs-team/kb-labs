@@ -50,6 +50,12 @@ workspace:
       language: javascript
       preset: e2e-node-tests
 
+    # audit: F-ARCH-01 — standalone OIDC test IdP; cover its scripts and local suite.
+    e2e-oidc-idp:
+      match:
+        - "e2e/oidc-idp"
+      language: typescript
+
     # The platform package owns node:test files as well as the live Playwright
     # entrypoint, so it has its own category and participates in both tasks.
     e2e-platform:
@@ -149,6 +155,16 @@ workspace:
     # `kb-devkit run build` leaves their build out (defaultBuild: false) and says
     # so. Build them with --packages, or let --affected select them.
     #
+    # Keep the demo gateway separate from the website root: it owns local
+    # type-check and test scripts, while sites/web is only an aggregate runner.
+    # audit: F-ARCH-01 — cover demo-gateway's self-contained checks.
+    site-demo-gateway:
+      match:
+        - "sites/demo-gateway"
+      language: typescript
+      preset: site
+      defaultBuild: false
+
     # Next.js / Nuxt site apps
     site:
       match:
@@ -741,14 +757,27 @@ tasks:
       deps:
         - "^build"
 
+  # audit: F-ARCH-01. Adapters and runtime share the source checks below.
+  # Plugin and Studio build pipelines need separate validation of generated
+  # declarations, federated bundles and UI tooling before broadening these tasks.
   lint:
-    - categories: [ts-lib, ts-app, service-studio-plugin]
+    - categories: [ts-lib, ts-app, service-studio-plugin, adapter, core-runtime]
       command: eslint src/
       inputs:
         - "src/**"
         - "tsconfig*.json"
         - "eslint.config.*"
         - ".eslintrc*"
+      outputs: []
+
+    - categories: [e2e-oidc-idp]
+      command: pnpm run lint
+      inputs:
+        - "src/**"
+        - "**/*.ts"
+        - "eslint.config.*"
+        - "vitest.config.*"
+        - "package.json"
       outputs: []
 
     - categories: [internal-tool]
@@ -775,15 +804,24 @@ tasks:
       outputs: []
 
   type-check:
-    - categories: [ts-lib, ts-app, service-studio-plugin]
+    - categories: [ts-lib, ts-app, service-studio-plugin, adapter, core-runtime]
       command: tsc --noEmit -p tsconfig.json
       inputs:
         - "src/**"
         - "tsconfig*.json"
+        - "package.json"
         - "^dist/**/*.d.ts"   # dep type declarations affect type resolution
       outputs: []
       deps:
         - "^build"   # needs deps' dist/**/*.d.ts
+
+    - categories: [e2e-oidc-idp]
+      command: pnpm run type-check
+      inputs:
+        - "src/**"
+        - "tsconfig*.json"
+        - "package.json"
+      outputs: []
 
     - categories: [site-pkg, site-app]
       command: tsc --noEmit -p tsconfig.json
@@ -791,6 +829,19 @@ tasks:
         - "src/**"
         - "tsconfig*.json"
         - "^dist/**/*.d.ts"   # dep type declarations affect type resolution
+      outputs: []
+      deps:
+        - "^build"
+
+    # audit: F-ARCH-01 — demo-gateway has its own type-check script and one built
+    # workspace test dependency; product-site build remains opt-in.
+    - categories: [site-demo-gateway]
+      command: pnpm run type-check
+      inputs:
+        - "src/**"
+        - "tsconfig*.json"
+        - "package.json"
+        - "^dist/**/*.d.ts"
       outputs: []
       deps:
         - "^build"
@@ -808,12 +859,46 @@ tasks:
   # Affected only:
   #   kb-devkit run e2e --affected
   test:
+    # audit: F-ARCH-01. These two suites also own offline node:test scripts.
+    # Their browser tests stay in e2e. The legacy e2e/tests bundle is excluded.
+    - categories: [e2e-suite]
+      packages: ["@kb-labs/e2e-gateway", "@kb-labs/e2e-studio"]
+      command: pnpm run test
+      inputs:
+        - "scripts/**"
+        - "scenarios/**"
+        - "kb-command.*"
+        - "package.json"
+      outputs: []
+
+    # Keep runtime and adapter tests out until dynamic adapter builds are wired.
+    # Studio needs generated UI outputs. Docs tests use native sharp and repo
+    # snapshots, and the marketing site's test script only prints a placeholder.
     - categories: [e2e-node-tests, e2e-platform]
       command: pnpm run test
       inputs:
         - "**/*.test.mjs"
         - "package.json"
       outputs: []
+
+    - categories: [e2e-oidc-idp]
+      command: pnpm run test
+      inputs:
+        - "src/**"
+        - "package.json"
+        - "vitest.config.*"
+      outputs: []
+
+    - categories: [site-demo-gateway]
+      command: pnpm run test
+      inputs:
+        - "src/**"
+        - "package.json"
+        - "^dist/**"
+      outputs:
+        - "coverage/**"
+      deps:
+        - "^build"
 
     - categories: [fixture-adapter]
       command: pnpm run test

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /**
+ * Run with --auth-coverage --strict for the metadata-or-guard gate (F-ARCH-06).
  * Mechanical route authorization-scope validator (`INV-07`, `INV-12`, `ADR-0063` §4.4, `S-401.10`).
  *
  * Ensures every declared service route carries an explicit, valid `AuthorizationScope`
@@ -46,6 +47,31 @@ const FASTIFY_HTTP_METHODS = new Set([
 ]);
 
 const FASTIFY_RECEIVER_PATTERN = /^(?:app|server|fastify|router|instance|srv)$/i;
+
+/** Exact, reviewable exceptions for intentionally public routes pending inline metadata. */
+export const INTENTIONAL_PUBLIC_ROUTES = Object.freeze([
+  Object.freeze({ service: 'state/daemon', method: 'GET', url: '/health' }),
+  Object.freeze({ service: 'state/daemon', method: 'GET', url: '/ready' }),
+  Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/health' }),
+  Object.freeze({ service: 'workflow/daemon', method: 'GET', url: '/ready' }),
+  Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login' }),
+  Object.freeze({ service: 'gateway/app', method: 'POST', url: '/auth/login/cli' }),
+]);
+
+const INTENTIONAL_PUBLIC_ROUTE_SET = new Set(
+  INTENTIONAL_PUBLIC_ROUTES.map(({ service, method, url }) => `${service} ${method} ${url}`),
+);
+const AUTH_GUARD_PATTERN = /^(?:require(?:auth|authentication|authenticated|session|user)|ensure(?:auth|authenticated|session)|authenticate(?:request|user|session)?|authorize(?:request|user)?|assert(?:authenticated|authorized|auth)|is(?:authenticated|authorized)|verify(?:auth|token|session)|auth(?:enticate|orize|entication)?(?:guard|middleware|hook)|check(?:auth|session|token))$/i;
+const AUTH_METADATA_KEYS = new Set([
+  'auth',
+  'authScope',
+  'kbAuthScope',
+  'scope',
+  'public',
+  'requiresAuth',
+  'authentication',
+  'authorization',
+]);
 
 const WORKSPACE_ROUTE_SCAN_SERVICES = Object.freeze([
   'gateway',
@@ -263,6 +289,53 @@ function readObjectProperty(objectLiteral, propName) {
   return undefined;
 }
 
+function containsAuthMetadata(node) {
+  if (!node) return false;
+  const unwrapped = ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ? node.expression : node;
+  if (!ts.isObjectLiteralExpression(unwrapped)) return false;
+  const hasKey = (object) => object.properties.some((prop) =>
+    ts.isPropertyAssignment(prop) && AUTH_METADATA_KEYS.has(getPropertyName(prop.name)),
+  );
+  if (hasKey(unwrapped)) return true;
+  const config = readObjectProperty(unwrapped, 'config');
+  const configValue = config && (ts.isAsExpression(config) || ts.isSatisfiesExpression(config)) ? config.expression : config;
+  return Boolean(configValue && ts.isObjectLiteralExpression(configValue) && hasKey(configValue));
+}
+
+function containsAuthGuard(node) {
+  if (!node) return false;
+  let found = false;
+  function visit(current) {
+    if (found) return;
+    if (ts.isCallExpression(current)) {
+      const target = current.expression;
+      const name = ts.isIdentifier(target)
+        ? target.text
+        : ts.isPropertyAccessExpression(target)
+          ? target.name.text
+          : '';
+      if (AUTH_GUARD_PATTERN.test(name)) {
+        found = true;
+        return;
+      }
+    }
+    if (ts.isPropertyAssignment(current) && ['preHandler', 'preValidation', 'onRequest'].includes(getPropertyName(current.name))) {
+      const value = current.initializer;
+      if (ts.isIdentifier(value) && AUTH_GUARD_PATTERN.test(value.text)) {
+        found = true;
+        return;
+      }
+      if (ts.isArrayLiteralExpression(value) && value.elements.some((item) => ts.isIdentifier(item) && AUTH_GUARD_PATTERN.test(item.text))) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(current, visit);
+  }
+  visit(node);
+  return found;
+}
+
 function readStringLiteral(node) {
   if (!node) {
     return undefined;
@@ -353,12 +426,24 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
     sourceText,
     ts.ScriptTarget.Latest,
     true,
-    filePath.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    path.extname(filePath).toLowerCase() === '.tsx'
+      ? ts.ScriptKind.TSX
+      : path.extname(filePath).toLowerCase() === '.jsx'
+        ? ts.ScriptKind.JSX
+        : /\.(?:js|mjs|cjs)$/.test(filePath)
+          ? ts.ScriptKind.JS
+          : ts.ScriptKind.TS,
   );
 
   const registryByRouteKey = new Map();
   const declaredRegistryRoutes = [];
   const fastifyRoutes = [];
+  // A hook only covers following registrations on the same receiver in the
+  // same block. Two unrelated plugins frequently both call their server "app".
+  const hooksByBlock = new WeakMap();
+  function hasScopedHook(call) {
+    return hooksByBlock.get(call.parent.parent)?.has(call.expression.expression.getText(sourceFile)) ?? false;
+  }
 
   function parseRouteDeclarationObject(objNode) {
     const unwrapped =
@@ -434,6 +519,16 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
       isFastifyReceiverExpression(node.expression.expression)
     ) {
       const propName = node.expression.name.text;
+      if (propName === 'addHook' && ts.isExpressionStatement(node.parent) &&
+          ['onRequest', 'preValidation', 'preHandler'].includes(readStringLiteral(node.arguments[0]))) {
+        const hook = node.arguments[1];
+        const block = node.parent.parent;
+        if ((ts.isBlock(block) || ts.isSourceFile(block)) && hook &&
+            (containsAuthGuard(hook) || (ts.isIdentifier(hook) && AUTH_GUARD_PATTERN.test(hook.text)))) {
+          if (!hooksByBlock.has(block)) hooksByBlock.set(block, new Set());
+          hooksByBlock.get(block).add(node.expression.expression.getText(sourceFile));
+        }
+      }
       if (FASTIFY_HTTP_METHODS.has(propName) && node.arguments.length >= 2) {
         const url = readStringLiteral(node.arguments[0]);
         if (url && url.startsWith('/')) {
@@ -460,6 +555,10 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
               : fallback?.requiredPermissions !== undefined
                 ? { requiredPermissions: fallback.requiredPermissions }
                 : {}),
+            hasAuthMetadata: containsAuthMetadata(node.arguments[1]),
+            hasAuthGuard: containsAuthGuard(node) || node.arguments.slice(1).some(
+              (arg) => ts.isIdentifier(arg) && AUTH_GUARD_PATTERN.test(arg.text),
+            ) || hasScopedHook(node),
             file: filePath,
             line: pos.line + 1,
           });
@@ -471,6 +570,8 @@ export function extractRoutesFromSource(sourceText, filePath = 'source.ts') {
           const fallback = registryByRouteKey.get(`${parsed.method} ${parsed.url}`);
           fastifyRoutes.push({
             ...parsed,
+            hasAuthMetadata: containsAuthMetadata(arg0),
+            hasAuthGuard: containsAuthGuard(node) || hasScopedHook(node),
             ...(parsed.scope === undefined && fallback?.scope !== undefined
               ? { scope: fallback.scope }
               : {}),
@@ -551,7 +652,7 @@ async function discoverRouteScopeRegistryFiles(rootDir) {
   return discovered.sort();
 }
 
-async function discoverServiceRouteSourceFiles(workspaceRoot) {
+async function discoverServiceRouteSourceFiles(workspaceRoot, options = {}) {
   const discovered = [];
 
   async function walk(currentDir, insideSrc) {
@@ -565,10 +666,8 @@ async function discoverServiceRouteSourceFiles(workspaceRoot) {
       } else if (
         insideSrc &&
         entry.isFile() &&
-        entry.name.endsWith('.ts') &&
-        !entry.name.endsWith('.d.ts') &&
-        !entry.name.endsWith('.test.ts') &&
-        !entry.name.endsWith('.spec.ts') &&
+        /\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)$/.test(entry.name) &&
+        !/\.(?:d|test|spec)\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)$/.test(entry.name) &&
         entry.name !== 'route-auth-scopes.ts'
       ) {
         discovered.push(fullPath);
@@ -576,7 +675,12 @@ async function discoverServiceRouteSourceFiles(workspaceRoot) {
     }
   }
 
-  for (const serviceName of WORKSPACE_ROUTE_SCAN_SERVICES) {
+  const serviceNames = options.allServices
+    ? (await readdir(path.join(workspaceRoot, 'services'), { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory() && !EXCLUDED_DIRS.has(entry.name))
+        .map((entry) => entry.name)
+    : WORKSPACE_ROUTE_SCAN_SERVICES;
+  for (const serviceName of serviceNames) {
     const serviceDir = path.join(workspaceRoot, 'services', serviceName);
     if (existsSync(serviceDir)) {
       await walk(serviceDir, false);
@@ -584,6 +688,67 @@ async function discoverServiceRouteSourceFiles(workspaceRoot) {
   }
 
   return discovered.sort();
+}
+
+/**
+ * Check every recognized HTTP route registration under service source trees for explicit
+ * auth/public metadata or an inline auth guard. This is separate from the canonical
+ * AuthorizationScope validator above: existing clients keep its stricter contract.
+ */
+export async function checkRouteAuthCoverage(workspaceRoot, options = {}) {
+  const checkName = options.checkName ?? 'route-auth-coverage';
+  const sourceFiles = options.files
+    ? options.files.map((file) => path.resolve(workspaceRoot, file))
+    : await discoverServiceRouteSourceFiles(workspaceRoot, { allServices: true });
+  const issues = [];
+  const routes = [];
+  const foundPublicRoutes = new Set();
+  for (const filePath of sourceFiles) {
+    const content = await readFile(filePath, 'utf8');
+    const { fastifyRoutes } = extractRoutesFromSource(content, filePath);
+    routes.push(...fastifyRoutes);
+  }
+  for (const route of routes) {
+    const key = `${route.method} ${route.url}`;
+    const relativeFile = path.relative(path.join(workspaceRoot, 'services'), route.file);
+    const fileParts = relativeFile.split(path.sep);
+    const srcIndex = fileParts.indexOf('src');
+    const service = srcIndex > 0 ? fileParts.slice(0, srcIndex).join('/') : fileParts[0];
+    const serviceRouteKey = `${service} ${key}`;
+    if (route.hasAuthMetadata || route.hasAuthGuard || SCOPE_SET.has(route.scope)) continue;
+    if (INTENTIONAL_PUBLIC_ROUTE_SET.has(serviceRouteKey) && !foundPublicRoutes.has(serviceRouteKey)) {
+      foundPublicRoutes.add(serviceRouteKey);
+      continue;
+    }
+    issues.push({
+      check: checkName,
+      code: 'MISSING_ROUTE_AUTH_COVERAGE',
+      severity: 'error',
+      file: route.file,
+      ...(route.line !== undefined ? { line: route.line } : {}),
+      message: `Route "${key}" in service "${service}" has no explicit auth/public metadata or recognized auth guard.`,
+    });
+  }
+  if (!options.files) {
+    for (const allowed of INTENTIONAL_PUBLIC_ROUTES) {
+      const serviceRouteKey = `${allowed.service} ${allowed.method} ${allowed.url}`;
+      if (!foundPublicRoutes.has(serviceRouteKey)) {
+        issues.push({
+          check: checkName,
+          code: 'STALE_PUBLIC_ROUTE_ALLOWLIST',
+          severity: 'error',
+          file: 'scripts/checks/check-route-auth-scope.mjs',
+          message: `Intentional public route allowlist entry no longer matches a registered route: "${serviceRouteKey}".`,
+        });
+      }
+    }
+  }
+  return {
+    valid: issues.length === 0,
+    issues,
+    checkedRoutes: routes.length,
+    scannedFiles: sourceFiles,
+  };
 }
 
 /**
@@ -752,6 +917,7 @@ function parseCliArgs(argv) {
   const files = [];
   let workspaceRoot = process.cwd();
   let failExitCode = false;
+  let authCoverage = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -763,10 +929,12 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg === '--strict' || arg === '--exit-code') {
       failExitCode = true;
+    } else if (arg === '--auth-coverage') {
+      authCoverage = true;
     }
   }
 
-  return { files, workspaceRoot, failExitCode };
+  return { files, workspaceRoot, failExitCode, authCoverage };
 }
 
 function readOptionalStdin() {
@@ -814,10 +982,13 @@ async function runCli() {
         ? input.files
         : undefined;
 
-  const result = await checkWorkspaceRouteAuthScopes(workspaceRoot, {
+  const checkOptions = {
     checkName,
     ...(files ? { files } : {}),
-  });
+  };
+  const result = cli.authCoverage
+    ? await checkRouteAuthCoverage(workspaceRoot, checkOptions)
+    : await checkWorkspaceRouteAuthScopes(workspaceRoot, checkOptions);
 
   writeCheckResult(result.issues);
   if (cli.failExitCode && !process.env[CHECK_RESULT_FILE_ENV] && !result.valid) {
