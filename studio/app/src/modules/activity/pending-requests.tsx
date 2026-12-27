@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLocale } from '@kb-labs/studio-hooks'
-import { UIButton, UITypographyText } from '@kb-labs/studio-ui-kit'
+import { UIBox, UIButton, UITypographyText } from '@kb-labs/studio-ui-kit'
 import type { ActivityInteraction } from '@kb-labs/core-platform'
 import type { ActivitySource } from '@kb-labs/studio-data-client'
 import { requestReferences, resolveActivityHref } from './request-reference'
@@ -47,7 +47,7 @@ export function PendingRequests({ source, close, onDestination }: {
       setError(t('activity.pendingRequests.linkUnavailable', undefined, 'Link unavailable. Review the request in Activity.'))
     } finally { setOpening(undefined) }
   }
-  return <section aria-label={t('activity.pendingRequests.ariaLabel', undefined, 'Pending requests')} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-primary)' }}>
+  return <section aria-label={t('activity.pendingRequests.ariaLabel', undefined, 'Pending requests')} style={{ padding: 'var(--space-3, 12px) var(--space-4, 16px)', borderBottom: '1px solid var(--border-primary)' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
       <UITypographyText strong>{t('activity.pendingRequests.heading', undefined, 'Pending requests')}</UITypographyText>
       <Link to="/p/activity" onClick={close}>{t('activity.pendingRequests.viewActivity', undefined, 'View Activity')}</Link>
@@ -55,12 +55,12 @@ export function PendingRequests({ source, close, onDestination }: {
     {error && <p role="status">{error}</p>}
     {!error && !items && <UITypographyText type="secondary">{t('activity.pendingRequests.loading', undefined, 'Loading requests…')}</UITypographyText>}
     {items?.length === 0 && <UITypographyText type="secondary">{t('activity.pendingRequests.empty', undefined, 'No pending requests.')}</UITypographyText>}
-    {items?.map(item => <div key={item.id} style={{ display: 'grid', gap: 6, marginTop: 16 }}>
+    {items?.map(item => <UIBox key={item.id} mt={4} style={{ display: 'grid', gap: 6 }}>
       <UITypographyText style={{ overflowWrap: 'anywhere' }}>{item.prompt}</UITypographyText>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <Link to={'/p/activity?record=' + encodeURIComponent(item.id)} onClick={close}>{t('activity.pendingRequests.reviewInActivity', undefined, 'Review in Activity')}</Link>
         <UIButton size="small" loading={opening === item.id} disabled={!!opening} onClick={() => { void openSource(item) }}>{t('activity.pendingRequests.openInContext', undefined, 'Open in context')}</UIButton>
       </div>
-    </div>)}
+    </UIBox>)}
   </section>
 }

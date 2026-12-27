@@ -8,9 +8,8 @@
  */
 
 import { useMemo, useState } from 'react';
-import { UIAlert, UIButton, UICopyButton, UITag, UITooltip, useUIMessage } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UICopyButton, UIIcon, UITag, UITooltip, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { ChevronDown, ChevronUp, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   grantPackageTrust,
   revokePackageTrust,
@@ -197,7 +196,7 @@ export function MarketplaceTrustGate({
         <section className={styles.trustGateCardTrusted} aria-label={t('plugins.trust.trustedSectionAria', undefined, 'Local trust approval')}>
           <div className={styles.trustHeader}>
             <div className={styles.trustTitleGroup}>
-              <ShieldCheck size={16} aria-hidden />
+              <UIIcon name="shield-check" size="base" />
               <strong>{t('plugins.trust.trustedLocalTitle', undefined, 'Explicitly trusted by admin')}</strong>
               <TrustTierBadge tier={tier} />
             </div>
@@ -207,12 +206,12 @@ export function MarketplaceTrustGate({
               </UIButton>
             )}
           </div>
-          {error && <UIAlert variant="error" message={error} showIcon style={{ marginTop: 10 }} />}
+          {error && <UIAlert variant="error" message={error} showIcon className={styles.trustAlert} />}
           {reloadBanner && (
             <UIAlert
               variant="info"
               showIcon
-              style={{ marginTop: 10 }}
+              className={styles.trustAlert}
               message={t('plugins.trust.reloadRequired', undefined, 'Trust revoked. Reload Studio to clear loaded plugin UI modules.')}
               action={(
                 <UIButton size="small" onClick={() => window.location.reload()}>
@@ -239,7 +238,7 @@ export function MarketplaceTrustGate({
       <section className={styles.trustGateCard} aria-label={t('plugins.trust.gateAria', undefined, 'Trust required')}>
         <div className={styles.trustHeader}>
           <div className={styles.trustTitleGroup}>
-            <ShieldAlert size={16} aria-hidden />
+            <UIIcon name="shield-alert" size="base" />
             <h3 className={styles.trustTitle}>
               {driftReason
                 ? t('plugins.trust.reviewRequiredTitle', undefined, 'Review required')
@@ -296,7 +295,7 @@ export function MarketplaceTrustGate({
                 variant="text"
                 size="small"
                 onClick={() => setExpanded((prev) => !prev)}
-                icon={expanded ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                icon={<UIIcon name={expanded ? 'chevron-up' : 'chevron-down'} size="sm" />}
               >
                 {expanded
                   ? t('plugins.trust.hidePermissions', undefined, 'Hide permissions')

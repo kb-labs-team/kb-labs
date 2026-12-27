@@ -288,7 +288,10 @@ function buildErrorEnvelope(code: PlatformErrorCode, options: EnvelopeOptionFiel
     ),
   };
   if (options.cause && options.cause !== envelope.message) {
-    envelope.cause = options.cause;
+    const redactedCause = redactErrorPreview(options.cause);
+    if (redactedCause && redactedCause !== envelope.message) {
+      envelope.cause = redactedCause;
+    }
   }
   if (options.actions && options.actions.length > 0) {
     envelope.actions = options.actions;

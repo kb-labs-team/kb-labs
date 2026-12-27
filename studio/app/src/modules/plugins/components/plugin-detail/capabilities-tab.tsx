@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { UISegmented } from '@kb-labs/studio-ui-kit';
+import { UIBox, UISegmented } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { CLICommandsTable } from './cli-commands-table';
 import { RestRoutesTable } from './rest-routes-table';
@@ -56,7 +56,7 @@ export function CapabilitiesTab({
 
   return (
     <div>
-      <div style={{ marginBottom: 14, overflowX: 'auto' }}>
+      <UIBox mb={3} style={{ overflowX: 'auto' }}>
         <UISegmented
           value={current?.key}
           onChange={(value) => setActiveKey(String(value))}
@@ -65,7 +65,7 @@ export function CapabilitiesTab({
             label: section.label,
           }))}
         />
-      </div>
+      </UIBox>
       {current?.node}
     </div>
   );

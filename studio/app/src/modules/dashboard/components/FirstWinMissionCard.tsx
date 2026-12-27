@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, RotateCcw, X } from 'lucide-react';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UICard, UIIcon, UITag } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
@@ -234,7 +233,7 @@ export function FirstWinMissionCard() {
         <UIButton
           size="small"
           variant="text"
-          icon={<RotateCcw size={14} />}
+          icon={<UIIcon name="rotate-ccw" size="sm" />}
           onClick={handleRestore}
         >
           {t('dashboard.firstWin.restore', undefined, 'Restore')}
@@ -254,7 +253,7 @@ export function FirstWinMissionCard() {
       <UIButton
         size="small"
         variant="text"
-        icon={<X size={14} />}
+        icon={<UIIcon name="close" size="sm" />}
         onClick={handleDismiss}
         aria-label={t('dashboard.firstWin.dismiss', undefined, 'Dismiss')}
       >
@@ -346,7 +345,7 @@ export function FirstWinMissionCard() {
                 onClick={() => void handleCopyPrompt(promptKey, promptText)}
                 title={promptText}
               >
-                {isCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                {isCopied ? <UIIcon name="check" size="sm" /> : <UIIcon name="copy" size="sm" />}
                 <span className={styles.chipText}>{promptText}</span>
               </button>
             );

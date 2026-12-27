@@ -2,18 +2,6 @@
   "schema": "kb.test-pyramid-baseline/1",
   "note": "Shrink-only baseline of pre-existing uncovered plugin CLI command files. Never add new entries; remove entries as handler tests are added.",
   "entries": {
-    "plugins/agents": [
-      "diff.ts",
-      "history.ts",
-      "rollback.ts",
-      "run.ts",
-      "slash.ts",
-      "trace-context.ts",
-      "trace-event-normalizer.ts",
-      "trace-filter.ts",
-      "trace-iteration.ts",
-      "trace-stats.ts"
-    ],
     "plugins/analytics": [
       "events.ts",
       "overview.ts",
@@ -27,14 +15,6 @@
       "backups.ts",
       "plan.ts",
       "status.ts"
-    ],
-    "plugins/finops": [
-      "anomalies.ts",
-      "ci.ts",
-      "due.ts",
-      "paid.ts",
-      "status.ts",
-      "sync.ts"
     ],
     "plugins/infra-worker": [
       "capture-snapshot.ts",
@@ -85,20 +65,6 @@
       "qa-run.ts",
       "qa-stats.ts",
       "qa-trends.ts"
-    ],
-    "plugins/quality": [
-      "build-order.ts",
-      "check-builds.ts",
-      "check-tests.ts",
-      "check-types.ts",
-      "context.ts",
-      "coupling.ts",
-      "cycles.ts",
-      "dead-code.ts",
-      "gate.ts",
-      "health.ts",
-      "history.ts",
-      "visualize.ts"
     ],
     "plugins/release": [
       "plan.ts",

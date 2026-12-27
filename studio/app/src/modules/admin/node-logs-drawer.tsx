@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
+  UIBox,
   UIButton,
   UICodeBlock,
   UICopyButton,
@@ -676,7 +677,7 @@ export function NodeLogsDrawer({
                 );
               })}
               {mode === 'history' && (nextOffset < windowTotal || hasMore || (incomplete && nextScanCursor !== undefined)) && (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0' }}>
+                <UIBox pt={2} pb={2} style={{ display: 'flex', justifyContent: 'center' }}>
                   <UIButton size="small" loading={loadingMore} onClick={handleLoadMore}>
                     {nextOffset < windowTotal
                       ? t('admin.nodes.logs.loadMore', undefined, 'Load more')
@@ -684,7 +685,7 @@ export function NodeLogsDrawer({
                         ? t('admin.nodes.logs.scanOlder', undefined, 'Scan older logs')
                         : t('admin.nodes.logs.loadMore', undefined, 'Load more')}
                   </UIButton>
-                </div>
+                </UIBox>
               )}
             </div>
           )}

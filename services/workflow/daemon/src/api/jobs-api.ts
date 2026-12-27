@@ -15,6 +15,7 @@ import { redactSecretsDeep } from '@kb-labs/workflow-engine';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import { buildInitiatingPrincipalRef, requireWorkflowPermission } from './auth-guard.js';
 import { fail, ok } from './response.js';
+import { redactWorkflowOutput } from './workflows-api.js';
 
 export interface JobsAPIOptions {
   server: FastifyInstance;
@@ -192,7 +193,7 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
         const logs = await observability.observeOperation('workflow.job.logs', () =>
           hostService.getJobLogs(jobId, { limit, offset, level }, tenantId),
         );
-        return ok({ logs: redactSecretsDeep(logs) });
+        return ok({ logs: redactWorkflowOutput(logs) });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to get job logs';
         if (message === 'Job not found') {

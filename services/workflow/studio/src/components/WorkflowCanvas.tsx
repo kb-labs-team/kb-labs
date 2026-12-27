@@ -2,9 +2,11 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import {
   UIAlert,
   UIButton,
+  UIIcon,
   UIInspectorPanel,
   UISelect,
   UITag,
+  UIText,
   useMediaQuery,
   type UIActionBarGroup,
 } from '@kb-labs/sdk/studio';
@@ -24,26 +26,6 @@ import {
   type SourceSyntaxError,
   type UnsupportedYamlConstruct,
 } from '@kb-labs/workflow-contracts/authoring';
-import {
-  AlertTriangle,
-  ChevronRight,
-  Clock,
-  Code2,
-  FileDiff,
-  GitCompare,
-  GitFork,
-  Layers,
-  Plus,
-  Puzzle,
-  RefreshCw,
-  RotateCcw,
-  Shield,
-  SlidersHorizontal,
-  Terminal,
-  UserCheck,
-  X,
-  Zap,
-} from 'lucide-react';
 import { formatShortRunId, translateWorkflowStatus } from './shared/workflow-presentation';
 import type { DryRunResponse, WorkflowRunSummary } from '../api/authoring-client';
 import {
@@ -309,30 +291,30 @@ function resolveStepKindMeta(uses: string | undefined, t: TranslateFn): {
   icon: React.ReactNode;
 } {
   if (!uses) {
-    return { label: t('stepKind.step'), icon: <Terminal size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.step'), icon: <UIIcon name="terminal" size="xs" /> };
   }
   if (uses === 'builtin:shell') {
-    return { label: t('stepKind.shell'), icon: <Terminal size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.shell'), icon: <UIIcon name="terminal" size="xs" /> };
   }
   if (uses === 'builtin:approval') {
-    return { label: t('stepKind.approval'), icon: <UserCheck size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.approval'), icon: <UIIcon name="user-check" size="xs" /> };
   }
   if (uses === 'builtin:gate') {
-    return { label: t('stepKind.gate'), icon: <GitFork size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.gate'), icon: <UIIcon name="git-fork" size="xs" /> };
   }
   if (uses === 'builtin:wait-event') {
-    return { label: t('stepKind.waitEvent'), icon: <Clock size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.waitEvent'), icon: <UIIcon name="clock" size="xs" /> };
   }
   if (uses === 'builtin:workspace-patch') {
-    return { label: t('stepKind.patch'), icon: <FileDiff size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.patch'), icon: <UIIcon name="file-diff" size="xs" /> };
   }
   if (uses.startsWith('workflow:')) {
-    return { label: t('stepKind.workflow'), icon: <GitFork size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.workflow'), icon: <UIIcon name="git-fork" size="xs" /> };
   }
   if (uses.startsWith('command:')) {
-    return { label: t('stepKind.command'), icon: <Terminal size={11} aria-hidden="true" /> };
+    return { label: t('stepKind.command'), icon: <UIIcon name="terminal" size="xs" /> };
   }
-  return { label: t('stepKind.plugin'), icon: <Puzzle size={11} aria-hidden="true" /> };
+  return { label: t('stepKind.plugin'), icon: <UIIcon name="puzzle" size="xs" /> };
 }
 
 function resolveDryRunStatusMeta(status: string, t: TranslateFn): { label: string; hint: string } {
@@ -399,7 +381,7 @@ const TriggerNodeRenderer: React.FC<NodeProps> = ({ data }) => {
         data-testid="trigger-node"
       >
         <span className={styles.triggerIconWrap}>
-          <Zap size={14} aria-hidden="true" />
+          <UIIcon name="zap" size="sm" />
         </span>
         <div className={styles.triggerCardText}>
           <span className={styles.triggerTitle}>{ctx.t('canvas.triggerTitle')}</span>
@@ -523,7 +505,7 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
           {ctx.layers.trustBoundaries && (
             <UITag
               variant="neutral"
-              icon={<Shield size={10} aria-hidden="true" />}
+              icon={<UIIcon name="shield" size="xs" />}
               className={styles.compactTag}
               title={
                 job.runsOn === 'sandbox' ? ctx.t('env.sandboxHint') : ctx.t('env.localHint')
@@ -544,7 +526,7 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
                 ctx.onRequestInsertStep(job.jobKey, jobSteps.length);
               }}
             >
-              <Plus size={12} aria-hidden="true" />
+              <UIIcon name="plus" size="xs" />
             </button>
           )}
         </div>
@@ -741,7 +723,7 @@ const JobGroupNodeRenderer: React.FC<NodeProps> = ({ data }) => {
                 }}
               >
                 <span className={styles.insertEdgeVisualDot}>
-                  <Plus size={12} aria-hidden="true" />
+                  <UIIcon name="plus" size="xs" />
                 </span>
               </button>
             )}
@@ -1026,7 +1008,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           {
             id: 'add-job',
             label: t('canvas.addJob'),
-            icon: <Plus size={12} aria-hidden="true" />,
+            icon: <UIIcon name="plus" size="xs" />,
             variant: 'default',
             pin: true,
             testId: 'canvas-add-job-btn',
@@ -1042,7 +1024,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           {
             id: 'open-inspector',
             label: t('inspector.title'),
-            icon: <SlidersHorizontal size={12} aria-hidden="true" />,
+            icon: <UIIcon name="sliders-horizontal" size="xs" />,
             variant: 'default',
             pin: true,
             testId: 'mobile-inspector-toggle',
@@ -1133,7 +1115,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         >
           <div className={styles.invalidDiagnosticCard}>
             <div className={styles.invalidDiagnosticHeader}>
-              <AlertTriangle size={18} aria-hidden="true" className={styles.invalidDiagnosticIcon} />
+              <UIIcon name="alert-triangle" size="lg" className={styles.invalidDiagnosticIcon} />
               <div>
                 <h2 className={styles.invalidDiagnosticTitle}>
                   {t('canvas.invalidYamlTitle')}
@@ -1167,7 +1149,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               <div>
                 <UIButton
                   variant="primary"
-                  icon={<Code2 size={13} aria-hidden="true" />}
+                  icon={<UIIcon name="code" size="sm" />}
                   onClick={onOpenYamlEditor}
                   data-testid="open-yaml-from-empty-btn"
                 >
@@ -1193,7 +1175,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 {onRetryLoadSource && (
                   <UIButton
                     size="sm"
-                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    icon={<UIIcon name="refresh" size="xs" />}
                     onClick={onRetryLoadSource}
                     data-testid="retry-load-source-btn"
                   >
@@ -1255,9 +1237,9 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                       });
                     }}
                   >
-                    <ChevronRight
-                      size={11}
-                      aria-hidden="true"
+                    <UIIcon
+                      name="chevron-right"
+                      size="xs"
                       style={{
                         transform: isJobCollapsed ? 'rotate(0deg)' : 'rotate(90deg)',
                         transition: 'transform 140ms ease-out',
@@ -1283,9 +1265,9 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 >
                   <span className={styles.outlineItemIcon}>
                     {entry.kind === 'trigger' ? (
-                      <Zap size={12} aria-hidden="true" />
+                      <UIIcon name="zap" size="xs" />
                     ) : entry.kind === 'job' ? (
-                      <Layers size={12} aria-hidden="true" />
+                      <UIIcon name="layers" size="xs" />
                     ) : (
                       resolveStepKindMeta(entry.uses, t).icon
                     )}
@@ -1305,7 +1287,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                       onRequestInsertStep(entry.jobKey!, count);
                     }}
                   >
-                    <Plus size={12} aria-hidden="true" />
+                    <UIIcon name="plus" size="xs" />
                   </button>
                 )}
               </li>
@@ -1328,7 +1310,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 {onRetryLoadSource && (
                   <UIButton
                     size="sm"
-                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    icon={<UIIcon name="refresh" size="xs" />}
                     onClick={onRetryLoadSource}
                     data-testid="retry-load-source-btn"
                   >
@@ -1371,7 +1353,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         {mode === 'live-run' && (
           <div className={styles.liveRunBanner} data-testid="live-run-banner">
             <div className={styles.liveRunBannerInfo}>
-              <Clock size={14} aria-hidden="true" />
+              <UIIcon name="clock" size="sm" />
               {liveRunOverlay ? (
                 <span>
                   {t('liveRun.viewingBanner', {
@@ -1409,14 +1391,14 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
             </div>
             <div className={styles.liveRunBannerActions}>
               {runsError && (
-                <span className={styles.textWarning} role="alert" style={{ fontSize: 11 }}>
-                  {runsError}
+                <span className={styles.textWarning} role="alert">
+                  <UIText size="xs" color="warning">{runsError}</UIText>
                 </span>
               )}
               {onRefreshRuns && (
                 <UIButton
                   size="sm"
-                  icon={<RefreshCw size={12} aria-hidden="true" />}
+                  icon={<UIIcon name="refresh" size="xs" />}
                   onClick={onRefreshRuns}
                   disabled={runsLoading}
                   aria-label={t('liveRun.refresh')}
@@ -1426,7 +1408,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               {liveRunOverlay && onToggleCompareWithRun && (
                 <UIButton
                   size="sm"
-                  icon={<GitCompare size={12} aria-hidden="true" />}
+                  icon={<UIIcon name="git-compare" size="xs" />}
                   aria-pressed={compareWithRunOpen}
                   onClick={onToggleCompareWithRun}
                   data-testid="live-run-compare-toggle"
@@ -1437,7 +1419,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               {liveRunOverlay && onOpenRerun && (
                 <UIButton
                   size="sm"
-                  icon={<RotateCcw size={12} aria-hidden="true" />}
+                  icon={<UIIcon name="rotate-ccw" size="xs" />}
                   onClick={onOpenRerun}
                   data-testid="open-rerun-btn"
                 >
@@ -1459,7 +1441,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 {onRetryRunDetail && (
                   <UIButton
                     size="sm"
-                    icon={<RefreshCw size={12} aria-hidden="true" />}
+                    icon={<UIIcon name="refresh" size="xs" />}
                     onClick={onRetryRunDetail}
                     data-testid="retry-run-detail-btn"
                   >
@@ -1576,7 +1558,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
             <span>{t('canvas.connectingHint', { from: connectingFromJob })}</span>
             <UIButton
               size="sm"
-              icon={<X size={12} aria-hidden="true" />}
+              icon={<UIIcon name="close" size="xs" />}
               onClick={() => setConnectingFromJob(null)}
             >
               {t('canvas.cancelConnection')}

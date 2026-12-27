@@ -95,7 +95,10 @@ export function sanitizeToolEnv(
   return sanitized;
 }
 
-function canonicalizePath(targetPath: string): string {
+function canonicalizePath(targetPath: string, depth = 0): string {
+  if (depth > 16) {
+    return targetPath;
+  }
   const missingSegments: string[] = [];
   let current = targetPath;
   while (true) {
@@ -105,6 +108,18 @@ function canonicalizePath(targetPath: string): string {
         ? path.join(real, ...missingSegments)
         : real;
     } catch {
+      try {
+        if (fs.lstatSync(current).isSymbolicLink()) {
+          const linkTarget = fs.readlinkSync(current);
+          const resolvedLink = path.resolve(path.dirname(current), linkTarget);
+          const next = missingSegments.length > 0
+            ? path.join(resolvedLink, ...missingSegments)
+            : resolvedLink;
+          return canonicalizePath(next, depth + 1);
+        }
+      } catch {
+        // Not a symlink (e.g. non-existent path segment); walk up to parent.
+      }
       const parent = path.dirname(current);
       if (parent === current) {
         return targetPath;
@@ -113,6 +128,96 @@ function canonicalizePath(targetPath: string): string {
       current = parent;
     }
   }
+}
+
+const SAFE_ENV_FILENAMES = new Set(['.env.example', '.env.sample']);
+
+function normalizeRelativePosix(inputPath: string): string {
+  return path.posix.normalize(inputPath.split('\\').join('/')).replace(/^\.\//, '');
+}
+
+/**
+ * Paths that filesystem write tools must never mutate directly (even outside `auto` mode):
+ * git internals (`.git/**`, including `.git/config` `core.fsmonitor` and `.git/hooks/*`),
+ * internal agent session state (`.kb/agents/**`), and workspace config (`.kb/kb.config.json`).
+ */
+export function isHardBlockedWritePath(relativePath: string): boolean {
+  const normalized = normalizeRelativePosix(relativePath).toLowerCase();
+  if (!normalized || normalized === '.') {
+    return false;
+  }
+  const segments = normalized.split('/').filter(Boolean);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (seg === '.git') {
+      return true;
+    }
+    if (seg === '.kb') {
+      const next = segments[i + 1];
+      if (next === 'agents' || next === 'kb.config.json') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Workspace-relative paths whose silent modification in `auto` mode can lead to
+ * code execution (`.git/**`, `.github/workflows/**`), config/state tampering (`.kb/**`),
+ * or secret mutation (`.env*` except `.env.example` / `.env.sample`).
+ */
+export function isSensitiveWritePath(relativePath: string): boolean {
+  const normalized = normalizeRelativePosix(relativePath);
+  if (!normalized || normalized === '.') {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  if (lower === '..' || lower.startsWith('../') || path.posix.isAbsolute(lower)) {
+    return true;
+  }
+  const segments = lower.split('/').filter(Boolean);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (seg === '.git' || seg === '.kb') {
+      return true;
+    }
+    if (seg === '.github' && segments[i + 1] === 'workflows') {
+      return true;
+    }
+  }
+  const base = segments[segments.length - 1] ?? '';
+  if ((base === '.env' || base === '.env*' || base.startsWith('.env.')) && !SAFE_ENV_FILENAMES.has(base)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Canonicalize a write target relative to `workingDir` when available, resolving
+ * symlinks along existing ancestors so symlink escapes and aliases cannot bypass
+ * sensitive-path checks.
+ */
+export function canonicalizeWriteTarget(
+  workingDir: string | undefined,
+  targetPath: string,
+): { relative: string; escapes: boolean } {
+  if (!workingDir) {
+    const normalized = normalizeRelativePosix(targetPath);
+    const escapes =
+      normalized === '..' || normalized.startsWith('../') || path.posix.isAbsolute(normalized);
+    return { relative: normalized, escapes };
+  }
+  let canonicalWorkingDir: string;
+  try {
+    canonicalWorkingDir = fs.realpathSync(workingDir);
+  } catch {
+    canonicalWorkingDir = path.resolve(workingDir);
+  }
+  const resolved = canonicalizePath(path.resolve(canonicalWorkingDir, targetPath));
+  const rel = path.relative(canonicalWorkingDir, resolved);
+  const escapes = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  return { relative: rel.split(path.sep).join('/'), escapes };
 }
 
 /**
@@ -151,14 +256,8 @@ ATTEMPTED_PATH: ${resolved}`,
   }
 
   if (options?.blockInternalKbState) {
-    const relPosixLower = relative.split(path.sep).join('/').toLowerCase();
-    if (
-      relPosixLower === '.kb/agents'
-      || relPosixLower.startsWith('.kb/agents/')
-      || relPosixLower === '.kb/kb.config.json'
-      || relPosixLower === '.git/hooks'
-      || relPosixLower.startsWith('.git/hooks/')
-    ) {
+    const relPosix = relative.split(path.sep).join('/');
+    if (isHardBlockedWritePath(relPosix)) {
       return {
         valid: false,
         resolved,

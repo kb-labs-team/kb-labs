@@ -12,7 +12,7 @@
 import * as React from 'react';
 import { useParams } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIAlert, UIAuthShell, UIButton, UIInputPassword } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIAuthShell, UIBox, UIButton, UIInputPassword, UIText } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import styles from './account-pages.module.css';
 
@@ -98,9 +98,11 @@ export function ActivatePage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-          <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
-            {t('auth.activate.passwordHint', undefined, 'Minimum 8 characters.')}
-          </p>
+          <UIBox mt={1}>
+            <UIText as="p" size="xs" color="secondary" mb={0}>
+              {t('auth.activate.passwordHint', undefined, 'Minimum 8 characters.')}
+            </UIText>
+          </UIBox>
         </div>
 
         <div className={styles.field}>

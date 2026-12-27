@@ -39,7 +39,7 @@ import type { IEntityRegistry, RegisteredServiceCommandOperation, ServiceManifes
 import { createDaemonServer, getListenOptions, type ObservabilityCollectorLike } from '@kb-labs/shared-http';
 import { createSurfaceActivityService } from '@kb-labs/shared-daemon';
 import { activityIdentity, activityInputSchema, localActivityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
-import { toIdentity, actionForOperation, buildMcpCallerDescriptor, type Permits } from './mcp/authz.js';
+import { toIdentity, actionForOperation, buildMcpCallerDescriptor, canExecuteServiceTool, type Permits } from './mcp/authz.js';
 import {
   assertNoMcpToolCollisions,
   buildAllTools,
@@ -368,6 +368,17 @@ export class McpDaemonServer {
         !!activityContext && (activityContext.permissions.includes('*') ||
           activityContext.permissions.includes(activityPermissionForOperation(operation)));
 
+      const serviceToolAllowed = (serviceId: string): boolean =>
+        canExecuteServiceTool({
+          policy: this.opts.policy,
+          authCtx,
+          authMode: effectiveAuthMode,
+          callerPermissions,
+          serviceId,
+          permits,
+          hasSimulatedPermissions: simulatedPermissions !== undefined,
+        });
+
       // 3. Build a stateless per-request MCP server.
       const mcp = new McpServer(
         { name: 'kb-labs', version: '1.0.0' },
@@ -381,7 +392,9 @@ export class McpDaemonServer {
             description: t.description,
             inputSchema: t.inputSchema as { type: 'object' },
           })),
-          ...this.serviceTools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as { type: 'object' } })),
+          ...this.serviceTools
+            .filter((t) => serviceToolAllowed(t.serviceId))
+            .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as { type: 'object' } })),
           ...(activityContext ? ACTIVITY_OPERATIONS.filter(activityAllowed).map(operation => ({
             name: `kb-labs__${operation.replaceAll('.', '_')}`,
             description: `Run ${operation} in the selected project.`,
@@ -493,7 +506,7 @@ export class McpDaemonServer {
                 result = mcpToolError({ code: 'KB_AUTH_REQUIRED', details: {
                   gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
                 } });
-              } else if (!permits('execute', serviceTool.serviceId)) {
+              } else if (!serviceToolAllowed(serviceTool.serviceId)) {
                 result = mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: 'execute' } });
               } else if (!this.opts.serviceTransport) {
                 result = unexpectedMcpResult(new Error(`Service transport is unavailable for ${serviceTool.serviceId}.`), reqLogger);

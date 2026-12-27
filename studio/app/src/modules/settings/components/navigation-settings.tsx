@@ -180,7 +180,7 @@ export function NavigationSettings() {
                 showIcon
                 message={t('settings.navigation.loadError', undefined, 'Could not load installed apps.')}
                 description={
-                  <UIButton size="small" onClick={() => void refreshRegistry()} style={{ marginTop: 8 }}>
+                  <UIButton size="small" onClick={() => void refreshRegistry()}>
                     {t('common.retry', undefined, 'Retry')}
                   </UIButton>
                 }

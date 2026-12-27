@@ -1,8 +1,6 @@
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, AlertTriangle, XCircle, X, CheckCheck } from 'lucide-react';
-import { useLocale, useViewport } from '@kb-labs/studio-hooks';
-import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph, formatRelativeTime } from '@kb-labs/studio-ui-kit';
+import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph, formatRelativeTime } from '@kb-labs/studio-ui-kit';
 import styles from './kb-notification-bell.module.css';
 
 export interface LogNotification {
@@ -86,9 +84,9 @@ export function KBNotificationBell({
 
   const getLevelIcon = (level: LogNotification['level']) => {
     if (level === 'error' || level === 'fatal') {
-      return <XCircle size={16} style={{ color: 'var(--error)' }} />;
+      return <UIIcon name="x-circle" size="base" color="error" />;
     }
-    return <AlertTriangle size={16} style={{ color: 'var(--warning)' }} />;
+    return <UIIcon name="alert-triangle" size="base" color="warning" />;
   };
 
   const notificationContent = (
@@ -106,7 +104,7 @@ export function KBNotificationBell({
               variant="text"
               size="small"
               aria-label={t('shell.markAllLogsRead', undefined, 'Mark all logs as read')}
-              icon={<CheckCheck size={14} />}
+              icon={<UIIcon name="check-check" size="sm" />}
               onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
             >
               {t('shell.markAllRead', undefined, 'Mark all read')}
@@ -116,7 +114,7 @@ export function KBNotificationBell({
               size="small"
               danger
               aria-label={t('shell.clearAllLogs', undefined, 'Clear all logs')}
-              icon={<X size={14} />}
+              icon={<UIIcon name="close" size="sm" />}
               onClick={(e) => { e.stopPropagation(); onClearAll(); }}
             >
               {t('shell.clearAll', undefined, 'Clear all')}
@@ -139,7 +137,7 @@ export function KBNotificationBell({
                     variant="text"
                     size="small"
                     aria-label={t('shell.markAllLogsRead', undefined, 'Mark all logs as read')}
-                    icon={<CheckCheck size={14} />}
+                    icon={<UIIcon name="check-check" size="sm" />}
                     onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
                   />
                 </UITooltip>
@@ -149,7 +147,7 @@ export function KBNotificationBell({
                     size="small"
                     danger
                     aria-label={t('shell.clearAllLogs', undefined, 'Clear all logs')}
-                    icon={<X size={14} />}
+                    icon={<UIIcon name="close" size="sm" />}
                     onClick={(e) => { e.stopPropagation(); onClearAll(); }}
                   />
                 </UITooltip>
@@ -214,7 +212,7 @@ export function KBNotificationBell({
                       variant="text"
                       size="small"
                       aria-label={t('shell.clearNotification', { id: notification.id }, 'Clear notification {id}')}
-                      icon={<X size={12} />}
+                      icon={<UIIcon name="close" size="xs" />}
                       onClick={(e) => { e.stopPropagation(); onClearNotification(notification.id); }}
                     />
                   </div>
@@ -261,7 +259,7 @@ export function KBNotificationBell({
         aria-expanded={open}
         onClick={isMobile ? () => setOpen(true) : undefined}
       >
-        <Bell size={17} strokeWidth={1.7} aria-hidden="true" />
+        <UIIcon name="bell" size="base" />
         {unreadCount > 0 && (
           <span className={styles.railBadge} aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}
@@ -286,7 +284,7 @@ export function KBNotificationBell({
             aria-expanded={open}
             onClick={() => setOpen(true)}
           >
-            <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
+            <UIIcon name="bell" size="base" />
             {unreadCount > 0 && (
               <span className={styles.mobileBadge} aria-hidden="true">
                 {unreadCount > 99 ? '99+' : unreadCount}

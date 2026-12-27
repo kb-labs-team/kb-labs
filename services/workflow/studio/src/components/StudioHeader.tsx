@@ -2,27 +2,12 @@ import React, { useMemo } from 'react';
 import {
   UIActionBar,
   UIButton,
+  UIIcon,
   UISegmented,
   UISwitch,
   UITag,
   type UIActionBarGroup,
 } from '@kb-labs/sdk/studio';
-import {
-  ChevronLeft,
-  Code2,
-  Layers,
-  ListTree,
-  Maximize2,
-  Minimize2,
-  Package,
-  PanelRight,
-  Play,
-  Plus,
-  Redo2,
-  Save,
-  Sparkles,
-  Undo2,
-} from 'lucide-react';
 import type { TranslateFn } from '../i18n/messages';
 import type { StudioLayers, StudioMode } from '../state/use-studio-store';
 import styles from '../styles/studio.module.css';
@@ -161,7 +146,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           {
             id: 'undo',
             label: t('header.undo'),
-            icon: <Undo2 size={14} aria-hidden="true" />,
+            icon: <UIIcon name="undo-2" size="sm" />,
             iconOnly: true,
             shortcut: '⌘Z',
             disabled: !canUndo,
@@ -171,7 +156,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           {
             id: 'redo',
             label: t('header.redo'),
-            icon: <Redo2 size={14} aria-hidden="true" />,
+            icon: <UIIcon name="redo-2" size="sm" />,
             iconOnly: true,
             shortcut: '⌘⇧Z',
             disabled: !canRedo,
@@ -189,7 +174,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           {
             id: 'ai-review',
             label: t('header.aiReview'),
-            icon: <Sparkles size={14} aria-hidden="true" />,
+            icon: <UIIcon name="sparkles" size="sm" />,
             badge: (
               <span className={styles.countBadge} data-testid="ai-proposal-count-badge">
                 {pendingAiProposalCount}
@@ -207,7 +192,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
       {
         id: 'outline',
         label: t('canvas.outlineToggle'),
-        icon: <ListTree size={14} aria-hidden="true" />,
+        icon: <UIIcon name="list-tree" size="sm" />,
         iconOnly: true,
         active: outlineOpen,
         priority: 10,
@@ -219,7 +204,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             {
               id: 'yaml',
               label: t('header.splitYaml'),
-              icon: <Code2 size={14} aria-hidden="true" />,
+              icon: <UIIcon name="code" size="sm" />,
               iconOnly: true,
               shortcut: '⌘\\',
               active: splitYamlOpen,
@@ -232,7 +217,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
       {
         id: 'layers',
         label: t('header.layers'),
-        icon: <Layers size={14} aria-hidden="true" />,
+        icon: <UIIcon name="layers" size="sm" />,
         iconOnly: true,
         priority: 15,
         popoverAriaLabel: t('layers.title'),
@@ -244,7 +229,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             {
               id: 'inspector',
               label: t('inspector.toggle'),
-              icon: <PanelRight size={14} aria-hidden="true" />,
+              icon: <UIIcon name="panel-right" size="sm" />,
               iconOnly: true,
               active: inspectorOpen,
               priority: 25,
@@ -258,11 +243,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             {
               id: 'fullscreen',
               label: isFullscreen ? t('header.fullscreenExit') : t('header.fullscreenEnter'),
-              icon: isFullscreen ? (
-                <Minimize2 size={14} aria-hidden="true" />
-              ) : (
-                <Maximize2 size={14} aria-hidden="true" />
-              ),
+              icon: <UIIcon name={isFullscreen ? 'minimize-2' : 'maximize-2'} size="sm" />,
               iconOnly: true,
               shortcut: '⇧F',
               active: isFullscreen,
@@ -281,7 +262,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             {
               id: 'add-step',
               label: t('header.addStep'),
-              icon: <Plus size={14} aria-hidden="true" />,
+              icon: <UIIcon name="plus" size="sm" />,
               variant: 'default' as const,
               shortcut: '⌘K',
               disabled: isVisualReadOnly,
@@ -296,7 +277,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             {
               id: 'publish',
               label: t('header.publish'),
-              icon: <Package size={14} aria-hidden="true" />,
+              icon: <UIIcon name="package" size="sm" />,
               overflowOnly: true,
               testId: 'open-publish-btn',
               onClick: onOpenPublishReview,
@@ -313,7 +294,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         ? {
             id: 'run-dry-run',
             label: t('header.runDryRun'),
-            icon: <Play size={13} aria-hidden="true" />,
+            icon: <UIIcon name="play" size="sm" />,
             variant: 'primary' as const,
             disabled: isVisualReadOnly,
             pin: true,
@@ -324,7 +305,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           ? {
               id: 'run-live',
               label: isStartingRun ? t('liveRun.starting') : t('liveRun.runNow'),
-              icon: <Play size={13} aria-hidden="true" />,
+              icon: <UIIcon name="play" size="sm" />,
               variant: 'primary' as const,
               disabled: isStartingRun || isVisualReadOnly,
               pin: true,
@@ -334,7 +315,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           : {
               id: 'save',
               label: t('header.save'),
-              icon: <Save size={13} aria-hidden="true" />,
+              icon: <UIIcon name="save" size="sm" />,
               variant: 'primary' as const,
               pin: true,
               testId: 'open-save-drawer-btn',
@@ -384,7 +365,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
               onClick={onBackToGallery}
               data-testid="back-to-gallery-btn"
             >
-              <ChevronLeft size={16} aria-hidden="true" />
+              <UIIcon name="chevron-left" size="base" />
             </button>
           )}
           <span className={styles.fileName} title={filePath ?? displayFile}>

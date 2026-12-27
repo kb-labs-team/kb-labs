@@ -155,7 +155,7 @@ export function RecoverOwnerPage() {
             : t('auth.recover.submit', undefined, 'Recover Owner session')}
         </UIButton>
 
-        <p className={styles.linkRow} style={{ marginTop: 16, marginBottom: 0 }}>
+        <p className={styles.linkRow}>
           <Link to="/login">{t('auth.recover.backToSignIn', undefined, 'Back to sign in')}</Link>
         </p>
       </form>

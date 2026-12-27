@@ -1,4 +1,4 @@
-import { Activity, Boxes, CircleGauge, ClipboardList, FileJson, KeyRound, ListTree, Plug, Radio, Server, ShieldCheck, Users, Webhook } from 'lucide-react';
+import { UIIcon } from '@kb-labs/studio-ui-kit';
 import type { getStudioAccess } from '@/auth/studio-access';
 import type { NavigationItem } from '@/components/ui';
 import { OBSERVABILITY_PATHS } from '../observability/paths';
@@ -15,20 +15,20 @@ export function adminNavigation(
 
   if (access.canViewPlatform) {
     children.push(
-      { key: 'admin-platform-overview', label: dict.overview, path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: <CircleGauge size={16} /> },
-      { key: 'admin-platform-adapters', label: dict.adapters, path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: <Boxes size={16} /> },
-      { key: 'admin-platform-mcp', label: dict.mcpAndAgents, path: PLATFORM_ADMIN_PATHS.MCP, icon: <Plug size={16} /> },
-      { key: 'admin-platform-connections', label: dict.connections, path: PLATFORM_ADMIN_PATHS.CONNECTIONS, icon: <Webhook size={16} /> },
+      { key: 'admin-platform-overview', label: dict.overview, path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: <UIIcon name="circle-gauge" size="base" /> },
+      { key: 'admin-platform-adapters', label: dict.adapters, path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: <UIIcon name="boxes" size="base" /> },
+      { key: 'admin-platform-mcp', label: dict.mcpAndAgents, path: PLATFORM_ADMIN_PATHS.MCP, icon: <UIIcon name="plug" size="base" /> },
+      { key: 'admin-platform-connections', label: dict.connections, path: PLATFORM_ADMIN_PATHS.CONNECTIONS, icon: <UIIcon name="webhook" size="base" /> },
       {
         key: 'admin-platform-nodes',
         label: dict.executionAndNodes,
         path: PLATFORM_ADMIN_PATHS.NODES,
-        icon: <Server size={16} />,
+        icon: <UIIcon name="server" size="base" />,
       },
     );
   } else if (access.canViewMcp) {
     children.push(
-      { key: 'admin-platform-mcp', label: dict.mcpAndAgents, path: PLATFORM_ADMIN_PATHS.MCP, icon: <Plug size={16} /> },
+      { key: 'admin-platform-mcp', label: dict.mcpAndAgents, path: PLATFORM_ADMIN_PATHS.MCP, icon: <UIIcon name="plug" size="base" /> },
     );
   }
 
@@ -38,7 +38,7 @@ export function adminNavigation(
       key: 'admin-users',
       label: dict.people,
       path: access.canViewUsers ? '/admin/users' : '/admin/invites',
-      icon: <Users size={16} />,
+      icon: <UIIcon name="users" size="base" />,
     });
   }
   if (access.canViewRoles) {
@@ -46,7 +46,7 @@ export function adminNavigation(
       key: 'admin-roles',
       label: dict.rolesAndPermissions,
       path: '/admin/roles',
-      icon: <ShieldCheck size={16} />,
+      icon: <UIIcon name="shield-check" size="base" />,
     });
   }
   if (access.canViewPlatform && !access.isLocalOperator && !access.isMachine) {
@@ -54,7 +54,7 @@ export function adminNavigation(
       key: 'admin-platform-apps',
       label: dict.platformApps,
       path: PLATFORM_ADMIN_PATHS.APPS,
-      icon: <KeyRound size={16} />,
+      icon: <UIIcon name="key" size="base" />,
     });
   }
   if (accessChildren.length > 0) {
@@ -71,12 +71,12 @@ export function adminNavigation(
       key: 'admin-diagnostics',
       type: 'group',
       label: dict.diagnostics,
-      icon: <Activity size={16} />,
+      icon: <UIIcon name="activity" size="base" />,
       children: [
-        { key: 'admin-system-events', label: dict.systemEvents, path: OBSERVABILITY_PATHS.EVENTS, icon: <ClipboardList size={16} /> },
-        { key: 'admin-state-broker', label: 'State Broker', path: OBSERVABILITY_PATHS.STATE_BROKER, icon: <Radio size={16} /> },
-        { key: 'admin-platform-configuration', label: dict.configuration, path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: <FileJson size={16} /> },
-        { key: 'admin-api-routes', label: dict.apiRoutes, path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: <ListTree size={16} /> },
+        { key: 'admin-system-events', label: dict.systemEvents, path: OBSERVABILITY_PATHS.EVENTS, icon: <UIIcon name="clipboard-list" size="base" /> },
+        { key: 'admin-state-broker', label: 'State Broker', path: OBSERVABILITY_PATHS.STATE_BROKER, icon: <UIIcon name="radio" size="base" /> },
+        { key: 'admin-platform-configuration', label: dict.configuration, path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: <UIIcon name="file-json" size="base" /> },
+        { key: 'admin-api-routes', label: dict.apiRoutes, path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: <UIIcon name="list-tree" size="base" /> },
       ],
     });
   }

@@ -21,11 +21,49 @@
  *   actually surface in host logs.
  */
 
-import type { ILogger } from '@kb-labs/core-platform';
+import { redactSecretsOneWay, type ILogger } from '@kb-labs/core-platform';
 import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
 
 type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+
+function redactIpcLogArg(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === 'string') {
+    return redactSecretsOneWay(value);
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return value;
+  }
+  if (value instanceof Error) {
+    const message = redactSecretsOneWay(value.message);
+    const stack = typeof value.stack === 'string' ? redactSecretsOneWay(value.stack) : undefined;
+    if (message === value.message && stack === value.stack) {
+      return value;
+    }
+    const copy = new Error(message);
+    copy.name = value.name;
+    if (stack !== undefined) {
+      copy.stack = stack;
+    }
+    return copy;
+  }
+  if (Array.isArray(value)) {
+    seen.add(value);
+    return value.map((item) => redactIpcLogArg(item, seen));
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  seen.add(value);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = redactIpcLogArg(v, seen);
+  }
+  return out;
+}
 
 export class LoggerProxy extends RemoteAdapter<ILogger> implements ILogger {
   private readonly boundContext: Record<string, unknown>;
@@ -38,7 +76,7 @@ export class LoggerProxy extends RemoteAdapter<ILogger> implements ILogger {
   }
 
   private dispatch(level: LogLevel, args: unknown[]): void {
-    const merged = this.mergeContextIntoArgs(args);
+    const merged = this.mergeContextIntoArgs(args).map((arg) => redactIpcLogArg(arg));
     // Fire-and-forget. callRemote awaits an empty void response from
     // the parent; we intentionally do not block the caller and swallow
     // transport errors (logging must not throw).

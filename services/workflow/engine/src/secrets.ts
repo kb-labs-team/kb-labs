@@ -20,11 +20,18 @@ export function createMissingSecretError(provider: SecretProvider, name: string)
 export interface EnvSecretProviderOptions {
   /** Prefix applied when looking up secrets in environment variables. Defaults to `KB_SECRET_`. */
   prefix?: string
-  /** When true (default), plain and prefixed environment variable names are checked. */
+  /** When true, plain and prefixed environment variable names are checked. Defaults to `false` in secured mode (`KB_SECURED_MODE=true` or `KB_TOPOLOGY=secured`), `true` otherwise. */
   allowPlain?: boolean
 }
 
 const PLATFORM_SECRET_ENV_KEYS = new Set([
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'DATABASE_URL',
+  'REDIS_URL',
+  'MONGODB_URI',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
   'GATEWAY_INTERNAL_SECRET',
   'GATEWAY_JWT_SECRET',
   'KB_STATE_DAEMON_SECRET',
@@ -33,9 +40,23 @@ const PLATFORM_SECRET_ENV_KEYS = new Set([
   'KB_RUNTIME_TOKEN',
 ])
 
+const BLOCKED_PLATFORM_SECRET_ENV_PREFIXES = [
+  'SOPS_AGE_KEY',
+  'KB_MCP_VAULT_',
+  'GATEWAY_',
+] as const
+
 function isBlockedPlatformSecretEnvKey(name: string): boolean {
   const upper = name.toUpperCase()
-  return PLATFORM_SECRET_ENV_KEYS.has(upper) || upper.endsWith('_INTERNAL_SECRET')
+  return (
+    PLATFORM_SECRET_ENV_KEYS.has(upper) ||
+    upper.endsWith('_INTERNAL_SECRET') ||
+    BLOCKED_PLATFORM_SECRET_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  )
+}
+
+function isSecuredEnv(): boolean {
+  return process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured'
 }
 
 export class EnvSecretProvider implements SecretProvider {
@@ -44,7 +65,7 @@ export class EnvSecretProvider implements SecretProvider {
 
   constructor(options: EnvSecretProviderOptions = {}) {
     this.prefix = options.prefix ?? 'KB_SECRET_'
-    this.allowPlain = options.allowPlain ?? true
+    this.allowPlain = options.allowPlain ?? !isSecuredEnv()
   }
 
   sourceFor(name: string): string {

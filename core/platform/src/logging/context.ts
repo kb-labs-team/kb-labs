@@ -1,6 +1,7 @@
 import type { ILogger, LogLevel } from "../adapters/logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setErrorPreviewRedactor } from "../error-envelope/sensitive-redaction.js";
+import { redactSecretsOneWay } from "../wrappers/pii-detector.js";
 
 /** Stable identity attached to every platform-owned log record. */
 export interface PlatformLogContext {
@@ -161,6 +162,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 class SensitiveValueRegistry {
   private current: readonly string[] = Object.freeze([]);
   private readonly slots = new Map<string, readonly string[]>();
@@ -191,7 +200,7 @@ class SensitiveValueRegistry {
   }
 
   public redactString(value: string): string {
-    return this.redactWithValues(value, this.activeValues());
+    return redactSecretsOneWay(this.redactWithValues(value, this.activeValues()));
   }
 
   public activeValues(): readonly string[] {
@@ -432,32 +441,60 @@ class ContextLogger implements IContextLogger {
     return this.sensitiveValues.redactString(value);
   }
 
-  private redactError(error?: Error): Error | undefined {
-    if (!error || this.sensitiveValues.activeValues().length === 0) {return error;}
-    const redacted = new Error(this.redactString(error.message), {
-      cause: this.redactValue(error.cause),
-    });
-    redacted.name = this.redactString(error.name);
-    if (error.stack) {redacted.stack = this.redactString(error.stack);}
-    return redacted;
+  private redactError(error?: Error, seen = new WeakSet<object>()): Error | undefined {
+    if (!error || seen.has(error)) {return error;}
+    seen.add(error);
+    try {
+      const message = this.redactString(error.message);
+      const name = this.redactString(error.name);
+      const stack = error.stack !== undefined ? this.redactString(error.stack) : undefined;
+      const cause = this.redactValue(error.cause, seen);
+      if (
+        message === error.message &&
+        name === error.name &&
+        stack === error.stack &&
+        cause === error.cause
+      ) {
+        return error;
+      }
+      const redacted = new Error(message, { cause });
+      redacted.name = name;
+      if (stack !== undefined) {redacted.stack = stack;}
+      return redacted;
+    } finally {
+      seen.delete(error);
+    }
   }
 
   private redactRecord(record: Record<string, unknown>): Record<string, unknown> {
-    if (this.sensitiveValues.activeValues().length === 0) {return record;}
     return this.redactValue(record) as Record<string, unknown>;
   }
 
-  private redactValue(value: unknown): unknown {
+  private redactValue(value: unknown, seen = new WeakSet<object>()): unknown {
     if (typeof value === 'string') {return this.redactString(value);}
-    if (Array.isArray(value)) {return value.map((nested) => this.redactValue(nested));}
-    if (value instanceof Error) {return this.redactError(value);}
-    if (isRecord(value)) {
-      return Object.fromEntries(
-        Object.entries(value).map(([key, nested]) => [
-          this.redactString(key),
-          this.redactValue(nested),
-        ]),
-      );
+    if (Array.isArray(value)) {
+      if (seen.has(value)) {return '[Circular]';}
+      seen.add(value);
+      try {
+        return value.map((nested) => this.redactValue(nested, seen));
+      } finally {
+        seen.delete(value);
+      }
+    }
+    if (value instanceof Error) {return this.redactError(value, seen);}
+    if (isPlainRecord(value)) {
+      if (seen.has(value)) {return '[Circular]';}
+      seen.add(value);
+      try {
+        return Object.fromEntries(
+          Object.entries(value).map(([key, nested]) => [
+            this.redactString(key),
+            this.redactValue(nested, seen),
+          ]),
+        );
+      } finally {
+        seen.delete(value);
+      }
     }
     return value;
   }

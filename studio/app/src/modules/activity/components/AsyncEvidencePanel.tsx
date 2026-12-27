@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
-import { UIAlert, UIButton, UIProgress, UITag } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIIcon, UIProgress, UITag, UIText } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { authClient } from '@/auth/shared-client';
 import styles from './AsyncEvidencePanel.module.css';
@@ -385,7 +384,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                           className={styles.previewLink}
                         >
                           {t('activity.asyncEvidence.openPreview', undefined, 'Open Preview')}
-                          <ExternalLink size={13} aria-hidden="true" />
+                          <UIIcon name="export" size="sm" />
                         </a>
                       )}
                     </div>
@@ -393,9 +392,9 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
 
                   {permissions.length > 0 && (
                     <div className={styles.metaRow}>
-                      <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      <UIText size="xs" color="secondary">
                         {t('activity.asyncEvidence.permissionsLabel', undefined, 'Permissions:')}
-                      </span>
+                      </UIText>
                       {permissions.map((perm) => (
                         <UITag key={perm} variant="neutral">
                           <code>{perm}</code>
@@ -445,7 +444,7 @@ export function AsyncEvidencePanel({ projectId }: AsyncEvidencePanelProps) {
                     aria-expanded={expanded}
                     onClick={() => toggleRollup(rollup.correlationId)}
                   >
-                    {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                    <UIIcon name={expanded ? 'chevron-down' : 'chevron-right'} size="base" />
                     <div className={styles.rollupMain}>
                       <div className={styles.rollupTitleRow}>
                         <span className={styles.cardTitle}>

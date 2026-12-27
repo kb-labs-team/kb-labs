@@ -5,7 +5,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
-import type { ILogger } from '@kb-labs/core-platform';
+import { redactSecretsOneWay, type ILogger } from '@kb-labs/core-platform';
 import { GatewayAuthError } from '@kb-labs/gateway-auth';
 import type { WorkflowRerunRequest, WorkflowRestartRequest, WorkflowRun, WorkflowRunRequest } from '@kb-labs/workflow-contracts';
 import { redactSecretsDeep, type WorkflowEngine, type WorkflowEvent, type WorkflowService } from '@kb-labs/workflow-engine';
@@ -18,6 +18,36 @@ const TERMINAL_EVENTS = ['run.finished', 'run.failed', 'run.cancelled'];
 const TERMINAL_STATUSES = ['success', 'failed', 'cancelled', 'skipped', 'dlq'];
 const KEEP_ALIVE_MS = 30_000;
 const IDLE_TIMEOUT_MS = 60_000;
+
+function applyRedactOneWayDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === 'string') {
+    return redactSecretsOneWay(value);
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    seen.add(value);
+    return value.map((item) => applyRedactOneWayDeep(item, seen));
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  seen.add(value);
+  const redacted: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    redacted[key] = applyRedactOneWayDeep(entry, seen);
+  }
+  return redacted;
+}
+
+export function redactWorkflowOutput(value: unknown): unknown {
+  return applyRedactOneWayDeep(redactSecretsDeep(value));
+}
 
 export interface RegisterWorkflowsAPIOptions {
   server: FastifyInstance;
@@ -308,7 +338,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
           ? hostService.listRuns(filters, tenantId)
           : hostService.listRuns(filters),
       );
-      return ok(redactSecretsDeep(response));
+      return ok(redactWorkflowOutput(response));
     } catch (error) {
       logger.error('[workflows-api] Error listing runs', error instanceof Error ? error : undefined);
       return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_LIST_FAILED', message: error instanceof Error ? error.message : 'Failed to list runs' });
@@ -330,7 +360,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
       if (!run) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${runId} was not found.`, details: { runId } });
       }
-      return ok({ run: redactSecretsDeep(run) });
+      return ok({ run: redactWorkflowOutput(run) });
     } catch (error) {
       logger.error('[workflows-api] Error getting run', error instanceof Error ? error : undefined);
       return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_GET_FAILED', message: error instanceof Error ? error.message : 'Failed to get run' });
@@ -363,7 +393,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
             ? hostService.getRunLogs(runId, logOpts, tenantId)
             : hostService.getRunLogs(runId, logOpts),
         );
-        return ok({ logs: redactSecretsDeep(logs), runId, stepId });
+        return ok({ logs: redactWorkflowOutput(logs), runId, stepId });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to get run logs';
         if (message === 'Run not found') {
@@ -463,7 +493,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     const sendEvent = (type: string, payload: unknown, sequence?: number, jobId?: string, stepId?: string) => {
       if (closed || raw?.writableEnded || !raw) {return;}
       raw.write(`event: ${type}\n`);
-      raw.write(`data: ${JSON.stringify({ type, runId, sequence, jobId, stepId, payload: redactSecretsDeep(payload), timestamp: new Date().toISOString() })}\n\n`);
+      raw.write(`data: ${JSON.stringify({ type, runId, sequence, jobId, stepId, payload: redactWorkflowOutput(payload), timestamp: new Date().toISOString() })}\n\n`);
     };
 
     // Send current snapshot

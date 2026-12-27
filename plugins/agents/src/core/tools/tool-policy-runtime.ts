@@ -24,7 +24,7 @@ function sanitizeOperationValue(value: string): string {
 // Only describe the operation itself. Never include file contents, replacement
 // text, memory values or opaque tool payloads in a prompt.
 function describeOperation(request: ToolAuthorityRequest): string {
-  const fields = request.capability === 'shell' ? ['command', 'cwd'] : ['path', 'directory', 'target'];
+  const fields = request.capability === 'shell' ? ['command', 'cwd'] : ['path', 'directory', 'target', 'scope'];
   const parts: string[] = [];
   for (const key of fields) {
     const value = request.input[key];

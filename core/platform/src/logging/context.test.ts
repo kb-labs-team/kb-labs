@@ -221,4 +221,49 @@ describe("createContextLogger", () => {
       }),
     );
   });
+
+  // case: INV-08
+  it("redacts unregistered secret patterns one-way even without registered literal secrets", () => {
+    const records: Array<Record<string, unknown>> = [];
+    const logger = createContextLogger(captureLogger(records), {
+      applicationId: "gateway",
+      serviceId: "gateway",
+      instanceId: "test",
+      layer: "service",
+    });
+
+    const openAiKey = ["sk", "fixture", "1234567890abcdefghij"].join("-");
+    const hostToken = ["kbl", "host", "fixture", "1234567890ab"].join("_");
+    const runtimeToken = ["kbrt", "fixture", "1234567890abcdef"].join("_");
+    const bearer = ["Bearer", "fixturebearertoken1234567890"].join(" ");
+    const dbUri = ["postgres://", "svc", ":", "secretpw", "@db.internal:5432/app"].join("");
+    const observedAt = new Date("2026-01-01T00:00:00.000Z");
+    const circular: Record<string, unknown> = { token: openAiKey };
+    circular.self = circular;
+
+    logger.info(`calling with ${hostToken}`, {
+      auth: bearer,
+      runtime: runtimeToken,
+      observedAt,
+      circular,
+    });
+    logger.error(
+      "upstream failed",
+      new Error(`auth ${openAiKey}`, { cause: { dsn: dbUri } }),
+    );
+
+    const serialized = JSON.stringify(records);
+    expect(serialized).not.toContain(openAiKey);
+    expect(serialized).not.toContain(hostToken);
+    expect(serialized).not.toContain(runtimeToken);
+    expect(serialized).not.toContain(bearer);
+    expect(serialized).not.toContain("secretpw");
+    expect(serialized).toContain("[REDACTED:kb-labs-token]");
+    expect(serialized).toContain("[REDACTED:kb-runtime-token]");
+    expect(serialized).toContain("[REDACTED:auth-header-token]");
+    expect(serialized).toContain("[REDACTED:openai-key]");
+    expect(serialized).toContain("[REDACTED:postgres-uri]");
+    expect(records[0]?.observedAt).toBe(observedAt);
+    expect((records[0]?.circular as Record<string, unknown>).self).toBe("[Circular]");
+  });
 });

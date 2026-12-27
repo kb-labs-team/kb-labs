@@ -934,3 +934,20 @@
 .partialFailureAlert {
   margin-bottom: 16px;
 }
+
+.modalKeyInput {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+}
+
+.confirmModalBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.confirmModalText {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}

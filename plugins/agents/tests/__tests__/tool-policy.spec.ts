@@ -93,6 +93,58 @@ describe('tool authority', () => {
     expect((await authorizeTool(write, 'full')).allowed).toBe(true);
   });
 
+  // case: S-369.6
+  it('escalates sensitive writes (.git/**, .kb/**, .env*, .github/workflows/**) in auto mode without consulting the LLM classifier', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-sensitive-'));
+    try {
+      const symlinkTarget = join(dir, 'config-link');
+      symlinkSync(join(dir, '.git', 'config'), symlinkTarget);
+      const classify = vi.fn(async () => ({ risk: 'low' as const, tokens: 1 }));
+      const confirm = vi.fn(async () => false);
+
+      for (const req of [
+        { name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.git/config' } },
+        { name: 'fs_patch', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.GIT/CONFIG' } },
+        { name: 'fs_replace', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: 'config-link' } },
+        { name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.kb/state.json' } },
+        { name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.env' } },
+        { name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: 'apps/web/.env.local' } },
+        { name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.github/workflows/ci.yml' } },
+        { name: 'mass_replace', readOnly: false, capability: 'filesystem', workingDir: dir, input: { scope: '.github/workflows', files: '*.yml' } },
+        { name: 'mass_replace', readOnly: false, capability: 'filesystem', workingDir: dir, input: { scope: '.', files: '**/.env*' } },
+        { name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: {} },
+      ]) {
+        const result = await authorizeTool(req, 'auto', { classify, confirm });
+        expect(result.allowed, `${req.name} ${JSON.stringify(req.input)}`).toBe(false);
+        expect(result.assessment?.risk).toBe('high');
+      }
+      expect(classify).not.toHaveBeenCalled();
+      expect(confirm).toHaveBeenCalledTimes(10);
+
+      // Without a confirmation service, auto mode denies sensitive writes outright.
+      expect((await authorizeTool({
+        name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.git/config' },
+      }, 'auto')).allowed).toBe(false);
+
+      // With live human approval, an explicitly confirmed non-hard-blocked workflow edit proceeds.
+      expect((await authorizeTool({
+        name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path: '.github/workflows/ci.yml' },
+      }, 'auto', { classify, confirm: async () => true })).allowed).toBe(true);
+      expect(classify).not.toHaveBeenCalled();
+
+      // Normal workspace source edits and safe env templates continue to work smoothly in auto mode (UX-04).
+      for (const path of ['src/index.ts', 'packages/app/README.md', '.env.example', '.env.sample']) {
+        expect((await authorizeTool({
+          name: 'fs_write', readOnly: false, capability: 'filesystem', workingDir: dir, input: { path },
+        }, 'auto', { classify, confirm })).allowed, path).toBe(true);
+      }
+      expect(classify).not.toHaveBeenCalled();
+      expect(confirm).toHaveBeenCalledTimes(10);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // case: S-369.1
   it('permits session-scoped planning under Ask while retaining hard denials', async () => {
     for (const name of ['plan_write', 'plan_validate']) {

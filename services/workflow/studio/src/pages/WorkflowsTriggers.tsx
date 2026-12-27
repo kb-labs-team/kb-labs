@@ -1,7 +1,6 @@
 import { useWorkflowStudioI18n, type TranslateFn } from '../i18n/messages';
 import * as React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, FlaskConical, Pause, Play, Plus, RefreshCw, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
   UIAccordion,
   UIAlert,
@@ -10,6 +9,7 @@ import {
   UIDrawer,
   UIEmptyState,
   UIField,
+  UIIcon,
   UIInput,
   UIInputTextArea,
   UIKeyValueList,
@@ -1219,7 +1219,7 @@ export default function WorkflowsTriggers() {
         <>
           <div className={styles.emptyIntro}>
             <UIEmptyState
-              icon={<Zap size={24} />}
+              icon={<UIIcon name="zap" size="xl" />}
               title={t('workflow.triggers.events.emptyTitle', undefined, 'No triggers yet')}
               description={t(
                 'workflow.triggers.events.emptyDescription',
@@ -1285,7 +1285,7 @@ export default function WorkflowsTriggers() {
                   <div className={styles.rowActions}>
                     <UIButton
                       size="small"
-                      icon={<FlaskConical size={14} />}
+                      icon={<UIIcon name="flask" size="sm" />}
                       onClick={() => openDryRun(trigger)}
                     >
                       {t('workflow.triggers.actions.testEvent', undefined, 'Test event')}
@@ -1293,7 +1293,7 @@ export default function WorkflowsTriggers() {
                     <UIButton
                       size="small"
                       disabled={isBusy}
-                      icon={trigger.enabled ? <Pause size={14} /> : <Play size={14} />}
+                      icon={<UIIcon name={trigger.enabled ? 'pause' : 'play'} size="sm" />}
                       onClick={() => void handleToggleTrigger(trigger)}
                     >
                       {trigger.enabled
@@ -1435,7 +1435,7 @@ export default function WorkflowsTriggers() {
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>
             <UIEmptyState
-              icon={<Sparkles size={24} />}
+              icon={<UIIcon name="sparkles" size="xl" />}
               title={t('workflow.triggers.proposals.emptyTitle', undefined, 'No pending proposals')}
               description={t(
                 'workflow.triggers.proposals.emptyDescription',
@@ -1564,7 +1564,7 @@ export default function WorkflowsTriggers() {
                     <UIButton
                       size="small"
                       loading={isBusy}
-                      icon={<RotateCcw size={14} />}
+                      icon={<UIIcon name="rotate-ccw" size="sm" />}
                       onClick={() => void handleReplayDelivery(delivery)}
                     >
                       {t('workflow.triggers.actions.replay', undefined, 'Replay')}
@@ -1597,13 +1597,13 @@ export default function WorkflowsTriggers() {
             <div className={styles.headerActions}>
               <UIButton
                 aria-label={t('workflow.triggers.actions.refresh', undefined, 'Refresh')}
-                icon={<RefreshCw size={15} />}
+                icon={<UIIcon name="refresh" size="sm" />}
                 onClick={() => {
                   void loadAll();
                   void cronsQuery.refetch();
                 }}
               />
-              <UIButton variant="primary" icon={<Plus size={16} />} onClick={() => openCreateDrawer()}>
+              <UIButton variant="primary" icon={<UIIcon name="plus" size="base" />} onClick={() => openCreateDrawer()}>
                 {t('workflow.triggers.actions.newTrigger', undefined, 'New trigger')}
               </UIButton>
             </div>
@@ -1793,7 +1793,7 @@ export default function WorkflowsTriggers() {
             <ul className={styles.bulletList}>
               {derivedPermissions.map((perm) => (
                 <li key={perm}>
-                  <Check size={13} className={styles.bulletIcon} aria-hidden="true" />
+                  <UIIcon name="check" size="sm" className={styles.bulletIcon} />
                   <span>{perm}</span>
                 </li>
               ))}
@@ -1957,7 +1957,7 @@ function TriggerConditionField({
           <div>
             <UIButton
               size="small"
-              icon={<Plus size={12} />}
+              icon={<UIIcon name="plus" size="xs" />}
               onClick={() => updateRows([...rows, { field: '', value: '' }])}
             >
               {t('workflow.triggers.conditions.add', undefined, 'Add condition')}
