@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobStatusInfo } from '@kb-labs/workflow-contracts'
 
 const state = vi.hoisted(() => ({
@@ -30,6 +30,16 @@ import WorkflowsJobs from '../pages/WorkflowsJobs.js'
 describe('WorkflowsJobs diagnostic details', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
     state.useData.mockReturnValue({
       data: { jobs: [{
         id: 'job-1234567890abcdef', type: 'release:publish', status: 'failed',
@@ -40,6 +50,11 @@ describe('WorkflowsJobs diagnostic details', () => {
       error: null,
       refetch: vi.fn(),
     })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
   })
 
   // case: S-352.8

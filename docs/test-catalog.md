@@ -16319,7 +16319,7 @@
 - **release:run**
   - fails pre-flight when npm token is missing and --skip-publish is not set
   - fails pre-flight when --flow is not defined in release.flows
-  - skips npm credential pre-flight under --dry-run and fails cleanly when no packages exist
+  - skips npm credential pre-flight under --dry-run and exits cleanly when no packages exist
 
 **`plugins/release/tests/cli/runs-list.cli.test.ts`**
 

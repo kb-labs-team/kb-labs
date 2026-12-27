@@ -174,41 +174,36 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
   const inputs = activeWorkflow?.inputs;
   const hasSchema = !!inputs && Object.keys(inputs).length > 0;
 
-  // Reset form when modal opens or workflow changes
-  React.useEffect(() => {
-    if (open) {
-      setLaunchError(null);
-      setStarting(false);
-      launchLock.current = false;
-      setJsonValue('{}');
-      setJsonError(null);
-      setRequiredErrors({});
-      if (!isMulti) {
-        setSelectedId(undefined);
-      }
-      if (inputs) {
-        const defaults: Record<string, unknown> = {};
-        for (const [key, schema] of Object.entries(inputs)) {
-          if (schema.default !== undefined) {
-            defaults[key] = schema.default;
-          }
-        }
-        setFieldValues(defaults);
-      } else {
-        setFieldValues({});
-      }
-    }
-  }, [open, activeWorkflow?.id, inputs, isMulti]);
+  const wasOpenRef = React.useRef(false);
+  const prevWorkflowIdRef = React.useRef<string | undefined>(undefined);
+  const inputsRef = React.useRef(inputs);
+  inputsRef.current = inputs;
 
-  // Reset fields when selected workflow changes in multi mode
+  // Reset form only when modal opens (false -> true) or active workflow ID changes,
+  // avoiding resets when a parent re-renders with a new `inputs` object identity.
   React.useEffect(() => {
-    if (!isMulti || !selectedId) {return;}
+    const becameOpen = open && !wasOpenRef.current;
+    const workflowChanged = activeWorkflow?.id !== prevWorkflowIdRef.current;
+    wasOpenRef.current = open;
+    prevWorkflowIdRef.current = activeWorkflow?.id;
+
+    if (!open || (!becameOpen && !workflowChanged)) {
+      return;
+    }
+
+    setLaunchError(null);
+    setStarting(false);
+    launchLock.current = false;
     setJsonValue('{}');
     setJsonError(null);
     setRequiredErrors({});
-    if (inputs) {
+    if (becameOpen && !isMulti) {
+      setSelectedId(undefined);
+    }
+    const currentInputs = inputsRef.current;
+    if (currentInputs) {
       const defaults: Record<string, unknown> = {};
-      for (const [key, schema] of Object.entries(inputs)) {
+      for (const [key, schema] of Object.entries(currentInputs)) {
         if (schema.default !== undefined) {
           defaults[key] = schema.default;
         }
@@ -217,7 +212,7 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
     } else {
       setFieldValues({});
     }
-  }, [selectedId, inputs, isMulti]);
+  }, [open, activeWorkflow?.id, isMulti]);
 
   const handleJsonChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
@@ -243,6 +238,7 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
       await onRun(workflowId, values);
     } catch (error) {
       setLaunchError(error instanceof Error ? error.message : t('workflow.runModal.launchErrorFallback', undefined, 'The workflow could not be started. Please try again.'));
+    } finally {
       launchLock.current = false;
       setStarting(false);
     }

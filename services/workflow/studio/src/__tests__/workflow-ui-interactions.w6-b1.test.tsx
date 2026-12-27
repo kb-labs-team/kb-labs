@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import * as React from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JobRun, StepRun, WorkflowRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { GraphView } from '../components/graph/GraphView'
@@ -30,6 +30,10 @@ function makeRun(): WorkflowRun {
 }
 
 describe('workflow UI interactions', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
   // case: S-354.7
   it('links failed steps only through their typed activity identifier', () => {
     const run = makeRun()

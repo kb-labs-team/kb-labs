@@ -84,7 +84,7 @@ describe('release:train:resume', () => {
       trackResults: {
         marketplace: {
           track: 'marketplace',
-          status: 'succeeded',
+          status: 'completed',
           startedAt: now,
           completedAt: now,
           durationMs: 10,

@@ -61,7 +61,7 @@ describe('release:train:dry:run', () => {
     expect(res).toMatchObject({
       trainId: manifest.trainId,
       zeroMutations: true,
-      credentialsUsed: 0,
+      credentialsUsed: false,
     });
     expect((res as { tracks: unknown[] }).tracks).toHaveLength(4);
     expect(sideBox).toHaveBeenCalled();
