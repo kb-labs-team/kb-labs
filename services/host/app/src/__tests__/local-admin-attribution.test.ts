@@ -262,7 +262,7 @@ describe("Zero-legacy local-admin attribution guards in Host routes", () => {
 
     const membersRes = await app.inject({
       method: "GET",
-      url: `/api/v1/projects/${project.id}/members`,
+      url: `/api/v1/projects/${project.id}/access`,
     });
     expect(membersRes.statusCode).toBe(401);
     expect(membersRes.json().error.code).toBe("KB_AUTH_REQUIRED");
