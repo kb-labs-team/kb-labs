@@ -226,6 +226,163 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(rollbackExec?.isRollback).toBe(true);
   });
 
+  // case: S-461.4
+  it('discovers release workflows across pages and ingests per-workflow runs even when repo-wide runs are CI noise', async () => {
+    const repoRoot = makeTempRoot();
+    const db = createInMemoryReleaseDb();
+    const requestedUrls: string[] = [];
+
+    const page1Workflows = Array.from({ length: 100 }, (_, i) => ({
+      id: 1000 + i,
+      name: `CI Check ${i}`,
+      path: `.github/workflows/ci-${i}.yml`,
+      state: 'active',
+    }));
+    const page2Workflows = [
+      {
+        id: 2001,
+        name: 'Publish Packages',
+        path: '.github/workflows/publish-packages.yml',
+        state: 'active',
+      },
+      {
+        id: 2002,
+        name: 'Promote Stable Channel',
+        path: '.github/workflows/promote-stable.yml',
+        state: 'active',
+      },
+    ];
+
+    const mockFetch = async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+
+      if (urlStr.endsWith('/repos/acme/busy-mono/actions/workflows?per_page=100')) {
+        return new Response(
+          JSON.stringify({ total_count: 102, workflows: page1Workflows }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.endsWith('/repos/acme/busy-mono/actions/workflows?per_page=100&page=2')) {
+        return new Response(
+          JSON.stringify({ total_count: 102, workflows: page2Workflows }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/repos/acme/busy-mono/actions/workflows/2001/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 900101,
+                name: 'Publish Packages',
+                path: '.github/workflows/publish-packages.yml',
+                status: 'completed',
+                conclusion: 'success',
+                run_attempt: 1,
+                display_title: 'publish v3.1.0-canary.4',
+                created_at: '2026-12-27T08:00:00.000Z',
+                run_started_at: '2026-12-27T08:00:05.000Z',
+                updated_at: '2026-12-27T08:03:00.000Z',
+              },
+              {
+                id: 900999,
+                name: 'Publish Packages',
+                path: '.github/workflows/publish-packages.yml',
+                status: 'completed',
+                conclusion: 'failure',
+                run_attempt: 1,
+                display_title: 'publish v3.1.0-canary.3',
+                created_at: '2026-12-26T08:00:00.000Z',
+                run_started_at: '2026-12-26T08:00:05.000Z',
+                updated_at: '2026-12-26T08:02:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/repos/acme/busy-mono/actions/workflows/2002/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 900202,
+                name: 'Promote Stable Channel',
+                path: '.github/workflows/promote-stable.yml',
+                status: 'completed',
+                conclusion: 'success',
+                run_attempt: 1,
+                display_title: 'promote v3.0.0',
+                created_at: '2026-12-27T09:00:00.000Z',
+                run_started_at: '2026-12-27T09:00:05.000Z',
+                updated_at: '2026-12-27T09:04:00.000Z',
+              },
+              // Duplicate run id from workflow 2001 should be deduplicated
+              {
+                id: 900101,
+                name: 'Publish Packages',
+                path: '.github/workflows/publish-packages.yml',
+                status: 'completed',
+                conclusion: 'success',
+                run_attempt: 1,
+                created_at: '2026-12-27T08:00:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      // Simulate busy monorepo where repo-wide latest runs contain 0 release workflows
+      if (urlStr.includes('/repos/acme/busy-mono/actions/runs?')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: Array.from({ length: 60 }, (_, i) => ({
+              id: 500000 + i,
+              name: `PR Lint ${i}`,
+              path: '.github/workflows/pr-lint.yml',
+              status: 'completed',
+              conclusion: 'success',
+              created_at: '2026-12-27T11:00:00.000Z',
+            })),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response('unexpected url', { status: 404 });
+    };
+
+    const result = await syncReleaseReliability(
+      {
+        repo: 'acme/busy-mono',
+        limit: 2,
+        fetchFn: mockFetch,
+        now: new Date('2026-12-27T12:00:00.000Z'),
+      },
+      { repoRoot, db },
+    );
+
+    expect(result.storageStatus).toBe('available');
+    expect(result.warnings).toEqual([]);
+    // Must use per-workflow discovery and NOT fall back to repo-wide /actions/runs
+    expect(requestedUrls.some((u) => u.includes('/actions/runs?'))).toBe(false);
+    expect(requestedUrls.some((u) => u.endsWith('/actions/workflows?per_page=100'))).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/actions/workflows?per_page=100&page=2'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/actions/workflows/2001/runs?per_page=5'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/actions/workflows/2002/runs?per_page=5'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/actions/workflows/1000/runs'))).toBe(false);
+
+    // Deduped, sorted newest-first, and sliced to limit=2
+    const ledger = await listReliabilityLedger({ repoRoot, db });
+    expect(ledger.executions.map((e) => e.externalRunId)).toEqual(['900202', '900101']);
+    expect(result.executionsSynced).toBe(2);
+  });
+
   // case: S-461.2
   it('reports degraded unavailable storage on sync when documentDatabase is absent', async () => {
     const repoRoot = makeTempRoot();

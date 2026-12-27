@@ -583,6 +583,15 @@ function collectLocalTrains(
   return bundle;
 }
 
+interface GhApiWorkflowItem {
+  id: number;
+  name?: string;
+  path?: string;
+  state?: string;
+}
+
+const MAX_WORKFLOW_DISCOVERY_PAGES = 3;
+
 interface GhApiRunItem {
   id: number;
   name?: string;
@@ -596,6 +605,43 @@ interface GhApiRunItem {
   created_at: string;
   run_started_at?: string;
   updated_at?: string;
+}
+
+function compareRunsNewestFirst(a: GhApiRunItem, b: GhApiRunItem): number {
+  const aMs = Date.parse(a.created_at);
+  const bMs = Date.parse(b.created_at);
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+    return bMs - aMs;
+  }
+  return b.created_at.localeCompare(a.created_at);
+}
+
+async function listMatchingGitHubWorkflows(
+  repo: string,
+  config: Pick<ReleaseConfig, 'reliability'> | undefined,
+  opts: { fetchFn?: ReliabilityFetchFn; execGh?: GhApiExecFn },
+): Promise<GhApiWorkflowItem[]> {
+  const workflows: GhApiWorkflowItem[] = [];
+  for (let page = 1; page <= MAX_WORKFLOW_DISCOVERY_PAGES; page++) {
+    const path =
+      page === 1
+        ? `/repos/${repo}/actions/workflows?per_page=100`
+        : `/repos/${repo}/actions/workflows?per_page=100&page=${page}`;
+    const payload = await fetchGitHubJson<{
+      total_count?: number;
+      workflows?: GhApiWorkflowItem[];
+    }>(path, opts);
+    const items = Array.isArray(payload.workflows) ? payload.workflows : [];
+    workflows.push(...items);
+    const totalCount =
+      typeof payload.total_count === 'number' ? payload.total_count : items.length;
+    if (items.length < 100 || workflows.length >= totalCount) {
+      break;
+    }
+  }
+  return workflows.filter((wf) =>
+    isReleaseRelatedWorkflow(wf.name ?? '', wf.path ?? '', config),
+  );
 }
 
 async function fetchGitHubJson<T>(
@@ -641,25 +687,79 @@ async function collectGitHubActionsAttempts(input: {
   execGh?: GhApiExecFn;
 }): Promise<CollectorBundle> {
   const bundle: CollectorBundle = { executions: [], attempts: [], events: [], warnings: [] };
-  const perPage = Math.max(1, Math.min(100, input.limit));
+  const limit = Math.max(1, Math.min(100, input.limit));
+  const ghOpts = { fetchFn: input.fetchFn, execGh: input.execGh };
 
-  let runs: GhApiRunItem[] = [];
+  let matchingRuns: GhApiRunItem[] = [];
+  let usedWorkflowDiscovery = false;
+
   try {
-    const payload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
-      `/repos/${input.repo}/actions/runs?per_page=${perPage}`,
-      { fetchFn: input.fetchFn, execGh: input.execGh },
+    const matchingWorkflows = await listMatchingGitHubWorkflows(
+      input.repo,
+      input.config,
+      ghOpts,
     );
-    runs = Array.isArray(payload.workflow_runs) ? payload.workflow_runs : [];
+    usedWorkflowDiscovery = true;
+
+    const perWorkflowLimit = Math.min(20, Math.max(5, limit));
+    const deduped = new Map<number, GhApiRunItem>();
+
+    for (const wf of matchingWorkflows) {
+      try {
+        const wfRunsPayload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
+          `/repos/${input.repo}/actions/workflows/${wf.id}/runs?per_page=${perWorkflowLimit}`,
+          ghOpts,
+        );
+        const wfRuns = Array.isArray(wfRunsPayload.workflow_runs)
+          ? wfRunsPayload.workflow_runs
+          : [];
+        for (const run of wfRuns) {
+          if (!deduped.has(run.id)) {
+            deduped.set(run.id, {
+              ...run,
+              name: run.name ?? wf.name,
+              path: run.path ?? wf.path,
+            });
+          }
+        }
+      } catch (err) {
+        bundle.warnings.push(
+          `GitHub Actions runs fetch failed for workflow ${wf.id}: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+        );
+      }
+    }
+
+    matchingRuns = [...deduped.values()]
+      .sort(compareRunsNewestFirst)
+      .slice(0, limit);
   } catch (err) {
     bundle.warnings.push(
-      `GitHub Actions runs fetch failed: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+      `GitHub Actions workflows discovery failed, falling back to repo-wide runs: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
     );
-    return bundle;
   }
 
-  const matchingRuns = runs.filter((run) =>
-    isReleaseRelatedWorkflow(run.name ?? '', run.path ?? '', input.config),
-  );
+  if (!usedWorkflowDiscovery) {
+    let runs: GhApiRunItem[] = [];
+    try {
+      const payload = await fetchGitHubJson<{ workflow_runs?: GhApiRunItem[] }>(
+        `/repos/${input.repo}/actions/runs?per_page=${limit}`,
+        ghOpts,
+      );
+      runs = Array.isArray(payload.workflow_runs) ? payload.workflow_runs : [];
+    } catch (err) {
+      bundle.warnings.push(
+        `GitHub Actions runs fetch failed: ${redactAndTruncateSummary(err instanceof Error ? err.message : String(err))}`,
+      );
+      return bundle;
+    }
+
+    matchingRuns = runs
+      .filter((run) =>
+        isReleaseRelatedWorkflow(run.name ?? '', run.path ?? '', input.config),
+      )
+      .sort(compareRunsNewestFirst)
+      .slice(0, limit);
+  }
 
   for (const run of matchingRuns) {
     const externalRunId = String(run.id);
