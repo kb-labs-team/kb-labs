@@ -72,3 +72,54 @@ test('validate combines title and body errors', () => {
   const errors = validate({ title: 'wip', body: '' });
   assert.ok(errors.length >= 2);
 });
+
+const goodV2Body = `
+## Summary
+
+Replace hardcoded journey shards with manifest loading from tools/kb-journey/shards.yaml.
+
+## Product Cases & Architecture
+
+Touches CI shard selection and PR description lint (S-262, ADR-0050).
+
+## Verification Highlights
+
+Confirmed matrix output matches shards.yaml (16 shards) and read-only workflow lint passes.
+
+## Reference
+
+Wave 0B/0C plan
+`;
+
+test('accepts a valid v2 body', () => {
+  assert.deepEqual(validateBody(goodV2Body), []);
+});
+
+test('flags missing v2 sections', () => {
+  const errors = validateBody('## Summary\n\nShort summary with enough characters.\n');
+  assert.deepEqual(errors, [
+    'Missing "## Product Cases & Architecture" section — see .github/PULL_REQUEST_TEMPLATE.md.',
+    'Missing "## Verification Highlights" section — see .github/PULL_REQUEST_TEMPLATE.md.',
+    'Missing "## Reference" section — see .github/PULL_REQUEST_TEMPLATE.md.',
+  ]);
+});
+
+test('flags a placeholder-only v2 section', () => {
+  const body = goodV2Body.replace(
+    'Replace hardcoded journey shards with manifest loading from tools/kb-journey/shards.yaml.',
+    '<!-- 2–4 lines: what changed and why. -->',
+  );
+  assert.deepEqual(validateBody(body), [
+    '"## Summary" is empty or still just the template placeholder — fill it in.',
+  ]);
+});
+
+test('rejects raw test-runner log dumps in v2 Verification Highlights', () => {
+  const body = goodV2Body.replace(
+    'Confirmed matrix output matches shards.yaml (16 shards) and read-only workflow lint passes.',
+    'Test Files  12 passed (12)\nℹ tests 142',
+  );
+  assert.deepEqual(validateBody(body), [
+    '"## Verification Highlights" must summarize behavioral verification rather than pasting raw test-runner logs.',
+  ]);
+});

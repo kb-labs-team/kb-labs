@@ -1008,6 +1008,11 @@ custom_checks:
     on: [check]
     scope: workspace
 
+  - name: no-unapproved-ignores
+    run: node scripts/checks/check-no-unapproved-ignores.mjs
+    on: [check]
+    scope: workspace
+
   - name: test-catalog
     run: node scripts/test-catalog.mjs --check 1>&2 && node scripts/checks/lib/check-result.mjs
     on: [check]
