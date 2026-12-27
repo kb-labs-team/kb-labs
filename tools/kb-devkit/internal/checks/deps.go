@@ -358,7 +358,29 @@ func resolveRelativeImport(fromFile, spec string) (string, bool) {
 	base := filepath.Clean(filepath.Join(filepath.Dir(fromFile), filepath.FromSlash(spec)))
 	if filepath.Ext(base) != "" {
 		info, err := os.Stat(base)
-		return base, err == nil && !info.IsDir()
+		if err == nil {
+			return base, !info.IsDir()
+		}
+		if !os.IsNotExist(err) {
+			return "", false
+		}
+		ext := filepath.Ext(base)
+		typeScriptExts, ok := map[string][]string{
+			".js":  {".ts", ".tsx"},
+			".jsx": {".tsx"},
+			".mjs": {".mts"},
+			".cjs": {".cts"},
+		}[ext]
+		if !ok {
+			return "", false
+		}
+		for _, typeScriptExt := range typeScriptExts {
+			candidate := strings.TrimSuffix(base, ext) + typeScriptExt
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, true
+			}
+		}
+		return "", false
 	}
 	for _, ext := range []string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"} {
 		candidate := base + ext

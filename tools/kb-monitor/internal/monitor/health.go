@@ -21,7 +21,7 @@ func CheckHealthAll(client *ssh.Client, containers []string) ([]string, error) {
 	parts := make([]string, 0, len(containers)*2)
 	for _, c := range containers {
 		parts = append(parts,
-			fmt.Sprintf("docker inspect %s --format {{.State.Running}} 2>/dev/null || echo false", c),
+			fmt.Sprintf("docker inspect --format {{.State.Running}} -- %s 2>/dev/null || echo false", shellQuote(c)),
 			"echo "+sep,
 		)
 	}

@@ -33,10 +33,8 @@ services/workflow/entry/src/studio/components/artifacts/MarkdownViewer.tsx
 studio/ui-kit/src/content/UIJsonViewer.tsx
 sites/web/packages/site-ui/src/components/ui/code-block.tsx
 tools/kb-create/internal/engine/catalog/registry.go
-tools/kb-deploy/internal/ssh/ssh.go
 tools/kb-dev/internal/manager/manager.go
 tools/kb-devkit/internal/scaffold/source_url.go
 tools/kb-env/internal/env/layout.go
-tools/kb-monitor/internal/ssh/ssh.go
 templates/product-template/.github/workflows/deploy.yml
 templates/plugin-template/.github/workflows/deploy.yml
