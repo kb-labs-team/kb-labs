@@ -273,6 +273,49 @@ interface DeclEntry {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+async function sendEarlyFromPreParsing<TPayload>(
+  reply: FastifyReply,
+  statusCode: number,
+  body: unknown,
+  payload: TPayload,
+): Promise<TPayload> {
+  reply.code(statusCode).send(body);
+  await reply;
+  return payload;
+}
+
+async function readBoundedStream(
+  reply: FastifyReply,
+  payload: NodeJS.ReadableStream,
+  limitBytes: number,
+  contentLengthHeader: string | string[] | undefined,
+): Promise<Buffer> {
+  const headerVal = Array.isArray(contentLengthHeader) ? contentLengthHeader[0] : contentLengthHeader;
+  const declaredLength = typeof headerVal === 'string' ? Number(headerVal) : Number.NaN;
+  if (Number.isFinite(declaredLength) && declaredLength > limitBytes) {
+    reply.header('connection', 'close');
+    throw Object.assign(new Error('Request body is too large'), {
+      statusCode: 413,
+      code: 'FST_ERR_CTP_BODY_TOO_LARGE',
+    });
+  }
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of payload) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as unknown as string);
+    totalBytes += buf.length;
+    if (totalBytes > limitBytes) {
+      reply.header('connection', 'close');
+      throw Object.assign(new Error('Request body is too large'), {
+        statusCode: 413,
+        code: 'FST_ERR_CTP_BODY_TOO_LARGE',
+      });
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
 /**
  * Register webhook routes from plugin manifests.
  *
@@ -288,10 +331,11 @@ export async function registerWebhookRoutes(
   const secretStore = new WebhookSecretStore(cache);
   const idempotencyStore = new WebhookIdempotencyStore(cache);
   const ingress = new WeakMap<FastifyRequest, { webhookId: string; startedAt: number }>();
+  const verifiedConnections = new WeakMap<FastifyRequest, WebhookConnectionRecord>();
+  const verifiedDeclarations = new WeakMap<FastifyRequest, { entry: DeclEntry; namespaceId: string }>();
 
   // Build lookup maps, validate, register rate limits
   const declMap = new Map<string, DeclEntry>();
-  let needsRawBody = false;
 
   for (const entry of manifests) {
     const { pluginId, manifest, pluginRoot } = entry;
@@ -308,10 +352,6 @@ export async function registerWebhookRoutes(
       broker.registerLimit(`webhook:${pluginId}:${decl.event}`, {
         requestsPerMinute: decl.rateLimit?.requestsPerMinute ?? 60,
       });
-
-      if (decl.auth.type === 'hmac' || decl.auth.type === 'custom') {
-        needsRawBody = true;
-      }
     }
   }
 
@@ -353,40 +393,163 @@ export async function registerWebhookRoutes(
     });
   });
 
-  // Capture raw body for HMAC / custom auth verification and durable webhook ingress.
-  // NOTE: this scope must contain only webhook delivery routes — the preParsing
-  // hook fires for every route registered here, buffering the body each time.
-  if (needsRawBody || durableEnabled) {
-    const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-    scope.addHook('preParsing', async (request, reply, payload) => {
-      const contentLengthHeader = request.headers['content-length'];
-      const declaredLength = typeof contentLengthHeader === 'string' ? Number(contentLengthHeader) : Number.NaN;
-      if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {
-        reply.header('connection', 'close');
-        throw Object.assign(new Error('Request body is too large'), {
-          statusCode: 413,
-          code: 'FST_ERR_CTP_BODY_TOO_LARGE',
+  // Capture raw bytes and enforce webhook authentication + per-connection size
+  // limits in preParsing before Fastify invokes JSON.parse.
+  // NOTE: this scope must contain only webhook delivery routes.
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  scope.addHook('preParsing', async (request, reply, payload) => {
+    const routeUrl = request.routeOptions.url;
+
+    if (routeUrl === '/webhooks/v1/:connectionId' && options.connections && options.eventIngestor) {
+      const { connectionId } = request.params as { connectionId: string };
+      const headers = request.headers as Record<string, string | string[] | undefined>;
+      const correlationId = getHeaderCaseInsensitive(headers, 'x-correlation-id') || String(request.id);
+      const context = ingress.get(request) ?? { webhookId: randomUUID(), startedAt: Date.now() };
+
+      const connection = await options.connections.getById(connectionId);
+      if (!connection || !connection.enabled) {
+        const notFoundError = createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+          message: !connection
+            ? `Webhook connection "${connectionId}" was not found.`
+            : `Webhook connection "${connectionId}" is paused and cannot accept deliveries.`,
+          hint: !connection
+            ? 'Verify the webhook URL and connection ID in Studio -> Settings -> Connections.'
+            : 'Resume this connection in Studio -> Settings -> Connections before retrying delivery.',
+          correlationId,
         });
+        return sendEarlyFromPreParsing(reply, 404, {
+          ok: false,
+          error: notFoundError,
+          correlationId,
+        }, payload);
       }
-      const chunks: Buffer[] = [];
-      let totalBytes = 0;
-      for await (const chunk of payload) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as unknown as string);
-        totalBytes += buf.length;
-        if (totalBytes > maxBodyBytes) {
-          reply.header('connection', 'close');
-          throw Object.assign(new Error('Request body is too large'), {
-            statusCode: 413,
-            code: 'FST_ERR_CTP_BODY_TOO_LARGE',
-          });
+
+      const baseEventType = (connection.eventTypeHeader
+        ? getHeaderCaseInsensitive(headers, connection.eventTypeHeader)
+        : undefined)
+        ?? getHeaderCaseInsensitive(headers, 'x-github-event')
+        ?? connection.defaultEventType
+        ?? 'webhook.event';
+      const effectiveLimit = connection.maxBodyBytes !== undefined
+        ? Math.min(maxBodyBytes, connection.maxBodyBytes)
+        : maxBodyBytes;
+
+      let body: Buffer;
+      try {
+        body = await readBoundedStream(reply, payload, effectiveLimit, request.headers['content-length']);
+      } catch (err) {
+        const statusCode = (err as { statusCode?: number }).statusCode;
+        if (statusCode === 413) {
+          await writeConnectionHistory(
+            historyStore,
+            logger,
+            context,
+            connection,
+            baseEventType,
+            correlationId,
+            { type: 'rejected', code: 'payload_too_large' },
+          );
+          return sendEarlyFromPreParsing(reply, 413, { error: 'Request body is too large' }, payload);
         }
-        chunks.push(buf);
+        throw err;
       }
-      const body = Buffer.concat(chunks);
+
       request.rawBody = body;
+
+      if (!verifyConnectionAuth(connection, headers, body)) {
+        logger.warn('Durable webhook auth rejected', { correlationId, connectionId });
+        await writeConnectionHistory(
+          historyStore,
+          logger,
+          context,
+          connection,
+          baseEventType,
+          correlationId,
+          { type: 'rejected', code: 'invalid_signature' },
+        );
+        const authError = createErrorEnvelope('KB_AUTH_REQUIRED', {
+          details: { gatewayUrl: options.baseUrl ?? 'the configured Gateway URL' },
+          message: `Invalid or missing webhook signature for connection "${connectionId}".`,
+          hint: `Verify the signing secret and "${connection.auth.header}" header match the active or grace-period secret configured for this connection.`,
+          correlationId,
+        });
+        return sendEarlyFromPreParsing(reply, 401, {
+          ok: false,
+          error: authError,
+          correlationId,
+        }, payload);
+      }
+
+      verifiedConnections.set(request, connection);
       return Readable.from(body);
-    });
-  }
+    }
+
+    if (
+      routeUrl === '/webhooks/:pluginId/:event'
+      || routeUrl === '/webhooks/:pluginId/:event/:instanceId'
+    ) {
+      const { pluginId, event, instanceId } = request.params as {
+        pluginId: string;
+        event: string;
+        instanceId?: string;
+      };
+      const entry = declMap.get(`${pluginId}:${event}:${instanceId === undefined ? 'single' : 'multi'}`);
+      if (!entry) {
+        return sendEarlyFromPreParsing(reply, 404, { error: 'Webhook not found' }, payload);
+      }
+
+      const body = await readBoundedStream(reply, payload, maxBodyBytes, request.headers['content-length']);
+      request.rawBody = body;
+
+      const namespaceHeader = request.headers['x-kb-namespace'];
+      const namespaceId = (Array.isArray(namespaceHeader) ? namespaceHeader[0] : namespaceHeader) ?? '';
+      const context = ingress.get(request);
+      if (!context) {
+        throw new Error('Webhook ingress context is missing');
+      }
+
+      const authReq: WebhookAuthRequest = {
+        headers: request.headers as Record<string, string | string[] | undefined>,
+        rawBody: body,
+        namespaceId,
+        pluginId,
+        event: entry.decl.event,
+        instanceId,
+      };
+      const authBackend = entry.decl.auth.type === 'custom'
+        ? makeAuthBackend(namespaceId, pluginId)
+        : undefined;
+      const authResult = await verifyWebhookAuth(
+        entry.decl.auth,
+        authReq,
+        secretStore,
+        authBackend,
+        entry.pluginRoot,
+      );
+      if (!authResult.valid) {
+        await writeHistory(historyStore, request, entry, instanceId, context, {
+          type: 'rejected',
+          code: createErrorEnvelope('KB_AUTH_REQUIRED', {
+            details: { gatewayUrl: options.baseUrl ?? 'the configured Gateway URL' },
+          }).code,
+        });
+        return sendEarlyFromPreParsing(reply, 401, {
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+            details: { gatewayUrl: options.baseUrl ?? 'the configured Gateway URL' },
+            message: `Invalid or missing webhook authentication for "${pluginId}/${entry.decl.event}".`,
+            hint: 'Verify the webhook signing secret or authorization header configured for this endpoint.',
+            correlationId: String(request.id),
+          }),
+        }, payload);
+      }
+
+      verifiedDeclarations.set(request, { entry, namespaceId });
+      return Readable.from(body);
+    }
+
+    return payload;
+  });
 
   // ── Legacy plugin webhook handlers ──────────────────────────────────────────
   // Only register wildcard plugin routes when at least one plugin manifest
@@ -404,7 +567,7 @@ export async function registerWebhookRoutes(
           return reply.code(404).send({ error: 'Webhook not found' });
         }
 
-        return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId: undefined, secretStore, idempotencyStore, broker, logger, historyStore, ingress, gatewayUrl: options.baseUrl });
+        return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId: undefined, secretStore, idempotencyStore, broker, logger, historyStore, ingress, verifiedDeclarations, gatewayUrl: options.baseUrl });
       },
     );
 
@@ -417,7 +580,7 @@ export async function registerWebhookRoutes(
           return reply.code(404).send({ error: 'Webhook not found' });
         }
 
-        return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId, secretStore, idempotencyStore, broker, logger, historyStore, ingress, gatewayUrl: options.baseUrl });
+        return handleWebhook({ request, reply, entry, namespaceHeader: request.headers['x-kb-namespace'], instanceId, secretStore, idempotencyStore, broker, logger, historyStore, ingress, verifiedDeclarations, gatewayUrl: options.baseUrl });
       },
     );
   }
@@ -435,7 +598,8 @@ export async function registerWebhookRoutes(
         const correlationId = getHeaderCaseInsensitive(headers, 'x-correlation-id') || String(request.id);
         const context = ingress.get(request) ?? { webhookId: randomUUID(), startedAt: Date.now() };
 
-        const connection = await connectionLookup.getById(connectionId);
+        const preVerifiedConnection = verifiedConnections.get(request);
+        const connection = preVerifiedConnection ?? await connectionLookup.getById(connectionId);
         if (!connection || !connection.enabled) {
           const notFoundError = createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
             message: !connection
@@ -477,42 +641,44 @@ export async function registerWebhookRoutes(
             ? Buffer.alloc(0)
             : Buffer.from(typeof request.body === 'string' ? request.body : JSON.stringify(request.body)));
 
-        if (connection.maxBodyBytes !== undefined && rawBody.length > connection.maxBodyBytes) {
-          reply.header('connection', 'close');
-          await writeConnectionHistory(
-            historyStore,
-            logger,
-            context,
-            connection,
-            eventType,
-            correlationId,
-            { type: 'rejected', code: 'payload_too_large' },
-          );
-          return reply.code(413).send({ error: 'Request body is too large' });
-        }
+        if (!preVerifiedConnection) {
+          if (connection.maxBodyBytes !== undefined && rawBody.length > connection.maxBodyBytes) {
+            reply.header('connection', 'close');
+            await writeConnectionHistory(
+              historyStore,
+              logger,
+              context,
+              connection,
+              eventType,
+              correlationId,
+              { type: 'rejected', code: 'payload_too_large' },
+            );
+            return reply.code(413).send({ error: 'Request body is too large' });
+          }
 
-        if (!verifyConnectionAuth(connection, headers, rawBody)) {
-          logger.warn('Durable webhook auth rejected', { correlationId, connectionId });
-          await writeConnectionHistory(
-            historyStore,
-            logger,
-            context,
-            connection,
-            eventType,
-            correlationId,
-            { type: 'rejected', code: 'invalid_signature' },
-          );
-          const authError = createErrorEnvelope('KB_AUTH_REQUIRED', {
-            details: { gatewayUrl: options.baseUrl ?? 'the configured Gateway URL' },
-            message: `Invalid or missing webhook signature for connection "${connectionId}".`,
-            hint: `Verify the signing secret and "${connection.auth.header}" header match the active or grace-period secret configured for this connection.`,
-            correlationId,
-          });
-          return reply.code(401).send({
-            ok: false,
-            error: authError,
-            correlationId,
-          });
+          if (!verifyConnectionAuth(connection, headers, rawBody)) {
+            logger.warn('Durable webhook auth rejected', { correlationId, connectionId });
+            await writeConnectionHistory(
+              historyStore,
+              logger,
+              context,
+              connection,
+              eventType,
+              correlationId,
+              { type: 'rejected', code: 'invalid_signature' },
+            );
+            const authError = createErrorEnvelope('KB_AUTH_REQUIRED', {
+              details: { gatewayUrl: options.baseUrl ?? 'the configured Gateway URL' },
+              message: `Invalid or missing webhook signature for connection "${connectionId}".`,
+              hint: `Verify the signing secret and "${connection.auth.header}" header match the active or grace-period secret configured for this connection.`,
+              correlationId,
+            });
+            return reply.code(401).send({
+              ok: false,
+              error: authError,
+              correlationId,
+            });
+          }
         }
 
         const rateResource = `webhook:conn:${connectionId}`;
@@ -698,6 +864,7 @@ interface HandleWebhookArgs {
   logger: ILogger;
   historyStore: WebhookHistoryStore;
   ingress: WeakMap<FastifyRequest, { webhookId: string; startedAt: number }>;
+  verifiedDeclarations: WeakMap<FastifyRequest, { entry: DeclEntry; namespaceId: string }>;
   gatewayUrl?: string;
 }
 
@@ -713,6 +880,7 @@ async function handleWebhook({
   logger,
   historyStore,
   ingress,
+  verifiedDeclarations,
   gatewayUrl,
 }: HandleWebhookArgs): Promise<unknown> {
   const { pluginId, decl, pluginRoot, manifest } = entry;
@@ -728,44 +896,42 @@ async function handleWebhook({
   let acquired: Awaited<ReturnType<IResourceBroker['tryAcquire']>> | undefined;
 
   try {
-    // Verify the manifest-selected auth strategy before challenge, namespace
-    // checks, rate limiting, deduplication, or plugin handler dispatch.
-    // rawBody is set by the preParsing hook for hmac/custom auth types.
-    // Fallback: re-serialize from parsed body for secret auth (no raw body needed).
-    // Use empty Buffer for null/undefined body to avoid JSON.stringify artifacts
-    // that would break HMAC verification (e.g. stringify(null) = "null").
-    const rawBody: Buffer = request.rawBody
-      ?? (request.body == null
-        ? Buffer.alloc(0)
-        : Buffer.from(typeof request.body === 'string' ? request.body : JSON.stringify(request.body)));
+    // Authentication runs in preParsing on raw bytes before JSON.parse.
+    // Keep this fallback only for direct/bypassed invocations where preParsing did not run.
+    if (!verifiedDeclarations.has(request)) {
+      const rawBody: Buffer = request.rawBody
+        ?? (request.body == null
+          ? Buffer.alloc(0)
+          : Buffer.from(typeof request.body === 'string' ? request.body : JSON.stringify(request.body)));
 
-    const authReq: WebhookAuthRequest = {
-      headers: request.headers as Record<string, string | string[] | undefined>,
-      rawBody,
-      namespaceId,
-      pluginId,
-      event: decl.event,
-      instanceId,
-    };
+      const authReq: WebhookAuthRequest = {
+        headers: request.headers as Record<string, string | string[] | undefined>,
+        rawBody,
+        namespaceId,
+        pluginId,
+        event: decl.event,
+        instanceId,
+      };
 
-    const authBackend = decl.auth.type === 'custom'
-      ? makeAuthBackend(namespaceId, pluginId)
-      : undefined;
+      const authBackend = decl.auth.type === 'custom'
+        ? makeAuthBackend(namespaceId, pluginId)
+        : undefined;
 
-    const authResult = await verifyWebhookAuth(decl.auth, authReq, secretStore, authBackend, pluginRoot);
-    if (!authResult.valid) {
-      await writeHistory(historyStore, request, entry, instanceId, context, {
-        type: 'rejected', code: createErrorEnvelope('KB_AUTH_REQUIRED', { details: { gatewayUrl: gatewayUrl ?? 'the configured Gateway URL' } }).code,
-      });
-      return reply.code(401).send({
-        ok: false,
-        error: createErrorEnvelope('KB_AUTH_REQUIRED', {
-          details: { gatewayUrl: gatewayUrl ?? 'the configured Gateway URL' },
-          message: `Invalid or missing webhook authentication for "${pluginId}/${decl.event}".`,
-          hint: 'Verify the webhook signing secret or authorization header configured for this endpoint.',
-          correlationId: String(request.id),
-        }),
-      });
+      const authResult = await verifyWebhookAuth(decl.auth, authReq, secretStore, authBackend, pluginRoot);
+      if (!authResult.valid) {
+        await writeHistory(historyStore, request, entry, instanceId, context, {
+          type: 'rejected', code: createErrorEnvelope('KB_AUTH_REQUIRED', { details: { gatewayUrl: gatewayUrl ?? 'the configured Gateway URL' } }).code,
+        });
+        return reply.code(401).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+            details: { gatewayUrl: gatewayUrl ?? 'the configured Gateway URL' },
+            message: `Invalid or missing webhook authentication for "${pluginId}/${decl.event}".`,
+            hint: 'Verify the webhook signing secret or authorization header configured for this endpoint.',
+            correlationId: String(request.id),
+          }),
+        });
+      }
     }
 
     if (!namespaceId) {

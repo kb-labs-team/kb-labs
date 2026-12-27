@@ -227,6 +227,19 @@ describe('registerWebhookRoutes — secret auth', () => {
     expect(mockDispatcher.call).not.toHaveBeenCalled();
   });
 
+  // case: S-440.1
+  it('malformed JSON with wrong secret → 401 before JSON.parse', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: WEBHOOK_URL,
+      headers: { 'x-kb-namespace': NS, 'X-Webhook-Secret': 'wrong-secret', 'Content-Type': 'application/json' },
+      payload: '{broken',
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ error: { code: 'KB_AUTH_REQUIRED' } });
+    expect(mockDispatcher.call).not.toHaveBeenCalled();
+  });
+
   it('correct secret → 200 with result', async () => {
     const res = await app.inject({
       method: 'POST',
@@ -682,6 +695,21 @@ describe('registerWebhookRoutes — HMAC auth', () => {
       payload: tamperedBody,
     });
     expect(res.statusCode).toBe(401);
+  });
+
+  // case: S-440.1
+  it('malformed JSON missing required sha256= prefix → 401 before JSON.parse', async () => {
+    const malformed = '{broken';
+    const bareDigest = hmacSig(malformed, HMAC_SECRET, '');
+    const res = await app.inject({
+      method: 'POST',
+      url: WEBHOOK_URL,
+      headers: { 'x-kb-namespace': NS, 'x-hub-signature-256': bareDigest, 'Content-Type': 'application/json' },
+      payload: malformed,
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ error: { code: 'KB_AUTH_REQUIRED' } });
+    expect(mockDispatcher.call).not.toHaveBeenCalled();
   });
 });
 

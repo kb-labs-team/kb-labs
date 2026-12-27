@@ -161,6 +161,23 @@ describe('verifyWebhookAuth — hmac', () => {
     }, store);
     expect(result).toEqual({ valid: true });
   });
+
+  // case: S-440.1
+  it('rejects valid raw hex digest when configured prefix is omitted', async () => {
+    const bareDigest = hmacSig(rawBody, 'hmac-secret');
+    const result = await verifyWebhookAuth(authConfig, {
+      ...baseReq, rawBody, headers: { 'x-hub-signature-256': bareDigest },
+    }, store);
+    expect(result).toEqual({ valid: false, reason: 'invalid hmac signature' });
+  });
+
+  // case: S-440.1
+  it('rejects header containing only the configured prefix with an empty digest', async () => {
+    const result = await verifyWebhookAuth(authConfig, {
+      ...baseReq, rawBody, headers: { 'x-hub-signature-256': 'sha256=' },
+    }, store);
+    expect(result).toEqual({ valid: false, reason: 'invalid hmac signature' });
+  });
 });
 
 describe('verifyWebhookAuth — custom', () => {
