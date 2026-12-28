@@ -581,14 +581,14 @@ export async function initPlatform(
   // This prevents duplicate adapter instances across CLI and service startup.
   platform.logger.debug(`initPlatform isInitialized=${platform.isInitialized} pid=${process.pid}`);
 
-  if (platform.isInitialized) {
-    platform.logger.debug(`initPlatform returning existing platform pid=${process.pid}`);
-    return platform;
-  }
-
   if (activeInitPromise) {
     platform.logger.debug(`initPlatform awaiting in-flight initialization pid=${process.pid}`);
     return activeInitPromise;
+  }
+
+  if (platform.isInitialized) {
+    platform.logger.debug(`initPlatform returning existing platform pid=${process.pid}`);
+    return platform;
   }
 
   const runInit = async (): Promise<PlatformContainer> => {
@@ -1420,9 +1420,6 @@ export async function initPlatform(
       });
     }
 
-    // Mark platform initialized only after full assembly has succeeded.
-    platform.markInitialized();
-
     platform.logger.debug('initPlatform platform initialization complete');
 
     await platform.emitLifecyclePhase('ready', {
@@ -1433,6 +1430,9 @@ export async function initPlatform(
         pid: process.pid,
       },
     });
+
+    // Mark platform initialized only after full assembly and ready hooks have succeeded.
+    platform.markInitialized();
 
     return platform;
   } catch (error) {

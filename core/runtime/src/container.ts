@@ -140,6 +140,8 @@ export interface PlatformLifecycleHooks {
  */
 export class PlatformContainer {
   private adapters = new Map<string, unknown>();
+  private ownedResources: Array<{ id: string; resource: object }> = [];
+  private ownedResourceSet = new Set<object>();
   private lifecycleHooks = new Map<string, PlatformLifecycleHooks>();
   private initialized = false;
   private assembled = false;
@@ -183,7 +185,20 @@ export class PlatformContainer {
   setAdapter<K extends keyof CoreAdapterTypes>(key: K, instance: CoreAdapterTypes[K]): void;
   setAdapter<T = unknown>(key: string, instance: T): void;
   setAdapter(key: string, instance: unknown): void {
+    this.trackOwnedResource(key, instance);
     this.adapters.set(key, key === 'eventBus' && instance ? withTransientEventBus(instance as IEventBus) : instance);
+  }
+
+  private trackOwnedResource(id: string, resource: unknown): void {
+    if (!resource || (typeof resource !== 'object' && typeof resource !== 'function')) {
+      return;
+    }
+    const obj = resource as object;
+    if (this.ownedResourceSet.has(obj)) {
+      return;
+    }
+    this.ownedResourceSet.add(obj);
+    this.ownedResources.push({ id, resource: obj });
   }
 
   /**
@@ -695,6 +710,7 @@ export class PlatformContainer {
    */
   initResourceBroker(broker: IResourceBroker): void {
     this._resourceBroker = broker;
+    this.trackOwnedResource('resourceBroker', broker);
   }
 
   /**
@@ -823,6 +839,8 @@ export class PlatformContainer {
    */
   reset(): void {
     this.adapters.clear();
+    this.ownedResources = [];
+    this.ownedResourceSet.clear();
     // Re-seed bootstrap logger — same reasoning as the constructor.
     this.adapters.set('logger', new ConsoleLogger());
     this.lifecycleHooks.clear();
@@ -943,11 +961,25 @@ export class PlatformContainer {
       }
     }
 
-    // Gracefully close adapters in reverse load order so dependents are closed before dependencies.
-    const adaptersInReverseLoadOrder = Array.from(this.adapters.entries()).reverse();
-    for (const [adapterId, adapter] of adaptersInReverseLoadOrder) {
+    // Gracefully close adapters and any raw owned resources (e.g., unwrapped eventBus,
+    // raw vectorStore replaced by governance/analytics wrappers, resourceBroker) in
+    // reverse registration order, deduplicated by object identity.
+    const teardownCandidates: Array<{ id: string; resource: unknown }> = [
+      ...Array.from(this.adapters.entries()).reverse().map(([id, resource]) => ({ id, resource })),
+      ...[...this.ownedResources].reverse().map(({ id, resource }) => ({ id, resource })),
+    ];
+    const closedObjects = new Set<object>();
+
+    for (const { id: adapterId, resource: adapter } of teardownCandidates) {
       if (!adapter || adapter === this._executionBackend) {
         continue;
+      }
+      if (typeof adapter === 'object' || typeof adapter === 'function') {
+        const obj = adapter as object;
+        if (closedObjects.has(obj)) {
+          continue;
+        }
+        closedObjects.add(obj);
       }
 
       const candidate = adapter as {

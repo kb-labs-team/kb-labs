@@ -25,7 +25,7 @@
  * ```
  */
 
-import type { IEmbeddings } from '@kb-labs/core-platform';
+import type { EmbeddingUsageResult, IEmbeddings } from '@kb-labs/core-platform';
 import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
 
@@ -71,6 +71,14 @@ export class EmbeddingsProxy extends RemoteAdapter<IEmbeddings> implements IEmbe
    */
   async embedBatch(texts: string[]): Promise<number[][]> {
     return (await this.callRemote('embedBatch', [texts])) as number[][];
+  }
+
+  async embedWithUsage(text: string): Promise<EmbeddingUsageResult> {
+    return (await this.callRemote('embedWithUsage', [text])) as EmbeddingUsageResult;
+  }
+
+  async embedBatchWithUsage(texts: string[]): Promise<EmbeddingUsageResult> {
+    return (await this.callRemote('embedBatchWithUsage', [texts])) as EmbeddingUsageResult;
   }
 
   /**
