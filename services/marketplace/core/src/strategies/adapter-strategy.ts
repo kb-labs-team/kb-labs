@@ -14,7 +14,7 @@ import type {
 } from '@kb-labs/marketplace-contracts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { loadAdapterManifestStatic } from '../marketplace-service.js';
+import { collectAdapterLookupIds, loadAdapterManifestStatic } from '../marketplace-service.js';
 
 async function declaresAdapterManifestField(packageRoot: string): Promise<boolean> {
   try {
@@ -118,27 +118,14 @@ export class AdapterStrategy implements EntityKindStrategy {
     service: MarketplaceServiceAPI,
     ctx: ScopeContext,
   ): Promise<void> {
-    const lookupIds = new Set<string>([packageId]);
-    const entry = await service.getEntry(ctx, packageId).catch(() => null);
-    if (entry && 'package' in entry && typeof entry.package === 'string' && entry.package.trim()) {
-      lookupIds.add(entry.package.trim());
-    }
-    if (entry) {
-      const rawPath = entry.source === 'local'
+    const entry = await service.getEntry(ctx, packageId);
+    const rawPath = entry
+      ? (entry.source === 'local'
         ? ('link' in entry && typeof entry.link === 'string' ? entry.link : undefined)
-        : ('resolvedPath' in entry && typeof entry.resolvedPath === 'string' ? entry.resolvedPath : undefined);
-      if (rawPath) {
-        try {
-          const pkgRaw = await fs.readFile(path.join(path.resolve(this.platformRoot, rawPath), 'package.json'), 'utf-8');
-          const pkg = JSON.parse(pkgRaw) as { name?: unknown };
-          if (typeof pkg.name === 'string' && pkg.name.trim()) {
-            lookupIds.add(pkg.name.trim());
-          }
-        } catch {
-          // Ignore missing or unreadable package.json; lock identities are still checked.
-        }
-      }
-    }
+        : ('resolvedPath' in entry && typeof entry.resolvedPath === 'string' ? entry.resolvedPath : undefined))
+      : undefined;
+    const packageRoot = rawPath ? path.resolve(this.platformRoot, rawPath) : undefined;
+    const { ids: lookupIds, packageJsonAccessDenied } = await collectAdapterLookupIds(packageId, entry, packageRoot);
     for (const candidateId of lookupIds) {
       const selectedSlot = await this.resolveSelectedAdapterSlot(candidateId);
       if (selectedSlot) {
@@ -146,6 +133,13 @@ export class AdapterStrategy implements EntityKindStrategy {
           details: { package: packageId, slot: selectedSlot },
         }));
       }
+    }
+    const hasPersistedPackage = Boolean(entry && 'package' in entry && typeof entry.package === 'string' && entry.package.trim());
+    if (packageJsonAccessDenied && !hasPersistedPackage) {
+      throw new AdapterManifestLoadError(
+        packageRoot ?? this.platformRoot,
+        'Cannot verify adapter package identity for slot protection while package.json is inaccessible.',
+      );
     }
     const installed = await service.list(ctx, { kind: 'adapter' });
     if (installed.length > 1) {

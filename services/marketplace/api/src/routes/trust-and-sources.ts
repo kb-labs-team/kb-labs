@@ -22,6 +22,7 @@ import {
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import type { RegistryCatalogPackage, ScopeContext } from '@kb-labs/marketplace-contracts';
+import { ScopeResolutionError } from '@kb-labs/marketplace-core';
 import {
   requireMarketplaceReadIdentity,
   requireMarketplaceTrustIdentity,
@@ -356,11 +357,23 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       list?: (ctx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
     };
     let installedEntry: Record<string, unknown> | null = null;
-    if (typeof svc.getEntry === 'function') {
-      installedEntry = await svc.getEntry(scopeCtx, body.id).catch(() => null);
-    } else if (typeof svc.list === 'function') {
-      const entries = await svc.list(scopeCtx).catch(() => []);
-      installedEntry = entries.find((item) => item.id === body.id) ?? null;
+    try {
+      if (typeof svc.getEntry === 'function') {
+        installedEntry = await svc.getEntry(scopeCtx, body.id);
+      } else if (typeof svc.list === 'function') {
+        const entries = await svc.list(scopeCtx);
+        installedEntry = entries.find((item) => item.id === body.id) ?? null;
+      }
+    } catch (err) {
+      if (!(err instanceof ScopeResolutionError && err.code === 'SCOPE_PROJECT_ROOT_MISSING')) {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+            details: { packageId: body.id },
+            message: 'Installed package inventory could not be read or validated.',
+          }),
+        });
+      }
     }
 
     let catalogPkg: RegistryCatalogPackage | null = null;

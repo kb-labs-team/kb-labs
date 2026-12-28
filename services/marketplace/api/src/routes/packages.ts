@@ -243,11 +243,15 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
     list?: (scopeCtx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
   };
   let entry: Record<string, unknown> | null = null;
-  if (typeof svc.getEntry === 'function') {
-    entry = await svc.getEntry(ctx, canonicalId).catch(() => null);
-  } else if (typeof svc.list === 'function') {
-    const entries = await svc.list(ctx).catch(() => []);
-    entry = entries.find((item) => item.id === canonicalId) ?? null;
+  try {
+    if (typeof svc.getEntry === 'function') {
+      entry = await svc.getEntry(ctx, canonicalId);
+    } else if (typeof svc.list === 'function') {
+      const entries = await svc.list(ctx);
+      entry = entries.find((item) => item.id === canonicalId) ?? null;
+    }
+  } catch {
+    return { status: 'unresolved', reason: 'Installed package inventory could not be read or validated.' };
   }
   if (!entry) {
     // Package is not installed in this scope — never trust caller-supplied currentPermissions.
@@ -307,7 +311,58 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
       if (discovered.kind === 'failed') {
         return { status: 'unresolved', reason: 'Installed plugin manifest could not be loaded or validated.' };
       }
-      // Not a V3 plugin package (e.g. legacy manifest.json / package.json / adapter metadata): check contained JSON fallbacks.
+      // Not a V3 plugin package: prioritize explicit adapter declarations over legacy manifest.json.
+      const kbAdapterJson = await readContainedJsonSafe(resolvedRoot, 'kb.adapter.json');
+      if (kbAdapterJson.status === 'invalid') {
+        return { status: 'unresolved', reason: 'Installed kb.adapter.json could not be read safely.' };
+      }
+      const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
+      if (pkgJson.status === 'invalid') {
+        return { status: 'unresolved', reason: 'Installed package.json could not be read safely.' };
+      }
+      const kbLabs = pkgJson.status === 'present' && pkgJson.data.kbLabs && typeof pkgJson.data.kbLabs === 'object'
+        ? (pkgJson.data.kbLabs as Record<string, unknown>)
+        : undefined;
+      const kb = pkgJson.status === 'present' && pkgJson.data.kb && typeof pkgJson.data.kb === 'object'
+        ? (pkgJson.data.kb as Record<string, unknown>)
+        : undefined;
+      const adapterField = kb && typeof kb.adapter === 'object' && kb.adapter !== null
+        ? (kb.adapter as Record<string, unknown>)
+        : undefined;
+      const hasExplicitAdapterDeclaration = kbAdapterJson.status === 'present'
+        || kbLabs?.adapterManifest !== undefined
+        || kb?.adapterManifest !== undefined
+        || (typeof adapterField?.manifest === 'string' && adapterField.manifest.length > 0);
+
+      if (hasExplicitAdapterDeclaration) {
+        let adapterManifest: Record<string, unknown> | null = null;
+        try {
+          adapterManifest = await loadAdapterManifestStatic(resolvedRoot, canonicalId);
+        } catch (err) {
+          if (err instanceof AdapterManifestLoadError) {
+            return { status: 'unresolved', reason: 'Installed adapter manifest could not be loaded.' };
+          }
+          throw err;
+        }
+        if (!adapterManifest) {
+          return { status: 'unresolved', reason: 'Declared adapter manifest could not be loaded.' };
+        }
+        if ('permissions' in adapterManifest && adapterManifest.permissions !== undefined) {
+          return { status: 'resolved', permissions: adapterManifest.permissions };
+        }
+        if (kbLabs && kbLabs.permissions !== undefined) {
+          return { status: 'resolved', permissions: kbLabs.permissions };
+        }
+        if (kb && kb.permissions !== undefined) {
+          return { status: 'resolved', permissions: kb.permissions };
+        }
+        if (pkgJson.status === 'present' && pkgJson.data.permissions !== undefined) {
+          return { status: 'resolved', permissions: pkgJson.data.permissions };
+        }
+        return { status: 'resolved', permissions: [] };
+      }
+
+      // Legacy fallback when no explicit adapter declaration exists.
       const manifestJson = await readContainedJsonSafe(resolvedRoot, 'manifest.json');
       if (manifestJson.status === 'invalid') {
         return { status: 'unresolved', reason: 'Installed manifest.json could not be read safely.' };
@@ -321,16 +376,10 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
       }
       const hasLegacyManifestIdentity = manifestJson.status === 'present'
         && ('id' in manifestJson.data || 'schema' in manifestJson.data);
-      const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
-      if (pkgJson.status === 'invalid') {
-        return { status: 'unresolved', reason: 'Installed package.json could not be read safely.' };
-      }
       if (pkgJson.status === 'present') {
-        const kbLabs = pkgJson.data.kbLabs && typeof pkgJson.data.kbLabs === 'object' ? (pkgJson.data.kbLabs as Record<string, unknown>) : undefined;
         if (kbLabs && kbLabs.permissions !== undefined) {
           return { status: 'resolved', permissions: kbLabs.permissions };
         }
-        const kb = pkgJson.data.kb && typeof pkgJson.data.kb === 'object' ? (pkgJson.data.kb as Record<string, unknown>) : undefined;
         if (kb && kb.permissions !== undefined) {
           return { status: 'resolved', permissions: kb.permissions };
         }
@@ -353,12 +402,6 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
               ? adapterManifest.permissions
               : [],
           };
-        }
-        const adapterField = kb && typeof kb.adapter === 'object' && kb.adapter !== null
-          ? (kb.adapter as Record<string, unknown>)
-          : undefined;
-        if (typeof adapterField?.manifest === 'string' && adapterField.manifest.length > 0) {
-          return { status: 'unresolved', reason: 'Declared adapter manifest could not be loaded.' };
         }
       }
       if (hasLegacyManifestIdentity) {

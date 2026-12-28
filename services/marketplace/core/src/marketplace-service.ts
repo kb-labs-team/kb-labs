@@ -1361,18 +1361,21 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         : [primaryKind];
 
     const integrity = await computeIntegrity(realAbsPath);
+    const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(realAbsPath) : null);
+    const canonicalId = resolvedId ?? id;
 
     const entry = createMarketplaceEntry({
       version,
       integrity,
       resolvedPath: outsideScope ? realAbsPath : relativeToRoot(realScopeRoot, realAbsPath),
       source: 'local',
+      ...(primaryKind === 'adapter' && typeof id === 'string' && VALID_NPM_PACKAGE_NAME.test(id)
+        ? { package: id }
+        : {}),
       primaryKind,
       provides,
     });
 
-    const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(realAbsPath) : null);
-    const canonicalId = resolvedId ?? id;
     await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
     await this.cacheManifest(scopeRoot, canonicalId, realAbsPath, primaryKind, integrity, manifest, ctx.scope, lockPath);
 
@@ -1730,11 +1733,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
       const isAdapter = next.primaryKind === 'adapter' || filter?.kind === 'adapter' || detectedKind === 'adapter';
       if (isAdapter) {
-        const lookupIds = new Set<string>([entry.id]);
-        if ('package' in entry && typeof entry.package === 'string' && entry.package.trim()) {
-          lookupIds.add(entry.package);
-        }
-        const activeSlots = await this.getAdapterSlots(Array.from(lookupIds));
+        const { ids: lookupIds } = await collectAdapterLookupIds(entry.id, entry, packageRoot);
+        const activeSlots = await this.getAdapterSlots(lookupIds);
         const metadata = await extractAdapterMetadata(packageRoot, entry.id, activeSlots);
         next = {
           ...next,
@@ -1988,6 +1988,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       const adapters = (lock.adapters ??= {});
       adapters[resolvedId] = {
         source: 'platform',
+        ...(VALID_NPM_PACKAGE_NAME.test(pkgName) ? { package: pkgName } : {}),
         version: pkgVersion,
         integrity,
         resolvedPath: createInstallOwnedRelativePath(resolvedPath, scopeRoot),
@@ -2224,7 +2225,34 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const ADAPTER_STATIC_MANIFEST_FILES = ['kb.adapter.json', 'manifest.json'] as const;
+const VALID_NPM_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+
+export async function collectAdapterLookupIds(
+  entryId: string,
+  entry: { package?: unknown } | null | undefined,
+  packageRoot: string | undefined,
+): Promise<{ ids: string[]; packageJsonAccessDenied: boolean }> {
+  const lookupIds = new Set<string>([entryId]);
+  if (entry && typeof entry.package === 'string' && entry.package.trim()) {
+    lookupIds.add(entry.package.trim());
+  }
+  let packageJsonAccessDenied = false;
+  if (packageRoot) {
+    try {
+      const pkgRaw = await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8');
+      const pkg = JSON.parse(pkgRaw) as { name?: unknown };
+      if (typeof pkg.name === 'string' && pkg.name.trim()) {
+        lookupIds.add(pkg.name.trim());
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EACCES' || code === 'EPERM') {
+        packageJsonAccessDenied = true;
+      }
+    }
+  }
+  return { ids: Array.from(lookupIds), packageJsonAccessDenied };
+}
 
 class StaticLiteralParseError extends Error {
   constructor(message: string) {
@@ -3248,26 +3276,25 @@ export async function loadAdapterManifestStatic(
   try {
     const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
 
-    for (const filename of ADAPTER_STATIC_MANIFEST_FILES) {
-      const filePath = await resolveContainedFile(packageRoot, resolvedRoot, filename);
-      if (!filePath) { continue; }
-      const parsed = await readJsonFileIfPresent(filePath);
-      if (isAdapterManifest(parsed)) {
-        return parsed;
-      }
+    // 1. Explicit kb.adapter.json is authoritative.
+    const explicitAdapterJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'kb.adapter.json');
+    if (explicitAdapterJsonPath) {
+      const parsed = await readJsonFileIfPresent(explicitAdapterJsonPath);
+      return isAdapterManifest(parsed) ? parsed : null;
     }
 
+    // 2. Explicit package.json declarations take precedence over legacy manifest.json / dist/index.js.
     let declaredManifestPath: string | undefined;
     const packageJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
     const pkg = packageJsonPath ? await readJsonFileIfPresent(packageJsonPath) : undefined;
     if (isPlainRecord(pkg)) {
       const kbLabs = isPlainRecord(pkg.kbLabs) ? pkg.kbLabs : undefined;
-      if (kbLabs && isAdapterManifest(kbLabs.adapterManifest)) {
-        return kbLabs.adapterManifest;
+      if (kbLabs && kbLabs.adapterManifest !== undefined) {
+        return isAdapterManifest(kbLabs.adapterManifest) ? kbLabs.adapterManifest : null;
       }
       const kb = isPlainRecord(pkg.kb) ? pkg.kb : undefined;
-      if (kb && isAdapterManifest(kb.adapterManifest)) {
-        return kb.adapterManifest;
+      if (kb && kb.adapterManifest !== undefined) {
+        return isAdapterManifest(kb.adapterManifest) ? kb.adapterManifest : null;
       }
       const adapterField = kb && isPlainRecord(kb.adapter) ? kb.adapter : undefined;
       if (adapterField && typeof adapterField.manifest === 'string' && adapterField.manifest.length > 0) {
@@ -3275,6 +3302,7 @@ export async function loadAdapterManifestStatic(
       }
     }
 
+    // 3. When kb.adapter.manifest is explicitly declared, inspect ONLY that file (never fall back).
     const candidatePaths: string[] = [];
     if (declaredManifestPath) {
       const realManifest = await resolveContainedFile(packageRoot, resolvedRoot, declaredManifestPath);
@@ -3282,6 +3310,17 @@ export async function loadAdapterManifestStatic(
         candidatePaths.push(realManifest);
       }
     } else {
+      // 4. Legacy implicit fallbacks only when no explicit adapter declaration exists.
+      const legacyManifestPath = await resolveContainedFile(packageRoot, resolvedRoot, 'manifest.json');
+      if (legacyManifestPath) {
+        const parsed = await readJsonFileIfPresent(legacyManifestPath);
+        if (
+          isAdapterManifest(parsed)
+          && (typeof parsed.schema !== 'string' || parsed.schema.startsWith('kb.adapter/'))
+        ) {
+          return parsed;
+        }
+      }
       const realIndex = await resolveContainedFile(packageRoot, resolvedRoot, path.join('dist', 'index.js'));
       if (realIndex) {
         candidatePaths.push(realIndex);

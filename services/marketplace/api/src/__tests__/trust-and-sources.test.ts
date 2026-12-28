@@ -1618,4 +1618,108 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       await app.close();
     }
   });
+
+  // case: S-433.4
+  it('prioritizes declared adapter manifests over identity-only manifest.json and rejects invalid marketplace.lock on /trust/grant', async () => {
+    const adapterDir = path.join(root, 'plugins', 'analytics-sqlite');
+    mkdirSync(path.join(adapterDir, 'dist'), { recursive: true });
+    const adapterPerms = { env: { read: ['ANALYTICS_KEY'] } };
+    writeFileSync(path.join(adapterDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/adapters-analytics-sqlite',
+      version: '1.0.0',
+      kb: { adapter: { manifest: './dist/adapter.json' } },
+    }));
+    writeFileSync(path.join(adapterDir, 'manifest.json'), JSON.stringify({
+      id: 'analytics-sqlite',
+      version: '1.0.0',
+    }));
+    writeFileSync(path.join(adapterDir, 'dist', 'adapter.json'), JSON.stringify({
+      schema: 'kb.adapter/1',
+      id: 'analytics-sqlite',
+      permissions: adapterPerms,
+    }));
+
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {},
+      adapters: {
+        'analytics-sqlite': {
+          source: 'local',
+          link: './plugins/analytics-sqlite',
+          package: '@kb-labs/adapters-analytics-sqlite',
+          enabled: true,
+        },
+      },
+    }));
+
+    const app = await buildApp();
+    try {
+      const wrongEmpty = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'analytics-sqlite',
+          kind: 'adapter',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/analytics-sqlite',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(wrongEmpty.statusCode).toBe(409);
+      expect(wrongEmpty.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const correctGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'analytics-sqlite',
+          kind: 'adapter',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/analytics-sqlite',
+          source: 'local',
+          permissions: adapterPerms,
+          isLinked: true,
+        },
+      });
+      expect(correctGrant.statusCode).toBe(200);
+      expect(correctGrant.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(adapterPerms),
+      );
+
+      // Invalid marketplace.lock must return 409 rather than classifying the package as not-installed.
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/2',
+        plugins: {},
+      }));
+      const invalidLockRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'some-tool',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'c'.repeat(64),
+          source: 'local',
+          permissions: { shell: true },
+        },
+      });
+      expect(invalidLockRes.statusCode).toBe(409);
+      expect(invalidLockRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      expect(invalidLockRes.json().error.message).toBe('Installed package inventory could not be read or validated.');
+    } finally {
+      await app.close();
+    }
+  });
 });

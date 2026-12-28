@@ -2194,6 +2194,79 @@ describe('MarketplaceService', () => {
         await fs.chmod(unreadableManifestPath, 0o644);
       }
     });
+
+    // case: S-220.13
+    it('persists local adapter package identity across link/sync for EACCES slot protection and fails closed for legacy entries without package', async () => {
+      const localAdapterDir = path.join(tmpDir, 'packages', 'analytics-sqlite');
+      await fs.mkdir(path.join(localAdapterDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(localAdapterDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-analytics-sqlite',
+        version: '2.0.0',
+        kb: { adapter: { manifest: './dist/manifest.json' } },
+      }));
+      await fs.writeFile(path.join(localAdapterDir, 'dist', 'manifest.json'), JSON.stringify({
+        schema: 'kb.adapter/1',
+        id: 'analytics-sqlite',
+        implements: 'analytics',
+      }));
+
+      const service = makeMarketplaceService({
+        platformRoot: tmpDir,
+        allowLocalPaths: true,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async (id) => id === '@kb-labs/adapters-analytics-sqlite' ? 'analytics' : null,
+      });
+
+      const linked = await service.link({ scope: 'platform' }, localAdapterDir);
+      expect(linked.id).toBe('analytics-sqlite');
+      const lockAfterLink = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterLink?.adapters?.['analytics-sqlite']).toMatchObject({
+        source: 'local',
+        package: '@kb-labs/adapters-analytics-sqlite',
+      });
+
+      // Even after the adapter directory becomes unreadable, activeSlots and uninstall slot guard persist.
+      await fs.chmod(localAdapterDir, 0o000);
+      try {
+        const listed = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+        expect(listed.find((item) => item.id === 'analytics-sqlite')?.adapterMeta?.activeSlots).toEqual(['analytics']);
+        await expect(service.uninstall({ scope: 'platform' }, ['analytics-sqlite']))
+          .rejects.toMatchObject({
+            envelope: {
+              code: 'KB_MARKETPLACE_ADAPTER_SELECTED',
+              details: { package: 'analytics-sqlite', slot: 'analytics' },
+            },
+          });
+      } finally {
+        await fs.chmod(localAdapterDir, 0o755);
+      }
+
+      // Legacy local adapter entry WITHOUT persisted `package` fails closed when package.json is inaccessible.
+      const legacyDir = path.join(tmpDir, 'packages', 'legacy-adapter');
+      await fs.mkdir(legacyDir, { recursive: true });
+      await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-legacy',
+        version: '1.0.0',
+      }));
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'legacy-adapter': {
+            source: 'local',
+            link: './packages/legacy-adapter',
+            enabled: true,
+          },
+        },
+      }));
+      await fs.chmod(legacyDir, 0o000);
+      try {
+        await expect(service.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+          .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      } finally {
+        await fs.chmod(legacyDir, 0o755);
+      }
+    });
   });
 
   // ── doctor ───────────────────────────────────────────────────────────
