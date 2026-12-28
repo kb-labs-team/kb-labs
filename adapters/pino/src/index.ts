@@ -42,6 +42,39 @@ export interface StreamingConfig {
   bufferMaxAge?: number;
 }
 
+const DEFAULT_REDACT_KEYS = new Set([
+  "password",
+  "token",
+  "apikey",
+  "secret",
+  "authorization",
+]);
+
+function redactMeta(
+  value: unknown,
+  seen = new WeakSet<object>(),
+  depth = 0,
+): unknown {
+  if (!value || typeof value !== "object" || depth > 6) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactMeta(item, seen, depth + 1));
+  }
+  const obj = value as Record<string, unknown>;
+  if (seen.has(obj)) {
+    return "[Circular]";
+  }
+  seen.add(obj);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    out[k] = DEFAULT_REDACT_KEYS.has(k.toLowerCase())
+      ? "[REDACTED]"
+      : redactMeta(v, seen, depth + 1);
+  }
+  return out;
+}
+
 const DEFAULT_REDACT_PATHS = [
   "password",
   "token",
@@ -256,49 +289,36 @@ export class PinoLoggerAdapter implements ILogger {
     return typeof source === "string" && source.length > 0 ? source : "unknown";
   }
 
-  info(message: string, meta?: Record<string, unknown>): void {
-    const logId = generateLogId();
-    const timestamp = Date.now();
-    const mergedMeta = this.mergeBindings(meta);
-
-    this.pino.info(meta ?? {}, message);
-
+  private emitToExtensions(
+    level: LogRecord["level"],
+    message: string,
+    mergedMeta: Record<string, unknown>,
+  ): void {
     const record: LogRecord = {
-      id: logId,
-      timestamp,
-      level: "info",
+      id: generateLogId(),
+      timestamp: Date.now(),
+      level,
       message,
-      fields: mergedMeta,
+      fields: redactMeta(mergedMeta) as Record<string, unknown>,
       source: this.sourceOf(mergedMeta),
     };
-
     this.logBuffer?.append(record);
     this.emitLog(record);
+  }
+
+  info(message: string, meta?: Record<string, unknown>): void {
+    const mergedMeta = this.mergeBindings(meta);
+    this.pino.info(meta ?? {}, message);
+    this.emitToExtensions("info", message, mergedMeta);
   }
 
   warn(message: string, meta?: Record<string, unknown>): void {
-    const logId = generateLogId();
-    const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
-
     this.pino.warn(meta ?? {}, message);
-
-    const record: LogRecord = {
-      id: logId,
-      timestamp,
-      level: "warn",
-      message,
-      fields: mergedMeta,
-      source: this.sourceOf(mergedMeta),
-    };
-
-    this.logBuffer?.append(record);
-    this.emitLog(record);
+    this.emitToExtensions("warn", message, mergedMeta);
   }
 
   error(message: string, error?: Error, meta?: Record<string, unknown>): void {
-    const logId = generateLogId();
-    const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
     const errorPayload = error
       ? {
@@ -309,28 +329,14 @@ export class PinoLoggerAdapter implements ILogger {
           },
         }
       : undefined;
-
     const pinoMeta = errorPayload ? { ...(meta ?? {}), ...errorPayload } : (meta ?? {});
     const enrichedMeta = errorPayload ? { ...mergedMeta, ...errorPayload } : mergedMeta;
 
     this.pino.error(pinoMeta, message);
-
-    const record: LogRecord = {
-      id: logId,
-      timestamp,
-      level: "error",
-      message,
-      fields: enrichedMeta,
-      source: this.sourceOf(mergedMeta),
-    };
-
-    this.logBuffer?.append(record);
-    this.emitLog(record);
+    this.emitToExtensions("error", message, enrichedMeta);
   }
 
   fatal(message: string, error?: Error, meta?: Record<string, unknown>): void {
-    const logId = generateLogId();
-    const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
     const errorPayload = error
       ? {
@@ -341,63 +347,23 @@ export class PinoLoggerAdapter implements ILogger {
           },
         }
       : undefined;
-
     const pinoMeta = errorPayload ? { ...(meta ?? {}), ...errorPayload } : (meta ?? {});
     const enrichedMeta = errorPayload ? { ...mergedMeta, ...errorPayload } : mergedMeta;
 
     this.pino.fatal(pinoMeta, message);
-
-    const record: LogRecord = {
-      id: logId,
-      timestamp,
-      level: "fatal",
-      message,
-      fields: enrichedMeta,
-      source: this.sourceOf(mergedMeta),
-    };
-
-    this.logBuffer?.append(record);
-    this.emitLog(record);
+    this.emitToExtensions("fatal", message, enrichedMeta);
   }
 
   debug(message: string, meta?: Record<string, unknown>): void {
-    const logId = generateLogId();
-    const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
-
     this.pino.debug(meta ?? {}, message);
-
-    const record: LogRecord = {
-      id: logId,
-      timestamp,
-      level: "debug",
-      message,
-      fields: mergedMeta,
-      source: this.sourceOf(mergedMeta),
-    };
-
-    this.logBuffer?.append(record);
-    this.emitLog(record);
+    this.emitToExtensions("debug", message, mergedMeta);
   }
 
   trace(message: string, meta?: Record<string, unknown>): void {
-    const logId = generateLogId();
-    const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
-
     this.pino.trace(meta ?? {}, message);
-
-    const record: LogRecord = {
-      id: logId,
-      timestamp,
-      level: "trace",
-      message,
-      fields: mergedMeta,
-      source: this.sourceOf(mergedMeta),
-    };
-
-    this.logBuffer?.append(record);
-    this.emitLog(record);
+    this.emitToExtensions("trace", message, mergedMeta);
   }
 
   child(bindings: Record<string, unknown>): ILogger {

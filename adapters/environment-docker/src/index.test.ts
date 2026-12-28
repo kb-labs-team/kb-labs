@@ -457,5 +457,32 @@ describe('DockerEnvironmentAdapter', () => {
         executionPolicy: { mounts: [], environment: {} },
       })).rejects.toThrow('No reservation found');
     });
+
+    it('drains >128 KiB of stderr before ready without stalling startup', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'docker-stderr-drain-'));
+      const dockerBinary = join(directory, 'docker');
+      writeFileSync(
+        dockerBinary,
+        `#!/usr/bin/env node\nprocess.stderr.write('e'.repeat(192 * 1024), () => { process.stdout.write('ready\\n'); });\nsetTimeout(() => process.exit(0), 2000);\n`,
+      );
+      chmodSync(dockerBinary, 0o755);
+      const execDocker = vi.fn(async ([command]: string[]) => (command === 'ps' ? '' : 'ok'));
+      const adapter = new DockerEnvironmentAdapter({
+        dockerBinary,
+        execDocker,
+        startupTimeoutMs: 2000,
+      });
+
+      try {
+        const { environmentId } = await adapter.reserve({ runId: 'stderr-drain' });
+        await expect(adapter.start(environmentId, {
+          workspacePath: '/repo',
+          executionPolicy: { mounts: [], environment: {} },
+        })).resolves.toMatchObject({ environmentId });
+      } finally {
+        await adapter.dispose();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 5000);
   });
 });

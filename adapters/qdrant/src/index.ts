@@ -585,6 +585,12 @@ export class QdrantVectorStore implements IVectorStore {
       offset = response.next_page_offset;
     } while (offset !== undefined && offset !== null);
 
+    if (results.length >= this.queryMaxResults && offset !== undefined && offset !== null) {
+      console.warn(
+        `[adapters-qdrant] query() truncated at queryMaxResults=${this.queryMaxResults} for collection "${collection}"`,
+      );
+    }
+
     return results;
   }
 

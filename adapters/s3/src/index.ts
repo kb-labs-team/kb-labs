@@ -249,7 +249,10 @@ export class S3StorageAdapter implements IStorage {
       );
       return true;
     } catch (err: unknown) {
-      if (isConditionalConflictError(err)) {
+      if (isPreconditionFailedError(err)) {
+        return false;
+      }
+      if (isConcurrentConflictError(err) && (await this.exists(path))) {
         return false;
       }
       throw err;
@@ -389,9 +392,9 @@ export class S3StorageAdapter implements IStorage {
 }
 
 /**
- * Check if an S3 error indicates a conditional write conflict (object already exists).
+ * Check if an S3 error is an explicit HTTP 412 / PreconditionFailed.
  */
-function isConditionalConflictError(err: unknown): boolean {
+function isPreconditionFailedError(err: unknown): boolean {
   if (!err || typeof err !== "object") {return false;}
   const typed = err as {
     name?: string;
@@ -402,7 +405,23 @@ function isConditionalConflictError(err: unknown): boolean {
   return (
     status === 412 ||
     typed.name === "PreconditionFailed" ||
-    typed.Code === "PreconditionFailed" ||
+    typed.Code === "PreconditionFailed"
+  );
+}
+
+/**
+ * Check if an S3 error is an HTTP 409 / ConditionalRequestConflict (verify existence before returning false).
+ */
+function isConcurrentConflictError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {return false;}
+  const typed = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const status = typed.$metadata?.httpStatusCode;
+  return (
+    status === 409 ||
     typed.name === "ConditionalRequestConflict" ||
     typed.Code === "ConditionalRequestConflict"
   );

@@ -229,4 +229,39 @@ describe('VibeProxy provider errors', () => {
     expect(manifest.capabilities?.streaming).toBe(true);
     expect(manifest.version).toBe('2.123.0');
   });
+
+  it('rejects chatWithTools() when accumulated block bytes exceed MAX_ACCUMULATED_STREAM_BYTES', async () => {
+    const adapter = new VibeProxyLLM({ model: 'fixture-model' });
+    const encoder = new TextEncoder();
+    const bigChunk = 'a'.repeat(3 * 1024 * 1024);
+    const frame = `event:content_block_delta\ndata:${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: bigChunk } })}\n\n`;
+    const frames = [
+      `event:content_block_start\ndata:${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`,
+      frame,
+      frame,
+      frame,
+      frame,
+      frame,
+      frame,
+      `event:message_stop\ndata:{"type":"message_stop"}\n\n`,
+    ];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of frames) {
+          controller.enqueue(encoder.encode(chunk));
+        }
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    await expect(
+      adapter.chatWithTools(
+        [{ role: 'user', content: 'big' }],
+        { tools: [], streamToolText: { toolName: 'noop', field: 'answer' }, onTextDelta: () => {} },
+      ),
+    ).rejects.toThrow(/accumulated size/i);
+  });
 });

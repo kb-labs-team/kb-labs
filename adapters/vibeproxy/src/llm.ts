@@ -42,6 +42,7 @@ export interface VibeProxyLLMConfig {
 /** Default max output tokens — avoids hitting the 4096 hardcoded limit mid-response. */
 const DEFAULT_MAX_TOKENS = 16_384;
 const MAX_SSE_PENDING_BYTES = 4 * 1024 * 1024;
+const MAX_ACCUMULATED_STREAM_BYTES = 16 * 1024 * 1024;
 
 /**
  * VibeProxy Messages API request format.
@@ -555,6 +556,7 @@ export class VibeProxyLLM implements ILLM {
       };
       let stopped = false;
       const blocks = new Map<number, { type: 'text' | 'tool_use'; text: string; id: string; name: string; json: string; emitted: string; input: unknown }>();
+      let accumulatedBytes = 0;
       const accept = (data: string) => {
         const event = this.parseSseJson<{
           type: string; index?: number;
@@ -587,11 +589,20 @@ export class VibeProxyLLM implements ILLM {
         if (!block) { return; }
         if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta' && block.type === 'text') {
           const text = event.delta.text ?? '';
+          accumulatedBytes += Buffer.byteLength(text, 'utf8');
+          if (accumulatedBytes > MAX_ACCUMULATED_STREAM_BYTES) {
+            throw new Error(`VibeProxy stream exceeded maximum accumulated size of ${MAX_ACCUMULATED_STREAM_BYTES} bytes.`);
+          }
           block.text += text;
           if (text) { options.onTextDelta?.(text); }
         }
         if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta' && block.type === 'tool_use') {
-          block.json += event.delta.partial_json ?? '';
+          const partial = event.delta.partial_json ?? '';
+          accumulatedBytes += Buffer.byteLength(partial, 'utf8');
+          if (accumulatedBytes > MAX_ACCUMULATED_STREAM_BYTES) {
+            throw new Error(`VibeProxy stream exceeded maximum accumulated size of ${MAX_ACCUMULATED_STREAM_BYTES} bytes.`);
+          }
+          block.json += partial;
           if (options.streamToolText && block.name === options.streamToolText.toolName) {
             const answer = partialToolText(block.json, options.streamToolText.field);
             if (answer.startsWith(block.emitted) && answer.length > block.emitted.length) {

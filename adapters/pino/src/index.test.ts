@@ -130,5 +130,28 @@ describe('PinoLoggerAdapter', () => {
     });
     expect(buffer.query({ level: 'not-a-level' as LogLevel })).toEqual([]);
   });
+
+  it('redacts sensitive fields in onLog extension records including nested objects', () => {
+    const logger = new PinoLoggerAdapter({ level: 'fatal' });
+    const received: Array<Record<string, unknown>> = [];
+    logger.onLog((record) => {
+      received.push(record.fields);
+    });
+
+    logger.info('auth attempt', {
+      apiKey: 'sk-secret',
+      token: 'tok-secret',
+      nested: { password: 'pw', safe: 'ok' },
+      authorization: 'Bearer abc',
+    });
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toEqual({
+      apiKey: '[REDACTED]',
+      token: '[REDACTED]',
+      nested: { password: '[REDACTED]', safe: 'ok' },
+      authorization: '[REDACTED]',
+    });
+  });
 });
 

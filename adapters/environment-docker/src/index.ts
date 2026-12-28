@@ -862,23 +862,27 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     };
     const onReady = () => {
       cleanupReadyListeners();
+      if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
+      child.stderr.pipe(diagnosticStream);
       resolveReady();
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       cleanupReadyListeners();
+      if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
+      diagnosticStream.end();
       rejectReady(new DockerRunExitedBeforeCreation(code, signal, diagnostics));
     };
     if (this.startupTimeoutMs > 0) {
       startupTimer = setTimeout(() => {
         cleanupReadyListeners();
+        if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
+        diagnosticStream.end();
         rejectReady(new Error(`Docker container startup timed out after ${this.startupTimeoutMs}ms`));
       }, this.startupTimeoutMs);
     }
     child.stdout.once('data', onReady);
     child.once('exit', onExit);
     child.stdout.pipe(readable);
-    if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
-    child.stderr.pipe(diagnosticStream);
     return { containerId, process: child, readable, diagnostics: diagnosticStream, completion, ready };
   }
 

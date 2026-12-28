@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   CreateBucketCommand,
 } from "@aws-sdk/client-s3";
 import { createAdapter, manifest } from "./index.js";
@@ -69,7 +70,7 @@ describe("S3StorageAdapter.writeIfNotExists", () => {
     for (const conflictError of conflictErrors) {
       vi.restoreAllMocks();
       vi.spyOn(S3Client.prototype, "send").mockImplementation(async (command: unknown) => {
-        if (command instanceof HeadBucketCommand) {
+        if (command instanceof HeadBucketCommand || command instanceof HeadObjectCommand) {
           return {};
         }
         throw conflictError;
@@ -282,5 +283,29 @@ describe("S3StorageAdapter hardening", () => {
     expect(manifest.configSchema?.accessKeyId).toMatchObject({ required: true, secret: true });
     expect(manifest.configSchema?.secretAccessKey).toMatchObject({ required: true, secret: true });
     expect(manifest.configSchema?.maxStreamBytes).toMatchObject({ type: "number", default: 67108864 });
+  });
+
+  it("verifies object existence on 409 ConditionalRequestConflict in writeIfNotExists()", async () => {
+    let existsResult = true;
+    vi.spyOn(S3Client.prototype, "send").mockImplementation(async (command: unknown) => {
+      if (command instanceof HeadBucketCommand) { return {}; }
+      if (command instanceof PutObjectCommand) {
+        throw Object.assign(new Error("conflict"), {
+          name: "ConditionalRequestConflict",
+          $metadata: { httpStatusCode: 409 },
+        });
+      }
+      if (command instanceof HeadObjectCommand) {
+        if (existsResult) { return {}; }
+        throw Object.assign(new Error("NotFound"), { name: "NotFound", $metadata: { httpStatusCode: 404 } });
+      }
+      return {};
+    });
+
+    const adapter = createAdapter(baseConfig);
+    await expect(adapter.writeIfNotExists("key.txt", "data")).resolves.toBe(false);
+
+    existsResult = false;
+    await expect(adapter.writeIfNotExists("key.txt", "data")).rejects.toThrow("conflict");
   });
 });

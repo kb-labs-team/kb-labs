@@ -193,4 +193,53 @@ describe('HttpServiceTransport hardening', () => {
       'Unknown service: api',
     );
   });
+
+  it('uses a separate pool for streams and does not double-apply offset after publishListenAddress()', async () => {
+    const server = await startServer((req, res) => {
+      if (req.url === '/stream') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.write('chunk-1\n');
+        // Keep open until client aborts or test finishes.
+        req.on('close', () => { res.end(); });
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    cleanups.push(server.close);
+
+    const parsed = new URL(server.url);
+    const transport = new HttpServiceTransport({
+      services: { api: { url: 'http://127.0.0.1:0' } },
+      offset: 100,
+    });
+    cleanups.push(() => transport.dispose());
+
+    await transport.publishListenAddress('api', {
+      host: parsed.hostname,
+      port: Number(parsed.port),
+    });
+
+    expect(transport.connectionInfo('api')).toEqual({
+      baseUrl: server.url,
+      socketPath: undefined,
+    });
+    expect(transport.listenAddress('api')).toEqual({
+      port: Number(parsed.port),
+    });
+
+    const controllers = Array.from({ length: 12 }, () => new AbortController());
+    const streams = await Promise.all(
+      controllers.map((c) => transport.stream('api', { path: '/stream', signal: c.signal })),
+    );
+    expect(streams).toHaveLength(12);
+
+    // Even with 12 open streams (> RPC pool size of 10), RPC calls succeed immediately.
+    const rpc = await transport.call('api', { path: '/ping' });
+    expect(rpc.ok).toBe(true);
+
+    for (const c of controllers) {
+      c.abort();
+    }
+  });
 });

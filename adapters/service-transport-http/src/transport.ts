@@ -18,6 +18,7 @@ interface ServiceEndpointConfig {
   socketPath?: string;
   timeoutMs?: number;
   bodyTimeoutMs?: number;
+  offsetApplied?: boolean;
 }
 
 export interface HttpServiceTransportConfig {
@@ -139,6 +140,7 @@ function assertResolvedSocketPath(socketPath: string, serviceId: string): void {
 
 export class HttpServiceTransport implements IServiceTransport {
   private readonly pools = new Map<string, Pool>();
+  private readonly streamPools = new Map<string, Pool>();
   private readonly services = new Map<string, ServiceEndpointConfig>();
   private readonly offset: number;
   private readonly maxResponseBytes: number;
@@ -162,11 +164,12 @@ export class HttpServiceTransport implements IServiceTransport {
       // Socket services route via socketPath; their url is a placeholder, so
       // the offset is harmlessly skipped. TCP services get the shifted url.
       const base = cloned.socketPath ? cloned.url : applyPortOffset(cloned.url, this.offset);
-      this.pools.set(id, new Pool(base, {
+      const poolOpts = {
         ...(cloned.socketPath ? { socketPath: cloned.socketPath } : {}),
-        connections: 10,
         pipelining: 0,
-      }));
+      };
+      this.pools.set(id, new Pool(base, { ...poolOpts, connections: 10 }));
+      this.streamPools.set(id, new Pool(base, { ...poolOpts, connections: 50 }));
     }
   }
 
@@ -175,20 +178,23 @@ export class HttpServiceTransport implements IServiceTransport {
     serviceId: string,
     address: { host: string; port: number },
   ): Promise<void> {
-    const previous = this.pools.get(serviceId);
+    const previousRpc = this.pools.get(serviceId);
+    const previousStream = this.streamPools.get(serviceId);
     const existing = this.services.get(serviceId);
     const authorityHost = address.host.includes(':') ? `[${address.host}]` : address.host;
     const nextConfig: ServiceEndpointConfig = {
       ...existing,
       url: `http://${authorityHost}:${address.port}`,
+      offsetApplied: true,
     };
     this.services.set(serviceId, nextConfig);
-    this.pools.set(serviceId, new Pool(nextConfig.url, {
+    const poolOpts = {
       ...(nextConfig.socketPath ? { socketPath: nextConfig.socketPath } : {}),
-      connections: 10,
       pipelining: 0,
-    }));
-    await previous?.close();
+    };
+    this.pools.set(serviceId, new Pool(nextConfig.url, { ...poolOpts, connections: 10 }));
+    this.streamPools.set(serviceId, new Pool(nextConfig.url, { ...poolOpts, connections: 50 }));
+    await Promise.allSettled([previousRpc?.close(), previousStream?.close()]);
   }
 
   connectionInfo(serviceId: string): ServiceConnectionInfo | undefined {
@@ -199,7 +205,7 @@ export class HttpServiceTransport implements IServiceTransport {
     if (svc.socketPath) {
       assertResolvedSocketPath(svc.socketPath, serviceId);
     }
-    const baseUrl = svc.socketPath ? svc.url : applyPortOffset(svc.url, this.offset);
+    const baseUrl = svc.socketPath || svc.offsetApplied ? svc.url : applyPortOffset(svc.url, this.offset);
     return { baseUrl, socketPath: svc.socketPath };
   }
 
@@ -234,7 +240,8 @@ export class HttpServiceTransport implements IServiceTransport {
     // so the caller falls back to its default port.
     let port: number;
     try {
-      const u = new URL(applyPortOffset(svc.url, this.offset));
+      const rawUrl = svc.offsetApplied ? svc.url : applyPortOffset(svc.url, this.offset);
+      const u = new URL(rawUrl);
       if (!u.port) {
         return undefined;
       }
@@ -277,7 +284,7 @@ export class HttpServiceTransport implements IServiceTransport {
   }
 
   private async _request(serviceId: string, req: ServiceTransportRequest, isStream: boolean) {
-    const pool = this.pools.get(serviceId);
+    const pool = isStream ? this.streamPools.get(serviceId) : this.pools.get(serviceId);
     if (!pool) {
       throw new Error(`Unknown service: ${serviceId}`);
     }
@@ -319,10 +326,12 @@ export class HttpServiceTransport implements IServiceTransport {
 
   /** Drain and close all connection pools. */
   async destroy(): Promise<void> {
-    await Promise.allSettled(
-      Array.from(this.pools.values()).map(pool => pool.destroy()),
-    );
+    await Promise.allSettled([
+      ...Array.from(this.pools.values()).map(pool => pool.destroy()),
+      ...Array.from(this.streamPools.values()).map(pool => pool.destroy()),
+    ]);
     this.pools.clear();
+    this.streamPools.clear();
   }
 
   /** Alias for destroy(). */
