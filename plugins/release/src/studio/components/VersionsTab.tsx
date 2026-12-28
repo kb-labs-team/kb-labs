@@ -42,6 +42,9 @@ import type {
   VersionsSyncRequest,
   VersionsSyncResponse,
 } from '../../contracts/index.js';
+import type {
+  ReleaseSettingsResponse,
+} from '../../contracts/schema/settings.schema.js';
 import {
   canPromoteVersion,
   computeBrowserPromoteDigest,
@@ -52,6 +55,7 @@ import {
   channelSemanticVariant,
   formatArtifactLabels,
   formatVersionDisplay,
+  resolveLatestChannelRecord,
   smokeSemanticVariant,
 } from './release-ui-logic';
 
@@ -84,6 +88,11 @@ export function VersionsTab() {
     refetch: refetchRuns,
   } = useData<ReleaseRunsListResponse>('/v1/plugins/release/runs?limit=20');
 
+  const { data: settingsData } = useData<ReleaseSettingsResponse>(
+    '/v1/plugins/release/settings',
+    { retry: false, staleTime: 60_000 },
+  );
+
   const { mutateAsync: syncVersions } = useMutateData<VersionsSyncRequest, VersionsSyncResponse>(
     '/v1/plugins/release/versions/sync',
     'POST',
@@ -108,19 +117,22 @@ export function VersionsTab() {
   const openPromoteModal = React.useCallback((record: PublishedVersionRecord) => {
     setPromoteTarget(record);
     setPromoteChannel(record.channel === 'candidate' ? 'canary' : 'stable');
-    const matchingCandidateRun = (runsData?.runs ?? []).find(
-      (r) =>
-        r.workflow === 'Release — build immutable candidate' &&
-        r.version === record.version &&
-        r.conclusion === 'success' &&
-        Boolean(r.candidateId),
-    );
+    const configuredCandidateWf = settingsData?.settings?.candidateWorkflow?.trim().toLowerCase();
+    const matchingCandidateRun = (runsData?.runs ?? []).find((r) => {
+      if (r.version !== record.version || r.conclusion !== 'success' || !r.candidateId) {
+        return false;
+      }
+      if (configuredCandidateWf) {
+        return r.workflow.toLowerCase().includes(configuredCandidateWf);
+      }
+      return /candidate|build/i.test(r.workflow);
+    });
     setCandidateRunId(matchingCandidateRun?.runId ?? '');
     setCandidateId(matchingCandidateRun?.candidateId ?? '');
     setCommitSha(record.commitSha && record.commitSha.length === 40 ? record.commitSha : '');
     setExpectedDigest('');
     setApprovedBy('');
-  }, [runsData?.runs]);
+  }, [runsData?.runs, settingsData?.settings?.candidateWorkflow]);
 
   // Support deep-link from Release Reading Drawer (`?tab=versions&promote=<version>`)
   React.useEffect(() => {
@@ -244,6 +256,12 @@ export function VersionsTab() {
   const filteredVersions = filterVersionsByChannel(allVersions, channelFilter);
   const stableChannel = versionsData?.channels?.find((c) => c.channel === 'stable');
   const canaryChannel = versionsData?.channels?.find((c) => c.channel === 'canary');
+  const stableRecord = resolveLatestChannelRecord(allVersions, versionsData?.channels, 'stable');
+  const canaryRecord = resolveLatestChannelRecord(allVersions, versionsData?.channels, 'canary');
+  const stableVersion = stableRecord?.version ?? stableChannel?.currentVersion;
+  const stableUpdatedAt = stableRecord?.publishedAt ?? stableChannel?.updatedAt;
+  const canaryVersion = canaryRecord?.version ?? canaryChannel?.currentVersion;
+  const canaryUpdatedAt = canaryRecord?.publishedAt ?? canaryChannel?.updatedAt;
   const runs = runsData?.runs ?? [];
 
   const versionColumns = [
@@ -394,19 +412,28 @@ export function VersionsTab() {
   return (
     <div className="kb-rel-stack">
       <div className="kb-rel-inline-meta">
-        <span className="kb-rel-approval-desc">
-          {versionsData?.syncedAt
-            ? t(
-                'versions.syncedMeta',
-                { time: formatRelativeTime(versionsData.syncedAt), source: versionsData.source },
-                `Synced ${formatRelativeTime(versionsData.syncedAt)} · ${versionsData.source}`,
-              )
-            : t(
-                'versions.neverSynced',
-                undefined,
-                'Not synced yet. Sync to pull npm, GitHub Releases, and Actions data.',
-              )}
-        </span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span className="kb-rel-approval-desc">
+            {t(
+              'versions.orientation',
+              undefined,
+              'Registry & GitHub snapshot across all tracks. See workspace history on Overview and run health on Reliability.',
+            )}
+          </span>
+          <span className="kb-rel-row-scope">
+            {versionsData?.syncedAt
+              ? t(
+                  'versions.syncedMeta',
+                  { time: formatRelativeTime(versionsData.syncedAt), source: versionsData.source },
+                  `Synced ${formatRelativeTime(versionsData.syncedAt)} · ${versionsData.source}`,
+                )
+              : t(
+                  'versions.neverSynced',
+                  undefined,
+                  'Not synced yet. Sync to pull npm, GitHub Releases, and Actions data.',
+                )}
+          </span>
+        </div>
         <UIButton loading={syncAction.isPending} onClick={() => void syncAction.run()}>
           {t('versions.sync', undefined, 'Sync')}
         </UIButton>
@@ -435,19 +462,23 @@ export function VersionsTab() {
           <div className="kb-rel-channel-top">
             <span className="kb-rel-channel-label">{t('versions.channel.stable', undefined, 'Stable')}</span>
             <UIStatusMark
-              tone={stableChannel?.currentVersion ? 'success' : 'default'}
-              label={stableChannel?.currentVersion
-                ? t('channels.status.live', undefined, 'Live')
+              tone={stableVersion ? (stableRecord?.smokeStatus === 'failed' ? 'error' : stableRecord?.smokeStatus === 'pending' ? 'warning' : 'success') : 'default'}
+              label={stableVersion
+                ? stableRecord?.smokeStatus === 'passed'
+                  ? t('channels.status.smokePassed', undefined, 'Healthy')
+                  : stableRecord?.smokeStatus === 'failed'
+                    ? t('channels.status.smokeFailed', undefined, 'Smoke failed')
+                    : t('channels.status.live', undefined, 'Live')
                 : t('channels.status.notPublished', undefined, 'Not published')}
-              muted={!stableChannel?.currentVersion}
+              muted={!stableVersion}
             />
           </div>
-          <div className={`kb-rel-channel-version${!stableChannel?.currentVersion ? ' kb-rel-channel-version--empty' : ''}`}>
-            {stableChannel?.currentVersion ? formatVersionDisplay(stableChannel.currentVersion) : '—'}
+          <div className={`kb-rel-channel-version${!stableVersion ? ' kb-rel-channel-version--empty' : ''}`} title={stableVersion ?? undefined}>
+            {stableVersion ? formatVersionDisplay(stableVersion) : '—'}
           </div>
-          {stableChannel?.updatedAt && (
+          {stableUpdatedAt && (
             <div className="kb-rel-channel-foot">
-              <UITimestamp value={stableChannel.updatedAt} mode="relative" />
+              <UITimestamp value={stableUpdatedAt} mode="relative" />
             </div>
           )}
         </div>
@@ -456,19 +487,25 @@ export function VersionsTab() {
           <div className="kb-rel-channel-top">
             <span className="kb-rel-channel-label">{t('versions.channel.canary', undefined, 'Canary')}</span>
             <UIStatusMark
-              tone={canaryChannel?.currentVersion ? 'info' : 'default'}
-              label={canaryChannel?.currentVersion
-                ? t('channels.status.live', undefined, 'Live')
+              tone={canaryVersion ? (canaryRecord?.smokeStatus === 'passed' ? 'success' : canaryRecord?.smokeStatus === 'failed' ? 'error' : 'info') : 'default'}
+              label={canaryVersion
+                ? canaryRecord?.smokeStatus === 'passed'
+                  ? t('channels.status.smokePassed', undefined, 'Healthy')
+                  : canaryRecord?.smokeStatus === 'failed'
+                    ? t('channels.status.smokeFailed', undefined, 'Smoke failed')
+                    : canaryRecord?.smokeStatus === 'pending'
+                      ? t('channels.status.pending', undefined, 'Pending')
+                      : t('channels.status.unknown', undefined, 'Unverified')
                 : t('channels.status.notPublished', undefined, 'Not published')}
-              muted={!canaryChannel?.currentVersion}
+              muted={!canaryVersion}
             />
           </div>
-          <div className={`kb-rel-channel-version${!canaryChannel?.currentVersion ? ' kb-rel-channel-version--empty' : ''}`}>
-            {canaryChannel?.currentVersion ? formatVersionDisplay(canaryChannel.currentVersion) : '—'}
+          <div className={`kb-rel-channel-version${!canaryVersion ? ' kb-rel-channel-version--empty' : ''}`} title={canaryVersion ?? undefined}>
+            {canaryVersion ? formatVersionDisplay(canaryVersion) : '—'}
           </div>
-          {canaryChannel?.updatedAt && (
+          {canaryUpdatedAt && (
             <div className="kb-rel-channel-foot">
-              <UITimestamp value={canaryChannel.updatedAt} mode="relative" />
+              <UITimestamp value={canaryUpdatedAt} mode="relative" />
             </div>
           )}
         </div>

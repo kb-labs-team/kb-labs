@@ -1,7 +1,7 @@
 /**
- * 6-step Unified Release Train Studio UI orchestrator:
- * 1. Scope & channel → 2. Artifact plan → 3. Changelog & Compatibility →
- * 4. Rehearsal → 5. Approval → 6. Live execution
+ * 3-step Unified Release Train Studio UI orchestrator:
+ * 1. Plan (scope & channel) → 2. Verify (dry run, tracks, changelog) →
+ * 3. Approve & Ship (approval, live run, rollback)
  */
 
 import * as React from 'react';
@@ -11,9 +11,9 @@ import {
   UISpace,
   UISteps,
   UITag,
-  UITypographyText,
   useAsyncAction,
   useData,
+  useMediaQuery,
   useMutateData,
   usePluginI18n,
   formatErrorMessage,
@@ -61,6 +61,7 @@ const DEFAULT_DRAFT: ScopeDraft = {
 
 export function ReleaseTrainStepper() {
   const { t } = usePluginI18n('@kb-labs/release');
+  const isNarrow = useMediaQuery('(max-width: 1024px)', false);
   const [searchParams, setSearchParams] = useSearchParams();
   const currentStep = resolveTrainStepIndex(searchParams.get('trainStep'));
   const persistedTrainId = React.useMemo(
@@ -79,6 +80,9 @@ export function ReleaseTrainStepper() {
   const [confirmedPlanSha256, setConfirmedPlanSha256] = React.useState<string | null>(null);
   const [lastApproval, setLastApproval] = React.useState<ReleaseTrainApproval | null>(null);
   const [lastRun, setLastRun] = React.useState<TrainRunResponse | null>(null);
+  const [showExecution, setShowExecution] = React.useState(
+    () => searchParams.get('trainStep') === 'execution',
+  );
 
   const { data: versionsData } = useData<VersionsListResponse>('/v1/plugins/release/versions');
   const currentStableVersion = React.useMemo(
@@ -169,6 +173,7 @@ export function ReleaseTrainStepper() {
       setConfirmedPlanSha256(null);
       setLastApproval(null);
       setLastRun(null);
+      setShowExecution(false);
       persistTrainId(newPlan.trainId);
       setCurrentStep(1);
     },
@@ -213,7 +218,8 @@ export function ReleaseTrainStepper() {
   const handleLoadTrainId = React.useCallback(
     (trainId: string) => {
       persistTrainId(trainId);
-      setCurrentStep(5);
+      setShowExecution(true);
+      setCurrentStep(2);
     },
     [persistTrainId, setCurrentStep],
   );
@@ -223,9 +229,10 @@ export function ReleaseTrainStepper() {
       setLastRun(result);
       setLastApproval(approval);
       setPlan(result.manifest);
+      setShowExecution(true);
       persistTrainId(result.trainId);
       void refetchStatus();
-      setCurrentStep(5);
+      setCurrentStep(2);
     },
     [persistTrainId, refetchStatus, setCurrentStep],
   );
@@ -236,6 +243,14 @@ export function ReleaseTrainStepper() {
     },
     [refetchStatus],
   );
+
+  const isStartedOrFinished =
+    statusData?.state === 'running' ||
+    statusData?.state === 'completed' ||
+    statusData?.state === 'promoted' ||
+    statusData?.state === 'failed' ||
+    statusData?.state === 'rolled-back';
+  const effectiveShowExecution = !plan || showExecution || isStartedOrFinished;
 
   const renderStepContent = () => {
     switch (currentStep) {
@@ -252,42 +267,93 @@ export function ReleaseTrainStepper() {
           />
         );
       case 1:
+        if (!plan) {
+          return (
+            <ArtifactPlanStep
+              plan={null}
+              liveCompat={null}
+              overrides={overrides}
+              resealing={resealAction.isPending}
+              resealError={resealAction.error ? formatErrorMessage(resealAction.error) : null}
+              onToggleBreaking={handleToggleBreaking}
+              onResetOverrides={handleResetOverrides}
+              onResealPlan={() => void resealAction.run()}
+              onGoToScope={() => setCurrentStep(0)}
+            />
+          );
+        }
         return (
-          <ArtifactPlanStep
-            plan={plan}
-            liveCompat={liveCompat}
-            overrides={overrides}
-            resealing={resealAction.isPending}
-            resealError={resealAction.error ? formatErrorMessage(resealAction.error) : null}
-            onToggleBreaking={handleToggleBreaking}
-            onResetOverrides={handleResetOverrides}
-            onResealPlan={() => void resealAction.run()}
-            onGoToScope={() => setCurrentStep(0)}
-          />
+          <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
+            <RehearsalStep
+              plan={plan}
+              dryRun={dryRun}
+              hasPendingOverrides={liveCompat?.hasPendingOverrides ?? false}
+              onDryRunComplete={setDryRun}
+              onGoToScope={() => setCurrentStep(0)}
+            />
+            <ArtifactPlanStep
+              plan={plan}
+              liveCompat={liveCompat}
+              overrides={overrides}
+              resealing={resealAction.isPending}
+              resealError={resealAction.error ? formatErrorMessage(resealAction.error) : null}
+              onToggleBreaking={handleToggleBreaking}
+              onResetOverrides={handleResetOverrides}
+              onResealPlan={() => void resealAction.run()}
+              onGoToScope={() => setCurrentStep(0)}
+            />
+            <ChangelogCompatStep
+              plan={plan}
+              liveCompat={liveCompat}
+              overrides={overrides}
+              changelog={changelog}
+              onChangelogLoaded={setChangelog}
+              onToggleBreaking={handleToggleBreaking}
+              onGoToScope={() => setCurrentStep(0)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <UIButton variant="primary" onClick={() => setCurrentStep(2)}>
+                {t('train.verify.continueToShip', undefined, 'Continue to Approve & Ship')}
+              </UIButton>
+            </div>
+          </UISpace>
         );
       case 2:
-        return (
-          <ChangelogCompatStep
-            plan={plan}
-            liveCompat={liveCompat}
-            overrides={overrides}
-            changelog={changelog}
-            onChangelogLoaded={setChangelog}
-            onToggleBreaking={handleToggleBreaking}
-            onGoToScope={() => setCurrentStep(0)}
-          />
-        );
-      case 3:
-        return (
-          <RehearsalStep
-            plan={plan}
-            dryRun={dryRun}
-            hasPendingOverrides={liveCompat?.hasPendingOverrides ?? false}
-            onDryRunComplete={setDryRun}
-            onGoToScope={() => setCurrentStep(0)}
-          />
-        );
-      case 4:
+        if (effectiveShowExecution) {
+          return (
+            <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
+              {plan && statusData?.state === 'planned' && (
+                <div>
+                  <UIButton
+                    variant="text"
+                    size="small"
+                    onClick={() => setShowExecution(false)}
+                  >
+                    ← {t('train.ship.backToApproval', undefined, 'Back to approval summary')}
+                  </UIButton>
+                </div>
+              )}
+              <ExecutionStep
+                activeTrainId={activeTrainId}
+                plan={plan}
+                status={statusData ?? null}
+                statusLoading={statusLoading}
+                statusError={statusError}
+                lastRun={lastRun}
+                lastApproval={lastApproval}
+                approvedBy={approvedBy}
+                executor="github"
+                onRefreshStatus={() => void refetchStatus()}
+                onRunUpdated={(res) => {
+                  setLastRun(res);
+                  setPlan(res.manifest);
+                }}
+                onRollbackComplete={handleRollbackComplete}
+                onGoToScope={() => setCurrentStep(0)}
+              />
+            </UISpace>
+          );
+        }
         return (
           <ApprovalStep
             plan={plan}
@@ -302,27 +368,6 @@ export function ReleaseTrainStepper() {
             onGoToScope={() => setCurrentStep(0)}
           />
         );
-      case 5:
-        return (
-          <ExecutionStep
-            activeTrainId={activeTrainId}
-            plan={plan}
-            status={statusData ?? null}
-            statusLoading={statusLoading}
-            statusError={statusError}
-            lastRun={lastRun}
-            lastApproval={lastApproval}
-            approvedBy={approvedBy}
-            executor="github"
-            onRefreshStatus={() => void refetchStatus()}
-            onRunUpdated={(res) => {
-              setLastRun(res);
-              setPlan(res.manifest);
-            }}
-            onRollbackComplete={handleRollbackComplete}
-            onGoToScope={() => setCurrentStep(0)}
-          />
-        );
       default:
         return null;
     }
@@ -332,9 +377,6 @@ export function ReleaseTrainStepper() {
     <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
       <div className={styles.header}>
         <UISpace wrap size={8}>
-          <UITypographyText strong className={styles.title}>
-            {t('train.title', undefined, 'Release Train')}
-          </UITypographyText>
           {activeTrainId && (
             <UITag variant="info">{activeTrainId}</UITag>
           )}
@@ -357,6 +399,7 @@ export function ReleaseTrainStepper() {
             <UIButton
               size="small"
               variant="link"
+              disabled={currentStep === 0 && !plan}
               onClick={() => setCurrentStep(currentStep + 1)}
             >
               {t('stepper.next', undefined, 'Next')}
@@ -365,15 +408,30 @@ export function ReleaseTrainStepper() {
         </UISpace>
       </div>
 
-      <UISteps
-        size="small"
-        current={currentStep}
-        onChange={(nextIndex) => setCurrentStep(nextIndex)}
-        items={TRAIN_STEPS.map((step) => ({
-          title: t(`train.steps.${step.key}.title`, undefined, step.title),
-          description: t(`train.steps.${step.key}.description`, undefined, step.description),
-        }))}
-      />
+      <div className="kb-rel-stepper-wrap">
+        <UISteps
+          size="small"
+          direction={isNarrow ? 'vertical' : 'horizontal'}
+          current={currentStep}
+          onChange={(nextIndex) => {
+            if (nextIndex === 1 && !plan) {
+              return;
+            }
+            if (nextIndex === 2 && !plan && !activeTrainId) {
+              return;
+            }
+            setCurrentStep(nextIndex);
+          }}
+          items={TRAIN_STEPS.map((step) => ({
+            title: t(`train.steps.${step.key}.title`, undefined, step.title),
+            description: isNarrow
+              ? t(`train.steps.${step.key}.description`, undefined, step.description)
+              : undefined,
+            disabled:
+              step.index === 1 ? !plan : step.index === 2 ? !plan && !activeTrainId : false,
+          }))}
+        />
+      </div>
 
       {renderStepContent()}
     </UISpace>

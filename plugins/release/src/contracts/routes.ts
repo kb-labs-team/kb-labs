@@ -125,6 +125,18 @@ export const RELEASE_ROUTES = {
   VERSION_SMOKE: '/versions/:version/smoke',
   /** GET /runs - List tracked GitHub Actions release runs */
   RUNS: '/runs',
+
+  // === Reliability Analytics ===
+  /** GET /reliability - Compute release reliability metrics & taxonomy */
+  RELIABILITY: '/reliability',
+  /** POST /reliability/sync - Sync local & GitHub Actions attempt-level execution ledger */
+  RELIABILITY_SYNC: '/reliability/sync',
+
+  // === Settings ===
+  /** GET / PUT /settings - Read or persist repo-agnostic release settings */
+  SETTINGS: '/settings',
+  /** POST /settings/discover-workflows - Discover GitHub Actions workflows with suggestions */
+  SETTINGS_DISCOVER_WORKFLOWS: '/settings/discover-workflows',
 } as const;
 
 /**
@@ -167,6 +179,10 @@ export const RELEASE_FULL_ROUTES = {
   VERSION_PROMOTE: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.VERSION_PROMOTE}`,
   VERSION_SMOKE: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.VERSION_SMOKE}`,
   RUNS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RUNS}`,
+  RELIABILITY: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RELIABILITY}`,
+  RELIABILITY_SYNC: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RELIABILITY_SYNC}`,
+  SETTINGS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.SETTINGS}`,
+  SETTINGS_DISCOVER_WORKFLOWS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.SETTINGS_DISCOVER_WORKFLOWS}`,
 } as const;
 
 /**

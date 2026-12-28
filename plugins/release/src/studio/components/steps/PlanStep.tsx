@@ -280,10 +280,17 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                 <>
                   {gitTimelineData.suggestedVersion && (
                     <UIAlert
-                      variant="success"
+                      variant="info"
                       className={styles.suggestedAlert}
                       message={
-                        <UISpace>
+                        <UISpace wrap>
+                          <UITypographyText type="secondary" className={styles.hintText}>
+                            {t(
+                              'plan.suggestedFromGit',
+                              undefined,
+                              'Git suggestion (saved plan below may differ):',
+                            )}
+                          </UITypographyText>
                           <UITypographyText strong>
                             {gitTimelineData.currentVersion || '0.0.0'} → {gitTimelineData.suggestedVersion}
                           </UITypographyText>

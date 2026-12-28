@@ -17,8 +17,8 @@ import type {
   TrainStatusResponse,
 } from '../../contracts/index.js';
 
-export type ReleasePageTab = 'overview' | 'versions' | 'prepare';
-export type TimelineChannelFilter = 'all' | 'stable' | 'canary' | 'other';
+export type ReleasePageTab = 'overview' | 'versions' | 'reliability' | 'prepare' | 'settings';
+export type TimelineChannelFilter = 'all' | 'stable' | 'canary' | 'rc' | 'candidate' | 'other';
 export type ReleaseCompatibility = 'compatible' | 'breaking-migration' | 'unknown';
 
 export type ChannelHealthTone = 'success' | 'warning' | 'error' | 'info' | 'default';
@@ -109,10 +109,56 @@ export function resolveReleaseTab(tabParam: string | null | undefined): ReleaseP
   if (tabParam === 'versions') {
     return 'versions';
   }
+  if (tabParam === 'reliability') {
+    return 'reliability';
+  }
   if (tabParam === 'prepare' || tabParam === 'flow') {
     return 'prepare';
   }
+  if (tabParam === 'settings') {
+    return 'settings';
+  }
   return 'overview';
+}
+
+export function resolveLatestChannelRecord(
+  versions: readonly PublishedVersionRecord[] | undefined,
+  channels: readonly ChannelPointerRecord[] | undefined,
+  channel: 'stable' | 'canary',
+): PublishedVersionRecord | undefined {
+  const list = versions ?? [];
+  const pointer = (channels ?? []).find((c) => c.channel === channel);
+  if (pointer) {
+    const matched = list.find(
+      (v) => normalizeVersionKey(v.version) === normalizeVersionKey(pointer.currentVersion),
+    );
+    if (matched) {
+      return matched;
+    }
+  }
+  const byChannel = list.filter((v) => v.channel === channel);
+  if (byChannel.length === 0) {
+    return undefined;
+  }
+  return [...byChannel].sort((a, b) => {
+    const ta = Date.parse(a.publishedAt || '') || 0;
+    const tb = Date.parse(b.publishedAt || '') || 0;
+    return tb - ta;
+  })[0];
+}
+
+export function formatHistoryRowLabel(
+  entry: Pick<ReleaseHistoryItem, 'id' | 'version' | 'stage'>,
+  unversionedFallback: string,
+): string {
+  if (entry.version) {
+    return formatVersionDisplay(entry.version);
+  }
+  const shortId = entry.id
+    .replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}-\d{2})-\d{2}Z$/i, '$1 $2')
+    .replace(/_/g, ' ')
+    .slice(0, 16);
+  return shortId ? `${unversionedFallback} · ${shortId}` : unversionedFallback;
 }
 
 export function formatArtifactLabels(
@@ -196,9 +242,7 @@ export function deriveChannelSlots(input: {
 
   // ── Production (stable) ────────────────────────────────────────────────────
   const stablePointer = channels.find((c) => c.channel === 'stable');
-  const stableVersionRecord = stablePointer
-    ? versions.find((v) => normalizeVersionKey(v.version) === normalizeVersionKey(stablePointer.currentVersion))
-    : versions.find((v) => v.channel === 'stable');
+  const stableVersionRecord = resolveLatestChannelRecord(versions, channels, 'stable');
   const stableHistory = history.find((r) => r.channel === 'stable');
 
   const productionSlot: ChannelSlot = (() => {
@@ -211,7 +255,7 @@ export function deriveChannelSlots(input: {
             ? 'error'
             : smoke === 'pending'
               ? 'warning'
-              : 'default';
+              : 'success';
       const statusKey: ChannelSlot['statusKey'] =
         smoke === 'passed'
           ? 'smokePassed'
@@ -282,9 +326,7 @@ export function deriveChannelSlots(input: {
 
   // ── Canary ─────────────────────────────────────────────────────────────────
   const canaryPointer = channels.find((c) => c.channel === 'canary');
-  const canaryVersionRecord = canaryPointer
-    ? versions.find((v) => normalizeVersionKey(v.version) === normalizeVersionKey(canaryPointer.currentVersion))
-    : versions.find((v) => v.channel === 'canary');
+  const canaryVersionRecord = resolveLatestChannelRecord(versions, channels, 'canary');
   const canaryHistory = history.find((r) => r.channel === 'canary');
 
   const canarySlot: ChannelSlot = (() => {
@@ -462,8 +504,13 @@ export function mergeTimelineEntries(
     }
   }
 
-  return history.map((entry) => {
-    const matched = entry.version ? byVersion.get(normalizeVersionKey(entry.version)) : undefined;
+  const matchedKeys = new Set<string>();
+  const fromHistory: TimelineEntry[] = history.map((entry) => {
+    const key = entry.version ? normalizeVersionKey(entry.version) : '';
+    const matched = key ? byVersion.get(key) : undefined;
+    if (matched && key) {
+      matchedKeys.add(key);
+    }
     return {
       ...entry,
       commitSha: matched?.commitSha,
@@ -477,6 +524,40 @@ export function mergeTimelineEntries(
       matchedVersion: matched,
     };
   });
+
+  const fromVersionsOnly: TimelineEntry[] = [];
+  for (const v of versions) {
+    const key = normalizeVersionKey(v.version);
+    if (!key || matchedKeys.has(key)) {
+      continue;
+    }
+    matchedKeys.add(key);
+    fromVersionsOnly.push({
+      id: `version-${v.version}`,
+      timestamp: v.publishedAt,
+      scope: v.scope || 'root',
+      version: v.version,
+      packages: [],
+      success: v.smokeStatus !== 'failed',
+      stage: 'completed',
+      channel: v.channel === 'rc' || v.channel === 'candidate' ? v.channel : v.channel,
+      commitSha: v.commitSha,
+      npmDistTag: v.npmDistTag,
+      workflowRunId: v.workflowRunId,
+      workflowRunUrl: v.workflowRunUrl,
+      githubReleaseUrl: v.githubReleaseUrl,
+      smokeStatus: v.smokeStatus,
+      smokeRunUrl: v.smokeRunUrl,
+      artifacts: formatArtifactLabels(v.artifacts),
+      matchedVersion: v,
+    } as TimelineEntry);
+  }
+
+  return [...fromHistory, ...fromVersionsOnly].sort((a, b) => {
+    const ta = Date.parse(a.timestamp || '') || 0;
+    const tb = Date.parse(b.timestamp || '') || 0;
+    return tb - ta;
+  });
 }
 
 export function filterTimelineEntries(
@@ -487,7 +568,13 @@ export function filterTimelineEntries(
     return entries;
   }
   if (filter === 'other') {
-    return entries.filter((e) => e.channel !== 'stable' && e.channel !== 'canary');
+    return entries.filter(
+      (e) =>
+        e.channel !== 'stable' &&
+        e.channel !== 'canary' &&
+        e.channel !== 'rc' &&
+        e.channel !== 'candidate',
+    );
   }
   return entries.filter((e) => e.channel === filter);
 }

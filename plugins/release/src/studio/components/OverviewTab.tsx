@@ -22,8 +22,9 @@ import {
   UIIcon,
   UIInput,
   UIKeyValueList,
+  UIModal,
   UISegmented,
-  UISkeleton,
+  UISpace,
   UIStatusMark,
   UITag,
   UITimestamp,
@@ -40,28 +41,44 @@ import type {
   GitTimelineResponse,
   HistoryChangelogResponse,
   HistoryResponse,
+  PublishedVersionRecord,
+  ReliabilityAnalyticsResponse,
+  ReleaseCiRunRecord,
+  ReleaseRunsListResponse,
   ReleaseScopeInfo,
   StatusResponse,
   TrainStatusResponse,
+  VersionPromoteRequest,
+  VersionPromoteResponse,
+  VersionSmokeRequest,
+  VersionSmokeResponse,
   VersionsListResponse,
 } from '../../contracts/index.js';
+import type { ReleaseSettingsResponse } from '../../contracts/schema/settings.schema.js';
 import { readPersistedTrainId } from './train/train-logic';
 import { ReleaseDetailDrawer } from './ReleaseDetailDrawer';
+import { resolveOverviewHealthSummary } from './reliability-logic';
+import {
+  canPromoteVersion,
+  computeBrowserPromoteDigest,
+} from './versions-logic';
 import {
   channelSemanticVariant,
   deriveChannelSlots,
   extractPendingApprovalBanner,
   filterTimelineEntries,
+  formatHistoryRowLabel,
   formatVersionDisplay,
   mergeTimelineEntries,
   parseChangelogGroups,
+  smokeSemanticVariant,
   type ChannelSlot,
   type PendingWorkflowApproval,
   type TimelineChannelFilter,
   type TimelineEntry,
 } from './release-ui-logic';
 
-const DEFAULT_VISIBLE_RELEASES = 6;
+const DEFAULT_VISIBLE_RELEASES = 8;
 const INLINE_PREVIEW_COUNT = 2;
 
 interface PendingApprovalsApiResponse {
@@ -80,9 +97,11 @@ interface OverviewTabProps {
   scope: ReleaseScopeInfo | undefined;
   selectedScope: string;
   scopesLoading?: boolean;
+  syncVersion?: number;
   onPrepareRelease: () => void;
   onOpenTrainApproval: (trainId: string) => void;
-  onOpenPromote: (version: string) => void;
+  onViewReliability: () => void;
+  onBannerActive?: (active: boolean) => void;
 }
 
 function ReleaseInlinePreview({
@@ -93,10 +112,10 @@ function ReleaseInlinePreview({
   compact: boolean;
 }) {
   const { t } = usePluginI18n('@kb-labs/release');
-  const url =
-    entry.scope && entry.id
-      ? `/v1/plugins/release/history/${encodeURIComponent(entry.scope)}/${encodeURIComponent(entry.id)}/changelog`
-      : '';
+  const hasLocalHistory = Boolean(entry.scope && entry.id && !entry.id.startsWith('version-'));
+  const url = hasLocalHistory
+    ? `/v1/plugins/release/history/${encodeURIComponent(entry.scope)}/${encodeURIComponent(entry.id)}/changelog`
+    : '';
   const { data } = useData<HistoryChangelogResponse>(url, { enabled: Boolean(url), staleTime: 60_000 });
 
   const parsed = React.useMemo(() => parseChangelogGroups(data?.markdown), [data?.markdown]);
@@ -145,12 +164,14 @@ export function OverviewTab({
   scope,
   selectedScope,
   scopesLoading,
+  syncVersion = 0,
   onPrepareRelease,
   onOpenTrainApproval,
-  onOpenPromote,
+  onViewReliability,
+  onBannerActive,
 }: OverviewTabProps) {
   const { t } = usePluginI18n('@kb-labs/release');
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const projectId = useProjectScope();
   const isMobile = useMediaQuery(MEDIA_QUERIES.mobile, false);
 
@@ -159,6 +180,16 @@ export function OverviewTab({
   const [selectedEntry, setSelectedEntry] = React.useState<TimelineEntry | null>(null);
   const [rejectModalOpen, setRejectModalOpen] = React.useState(false);
   const [rejectComment, setRejectComment] = React.useState('');
+
+  // In-place Promote & Smoke controls for unified Releases feed
+  const [promoteTarget, setPromoteTarget] = React.useState<PublishedVersionRecord | null>(null);
+  const [promoteChannel, setPromoteChannel] = React.useState<'canary' | 'stable'>('stable');
+  const [candidateRunId, setCandidateRunId] = React.useState('');
+  const [candidateId, setCandidateId] = React.useState('');
+  const [commitSha, setCommitSha] = React.useState('');
+  const [expectedDigest, setExpectedDigest] = React.useState('');
+  const [approvedBy, setApprovedBy] = React.useState('');
+  const [smokingVersion, setSmokingVersion] = React.useState<string | null>(null);
 
   const workflowRunId = searchParams.get('runId')?.trim() ?? '';
   const activeTrainId = React.useMemo(() => readPersistedTrainId(searchParams), [searchParams]);
@@ -204,6 +235,169 @@ export function OverviewTab({
     '/v1/plugins/release/versions',
   );
 
+  const { data: runsData, refetch: refetchRuns } = useData<ReleaseRunsListResponse>(
+    '/v1/plugins/release/runs?limit=20',
+    { enabled: Boolean(promoteTarget), retry: false, staleTime: 60_000 },
+  );
+
+  const { data: settingsData } = useData<ReleaseSettingsResponse>(
+    '/v1/plugins/release/settings',
+    { enabled: Boolean(promoteTarget), retry: false, staleTime: 60_000 },
+  );
+
+  const { data: reliabilityData, refetch: refetchReliability } = useData<ReliabilityAnalyticsResponse>(
+    '/v1/plugins/release/reliability?window=30d&limit=1',
+    { retry: false, staleTime: 60_000 },
+  );
+
+  React.useEffect(() => {
+    if (syncVersion > 0) {
+      void Promise.all([
+        refetchVersions(),
+        refetchReliability(),
+        ...(promoteTarget ? [refetchRuns()] : []),
+        ...(selectedScope ? [refetchStatus(), refetchTimeline(), refetchHistory()] : []),
+      ]);
+    }
+  }, [syncVersion, selectedScope, promoteTarget, refetchVersions, refetchReliability, refetchRuns, refetchStatus, refetchTimeline, refetchHistory]);
+
+  const smokeUrl = smokingVersion
+    ? `/v1/plugins/release/versions/${encodeURIComponent(smokingVersion)}/smoke`
+    : '/v1/plugins/release/versions/_/smoke';
+  const { mutateAsync: triggerSmoke } = useMutateData<VersionSmokeRequest, VersionSmokeResponse>(
+    smokeUrl,
+    'POST',
+  );
+
+  const promoteUrl = promoteTarget
+    ? `/v1/plugins/release/versions/${encodeURIComponent(promoteTarget.version)}/promote`
+    : '/v1/plugins/release/versions/_/promote';
+  const { mutateAsync: promoteVersion } = useMutateData<VersionPromoteRequest, VersionPromoteResponse>(
+    promoteUrl,
+    'POST',
+  );
+
+  const openPromoteModal = React.useCallback((record: PublishedVersionRecord) => {
+    setPromoteTarget(record);
+    setPromoteChannel(record.channel === 'candidate' ? 'canary' : 'stable');
+    const configuredCandidateWf = settingsData?.settings?.candidateWorkflow?.trim().toLowerCase();
+    const matchingCandidateRun = (runsData?.runs ?? []).find((r: ReleaseCiRunRecord) => {
+      if (r.version !== record.version || r.conclusion !== 'success' || !r.candidateId) {
+        return false;
+      }
+      if (configuredCandidateWf) {
+        return r.workflow.toLowerCase().includes(configuredCandidateWf);
+      }
+      return /candidate|build/i.test(r.workflow);
+    });
+    setCandidateRunId(matchingCandidateRun?.runId ?? '');
+    setCandidateId(matchingCandidateRun?.candidateId ?? '');
+    setCommitSha(record.commitSha && record.commitSha.length === 40 ? record.commitSha : '');
+    setExpectedDigest('');
+    setApprovedBy('');
+  }, [runsData?.runs, settingsData?.settings?.candidateWorkflow]);
+
+  React.useEffect(() => {
+    const promoteParam = searchParams.get('promote');
+    if (!promoteParam || !versionsData?.versions?.length) {
+      return;
+    }
+    const matched = versionsData.versions.find(
+      (v) => v.version === promoteParam && canPromoteVersion(v),
+    );
+    if (matched) {
+      openPromoteModal(matched);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('promote');
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [searchParams, versionsData?.versions, openPromoteModal, setSearchParams]);
+
+  const smokeAction = useAsyncAction(
+    async (version: string) => {
+      setSmokingVersion(version);
+      const res = await triggerSmoke({});
+      await refetchRuns();
+      return res;
+    },
+    {
+      errorMode: 'toast',
+      successMessage: (res) =>
+        t('versions.smokeSuccess', { version: res.version, runId: res.runId }, `Smoke check #${res.runId} queued for ${res.version}`),
+    },
+  );
+
+  const promoteAction = useAsyncAction(
+    async () => {
+      if (!promoteTarget) {
+        throw new Error('Select a version to promote.');
+      }
+      const digest = await computeBrowserPromoteDigest({
+        version: promoteTarget.version,
+        target: promoteChannel,
+        candidateRunId: candidateRunId.trim(),
+        candidateId: candidateId.trim(),
+        commit: commitSha.trim(),
+        expectedDigest: expectedDigest.trim(),
+      });
+      const res = await promoteVersion({
+        target: promoteChannel,
+        candidateRunId: candidateRunId.trim(),
+        candidateId: candidateId.trim(),
+        commit: commitSha.trim(),
+        expectedDigest: expectedDigest.trim(),
+        flow: 'platform',
+        approval: {
+          approvedBy: approvedBy.trim(),
+          approvedAt: new Date().toISOString(),
+          planSha256: digest,
+          commit: commitSha.trim(),
+          channel: promoteChannel,
+          versions: { platform: promoteTarget.version },
+          digest,
+        },
+      });
+      setPromoteTarget(null);
+      await refetchRuns();
+      return res;
+    },
+    {
+      errorMode: 'inline',
+      successMessage: (res) =>
+        t('versions.promoteSuccess', { version: res.version, runId: res.runId }, `Promotion #${res.runId} queued for ${res.version}`),
+    },
+  );
+
+  const smokeLabel = (status: PublishedVersionRecord['smokeStatus']) => {
+    const fallbacks: Record<PublishedVersionRecord['smokeStatus'], string> = {
+      passed: 'Passed',
+      failed: 'Failed',
+      pending: 'Pending',
+      unknown: 'Unverified',
+    };
+    return t(`versions.smoke.${status}`, undefined, fallbacks[status]);
+  };
+
+  const versionChannelLabel = (channel: PublishedVersionRecord['channel']) => {
+    const fallbacks: Record<PublishedVersionRecord['channel'], string> = {
+      stable: 'Stable',
+      canary: 'Canary',
+      rc: 'RC',
+      candidate: 'Candidate',
+    };
+    return t(`versions.channel.${channel}`, undefined, fallbacks[channel]);
+  };
+
+  const reliabilitySummary = React.useMemo(
+    () => resolveOverviewHealthSummary(reliabilityData),
+    [reliabilityData],
+  );
+
   const { data: activeTrainData, refetch: refetchTrain } = useData<TrainStatusResponse>(trainUrl, {
     enabled: Boolean(trainUrl),
     retry: false,
@@ -244,6 +438,10 @@ export function OverviewTab({
       }),
     [firstPendingWorkflowApproval, activeTrainData, statusData, timelineData],
   );
+
+  React.useEffect(() => {
+    onBannerActive?.(Boolean(pendingBanner));
+  }, [pendingBanner, onBannerActive]);
 
   const approveAction = useAsyncAction(
     async () => {
@@ -316,12 +514,71 @@ export function OverviewTab({
     ? filteredTimeline
     : filteredTimeline.slice(0, DEFAULT_VISIBLE_RELEASES);
 
+  const hasRcEntries = mergedTimeline.some((e) => e.channel === 'rc');
+  const hasCandidateEntries = mergedTimeline.some((e) => e.channel === 'candidate');
   const hasOtherChannelEntries = mergedTimeline.some(
-    (e) => e.channel !== 'stable' && e.channel !== 'canary',
+    (e) =>
+      e.channel !== 'stable' &&
+      e.channel !== 'canary' &&
+      e.channel !== 'rc' &&
+      e.channel !== 'candidate',
   );
 
-  if (scopesLoading && !selectedScope) {
-    return <UISkeleton active lines={6} />;
+  if (scopesLoading || (selectedScope && (statusLoading || timelineLoading || historyLoading) && !historyData && !statusData)) {
+    return (
+      <div className="kb-rel-stack" aria-busy="true" aria-label={t('common.loading', undefined, 'Loading')}>
+        <section className={`kb-rel-channels${isMobile ? ' kb-rel-channels--stacked' : ''}`}>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="kb-rel-channel-cell">
+              <div className="kb-rel-channel-top">
+                <span className="kb-rel-skel" style={{ width: 68, height: 12 }} />
+                <div className="kb-rel-skel-group" style={{ gap: 6 }}>
+                  <span className="kb-rel-skel kb-rel-skel--circle" style={{ width: 7, height: 7 }} />
+                  <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 52, height: 14 }} />
+                </div>
+              </div>
+              <span className="kb-rel-skel kb-rel-skel--mt" style={{ width: i === 1 ? '62%' : '46%', height: 24 }} />
+              <span className="kb-rel-skel kb-rel-skel--mt" style={{ width: i === 2 ? '58%' : '50%', height: 12 }} />
+            </div>
+          ))}
+        </section>
+
+        <div className="kb-rel-health-strip">
+          <div className="kb-rel-health-strip-main" style={{ gap: 12 }}>
+            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 112, height: 16 }} />
+            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 132, height: 16 }} />
+            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 84, height: 16 }} />
+          </div>
+          <span className="kb-rel-skel" style={{ width: 76, height: 14 }} />
+        </div>
+
+        <section className="kb-rel-surface">
+          <div className="kb-rel-surface-header">
+            <div className="kb-rel-surface-title-group">
+              <span className="kb-rel-skel" style={{ width: 124, height: 16 }} />
+              <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 64, height: 14 }} />
+            </div>
+            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 176, height: 26 }} />
+          </div>
+          {[0, 1, 2, 3, 4].map((row) => (
+            <div key={row} className="kb-rel-skel-row">
+              <div className="kb-rel-skel-group" style={{ flex: 1 }}>
+                <span className="kb-rel-skel kb-rel-skel--circle" style={{ width: 8, height: 8 }} />
+                <span className="kb-rel-skel" style={{ width: row % 2 === 0 ? 78 : 138, height: 15 }} />
+                <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 56, height: 20 }} />
+                {row < 2 && <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 42, height: 20 }} />}
+              </div>
+              {!isMobile && (
+                <div className="kb-rel-skel-group" style={{ gap: 10 }}>
+                  <span className="kb-rel-skel" style={{ width: 62, height: 13 }} />
+                  <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 78, height: 24 }} />
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      </div>
+    );
   }
 
   if (!selectedScope) {
@@ -332,10 +589,6 @@ export function OverviewTab({
         />
       </div>
     );
-  }
-
-  if ((statusLoading || timelineLoading || historyLoading) && !historyData && !statusData) {
-    return <UISkeleton active lines={7} />;
   }
 
   if (statusError && historyError) {
@@ -524,6 +777,12 @@ export function OverviewTab({
     { label: t('timeline.filter.all', undefined, 'All'), value: 'all' },
     { label: t('timeline.filter.stable', undefined, 'Stable'), value: 'stable' },
     { label: t('timeline.filter.canary', undefined, 'Canary'), value: 'canary' },
+    ...(hasRcEntries
+      ? [{ label: t('versions.channel.rc', undefined, 'RC'), value: 'rc' }]
+      : []),
+    ...(hasCandidateEntries
+      ? [{ label: t('versions.channel.candidate', undefined, 'Candidate'), value: 'candidate' }]
+      : []),
     ...(hasOtherChannelEntries
       ? [{ label: t('timeline.filter.other', undefined, 'Other'), value: 'other' }]
       : []),
@@ -653,7 +912,7 @@ export function OverviewTab({
 
             <div className="kb-rel-channel-foot">
               {slot.timestamp && <UITimestamp value={slot.timestamp} mode="relative" />}
-              {slot.timestamp && (slot.metaKey || slot.meta || slot.metaCount !== undefined) && (
+              {slot.timestamp && Boolean(renderChannelMeta(slot)) && (
                 <span className="kb-rel-dot-sep" aria-hidden="true">·</span>
               )}
               {renderChannelMeta(slot)}
@@ -661,6 +920,80 @@ export function OverviewTab({
           </div>
         ))}
       </section>
+
+      {/* Tier 2: 1-line calm reliability health strip (no composite score) */}
+      {reliabilitySummary && (
+        <div
+          className="kb-rel-health-strip"
+          role="region"
+          aria-label={t('page.tabs.reliability', undefined, 'Reliability')}
+        >
+          <div className="kb-rel-health-strip-main">
+            {reliabilitySummary.kind === 'degraded' ? (
+              <>
+                <UIStatusMark
+                  tone="warning"
+                  label={t('reliability.health.degraded', undefined, 'Storage unavailable')}
+                />
+                <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                <span className="kb-rel-health-strip-muted">
+                  {t('reliability.health.degradedHint', undefined, 'Reliability history requires documentDatabase')}
+                </span>
+              </>
+            ) : reliabilitySummary.kind === 'insufficient-data' ? (
+              <>
+                <UIStatusMark
+                  tone="default"
+                  muted
+                  label={t(
+                    'reliability.health.insufficient',
+                    { count: reliabilitySummary.sampleSize },
+                    `Insufficient data (n=${reliabilitySummary.sampleSize})`,
+                  )}
+                />
+                {reliabilitySummary.stale && (
+                  <>
+                    <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                    <span className="kb-rel-health-strip-muted">
+                      {t('reliability.health.stale', undefined, 'Stale')}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <UIStatusMark
+                  tone={reliabilitySummary.stale && reliabilitySummary.healthTone === 'success' ? 'warning' : reliabilitySummary.healthTone}
+                  label={t(
+                    'reliability.health.firstPass',
+                    { value: reliabilitySummary.firstPassText },
+                    `First-pass ${reliabilitySummary.firstPassText}`,
+                  )}
+                />
+                <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                <span>
+                  {t(
+                    'reliability.health.retryRecovery',
+                    { value: reliabilitySummary.retryRecoveryText },
+                    `Retry recovery ${reliabilitySummary.retryRecoveryText}`,
+                  )}
+                </span>
+                <span className="kb-rel-health-strip-sep" aria-hidden="true">·</span>
+                <span>
+                  {t(
+                    'reliability.health.rollbacks',
+                    { count: reliabilitySummary.rollbackCount },
+                    `Rollbacks ${reliabilitySummary.rollbackCount}`,
+                  )}
+                </span>
+              </>
+            )}
+          </div>
+          <UIButton variant="text" size="small" onClick={onViewReliability}>
+            {t('reliability.health.viewDetails', undefined, 'Reliability')} →
+          </UIButton>
+        </div>
+      )}
 
       {/* Tier 3: Continuous Release Timeline & Product Changelog Viewer */}
       <section className="kb-rel-surface" aria-label={t('timeline.title', undefined, 'Release history')}>
@@ -726,59 +1059,102 @@ export function OverviewTab({
           <>
             <div className="kb-rel-timeline-list">
               {visibleTimeline.map((entry, idx) => {
-                const versionText = entry.version
-                  ? formatVersionDisplay(entry.version)
-                  : t('timeline.unversioned', undefined, 'Release');
+                const versionText = formatHistoryRowLabel(
+                  entry,
+                  t('timeline.unversioned', undefined, 'Release'),
+                );
                 const showPreview = idx < INLINE_PREVIEW_COUNT;
 
                 return (
                   <div key={`${entry.scope}:${entry.id}`} className="kb-rel-row-wrap">
-                    <button
-                      type="button"
-                      className={`kb-rel-row${isMobile ? ' kb-rel-row--compact' : ''}`}
-                      onClick={() => setSelectedEntry(entry)}
-                    >
-                      <div className="kb-rel-row-primary">
-                        <UIStatusMark
-                          tone={entry.success ? 'success' : 'error'}
-                          ariaLabel={
-                            entry.success
-                              ? t('status.success', undefined, 'Published')
-                              : t('status.failed', undefined, 'Failed')
-                          }
-                        />
-                        <span className="kb-rel-row-version">{versionText}</span>
-                        {entry.channel && (
-                          <UITag variant={channelSemanticVariant(entry.channel)}>
-                            {entry.channel === 'stable'
-                              ? 'Stable'
-                              : entry.channel === 'canary'
-                                ? 'Canary'
-                                : entry.channel}
-                          </UITag>
-                        )}
-                        {!entry.success && (
-                          <UITag variant="error">
-                            {t('status.failed', undefined, 'Failed')}
-                          </UITag>
-                        )}
-                        {entry.scope !== selectedScope && (
-                          <span className="kb-rel-row-scope">{entry.scope}</span>
-                        )}
-                      </div>
-
-                      <div className="kb-rel-row-right">
-                        <span>
-                          {t(
-                            'timeline.packagesCount',
-                            { count: entry.packages.length },
-                            '{count, plural, =0 {0 packages} one {# package} other {# packages}}',
+                    <div className={`kb-rel-row-shell${isMobile ? ' kb-rel-row-shell--compact' : ''}`}>
+                      <button
+                        type="button"
+                        className={`kb-rel-row${isMobile ? ' kb-rel-row--compact' : ''}`}
+                        onClick={() => setSelectedEntry(entry)}
+                      >
+                        <div className="kb-rel-row-primary">
+                          <UIStatusMark
+                            tone={entry.success ? 'success' : 'error'}
+                            ariaLabel={
+                              entry.success
+                                ? t('status.success', undefined, 'Published')
+                                : t('status.failed', undefined, 'Failed')
+                            }
+                          />
+                          <span className="kb-rel-row-version">{versionText}</span>
+                          {entry.channel && (
+                            <UITag variant={channelSemanticVariant(entry.channel)}>
+                              {entry.channel === 'stable'
+                                ? 'Stable'
+                                : entry.channel === 'canary'
+                                  ? 'Canary'
+                                  : entry.channel === 'rc'
+                                    ? 'RC'
+                                    : entry.channel === 'candidate'
+                                      ? t('versions.channel.candidate', undefined, 'Candidate')
+                                      : entry.channel}
+                            </UITag>
                           )}
-                        </span>
-                        <UITimestamp value={entry.timestamp} mode="relative" />
-                        <UIIcon name="chevron-right" />
-                      </div>
-                    </button>
+                          {entry.smokeStatus && entry.smokeStatus !== 'unknown' && (
+                            <UITag variant={smokeSemanticVariant(entry.smokeStatus)}>
+                              {smokeLabel(entry.smokeStatus)}
+                            </UITag>
+                          )}
+                          {!entry.success && !entry.smokeStatus && (
+                            <UITag variant="error">
+                              {t('status.failed', undefined, 'Failed')}
+                            </UITag>
+                          )}
+                          {entry.artifacts.map((artifact) => (
+                            <UITag key={artifact} variant="default">{artifact}</UITag>
+                          ))}
+                          {entry.scope !== selectedScope && entry.packages.length > 0 && (
+                            <span className="kb-rel-row-scope">{entry.scope}</span>
+                          )}
+                        </div>
+
+                        <div className="kb-rel-row-right">
+                          {entry.packages.length > 0 && (
+                            <span>
+                              {t(
+                                'timeline.packagesCount',
+                                { count: entry.packages.length },
+                                '{count, plural, =0 {0 packages} one {# package} other {# packages}}',
+                              )}
+                            </span>
+                          )}
+                          <UITimestamp value={entry.timestamp} mode="relative" />
+                          <UIIcon name="chevron-right" />
+                        </div>
+                      </button>
+
+                      {entry.matchedVersion && (
+                        <div className="kb-rel-row-actions">
+                          <UIButton
+                            size="small"
+                            loading={smokeAction.isPending && smokingVersion === entry.matchedVersion.version}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void smokeAction.run(entry.matchedVersion!.version);
+                            }}
+                          >
+                            {t('versions.action.smoke', undefined, 'Run smoke')}
+                          </UIButton>
+                          {canPromoteVersion(entry.matchedVersion) && (
+                            <UIButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openPromoteModal(entry.matchedVersion!);
+                              }}
+                            >
+                              {t('versions.action.promote', undefined, 'Promote')}
+                            </UIButton>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
                     {showPreview && <ReleaseInlinePreview entry={entry} compact={isMobile} />}
                   </div>
@@ -847,10 +1223,92 @@ export function OverviewTab({
         open={Boolean(selectedEntry)}
         onClose={() => setSelectedEntry(null)}
         onPromoteVersion={(version) => {
+          const matched = versionsData?.versions?.find(
+            (v) => v.version === version && canPromoteVersion(v),
+          );
           setSelectedEntry(null);
-          onOpenPromote(version);
+          if (matched) {
+            openPromoteModal(matched);
+          }
         }}
       />
+
+      {/* Promote Version Modal */}
+      <UIModal
+        open={Boolean(promoteTarget)}
+        title={t(
+          'versions.promote.modalTitle',
+          { version: promoteTarget?.version ?? '', channel: versionChannelLabel(promoteChannel) },
+          `Promote ${promoteTarget?.version ?? ''} to ${versionChannelLabel(promoteChannel)}?`,
+        )}
+        onCancel={() => setPromoteTarget(null)}
+        onOk={() => void promoteAction.run()}
+        confirmLoading={promoteAction.isPending}
+        okText={t(
+          'versions.promote.confirmAction',
+          { channel: versionChannelLabel(promoteChannel) },
+          `Promote to ${versionChannelLabel(promoteChannel)}`,
+        )}
+        cancelText={t('common.cancel', undefined, 'Cancel')}
+      >
+        <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
+          {promoteAction.error && (
+            <UIAlert variant="error" showIcon message={formatErrorMessage(promoteAction.error)} />
+          )}
+          <UIField
+            label={t('versions.promote.targetChannel', undefined, 'Target channel')}
+            hint={t(
+              'versions.promote.targetChannelHint',
+              undefined,
+              'Canary publishes to the prerelease channel. Stable updates production.',
+            )}
+          >
+            <UISegmented
+              value={promoteChannel}
+              onChange={(val) => setPromoteChannel(val as 'canary' | 'stable')}
+              options={[
+                { label: t('versions.channel.canary', undefined, 'Canary'), value: 'canary' },
+                { label: t('versions.channel.stable', undefined, 'Stable'), value: 'stable' },
+              ]}
+            />
+          </UIField>
+          <UIField label={t('versions.promote.candidateRunId', undefined, 'Candidate build run ID')}>
+            <UIInput
+              value={candidateRunId}
+              onChange={setCandidateRunId}
+              placeholder={t('versions.promote.candidateRunIdPlaceholder', undefined, 'e.g. 123456789')}
+            />
+          </UIField>
+          <UIField label={t('versions.promote.candidateId', undefined, 'Candidate ID')}>
+            <UIInput
+              value={candidateId}
+              onChange={setCandidateId}
+              placeholder={t('versions.promote.candidateIdPlaceholder', undefined, 'e.g. candidate-1.2.0-abc123')}
+            />
+          </UIField>
+          <UIField label={t('versions.promote.commit', undefined, 'Commit SHA (40 chars)')}>
+            <UIInput
+              value={commitSha}
+              onChange={setCommitSha}
+              placeholder={t('versions.promote.commitPlaceholder', undefined, 'Full 40-character commit SHA')}
+            />
+          </UIField>
+          <UIField label={t('versions.promote.digest', undefined, 'Bundle SHA-256 digest')}>
+            <UIInput
+              value={expectedDigest}
+              onChange={setExpectedDigest}
+              placeholder={t('versions.promote.digestPlaceholder', undefined, '64-character hex SHA-256')}
+            />
+          </UIField>
+          <UIField label={t('versions.promote.approvedBy', undefined, 'Approved by')}>
+            <UIInput
+              value={approvedBy}
+              onChange={setApprovedBy}
+              placeholder={t('versions.promote.approvedByPlaceholder', undefined, 'e.g. alex@company.com')}
+            />
+          </UIField>
+        </UISpace>
+      </UIModal>
 
       {/* Reject Workflow Approval Modal */}
       <UIConfirmModal
