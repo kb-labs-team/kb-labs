@@ -3230,36 +3230,12 @@ export async function loadContainedPluginManifest(
   }
 
   let declaredField: string | undefined;
-  const rawPkgPath = path.join(resolvedRoot, 'package.json');
-  let pkgExists = false;
-  try {
-    await fs.lstat(rawPkgPath);
-    pkgExists = true;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      return { kind: 'failed' };
-    }
+  const pkgResult = await readContainedJsonStrict(resolvedRoot, 'package.json');
+  if (pkgResult.status === 'invalid') {
+    return { kind: 'failed' };
   }
-  if (pkgExists) {
-    let containedPkgPath: string | undefined;
-    try {
-      containedPkgPath = await resolveContainedFile(resolvedRoot, resolvedRoot, 'package.json');
-    } catch {
-      return { kind: 'failed' };
-    }
-    if (!containedPkgPath) {
-      return { kind: 'failed' };
-    }
-    try {
-      const pkg = JSON.parse(await fs.readFile(containedPkgPath, 'utf-8')) as unknown;
-      if (!isPlainRecord(pkg)) {
-        return { kind: 'failed' };
-      }
-      declaredField = declaredManifestPath(pkg);
-    } catch {
-      return { kind: 'failed' };
-    }
+  if (pkgResult.status === 'present') {
+    declaredField = declaredManifestPath(pkgResult.data);
   }
 
   if (declaredField !== undefined) {

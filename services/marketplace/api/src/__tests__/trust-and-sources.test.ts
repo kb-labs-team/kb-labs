@@ -59,7 +59,10 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function buildApp(reloadSources?: () => Promise<{ sources: never[] }>) {
+  async function buildApp(
+    reloadSources?: () => Promise<{ sources: never[] }>,
+    resolveProjectRoot?: (projectId: string) => Promise<string | undefined>,
+  ) {
     const baseLogger = new NoOpLogger();
     const logger = createContextLogger(baseLogger, {
       applicationId: 'marketplace-api-test',
@@ -75,13 +78,17 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       resolveSelectedAdapterSlot: async () => null,
       ...(reloadSources ? { reloadSources } : {}),
     });
-    return createServer({ service, logger });
+    return createServer({
+      service,
+      logger,
+      ...(resolveProjectRoot ? { resolveProjectRoot } : {}),
+    });
   }
 
   // case: S-433.4
   it('enforces marketplace:trust for grant/revoke and stores grants outside marketplace.lock', async () => {
     const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-proj-grant-'));
-    const app = await buildApp();
+    const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? projectDir : undefined));
     try {
       const denied = await app.inject({
         method: 'POST',
@@ -534,7 +541,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           canonicalId: '@acme/demo-perm',
           kind: 'plugin',
           scope: 'project',
-          projectId: 'proj-a',
+          projectRoot: root,
           source: 'registry',
           targetVersion: '1.0.0',
           nextPermissions: [],
@@ -928,7 +935,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
   // case: S-433.4
   it('rejects /trust/grant for uninstalled packages when both permissions and permissionsFingerprint are omitted', async () => {
     const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-uninstalled-proj-'));
-    const app = await buildApp();
+    const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? projectDir : undefined));
     try {
       const missing = await app.inject({
         method: 'POST',
@@ -1435,7 +1442,6 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
             id: '@kb-labs/scoped-plugin',
             kind: 'plugin',
             scope: 'project',
-            projectId: 'proj-default',
             mode: 'live-dev-path',
             version: '1.0.0',
             resolvedPath: './plugins/scoped-plugin',
@@ -1924,6 +1930,44 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           });
           expect(unregRes.statusCode).toBe(409);
           expect(unregRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+          // Unregistered projectId MUST fail closed even when caller supplies an existing projectRoot.
+          const unregWithRootRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_deadbeefdeadbeef',
+              projectRoot: registeredProjectDir,
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(unregWithRootRes.statusCode).toBe(409);
+          expect(unregWithRootRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+          // /packages/plan MUST also reject mismatched projectId and projectRoot with 409.
+          const planMismatch = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/packages/plan',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+            payload: {
+              canonicalId: '@acme/reg-plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              projectRoot: otherProjectDir,
+              source: 'local',
+            },
+          });
+          expect(planMismatch.statusCode).toBe(409);
+          expect(planMismatch.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
         } finally {
           await regApp.close();
         }

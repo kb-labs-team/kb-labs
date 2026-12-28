@@ -95,6 +95,30 @@ async function resolveAuthoritativeProjectRoot(
   }
 }
 
+async function resolveValidatedProjectScope(
+  server: FastifyInstance,
+  input: { scope: 'platform' | 'project'; projectId?: string; projectRoot?: string },
+): Promise<{ ok: true; projectRoot?: string } | { ok: false; message: string }> {
+  if (input.scope !== 'project') {
+    return { ok: true };
+  }
+  if (input.projectId) {
+    const registeredProjectRoot = await resolveAuthoritativeProjectRoot(server, input.projectId);
+    if (!registeredProjectRoot) {
+      return { ok: false, message: 'Project ID could not be resolved to an active registered project.' };
+    }
+    if (input.projectRoot) {
+      const suppliedReal = await realpathNative(input.projectRoot).catch(() => null);
+      const registeredReal = await realpathNative(registeredProjectRoot).catch(() => null);
+      if (!suppliedReal || !registeredReal || suppliedReal !== registeredReal) {
+        return { ok: false, message: 'Supplied projectRoot does not match registered projectId.' };
+      }
+    }
+    return { ok: true, projectRoot: registeredProjectRoot };
+  }
+  return { ok: true, ...(input.projectRoot ? { projectRoot: input.projectRoot } : {}) };
+}
+
 interface StoredRegistrySource {
   kind: 'registry';
   name: string;
@@ -409,25 +433,17 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       });
     }
 
-    const registeredProjectRoot = body.scope === 'project' && body.projectId
-      ? await resolveAuthoritativeProjectRoot(server, body.projectId)
-      : undefined;
-    if (body.scope === 'project' && registeredProjectRoot && body.projectRoot) {
-      const suppliedReal = await realpathNative(body.projectRoot).catch(() => null);
-      const registeredReal = await realpathNative(registeredProjectRoot).catch(() => null);
-      if (!suppliedReal || !registeredReal || suppliedReal !== registeredReal) {
-        return reply.code(409).send({
-          ok: false,
-          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
-            details: { packageId: body.id },
-            message: 'Supplied projectRoot does not match registered projectId.',
-          }),
-        });
-      }
+    const validatedScope = await resolveValidatedProjectScope(server, body);
+    if (!validatedScope.ok) {
+      return reply.code(409).send({
+        ok: false,
+        error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+          details: { packageId: body.id },
+          message: validatedScope.message,
+        }),
+      });
     }
-    const effectiveProjectRoot = body.scope === 'project'
-      ? (registeredProjectRoot ?? body.projectRoot)
-      : undefined;
+    const effectiveProjectRoot = validatedScope.projectRoot;
     const scopeCtx: ScopeContext = {
       scope: body.scope,
       ...(effectiveProjectRoot ? { projectRoot: effectiveProjectRoot } : {}),
@@ -943,13 +959,18 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     }
 
     if (currentPermissionsInput === undefined) {
-      const planProjectRoot = request.body.scope === 'project'
-        ? (request.body.projectRoot ?? (request.body.projectId
-          ? await resolveAuthoritativeProjectRoot(server, request.body.projectId)
-          : undefined))
-        : undefined;
+      const validatedPlanScope = await resolveValidatedProjectScope(server, request.body);
+      if (!validatedPlanScope.ok) {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+            details: { packageId: request.body.canonicalId },
+            message: validatedPlanScope.message,
+          }),
+        });
+      }
       const scopeCtx = request.body.scope === 'project'
-        ? { scope: 'project' as const, ...(planProjectRoot ? { projectRoot: planProjectRoot } : {}) }
+        ? { scope: 'project' as const, ...(validatedPlanScope.projectRoot ? { projectRoot: validatedPlanScope.projectRoot } : {}) }
         : { scope: 'platform' as const };
       currentPermissionsInput = await resolveAuthoritativeInstalledPermissions(
         server.marketplace,

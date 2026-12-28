@@ -1,4 +1,5 @@
 import { defineCommand, useEnv, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
+import { createProjectRegistry, findProjectContainingPath, resolveProjectExecutionContext } from '@kb-labs/core-project-registry';
 
 import { get, getGatewayJson, post } from '../http.js';
 import { resolveCliScope, CliScopeError } from '../scope.js';
@@ -171,17 +172,39 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
             'Link the package with `kb marketplace link` or pass --path <dir>.',
           );
         }
-        const projectId = flags['project-id'];
+        let effectiveProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
+        let effectiveProjectRoot = scopeCtx.projectRoot;
+        if (scopeCtx.scope === 'project') {
+          const registry = createProjectRegistry();
+          if (effectiveProjectId) {
+            try {
+              const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
+              effectiveProjectRoot = projectContext.projectRoot;
+            } catch {
+              // Let the Marketplace API fail closed with 409 if the explicit projectId is unregistered.
+            }
+          } else if (effectiveProjectRoot) {
+            try {
+              const matched = await findProjectContainingPath(registry, effectiveProjectRoot);
+              if (matched) {
+                effectiveProjectId = matched.project.id;
+                effectiveProjectRoot = matched.project.path;
+              }
+            } catch {
+              // Continue with scopeCtx.projectRoot when registry is unavailable.
+            }
+          }
+        }
         const resolvedKind = flags.kind ?? installed?.primaryKind ?? 'plugin';
         const resolvedPermissions = resolvedKind === 'plugin'
-          ? await resolvePluginManifestPermissions(packageId, scopeCtx.scope, projectId)
+          ? await resolvePluginManifestPermissions(packageId, scopeCtx.scope, effectiveProjectId)
           : undefined;
         const res = await post<{ data?: { grant?: unknown }; grant?: unknown }>('/trust/grant', {
           id: packageId,
           kind: resolvedKind,
           scope: scopeCtx.scope,
-          ...(scopeCtx.scope === 'project' && projectId ? { projectId } : {}),
-          ...(scopeCtx.scope === 'project' && scopeCtx.projectRoot ? { projectRoot: scopeCtx.projectRoot } : {}),
+          ...(scopeCtx.scope === 'project' && effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+          ...(scopeCtx.scope === 'project' && effectiveProjectRoot ? { projectRoot: effectiveProjectRoot } : {}),
           mode,
           version: resolvedVersion,
           source: flags.source ?? installed?.source ?? 'local',
