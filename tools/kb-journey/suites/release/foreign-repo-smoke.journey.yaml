@@ -222,7 +222,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - list
+            - list
             - --scope
             - project
             - --json
