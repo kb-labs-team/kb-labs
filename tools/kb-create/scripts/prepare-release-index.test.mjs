@@ -60,7 +60,11 @@ func main() {
   }
   source.Adapters = adapters
   withSyntheticSelection(&source)
-  for _, platform := range source.Platforms { if err := catalog.CheckLauncher(platform, ""); err != nil { fail("release-index validation", err, "Fix the release inputs named in the cause, then rerun release-index preparation.") } }
+  for _, platform := range source.Platforms {
+    checkVersion := platform.MinLauncherVersion
+    if checkVersion == "" { checkVersion = "dev" }
+    if err := catalog.CheckLauncher(platform, checkVersion); err != nil { fail("release-index validation", err, "Fix the release inputs named in the cause, then rerun release-index preparation.") }
+  }
   sealed, err := catalog.Seal(source); must(err)
   encoded, err := json.MarshalIndent(sealed, "", "  "); must(err)
   must(os.WriteFile(*output, append(encoded, '\\n'), 0o600))
@@ -907,15 +911,15 @@ test('writes the actual SDK and binary versions as explicit compatibility relati
   assert.ok(labels.some(label => label.id === 'binary:kb-create@3.0.0:linux/amd64' && label.version === '3.0.0'));
 });
 
+// case: S-214.13
 test('writes minLauncherVersion on the platform entry only when requested', () => {
   const { base, output } = versionFixture('kb-release-index-minlauncher-', '2.0.0');
   execFileSync(process.execPath, base, { stdio: 'pipe' });
   assert.equal('minLauncherVersion' in JSON.parse(readFileSync(output, 'utf8')).platforms[0], false);
   const withMinimum = spawnSync(process.execPath, [...base, '--min-launcher-version', '2.0.0'], { encoding: 'utf8' });
-  assert.notEqual(withMinimum.status, 0);
-  assert.match(JSON.parse(withMinimum.stderr.split('\n')[0]).error.cause, /Launcher version \"\" is not a valid semantic version/);
-  const exported = JSON.parse(readFileSync(join(dirname(output), 'manifest-export.json'), 'utf8'));
-  assert.equal(exported.platforms[0].minLauncherVersion, '2.0.0');
+  assert.equal(withMinimum.status, 0, `${withMinimum.stdout}\n${withMinimum.stderr}`);
+  const sealed = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(sealed.platforms[0].minLauncherVersion, '2.0.0');
 });
 
 test('declares no recovery tool when the host package does not ship one', () => {

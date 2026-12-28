@@ -1,12 +1,14 @@
 package v2cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/supervisor"
 	"github.com/kb-labs/create/v2/swap"
+	"github.com/kb-labs/create/v2/verify"
 	"github.com/kb-labs/create/v2/versionroot"
 	"github.com/spf13/cobra"
 )
@@ -173,7 +176,7 @@ func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryC
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(root)
 	if layoutErr == nil {
-		layoutErr = layout.Validate()
+		layoutErr = layout.ValidateFast()
 	}
 	if layoutErr != nil {
 		return recoveryCommandResult{}, unsupportedPlatformLayout(root, layoutErr)
@@ -330,6 +333,26 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 	var activation versionroot.RollbackActivation
 	operation := swap.Operation{Name: "rollback", PreviousVersion: outgoing.Plan.ServiceGraph.PlatformVersion,
 		Change: func(ctx context.Context, _ bool) (_ string, changeErr error) {
+			if input.Artifacts == nil {
+				if intactRoot, ok := findIntactRollbackRoot(layout, snapshot, targetReceipt, outgoingRoot); ok {
+					fmt.Fprintf(transcript, "Fast offline rollback: reusing intact version root %s\n", intactRoot)
+					if err := shim.EnsureVersionTarget(platformRoot, intactRoot); err != nil {
+						return "", err
+					}
+					if err := ctx.Err(); err != nil {
+						return "", err
+					}
+					recovery, err = receipt.CreateSnapshot(outgoingRoot, layout.SnapshotsDir(), time.Now().UTC())
+					if err != nil {
+						return "", err
+					}
+					err = switchVersion(targetReceipt, func() error {
+						activation, err = layout.ActivateExistingRollback(intactRoot, outgoingRoot, versionroot.UpdateMetadata{SnapshotID: recovery.ID, LogPath: logRelative})
+						return err
+					})
+					return recovery.ID, err
+				}
+			}
 			stage, err := layout.Stage()
 			if err != nil {
 				return "", err
@@ -403,6 +426,168 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 		fmt.Fprintf(transcript, "Prune obsolete version roots: %v\n", err)
 	}
 	return recoveryMutationResult{Snapshot: recovery, WasRunning: result.WasRunning, LogPath: transcript.Path()}, nil
+}
+
+func findIntactRollbackRoot(layout versionroot.Layout, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt, outgoingRoot string) (string, bool) {
+	if targetReceipt.ID == "" || targetReceipt.InstallationID == "" || targetReceipt.Plan.PlanHash == "" {
+		return "", false
+	}
+	outgoingClean := filepath.Clean(outgoingRoot)
+	checkCandidate := func(candidate string) (string, bool) {
+		clean := filepath.Clean(candidate)
+		if clean == outgoingClean {
+			return "", false
+		}
+		if !candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), clean, snapshot, targetReceipt) {
+			return "", false
+		}
+		return clean, true
+	}
+	// Lazy bounded evaluation: check recorded metadata roots first without any
+	// recursive ValidateStructure walk, returning as soon as one verifies cleanly.
+	seen := make(map[string]struct{})
+	if metadataRoots, err := layout.CandidateRecoveryRoots(); err == nil {
+		for _, candidate := range metadataRoots {
+			clean := filepath.Clean(candidate)
+			if _, already := seen[clean]; already {
+				continue
+			}
+			seen[clean] = struct{}{}
+			if resolved, ok := checkCandidate(clean); ok {
+				return resolved, true
+			}
+		}
+	}
+	entries, err := os.ReadDir(layout.VersionsDir())
+	if err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || (len(entry.Name()) > 0 && entry.Name()[0] == '.') {
+				continue
+			}
+			clean := filepath.Clean(filepath.Join(layout.VersionsDir(), entry.Name()))
+			if _, already := seen[clean]; already {
+				continue
+			}
+			seen[clean] = struct{}{}
+			if resolved, ok := checkCandidate(clean); ok {
+				return resolved, true
+			}
+		}
+	}
+	return "", false
+}
+
+func noSymlinkSegmentsWithin(baseDir, path string) bool {
+	baseClean := filepath.Clean(baseDir)
+	rel, err := filepath.Rel(baseClean, filepath.Clean(path))
+	if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		return false
+	}
+	cur := baseClean
+	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
+		if segment == "" || segment == "." {
+			continue
+		}
+		cur = filepath.Join(cur, segment)
+		info, err := os.Lstat(cur)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveContainedRegularFile(authorizedRoot, baseDir, path string, allowSymlinkParents, requireExec bool) (string, bool) {
+	if !allowSymlinkParents && !noSymlinkSegmentsWithin(baseDir, path) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(authorizedRoot)
+	if err != nil {
+		return "", false
+	}
+	inside, err := contracts.PathWithin(resolvedRoot, resolved)
+	if err != nil || !inside {
+		return "", false
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	if requireExec && !canExecuteFile(resolved, info) {
+		return "", false
+	}
+	return resolved, true
+}
+
+func candidateMatchesSnapshotAndArtifacts(installRoot, dir string, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt) bool {
+	contractPath, ok := resolveContainedRegularFile(dir, dir, filepath.Join(dir, ".kb", "v2", "platform-layout.json"), false, false)
+	if !ok {
+		return false
+	}
+	contractData, err := os.ReadFile(contractPath)
+	if err != nil || !bytes.Equal(contractData, contracts.PlatformLayoutDocument()) {
+		return false
+	}
+	if _, ok := resolveContainedRegularFile(dir, dir, receipt.Path(dir), false, false); !ok {
+		return false
+	}
+	installed, err := receipt.Read(dir)
+	if err != nil {
+		return false
+	}
+	if installed.InstallationID != targetReceipt.InstallationID ||
+		installed.ID != targetReceipt.ID ||
+		installed.Plan.PlanHash != targetReceipt.Plan.PlanHash {
+		return false
+	}
+	// Every managed file captured in the snapshot must sit under non-symlink
+	// parent segments inside dir, resolve to a regular file, and match byte-for-byte.
+	for relative, want := range snapshot.Files {
+		path := filepath.Join(dir, filepath.FromSlash(relative))
+		resolvedPath, ok := resolveContainedRegularFile(dir, dir, path, false, false)
+		if !ok {
+			return false
+		}
+		got, err := os.ReadFile(resolvedPath)
+		if err != nil || !bytes.Equal(got, want) {
+			return false
+		}
+	}
+	check, err := verify.RunWithConfigRoot(installed.Plan, time.Now().UTC(), dir)
+	if err != nil {
+		return false
+	}
+	if targetReceipt.Verification.ConfigSHA256 != "" && check.ConfigSHA256 != targetReceipt.Verification.ConfigSHA256 {
+		return false
+	}
+	// Verify every declared installed artifact projection stays strictly inside
+	// its authorized root (O(N), no WalkDir).
+	for _, artifact := range installed.Plan.Artifacts {
+		if artifact.IsBinary() {
+			binPath := filepath.Join(dir, ".kb", "v2", "bin", filepath.Base(artifact.Target))
+			if _, ok := resolveContainedRegularFile(dir, dir, binPath, false, true); !ok {
+				return false
+			}
+			continue
+		}
+		if artifact.Package != "" {
+			pkgJSON := filepath.Join(dir, "node_modules", filepath.FromSlash(artifact.Package), "package.json")
+			if _, ok := resolveContainedRegularFile(installRoot, dir, pkgJSON, true, false); !ok {
+				return false
+			}
+		}
+	}
+	if installed.Plan.Host != nil && installed.Plan.Host.Command != "" && !filepath.IsAbs(installed.Plan.Host.Command) {
+		hostCmd := filepath.Join(dir, filepath.FromSlash(installed.Plan.Host.Command))
+		if _, ok := resolveContainedRegularFile(installRoot, dir, hostCmd, true, true); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 type recoveryMutationResult struct {
