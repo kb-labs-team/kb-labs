@@ -528,6 +528,13 @@ export function PackageDetailPage() {
     if (!isPlatform && !projectId) return;
     setUpdating(true);
     setActionError(null);
+    const opKey = `marketplace:update:${isPlatform ? 'platform' : projectId}:${targetIdentity}`;
+    UIMessage.open({
+      key: opKey,
+      type: 'loading',
+      content: t('plugins.updates.updatingToast', { name: displayName, version: catalogVersion ?? '' }, 'Updating {name} to v{version}…'),
+      duration: 0,
+    });
     try {
       if (isPlatform) {
         // Platform plugins must update platform scope, never the active project (S-434.4).
@@ -541,12 +548,25 @@ export function PackageDetailPage() {
           const body = await res.json().catch(() => ({})) as { error?: { message?: string } };
           throw new Error(body?.error?.message ?? t('plugins.detail.updateHttpError', { status: res.status }, 'Update failed ({status})'));
         }
-        void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] }),
+          queryClient.invalidateQueries({ queryKey: ['marketplace', 'registry', 'catalog', 'updates'] }),
+          queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] }),
+        ]);
       } else {
         await updateProjectPlugin.mutateAsync(targetIdentity);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['marketplace', 'registry', 'catalog', 'updates'] }),
+          queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] }),
+        ]);
       }
-      UIMessage.success(t('plugins.discover.updatedToast', { name: displayName, version: catalogVersion ?? '' }, 'Updated {name} to v{version}'));
+      UIMessage.open({
+        key: opKey,
+        type: 'success',
+        content: t('plugins.discover.updatedToast', { name: displayName, version: catalogVersion ?? '' }, 'Updated {name} to v{version}'),
+      });
     } catch (err) {
+      UIMessage.destroy(opKey);
       setActionError(err instanceof Error ? err.message : t('plugins.discover.updateError', { name: displayName }, 'Could not update {name}. Try again.'));
     } finally {
       setUpdating(false);
