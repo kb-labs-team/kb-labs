@@ -580,13 +580,17 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     await fs.rm(activeRoot, { recursive: true, force: true });
 
     const lock = await readMarketplaceLock(stageRoot, new DiagnosticCollector(), 'platform');
-    expect(lock?.adapters?.['active-only-local']).toMatchObject({
+    const savedLocal = lock?.adapters?.['active-only-local'];
+    expect(savedLocal).toMatchObject({
       source: 'local',
       link: relativeLink,
       package: '@custom/active-only-local',
       enabled: true,
     });
-    const resolvedPackageJson = JSON.parse(await fs.readFile(path.resolve(stageRoot, lock!.adapters!['active-only-local']!.link, 'package.json'), 'utf8'));
+    if (!savedLocal || savedLocal.source !== 'local') {
+      throw new Error('expected saved local adapter entry');
+    }
+    const resolvedPackageJson = JSON.parse(await fs.readFile(path.resolve(stageRoot, savedLocal.link, 'package.json'), 'utf8'));
     expect(resolvedPackageJson).toMatchObject({ name: '@custom/active-only-local', version: '1.0.0' });
   });
 
@@ -784,7 +788,13 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     const version = '2.120.0';
     const pkgName = '@kb-labs/commit';
     const payload = Buffer.from(JSON.stringify({ integrity: regIntegrity, pkg: `${subject}@${version}` }));
-    const signature = { algorithm: 'ed25519' as const, value: crypto.sign(null, payload, privateKey).toString('base64') };
+    const signature = {
+      algorithm: 'ed25519' as const,
+      value: crypto.sign(null, payload, privateKey).toString('base64'),
+      signer: 'kb-labs-platform',
+      signedAt: '2026-12-28T00:00:00.000Z',
+      verifiedChecks: ['integrity'],
+    };
     const pubFingerprint = `sha256-${crypto.createHash('sha256').update(pubPem).digest('hex')}`;
 
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-reg-cache-'));
@@ -918,7 +928,13 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     const pkgName = '@kb-labs/adapters-fs';
     const version = '2.124.0';
     const payload = Buffer.from(JSON.stringify({ integrity: regIntegrity, pkg: `${adapterId}@${version}` }));
-    const signature = { algorithm: 'ed25519' as const, value: crypto.sign(null, payload, privateKey).toString('base64') };
+    const signature = {
+      algorithm: 'ed25519' as const,
+      value: crypto.sign(null, payload, privateKey).toString('base64'),
+      signer: 'kb-labs-platform',
+      signedAt: '2026-12-28T00:00:00.000Z',
+      verifiedChecks: ['integrity'],
+    };
 
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-reg-default-'));
     const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
