@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "redis-cache",
   name: "Redis Cache",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "High-performance distributed cache using Redis",
   author: "KB Labs Team",
   license: "KBPL-1.1",
@@ -28,6 +28,11 @@ export const manifest: AdapterManifest = {
     },
   },
   configSchema: {
+    url: {
+      type: "string",
+      secret: true,
+      description: "Redis connection URL — takes precedence over host/port (e.g. redis://kb-redis:6379)",
+    },
     host: {
       type: "string",
       default: "localhost",
@@ -45,7 +50,33 @@ export const manifest: AdapterManifest = {
     },
     password: {
       type: "string",
+      secret: true,
       description: "Redis password (optional)",
+    },
+    connectTimeout: {
+      type: "number",
+      default: 10000,
+      description: "TCP connection timeout in milliseconds",
+    },
+    commandTimeout: {
+      type: "number",
+      default: 5000,
+      description: "Per-command timeout in milliseconds",
+    },
+    maxRetriesPerRequest: {
+      type: "number",
+      default: 3,
+      description: "Maximum retries per Redis request before failing",
+    },
+    enableOfflineQueue: {
+      type: "boolean",
+      default: false,
+      description: "Whether to queue commands while disconnected",
+    },
+    quitTimeoutMs: {
+      type: "number",
+      default: 2000,
+      description: "Graceful quit timeout in milliseconds before forcing disconnect",
     },
   },
 };

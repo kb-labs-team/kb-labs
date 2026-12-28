@@ -70,7 +70,7 @@ describe('WorktreeWorkspaceAdapter real Git integration', () => {
       expect(existsSync(path.join(projectRoot, artifactRelativePath))).toBe(false);
       expect(existsSync(path.join(platformRoot, artifactRelativePath))).toBe(false);
     } finally {
-      await adapter.destroy(workspaceId);
+      await adapter.destroy(workspaceId, { force: true });
       await rm(root, { recursive: true, force: true });
     }
   }, 30_000);

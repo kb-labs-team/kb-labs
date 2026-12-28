@@ -7,6 +7,7 @@ import {
   BoundedFileSink,
   type BoundedFileSinkFs,
 } from "./bounded-file-sink.js";
+import { PinoLoggerAdapter } from "./index.js";
 
 let dir: string;
 beforeEach(() => {
@@ -112,6 +113,55 @@ describe("BoundedFileSink failing disk", () => {
     sink.write("a record that is far too long\n");
     expect(reports).toHaveLength(1);
     expect(dirBytes()).toBe(0);
+  });
+
+  it("creates missing parent directories before opening the log file", () => {
+    const nestedFile = path.join(dir, "nested", "deep", "host.jsonl");
+    const sink = new BoundedFileSink({ path: nestedFile });
+    sink.write("hello\n");
+    sink.close();
+    expect(nodeFs.readFileSync(nestedFile, "utf8")).toBe("hello\n");
+  });
+
+  it("redacts secrets and closes file sink on dispose()", () => {
+    const file = path.join(dir, "redact.jsonl");
+    const previousLogFile = process.env.KB_LOG_FILE;
+    process.env.KB_LOG_FILE = file;
+    try {
+      const logger = new PinoLoggerAdapter({ level: "info" });
+      const child = logger.child({ serviceId: "api" });
+      child.error("auth failed", new Error("bad creds"), {
+        password: "pw",
+        token: "tok",
+        apiKey: "ak",
+        secret: "sec",
+        authorization: "Bearer xyz",
+        req: { authorization: "Bearer inner", token: "inner-tok" },
+      });
+      logger.dispose();
+
+      const raw = nodeFs.readFileSync(file, "utf8").trim();
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      expect(parsed.password).toBe("[REDACTED]");
+      expect(parsed.token).toBe("[REDACTED]");
+      expect(parsed.apiKey).toBe("[REDACTED]");
+      expect(parsed.secret).toBe("[REDACTED]");
+      expect(parsed.authorization).toBe("[REDACTED]");
+      expect(parsed.req).toEqual({
+        authorization: "[REDACTED]",
+        token: "[REDACTED]",
+      });
+      expect(raw).not.toContain("Bearer xyz");
+      expect(raw).not.toContain("inner-tok");
+      // Ensure child bindings are not duplicated in raw JSON output.
+      expect(raw.match(/"serviceId":"api"/g)).toHaveLength(1);
+    } finally {
+      if (previousLogFile === undefined) {
+        delete process.env.KB_LOG_FILE;
+      } else {
+        process.env.KB_LOG_FILE = previousLogFile;
+      }
+    }
   });
 });
 

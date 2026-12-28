@@ -24,7 +24,6 @@
  */
 
 import type Database from 'better-sqlite3';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { acquireHandle, type SharedHandle } from './shared-handle.js';
 import type {
@@ -52,6 +51,15 @@ interface CollectionMeta {
 }
 
 const META_TABLE = '_kb_collections';
+const SQL_CHUNK_SIZE = 500;
+
+const validateNonNegativeInt = (value: number | undefined, name: string): number | undefined => {
+  if (value === undefined) { return undefined; }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${name} must be a non-negative integer`);
+  }
+  return value;
+};
 
 const safeIdent = (name: string): string => {
   // Collections / paths reach SQL via interpolation in DDL; reject anything
@@ -174,18 +182,26 @@ const appendOperatorClauses = (
     if (ops.$in.length === 0) {
       clauses.push('0');
     } else {
-      const placeholders = ops.$in.map(() => '?').join(',');
-      clauses.push(`${field} IN (${placeholders})`);
-      params.push(...ops.$in.map(toSqlScalar));
+      const parts: string[] = [];
+      for (let i = 0; i < ops.$in.length; i += SQL_CHUNK_SIZE) {
+        const chunk = ops.$in.slice(i, i + SQL_CHUNK_SIZE);
+        parts.push(`${field} IN (${chunk.map(() => '?').join(',')})`);
+        params.push(...chunk.map(toSqlScalar));
+      }
+      clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`);
     }
   }
   if ('$nin' in ops && Array.isArray(ops.$nin)) {
     if (ops.$nin.length === 0) {
       clauses.push('1');
     } else {
-      const placeholders = ops.$nin.map(() => '?').join(',');
-      clauses.push(`(${field} NOT IN (${placeholders}) OR ${field} IS NULL)`);
-      params.push(...ops.$nin.map(toSqlScalar));
+      const parts: string[] = [];
+      for (let i = 0; i < ops.$nin.length; i += SQL_CHUNK_SIZE) {
+        const chunk = ops.$nin.slice(i, i + SQL_CHUNK_SIZE);
+        parts.push(`${field} NOT IN (${chunk.map(() => '?').join(',')})`);
+        params.push(...chunk.map(toSqlScalar));
+      }
+      clauses.push(`((${parts.join(' AND ')}) OR ${field} IS NULL)`);
     }
   }
   if ('$exists' in ops) {
@@ -322,14 +338,9 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   private readonly db: Database.Database;
   private readonly handle: SharedHandle;
   private readonly meta = new Map<string, CollectionMeta>();
-  private readonly txMutex: Mutex;
-  private readonly txContext = new AsyncLocalStorage<boolean>();
 
   private runWithTxLock<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.txContext.getStore()) {
-      return fn();
-    }
-    return this.txMutex.runExclusive(fn);
+    return this.handle.runWithTxLock(fn);
   }
   private sweepHandle: NodeJS.Timeout | null = null;
   private closed = false;
@@ -341,7 +352,6 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       wal: config.wal,
     });
     this.db = this.handle.handle;
-    this.txMutex = documentTransactionMutex(this.db);
 
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS ${META_TABLE} (
@@ -393,8 +403,9 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       ) STRICT`,
     );
 
-    let ttlPath: string | undefined;
-    let ttlMs: number | undefined;
+    const existingMeta = this.meta.get(name);
+    let ttlPath: string | undefined = existingMeta?.ttlPath;
+    let ttlMs: number | undefined = existingMeta?.ttlMs;
 
     for (const idx of opts?.indexes ?? []) {
       this.applyIndex(name, idx);
@@ -445,34 +456,43 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<P[]> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const meta = this.meta.get(collection);
-    const ttlActive = meta?.ttlPath !== undefined;
-    const compiled = compileFilter<T>(filter);
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const meta = this.meta.get(collection);
+      const ttlActive = meta?.ttlPath !== undefined;
+      const compiled = compileFilter<T>(filter);
 
-    const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
-    const sortClause = compileSort(options?.sort);
-    const limitClause =
-      options?.limit !== undefined
-        ? `LIMIT ${Number(options.limit)}`
-        : options?.skip !== undefined
-          ? 'LIMIT -1'
-          : '';
-    const offsetClause = options?.skip !== undefined ? `OFFSET ${Number(options.skip)}` : '';
+      const limit = validateNonNegativeInt(options?.limit, 'limit');
+      const skip = validateNonNegativeInt(options?.skip, 'skip');
+      const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
+      const sortClause = compileSort(options?.sort);
+      const limitClause =
+        limit !== undefined
+          ? 'LIMIT ?'
+          : skip !== undefined
+            ? 'LIMIT -1'
+            : '';
+      const offsetClause = skip !== undefined ? 'OFFSET ?' : '';
+      const paginationParams: unknown[] = [];
+      if (limit !== undefined) { paginationParams.push(limit); }
+      if (skip !== undefined) { paginationParams.push(skip); }
 
-    const sql = `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)}
-                 WHERE ${where || '1=1'}
-                 ${sortClause} ${limitClause} ${offsetClause}`;
+      const sql = `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)}
+                   WHERE ${where || '1=1'}
+                   ${sortClause} ${limitClause} ${offsetClause}`;
 
-    const rows = this.db
-      .prepare(sql)
-      .all(...compiled.params, ...liveParams(ttlActive)) as Array<{
-      id: string;
-      data: string;
-      created_at: number;
-      updated_at: number;
-    }>;
+      const rows = this.db
+        .prepare(sql)
+        .all(...compiled.params, ...liveParams(ttlActive), ...paginationParams) as Array<{
+        id: string;
+        data: string;
+        created_at: number;
+        updated_at: number;
+      }>;
 
-    return rows.map((r) => applyProjection<T, P>(decodeRow<T>(r), options?.project));
+      return rows.map((r) => applyProjection<T, P>(decodeRow<T>(r), options?.project));
+    });
   }
 
   async *findStream<T extends BaseDocument, P = T>(
@@ -481,28 +501,46 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     options?: FindOptions & ProjectOpts<T, P> & SignalOpts & { batchSize?: number },
   ): AsyncIterable<P> {
     this.checkOpen();
-    const meta = this.meta.get(collection);
-    const ttlActive = meta?.ttlPath !== undefined;
-    const compiled = compileFilter<T>(filter);
-    const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
-    const sortClause = compileSort(options?.sort);
-    const sql = `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)}
-                 WHERE ${where || '1=1'} ${sortClause}`;
-    const stmt = this.db.prepare(sql);
-    const iter = stmt.iterate(...compiled.params, ...liveParams(ttlActive)) as IterableIterator<{
-      id: string;
-      data: string;
-      created_at: number;
-      updated_at: number;
-    }>;
+    throwIfAborted(options?.signal);
+    const snapshot = await this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const meta = this.meta.get(collection);
+      const ttlActive = meta?.ttlPath !== undefined;
+      const compiled = compileFilter<T>(filter);
+      const limit = validateNonNegativeInt(options?.limit, 'limit');
+      const skip = validateNonNegativeInt(options?.skip, 'skip');
+      const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
+      const sortClause = compileSort(options?.sort);
+      const limitClause =
+        limit !== undefined
+          ? 'LIMIT ?'
+          : skip !== undefined
+            ? 'LIMIT -1'
+            : '';
+      const offsetClause = skip !== undefined ? 'OFFSET ?' : '';
+      const paginationParams: unknown[] = [];
+      if (limit !== undefined) { paginationParams.push(limit); }
+      if (skip !== undefined) { paginationParams.push(skip); }
+      const sql = `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)}
+                   WHERE ${where || '1=1'} ${sortClause} ${limitClause} ${offsetClause}`;
+      const rows = this.db
+        .prepare(sql)
+        .all(...compiled.params, ...liveParams(ttlActive), ...paginationParams) as Array<{
+        id: string;
+        data: string;
+        created_at: number;
+        updated_at: number;
+      }>;
+      return rows.map((row) => applyProjection<T, P>(decodeRow<T>(row), options?.project));
+    });
     const batchSize = options?.batchSize ?? 100;
     let yielded = 0;
-    for (const row of iter) {
+    for (const doc of snapshot) {
       if (options?.signal?.aborted) {
-        // Let the iterator finalize.
         break;
       }
-      yield applyProjection<T, P>(decodeRow<T>(row), options?.project);
+      yield doc;
       yielded++;
       if (yielded % batchSize === 0 && options?.signal?.aborted) {
         break;
@@ -517,17 +555,21 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<T | null> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const meta = this.meta.get(collection);
-    const ttlActive = meta?.ttlPath !== undefined;
-    const where = ttlActive ? `id = ? AND ${liveFilter(true)}` : 'id = ?';
-    const row = this.db
-      .prepare(
-        `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)} WHERE ${where}`,
-      )
-      .get(id, ...liveParams(ttlActive)) as
-      | { id: string; data: string; created_at: number; updated_at: number }
-      | undefined;
-    return row ? decodeRow<T>(row) : null;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const meta = this.meta.get(collection);
+      const ttlActive = meta?.ttlPath !== undefined;
+      const where = ttlActive ? `id = ? AND ${liveFilter(true)}` : 'id = ?';
+      const row = this.db
+        .prepare(
+          `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)} WHERE ${where}`,
+        )
+        .get(id, ...liveParams(ttlActive)) as
+        | { id: string; data: string; created_at: number; updated_at: number }
+        | undefined;
+      return row ? decodeRow<T>(row) : null;
+    });
   }
 
   async count<T extends BaseDocument>(
@@ -537,14 +579,18 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<number> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const meta = this.meta.get(collection);
-    const ttlActive = meta?.ttlPath !== undefined;
-    const compiled = compileFilter<T>(filter);
-    const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
-    const row = this.db
-      .prepare(`SELECT COUNT(*) AS n FROM ${tableFor(collection)} WHERE ${where || '1=1'}`)
-      .get(...compiled.params, ...liveParams(ttlActive)) as { n: number };
-    return row.n;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const meta = this.meta.get(collection);
+      const ttlActive = meta?.ttlPath !== undefined;
+      const compiled = compileFilter<T>(filter);
+      const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
+      const row = this.db
+        .prepare(`SELECT COUNT(*) AS n FROM ${tableFor(collection)} WHERE ${where || '1=1'}`)
+        .get(...compiled.params, ...liveParams(ttlActive)) as { n: number };
+      return row.n;
+    });
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -673,11 +719,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
         return this.applyUpdateById<T>(collection, match, update);
       }
       if (!options?.upsert) {return null;}
-      // Upsert: synthesise a base document from the filter equalities + $set.
-      const synthesised = {
-        ...synthesiseFromFilter(filter),
-        ...(update.$set ?? {}),
-      } as Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
+      // Upsert: synthesise a base document from the filter equalities and apply $set/$unset/$inc.
+      const synthesised = synthesiseUpsertDoc<T>(filter, update);
       const ts = now();
       const id = randomUUID();
       const expiresAt = this.computeExpiresAt(collection, synthesised);
@@ -743,11 +786,13 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<number> {
     this.checkOpen();
     throwIfAborted(options?.signal);
+    const meta = this.meta.get(collection);
+    const ttlActive = meta?.ttlPath !== undefined;
     const compiled = compileFilter<T>(filter);
-    const where = compiled.where || '1=1';
+    const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
     const info = this.db
-      .prepare(`DELETE FROM ${tableFor(collection)} WHERE ${where}`)
-      .run(...compiled.params);
+      .prepare(`DELETE FROM ${tableFor(collection)} WHERE ${where || '1=1'}`)
+      .run(...compiled.params, ...liveParams(ttlActive));
     return info.changes;
   }
 
@@ -788,10 +833,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
           } else if (op.upsert) {
             const ts = now();
             const id = randomUUID();
-            const synthesised = {
-              ...synthesiseFromFilter(op.filter),
-              ...(op.update.$set ?? {}),
-            } as Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
+            const synthesised = synthesiseUpsertDoc<T>(op.filter, op.update);
             const expiresAt = this.computeExpiresAt(collection, synthesised);
             this.db
               .prepare(
@@ -802,10 +844,13 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
             result.inserted++;
           }
         } else if (op.type === 'delete') {
+          const meta = this.meta.get(collection);
+          const ttlActive = meta?.ttlPath !== undefined;
           const compiled = compileFilter<T>(op.filter);
+          const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
           const info = this.db
-            .prepare(`DELETE FROM ${tableFor(collection)} WHERE ${compiled.where || '1=1'}`)
-            .run(...compiled.params);
+            .prepare(`DELETE FROM ${tableFor(collection)} WHERE ${where || '1=1'}`)
+            .run(...compiled.params, ...liveParams(ttlActive));
           result.deleted += info.changes;
         }
       }
@@ -819,25 +864,23 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
 
   async transaction<T>(fn: (tx: IDocumentTransaction) => Promise<T>): Promise<T> {
     this.checkOpen();
-    return this.txMutex.runExclusive(() =>
-      this.txContext.run(true, async () => {
-        this.db.exec('BEGIN IMMEDIATE');
+    return this.handle.runTransaction(async () => {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await fn(this.makeTxFacade());
+        this.db.exec('COMMIT');
+        return result;
+      } catch (err) {
         try {
-          const result = await fn(this.makeTxFacade());
-          this.db.exec('COMMIT');
-          return result;
-        } catch (err) {
-          try {
-            this.db.exec('ROLLBACK');
-          } catch {
-            /* nothing we can do */
-          }
-          throw err;
-        } finally {
-          this.inTransaction = false;
+          this.db.exec('ROLLBACK');
+        } catch {
+          /* nothing we can do */
         }
-      }),
-    );
+        throw err;
+      } finally {
+        this.inTransaction = false;
+      }
+    });
   }
 
   private makeTxFacade(): IDocumentTransaction {
@@ -854,7 +897,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       findById: wrap(this.findById as never),
       count: wrap(this.count as never),
       insertOne: wrap(this.applyInsertOne as never),
-      insertMany: wrap(this.applyInsertMany as never),
+      insertMany: wrap(this.insertMany as never),
       updateOne: wrap(this.applyUpdateOne as never),
       updateMany: wrap(this.applyUpdateMany as never),
       updateById: wrap(this.executeUpdateById as never),
@@ -867,7 +910,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   private inTransaction = false;
 
   private runAtomic<R>(fn: () => R): R {
-    if (this.inTransaction) {
+    if (this.inTransaction || this.db.inTransaction) {
       return fn();
     }
     this.db.exec('BEGIN IMMEDIATE');
@@ -914,11 +957,14 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   }
 
   private getRowForUpdate<T extends BaseDocument>(collection: string, id: string): T | null {
+    const meta = this.meta.get(collection);
+    const ttlActive = meta?.ttlPath !== undefined;
+    const where = ttlActive ? `id = ? AND ${liveFilter(true)}` : 'id = ?';
     const row = this.db
       .prepare(
-        `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)} WHERE id = ?`,
+        `SELECT id, data, created_at, updated_at FROM ${tableFor(collection)} WHERE ${where}`,
       )
-      .get(id) as
+      .get(id, ...liveParams(ttlActive)) as
       | { id: string; data: string; created_at: number; updated_at: number }
       | undefined;
     return row ? decodeRow<T>(row) : null;
@@ -1020,37 +1066,20 @@ const synthesiseFromFilter = <T>(filter: DocumentFilter<T>): Record<string, unkn
   return out;
 };
 
-// ────────────────────────────────────────────────────────────────────────────
-// Tiny mutex for the transaction lock
-// ────────────────────────────────────────────────────────────────────────────
-
-class Mutex {
-  private chain: Promise<unknown> = Promise.resolve();
-
-  async runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.chain;
-    let release!: () => void;
-    const next = new Promise<void>((res) => { release = res; });
-    this.chain = previous.then(() => next);
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  }
-}
-
-const documentTransactionMutexes = new WeakMap<Database.Database, Mutex>();
-
-function documentTransactionMutex(db: Database.Database): Mutex {
-  let mutex = documentTransactionMutexes.get(db);
-  if (!mutex) {
-    mutex = new Mutex();
-    documentTransactionMutexes.set(db, mutex);
-  }
-  return mutex;
-}
+const synthesiseUpsertDoc = <T extends BaseDocument>(
+  filter: DocumentFilter<T>,
+  update: DocumentUpdate<T>,
+): Omit<T, 'id' | 'createdAt' | 'updatedAt'> => {
+  const base = {
+    ...synthesiseFromFilter(filter),
+    id: '',
+    createdAt: 0,
+    updatedAt: 0,
+  } as T;
+  const applied = applyUpdate(base, update);
+  const { id: _i, createdAt: _c, updatedAt: _u, ...body } = applied;
+  return body as Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
+};
 
 export const createSqliteDocumentDatabase = (config: SqliteDocumentConfig): SqliteDocumentDatabase =>
   new SqliteDocumentDatabase(config);

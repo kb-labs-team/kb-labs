@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { resolveRuntimeStatePath } from '@kb-labs/sdk/adapters';
 import { toErrorEnvelope } from '@kb-labs/sdk';
 import { SQLiteAnalytics } from './index.js';
+import { manifest } from './manifest.js';
 
 let tmpDir: string;
 
@@ -391,5 +392,139 @@ describe('SQLiteAnalytics', () => {
     expect(envelope.message).toContain(databasePath);
     expect(envelope.hint).toContain('kb-create stop --platform-root "$PLATFORM_ROOT"');
     expect(envelope.hint).toContain('kb-create start --platform-root "$PLATFORM_ROOT"');
+  });
+
+  // ── hardening regressions ──────────────────────────────────────────────────
+
+  it('sets busy_timeout = 5000 before journal_mode = WAL', () => {
+    const pragmaCalls: string[] = [];
+    const originalPragma = Database.prototype.pragma;
+    const spy = vi.spyOn(Database.prototype, 'pragma').mockImplementation(function (this: Database.Database, source: string, options?: Database.PragmaOptions) {
+      pragmaCalls.push(source);
+      return originalPragma.call(this, source, options);
+    });
+    const adapter = new SQLiteAnalytics({ dbPath: join(tmpDir, 'pragma-order.sqlite') });
+    try {
+      const busyIdx = pragmaCalls.findIndex((p) => p.includes('busy_timeout = 5000'));
+      const walIdx = pragmaCalls.findIndex((p) => p.includes('journal_mode = WAL'));
+      expect(busyIdx).toBeGreaterThanOrEqual(0);
+      expect(walIdx).toBeGreaterThan(busyIdx);
+    } finally {
+      adapter.close();
+      spy.mockRestore();
+    }
+  });
+
+  it('does not register SIGINT or SIGTERM listeners', () => {
+    const beforeSigint = process.listenerCount('SIGINT');
+    const beforeSigterm = process.listenerCount('SIGTERM');
+    const beforeExit = process.listenerCount('exit');
+    const adapter = new SQLiteAnalytics({ dbPath: join(tmpDir, 'signals.sqlite') });
+    try {
+      expect(process.listenerCount('SIGINT')).toBe(beforeSigint);
+      expect(process.listenerCount('SIGTERM')).toBe(beforeSigterm);
+      expect(process.listenerCount('exit')).toBe(beforeExit + 1);
+    } finally {
+      adapter.close();
+      expect(process.listenerCount('exit')).toBe(beforeExit);
+    }
+  });
+
+  it('closes DB handle and removes exit listener even if WAL checkpoint throws', () => {
+    const beforeExit = process.listenerCount('exit');
+    const adapter = new SQLiteAnalytics({ dbPath: join(tmpDir, 'checkpoint-fail.sqlite') });
+    const closeSpy = vi.spyOn(Database.prototype, 'close');
+    const originalPragma = Database.prototype.pragma;
+    const pragmaSpy = vi.spyOn(Database.prototype, 'pragma').mockImplementation(function (this: Database.Database, source: string, options?: Database.PragmaOptions) {
+      if (source.includes('wal_checkpoint')) {
+        throw new Error('checkpoint failed');
+      }
+      return originalPragma.call(this, source, options);
+    });
+
+    try {
+      expect(() => adapter.dispose()).not.toThrow();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(process.listenerCount('exit')).toBe(beforeExit);
+    } finally {
+      pragmaSpy.mockRestore();
+      closeSpy.mockRestore();
+    }
+  });
+
+  it('rejects NaN, Infinity, negative, and non-integer limit/offset in getEvents()', async () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, 1.5]) {
+      await expect(db.getEvents({ limit: bad })).rejects.toThrow(RangeError);
+      await expect(db.getEvents({ offset: bad })).rejects.toThrow(RangeError);
+    }
+    await db.track('evt');
+    const empty = await db.getEvents({ limit: 0 });
+    expect(empty.events).toEqual([]);
+    expect(empty.total).toBe(1);
+    expect(empty.hasMore).toBe(true);
+  });
+
+  it('survives corrupt JSON in ctx and payload columns without crashing getEvents()', async () => {
+    const databasePath = join(tmpDir, 'corrupt-json.sqlite');
+    const adapter = new SQLiteAnalytics({ dbPath: databasePath });
+    try {
+      await adapter.track('valid.event', { ok: true });
+      const raw = new Database(databasePath);
+      raw.prepare(
+        `INSERT INTO events (id, schema, type, ts, ingest_ts, product, version, ctx, payload)
+         VALUES (?, 'kb.v1', 'corrupt.event', ?, ?, 'test', '1.0.0', ?, ?)`,
+      ).run('corrupt-1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{bad-ctx', '{bad-payload');
+      raw.close();
+
+      const res = await adapter.getEvents();
+      expect(res.total).toBe(2);
+      const corrupt = res.events.find((e) => e.id === 'corrupt-1');
+      expect(corrupt?.ctx).toBeUndefined();
+      expect(corrupt?.payload).toBeUndefined();
+      const valid = res.events.find((e) => e.type === 'valid.event');
+      expect(valid?.payload).toEqual({ ok: true });
+    } finally {
+      adapter.close();
+    }
+  });
+
+  it('breaks identical timestamps deterministically by id DESC', async () => {
+    const databasePath = join(tmpDir, 'tie-break.sqlite');
+    const adapter = new SQLiteAnalytics({ dbPath: databasePath });
+    try {
+      const raw = new Database(databasePath);
+      const insert = raw.prepare(
+        `INSERT INTO events (id, schema, type, ts, ingest_ts, product, version)
+         VALUES (?, 'kb.v1', 'tie', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z', 'test', '1.0.0')`,
+      );
+      insert.run('id-a');
+      insert.run('id-c');
+      insert.run('id-b');
+      raw.close();
+
+      const res = await adapter.getEvents({ type: 'tie' });
+      expect(res.events.map((e) => e.id)).toEqual(['id-c', 'id-b', 'id-a']);
+    } finally {
+      adapter.close();
+    }
+  });
+
+  it('reuses cached prepared statement across track() calls', async () => {
+    const prepareSpy = vi.spyOn(Database.prototype, 'prepare');
+    const adapter = new SQLiteAnalytics({ dbPath: join(tmpDir, 'cached-stmt.sqlite') });
+    try {
+      prepareSpy.mockClear();
+      await adapter.track('evt-1', { n: 1 });
+      await adapter.track('evt-2', { n: 2 });
+      await adapter.track('evt-3', { n: 3 });
+      expect(prepareSpy).not.toHaveBeenCalled();
+    } finally {
+      adapter.close();
+      prepareSpy.mockRestore();
+    }
+  });
+
+  it('syncs manifest version to 2.123.0', () => {
+    expect(manifest.version).toBe('2.123.0');
   });
 });

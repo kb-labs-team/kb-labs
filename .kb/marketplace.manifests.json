@@ -211,43 +211,6 @@
       "cachedAt": "2026-05-16T11:52:32.754Z",
       "integrity": "sha256-Yu9DCPOJg6fv4Yk2PqYDbARUF2tRh59x25ovbKWwrtI="
     },
-    "@kb-labs/adapters-snapshot-localfs": {
-      "manifestType": "adapter",
-      "manifest": {
-        "manifestVersion": "1.0.0",
-        "id": "localfs-snapshot-provider",
-        "name": "LocalFS Snapshot Provider",
-        "version": "0.1.0",
-        "description": "Snapshot provider on local filesystem",
-        "author": "KB Labs Team",
-        "license": "KBPL-1.1",
-        "type": "core",
-        "implements": "ISnapshotProvider",
-        "contexts": [
-          "workspace"
-        ],
-        "capabilities": {
-          "custom": {
-            "provider": "localfs",
-            "workspaceRegistry": true
-          }
-        },
-        "configSchema": {
-          "storageDir": {
-            "type": "string",
-            "default": ".kb/runtime/snapshots",
-            "description": "Root directory where snapshots are stored"
-          },
-          "workspaceRegistryDir": {
-            "type": "string",
-            "default": ".kb/runtime/workspace-registry",
-            "description": "Directory with workspace metadata for source path resolution"
-          }
-        }
-      },
-      "cachedAt": "2026-05-16T11:52:51.359Z",
-      "integrity": "sha256-dnIQd3ZtAp+mI+uYsFNhecJn/q23i1/LrFkKrZF4oys="
-    },
     "@kb-labs/adapters-redis": {
       "manifestType": "adapter",
       "manifest": {

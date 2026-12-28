@@ -21,13 +21,13 @@ KB Labs runs on a single macOS or Linux machine with SQLite and filesystem defau
 | `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | No |
 | `kvStore` | `@kb-labs/adapters-sqlite/kv` | `@kb-labs/adapters-redis` | No |
 | `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | No |
-| `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-duckdb` | No |
+| `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-sqlite` | No |
 | `eventBus` | `@kb-labs/adapters-eventbus-cache` | `@kb-labs/adapters-redis` | No |
 | `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | No |
 | `logger` | `@kb-labs/adapters-pino` | Pino + remote sinks | No |
 | `logs` | `HybridLogReader` | `HybridLogReader` | No |
 | `llm` | `@kb-labs/adapters-openai` | Any `ILLM` adapter | Only when calling LLM features |
-| `embeddings` | `@kb-labs/adapters-openai/embeddings` | `@kb-labs/adapters-voyage-ai` | Only when computing embeddings |
+| `embeddings` | `@kb-labs/adapters-openai/embeddings` | Any OpenAI-compatible `IEmbeddings` endpoint | Only when computing embeddings |
 
 ## Unified Capability Gateway
 

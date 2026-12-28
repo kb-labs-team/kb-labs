@@ -8,8 +8,8 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSqliteDocumentDatabase } from '@kb-labs/adapters-sqlite';
-import { DocumentLogPersistence } from '../index.js';
-import type { LogRecord } from '@kb-labs/sdk/adapters';
+import { DocumentLogPersistence, manifest } from '../index.js';
+import type { IDocumentDatabase, LogRecord } from '@kb-labs/sdk/adapters';
 
 const record = (over: Partial<LogRecord>): LogRecord => ({
   id: over.id ?? `log-${Math.random().toString(36).slice(2)}`,
@@ -306,5 +306,266 @@ describe('createAdapter factory', () => {
     const adapter = createAdapter({ collection: 'logs', documentDatabase: db });
     expect(adapter).toBeDefined();
     await adapter.close();
+  });
+});
+
+// ── Hardening regressions ────────────────────────────────────────────────────
+
+describe('DocumentLogPersistence hardening', () => {
+  it('syncs manifest version to 2.123.0', () => {
+    expect(manifest.version).toBe('2.123.0');
+  });
+
+  it('retries initialisation after transient failure without unhandled rejection', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    const origEnsure = db.ensureCollection.bind(db);
+    let attempts = 0;
+    vi.spyOn(db, 'ensureCollection').mockImplementation(async (...args) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error('transient startup failure');
+      }
+      return origEnsure(...args);
+    });
+
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'retry_init_test',
+      batchSize: 10,
+      flushInterval: 60_000,
+      retentionOwner: false,
+    });
+
+    // First attempt fails (and must not trigger UnhandledPromiseRejection).
+    await expect(adapter.getStats()).rejects.toThrow('transient startup failure');
+    // Subsequent call retries and succeeds.
+    await expect(adapter.getStats()).resolves.toMatchObject({ totalLogs: 0 });
+    await adapter.dispose();
+    await db.close();
+  });
+
+  it('requeues large failed batches without stack overflow and enforces maxBufferSize', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    const origTx = db.transaction!.bind(db);
+    let failFlush = true;
+    vi.spyOn(db, 'transaction').mockImplementation(async (fn) => {
+      if (failFlush) {
+        throw new Error('db down');
+      }
+      return origTx(fn);
+    });
+
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'requeue_cap_test',
+      batchSize: 200_000,
+      flushInterval: 60_000,
+      maxBufferSize: 100,
+      retentionOwner: false,
+    });
+
+    // Insert 150_000 entries? Even 150 entries with a lower cap tests cap, and a
+    // second adapter with 150_000 tests no V8 stack overflow on requeue.
+    const batch = Array.from({ length: 150 }, (_, i) => record({ id: `cap-${i}`, message: `m-${i}` }));
+    await adapter.writeBatch(batch);
+    expect(adapter.droppedRecords).toBe(50);
+
+    await expect(adapter.flush()).rejects.toThrow('db down');
+    failFlush = false;
+    await adapter.flush();
+    const res = await adapter.query({}, { limit: 200 });
+    expect(res.total).toBe(100);
+    expect(res.logs.some((l) => l.id === 'cap-149')).toBe(true);
+    expect(res.logs.some((l) => l.id === 'cap-0')).toBe(false);
+    await adapter.close();
+
+    // Verify large requeue (> 120_000 items, would exceed V8 call-stack arg limit with unshift(...batch))
+    failFlush = true;
+    const hugeAdapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'requeue_huge_test',
+      batchSize: 500_000,
+      flushInterval: 60_000,
+      maxBufferSize: 150_000,
+      retentionOwner: false,
+    });
+    const hugeBatch = Array.from({ length: 130_000 }, (_, i) => record({ id: `h-${i}` }));
+    await hugeAdapter.writeBatch(hugeBatch);
+    await expect(hugeAdapter.flush()).rejects.toThrow('db down');
+    failFlush = false;
+    await hugeAdapter.close();
+    await db.close();
+  }, 30_000);
+
+  it('guards runRetention() overlap and awaits active retention in close()', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    let releaseDelete: () => void = () => {};
+    let deleteStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => { deleteStarted = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseDelete = resolve; });
+    let deleteCalls = 0;
+
+    const origDeleteMany = db.deleteMany.bind(db);
+    vi.spyOn(db, 'deleteMany').mockImplementation(async (...args) => {
+      deleteCalls += 1;
+      if (deleteCalls === 1) {
+        deleteStarted();
+        await gate;
+      }
+      return origDeleteMany(...args);
+    });
+
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'retention_overlap_test',
+      batchSize: 10,
+      flushInterval: 60_000,
+      retention: { cleanupIntervalMs: 25 },
+    });
+
+    await started;
+    // Allow several interval ticks while the first retention sweep is blocked.
+    await new Promise((resolve) => { setTimeout(resolve, 90); });
+    expect(deleteCalls).toBe(1);
+
+    let closeFinished = false;
+    const closing = adapter.close().then(() => { closeFinished = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(closeFinished).toBe(false);
+
+    releaseDelete();
+    await closing;
+    expect(closeFinished).toBe(true);
+    await db.close();
+  });
+
+  it('drops debug and trace records when maxAgeDebug is 0', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'drop_debug_test',
+      batchSize: 10,
+      flushInterval: 60_000,
+      retentionOwner: false,
+      retention: { maxAgeDebug: 0 },
+    });
+
+    await adapter.write(record({ id: 'dbg-1', level: 'debug' }));
+    await adapter.write(record({ id: 'trc-1', level: 'trace' }));
+    await adapter.writeBatch([
+      record({ id: 'dbg-2', level: 'debug' }),
+      record({ id: 'inf-1', level: 'info' }),
+    ]);
+    await adapter.flush();
+
+    const res = await adapter.query({}, { limit: 10 });
+    expect(res.logs.map((l) => l.id)).toEqual(['inf-1']);
+    await adapter.close();
+    await db.close();
+  });
+
+  it('guards null/undefined doc.fields in toLogRecord() and clamps limit/offset', async () => {
+    const findMock = vi.fn(async () => [
+      {
+        id: 'row-1',
+        createdAt: 1,
+        updatedAt: 1,
+        logId: 'null-fields-log',
+        timestamp: Date.now(),
+        level: 'info' as const,
+        message: 'legacy row',
+        fields: null as unknown as Record<string, unknown>,
+        source: 'legacy',
+        commitSeq: 7,
+      },
+    ]);
+    const stubDb: IDocumentDatabase = {
+      ensureCollection: vi.fn(async () => {}),
+      find: findMock as unknown as IDocumentDatabase['find'],
+      findStream: async function* () {},
+      findById: vi.fn(async () => null),
+      insertOne: vi.fn(async (_c, doc) => ({ ...doc, id: '1', createdAt: 1, updatedAt: 1 })),
+      insertMany: vi.fn(async () => []),
+      updateOne: vi.fn(async () => null),
+      updateMany: vi.fn(async () => 0),
+      updateById: vi.fn(async () => null),
+      deleteById: vi.fn(async () => false),
+      deleteMany: vi.fn(async () => 0),
+      bulkWrite: vi.fn(async () => ({ inserted: 0, updated: 0, deleted: 0 })),
+      count: vi.fn(async () => 1),
+      transaction: vi.fn(async (fn) => fn(stubDb as never)),
+      ping: vi.fn(async () => ({ ok: true, latencyMs: 0 })),
+      close: vi.fn(async () => {}),
+    };
+
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: stubDb,
+      collection: 'clamp_test',
+      retentionOwner: false,
+    });
+
+    const queryRes = await adapter.query({}, { limit: -5, offset: -10 });
+    expect(queryRes.logs[0]?.fields).toEqual({ _commitSeq: 7 });
+    expect(findMock).toHaveBeenLastCalledWith(
+      'clamp_test',
+      {},
+      expect.objectContaining({ limit: 100, skip: 0 }),
+    );
+
+    await adapter.search('legacy', { limit: 999_999, offset: -1 });
+    expect(findMock).toHaveBeenLastCalledWith(
+      'clamp_test',
+      { message: { $contains: 'legacy' } },
+      expect.objectContaining({ limit: 10_000, skip: 0 }),
+    );
+
+    await adapter.queryAfterSeq(0, {}, 0);
+    expect(findMock).toHaveBeenLastCalledWith(
+      'clamp_test',
+      { commitSeq: { $gt: 0 } },
+      expect.objectContaining({ limit: 100 }),
+    );
+
+    await adapter.close();
+  });
+
+  it('chunks $in queries to <= 500 items in ingestCommittedBatch()', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    const inSizes: number[] = [];
+    const origTx = db.transaction!.bind(db);
+    vi.spyOn(db, 'transaction').mockImplementation(async (fn) =>
+      origTx(async (tx) => {
+        const origFind = tx.find.bind(tx);
+        vi.spyOn(tx, 'find').mockImplementation(async (collection, filter, options) => {
+          const rec = filter as Record<string, { $in?: unknown[] } | undefined>;
+          if (rec.dedupKey?.$in) {inSizes.push(rec.dedupKey.$in.length);}
+          if (rec.logId?.$in) {inSizes.push(rec.logId.$in.length);}
+          return origFind(collection, filter, options);
+        });
+        return fn(tx);
+      }),
+    );
+
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'chunk_in_test',
+      retentionOwner: false,
+    });
+
+    const items = Array.from({ length: 1200 }, (_, i) => ({
+      record: record({ id: `chunk-log-${i}` }),
+      tenantId: 't1',
+      nodeId: 'n1',
+      clientEventId: `evt-${i}`,
+      payloadFingerprint: `fp-${i}`,
+    }));
+
+    const result = await adapter.ingestCommittedBatch(items);
+    expect(result.accepted).toHaveLength(1200);
+    expect(inSizes.length).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...inSizes)).toBeLessThanOrEqual(500);
+
+    await adapter.close();
+    await db.close();
   });
 });

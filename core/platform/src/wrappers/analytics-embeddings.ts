@@ -33,7 +33,7 @@ export class AnalyticsEmbeddings implements IEmbeddings {
     return this.realEmbeddings.getDimensions();
   }
 
-  async embed(text: string): Promise<number[]> {
+  async embedWithUsage(text: string): Promise<EmbeddingUsageResult> {
     const startTime = Date.now();
     const requestId = generateRequestId();
 
@@ -63,7 +63,7 @@ export class AnalyticsEmbeddings implements IEmbeddings {
         batchSize: 1,
       });
 
-      return result;
+      return usage;
     } catch (error) {
       await this.analytics.track('embeddings.embed.error', {
         requestId,
@@ -74,7 +74,7 @@ export class AnalyticsEmbeddings implements IEmbeddings {
     }
   }
 
-  async embedBatch(texts: string[]): Promise<number[][]> {
+  async embedBatchWithUsage(texts: string[]): Promise<EmbeddingUsageResult> {
     const startTime = Date.now();
     const requestId = generateRequestId();
 
@@ -107,7 +107,7 @@ export class AnalyticsEmbeddings implements IEmbeddings {
         avgTextLength: texts.length ? Math.round(totalTextLength / texts.length) : 0,
       });
 
-      return results;
+      return usage;
     } catch (error) {
       await this.analytics.track('embeddings.embedBatch.error', {
         requestId,
@@ -117,5 +117,13 @@ export class AnalyticsEmbeddings implements IEmbeddings {
       });
       throw error;
     }
+  }
+
+  async embed(text: string): Promise<number[]> {
+    return (await this.embedWithUsage(text)).vectors[0] ?? [];
+  }
+
+  async embedBatch(texts: string[]): Promise<number[][]> {
+    return (await this.embedBatchWithUsage(texts)).vectors;
   }
 }

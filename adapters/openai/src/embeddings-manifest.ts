@@ -13,11 +13,11 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "openai-embeddings",
   name: "OpenAI Embeddings",
-  version: "1.0.0",
+  version: "2.123.0",
   description:
     "OpenAI text embeddings adapter (text-embedding-3-small, text-embedding-3-large, etc.)",
   author: "KB Labs",
-  license: "MIT",
+  license: "KBPL-1.1",
   type: "core",
   implements: "IEmbeddings",
   networkRequired: true,
@@ -54,6 +54,14 @@ export const manifest: AdapterManifest = {
     dimensions: {
       type: "number",
       description: "Number of dimensions (for v3 models)",
+    },
+    baseURL: {
+      type: "string",
+      description: "Base URL for API (optional, for proxies or Azure)",
+    },
+    organization: {
+      type: "string",
+      description: "Organization ID (optional)",
     },
   },
 };

@@ -1456,8 +1456,8 @@ describe('NpmPackageSource', () => {
     expect(fetch).toHaveBeenCalledWith('https://registry.test/@kb-labs%2Fcustom');
   });
 
-  it('classifies the shipped analytics-file package using its published KB metadata', async () => {
-    const packagePath = path.resolve(fileURLToPath(new URL('../../../../adapters/analytics-file/package.json', import.meta.url)));
+  it('classifies the shipped analytics-sqlite package using its published KB metadata', async () => {
+    const packagePath = path.resolve(fileURLToPath(new URL('../../../../adapters/analytics-sqlite/package.json', import.meta.url)));
     const packageJson = JSON.parse(await fs.readFile(packagePath, 'utf8')) as {
       name: string; kb: { manifest?: string; adapter?: unknown };
     };
@@ -1856,14 +1856,14 @@ describe('NpmPackageSource', () => {
       const original = 'allowBuilds:\n  esbuild: true\noverrides:\n  lodash: 4.17.21\n';
       await fs.writeFile(workspaceFile, original);
 
-      const error = await assertSealedPlatformOverrides(root, '@kb-labs/adapters-analytics-file', '2.120.1')
+      const error = await assertSealedPlatformOverrides(root, '@kb-labs/adapters-s3', '2.120.1')
         .catch(value => value as PlatformArtifactPinsError);
 
       expect(error).toMatchObject({
         name: 'PlatformArtifactPinsError',
         code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING',
         message: "The installed platform is missing kb-create's sealed artifact overrides. No package was installed.",
-        hint: `Run "kb-create update --platform-root ${JSON.stringify(root)}" and retry "kb marketplace install @kb-labs/adapters-analytics-file@2.120.1 --scope platform".`,
+        hint: `Run "kb-create update --platform-root ${JSON.stringify(root)}" and retry "kb marketplace install @kb-labs/adapters-s3@2.120.1 --scope platform".`,
       });
       expect(await fs.readFile(workspaceFile, 'utf8')).toBe(original);
       expect(JSON.parse(await fs.readFile(packageFile, 'utf8')).dependencies).toEqual({});
@@ -1873,7 +1873,7 @@ describe('NpmPackageSource', () => {
         `  "@kb-labs/gateway-app": file:${path.join(canonicalCacheRoot, 'packages', 'def456.tgz').replaceAll('\\', '/')}`,
         '',
       ].join('\n'));
-      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-analytics-file', '2.120.1'))
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-s3', '2.120.1'))
         .resolves.toBeUndefined();
     } finally {
       await fs.rm(root, { recursive: true, force: true });
@@ -1889,7 +1889,7 @@ describe('NpmPackageSource', () => {
       await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'kb-platform', dependencies: {} }));
       await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), 'overrides:\n  lodash: 4.17.21\n');
 
-      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-analytics-file', '2.120.1'))
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-s3', '2.120.1'))
         .rejects.toMatchObject({ code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING' });
     } finally {
       await fs.rm(root, { recursive: true, force: true });

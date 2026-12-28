@@ -55,7 +55,7 @@ _adapters: &adapters
   storage: "@kb-labs/adapters-fs@2.94.0"
   logger: "@kb-labs/adapters-pino@2.94.0"
   logRingBuffer: "@kb-labs/adapters-log-ringbuffer@2.94.0"
-  analytics: "@kb-labs/adapters-analytics-file@2.94.0"
+  analytics: "@kb-labs/adapters-analytics-sqlite@2.94.0"
   serviceTransport: "@kb-labs/adapters-service-transport-http@2.94.0"
   # Redis replaces core-state-daemon — StateAPI uses CacheAdapter directly.
   # Requires kb-redis exposed on host at 127.0.0.1:6379 (see docker-compose.backend.yml).

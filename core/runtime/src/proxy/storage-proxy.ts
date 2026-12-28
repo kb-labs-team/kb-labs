@@ -72,6 +72,13 @@ export class StorageProxy extends RemoteAdapter<IStorage> implements IStorage {
   }
 
   /**
+   * Optional method - implements IStorage.writeIfNotExists().
+   */
+  async writeIfNotExists?(path: string, data: Buffer | string): Promise<boolean> {
+    return (await this.callRemote('writeIfNotExists', [path, data])) as boolean;
+  }
+
+  /**
    * Delete a file.
    *
    * @param path - File path

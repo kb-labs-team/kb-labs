@@ -38,6 +38,80 @@ export interface RedisCacheConfig extends RedisOptions {
   url?: string;
   /** Key prefix for all cache keys (default: 'kb:') */
   keyPrefix?: string;
+  /** Graceful quit timeout in ms before forcing disconnect (default: 2000) */
+  quitTimeoutMs?: number;
+}
+
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 5_000;
+const DEFAULT_MAX_RETRIES_PER_REQUEST = 3;
+const DEFAULT_ENABLE_OFFLINE_QUEUE = false;
+const DEFAULT_QUIT_TIMEOUT_MS = 2_000;
+const SCAN_COUNT = 100;
+const DELETE_BATCH_SIZE = 500;
+
+const REFRESH_IF_EQUALS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current == false or current ~= ARGV[1] then
+  return 0
+end
+if ARGV[2] ~= '' then
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 1
+`;
+
+const DELETE_IF_EQUALS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current == false or current ~= ARGV[1] then
+  return 0
+end
+return redis.call('DEL', KEYS[1])
+`;
+
+const REPLACE_IF_EQUALS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current == false or current ~= ARGV[1] then
+  return 0
+end
+if ARGV[3] ~= '' then
+  redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+else
+  redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+end
+return 1
+`;
+
+function validateTtlMs(ttl: number | undefined): number | undefined {
+  if (ttl === undefined) {
+    return undefined;
+  }
+  if (
+    typeof ttl !== "number" ||
+    !Number.isFinite(ttl) ||
+    !Number.isInteger(ttl) ||
+    ttl <= 0
+  ) {
+    throw new RangeError(
+      `Redis cache TTL must be a finite positive integer in milliseconds, got ${String(ttl)}`,
+    );
+  }
+  return ttl;
+}
+
+function serializeValue(value: unknown): string {
+  if (value === undefined) {
+    throw new TypeError("Cannot store undefined value in Redis cache");
+  }
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) {
+    throw new TypeError("Cannot serialize cache value to JSON");
+  }
+  return serialized;
+}
+
+function escapeGlob(literal: string): string {
+  return literal.replace(/([*?[\]\\])/g, "\\$1");
 }
 
 /**
@@ -46,50 +120,79 @@ export interface RedisCacheConfig extends RedisOptions {
 export class RedisCacheAdapter implements ICache {
   private client: Redis;
   private keyPrefix: string;
-  private pendingConnectionError?: Error;
+  private readonly quitTimeoutMs: number;
   private readonly logger?: ILogger;
+  private connectPromise?: Promise<void>;
+  private closePromise?: Promise<void>;
+  private closed = false;
 
   constructor(config: RedisCacheConfig = {}, logger?: ILogger) {
-    const { url, keyPrefix, ...redisOptions } = config;
+    const { url, keyPrefix, quitTimeoutMs, ...redisOptions } = config;
     this.keyPrefix = keyPrefix ?? "kb:";
+    this.quitTimeoutMs = quitTimeoutMs ?? DEFAULT_QUIT_TIMEOUT_MS;
     this.logger = logger;
 
+    const baseOptions: RedisOptions = {
+      lazyConnect: true,
+      connectTimeout: DEFAULT_CONNECT_TIMEOUT_MS,
+      commandTimeout: DEFAULT_COMMAND_TIMEOUT_MS,
+      maxRetriesPerRequest: DEFAULT_MAX_RETRIES_PER_REQUEST,
+      enableOfflineQueue: DEFAULT_ENABLE_OFFLINE_QUEUE,
+      ...redisOptions,
+      keyPrefix: this.keyPrefix,
+    };
+
     if (url) {
-      this.client = new Redis(url, {
-        lazyConnect: true,
-        ...redisOptions,
-        keyPrefix: this.keyPrefix,
-      });
+      this.client = new Redis(url, baseOptions);
     } else {
       this.client = new Redis({
-        lazyConnect: true,
         host: redisOptions.host ?? "localhost",
         port: redisOptions.port ?? 6379,
-        ...redisOptions,
-        keyPrefix: this.keyPrefix,
+        ...baseOptions,
       });
     }
 
     this.client.on("error", (error) => {
-      this.pendingConnectionError = error;
       this.logger?.error("Redis cache connection error", error, {
         adapter: "redis",
         operation: "connection",
-        endpoint: url ? "configured-url" : `${redisOptions.host ?? "localhost"}:${redisOptions.port ?? 6379}`,
+        endpoint: url
+          ? "configured-url"
+          : `${redisOptions.host ?? "localhost"}:${redisOptions.port ?? 6379}`,
       });
     });
   }
 
-  private async run<T>(operation: string, action: () => Promise<T>): Promise<T> {
-    if (this.pendingConnectionError) {
-      const error = this.pendingConnectionError;
-      this.pendingConnectionError = undefined;
-      throw new AdapterOperationError("cache", operation, "Redis reported a connection failure before this cache operation.", error);
+  private async ensureConnected(): Promise<void> {
+    if (this.closed) {
+      throw new Error("Redis cache adapter is closed.");
     }
+    if (this.connectPromise) {
+      await this.connectPromise;
+      return;
+    }
+    if (
+      (this.client.status === "wait" || this.client.status === "connecting") &&
+      typeof this.client.connect === "function"
+    ) {
+      this.connectPromise = this.client.connect().finally(() => {
+        this.connectPromise = undefined;
+      });
+      await this.connectPromise;
+    }
+  }
+
+  private async run<T>(operation: string, action: () => Promise<T>): Promise<T> {
     try {
+      await this.ensureConnected();
       return await action();
     } catch (error) {
-      throw new AdapterOperationError("cache", operation, "Redis cache operation failed.", error);
+      throw new AdapterOperationError(
+        "cache",
+        operation,
+        "Redis cache operation failed.",
+        error,
+      );
     }
   }
 
@@ -108,11 +211,11 @@ export class RedisCacheAdapter implements ICache {
   }
 
   async set<T>(key: string, value: T, ttl?: number): Promise<void> {
-    const serialized = JSON.stringify(value);
+    const serialized = serializeValue(value);
+    const ttlMs = validateTtlMs(ttl);
 
-    if (ttl !== undefined) {
-      // TTL in milliseconds, Redis uses seconds
-      await this.run("set", () => this.client.setex(key, Math.ceil(ttl / 1000), serialized));
+    if (ttlMs !== undefined) {
+      await this.run("set", () => this.client.set(key, serialized, "PX", ttlMs));
     } else {
       await this.run("set", () => this.client.set(key, serialized));
     }
@@ -123,20 +226,44 @@ export class RedisCacheAdapter implements ICache {
   }
 
   async clear(pattern?: string): Promise<void> {
-    if (!pattern) {
-      // Clear all keys with our prefix
-      await this.run("clear", () => this.client.flushdb());
-      return;
+    if (this.keyPrefix === "" && (!pattern || pattern === "*")) {
+      throw new AdapterOperationError(
+        "cache",
+        "clear",
+        "Refusing unscoped Redis clear when keyPrefix is empty; configure a non-empty keyPrefix or pass a scoped pattern.",
+      );
     }
+    const fullPattern = `${escapeGlob(this.keyPrefix)}${pattern || "*"}`;
+    let cursor = "0";
 
-    // Find keys matching pattern
-    const fullPattern = `${this.keyPrefix}${pattern}`;
-    const keys = await this.run("clear", () => this.client.keys(fullPattern));
+    do {
+      const [nextCursor, keys] = await this.run("clear", () =>
+        this.client.scan(cursor, "MATCH", fullPattern, "COUNT", SCAN_COUNT),
+      );
+      cursor = nextCursor;
 
-    if (keys.length > 0) {
-      // Remove prefix before deleting (ioredis adds it automatically)
-      const keysWithoutPrefix = keys.map((k) => k.slice(this.keyPrefix.length));
-      await this.run("clear", () => this.client.del(...keysWithoutPrefix));
+      if (keys.length > 0) {
+        await this.deleteScannedKeys(keys);
+      }
+    } while (cursor !== "0");
+  }
+
+  private async deleteScannedKeys(keys: string[]): Promise<void> {
+    // Remove prefix before deleting so ioredis does not double-prefix.
+    const keysWithoutPrefix = keys
+      .filter((k) => k.startsWith(this.keyPrefix))
+      .map((k) => k.slice(this.keyPrefix.length));
+
+    for (let i = 0; i < keysWithoutPrefix.length; i += DELETE_BATCH_SIZE) {
+      const batch = keysWithoutPrefix.slice(i, i + DELETE_BATCH_SIZE);
+      if (batch.length === 0) {
+        continue;
+      }
+      await this.run("clear", () =>
+        typeof this.client.unlink === "function"
+          ? this.client.unlink(...batch)
+          : this.client.del(...batch),
+      );
     }
   }
 
@@ -153,7 +280,9 @@ export class RedisCacheAdapter implements ICache {
     min: number,
     max: number,
   ): Promise<string[]> {
-    return this.run("zrangebyscore", () => this.client.zrangebyscore(key, min, max));
+    return this.run("zrangebyscore", () =>
+      this.client.zrangebyscore(key, min, max),
+    );
   }
 
   async zrem(key: string, member: string): Promise<void> {
@@ -169,25 +298,131 @@ export class RedisCacheAdapter implements ICache {
     value: T,
     ttl?: number,
   ): Promise<boolean> {
-    const serialized = JSON.stringify(value);
+    const serialized = serializeValue(value);
+    const ttlMs = validateTtlMs(ttl);
 
-    if (ttl !== undefined) {
-      // SET key value PX milliseconds NX
-      const result = await this.run("setIfNotExists", () => this.client.set(key, serialized, "PX", ttl, "NX"));
-      return result === "OK";
-    } else {
-      // SET key value NX (no TTL)
-      const result = await this.run("setIfNotExists", () => this.client.set(key, serialized, "NX"));
+    if (ttlMs !== undefined) {
+      const result = await this.run("setIfNotExists", () =>
+        this.client.set(key, serialized, "PX", ttlMs, "NX"),
+      );
       return result === "OK";
     }
+    const result = await this.run("setIfNotExists", () =>
+      this.client.set(key, serialized, "NX"),
+    );
+    return result === "OK";
+  }
+
+  async refreshIfEquals(
+    key: string,
+    expectedValue: unknown,
+    ttl?: number,
+  ): Promise<boolean> {
+    if (expectedValue === undefined) {
+      return false;
+    }
+    const serializedExpected = serializeValue(expectedValue);
+    const ttlMs = validateTtlMs(ttl);
+    const result = await this.run("refreshIfEquals", () =>
+      this.client.eval(
+        REFRESH_IF_EQUALS_SCRIPT,
+        1,
+        key,
+        serializedExpected,
+        ttlMs !== undefined ? String(ttlMs) : "",
+      ),
+    );
+    return Number(result) === 1;
+  }
+
+  async deleteIfEquals(
+    key: string,
+    expectedValue: unknown,
+  ): Promise<boolean> {
+    if (expectedValue === undefined) {
+      return false;
+    }
+    const serializedExpected = serializeValue(expectedValue);
+    const result = await this.run("deleteIfEquals", () =>
+      this.client.eval(DELETE_IF_EQUALS_SCRIPT, 1, key, serializedExpected),
+    );
+    return Number(result) === 1;
+  }
+
+  async replaceIfEquals(
+    key: string,
+    expectedValue: unknown,
+    nextValue: unknown,
+    ttl?: number,
+  ): Promise<boolean> {
+    if (expectedValue === undefined) {
+      return false;
+    }
+    const serializedExpected = serializeValue(expectedValue);
+    const serializedNext = serializeValue(nextValue);
+    const ttlMs = validateTtlMs(ttl);
+    const result = await this.run("replaceIfEquals", () =>
+      this.client.eval(
+        REPLACE_IF_EQUALS_SCRIPT,
+        1,
+        key,
+        serializedExpected,
+        serializedNext,
+        ttlMs !== undefined ? String(ttlMs) : "",
+      ),
+    );
+    return Number(result) === 1;
   }
 
   /**
-   * Close Redis connection.
+   * Close Redis connection with a bounded quit timeout and forced disconnect fallback.
+   * Safe to call multiple times (idempotent).
+   */
+  async close(): Promise<void> {
+    if (this.closePromise) {
+      return this.closePromise;
+    }
+    this.closed = true;
+    this.closePromise = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.client.quit(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error("Redis quit timed out"));
+            }, this.quitTimeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } catch {
+        try {
+          this.client.disconnect();
+        } catch {
+          // Ignore disconnect errors during shutdown
+        }
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      }
+    })();
+    return this.closePromise;
+  }
+
+  /**
+   * Dispose alias for {@link close}.
+   */
+  async dispose(): Promise<void> {
+    return this.close();
+  }
+
+  /**
+   * Close Redis connection (alias for {@link close}).
    * Call this on app shutdown.
    */
   async disconnect(): Promise<void> {
-    await this.run("disconnect", () => this.client.quit());
+    return this.close();
   }
 }
 

@@ -1,4 +1,4 @@
-import { mkdir, access, writeFile, readFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveRuntimeStatePath } from '@kb-labs/sdk/adapters';
 import { randomUUID } from 'node:crypto';
@@ -25,11 +25,42 @@ export interface LocalFsWorkspaceAdapterConfig {
   workspace?: WorkspaceContext;
 }
 
+export type WorkspaceOwnership = 'borrowed' | 'managed';
+
 interface WorkspaceRecord {
   workspaceId: string;
   rootPath?: string;
+  ownership: WorkspaceOwnership;
   status: WorkspaceStatus;
   updatedAt: string;
+}
+
+const SAFE_WORKSPACE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function assertValidWorkspaceId(workspaceId: string): void {
+  if (
+    typeof workspaceId !== 'string'
+    || workspaceId.length === 0
+    || workspaceId === '.'
+    || workspaceId === '..'
+    || workspaceId.includes('..')
+    || workspaceId.includes('/')
+    || workspaceId.includes('\\')
+    || workspaceId.includes('\0')
+    || !SAFE_WORKSPACE_ID_RE.test(workspaceId)
+  ) {
+    throw new Error(`Invalid workspace ID: ${String(workspaceId)}`);
+  }
+}
+
+function isStrictlyWithin(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function isWithinOrEqual(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function isFileSourceRef(sourceRef?: string): string | undefined {
@@ -43,6 +74,27 @@ function isFileSourceRef(sourceRef?: string): string | undefined {
     return sourceRef;
   }
   return undefined;
+}
+
+async function canonicalizeExistingAncestor(candidate: string): Promise<string> {
+  let current = path.resolve(candidate);
+  const tail: string[] = [];
+  while (true) {
+    try {
+      const real = await realpath(current);
+      return tail.length > 0 ? path.resolve(real, ...tail.reverse()) : real;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(candidate);
+      }
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
 }
 
 export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
@@ -64,16 +116,72 @@ export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
 
   async materialize(request: MaterializeWorkspaceRequest): Promise<WorkspaceDescriptor> {
     const workspaceId = request.workspaceId ?? `ws_${randomUUID()}`;
+    assertValidWorkspaceId(workspaceId);
     const now = new Date().toISOString();
 
-    const explicitPath = request.basePath ? path.resolve(this.workspaceCwd, request.basePath) : undefined;
-    const sourcePath = isFileSourceRef(request.sourceRef)
-      ? path.resolve(this.workspaceCwd, isFileSourceRef(request.sourceRef) as string)
-      : undefined;
+    const rawBorrowed = request.basePath ?? isFileSourceRef(request.sourceRef);
+    let rootPath: string;
+    let ownership: WorkspaceOwnership;
 
-    const rootPath = explicitPath ?? sourcePath ?? path.join(this.workspaceRoot, workspaceId);
+    if (rawBorrowed !== undefined) {
+      if (typeof rawBorrowed !== 'string' || rawBorrowed.length === 0 || rawBorrowed.includes('\0')) {
+        throw new Error(`Invalid workspace path: ${String(rawBorrowed)}`);
+      }
+      const resolved = path.resolve(this.workspaceCwd, rawBorrowed);
+      if (!isWithinOrEqual(this.workspaceCwd, resolved)) {
+        throw new Error(`Workspace path traversal rejected: ${rawBorrowed}`);
+      }
+      const canonicalCwd = await canonicalizeExistingAncestor(this.workspaceCwd);
+      const canonicalCandidate = await canonicalizeExistingAncestor(resolved);
+      if (!isWithinOrEqual(canonicalCwd, canonicalCandidate)) {
+        throw new Error(`Workspace path escapes workspace root: ${rawBorrowed}`);
+      }
 
-    await mkdir(rootPath, { recursive: true });
+      let existingRoot: string | undefined;
+      try {
+        const stats = await lstat(resolved);
+        const realTarget = await realpath(resolved);
+        if (!isWithinOrEqual(canonicalCwd, realTarget)) {
+          throw new Error(`Workspace path escapes workspace root: ${rawBorrowed}`);
+        }
+        if (!stats.isDirectory()) {
+          const resolvedStats = await lstat(realTarget);
+          if (!resolvedStats.isDirectory()) {
+            throw new Error(`Borrowed workspace path is not a directory: ${rawBorrowed}`);
+          }
+        }
+        existingRoot = realTarget;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw error;
+        }
+      }
+
+      if (existingRoot !== undefined) {
+        rootPath = existingRoot;
+      } else {
+        await mkdir(resolved, { recursive: true });
+        const realCreated = await realpath(resolved);
+        if (!isWithinOrEqual(canonicalCwd, realCreated)) {
+          throw new Error(`Workspace path escapes workspace root: ${rawBorrowed}`);
+        }
+        rootPath = realCreated;
+      }
+      ownership = 'borrowed';
+    } else {
+      const candidate = path.resolve(this.workspaceRoot, workspaceId);
+      if (!isStrictlyWithin(this.workspaceRoot, candidate)) {
+        throw new Error(`Managed workspace path escapes workspaceRoot: ${workspaceId}`);
+      }
+      await mkdir(candidate, { recursive: true });
+      const canonicalWorkspaceRoot = await realpath(this.workspaceRoot);
+      const canonicalCandidate = await realpath(candidate);
+      if (!isStrictlyWithin(canonicalWorkspaceRoot, canonicalCandidate)) {
+        throw new Error(`Managed workspace path escapes workspaceRoot: ${workspaceId}`);
+      }
+      rootPath = canonicalCandidate;
+      ownership = 'managed';
+    }
 
     const descriptor: WorkspaceDescriptor = {
       workspaceId,
@@ -84,12 +192,14 @@ export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
       updatedAt: now,
       metadata: {
         sourceRef: request.sourceRef,
+        ownership,
       },
     };
 
     await this.persistRecord({
       workspaceId,
       rootPath,
+      ownership,
       status: descriptor.status,
       updatedAt: now,
     });
@@ -98,6 +208,7 @@ export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
   }
 
   async attach(request: AttachWorkspaceRequest): Promise<WorkspaceAttachment> {
+    assertValidWorkspaceId(request.workspaceId);
     const now = new Date().toISOString();
     const record = await this.getRecordOrThrow(request.workspaceId);
 
@@ -112,12 +223,14 @@ export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
       attachedAt: now,
       metadata: {
         rootPath: record.rootPath,
+        ownership: record.ownership,
         readOnly: request.readOnly ?? false,
       },
     };
   }
 
   async release(workspaceId: string): Promise<void> {
+    assertValidWorkspaceId(workspaceId);
     const now = new Date().toISOString();
     const record = await this.getRecordOrThrow(workspaceId);
     record.status = 'released';
@@ -125,7 +238,31 @@ export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
     await this.persistRecord(record);
   }
 
+  async destroy(workspaceId: string): Promise<void> {
+    assertValidWorkspaceId(workspaceId);
+    const record = await this.getRecordOrThrow(workspaceId);
+    if (record.ownership !== 'managed') {
+      throw new Error(`Cannot delete borrowed workspace: ${workspaceId}`);
+    }
+    if (record.rootPath) {
+      const canonicalWorkspaceRoot = await canonicalizeExistingAncestor(this.workspaceRoot);
+      const canonicalTarget = await canonicalizeExistingAncestor(record.rootPath);
+      if (!isStrictlyWithin(canonicalWorkspaceRoot, canonicalTarget)) {
+        throw new Error(`Refusing to delete workspace outside workspaceRoot: ${workspaceId}`);
+      }
+      await rm(canonicalTarget, { recursive: true, force: true });
+    }
+    this.records.delete(workspaceId);
+    const recordPath = this.resolveRecordPath(workspaceId);
+    await unlink(recordPath).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+    });
+  }
+
   async getStatus(workspaceId: string): Promise<WorkspaceStatusResult> {
+    assertValidWorkspaceId(workspaceId);
     const record = await this.getRecordOrThrow(workspaceId);
     return {
       workspaceId,
@@ -145,26 +282,103 @@ export class LocalFsWorkspaceAdapter implements IWorkspaceProvider {
     };
   }
 
+  private resolveRecordPath(workspaceId: string): string {
+    assertValidWorkspaceId(workspaceId);
+    const filePath = path.resolve(this.registryDir, `${workspaceId}.json`);
+    if (!isStrictlyWithin(this.registryDir, filePath)) {
+      throw new Error(`Registry path traversal rejected: ${workspaceId}`);
+    }
+    return filePath;
+  }
+
+  private async validateRecord(parsed: Partial<WorkspaceRecord>, expectedWorkspaceId: string): Promise<WorkspaceRecord> {
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error(`Invalid workspace record for ${expectedWorkspaceId}`);
+    }
+    assertValidWorkspaceId(String(parsed.workspaceId ?? ''));
+    if (parsed.workspaceId !== expectedWorkspaceId) {
+      throw new Error(`Workspace record ID mismatch for ${expectedWorkspaceId}`);
+    }
+    const ownership: WorkspaceOwnership =
+      parsed.ownership === 'borrowed' || parsed.ownership === 'managed'
+        ? parsed.ownership
+        : parsed.rootPath && isStrictlyWithin(this.workspaceRoot, path.resolve(parsed.rootPath))
+          ? 'managed'
+          : 'borrowed';
+
+    if (parsed.rootPath !== undefined) {
+      const resolvedRoot = path.resolve(parsed.rootPath);
+      if (ownership === 'managed') {
+        const canonicalWorkspaceRoot = await canonicalizeExistingAncestor(this.workspaceRoot);
+        const canonicalRoot = await canonicalizeExistingAncestor(resolvedRoot);
+        if (!isStrictlyWithin(canonicalWorkspaceRoot, canonicalRoot)) {
+          throw new Error(`Managed workspace record escapes workspaceRoot: ${expectedWorkspaceId}`);
+        }
+      } else {
+        const canonicalCwd = await canonicalizeExistingAncestor(this.workspaceCwd);
+        const canonicalRoot = await canonicalizeExistingAncestor(resolvedRoot);
+        if (!isWithinOrEqual(canonicalCwd, canonicalRoot)) {
+          throw new Error(`Borrowed workspace record escapes workspace root: ${expectedWorkspaceId}`);
+        }
+      }
+    }
+
+    return {
+      workspaceId: parsed.workspaceId,
+      rootPath: parsed.rootPath,
+      ownership,
+      status: parsed.status ?? 'ready',
+      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+    };
+  }
+
   private async persistRecord(record: WorkspaceRecord): Promise<void> {
-    this.records.set(record.workspaceId, record);
+    assertValidWorkspaceId(record.workspaceId);
+    const filePath = this.resolveRecordPath(record.workspaceId);
     await mkdir(this.registryDir, { recursive: true });
-    const filePath = path.join(this.registryDir, `${record.workspaceId}.json`);
-    await writeFile(filePath, JSON.stringify(record, null, 2), 'utf8');
+    const tempPath = path.join(this.registryDir, `.${record.workspaceId}.${randomUUID()}.tmp`);
+    const payload = JSON.stringify(record, null, 2);
+
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let hasTemp = false;
+    try {
+      fileHandle = await open(tempPath, 'wx', 0o600);
+      hasTemp = true;
+      await fileHandle.writeFile(payload, 'utf8');
+      await fileHandle.sync();
+      await fileHandle.close();
+      fileHandle = undefined;
+
+      await rename(tempPath, filePath);
+      hasTemp = false;
+      this.records.set(record.workspaceId, record);
+    } finally {
+      try {
+        await fileHandle?.close();
+      } catch {
+        // Preserve primary error.
+      } finally {
+        if (hasTemp) {
+          await unlink(tempPath).catch(() => undefined);
+        }
+      }
+    }
   }
 
   private async getRecordOrThrow(workspaceId: string): Promise<WorkspaceRecord> {
+    assertValidWorkspaceId(workspaceId);
     const inMemory = this.records.get(workspaceId);
     if (inMemory) {
       return inMemory;
     }
 
-    const filePath = path.join(this.registryDir, `${workspaceId}.json`);
+    const filePath = this.resolveRecordPath(workspaceId);
     try {
-      await access(filePath);
       const raw = await readFile(filePath, 'utf8');
-      const parsed = JSON.parse(raw) as WorkspaceRecord;
-      this.records.set(workspaceId, parsed);
-      return parsed;
+      const parsed = JSON.parse(raw) as Partial<WorkspaceRecord>;
+      const validated = await this.validateRecord(parsed, workspaceId);
+      this.records.set(workspaceId, validated);
+      return validated;
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
         throw new Error(`Workspace not found: ${workspaceId}`);

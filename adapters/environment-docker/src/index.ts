@@ -30,6 +30,10 @@ export { manifest } from './manifest.js';
 const execFileAsync = promisify(execFile);
 const CONTAINER_TEARDOWN_TIMEOUT_MS = 5_000;
 const CONTAINER_TEARDOWN_POLL_MS = 100;
+const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
+const DEFAULT_EXEC_TIMEOUT_MS = 60_000;
+const EXEC_MAX_BUFFER = 16 * 1024 * 1024;
+const MAX_DIAGNOSTICS_BYTES = 64 * 1024;
 
 const BLOCKED_DOCKER_ENV_EXACT = new Set([
   // Platform secrets
@@ -162,6 +166,8 @@ export interface DockerEnvironmentAdapterConfig {
   ulimitNofile?: string;
   /** Optional container user/group spec (default: '10001:10001'). */
   user?: string;
+  /** Optional startup readiness timeout in milliseconds (default: 30000). */
+  startupTimeoutMs?: number;
 }
 
 /**
@@ -178,6 +184,7 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
   private readonly dockerExec: DockerExec;
   private readonly runtimeCommand?: string[];
   private readonly extraHosts: string[];
+  private readonly startupTimeoutMs: number;
 
   // reserved environments pending start(): environmentId → reservation metadata
   private readonly reserved = new Map<string, { runId: string; ttlMs: number; createdAt: Date }>();
@@ -194,7 +201,21 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     this.workspaceCwd = config.workspace?.cwd;
     this.dockerExec = config.execDocker ?? this.defaultExecDocker.bind(this);
     this.runtimeCommand = config.runtimeCommand;
-    this.extraHosts = config.extraHosts ?? [];
+    this.extraHosts = (config.extraHosts ?? []).map((host) => {
+      if (!host || host.startsWith('-') || /[\0\r\n]/.test(host)) {
+        throw new Error(`Disallowed Docker extraHosts entry: ${host}`);
+      }
+      return host;
+    });
+    this.startupTimeoutMs = config.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+  }
+
+  private pruneExpiredReservations(now = Date.now()): void {
+    for (const [id, reservation] of this.reserved) {
+      if (reservation.createdAt.getTime() + reservation.ttlMs <= now) {
+        this.reserved.delete(id);
+      }
+    }
   }
 
   /**
@@ -203,6 +224,7 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
    * When gateway config is present, this id will be used for JWT and RUNTIME_HOST_ID.
    */
   async reserve(request: ReserveEnvironmentRequest): Promise<ReservedEnvironment> {
+    this.pruneExpiredReservations();
     const runId = request.runId ?? randomUUID();
     const environmentId = `runtime-${runId}`;
     const ttlMs = request.ttlMs ?? this.defaultTtlMs;
@@ -217,6 +239,7 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
    * Keeps Docker's attached stdio streams available for execution control and platform RPC.
    */
   async start(environmentId: string, request: StartEnvironmentRequest): Promise<EnvironmentDescriptor> {
+    this.pruneExpiredReservations();
     const reservation = this.reserved.get(environmentId);
     if (!reservation) {
       throw new Error(`No reservation found for environmentId: ${environmentId}. Call reserve() first.`);
@@ -227,7 +250,10 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     const image = request.image ?? this.defaultImage;
     this.assertSafePositionalArg(image, 'image');
     const containerName = this.buildContainerName(runId);
-    const args = ['run', '-i', '--rm'];
+    const args = ['run', '-i'];
+    if (this.autoRemove) {
+      args.push('--rm');
+    }
 
     args.push('--name', containerName);
     args.push('--label', `kb.run_id=${this.sanitizeLabelValue(runId)}`);
@@ -290,9 +316,14 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
       return { source, normalizedTarget };
     };
 
+    const emittedRootTargets = new Set<string>();
     const appendMount = (mountPath: string, access: 'read-only' | 'read-write'): void => {
       const { source, normalizedTarget } = resolveMountTarget(mountPath);
       recordMountTarget(normalizedTarget, access);
+      if (emittedRootTargets.has(normalizedTarget)) {
+        return;
+      }
+      emittedRootTargets.add(normalizedTarget);
       args.push('--mount', `type=bind,source=${source},target=${normalizedTarget}${access === 'read-only' ? ',readonly' : ''}`);
     };
 
@@ -717,6 +748,12 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     this.active.delete(environmentId);
   }
 
+  async dispose(): Promise<void> {
+    this.reserved.clear();
+    const environmentIds = [...this.active.keys()];
+    await Promise.allSettled(environmentIds.map((id) => this.destroy(id)));
+  }
+
   getExecutionStream(environmentId: string): EnvironmentExecutionStream {
     const active = this.active.get(environmentId);
     if (!active) {
@@ -787,11 +824,23 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
       child.once('exit', (code, signal) => resolveExit({ code, signal }));
     });
     let diagnostics = '';
-    const captureDiagnostics = (chunk: Buffer) => { diagnostics += chunk.toString('utf8'); };
+    let diagnosticsBytes = 0;
+    const captureDiagnostics = (chunk: Buffer) => {
+      if (diagnosticsBytes >= MAX_DIAGNOSTICS_BYTES) {
+        return;
+      }
+      const remaining = MAX_DIAGNOSTICS_BYTES - diagnosticsBytes;
+      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+      diagnostics += slice.toString('utf8');
+      diagnosticsBytes += slice.length;
+    };
     child.stderr.on('data', captureDiagnostics);
     await new Promise<void>((resolveSpawn, rejectSpawn) => {
       child.once('spawn', () => resolveSpawn());
-      child.once('error', rejectSpawn);
+      child.once('error', (err) => {
+        child.stderr.off('data', captureDiagnostics);
+        rejectSpawn(err);
+      });
     });
     const readable = new PassThrough();
     const diagnosticStream = new PassThrough();
@@ -801,19 +850,39 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
       resolveReady = resolve;
       rejectReady = reject;
     });
-    const onReady = () => {
+    let startupTimer: ReturnType<typeof setTimeout> | undefined;
+    const cleanupReadyListeners = () => {
+      if (startupTimer !== undefined) {
+        clearTimeout(startupTimer);
+        startupTimer = undefined;
+      }
+      child.stdout.off('data', onReady);
       child.off('exit', onExit);
+      child.stderr.off('data', captureDiagnostics);
+    };
+    const onReady = () => {
+      cleanupReadyListeners();
+      if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
+      child.stderr.pipe(diagnosticStream);
       resolveReady();
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      child.stdout.off('data', onReady);
+      cleanupReadyListeners();
+      if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
+      diagnosticStream.end();
       rejectReady(new DockerRunExitedBeforeCreation(code, signal, diagnostics));
     };
+    if (this.startupTimeoutMs > 0) {
+      startupTimer = setTimeout(() => {
+        cleanupReadyListeners();
+        if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
+        diagnosticStream.end();
+        rejectReady(new Error(`Docker container startup timed out after ${this.startupTimeoutMs}ms`));
+      }, this.startupTimeoutMs);
+    }
     child.stdout.once('data', onReady);
     child.once('exit', onExit);
     child.stdout.pipe(readable);
-    if (diagnostics.length > 0) { diagnosticStream.write(diagnostics); }
-    child.stderr.pipe(diagnosticStream);
     return { containerId, process: child, readable, diagnostics: diagnosticStream, completion, ready };
   }
 
@@ -836,6 +905,8 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     try {
       const { stdout } = await execFileAsync(this.dockerBinary, args, {
         encoding: 'utf8',
+        timeout: DEFAULT_EXEC_TIMEOUT_MS,
+        maxBuffer: EXEC_MAX_BUFFER,
       });
       return stdout;
     } catch (error) {

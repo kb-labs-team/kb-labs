@@ -58,14 +58,46 @@ export interface QdrantVectorStoreConfig {
   dimension?: number;
   /** Request timeout in ms (default: 30000) */
   timeout?: number;
+  /** Whether upsert/delete wait for indexing to complete (default: true) */
+  wait?: boolean;
+  /** Maximum records returned by query() scroll pagination (default: 10000) */
+  queryMaxResults?: number;
+  /** Page size used by query() scroll pagination (default: 256) */
+  queryPageSize?: number;
   /**
    * Retry configuration applied to every Qdrant client call.
    * Transient errors (ECONNREFUSED, ETIMEDOUT, HTTP 503 / 429 / 502 / 504)
-   * are retried automatically with full-jitter exponential back-off.
+   * are retried automatically with bounded-jitter exponential back-off.
    *
    * Set `maxAttempts: 1` to disable retries entirely.
    */
   retry?: RetryOptions;
+}
+
+const MAX_INITIALIZED_COLLECTIONS = 256;
+const MAX_COLLECTION_NAME_LENGTH = 255;
+const VALID_NAMESPACE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const UPSERT_BATCH_SIZE = 100;
+const DELETE_BATCH_SIZE = 500;
+const GET_BATCH_SIZE = 500;
+const DEFAULT_QUERY_PAGE_SIZE = 256;
+const DEFAULT_QUERY_MAX_RESULTS = 10_000;
+
+function isConflictError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const typed = error as {
+    status?: number;
+    statusCode?: number;
+    response?: { status?: number };
+    message?: string;
+  };
+  const status = typed.status ?? typed.statusCode ?? typed.response?.status;
+  return (
+    status === 409 ||
+    (typeof typed.message === "string" && /already exists/i.test(typed.message))
+  );
 }
 
 /**
@@ -140,15 +172,15 @@ export class QdrantVectorStore implements IVectorStore {
   private client: QdrantClient;
   private collectionName: string;
   private dimension: number;
-  /** Collections already ensured to exist, by resolved collection name. */
+  /** Bounded LRU cache of collections already ensured to exist, by resolved collection name. */
   private initializedCollections = new Set<string>();
+  /** Per-collection single-flight initialization promises. */
+  private initializingCollections = new Map<string, Promise<void>>();
   private url: string;
   private retryOptions: RetryOptions;
-
-  // Adaptive concurrency state
-  private concurrency = 3; // Start with 3 parallel batches
-  private consecutiveErrors = 0;
-  private consecutiveSuccesses = 0;
+  private readonly wait: boolean;
+  private readonly queryMaxResults: number;
+  private readonly queryPageSize: number;
 
   constructor(config: QdrantVectorStoreConfig) {
     this.url = config.url;
@@ -160,6 +192,9 @@ export class QdrantVectorStore implements IVectorStore {
     });
     this.collectionName = config.collectionName ?? "kb-vectors";
     this.dimension = config.dimension ?? 1536;
+    this.wait = config.wait ?? true;
+    this.queryMaxResults = config.queryMaxResults ?? DEFAULT_QUERY_MAX_RESULTS;
+    this.queryPageSize = config.queryPageSize ?? DEFAULT_QUERY_PAGE_SIZE;
     // Merge caller-supplied retry options over the defaults
     this.retryOptions = { ...DEFAULT_RETRY_OPTIONS, ...config.retry };
   }
@@ -168,60 +203,116 @@ export class QdrantVectorStore implements IVectorStore {
   // Private helpers
   // ---------------------------------------------------------------------------
 
-  /**
-   * Resolve the physical Qdrant collection for a namespace.
-   *
-   * Namespaces map to separate collections (physical isolation): the default
-   * namespace uses the base collection, a named namespace appends `__<ns>`.
-   * This keeps corpora/tenants fully isolated and droppable independently.
-   */
-  private collectionFor(namespace?: string): string {
-    return namespace ? `${this.collectionName}__${namespace}` : this.collectionName;
+  private markCollectionInitialized(collection: string): void {
+    // Refresh insertion order for LRU eviction.
+    if (this.initializedCollections.has(collection)) {
+      this.initializedCollections.delete(collection);
+    } else if (this.initializedCollections.size >= MAX_INITIALIZED_COLLECTIONS) {
+      const oldest = this.initializedCollections.values().next().value;
+      if (oldest !== undefined) {
+        this.initializedCollections.delete(oldest);
+      }
+    }
+    this.initializedCollections.add(collection);
   }
 
   /**
-   * Ensure a collection exists with correct configuration.
+   * Resolve and validate the physical Qdrant collection for a namespace.
    *
-   * `getCollections` and `createCollection` are both wrapped with retry so
-   * that a fresh Qdrant instance that is still starting up (ECONNREFUSED) is
-   * handled gracefully. Initialization is tracked per resolved collection so
-   * each namespace is created lazily on first use.
+   * Namespaces map to separate collections (physical isolation): the default
+   * namespace uses the base collection, a named namespace appends `__<ns>`.
+   * Validates characters and forbids `__` to prevent namespace collisions.
+   */
+  private collectionFor(namespace?: string): string {
+    if (namespace === undefined) {
+      return this.collectionName;
+    }
+    if (
+      namespace.length === 0 ||
+      namespace.includes("__") ||
+      !VALID_NAMESPACE_RE.test(namespace)
+    ) {
+      throw new Error(
+        `Invalid Qdrant namespace '${namespace}'. Use alphanumeric characters, '.', '-', or '_' without '__'.`,
+      );
+    }
+    const resolved = `${this.collectionName}__${namespace}`;
+    if (resolved.length > MAX_COLLECTION_NAME_LENGTH) {
+      throw new Error(
+        `Resolved Qdrant collection name '${resolved}' exceeds ${MAX_COLLECTION_NAME_LENGTH} characters.`,
+      );
+    }
+    return resolved;
+  }
+
+  /**
+   * Ensure a collection exists with correct configuration using a per-collection
+   * single-flight promise. Prefers `collectionExists()` over cluster-wide
+   * `getCollections()` and treats HTTP 409 on `createCollection` idempotently.
    */
   private async ensureCollection(collection: string): Promise<void> {
     if (this.initializedCollections.has(collection)) {
+      this.markCollectionInitialized(collection);
       return;
     }
 
-    try {
-      const collections = await withRetry(
-        () => this.client.getCollections(),
-        this.retryOptions,
-      );
-
-      const exists = collections.collections.some((c) => c.name === collection);
-
-      if (!exists) {
-        await withRetry(
-          () =>
-            this.client.createCollection(collection, {
-              vectors: {
-                size: this.dimension,
-                distance: "Cosine",
-              },
-            }),
-          this.retryOptions,
-        );
-      }
-
-      this.initializedCollections.add(collection);
-    } catch (error) {
-      throw new AdapterOperationError(
-        "vectorStore",
-        "initialize",
-        `Failed to initialize Qdrant collection '${collection}'.`,
-        error,
-      );
+    const inFlight = this.initializingCollections.get(collection);
+    if (inFlight) {
+      await inFlight;
+      return;
     }
+
+    const initPromise = (async () => {
+      try {
+        let exists: boolean;
+        if (typeof this.client.collectionExists === "function") {
+          const res = await withRetry(
+            () => this.client.collectionExists(collection),
+            this.retryOptions,
+          );
+          exists = res.exists;
+        } else {
+          const collections = await withRetry(
+            () => this.client.getCollections(),
+            this.retryOptions,
+          );
+          exists = collections.collections.some((c) => c.name === collection);
+        }
+
+        if (!exists) {
+          try {
+            await withRetry(
+              () =>
+                this.client.createCollection(collection, {
+                  vectors: {
+                    size: this.dimension,
+                    distance: "Cosine",
+                  },
+                }),
+              this.retryOptions,
+            );
+          } catch (createError) {
+            if (!isConflictError(createError)) {
+              throw createError;
+            }
+          }
+        }
+
+        this.markCollectionInitialized(collection);
+      } catch (error) {
+        throw new AdapterOperationError(
+          "vectorStore",
+          "initialize",
+          `Failed to initialize Qdrant collection '${collection}'.`,
+          error,
+        );
+      } finally {
+        this.initializingCollections.delete(collection);
+      }
+    })();
+
+    this.initializingCollections.set(collection, initPromise);
+    await initPromise;
   }
 
   // ---------------------------------------------------------------------------
@@ -231,9 +322,9 @@ export class QdrantVectorStore implements IVectorStore {
   /**
    * Search for the nearest vectors.
    *
-   * The underlying `this.client.search()` call is wrapped with
-   * {@link withRetry} to handle ECONNREFUSED, ETIMEDOUT, and HTTP 503
-   * transparently.
+   * Uses {@link convertFilter} so all 8 operators (`eq`, `ne`, `gt`, `gte`,
+   * `lt`, `lte`, `in`, `nin`) and dot-notation field names work identically
+   * across `search()` and `query()`.
    */
   async search(
     query: number[],
@@ -244,24 +335,7 @@ export class QdrantVectorStore implements IVectorStore {
     const collection = this.collectionFor(namespace);
     await this.ensureCollection(collection);
 
-    // Build Qdrant filter if provided
-    const qdrantFilter = filter
-      ? {
-          must: [
-            {
-              key: filter.field,
-              match:
-                filter.operator === "eq" ? { value: filter.value } : undefined,
-              range:
-                filter.operator === "gt" || filter.operator === "gte"
-                  ? { gt: filter.value }
-                  : filter.operator === "lt" || filter.operator === "lte"
-                    ? { lt: filter.value }
-                    : undefined,
-            },
-          ],
-        }
-      : undefined;
+    const qdrantFilter = filter ? this.convertFilter(filter) : undefined;
 
     const searchParams = {
       vector: query,
@@ -283,13 +357,11 @@ export class QdrantVectorStore implements IVectorStore {
   }
 
   /**
-   * Upsert vectors in batches with adaptive parallel processing.
+   * Upsert vectors in batches with per-call adaptive parallel processing.
    *
    * Each individual `this.client.upsert()` call is wrapped with
-   * {@link withRetry}.  The adaptive-concurrency logic is preserved:
-   * on sustained success the concurrency goes up; on sustained failure
-   * it is halved (the retry wrapper already handles brief transient
-   * errors before they reach the concurrency bookkeeping).
+   * {@link withRetry}. Adaptive concurrency state is scoped to each call so
+   * concurrent `upsert()` invocations never race on shared mutable fields.
    */
   async upsert(vectors: VectorRecord[], namespace?: string): Promise<void> {
     const collection = this.collectionFor(namespace);
@@ -307,26 +379,25 @@ export class QdrantVectorStore implements IVectorStore {
       payload: { ...(record.metadata ?? {}), [ORIGINAL_ID_KEY]: record.id },
     }));
 
-    // Batch upsert with adaptive parallel processing (Qdrant supports up to 100 points per request)
-    const batchSize = 100;
-    const _totalBatches = Math.ceil(points.length / batchSize);
-
-    // Create all batches
-    type QdrantPoint = {
+    type QdrantUpsertPoint = {
       id: string;
       vector: number[];
       payload: Record<string, unknown>;
     };
-    const batches: QdrantPoint[][] = [];
-    for (let i = 0; i < points.length; i += batchSize) {
-      batches.push(points.slice(i, i + batchSize) as QdrantPoint[]);
+    const batches: QdrantUpsertPoint[][] = [];
+    for (let i = 0; i < points.length; i += UPSERT_BATCH_SIZE) {
+      batches.push(points.slice(i, i + UPSERT_BATCH_SIZE) as QdrantUpsertPoint[]);
     }
 
-    // Process batches with adaptive concurrency
+    // Per-call adaptive concurrency state.
+    let concurrency = 3;
+    let consecutiveErrors = 0;
+    let consecutiveSuccesses = 0;
+
     let batchIndex = 0;
     while (batchIndex < batches.length) {
       const currentConcurrency = Math.min(
-        this.concurrency,
+        concurrency,
         batches.length - batchIndex,
       );
       const batchGroup = batches.slice(
@@ -336,38 +407,33 @@ export class QdrantVectorStore implements IVectorStore {
 
       const batchPromises = batchGroup.map(async (batch) => {
         try {
-          // ⚡ Don't wait for indexing — let Qdrant index asynchronously.
-          // Transient failures are transparently retried before bubbling up.
           await withRetry(
             () =>
               this.client.upsert(collection, {
-                wait: false,
+                wait: this.wait,
                 points: batch,
               }),
             this.retryOptions,
           );
 
-          // Success: increase concurrency gradually
-          this.consecutiveErrors = 0;
-          this.consecutiveSuccesses++;
-          if (this.consecutiveSuccesses >= 5 && this.concurrency < 10) {
-            this.concurrency++;
-            this.consecutiveSuccesses = 0;
+          consecutiveErrors = 0;
+          consecutiveSuccesses++;
+          if (consecutiveSuccesses >= 5 && concurrency < 10) {
+            concurrency++;
+            consecutiveSuccesses = 0;
           }
         } catch (error) {
-          // Persistent (non-transient) error after all retries — adjust concurrency
-          this.consecutiveSuccesses = 0;
-          this.consecutiveErrors++;
-          if (this.consecutiveErrors >= 2 && this.concurrency > 1) {
-            this.concurrency = Math.max(1, Math.floor(this.concurrency / 2));
-            this.consecutiveErrors = 0;
+          consecutiveSuccesses = 0;
+          consecutiveErrors++;
+          if (consecutiveErrors >= 2 && concurrency > 1) {
+            concurrency = Math.max(1, Math.floor(concurrency / 2));
+            consecutiveErrors = 0;
           }
 
           throw error;
         }
       });
 
-      // Wait for this group of concurrent batches to complete
       try {
         await Promise.all(batchPromises);
         batchIndex += batchGroup.length;
@@ -383,9 +449,9 @@ export class QdrantVectorStore implements IVectorStore {
   }
 
   /**
-   * Delete vectors by ID.
+   * Delete vectors by ID in bounded batches.
    *
-   * The underlying `this.client.delete()` call is wrapped with
+   * The underlying `this.client.delete()` calls are wrapped with
    * {@link withRetry}.
    */
   async delete(ids: string[], namespace?: string): Promise<void> {
@@ -398,14 +464,17 @@ export class QdrantVectorStore implements IVectorStore {
 
     const uuids = ids.map(stringToUUID);
 
-    await withRetry(
-      () =>
-        this.client.delete(collection, {
-          wait: false, // ⚡ Don't wait for indexing - let Qdrant process asynchronously
-          points: uuids,
-        }),
-      this.retryOptions,
-    );
+    for (let i = 0; i < uuids.length; i += DELETE_BATCH_SIZE) {
+      const batch = uuids.slice(i, i + DELETE_BATCH_SIZE);
+      await withRetry(
+        () =>
+          this.client.delete(collection, {
+            wait: this.wait,
+            points: batch,
+          }),
+        this.retryOptions,
+      );
+    }
   }
 
   /**
@@ -430,9 +499,9 @@ export class QdrantVectorStore implements IVectorStore {
   // ---------------------------------------------------------------------------
 
   /**
-   * Get vectors by IDs.
+   * Get vectors by IDs in bounded batches.
    *
-   * The underlying `this.client.retrieve()` call is wrapped with
+   * The underlying `this.client.retrieve()` calls are wrapped with
    * {@link withRetry}.
    */
   async get(ids: string[], namespace?: string): Promise<VectorRecord[]> {
@@ -443,49 +512,86 @@ export class QdrantVectorStore implements IVectorStore {
       return [];
     }
 
-    const response = await withRetry(
-      () =>
-        this.client.retrieve(collection, {
-          ids: ids.map((id) => stringToUUID(id)),
-          with_vector: true,
-          with_payload: true,
-        }),
-      this.retryOptions,
-    );
+    const uuids = ids.map((id) => stringToUUID(id));
+    const results: VectorRecord[] = [];
 
-    return response.map((point) => ({
-      id: readOriginalId(point),
-      vector: point.vector as number[],
-      metadata: stripReservedId(point.payload),
-    }));
+    for (let i = 0; i < uuids.length; i += GET_BATCH_SIZE) {
+      const batch = uuids.slice(i, i + GET_BATCH_SIZE);
+      const response = await withRetry(
+        () =>
+          this.client.retrieve(collection, {
+            ids: batch,
+            with_vector: true,
+            with_payload: true,
+          }),
+        this.retryOptions,
+      );
+
+      for (const point of response) {
+        results.push({
+          id: readOriginalId(point),
+          vector: point.vector as number[],
+          metadata: stripReservedId(point.payload),
+        });
+      }
+    }
+
+    return results;
   }
 
   /**
-   * Query vectors by metadata filter.
+   * Query vectors by metadata filter using scroll/offset pagination.
    *
-   * The underlying `this.client.scroll()` call is wrapped with
-   * {@link withRetry}.
+   * Pages with `queryPageSize` (default: 256) until `next_page_offset` is
+   * exhausted or `queryMaxResults` (default: 10000) is reached.
    */
   async query(filter: VectorFilter, namespace?: string): Promise<VectorRecord[]> {
     const collection = this.collectionFor(namespace);
     await this.ensureCollection(collection);
 
-    const response = await withRetry(
-      () =>
-        this.client.scroll(collection, {
-          filter: this.convertFilter(filter),
-          with_vector: true,
-          with_payload: true,
-          limit: 10000, // Max limit for bulk retrieval
-        }),
-      this.retryOptions,
-    );
+    const qdrantFilter = this.convertFilter(filter);
+    const results: VectorRecord[] = [];
+    let offset: string | number | Record<string, unknown> | null | undefined;
 
-    return response.points.map((point) => ({
-      id: readOriginalId(point),
-      vector: point.vector as number[],
-      metadata: stripReservedId(point.payload),
-    }));
+    do {
+      const remaining = this.queryMaxResults - results.length;
+      if (remaining <= 0) {
+        break;
+      }
+      const limit = Math.min(this.queryPageSize, remaining);
+      const response = await withRetry(
+        () =>
+          this.client.scroll(collection, {
+            filter: qdrantFilter,
+            with_vector: true,
+            with_payload: true,
+            limit,
+            ...(offset !== undefined && offset !== null ? { offset } : {}),
+          }),
+        this.retryOptions,
+      );
+
+      for (const point of response.points) {
+        results.push({
+          id: readOriginalId(point),
+          vector: point.vector as number[],
+          metadata: stripReservedId(point.payload),
+        });
+        if (results.length >= this.queryMaxResults) {
+          break;
+        }
+      }
+
+      offset = response.next_page_offset;
+    } while (offset !== undefined && offset !== null);
+
+    if (results.length >= this.queryMaxResults && offset !== undefined && offset !== null) {
+      console.warn(
+        `[adapters-qdrant] query() truncated at queryMaxResults=${this.queryMaxResults} for collection "${collection}"`,
+      );
+    }
+
+    return results;
   }
 
   // ---------------------------------------------------------------------------
@@ -494,10 +600,10 @@ export class QdrantVectorStore implements IVectorStore {
 
   /**
    * Convert platform VectorFilter to Qdrant filter format.
+   * Preserves full dot-notation field paths (e.g. `meta.author.id`).
    */
   private convertFilter(filter: VectorFilter): Record<string, unknown> {
-    const fieldParts = filter.field.split(".");
-    const fieldName = fieldParts[fieldParts.length - 1]; // Get last part after dots
+    const fieldName = filter.field;
 
     switch (filter.operator) {
       case "eq":
@@ -514,13 +620,19 @@ export class QdrantVectorStore implements IVectorStore {
         return {
           must_not: [{ key: fieldName, match: { any: filter.value as unknown[] } }],
         };
-      default:
-        // For gt/gte/lt/lte - use range filter
+      case "gt":
+      case "gte":
+      case "lt":
+      case "lte":
         return {
           must: [
             { key: fieldName, range: { [filter.operator]: filter.value } },
           ],
         };
+      default: {
+        const unexpected: never = filter.operator;
+        throw new TypeError(`Unsupported VectorFilter operator: ${String(unexpected)}`);
+      }
     }
   }
 }
@@ -539,6 +651,9 @@ export function createAdapter(
     collectionName: config?.collectionName,
     dimension: config?.dimension,
     timeout: config?.timeout,
+    wait: config?.wait,
+    queryMaxResults: config?.queryMaxResults,
+    queryPageSize: config?.queryPageSize,
     retry: config?.retry,
   };
   return new QdrantVectorStore(finalConfig);

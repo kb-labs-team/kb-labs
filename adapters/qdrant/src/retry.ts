@@ -46,6 +46,11 @@ export interface RetryOptions {
    * Useful for logging / metrics.
    */
   onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
+
+  /**
+   * Optional AbortSignal to cancel pending retry sleeps immediately.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -61,29 +66,107 @@ export function isTransientError(error: unknown): boolean {
   return classifyFailure(error, { source: 'transport', phase: 'dispatch' }).transient;
 }
 
-/**
- * Sleep for `ms` milliseconds.
- * @internal
- */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => { setTimeout(resolve, ms); });
+function createAbortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError');
 }
 
 /**
- * Compute the delay before the next attempt using full-jitter exponential
- * back-off: `random(0, min(cap, base * 2^attempt))`.
+ * Extract a Retry-After hint in milliseconds if present on the error.
+ * @internal
+ */
+function extractRetryAfterMs(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') {
+    return undefined;
+  }
+  const typed = error as {
+    retryAfterMs?: unknown;
+    headers?: Record<string, unknown> | { get?: (name: string) => string | null };
+    response?: {
+      headers?: Record<string, unknown> | { get?: (name: string) => string | null };
+    };
+  };
+
+  if (
+    typeof typed.retryAfterMs === 'number' &&
+    Number.isFinite(typed.retryAfterMs) &&
+    typed.retryAfterMs >= 0
+  ) {
+    return typed.retryAfterMs;
+  }
+
+  const headers = typed.headers ?? typed.response?.headers;
+  if (!headers) {
+    return undefined;
+  }
+
+  let rawHeader: unknown;
+  if (typeof (headers as { get?: unknown }).get === 'function') {
+    rawHeader = (headers as { get: (name: string) => string | null }).get('retry-after');
+  } else {
+    const rec = headers as Record<string, unknown>;
+    rawHeader = rec['retry-after'] ?? rec['Retry-After'];
+  }
+
+  if (typeof rawHeader === 'string' && rawHeader.trim().length > 0) {
+    const seconds = Number(rawHeader);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.ceil(seconds * 1000);
+    }
+    const parsedDate = Date.parse(rawHeader);
+    if (!Number.isNaN(parsedDate)) {
+      return Math.max(0, parsedDate - Date.now());
+    }
+  } else if (typeof rawHeader === 'number' && Number.isFinite(rawHeader) && rawHeader >= 0) {
+    return Math.ceil(rawHeader * 1000);
+  }
+
+  return undefined;
+}
+
+/**
+ * Sleep for `ms` milliseconds, rejecting promptly if `signal` aborts.
+ * @internal
+ */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal!));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Compute the delay before the next attempt using bounded-jitter exponential
+ * back-off with a non-zero minimum floor: `[minFloor, capped]`.
+ * Honors `retryAfterMs` (capped at `maxDelayMs`) when provided.
  * @internal
  */
 function computeDelay(
   attempt: number,
   baseDelayMs: number,
   maxDelayMs: number,
+  retryAfterMs?: number,
 ): number {
+  if (retryAfterMs !== undefined) {
+    return Math.min(Math.max(0, Math.floor(retryAfterMs)), maxDelayMs);
+  }
   // attempt is 0-indexed here (0 = first retry after the initial failure)
   const exponential = baseDelayMs * Math.pow(2, attempt);
   const capped = Math.min(exponential, maxDelayMs);
-  // Full jitter: uniform in [0, capped]
-  return Math.floor(Math.random() * capped);
+  if (capped <= 0) {
+    return 0;
+  }
+  const minFloor = Math.min(capped, Math.max(1, Math.floor(capped * 0.1)));
+  return minFloor + Math.floor(Math.random() * (capped - minFloor + 1));
 }
 
 /**
@@ -113,7 +196,7 @@ export async function withRetry<T>(
   const maxAttempts = options.maxAttempts ?? 4;
   const baseDelayMs = options.baseDelayMs ?? 200;
   const maxDelayMs = options.maxDelayMs ?? 10_000;
-  const { isRetryable: extraIsRetryable, onRetry } = options;
+  const { isRetryable: extraIsRetryable, onRetry, signal } = options;
 
   if (maxAttempts < 1) {
     throw new RangeError(`maxAttempts must be >= 1, got ${maxAttempts}`);
@@ -122,6 +205,9 @@ export async function withRetry<T>(
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      throw createAbortError(signal);
+    }
     try {
       return await fn();
     } catch (error) {
@@ -141,11 +227,16 @@ export async function withRetry<T>(
       }
 
       // Compute backoff delay (attempt - 1 = retry index)
-      const delayMs = computeDelay(attempt - 1, baseDelayMs, maxDelayMs);
+      const delayMs = computeDelay(
+        attempt - 1,
+        baseDelayMs,
+        maxDelayMs,
+        extractRetryAfterMs(error),
+      );
 
       onRetry?.(error, attempt, delayMs);
 
-      await sleep(delayMs);
+      await sleep(delayMs, signal);
     }
   }
 

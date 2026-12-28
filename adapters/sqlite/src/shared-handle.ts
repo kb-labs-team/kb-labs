@@ -19,19 +19,41 @@
  */
 
 import Database from 'better-sqlite3';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
-interface Entry {
-  handle: Database.Database;
-  refcount: number;
+export class Mutex {
+  private chain: Promise<unknown> = Promise.resolve();
+
+  async runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = this.chain;
+    let release!: () => void;
+    const next = new Promise<void>((res) => { release = res; });
+    this.chain = previous.then(() => next);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 }
 
-const cache = new Map<string, Entry>();
+interface SharedEntry {
+  handle: Database.Database;
+  mutex: Mutex;
+  txContext: AsyncLocalStorage<symbol>;
+  activeTxToken: symbol | null;
+  refCount: number;
+  readonly: boolean;
+}
+
+const cache = new Map<string, SharedEntry>();
 
 const resolveKey = (filename: string): string => {
-  if (filename === ':memory:') {return '';}
-  return filename;
+  if (filename === ':memory:') { return ''; }
+  return resolve(filename);
 };
 
 export interface AcquireOpts {
@@ -42,57 +64,132 @@ export interface AcquireOpts {
 
 export interface SharedHandle {
   handle: Database.Database;
+  mutex: Mutex;
+  txContext: AsyncLocalStorage<symbol>;
+  readonly: boolean;
+  runWithTxLock: <T>(fn: () => Promise<T>) => Promise<T>;
+  runTransaction: <T>(fn: () => Promise<T>) => Promise<T>;
   release: () => void;
 }
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
 export function acquireHandle(opts: AcquireOpts): SharedHandle {
+  const requestedReadonly = opts.readonly ?? false;
+
   if (opts.filename === ':memory:') {
-    const handle = new Database(':memory:', { readonly: opts.readonly ?? false });
+    const handle = new Database(':memory:', { readonly: requestedReadonly });
+    handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
     handle.pragma('foreign_keys = ON');
     handle.pragma('case_sensitive_like = ON');
-    return {
+    const entry: SharedEntry = {
       handle,
-      release: () => { try { handle.close(); } catch { /* already closed */ } },
+      mutex: new Mutex(),
+      txContext: new AsyncLocalStorage<symbol>(),
+      activeTxToken: null,
+      refCount: 1,
+      readonly: requestedReadonly,
     };
+    return wrapMemory(entry);
   }
 
   const key = resolveKey(opts.filename);
   const existing = cache.get(key);
   if (existing) {
-    existing.refcount++;
+    if (existing.readonly !== requestedReadonly) {
+      throw new Error(
+        `Cannot open SQLite database '${key}' with readonly=${requestedReadonly}: already open with readonly=${existing.readonly}`,
+      );
+    }
+    existing.refCount++;
     return wrap(key, existing);
   }
 
   // Ensure parent directory exists — better-sqlite3 does not create it.
-  if (!opts.readonly) {
+  if (!requestedReadonly) {
     mkdirSync(dirname(key), { recursive: true });
   }
 
-  const handle = new Database(key, { readonly: opts.readonly ?? false });
-  if (!opts.readonly && opts.wal !== false) {
+  const handle = new Database(key, { readonly: requestedReadonly });
+  // Set busy_timeout before switching journal_mode so concurrent openers wait instead of throwing SQLITE_BUSY.
+  handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
+  if (!requestedReadonly && opts.wal !== false) {
     handle.pragma('journal_mode = WAL');
   }
-  handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
   handle.pragma('foreign_keys = ON');
   // Make LIKE case-sensitive — the $startsWith / $contains / $endsWith
   // operators in IDocumentDatabase are defined as case-sensitive and
   // SQLite's default ASCII-fold violates that contract.
   handle.pragma('case_sensitive_like = ON');
 
-  const entry: Entry = { handle, refcount: 1 };
+  const entry: SharedEntry = {
+    handle,
+    mutex: new Mutex(),
+    txContext: new AsyncLocalStorage<symbol>(),
+    activeTxToken: null,
+    refCount: 1,
+    readonly: requestedReadonly,
+  };
   cache.set(key, entry);
   return wrap(key, entry);
 }
 
-const wrap = (key: string, entry: Entry): SharedHandle => ({
-  handle: entry.handle,
-  release: () => {
-    entry.refcount--;
-    if (entry.refcount <= 0) {
-      cache.delete(key);
-      try { entry.handle.close(); } catch { /* already closed */ }
+const makeRunWithTxLock = (entry: SharedEntry) =>
+  <T>(fn: () => Promise<T>): Promise<T> => {
+    const token = entry.txContext.getStore();
+    if (token !== undefined && token === entry.activeTxToken) {
+      return fn();
     }
-  },
-});
+    return entry.mutex.runExclusive(fn);
+  };
+
+const makeRunTransaction = (entry: SharedEntry) =>
+  <T>(fn: () => Promise<T>): Promise<T> =>
+    entry.mutex.runExclusive(async () => {
+      const token = Symbol('sqlite-tx');
+      entry.activeTxToken = token;
+      try {
+        return await entry.txContext.run(token, fn);
+      } finally {
+        entry.activeTxToken = null;
+      }
+    });
+
+const wrapMemory = (entry: SharedEntry): SharedHandle => {
+  let released = false;
+  return {
+    handle: entry.handle,
+    mutex: entry.mutex,
+    txContext: entry.txContext,
+    readonly: entry.readonly,
+    runWithTxLock: makeRunWithTxLock(entry),
+    runTransaction: makeRunTransaction(entry),
+    release: () => {
+      if (released) { return; }
+      released = true;
+      entry.refCount--;
+      try { entry.handle.close(); } catch { /* already closed */ }
+    },
+  };
+};
+
+const wrap = (key: string, entry: SharedEntry): SharedHandle => {
+  let released = false;
+  return {
+    handle: entry.handle,
+    mutex: entry.mutex,
+    txContext: entry.txContext,
+    readonly: entry.readonly,
+    runWithTxLock: makeRunWithTxLock(entry),
+    runTransaction: makeRunTransaction(entry),
+    release: () => {
+      if (released) { return; }
+      released = true;
+      entry.refCount--;
+      if (entry.refCount <= 0) {
+        cache.delete(key);
+        try { entry.handle.close(); } catch { /* already closed */ }
+      }
+    },
+  };
+};

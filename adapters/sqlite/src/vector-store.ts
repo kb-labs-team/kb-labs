@@ -35,6 +35,7 @@ export interface SqliteVectorStoreConfig {
 export class SqliteVectorStore implements IVectorStore {
   private readonly db: Database.Database;
   private readonly handle: SharedHandle;
+  private readonly namespaceDimensions = new Map<string, number>();
   private closed = false;
 
   constructor(config: SqliteVectorStoreConfig) {
@@ -60,6 +61,9 @@ export class SqliteVectorStore implements IVectorStore {
   ): Promise<VectorSearchResult[]> {
     this.checkOpen();
     validateVector(query, 'query');
+    if (Number.isNaN(limit) || limit <= 0) {
+      return [];
+    }
     const rows = this.db.prepare(
       `SELECT id, vector, metadata FROM ${TABLE} WHERE namespace = ?`,
     ).all(namespace ?? '') as Array<{ id: string; vector: string; metadata: string | null }>;
@@ -95,17 +99,12 @@ export class SqliteVectorStore implements IVectorStore {
     if (dimensions.size > 1) {
       throw new InvalidVectorInputError('vector', 'vectors in one namespace must have matching dimensions');
     }
+    const ns = namespace ?? '';
     const batchDimensions = dimensions.values().next().value as number | undefined;
     if (batchDimensions !== undefined) {
-      const existingRows = this.db.prepare(
-        `SELECT id, vector FROM ${TABLE} WHERE namespace = ?`,
-      ).all(namespace ?? '') as Array<{ id: string; vector: string }>;
-      for (const row of existingRows) {
-        const vector = JSON.parse(row.vector) as number[];
-        validateVector(vector, `stored vector ${row.id}`);
-        if (vector.length !== batchDimensions) {
-          throw new InvalidVectorInputError('vector', `dimensions do not match stored vector ${row.id}`);
-        }
+      const existingDimension = this.getNamespaceDimension(ns);
+      if (existingDimension !== undefined && existingDimension !== batchDimensions) {
+        throw new InvalidVectorInputError('vector', `dimensions do not match stored vectors in namespace '${ns}'`);
       }
     }
     const insert = this.db.prepare(
@@ -117,22 +116,29 @@ export class SqliteVectorStore implements IVectorStore {
     );
     const upsert = this.db.transaction((records: VectorRecord[]) => {
       for (const record of records) {
-        insert.run(namespace ?? '', record.id, JSON.stringify(record.vector),
+        insert.run(ns, record.id, JSON.stringify(record.vector),
           record.metadata === undefined ? null : JSON.stringify(record.metadata));
       }
     });
     upsert(vectors);
+    if (batchDimensions !== undefined) {
+      this.namespaceDimensions.set(ns, batchDimensions);
+    }
   }
 
   async delete(ids: string[], namespace?: string): Promise<void> {
     this.checkOpen();
+    const ns = namespace ?? '';
     const remove = this.db.prepare(`DELETE FROM ${TABLE} WHERE namespace = ? AND id = ?`);
     const deletion = this.db.transaction((recordIds: string[]) => {
       for (const id of recordIds) {
-        remove.run(namespace ?? '', id);
+        remove.run(ns, id);
       }
     });
     deletion(ids);
+    if (ids.length > 0) {
+      this.namespaceDimensions.delete(ns);
+    }
   }
 
   async count(namespace?: string): Promise<number> {
@@ -183,6 +189,23 @@ export class SqliteVectorStore implements IVectorStore {
     }
     this.closed = true;
     this.handle.release();
+  }
+
+  private getNamespaceDimension(namespace: string): number | undefined {
+    const cached = this.namespaceDimensions.get(namespace);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const row = this.db.prepare(
+      `SELECT id, vector FROM ${TABLE} WHERE namespace = ? LIMIT 1`,
+    ).get(namespace) as { id: string; vector: string } | undefined;
+    if (!row) {
+      return undefined;
+    }
+    const vector = JSON.parse(row.vector) as number[];
+    validateVector(vector, `stored vector ${row.id}`);
+    this.namespaceDimensions.set(namespace, vector.length);
+    return vector.length;
   }
 
   private checkOpen(): void {

@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { Readable } from "node:stream";
 import { createAdapter } from "./index.js";
 import { manifest } from "./manifest.js";
 import { resolveRuntimeStatePath } from "@kb-labs/sdk/adapters";
@@ -434,6 +435,60 @@ describe("FilesystemStorageAdapter", () => {
 
       expect(jsonFile?.contentType).toBe("application/json");
       expect(txtFile?.contentType).toBe("text/plain");
+    });
+
+    it("lists nested files recursively matching list() parity", async () => {
+      await storage.write("docs/top.txt", Buffer.from("top"));
+      await storage.write("docs/nested/deep/file.md", Buffer.from("deep"));
+
+      const listed = (await storage.list("docs/")).sort();
+      const withMeta = (await storage.listWithMetadata("docs/"))
+        .map((entry) => entry.path)
+        .sort();
+
+      expect(withMeta).toEqual(listed);
+      expect(withMeta).toContain("docs/nested/deep/file.md");
+    });
+  });
+
+  describe("Streaming Operations", () => {
+    it("writes and reads files via streams with atomic temp-file publish", async () => {
+      const source = Readable.from(["chunk-1-", Buffer.from("chunk-2")]);
+      await storage.writeStream("streams/data.txt", source);
+
+      const readable = await storage.readStream("streams/data.txt");
+      expect(readable).not.toBeNull();
+      const chunks: Buffer[] = [];
+      for await (const chunk of readable!) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+      }
+      expect(Buffer.concat(chunks).toString("utf8")).toBe("chunk-1-chunk-2");
+      expect(await readdir(join(tmpDir, "streams"))).toEqual(["data.txt"]);
+    });
+
+    it("returns null from readStream for nonexistent files", async () => {
+      expect(await storage.readStream("streams/missing.txt")).toBeNull();
+    });
+
+    it("cleans up temp file and preserves existing content when writeStream source fails", async () => {
+      await storage.write("streams/safe.txt", Buffer.from("original"));
+      const failingStream = new Readable({
+        read() {
+          this.push(Buffer.from("partial"));
+          this.destroy(new Error("stream aborted"));
+        },
+      });
+
+      await expect(storage.writeStream("streams/safe.txt", failingStream)).rejects.toThrow("stream aborted");
+      expect((await storage.read("streams/safe.txt"))?.toString("utf8")).toBe("original");
+      expect(await readdir(join(tmpDir, "streams"))).toEqual(["safe.txt"]);
+    });
+
+    it("rejects traversal paths in readStream and writeStream", async () => {
+      await expect(storage.readStream("../outside.txt")).rejects.toThrow("Path traversal detected");
+      await expect(
+        storage.writeStream("../outside.txt", Readable.from(["bad"])),
+      ).rejects.toThrow("Path traversal detected");
     });
   });
 });

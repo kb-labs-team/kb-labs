@@ -151,11 +151,6 @@ const config: KnipConfig = {
       ],
     },
 
-    // ── adapters/analytics-duckdb — one-off migration scripts are entry points ──
-    'adapters/analytics-duckdb': {
-      entry: ['src/index.ts', 'scripts/*.mjs'],
-    },
-
     // ── Sites (Next.js) — app router pages + config files ──
     'sites/*/apps/*': {
       entry: [

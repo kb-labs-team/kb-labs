@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "log-ringbuffer",
   name: "Log Ring Buffer",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "In-memory ring buffer for real-time log streaming",
   author: "KB Labs Team",
   license: "KBPL-1.1",
@@ -23,7 +23,7 @@ export const manifest: AdapterManifest = {
   defaultFor: { logRingBuffer: [] },
   configSchema: {
     maxSize: { type: "number", default: 100, integer: true, minimum: 1 },
-    ttl: { type: "number", integer: true, minimum: 0 },
+    ttl: { type: "number", default: 3600000, integer: true, minimum: 0 },
   },
   extends: {
     adapter: "logger",

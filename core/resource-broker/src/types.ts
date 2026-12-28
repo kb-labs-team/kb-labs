@@ -350,6 +350,18 @@ export interface TryAcquireResult extends AcquireResult {
 }
 
 /**
+ * Options for configuring a ResourceBroker instance.
+ */
+export interface ResourceBrokerOptions {
+  /**
+   * Maximum number of items allowed in the pending queue before enqueue() rejects
+   * new requests cleanly with a backpressure error.
+   * Default: 1000.
+   */
+  maxQueueSize?: number;
+}
+
+/**
  * Main resource broker interface.
  * Coordinates queues, rate limiting, and execution for all resources.
  *
