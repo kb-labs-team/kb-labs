@@ -999,6 +999,53 @@ describe('registerPluginSnapshotRoutes', () => {
     });
   });
 
+  // case: S-426.7
+  it('signals routesRequireRestart when plugin-wide manifest.permissions are revoked at the same version', async () => {
+    let manifest = createMockManifest({
+      id: '@kb-labs/perm-plugin',
+      version: '1.0.0',
+      permissions: {
+        fs: { read: ['src/**'], write: ['src/**'] },
+      },
+      rest: {
+        basePath: '/v1/plugins/perm-plugin',
+        routes: [{ method: 'GET', path: '/v1/data', handler: './dist/data.js' }],
+      },
+    });
+    const cliApi = {
+      refresh: vi.fn(async () => undefined),
+      snapshot: vi.fn(() => createMockSnapshot([
+        { pluginId: '@kb-labs/perm-plugin', manifest, pluginRoot: '/plugins/perm', source: 'local' },
+      ])),
+    } as unknown as IEntityRegistry;
+
+    await registerPluginSnapshotRoutes(app, BASE_CONFIG, cliApi);
+
+    const initial = await app.inject({ method: 'POST', url: '/api/v1/plugins/refresh' });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.json().data).toMatchObject({
+      routesRequireRestart: false,
+      reloadRequired: false,
+    });
+
+    // Same id, version, and route paths, but inherited plugin-wide permissions removed.
+    manifest = createMockManifest({
+      id: '@kb-labs/perm-plugin',
+      version: '1.0.0',
+      rest: {
+        basePath: '/v1/plugins/perm-plugin',
+        routes: [{ method: 'GET', path: '/v1/data', handler: './dist/data.js' }],
+      },
+    });
+
+    const revoked = await app.inject({ method: 'POST', url: '/api/v1/plugins/refresh' });
+    expect(revoked.statusCode).toBe(200);
+    expect(revoked.json().data).toMatchObject({
+      routesRequireRestart: true,
+      reloadRequired: true,
+    });
+  });
+
   it('returns plugin registry from legacy endpoint', async () => {
     const manifest1 = createMockManifest({
       id: '@kb-labs/plugin-1',

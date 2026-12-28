@@ -84,7 +84,10 @@ import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
 import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
 import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes.js";
-import { createPlatformCatalogRefresher } from "./catalog-refresh.js";
+import {
+  createPlatformCatalogRefresher,
+  reconcilePlatformCatalogOnBoot,
+} from "./catalog-refresh.js";
 import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
@@ -797,19 +800,12 @@ export async function createHostConfig(
           }
         },
       });
-      const bootDiscoveryFingerprint = ctx.runtime.catalog.snapshot().inputFingerprint;
-      await catalogRefresher.captureBaseline();
-      const postBootDiscoveryFingerprint = await fingerprintDiscoveryObservations([
-        ctx.platformRoot,
-        ctx.platformRoot,
-      ]).catch(() => undefined);
-      if (
-        bootDiscoveryFingerprint &&
-        postBootDiscoveryFingerprint &&
-        postBootDiscoveryFingerprint !== bootDiscoveryFingerprint
-      ) {
-        await catalogRefresher.refreshIfChanged(true);
-      }
+      await reconcilePlatformCatalogOnBoot({
+        refresher: catalogRefresher,
+        bootDiscoveryFingerprint: ctx.runtime.catalog.snapshot().inputFingerprint,
+        readDiscoveryFingerprint: () =>
+          fingerprintDiscoveryObservations([ctx.platformRoot, ctx.platformRoot]),
+      });
       const pluginEnableProposals = pluginMarketplace
         ? createPluginEnableProposalService({
             activity: pluginActivity,

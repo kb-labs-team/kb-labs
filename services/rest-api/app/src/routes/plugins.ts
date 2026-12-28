@@ -925,6 +925,7 @@ export async function registerPluginSnapshotRoutes(
       .map(({ pluginId, manifest }) => ({
         pluginId,
         version: manifest.version,
+        permissions: canonicalize(manifest.permissions ?? null),
         rest: manifest.rest
           ? {
               basePath: manifest.rest.basePath,

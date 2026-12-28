@@ -9,8 +9,8 @@
 
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
-import type { IContextLogger } from "@kb-labs/core-platform";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { declaredManifestPath, type IContextLogger } from "@kb-labs/core-platform";
 
 const PLATFORM_STATE_FILES = [
   join(".kb", "marketplace.lock"),
@@ -27,7 +27,36 @@ export interface PlatformCatalogRefresherOptions {
 
 export interface PlatformCatalogRefresher {
   captureBaseline(): Promise<void>;
+  invalidateBaseline(): void;
   refreshIfChanged(force?: boolean): Promise<boolean>;
+}
+
+export interface ReconcilePlatformCatalogOnBootOptions {
+  refresher: PlatformCatalogRefresher;
+  bootDiscoveryFingerprint: string | undefined;
+  readDiscoveryFingerprint: () => Promise<string | undefined>;
+}
+
+export async function reconcilePlatformCatalogOnBoot(
+  options: ReconcilePlatformCatalogOnBootOptions,
+): Promise<boolean> {
+  await options.refresher.captureBaseline();
+  const postBootDiscoveryFingerprint = await options
+    .readDiscoveryFingerprint()
+    .catch(() => undefined);
+  if (
+    options.bootDiscoveryFingerprint &&
+    postBootDiscoveryFingerprint &&
+    postBootDiscoveryFingerprint !== options.bootDiscoveryFingerprint
+  ) {
+    const refreshed = await options.refresher.refreshIfChanged(true);
+    if (!refreshed) {
+      // Do not leave a failed boot reconciliation marked as the current baseline.
+      options.refresher.invalidateBaseline();
+    }
+    return refreshed;
+  }
+  return false;
 }
 
 async function hashFileOrMissing(
@@ -93,12 +122,19 @@ async function collectLinkedPluginFiles(platformRoot: string): Promise<string[]>
     files.add(pkgPath);
     files.add(join(pluginDir, "kb.plugin.json"));
     try {
-      const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as {
-        kb?: { manifest?: unknown };
-      };
-      if (typeof pkg.kb?.manifest === "string" && pkg.kb.manifest.trim()) {
-        const declared = pkg.kb.manifest.trim();
-        files.add(isAbsolute(declared) ? declared : resolve(pluginDir, declared));
+      const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as Record<string, unknown>;
+      const manifestField = declaredManifestPath(pkg);
+      if (manifestField) {
+        const manifestPath = resolve(pluginDir, manifestField);
+        const rel = relative(pluginDir, manifestPath);
+        if (!rel.startsWith("..") && !isAbsolute(rel)) {
+          files.add(manifestPath);
+          // Match core/discovery manifest-loader.ts: built JS manifest declarations
+          // load the adjacent static manifest.json artifact at runtime.
+          if ([".js", ".mjs", ".cjs"].includes(extname(manifestPath))) {
+            files.add(join(dirname(manifestPath), "manifest.json"));
+          }
+        }
       }
     } catch {
       // Missing or invalid package.json is still hashed as bytes / missing below.
@@ -221,8 +257,14 @@ export function createPlatformCatalogRefresher(
     return inflight;
   }
 
+  function invalidateBaseline(): void {
+    baselineCaptured = false;
+    lastFingerprint = undefined;
+  }
+
   return {
     captureBaseline,
+    invalidateBaseline,
     refreshIfChanged,
   };
 }

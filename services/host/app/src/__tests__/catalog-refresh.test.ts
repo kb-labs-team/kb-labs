@@ -2,7 +2,10 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlatformCatalogRefresher } from "../catalog-refresh.js";
+import {
+  createPlatformCatalogRefresher,
+  reconcilePlatformCatalogOnBoot,
+} from "../catalog-refresh.js";
 import { silentLogger } from "./testkit.js";
 
 describe("createPlatformCatalogRefresher", () => {
@@ -227,6 +230,87 @@ describe("createPlatformCatalogRefresher", () => {
     );
     expect(await refresher.refreshIfChanged()).toBe(true);
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(await refresher.refreshIfChanged()).toBe(false);
+  });
+
+  // case: S-426.7
+  it("invalidates fingerprint when only the adjacent manifest.json of a dist/manifest.js linked plugin changes", async () => {
+    const linkedDir = join(platformRoot, "plugins", "linked-built");
+    const distDir = join(linkedDir, "dist");
+    await mkdir(distDir, { recursive: true });
+    await writeFile(
+      join(linkedDir, "package.json"),
+      JSON.stringify({ name: "@vendor/linked-built", version: "1.0.0", kb: { manifest: "./dist/manifest.js" } }),
+    );
+    await writeFile(join(distDir, "manifest.js"), "export const manifest = {};");
+    await writeFile(
+      join(distDir, "manifest.json"),
+      JSON.stringify({ schema: "kb.plugin/3", id: "@vendor/linked-built", version: "1.0.0" }),
+    );
+    await writeFile(
+      join(platformRoot, ".kb", "marketplace.lock"),
+      JSON.stringify({
+        schema: "kb.marketplace/3",
+        plugins: {
+          "@vendor/linked-built": { link: linkedDir, enabled: true, source: "local" },
+        },
+      }),
+    );
+
+    const refresh = vi.fn(async () => undefined);
+    const onRefreshed = vi.fn(async () => undefined);
+    const refresher = createPlatformCatalogRefresher({
+      platformRoot,
+      catalog: { refresh },
+      logger: silentLogger(),
+      onRefreshed,
+    });
+
+    await refresher.captureBaseline();
+    expect(await refresher.refreshIfChanged()).toBe(false);
+
+    // Edit only the adjacent manifest.json loaded by core/discovery manifest-loader.ts.
+    await writeFile(
+      join(distDir, "manifest.json"),
+      JSON.stringify({ schema: "kb.plugin/3", id: "@vendor/linked-built", version: "1.0.0", display: { name: "Updated" } }),
+    );
+    expect(await refresher.refreshIfChanged()).toBe(true);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(onRefreshed).toHaveBeenCalledTimes(1);
+    expect(await refresher.refreshIfChanged()).toBe(false);
+  });
+
+  // case: S-426.7
+  it("invalidates baseline after a failed boot reconciliation so the next ordinary refresh retries", async () => {
+    let failFirst = true;
+    const refresh = vi.fn(async () => {
+      if (failFirst) {
+        failFirst = false;
+        throw new Error("boot refresh failed");
+      }
+    });
+    const onRefreshed = vi.fn(async () => undefined);
+    const refresher = createPlatformCatalogRefresher({
+      platformRoot,
+      catalog: { refresh },
+      logger: silentLogger(),
+      onRefreshed,
+    });
+
+    const reconciled = await reconcilePlatformCatalogOnBoot({
+      refresher,
+      bootDiscoveryFingerprint: "boot-fp-1",
+      readDiscoveryFingerprint: async () => "post-boot-fp-2",
+    });
+
+    expect(reconciled).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(onRefreshed).not.toHaveBeenCalled();
+
+    // Baseline was invalidated on failed boot reconciliation, so ordinary refresh retries.
+    expect(await refresher.refreshIfChanged()).toBe(true);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(onRefreshed).toHaveBeenCalledTimes(1);
     expect(await refresher.refreshIfChanged()).toBe(false);
   });
 });
