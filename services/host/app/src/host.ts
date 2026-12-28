@@ -39,6 +39,7 @@ import {
   createProjectRegistry,
   isProjectRegistryError,
   resolvePlatformDataRoot,
+  resolveProjectExecutionContext,
 } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry, ProjectRegistry } from "@kb-labs/core-project-registry";
 import { resolvePlatformComponents, platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
@@ -126,6 +127,7 @@ interface InternalModuleSpec {
     ctx: ServiceContext,
     platformDataRoot: string,
     stateDaemonSecret?: string,
+    projectRegistry?: IProjectRegistry,
   ) => Promise<Teardown>;
 }
 
@@ -135,7 +137,16 @@ const INTERNAL_MODULES: readonly InternalModuleSpec[] = [
     serviceId: "marketplace",
     upstreamName: "marketplace",
     prefix: "/api/v1/marketplace",
-    setup: setupMarketplace,
+    setup: (ctx, _platformDataRoot, _secret, projectRegistry) =>
+      setupMarketplace(
+        ctx,
+        projectRegistry
+          ? {
+              resolveProjectRoot: async (projectId) =>
+                (await resolveProjectExecutionContext(projectRegistry, projectId)).projectRoot,
+            }
+          : undefined,
+      ),
   },
   {
     id: "state",
@@ -390,6 +401,7 @@ export async function createHostConfig(
 ): Promise<HostConfig> {
   let stateDaemonUrl: string | undefined;
   let stateDaemonSecret: string | undefined;
+  const projectRegistry = options.projectRegistry ?? createProjectRegistry();
   const hostServiceEnvironment: {
     KB_STATE_DAEMON_URL: string | undefined;
     KB_STATE_DAEMON_SECRET?: string | undefined;
@@ -579,6 +591,7 @@ export async function createHostConfig(
                   { ...ctx, logger: ctx.logger.forComponent(spec.id) },
                   platformDataRoot,
                   stateDaemonSecret,
+                  projectRegistry,
                 ),
               () => assertInternalAddress(ctx, spec.serviceId, generated),
               (teardownError) =>
@@ -623,7 +636,7 @@ export async function createHostConfig(
         return skipped();
       }
       const logger = ctx.logger.forComponent("project-runtime");
-      const registry = options.projectRegistry ?? createProjectRegistry();
+      const registry = projectRegistry;
       const withActiveRegistration = registry.withActiveRegistration?.bind(registry);
       const openRegistration = registry.openRegistration?.bind(registry);
       const registryWrites = new Set<Promise<void>>();

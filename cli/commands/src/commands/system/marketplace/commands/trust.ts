@@ -181,6 +181,7 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
           kind: resolvedKind,
           scope: scopeCtx.scope,
           ...(scopeCtx.scope === 'project' && projectId ? { projectId } : {}),
+          ...(scopeCtx.scope === 'project' && scopeCtx.projectRoot ? { projectRoot: scopeCtx.projectRoot } : {}),
           mode,
           version: resolvedVersion,
           source: flags.source ?? installed?.source ?? 'local',

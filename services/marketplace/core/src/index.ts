@@ -14,6 +14,7 @@ export {
   loadAdapterManifestStatic,
   loadContainedPluginManifest,
   mergeScopedEntries,
+  readContainedJsonStrict,
 } from './marketplace-service.js';
 export type { ContainedPluginManifestResult, MarketplaceServiceOptions } from './marketplace-service.js';
 export { ScopeResolutionError, resolveScopeRoot, resolveQueryRoots } from './scope.js';

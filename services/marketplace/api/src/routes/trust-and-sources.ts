@@ -7,13 +7,15 @@
 
 import '../types.js';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpath as realpathCb, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
+import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import {
   computePermissionsFingerprint,
   extractPermissionLabels,
   readMarketplaceTrustStore,
+  resolveKbHome,
   revokeMarketplaceTrustGrant,
   upsertMarketplaceTrustGrant,
   type MarketplaceTrustGrant,
@@ -32,6 +34,66 @@ import {
   resolveAuthoritativeInstalledPermissions,
   resolveAuthoritativeInstalledPermissionsResult,
 } from './packages.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const realpathNative = promisify(realpathCb.native);
+const PROJECT_ID_PREFIX = 'prj_';
+const PROJECT_ID_HEX_LENGTH = 16;
+
+function deriveCanonicalProjectId(canonicalPath: string): string {
+  let value = canonicalPath.normalize('NFC');
+  const root = path.parse(value).root;
+  while (value.length > root.length && (value.endsWith('/') || value.endsWith('\\'))) {
+    value = value.slice(0, -1);
+  }
+  if (process.platform === 'win32') {
+    value = value.toLowerCase();
+  }
+  return `${PROJECT_ID_PREFIX}${createHash('sha256').update(value, 'utf8').digest('hex').slice(0, PROJECT_ID_HEX_LENGTH)}`;
+}
+
+async function resolveAuthoritativeProjectRoot(
+  server: FastifyInstance,
+  projectId: string,
+): Promise<string | undefined> {
+  if (typeof server.resolveProjectRoot === 'function') {
+    try {
+      return await server.resolveProjectRoot(projectId);
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const registryPath = path.join(resolveKbHome(), 'projects.json');
+    if (!existsSync(registryPath)) {
+      return undefined;
+    }
+    const parsed = JSON.parse(readFileSync(registryPath, 'utf-8')) as unknown;
+    if (!isRecord(parsed) || parsed.schemaVersion !== 1 || !Array.isArray(parsed.projects)) {
+      return undefined;
+    }
+    const record = parsed.projects.find((item) => (
+      isRecord(item)
+      && item.id === projectId
+      && item.status === 'active'
+      && typeof item.path === 'string'
+      && path.isAbsolute(item.path)
+    )) as { path: string } | undefined;
+    if (!record) {
+      return undefined;
+    }
+    const canonical = await realpathNative(record.path);
+    if (!statSync(canonical).isDirectory()) {
+      return undefined;
+    }
+    return deriveCanonicalProjectId(canonical) === projectId ? canonical : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface StoredRegistrySource {
   kind: 'registry';
@@ -347,9 +409,28 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
       });
     }
 
+    const registeredProjectRoot = body.scope === 'project' && body.projectId
+      ? await resolveAuthoritativeProjectRoot(server, body.projectId)
+      : undefined;
+    if (body.scope === 'project' && registeredProjectRoot && body.projectRoot) {
+      const suppliedReal = await realpathNative(body.projectRoot).catch(() => null);
+      const registeredReal = await realpathNative(registeredProjectRoot).catch(() => null);
+      if (!suppliedReal || !registeredReal || suppliedReal !== registeredReal) {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+            details: { packageId: body.id },
+            message: 'Supplied projectRoot does not match registered projectId.',
+          }),
+        });
+      }
+    }
+    const effectiveProjectRoot = body.scope === 'project'
+      ? (registeredProjectRoot ?? body.projectRoot)
+      : undefined;
     const scopeCtx: ScopeContext = {
       scope: body.scope,
-      ...(body.projectRoot ? { projectRoot: body.projectRoot } : {}),
+      ...(effectiveProjectRoot ? { projectRoot: effectiveProjectRoot } : {}),
     };
     const svc = server.marketplace as unknown as {
       getEntry?: (ctx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
@@ -473,8 +554,8 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     const platformRoot = server.marketplace.getPlatformRoot();
     let relativeBase = platformRoot;
     if (body.scope === 'project') {
-      if (body.projectRoot) {
-        relativeBase = path.resolve(body.projectRoot);
+      if (effectiveProjectRoot) {
+        relativeBase = path.resolve(effectiveProjectRoot);
       } else if (typeof server.marketplace.resolveScopeRoot === 'function') {
         try {
           relativeBase = server.marketplace.resolveScopeRoot(scopeCtx);
@@ -862,8 +943,13 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     }
 
     if (currentPermissionsInput === undefined) {
+      const planProjectRoot = request.body.scope === 'project'
+        ? (request.body.projectRoot ?? (request.body.projectId
+          ? await resolveAuthoritativeProjectRoot(server, request.body.projectId)
+          : undefined))
+        : undefined;
       const scopeCtx = request.body.scope === 'project'
-        ? { scope: 'project' as const, ...(request.body.projectRoot ? { projectRoot: request.body.projectRoot } : {}) }
+        ? { scope: 'project' as const, ...(planProjectRoot ? { projectRoot: planProjectRoot } : {}) }
         : { scope: 'platform' as const };
       currentPermissionsInput = await resolveAuthoritativeInstalledPermissions(
         server.marketplace,

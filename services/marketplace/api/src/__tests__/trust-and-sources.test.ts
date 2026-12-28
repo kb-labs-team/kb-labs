@@ -1530,7 +1530,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
             entryDir: storePkgDir,
           };
         }
-        return null;
+        return undefined;
       },
       async resolve(req: { name: string; version: string; expectedIntegrity?: string }) {
         const hit = await this.lookup(req);
@@ -1790,6 +1790,146 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
         });
         expect(res.statusCode).toBe(409);
         expect(res.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      }
+
+      // Legacy package (no kb.adapter field) with forbidden `constructor` key in package.json MUST fail closed with 409.
+      const legacyBadPkgDir = path.join(root, 'plugins', 'legacy-bad-pkg');
+      mkdirSync(legacyBadPkgDir, { recursive: true });
+      writeFileSync(path.join(legacyBadPkgDir, 'package.json'), '{"name":"@kb/legacy-bad","constructor":{"polluted":true}}');
+      writeFileSync(path.join(legacyBadPkgDir, 'manifest.json'), JSON.stringify({ id: 'legacy-bad-pkg', permissions: [] }));
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          'legacy-bad-pkg': { source: 'local', link: './plugins/legacy-bad-pkg', enabled: true },
+        },
+      }));
+      const legacyBadRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'legacy-bad-pkg',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/legacy-bad-pkg',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(legacyBadRes.statusCode).toBe(409);
+      expect(legacyBadRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Registered projectId resolves authoritatively even when Studio/E2E omits projectRoot,
+      // while mismatched projectRoot and unregistered projectId fail closed with 409.
+      const registeredProjectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-reg-proj-'));
+      const otherProjectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-other-proj-'));
+      try {
+        const regPerms = { env: { read: ['REG_PROJ_KEY'] } };
+        const regPluginDir = path.join(registeredProjectDir, 'plugins', 'reg-plugin');
+        mkdirSync(regPluginDir, { recursive: true });
+        writeFileSync(path.join(regPluginDir, 'kb.plugin.json'), JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/reg-plugin',
+          version: '1.0.0',
+          permissions: regPerms,
+        }));
+        mkdirSync(path.join(registeredProjectDir, '.kb'), { recursive: true });
+        writeFileSync(path.join(registeredProjectDir, '.kb', 'marketplace.lock'), JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {
+            '@acme/reg-plugin': { source: 'local', link: './plugins/reg-plugin', enabled: true },
+          },
+        }));
+
+        const baseLogger = new NoOpLogger();
+        const logger = createContextLogger(baseLogger, {
+          applicationId: 'marketplace-api-test',
+          serviceId: 'marketplace',
+          instanceId: 'test',
+          layer: 'service',
+        });
+        const regService = new MarketplaceService({
+          platformRoot: root,
+          sources: [],
+          logger: baseLogger,
+          allowLocalPaths: true,
+          resolveSelectedAdapterSlot: async () => null,
+        });
+        const regApp = await createServer({
+          service: regService,
+          logger,
+          resolveProjectRoot: async (pid) => (pid === 'prj_0123456789abcdef' ? registeredProjectDir : undefined),
+        });
+        try {
+          const okRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(okRes.statusCode).toBe(200);
+          expect(okRes.json().data.grant.permissionsFingerprint).toBe(computePermissionsFingerprint(regPerms));
+
+          const mismatchRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              projectRoot: otherProjectDir,
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(mismatchRes.statusCode).toBe(409);
+          expect(mismatchRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+          const unregRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_deadbeefdeadbeef',
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(unregRes.statusCode).toBe(409);
+          expect(unregRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+        } finally {
+          await regApp.close();
+        }
+      } finally {
+        rmSync(registeredProjectDir, { recursive: true, force: true });
+        rmSync(otherProjectDir, { recursive: true, force: true });
       }
     } finally {
       await app.close();

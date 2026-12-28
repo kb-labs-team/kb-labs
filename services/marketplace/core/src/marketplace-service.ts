@@ -1901,30 +1901,24 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       return;
     }
 
-    const backfillAdapterPackage = (adapterId: string): boolean => {
-      const existingAdapter = lock.adapters?.[adapterId];
-      if (!existingAdapter || existingAdapter.package || !VALID_NPM_PACKAGE_NAME.test(pkgName)) {
-        return false;
-      }
+    const absPkgDir = path.resolve(pkgDir);
+    for (const [adapterId, existingAdapter] of Object.entries(lock.adapters ?? {})) {
       const existingRel = existingAdapter.source === 'local' ? existingAdapter.link : existingAdapter.resolvedPath;
-      if (!existingRel || path.resolve(scopeRoot, existingRel) !== path.resolve(pkgDir)) {
-        return false;
+      if (!existingRel || path.resolve(scopeRoot, existingRel) !== absPkgDir) {
+        continue;
       }
-      existingAdapter.package = pkgName;
-      return true;
-    };
+      if (!existingAdapter.package && VALID_NPM_PACKAGE_NAME.test(pkgName)) {
+        existingAdapter.package = pkgName;
+        added.push({ id: adapterId, primaryKind: 'adapter', version: existingAdapter.version ?? pkgVersion });
+      } else {
+        skipped.push({ id: adapterId, reason: 'already in lock' });
+      }
+      return;
+    }
 
     if (existingIds.has(pkgName)) {
       const existingPlugin = lock.plugins[pkgName];
-      if (pkgName in (lock.adapters ?? {})) {
-        if (backfillAdapterPackage(pkgName)) {
-          added.push({ id: pkgName, primaryKind: 'adapter', version: pkgVersion });
-          return;
-        }
-        skipped.push({ id: pkgName, reason: 'already in lock' });
-        return;
-      }
-      if (existingPlugin?.source !== 'local') {
+      if (pkgName in (lock.adapters ?? {}) || existingPlugin?.source !== 'local') {
         skipped.push({ id: pkgName, reason: 'already in lock' });
         return;
       }
@@ -1964,15 +1958,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     if (existingIds.has(resolvedId)) {
       const existingPlugin = lock.plugins[resolvedId];
-      if (primaryKind === 'adapter') {
-        if (backfillAdapterPackage(resolvedId)) {
-          added.push({ id: resolvedId, primaryKind: 'adapter', version: pkgVersion });
-          return;
-        }
-        skipped.push({ id: resolvedId, reason: 'already in lock' });
-        return;
-      }
-      if (!existingPlugin || existingPlugin.source !== 'local') {
+      if (primaryKind === 'adapter' || !existingPlugin || existingPlugin.source !== 'local') {
         skipped.push({ id: resolvedId, reason: 'already in lock' });
         return;
       }
@@ -3148,6 +3134,49 @@ async function readJsonFileIfPresent(filePath: string): Promise<unknown | undefi
     return undefined;
   }
   return safeJsonParse(raw);
+}
+
+/**
+ * Read and strictly validate a contained JSON object inside `resolvedRoot`
+ * (rejecting symlinks escaping `resolvedRoot`, dangling symlinks, files larger
+ * than `MAX_STATIC_MANIFEST_BYTES`, and forbidden keys such as `__proto__`,
+ * `constructor`, or `prototype`).
+ */
+export async function readContainedJsonStrict(
+  resolvedRoot: string,
+  relativePath: string,
+): Promise<{ status: 'present'; data: Record<string, unknown> } | { status: 'absent' } | { status: 'invalid' }> {
+  const target = path.resolve(resolvedRoot, relativePath);
+  const rel = path.relative(resolvedRoot, target);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return { status: 'invalid' };
+  }
+  try {
+    await fs.lstat(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { status: 'absent' } : { status: 'invalid' };
+  }
+  let realFile: string | undefined;
+  try {
+    realFile = await resolveContainedFile(resolvedRoot, resolvedRoot, relativePath);
+  } catch {
+    return { status: 'invalid' };
+  }
+  if (!realFile) {
+    return { status: 'invalid' };
+  }
+  try {
+    const stat = await fs.stat(realFile);
+    if (!stat.isFile() || stat.size > MAX_STATIC_MANIFEST_BYTES) {
+      return { status: 'invalid' };
+    }
+    const raw = await fs.readFile(realFile, 'utf-8');
+    const parsed = safeJsonParse(raw);
+    return isPlainRecord(parsed) ? { status: 'present', data: parsed } : { status: 'invalid' };
+  } catch {
+    return { status: 'invalid' };
+  }
 }
 
 async function resolveContainedFile(

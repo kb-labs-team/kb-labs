@@ -2299,6 +2299,38 @@ describe('MarketplaceService', () => {
         package: '@kb-labs/adapters-legacy-sync',
         enabled: false,
       });
+
+      // Unbuilt adapter with distinct lock key and npm name is matched by normalized path before manifest detection.
+      const unbuiltDistinctDir = path.join(tmpDir, 'sync-adapters', 'unbuilt-distinct');
+      await fs.mkdir(unbuiltDistinctDir, { recursive: true });
+      await fs.writeFile(path.join(unbuiltDistinctDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-unbuilt-distinct',
+        version: '9.9.9',
+        kb: { adapter: { manifest: './dist/missing.js' } },
+      }));
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'distinct-cache': {
+            source: 'platform',
+            version: '1.0.0',
+            integrity: 'sha256-YWJj',
+            resolvedPath: 'sync-adapters/unbuilt-distinct',
+            enabled: false,
+          },
+        },
+      }));
+      await service.sync({ scope: 'platform' }, { include: ['sync-adapters/*'] });
+      const lockAfterUnbuiltSync = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterUnbuiltSync?.adapters?.['distinct-cache']).toEqual({
+        source: 'platform',
+        package: '@kb-labs/adapters-unbuilt-distinct',
+        version: '1.0.0',
+        integrity: 'sha256-YWJj',
+        resolvedPath: 'sync-adapters/unbuilt-distinct',
+        enabled: false,
+      });
     });
   });
 

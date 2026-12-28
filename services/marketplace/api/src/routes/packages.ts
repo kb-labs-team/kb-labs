@@ -36,6 +36,7 @@ import {
   ScopeResolutionError,
   loadAdapterManifestStatic,
   loadContainedPluginManifest,
+  readContainedJsonStrict,
   readManifestCache,
 } from '@kb-labs/marketplace-core';
 import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
@@ -195,35 +196,6 @@ export async function lookupCatalogPackageForSpec(
   }
 }
 
-async function readContainedJsonSafe(
-  resolvedRoot: string,
-  relativePath: string,
-): Promise<{ status: 'present'; data: Record<string, unknown> } | { status: 'absent' } | { status: 'invalid' }> {
-  const target = path.resolve(resolvedRoot, relativePath);
-  const rel = path.relative(resolvedRoot, target);
-  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    return { status: 'invalid' };
-  }
-  try {
-    await fs.lstat(target);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === 'ENOENT' || code === 'ENOTDIR' ? { status: 'absent' } : { status: 'invalid' };
-  }
-  let realFile: string;
-  try {
-    realFile = await fs.realpath(target);
-  } catch {
-    // lstat succeeded, so ENOENT here indicates a dangling symlink — fail closed as invalid.
-    return { status: 'invalid' };
-  }
-  if (realFile !== resolvedRoot && !realFile.startsWith(resolvedRoot + path.sep)) {
-    return { status: 'invalid' };
-  }
-  const data = await readJsonSafe(realFile);
-  return data ? { status: 'present', data } : { status: 'invalid' };
-}
-
 export type AuthoritativeInstalledPermissionsResult =
   | { status: 'resolved'; permissions: unknown }
   | { status: 'not-installed' }
@@ -312,11 +284,11 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
         return { status: 'unresolved', reason: 'Installed plugin manifest could not be loaded or validated.' };
       }
       // Not a V3 plugin package: prioritize explicit adapter declarations over legacy manifest.json.
-      const kbAdapterJson = await readContainedJsonSafe(resolvedRoot, 'kb.adapter.json');
+      const kbAdapterJson = await readContainedJsonStrict(resolvedRoot, 'kb.adapter.json');
       if (kbAdapterJson.status === 'invalid') {
         return { status: 'unresolved', reason: 'Installed kb.adapter.json could not be read safely.' };
       }
-      const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
+      const pkgJson = await readContainedJsonStrict(resolvedRoot, 'package.json');
       if (pkgJson.status === 'invalid') {
         return { status: 'unresolved', reason: 'Installed package.json could not be read safely.' };
       }
@@ -363,7 +335,7 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
       }
 
       // Legacy fallback when no explicit adapter declaration exists.
-      const manifestJson = await readContainedJsonSafe(resolvedRoot, 'manifest.json');
+      const manifestJson = await readContainedJsonStrict(resolvedRoot, 'manifest.json');
       if (manifestJson.status === 'invalid') {
         return { status: 'unresolved', reason: 'Installed manifest.json could not be read safely.' };
       }
