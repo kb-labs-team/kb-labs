@@ -1660,10 +1660,21 @@ export async function registerProjectRoutes(
                 : undefined;
             let projectWs: WebSocket | undefined;
             let clientClosed = false;
-            let stopWsWatch: (() => void) | undefined;
+            const onAbortEarly = (): void => {
+              clientClosed = true;
+              if (clientSocket.readyState === WebSocket.OPEN) {
+                clientSocket.close(1012, "Service Restart");
+              }
+              pending.release();
+            };
+            if (leaseSignal?.aborted) {
+              onAbortEarly();
+              return;
+            }
+            const stopWsWatchRef: { current?: () => void } = {};
             const onLeaseAbort = (): void => {
               clientClosed = true;
-              stopWsWatch?.();
+              stopWsWatchRef.current?.();
               if (clientSocket.readyState === WebSocket.OPEN) {
                 clientSocket.close(1012, "Service Restart");
               }
@@ -1674,10 +1685,6 @@ export async function registerProjectRoutes(
               leaseSignal?.removeEventListener("abort", onLeaseAbort);
               pending.release();
             };
-            if (leaseSignal?.aborted) {
-              onLeaseAbort();
-              return;
-            }
             leaseSignal?.addEventListener("abort", onLeaseAbort, { once: true });
             const wsManifests = resolveManifests();
             const wsPluginId = extractProjectPluginIdFromSuffix(
@@ -1685,7 +1692,7 @@ export async function registerProjectRoutes(
               wsManifests.ok ? wsManifests.manifests : undefined,
               "ws",
             );
-            stopWsWatch = attachLiveRevocationWatcher(
+            const stopWsWatch = attachLiveRevocationWatcher(
               request,
               request.params.projectId,
               wsPluginId,
@@ -1698,6 +1705,7 @@ export async function registerProjectRoutes(
                 release();
               },
             );
+            stopWsWatchRef.current = stopWsWatch;
             clientSocket.once("close", () => {
               clientClosed = true;
               stopWsWatch?.();
