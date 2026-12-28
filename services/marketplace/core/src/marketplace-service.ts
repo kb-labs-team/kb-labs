@@ -1269,7 +1269,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
 
       // Run pre-uninstall hook
-      const packageRoot = await this.resolveEntryPath(scopeRoot, id, entry);
+      const packageRoot = await this.resolveEntryPath(scopeRoot, entry);
       const fallbackKind: EntityKind | undefined = entry.primaryKind ?? (lock?.adapters && id in lock.adapters ? 'adapter' : undefined);
       const kind = packageRoot ? await this.detectKindForExistingEntry(packageRoot, fallbackKind) : (fallbackKind ?? null);
       const strategy = kind ? this.strategies.get(kind) : undefined;
@@ -1694,7 +1694,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const enriched: ScopedMarketplaceEntry[] = [];
     for (const entry of merged.entries) {
       const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
-      const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry.id, entry);
+      const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry);
       const detectedKind = entry.primaryKind === 'adapter'
         ? 'adapter'
         : packageRoot && (filter?.kind || !entry.primaryKind)
@@ -2050,7 +2050,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     for (const [id, entry] of entries) {
       let pkgRoot: string | undefined;
       try {
-        pkgRoot = await this.resolveEntryPath(scopeRoot, id, entry);
+        pkgRoot = await this.resolveEntryPath(scopeRoot, entry);
       } catch (error) {
         if (!(error instanceof IntegrityMismatchError)) { throw error; }
         // Discovery below reports this same typed mismatch with its catalogue hint.
@@ -2129,7 +2129,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     };
   }
 
-  async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
+  async resolveEntryPath(scopeRoot: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
     if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
     if ('resolvedPath' in entry && entry.resolvedPath) {return path.resolve(scopeRoot, entry.resolvedPath);}
     if (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && this.extensionStore && entry.version) {

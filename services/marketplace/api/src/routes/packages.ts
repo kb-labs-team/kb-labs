@@ -210,7 +210,7 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
   const svc = marketplace as unknown as {
     getPlatformRoot?: () => string;
     resolveScopeRoot?: (scopeCtx: ScopeContext) => string;
-    resolveEntryPath?: (scopeRoot: string, id: string, entry: Record<string, unknown>) => Promise<string | undefined>;
+    resolveEntryPath?: (scopeRoot: string, entry: Record<string, unknown>) => Promise<string | undefined>;
     getEntry?: (scopeCtx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
     list?: (scopeCtx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
   };
@@ -253,7 +253,7 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
     : (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0 ? entry.resolvedPath : undefined);
   if (!rawPackagePath && typeof svc.resolveEntryPath === 'function') {
     try {
-      rawPackagePath = await svc.resolveEntryPath(scopeRoot, canonicalId, entry);
+      rawPackagePath = await svc.resolveEntryPath(scopeRoot, entry);
     } catch {
       return { status: 'unresolved', reason: 'Installed package could not be verified in the extension store.' };
     }

@@ -126,11 +126,11 @@ export class AdapterStrategy implements EntityKindStrategy {
       : undefined;
     if (!rawPath && entry) {
       const resolver = (service as {
-        resolveEntryPath?: (scopeRoot: string, id: string, entry: unknown) => Promise<string | undefined>;
+        resolveEntryPath?: (scopeRoot: string, entry: unknown) => Promise<string | undefined>;
       }).resolveEntryPath;
       if (typeof resolver === 'function') {
         try {
-          rawPath = await resolver.call(service, this.platformRoot, packageId, entry);
+          rawPath = await resolver.call(service, this.platformRoot, entry);
         } catch {
           // Leave rawPath undefined so unresolved entries without persisted package fail closed below.
         }
