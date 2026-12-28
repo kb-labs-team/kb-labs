@@ -477,12 +477,18 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     const localLink = rawLocalLink;
     const { service, source, root } = await createService([]);
     await service.bootstrapAdapters(request([], {
-      preservedEntries: [{ id: 'custom-storage', kind: 'adapter', entry: { source: 'local', link: localLink, enabled: false } }],
+      preservedEntries: [{
+        id: 'custom-storage',
+        kind: 'adapter',
+        entry: { source: 'local', link: localLink, package: '@custom/storage-adapter', enabled: false },
+      }],
     }));
 
     expect(source.installed).toEqual([]);
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
-      adapters: { 'custom-storage': { source: 'local', link: localLink, enabled: false } },
+      adapters: {
+        'custom-storage': { source: 'local', link: localLink, package: '@custom/storage-adapter', enabled: false },
+      },
     });
   });
 

@@ -59,7 +59,10 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function buildApp(reloadSources?: () => Promise<{ sources: never[] }>) {
+  async function buildApp(
+    reloadSources?: () => Promise<{ sources: never[] }>,
+    resolveProjectRoot?: (projectId: string) => Promise<string | undefined>,
+  ) {
     const baseLogger = new NoOpLogger();
     const logger = createContextLogger(baseLogger, {
       applicationId: 'marketplace-api-test',
@@ -75,12 +78,17 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       resolveSelectedAdapterSlot: async () => null,
       ...(reloadSources ? { reloadSources } : {}),
     });
-    return createServer({ service, logger });
+    return createServer({
+      service,
+      logger,
+      ...(resolveProjectRoot ? { resolveProjectRoot } : {}),
+    });
   }
 
   // case: S-433.4
   it('enforces marketplace:trust for grant/revoke and stores grants outside marketplace.lock', async () => {
-    const app = await buildApp();
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-proj-grant-'));
+    const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? projectDir : undefined));
     try {
       const denied = await app.inject({
         method: 'POST',
@@ -91,6 +99,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           kind: 'plugin',
           scope: 'project',
           projectId: 'proj-a',
+          projectRoot: projectDir,
           mode: 'pinned',
           version: '1.0.0',
           artifactSha256: 'a'.repeat(64),
@@ -108,6 +117,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           kind: 'plugin',
           scope: 'project',
           projectId: 'proj-a',
+          projectRoot: projectDir,
           mode: 'pinned',
           version: '1.0.0',
           artifactSha256: 'a'.repeat(64),
@@ -137,6 +147,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       expect(revoked.json().data.requiresReload).toBe(true);
     } finally {
       await app.close();
+      rmSync(projectDir, { recursive: true, force: true });
     }
   });
 
@@ -382,7 +393,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
 
   // case: S-433.6
   it('computes authoritative permission diff and fingerprint including **/* wildcards', async () => {
-    const app = await buildApp();
+    const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? root : undefined));
     try {
       const plan = await app.inject({
         method: 'POST',
@@ -530,7 +541,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           canonicalId: '@acme/demo-perm',
           kind: 'plugin',
           scope: 'project',
-          projectId: 'proj-a',
+          projectRoot: root,
           source: 'registry',
           targetVersion: '1.0.0',
           nextPermissions: [],
@@ -923,7 +934,8 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
 
   // case: S-433.4
   it('rejects /trust/grant for uninstalled packages when both permissions and permissionsFingerprint are omitted', async () => {
-    const app = await buildApp();
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-uninstalled-proj-'));
+    const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? projectDir : undefined));
     try {
       const missing = await app.inject({
         method: 'POST',
@@ -934,6 +946,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           kind: 'plugin',
           scope: 'project',
           projectId: 'proj-a',
+          projectRoot: projectDir,
           mode: 'pinned',
           version: '1.0.0',
           artifactSha256: 'e'.repeat(64),
@@ -942,6 +955,1045 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       });
       expect(missing.statusCode).toBe(400);
       expect(missing.json().error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+    } finally {
+      await app.close();
+      rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-433.4
+  it('resolves authoritative permissions from linked dist/manifest.json and marketplace manifest cache on /trust/grant', async () => {
+    const linkedDir = path.join(root, 'plugins', 'agents');
+    mkdirSync(path.join(linkedDir, 'dist'), { recursive: true });
+    const linkedPermissions = {
+      fs: { read: ['src/**'], write: ['.kb/**'] },
+      platform: { llm: true },
+    };
+    writeFileSync(path.join(linkedDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents',
+      version: '2.123.0',
+      kb: { manifest: './dist/manifest.js' },
+    }));
+    writeFileSync(path.join(linkedDir, 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/agents',
+      version: '2.123.0',
+      permissions: linkedPermissions,
+    }));
+
+    const cachedPermissions = { network: { fetch: ['https://api.example.com/*'] } };
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/agents': {
+          link: './plugins/agents',
+          enabled: true,
+          source: 'local',
+          version: '2.123.0',
+        },
+        '@acme/cached-plugin': {
+          source: 'marketplace',
+          marketplaceSource: 'npm',
+          signatureStatus: 'unsigned',
+          package: '@acme/cached-plugin',
+          version: '1.2.0',
+          integrity: 'sha256-YWJj',
+          artifactSha256: 'f'.repeat(64),
+          enabled: true,
+        },
+        '@acme/stale-cached-plugin': {
+          source: 'marketplace',
+          marketplaceSource: 'npm',
+          signatureStatus: 'unsigned',
+          package: '@acme/stale-cached-plugin',
+          version: '1.3.0',
+          integrity: 'sha256-bmV3',
+          artifactSha256: 'a'.repeat(64),
+          enabled: true,
+        },
+      },
+    }));
+    writeFileSync(path.join(root, '.kb', 'marketplace.manifests.json'), JSON.stringify({
+      schema: 'kb.marketplace.manifests/1',
+      entries: {
+        '@acme/cached-plugin': {
+          manifestType: 'plugin',
+          integrity: 'sha256-YWJj',
+          cachedAt: '2026-12-28T00:00:00.000Z',
+          manifest: {
+            schema: 'kb.plugin/3',
+            id: '@acme/cached-plugin',
+            version: '1.2.0',
+            permissions: cachedPermissions,
+          },
+        },
+        '@acme/stale-cached-plugin': {
+          manifestType: 'plugin',
+          integrity: 'sha256-YWJj',
+          cachedAt: '2026-12-28T00:00:00.000Z',
+          manifest: {
+            schema: 'kb.plugin/3',
+            id: '@acme/stale-cached-plugin',
+            version: '1.2.0',
+            permissions: cachedPermissions,
+          },
+        },
+      },
+    }));
+
+    const app = await buildApp();
+    try {
+      const granted = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/agents',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '2.123.0',
+          resolvedPath: './plugins/agents',
+          source: 'local',
+          permissions: linkedPermissions,
+          isLinked: true,
+        },
+      });
+      expect(granted.statusCode).toBe(200);
+      expect(granted.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(linkedPermissions),
+      );
+
+      const forged = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/agents',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '2.123.0',
+          resolvedPath: './plugins/agents',
+          source: 'local',
+          permissions: { fs: { read: ['src/**'] } },
+          isLinked: true,
+        },
+      });
+      expect(forged.statusCode).toBe(409);
+      expect(forged.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const cachedGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/cached-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.2.0',
+          artifactSha256: 'f'.repeat(64),
+          source: 'marketplace',
+          permissions: cachedPermissions,
+        },
+      });
+      expect(cachedGrant.statusCode).toBe(200);
+      expect(cachedGrant.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(cachedPermissions),
+      );
+
+      const staleCachedGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/stale-cached-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.3.0',
+          artifactSha256: 'a'.repeat(64),
+          source: 'marketplace',
+          permissions: cachedPermissions,
+        },
+      });
+      expect(staleCachedGrant.statusCode).toBe(409);
+      expect(staleCachedGrant.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('matches canonical discovery manifest selection and fails closed on missing declared manifests on /trust/grant', async () => {
+    const customEntryDir = path.join(root, 'plugins', 'custom-entry');
+    mkdirSync(path.join(customEntryDir, 'build'), { recursive: true });
+    const customEntryPerms = { env: { read: ['CUSTOM_*'] } };
+    writeFileSync(path.join(customEntryDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/custom-entry',
+      version: '1.0.0',
+      kb: { manifest: './build/entry.js' },
+    }));
+    writeFileSync(path.join(customEntryDir, 'build', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/custom-entry',
+      version: '1.0.0',
+      permissions: customEntryPerms,
+    }));
+
+    const kbPluginJsonDir = path.join(root, 'plugins', 'root-plugin-json');
+    mkdirSync(path.join(kbPluginJsonDir, 'dist'), { recursive: true });
+    const rootPluginPerms = { fs: { read: ['docs/**'] } };
+    writeFileSync(path.join(kbPluginJsonDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/root-plugin-json',
+      version: '1.0.0',
+    }));
+    writeFileSync(path.join(kbPluginJsonDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/root-plugin-json',
+      version: '1.0.0',
+      permissions: rootPluginPerms,
+    }));
+    writeFileSync(path.join(kbPluginJsonDir, 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/root-plugin-json',
+      version: '1.0.0',
+      permissions: { shell: true },
+    }));
+
+    const brokenDeclaredDir = path.join(root, 'plugins', 'broken-declared');
+    mkdirSync(path.join(brokenDeclaredDir, 'dist'), { recursive: true });
+    writeFileSync(path.join(brokenDeclaredDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/broken-declared',
+      version: '1.0.0',
+      kb: { manifest: './dist/manifest.js' },
+    }));
+    writeFileSync(path.join(brokenDeclaredDir, 'manifest.json'), JSON.stringify({
+      id: '@kb-labs/broken-declared',
+      permissions: { shell: true },
+    }));
+
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/custom-entry': {
+          link: './plugins/custom-entry',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+        '@kb-labs/root-plugin-json': {
+          link: './plugins/root-plugin-json',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+        '@kb-labs/broken-declared': {
+          link: './plugins/broken-declared',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+      },
+    }));
+
+    const app = await buildApp();
+    try {
+      const customOk = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/custom-entry',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/custom-entry',
+          source: 'local',
+          permissions: customEntryPerms,
+          isLinked: true,
+        },
+      });
+      expect(customOk.statusCode).toBe(200);
+      expect(customOk.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(customEntryPerms),
+      );
+
+      const customForged = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/custom-entry',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/custom-entry',
+          source: 'local',
+          permissions: {},
+          isLinked: true,
+        },
+      });
+      expect(customForged.statusCode).toBe(409);
+      expect(customForged.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const rootOk = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/root-plugin-json',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/root-plugin-json',
+          source: 'local',
+          permissions: rootPluginPerms,
+          isLinked: true,
+        },
+      });
+      expect(rootOk.statusCode).toBe(200);
+      expect(rootOk.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(rootPluginPerms),
+      );
+
+      const staleDistRejected = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/root-plugin-json',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/root-plugin-json',
+          source: 'local',
+          permissions: { shell: true },
+          isLinked: true,
+        },
+      });
+      expect(staleDistRejected.statusCode).toBe(409);
+      expect(staleDistRejected.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const brokenRejected = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/broken-declared',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/broken-declared',
+          source: 'local',
+          permissions: { shell: true },
+          isLinked: true,
+        },
+      });
+      expect(brokenRejected.statusCode).toBe(409);
+      expect(brokenRejected.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Omitted or empty permissions MUST also fail closed when manifest resolution fails.
+      for (const extra of [{}, { permissions: [] }, { permissions: {} }]) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: '@kb-labs/broken-declared',
+            kind: 'plugin',
+            scope: 'platform',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: './plugins/broken-declared',
+            source: 'local',
+            isLinked: true,
+            ...extra,
+          },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('rejects escaping plugin manifest symlinks and honors constructor-configured projectRoot on /trust/grant', async () => {
+    const { symlinkSync } = await import('node:fs');
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-outside-'));
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-proj-'));
+    try {
+      // Symlinked kb.plugin.json escaping packageRoot must fail closed before reading.
+      const escapedManifestPath = path.join(outsideDir, 'outside-plugin.json');
+      writeFileSync(escapedManifestPath, JSON.stringify({
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/escaped-symlink',
+        version: '1.0.0',
+        permissions: [],
+      }));
+      const symlinkPluginDir = path.join(root, 'plugins', 'escaped-symlink');
+      mkdirSync(symlinkPluginDir, { recursive: true });
+      writeFileSync(path.join(symlinkPluginDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/escaped-symlink',
+        version: '1.0.0',
+      }));
+      symlinkSync(escapedManifestPath, path.join(symlinkPluginDir, 'kb.plugin.json'));
+
+      mkdirSync(path.join(root, '.kb'), { recursive: true });
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/escaped-symlink': {
+            link: './plugins/escaped-symlink',
+            enabled: true,
+            source: 'local',
+            version: '1.0.0',
+          },
+          '@kb-labs/scoped-plugin': {
+            link: './plugins/scoped-plugin',
+            enabled: true,
+            source: 'local',
+            version: '1.0.0',
+          },
+        },
+      }));
+      const platformScopedDir = path.join(root, 'plugins', 'scoped-plugin');
+      mkdirSync(platformScopedDir, { recursive: true });
+      writeFileSync(path.join(platformScopedDir, 'kb.plugin.json'), JSON.stringify({
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/scoped-plugin',
+        version: '1.0.0',
+        permissions: { env: { read: ['PLATFORM_ONLY'] } },
+      }));
+
+      // Distinct project root with its own lock and permissions.
+      const projectScopedPerms = { env: { read: ['PROJECT_ONLY'] } };
+      const projectScopedDir = path.join(projectDir, 'plugins', 'scoped-plugin');
+      mkdirSync(projectScopedDir, { recursive: true });
+      writeFileSync(path.join(projectScopedDir, 'kb.plugin.json'), JSON.stringify({
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/scoped-plugin',
+        version: '1.0.0',
+        permissions: projectScopedPerms,
+      }));
+      mkdirSync(path.join(projectDir, '.kb'), { recursive: true });
+      writeFileSync(path.join(projectDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/scoped-plugin': {
+            link: './plugins/scoped-plugin',
+            enabled: true,
+            source: 'local',
+            version: '1.0.0',
+          },
+        },
+      }));
+
+      const baseLogger = new NoOpLogger();
+      const logger = createContextLogger(baseLogger, {
+        applicationId: 'marketplace-api-test',
+        serviceId: 'marketplace',
+        instanceId: 'test',
+        layer: 'service',
+      });
+      const service = new MarketplaceService({
+        platformRoot: root,
+        projectRoot: projectDir,
+        sources: [],
+        logger: baseLogger,
+        allowLocalPaths: true,
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      const app = await createServer({ service, logger });
+      try {
+        const escapedRes = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: '@kb-labs/escaped-symlink',
+            kind: 'plugin',
+            scope: 'platform',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: './plugins/escaped-symlink',
+            source: 'local',
+            isLinked: true,
+          },
+        });
+        expect(escapedRes.statusCode).toBe(409);
+        expect(escapedRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+        const projectGrant = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: '@kb-labs/scoped-plugin',
+            kind: 'plugin',
+            scope: 'project',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: './plugins/scoped-plugin',
+            source: 'local',
+            permissions: projectScopedPerms,
+            isLinked: true,
+          },
+        });
+        expect(projectGrant.statusCode).toBe(200);
+        expect(projectGrant.json().data.grant.permissionsFingerprint).toBe(
+          computePermissionsFingerprint(projectScopedPerms),
+        );
+      } finally {
+        await app.close();
+      }
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+      rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-433.4
+  it('resolves permissions from extension-store entries without cache and checks package.json when legacy manifest.json omits permissions', async () => {
+    const storePkgDir = path.join(root, 'store', 'entries', 'acme-store-plugin');
+    mkdirSync(storePkgDir, { recursive: true });
+    const storePerms = { network: { fetch: ['https://store.example.com/*'] } };
+    writeFileSync(path.join(storePkgDir, 'package.json'), JSON.stringify({
+      name: '@acme/store-plugin',
+      version: '2.0.0',
+    }));
+    writeFileSync(path.join(storePkgDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@acme/store-plugin',
+      version: '2.0.0',
+      permissions: storePerms,
+    }));
+
+    const legacyPkgDir = path.join(root, 'plugins', 'legacy-with-pkg-perms');
+    mkdirSync(legacyPkgDir, { recursive: true });
+    const legacyPerms = { env: { read: ['LEGACY_TOKEN'] } };
+    writeFileSync(path.join(legacyPkgDir, 'manifest.json'), JSON.stringify({
+      id: '@acme/legacy-with-pkg-perms',
+      version: '1.0.0',
+    }));
+    writeFileSync(path.join(legacyPkgDir, 'package.json'), JSON.stringify({
+      name: '@acme/legacy-with-pkg-perms',
+      version: '1.0.0',
+      kb: { permissions: legacyPerms },
+    }));
+
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@acme/store-plugin': {
+          source: 'marketplace',
+          marketplaceSource: 'npm',
+          signatureStatus: 'unsigned',
+          package: '@acme/store-plugin',
+          version: '2.0.0',
+          integrity: 'sha256-c3RvcmU=',
+          artifactSha256: 'b'.repeat(64),
+          enabled: true,
+        },
+        '@acme/legacy-with-pkg-perms': {
+          source: 'local',
+          link: './plugins/legacy-with-pkg-perms',
+          version: '1.0.0',
+          enabled: true,
+        },
+      },
+    }));
+
+    const lookupCalls: Array<{ name: string; version: string; expectedIntegrity?: string }> = [];
+    const extensionStore = {
+      root: path.join(root, 'store'),
+      casDir: path.join(root, 'store', 'cas'),
+      entriesDir: path.join(root, 'store', 'entries'),
+      async lookup(req: { name: string; version: string; expectedIntegrity?: string }) {
+        lookupCalls.push(req);
+        if (req.name === '@acme/store-plugin' && req.version === '2.0.0' && req.expectedIntegrity === 'sha256-c3RvcmU=') {
+          return {
+            entry: {
+              schema: 'kb.store-entry/1' as const,
+              name: req.name,
+              version: req.version,
+              kind: 'plugin' as const,
+              integrity: req.expectedIntegrity,
+              installedAt: '2026-12-28T00:00:00.000Z',
+            },
+            packageRoot: storePkgDir,
+            entryDir: storePkgDir,
+          };
+        }
+        return undefined;
+      },
+      async resolve(req: { name: string; version: string; expectedIntegrity?: string }) {
+        const hit = await this.lookup(req);
+        if (!hit) { throw new Error('missing store entry'); }
+        return hit;
+      },
+      async listEntries() { return []; },
+    };
+
+    const baseLogger = new NoOpLogger();
+    const logger = createContextLogger(baseLogger, {
+      applicationId: 'marketplace-api-test',
+      serviceId: 'marketplace',
+      instanceId: 'test',
+      layer: 'service',
+    });
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [],
+      extensionStore,
+      logger: baseLogger,
+      allowLocalPaths: true,
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const app = await createServer({ service, logger });
+    try {
+      const storeGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/store-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '2.0.0',
+          artifactSha256: 'b'.repeat(64),
+          source: 'marketplace',
+          permissions: storePerms,
+        },
+      });
+      expect(storeGrant.statusCode).toBe(200);
+      expect(storeGrant.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(storePerms),
+      );
+      expect(lookupCalls).toContainEqual({
+        name: '@acme/store-plugin',
+        version: '2.0.0',
+        expectedIntegrity: 'sha256-c3RvcmU=',
+      });
+
+      const legacyForged = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/legacy-with-pkg-perms',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/legacy-with-pkg-perms',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(legacyForged.statusCode).toBe(409);
+      expect(legacyForged.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const legacyOk = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/legacy-with-pkg-perms',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/legacy-with-pkg-perms',
+          source: 'local',
+          permissions: legacyPerms,
+          isLinked: true,
+        },
+      });
+      expect(legacyOk.statusCode).toBe(200);
+      expect(legacyOk.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(legacyPerms),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('prioritizes declared adapter manifests over identity-only manifest.json and rejects invalid marketplace.lock on /trust/grant', async () => {
+    const adapterDir = path.join(root, 'plugins', 'analytics-sqlite');
+    mkdirSync(path.join(adapterDir, 'dist'), { recursive: true });
+    const adapterPerms = { env: { read: ['ANALYTICS_KEY'] } };
+    writeFileSync(path.join(adapterDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/adapters-analytics-sqlite',
+      version: '1.0.0',
+      kb: { adapter: { manifest: './dist/adapter.json' } },
+    }));
+    writeFileSync(path.join(adapterDir, 'manifest.json'), JSON.stringify({
+      id: 'analytics-sqlite',
+      version: '1.0.0',
+    }));
+    writeFileSync(path.join(adapterDir, 'dist', 'adapter.json'), JSON.stringify({
+      schema: 'kb.adapter/1',
+      id: 'analytics-sqlite',
+      permissions: adapterPerms,
+    }));
+
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {},
+      adapters: {
+        'analytics-sqlite': {
+          source: 'local',
+          link: './plugins/analytics-sqlite',
+          package: '@kb-labs/adapters-analytics-sqlite',
+          enabled: true,
+        },
+      },
+    }));
+
+    const app = await buildApp();
+    try {
+      const wrongEmpty = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'analytics-sqlite',
+          kind: 'adapter',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/analytics-sqlite',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(wrongEmpty.statusCode).toBe(409);
+      expect(wrongEmpty.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const correctGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'analytics-sqlite',
+          kind: 'adapter',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/analytics-sqlite',
+          source: 'local',
+          permissions: adapterPerms,
+          isLinked: true,
+        },
+      });
+      expect(correctGrant.statusCode).toBe(200);
+      expect(correctGrant.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(adapterPerms),
+      );
+
+      // Invalid marketplace.lock must return 409 rather than classifying the package as not-installed.
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/2',
+        plugins: {},
+      }));
+      const invalidLockRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'some-tool',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.0.0',
+          artifactSha256: 'c'.repeat(64),
+          source: 'local',
+          permissions: { shell: true },
+        },
+      });
+      expect(invalidLockRes.statusCode).toBe(409);
+      expect(invalidLockRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      expect(invalidLockRes.json().error.message).toBe('Installed package inventory could not be read or validated.');
+
+      // Project grant without resolvable projectRoot must fail closed with 409.
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+      }));
+      const missingProjRoot = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'some-tool',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-missing',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/some-tool',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(missingProjRoot.statusCode).toBe(409);
+      expect(missingProjRoot.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Dangling kb.adapter.json symlink and package.json with forbidden key MUST NOT fall back to legacy manifest.json.
+      const { symlinkSync } = await import('node:fs');
+      const danglingAdapterDir = path.join(root, 'plugins', 'dangling-adapter');
+      mkdirSync(danglingAdapterDir, { recursive: true });
+      symlinkSync(path.join(danglingAdapterDir, 'missing.json'), path.join(danglingAdapterDir, 'kb.adapter.json'));
+      writeFileSync(path.join(danglingAdapterDir, 'manifest.json'), JSON.stringify({ id: 'dangling-adapter' }));
+
+      const badPkgAdapterDir = path.join(root, 'plugins', 'bad-pkg-adapter');
+      mkdirSync(badPkgAdapterDir, { recursive: true });
+      writeFileSync(path.join(badPkgAdapterDir, 'package.json'), '{"name":"@kb/bad","constructor":{"bad":true},"kb":{"adapter":{"manifest":"./dist/adapter.json"}}}');
+      writeFileSync(path.join(badPkgAdapterDir, 'manifest.json'), JSON.stringify({ id: 'bad-pkg-adapter' }));
+
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'dangling-adapter': { source: 'local', link: './plugins/dangling-adapter', enabled: true },
+          'bad-pkg-adapter': { source: 'local', link: './plugins/bad-pkg-adapter', enabled: true },
+        },
+      }));
+      for (const badId of ['dangling-adapter', 'bad-pkg-adapter']) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: badId,
+            kind: 'adapter',
+            scope: 'platform',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: `./plugins/${badId}`,
+            source: 'local',
+            permissions: [],
+            isLinked: true,
+          },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      }
+
+      // Legacy package (no kb.adapter field) with forbidden `constructor` key in package.json MUST fail closed with 409.
+      const legacyBadPkgDir = path.join(root, 'plugins', 'legacy-bad-pkg');
+      mkdirSync(legacyBadPkgDir, { recursive: true });
+      writeFileSync(path.join(legacyBadPkgDir, 'package.json'), '{"name":"@kb/legacy-bad","constructor":{"polluted":true}}');
+      writeFileSync(path.join(legacyBadPkgDir, 'manifest.json'), JSON.stringify({ id: 'legacy-bad-pkg', permissions: [] }));
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          'legacy-bad-pkg': { source: 'local', link: './plugins/legacy-bad-pkg', enabled: true },
+        },
+      }));
+      const legacyBadRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'legacy-bad-pkg',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/legacy-bad-pkg',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(legacyBadRes.statusCode).toBe(409);
+      expect(legacyBadRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Registered projectId resolves authoritatively even when Studio/E2E omits projectRoot,
+      // while mismatched projectRoot and unregistered projectId fail closed with 409.
+      const registeredProjectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-reg-proj-'));
+      const otherProjectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-other-proj-'));
+      try {
+        const regPerms = { env: { read: ['REG_PROJ_KEY'] } };
+        const regPluginDir = path.join(registeredProjectDir, 'plugins', 'reg-plugin');
+        mkdirSync(regPluginDir, { recursive: true });
+        writeFileSync(path.join(regPluginDir, 'kb.plugin.json'), JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/reg-plugin',
+          version: '1.0.0',
+          permissions: regPerms,
+        }));
+        mkdirSync(path.join(registeredProjectDir, '.kb'), { recursive: true });
+        writeFileSync(path.join(registeredProjectDir, '.kb', 'marketplace.lock'), JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {
+            '@acme/reg-plugin': { source: 'local', link: './plugins/reg-plugin', enabled: true },
+          },
+        }));
+
+        const baseLogger = new NoOpLogger();
+        const logger = createContextLogger(baseLogger, {
+          applicationId: 'marketplace-api-test',
+          serviceId: 'marketplace',
+          instanceId: 'test',
+          layer: 'service',
+        });
+        const regService = new MarketplaceService({
+          platformRoot: root,
+          sources: [],
+          logger: baseLogger,
+          allowLocalPaths: true,
+          resolveSelectedAdapterSlot: async () => null,
+        });
+        const regApp = await createServer({
+          service: regService,
+          logger,
+          resolveProjectRoot: async (pid) => (pid === 'prj_0123456789abcdef' ? registeredProjectDir : undefined),
+        });
+        try {
+          const okRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(okRes.statusCode).toBe(200);
+          expect(okRes.json().data.grant.permissionsFingerprint).toBe(computePermissionsFingerprint(regPerms));
+
+          const mismatchRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              projectRoot: otherProjectDir,
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(mismatchRes.statusCode).toBe(409);
+          expect(mismatchRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+          const unregRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_deadbeefdeadbeef',
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(unregRes.statusCode).toBe(409);
+          expect(unregRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+          // Unregistered projectId MUST fail closed even when caller supplies an existing projectRoot.
+          const unregWithRootRes = await regApp.inject({
+            method: 'POST',
+            url: '/api/v1/marketplace/trust/grant',
+            headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+            payload: {
+              id: '@acme/reg-plugin',
+              kind: 'plugin',
+              scope: 'project',
+              projectId: 'prj_deadbeefdeadbeef',
+              projectRoot: registeredProjectDir,
+              mode: 'live-dev-path',
+              version: '1.0.0',
+              resolvedPath: './plugins/reg-plugin',
+              source: 'local',
+              permissions: regPerms,
+              isLinked: true,
+            },
+          });
+          expect(unregWithRootRes.statusCode).toBe(409);
+          expect(unregWithRootRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+          // /packages/plan MUST also reject mismatched or unregistered projectId even when currentPermissions is supplied.
+          for (const planPayload of [
+            {
+              canonicalId: '@acme/reg-plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              projectRoot: otherProjectDir,
+              source: 'local',
+            },
+            {
+              canonicalId: '@acme/reg-plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              projectRoot: otherProjectDir,
+              source: 'local',
+              currentPermissions: [],
+            },
+            {
+              canonicalId: '@acme/reg-plugin',
+              scope: 'project',
+              projectId: 'prj_deadbeefdeadbeef',
+              source: 'local',
+              currentPermissions: [],
+            },
+          ]) {
+            const planRes = await regApp.inject({
+              method: 'POST',
+              url: '/api/v1/marketplace/packages/plan',
+              headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+              payload: planPayload,
+            });
+            expect(planRes.statusCode).toBe(409);
+            expect(planRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+          }
+        } finally {
+          await regApp.close();
+        }
+      } finally {
+        rmSync(registeredProjectDir, { recursive: true, force: true });
+        rmSync(otherProjectDir, { recursive: true, force: true });
+      }
     } finally {
       await app.close();
     }

@@ -315,4 +315,35 @@ describe('loadAdapterManifestStatic', () => {
 
     expect(await loadAdapterManifestStatic(dir, 'symlink-escape')).toBeNull();
   });
+
+  // case: S-220.13
+  it('throws AdapterManifestLoadError instead of falling back to dist/index.js when declared manifest is inaccessible', async () => {
+    const dir = await makePackageDir();
+    const restrictedDir = path.join(dir, 'restricted');
+    await fs.mkdir(restrictedDir, { recursive: true });
+    await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'package.json'),
+      JSON.stringify({
+        name: '@kb-labs/inaccessible-declared',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './restricted/manifest.js' } },
+      }),
+    );
+    await fs.writeFile(
+      path.join(restrictedDir, 'manifest.js'),
+      'export const manifest = { id: "real-adapter", implements: "cache" };\n',
+    );
+    await fs.writeFile(
+      path.join(dir, 'dist', 'index.js'),
+      'export const manifest = { id: "fallback-adapter", implements: "cache" };\n',
+    );
+    await fs.chmod(restrictedDir, 0o000);
+    try {
+      await expect(loadAdapterManifestStatic(dir, '@kb-labs/inaccessible-declared'))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+    } finally {
+      await fs.chmod(restrictedDir, 0o755);
+    }
+  });
 });

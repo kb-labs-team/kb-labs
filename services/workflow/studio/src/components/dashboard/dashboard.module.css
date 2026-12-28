@@ -1,6 +1,7 @@
 .overview { display: grid; grid-template-columns: minmax(210px, 0.75fr) minmax(0, 2fr); gap: 24px; align-items: start; }
 .timeline { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .timelineStep { width: 100%; display: flex; gap: 10px; align-items: center; padding: 8px; border: 0; border-left: 2px solid var(--border-primary); background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+.timelineStep.timelineStep { display: flex; height: auto; white-space: normal; justify-content: flex-start; }
 .timelineStep:hover { background: var(--bg-hover); }
 .timelineStep:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 .selected { border-left-color: var(--link); background: var(--bg-secondary); }

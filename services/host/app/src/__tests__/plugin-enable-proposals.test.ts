@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityService, type ActivityContext, type ActivityInteraction } from "@kb-labs/core-platform";
 import { InMemoryDocumentDatabase } from "@kb-labs/core-platform/inmemory";
+import { NoOpLogger } from "@kb-labs/core-platform/noop";
 import { createProjectRegistry, type IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { AuthContext } from "@kb-labs/gateway-contracts";
 import type { MarketplaceClient } from "../marketplace-client.js";
@@ -580,6 +581,197 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
     expect(r1.action).toBe("approved");
     expect(r2.action).toBe("approved");
     expect(r2.alreadyResolved).toBe(true);
+    expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  // case: S-416.2
+  it("initializes the proposals collection via ensureCollection before find/upsert on SQLite-contract docs", async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const activity = new ActivityService(docs);
+    let tableCreated = false;
+    const origEnsureCollection = docs.ensureCollection.bind(docs);
+    const origFind = docs.find.bind(docs);
+    const origUpdateOne = docs.updateOne.bind(docs);
+    const ensureSpy = vi.spyOn(docs, "ensureCollection").mockImplementation(async (collection, options) => {
+      if (collection === "host_plugin_enable_proposals_v1") {
+        tableCreated = true;
+      }
+      return origEnsureCollection(collection, options);
+    });
+    const findSpy = vi.spyOn(docs, "find").mockImplementation(async (collection, filter, options) => {
+      if (collection === "host_plugin_enable_proposals_v1" && !tableCreated) {
+        throw new Error("SQLITE_ERROR: no such table: doc_host_plugin_enable_proposals_v1");
+      }
+      return origFind(collection, filter, options);
+    });
+    const updateOneSpy = vi.spyOn(docs, "updateOne").mockImplementation(async (collection, filter, update, options) => {
+      if (collection === "host_plugin_enable_proposals_v1" && !tableCreated) {
+        throw new Error("SQLITE_ERROR: no such table: doc_host_plugin_enable_proposals_v1");
+      }
+      return origUpdateOne(collection, filter, update, options);
+    });
+    const logger = new NoOpLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const marketplace = stubMarketplace([
+      {
+        id: "@kb-labs/commit",
+        version: "2.3.1",
+        source: "local",
+        primaryKind: "plugin",
+        provides: ["plugin"],
+        enabled: false,
+        scope: "project",
+      },
+    ]);
+    const service = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+
+    await service.reconcilePendingAnswers(projectId);
+    await service.reconcilePendingAnswers(projectId);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(ensureSpy).toHaveBeenCalledTimes(1);
+    expect(ensureSpy).toHaveBeenCalledWith("host_plugin_enable_proposals_v1", expect.any(Object));
+    expect(findSpy).toHaveBeenCalledTimes(1);
+
+    const proposal = await service.proposePluginEnable({
+      projectId,
+      projectRoot: projectDir,
+      packageId: "@kb-labs/commit",
+      tenantId: TENANT_ID,
+      requestedByActorId: "agent-pat-1",
+    });
+    expect(updateOneSpy).toHaveBeenCalled();
+
+    // Restart against the same docs store and verify rehydration + approval succeed cleanly.
+    const restarted = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+    const { human } = contexts();
+    const approved = await restarted.handlePluginEnableInteractionAnswer({
+      interactionId: proposal.interactionId,
+      answer: "approve",
+      actor: human,
+      expectedVersion: proposal.interactionVersion,
+    });
+    expect(approved.action).toBe("approved");
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
+
+    // Also verify a fresh service calling proposePluginEnable BEFORE any rehydrate() initializes the collection.
+    tableCreated = false;
+    ensureSpy.mockClear();
+    const freshDocs = new InMemoryDocumentDatabase();
+    let freshTableCreated = false;
+    const origFreshEnsure = freshDocs.ensureCollection.bind(freshDocs);
+    const origFreshUpdate = freshDocs.updateOne.bind(freshDocs);
+    vi.spyOn(freshDocs, "ensureCollection").mockImplementation(async (collection, options) => {
+      if (collection === "host_plugin_enable_proposals_v1") {
+        freshTableCreated = true;
+      }
+      return origFreshEnsure(collection, options);
+    });
+    vi.spyOn(freshDocs, "updateOne").mockImplementation(async (collection, filter, update, options) => {
+      if (collection === "host_plugin_enable_proposals_v1" && !freshTableCreated) {
+        throw new Error("SQLITE_ERROR: no such table: doc_host_plugin_enable_proposals_v1");
+      }
+      return origFreshUpdate(collection, filter, update, options);
+    });
+    const directService = createPluginEnableProposalService({
+      activity: new ActivityService(freshDocs),
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs: freshDocs,
+      logger,
+    });
+    const directProposal = await directService.proposePluginEnable({
+      projectId,
+      projectRoot: projectDir,
+      packageId: "@kb-labs/commit",
+      tenantId: TENANT_ID,
+      requestedByActorId: "agent-pat-2",
+    });
+    expect(freshTableCreated).toBe(true);
+    expect(directProposal.status).toBe("pending");
+  });
+
+  // case: S-416.2
+  it("warns and retries rehydration when docs.find fails with an unrelated or transient database error", async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const activity = new ActivityService(docs);
+    const logger = new NoOpLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const marketplace = stubMarketplace([
+      {
+        id: "@kb-labs/commit",
+        version: "2.3.1",
+        source: "local",
+        primaryKind: "plugin",
+        provides: ["plugin"],
+        enabled: false,
+        scope: "project",
+      },
+    ]);
+
+    const firstService = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+    const proposal = await firstService.proposePluginEnable({
+      projectId,
+      projectRoot: projectDir,
+      packageId: "@kb-labs/commit",
+      tenantId: TENANT_ID,
+      requestedByActorId: "agent-pat-1",
+    });
+
+    const origFind = docs.find.bind(docs);
+    let injected = false;
+    let proposalFindCalls = 0;
+    vi.spyOn(docs, "find").mockImplementation(async (collection, filter, options) => {
+      if (collection === "host_plugin_enable_proposals_v1") {
+        proposalFindCalls += 1;
+        if (!injected) {
+          injected = true;
+          throw new Error("SQLITE_ERROR: no such table: doc_unrelated_table");
+        }
+      }
+      return origFind(collection, filter, options);
+    });
+
+    const secondService = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+
+    await secondService.reconcilePendingAnswers(projectId);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(proposalFindCalls).toBe(1);
+
+    const { human } = contexts();
+    const approved = await secondService.handlePluginEnableInteractionAnswer({
+      interactionId: proposal.interactionId,
+      answer: "approve",
+      actor: human,
+      expectedVersion: proposal.interactionVersion,
+    });
+    expect(proposalFindCalls).toBe(2);
+    expect(approved.action).toBe("approved");
     expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
   });
 });
