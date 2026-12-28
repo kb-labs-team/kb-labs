@@ -861,14 +861,13 @@ export interface ManifestV3 {
   /**
    * Resources this plugin exports for other plugins to depend on.
    *
-   * Currently scoped to document-database collections — cross-plugin reads
-   * (e.g. `billing` reading `users` from `auth`) require the OWNER to opt
-   * in via this field AND the consumer to declare a matching grant in
-   * `permissions.platform.database.document.access`. The install-time
-   * validator rejects any consumer grant without a corresponding export.
+   * Covers document-database collections (cross-plugin reads require the owner
+   * to opt in here AND the consumer to declare a matching grant in
+   * `permissions.platform.database.document.access`) and public domain events
+   * declared for durable publishing and subscription catalogs.
    *
-   * Treat exports as a public surface: removing a collection here is a
-   * breaking change for any plugin that grants on it.
+   * Treat exports as a public surface: removing a collection or breaking an
+   * exported event schema version affects downstream consumers.
    */
   exports?: {
     /**
@@ -888,7 +887,90 @@ export interface ManifestV3 {
       /** Operations exposed to other plugins. Default: `['read']`. */
       ops?: Array<"read" | "write">;
     }>;
+
+    /**
+     * Public domain events this plugin owns and publishes.
+     *
+     * Each entry must use a namespace owned by this plugin and be covered by
+     * an explicit `permissions.platform.events.publish` pattern.
+     */
+    events?: readonly PluginEventExport[];
   };
+}
+
+/**
+ * JSON-serializable value allowed in declared event sample payloads.
+ */
+export type EventJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly EventJsonValue[]
+  | { readonly [key: string]: EventJsonValue };
+
+/**
+ * Payload schema for a declared plugin domain event: either a schema reference
+ * or an inline JSON Schema object.
+ */
+export type EventPayloadSchema = SchemaRef | Readonly<Record<string, unknown>>;
+
+/**
+ * Named example payload variant for a declared plugin domain event.
+ */
+export interface PluginEventSampleVariant {
+  /** Localization key for the variant label. */
+  readonly labelKey: string;
+  /** Example payload matching the declared schema. */
+  readonly data: Readonly<Record<string, EventJsonValue>>;
+}
+
+/**
+ * Visibility granularity hint for event catalog presentation.
+ */
+export type PluginEventGranularity = "primary" | "detail";
+
+/**
+ * Deprecation metadata for a declared plugin domain event version.
+ */
+export interface PluginEventDeprecation {
+  /** Release or version identifier since which this event version is deprecated. */
+  readonly since: string;
+  /** Optional replacement event type and schema version. */
+  readonly replacement?: {
+    readonly type: string;
+    readonly version: number;
+  };
+  /** Optional release or date after which this event version may be removed. */
+  readonly removalAfter?: string;
+}
+
+/**
+ * Declarative public domain event export in `ManifestV3.exports.events`.
+ */
+export interface PluginEventExport {
+  /** Fully qualified dot-separated event type (e.g. 'release.rolled_back'). */
+  readonly type: string;
+  /** Positive integer schema version (e.g. 1). */
+  readonly version: number;
+  /** Inline JSON Schema object or SchemaRef describing the event payload. */
+  readonly schema: EventPayloadSchema;
+  /** Optional default example payload for catalog previews and dry-runs. */
+  readonly sample?: Readonly<Record<string, EventJsonValue>>;
+  /** Optional named example payload variants. */
+  readonly sampleVariants?: Readonly<Record<string, PluginEventSampleVariant>>;
+  /** Localization key for the human-readable event title. */
+  readonly titleKey: string;
+  /** Optional localization key for the event description. */
+  readonly descriptionKey?: string;
+  /** Event visibility granularity hint ('primary' | 'detail'). */
+  readonly granularity?: PluginEventGranularity;
+  /** Optional RFC 6901 JSON Pointer referencing the correlation identifier in payload. */
+  readonly correlationKey?: string;
+  /** Optional RFC 6901 JSON Pointers contributing to event idempotency. */
+  readonly idempotencyFields?: readonly string[];
+  /** Optional deprecation metadata. */
+  readonly deprecated?: PluginEventDeprecation;
 }
 
 export type PluginRouteSurface = "rest" | "sse" | "ws";

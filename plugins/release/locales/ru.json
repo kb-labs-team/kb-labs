@@ -569,7 +569,15 @@
     "train.execution.rollbackActorLabel": "Инициатор",
     "train.execution.rollbackActorPlaceholder": "например, alex@company.com",
     "train.execution.rollbackSuccess": "Запись отката {receiptId} сохранена",
-    "train.execution.resumeSuccess": "Релиз {trainId} продолжен: статус «{state}»"
+    "train.execution.resumeSuccess": "Релиз {trainId} продолжен: статус «{state}»",
+    "events.promoted.title": "Релиз переведён на канал",
+    "events.promoted.description": "Release train переключил указатель канала на новую проверенную версию.",
+    "events.promoted.variants.stable": "продвижение канала stable",
+    "events.promoted.variants.canary": "продвижение канала canary",
+    "events.rolledBack.title": "Релиз откатан",
+    "events.rolledBack.description": "Откат release train подтвердил возврат прошлых указателей каналов без удаления опубликованных версий.",
+    "events.published.title": "Пакет опубликован",
+    "events.published.description": "Отдельная версия пакета опубликована в npm или настроенный registry."
   },
   "errors": {}
 }

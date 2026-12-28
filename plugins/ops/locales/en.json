@@ -211,7 +211,16 @@
     "endpoints.colCertificate": "Certificate",
     "endpoints.colExpires": "Expires",
     "endpoints.colDaysRemaining": "Days remaining",
-    "endpoints.daysLeftAria": "{days, plural, one {# day left} other {# days left}}"
+    "endpoints.daysLeftAria": "{days, plural, one {# day left} other {# days left}}",
+
+    "events.incidentOpened.title": "Incident opened",
+    "events.incidentOpened.description": "A new infrastructure or endpoint anomaly crossed its alert threshold.",
+    "events.incidentEscalated.title": "Incident escalated",
+    "events.incidentEscalated.description": "An open incident worsened to a higher severity level.",
+    "events.incidentResolved.title": "Incident resolved",
+    "events.incidentResolved.description": "A previously open incident recovered and returned to normal.",
+    "events.checkPassed.title": "Health check passed",
+    "events.checkPassed.description": "A scheduled host, backup, or HTTPS endpoint probe succeeded."
   },
   "errors": {
     "OPS_SSH_UNREACHABLE": {

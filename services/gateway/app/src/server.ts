@@ -133,6 +133,7 @@ import {
 } from "@kb-labs/gateway-core";
 import { registerConnectionRoutes } from "./connections/routes.js";
 import { registerEventEmitRoutes } from "./events/routes.js";
+import type { ProjectEventManifest } from "./events/catalog.js";
 import { registerTriggerRoutes } from "./triggers/routes.js";
 import {
   TriggerDispatcher,
@@ -285,6 +286,10 @@ export interface DistributedExecutionServerOptions {
     namespaceId: string,
   ) => Promise<'local-only' | 'prefer-local' | 'prefer-cloud' | undefined>;
   readonly resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
+  readonly projectEventManifests?: (
+    projectId: string,
+    tenantId: string,
+  ) => Promise<readonly ProjectEventManifest[]> | readonly ProjectEventManifest[];
   readonly containerIsolationVerified?: boolean;
 }
 
@@ -3024,6 +3029,7 @@ export async function createServer(
           {
             eventInboxStore,
             platformApps: userAuth?.platformApps,
+            projectEventManifests: distributedExecution?.projectEventManifests ?? (() => []),
             securedMode: access.authEnabled,
             logger,
           },
@@ -3074,6 +3080,7 @@ export async function createServer(
             subscriptionStore,
             eventInbox: eventInboxStore,
             correlationRollup: correlationRollupStore,
+            projectEventManifests: distributedExecution?.projectEventManifests ?? (() => []),
             resolveAllowedProjectIds: async (auth, correlationId) => {
               if (auth.patAllowedProjectIds !== undefined) {
                 return auth.projectId !== undefined

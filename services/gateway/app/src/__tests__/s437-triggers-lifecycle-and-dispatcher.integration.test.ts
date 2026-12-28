@@ -269,10 +269,11 @@ function acceptedEventId(
   result:
     | { status: 'accepted'; eventId: string }
     | { status: 'duplicate'; eventId: string }
+    | { status: 'conflict'; existingEventId: string; reason: 'payload_digest_mismatch' }
     | { status: 'replay_rejected'; existingEventId?: string; reason?: string },
 ): string {
-  if (result.status === 'replay_rejected') {
-    throw new Error(`Unexpected replay_rejected for ${result.existingEventId ?? result.reason}`);
+  if (result.status === 'replay_rejected' || result.status === 'conflict') {
+    throw new Error(`Unexpected ${result.status} for ${result.existingEventId ?? result.reason}`);
   }
   return result.eventId;
 }

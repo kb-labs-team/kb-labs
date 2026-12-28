@@ -294,18 +294,55 @@ export interface ShellAPI {
 // ============================================================================
 
 /**
+ * Input for publishing a durable, schema-governed domain event.
+ */
+export interface PublishDomainEventInput<T extends Record<string, unknown> = Record<string, unknown>> {
+  /** Fully qualified event type declared in `manifest.exports.events`. */
+  readonly type: string;
+  /** Positive integer schema version declared in `manifest.exports.events`. */
+  readonly version: number;
+  /** Caller-supplied idempotency key (non-empty, ≤ 256 characters). */
+  readonly requestKey: string;
+  /** Plain JSON-serializable event payload (≤ 64 KiB, depth ≤ 16). */
+  readonly data: T;
+  /** Optional subject identifier for routing/filtering. */
+  readonly subject?: string;
+  /** Optional correlation ID for causal event chains. */
+  readonly correlationId?: string;
+}
+
+/**
+ * Durable acknowledgement returned after accepting or deduplicating a domain event.
+ */
+export interface PublishDomainEventResult {
+  readonly status: 'accepted' | 'duplicate';
+  readonly eventId: string;
+  readonly correlationId: string;
+}
+
+/**
  * API for event publishing
  *
  * Events are published to the event bus and can be consumed by other plugins.
  */
 export interface EventsAPI {
   /**
-   * Emit an event
+   * Emit a legacy volatile event
    *
    * @param event Event name
    * @param payload Event payload
    */
   emit(event: string, payload?: unknown): Promise<void>;
+
+  /**
+   * Publish a durable, versioned domain event.
+   *
+   * Fails closed with `KB_EVENT_PUBLISHER_UNAVAILABLE` if no durable publisher
+   * is configured in the runtime.
+   */
+  publish<T extends Record<string, unknown>>(
+    input: PublishDomainEventInput<T>,
+  ): Promise<PublishDomainEventResult>;
 }
 
 // ============================================================================

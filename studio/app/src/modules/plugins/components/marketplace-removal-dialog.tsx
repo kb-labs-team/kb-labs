@@ -12,6 +12,7 @@ import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import { canManageInstalledPackage } from '../model/marketplace-access';
 import { formatAdapterSlotLabel, type PackageKind } from '../model/marketplace-catalog';
+import { fetchDependentTriggers, type DependentTriggersResult } from '../api/dependent-triggers';
 import styles from './marketplace-removal-dialog.module.css';
 
 export interface MarketplaceRemovalRequest {
@@ -28,7 +29,8 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
   request: MarketplaceRemovalRequest | null;
   onClose: () => void;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const isRu = locale.startsWith('ru');
   const navigate = useNavigate();
   const sources = useDataSources();
   const auth = useAuth();
@@ -49,6 +51,24 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
   }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dependent, setDependent] = useState<DependentTriggersResult | null>(null);
+
+  useEffect(() => {
+    if (!request || !projectId || kind !== 'plugin') {
+      setDependent(null);
+      return;
+    }
+    const controller = new AbortController();
+    setDependent(null);
+    void fetchDependentTriggers(projectId, request.identity, controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        setDependent(result);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [request, projectId, kind]);
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? projectId;
   const targetReady = isPlatform || !!projectId;
   const activeSlots = request?.activeSlots ?? [];
@@ -177,6 +197,38 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
             'Currently bound to: {slots}. Reassign or clear these slots in Platform → Adapters, activate the staged config, and then uninstall.',
           )}
           className={styles.alertGap}
+        />
+      )}
+      {dependent && dependent.count > 0 && (
+        <UIAlert
+          variant="warning"
+          showIcon
+          className={styles.alertGap}
+          message={
+            isRu
+              ? t(
+                  'plugins.remove.dependentTriggersWarning',
+                  { count: dependent.count },
+                  `От событий этого плагина зависят ${dependent.count} активных триггеров. Они встанут на паузу; текущие запуски завершатся штатно.`,
+                )
+              : t(
+                  'plugins.remove.dependentTriggersWarning',
+                  { count: dependent.count },
+                  `${dependent.count} active triggers depend on this plugin's events. They will be paused; running workflows will finish normally.`,
+                )
+          }
+          description={
+            dependent.triggers.length > 0 ? (
+              <ul>
+                {dependent.triggers.map((trigger) => (
+                  <li key={trigger.subscriptionId}>
+                    {trigger.name}
+                    {trigger.event ? ` (${trigger.event})` : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : undefined
+          }
         />
       )}
       {error && <UIAlert variant="error" message={error} showIcon />}

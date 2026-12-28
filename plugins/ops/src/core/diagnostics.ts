@@ -1,4 +1,4 @@
-import type { IDocumentDatabase } from '@kb-labs/sdk';
+import type { IDocumentDatabase, IDocumentTransaction } from '@kb-labs/sdk';
 import type { OpsConfig } from '../contracts/config.js';
 import {
   COLLECTIONS,
@@ -14,6 +14,7 @@ import {
   type OverallStatus,
   type Severity,
 } from '../contracts/models.js';
+import { enqueueOpsDomainEvent, OPS_DOMAIN_EVENTS } from './event-outbox.js';
 
 const SEVERITY_RANK: Record<Severity, number> = {
   info: 1,
@@ -433,6 +434,16 @@ async function safeEmit(fn: () => Promise<unknown> | undefined): Promise<void> {
   }
 }
 
+async function runAtomic<T>(
+  docs: IDocumentDatabase,
+  fn: (txOrDocs: IDocumentTransaction | IDocumentDatabase) => Promise<T>,
+): Promise<T> {
+  if (typeof docs.transaction === 'function') {
+    return docs.transaction(fn);
+  }
+  return fn(docs);
+}
+
 export async function reconcileIncidentsAndNotify(
   anomalies: OpsAnomaly[],
   docs: IDocumentDatabase,
@@ -462,16 +473,34 @@ export async function reconcileIncidentsAndNotify(
   for (const anomaly of dedupedAnomalies.values()) {
     const prev = existingByEntity.get(anomaly.entityId);
     if (!prev) {
-      await docs.insertOne<OpsIncident>(COLLECTIONS.incidents, {
-        entityId: anomaly.entityId,
-        severity: anomaly.severity,
-        kind: anomaly.kind,
-        summary: anomaly.summary,
-        evidence: anomaly.evidence,
-        nextTools: anomaly.nextTools,
-        status: 'open',
-        openedAt: nowIso,
-        lastSeenAt: nowIso,
+      const requestKey = `ops:open:${anomaly.entityId}:${nowIso}`;
+      await runAtomic(docs, async (tx) => {
+        const created = await tx.insertOne<OpsIncident>(COLLECTIONS.incidents, {
+          entityId: anomaly.entityId,
+          severity: anomaly.severity,
+          kind: anomaly.kind,
+          summary: anomaly.summary,
+          evidence: anomaly.evidence,
+          nextTools: anomaly.nextTools,
+          status: 'open',
+          openedAt: nowIso,
+          lastSeenAt: nowIso,
+        });
+        await enqueueOpsDomainEvent(tx, {
+          requestKey,
+          type: OPS_DOMAIN_EVENTS.INCIDENT_OPENED,
+          version: 1,
+          subject: anomaly.entityId,
+          data: {
+            requestKey,
+            entityId: anomaly.entityId,
+            incidentId: created.id,
+            severity: anomaly.severity,
+            kind: anomaly.kind,
+            summary: anomaly.summary,
+            evidence: anomaly.evidence,
+          },
+        });
       });
       opened++;
       await safeEmit(() => sink.notify?.({
@@ -483,9 +512,9 @@ export async function reconcileIncidentsAndNotify(
         metadata: anomaly.evidence,
       }));
       await safeEmit(() => sink.publishEvent?.({
-        type: 'ops.incident.opened',
+        type: OPS_DOMAIN_EVENTS.INCIDENT_OPENED,
         summary: anomaly.summary,
-        requestKey: `ops:open:${anomaly.entityId}:${nowIso}`,
+        requestKey,
         entityId: anomaly.entityId,
         severity: anomaly.severity,
         kind: anomaly.kind,
@@ -493,17 +522,36 @@ export async function reconcileIncidentsAndNotify(
       }));
     } else {
       const didEscalate = SEVERITY_RANK[anomaly.severity] > SEVERITY_RANK[prev.severity];
-      await docs.updateById<OpsIncident>(COLLECTIONS.incidents, prev.id, {
-        $set: {
-          severity: anomaly.severity,
-          kind: anomaly.kind,
-          summary: anomaly.summary,
-          evidence: anomaly.evidence,
-          nextTools: anomaly.nextTools,
-          lastSeenAt: nowIso,
-        },
-      });
       if (didEscalate) {
+        const requestKey = `ops:escalate:${anomaly.entityId}:${nowIso}`;
+        await runAtomic(docs, async (tx) => {
+          await tx.updateById<OpsIncident>(COLLECTIONS.incidents, prev.id, {
+            $set: {
+              severity: anomaly.severity,
+              kind: anomaly.kind,
+              summary: anomaly.summary,
+              evidence: anomaly.evidence,
+              nextTools: anomaly.nextTools,
+              lastSeenAt: nowIso,
+            },
+          });
+          await enqueueOpsDomainEvent(tx, {
+            requestKey,
+            type: OPS_DOMAIN_EVENTS.INCIDENT_ESCALATED,
+            version: 1,
+            subject: anomaly.entityId,
+            data: {
+              requestKey,
+              entityId: anomaly.entityId,
+              incidentId: prev.id,
+              severity: anomaly.severity,
+              previousSeverity: prev.severity,
+              kind: anomaly.kind,
+              summary: anomaly.summary,
+              evidence: anomaly.evidence,
+            },
+          });
+        });
         escalated++;
         await safeEmit(() => sink.notify?.({
           title: `[ops:${anomaly.severity}] escalated ${anomaly.entityId}`,
@@ -514,15 +562,26 @@ export async function reconcileIncidentsAndNotify(
           metadata: anomaly.evidence,
         }));
         await safeEmit(() => sink.publishEvent?.({
-          type: 'ops.incident.escalated',
+          type: OPS_DOMAIN_EVENTS.INCIDENT_ESCALATED,
           summary: anomaly.summary,
-          requestKey: `ops:escalate:${anomaly.entityId}:${nowIso}`,
+          requestKey,
           entityId: anomaly.entityId,
           severity: anomaly.severity,
           kind: anomaly.kind,
           evidence: anomaly.evidence,
           incidentId: prev.id,
         }));
+      } else {
+        await docs.updateById<OpsIncident>(COLLECTIONS.incidents, prev.id, {
+          $set: {
+            severity: anomaly.severity,
+            kind: anomaly.kind,
+            summary: anomaly.summary,
+            evidence: anomaly.evidence,
+            nextTools: anomaly.nextTools,
+            lastSeenAt: nowIso,
+          },
+        });
       }
     }
   }
@@ -532,21 +591,39 @@ export async function reconcileIncidentsAndNotify(
       continue;
     }
     if (!currentByEntity.has(prev.entityId)) {
-      await docs.updateById<OpsIncident>(COLLECTIONS.incidents, prev.id, {
-        $set: { status: 'resolved', resolvedAt: nowIso, lastSeenAt: nowIso },
+      const requestKey = `ops:resolve:${prev.entityId}:${nowIso}`;
+      const summary = `Recovered: ${prev.summary}`;
+      await runAtomic(docs, async (tx) => {
+        await tx.updateById<OpsIncident>(COLLECTIONS.incidents, prev.id, {
+          $set: { status: 'resolved', resolvedAt: nowIso, lastSeenAt: nowIso },
+        });
+        await enqueueOpsDomainEvent(tx, {
+          requestKey,
+          type: OPS_DOMAIN_EVENTS.INCIDENT_RESOLVED,
+          version: 1,
+          subject: prev.entityId,
+          data: {
+            requestKey,
+            entityId: prev.entityId,
+            incidentId: prev.id,
+            severity: prev.severity,
+            kind: prev.kind,
+            summary,
+          },
+        });
       });
       resolved++;
       await safeEmit(() => sink.notify?.({
         title: `[ops:resolved] ${prev.entityId}`,
-        body: `Recovered: ${prev.summary}`,
+        body: summary,
         severity: 'info',
-        code: 'ops.incident.resolved',
+        code: OPS_DOMAIN_EVENTS.INCIDENT_RESOLVED,
         entityRef: { kind: 'ops', id: prev.entityId },
       }));
       await safeEmit(() => sink.publishEvent?.({
-        type: 'ops.incident.resolved',
-        summary: `Recovered: ${prev.summary}`,
-        requestKey: `ops:resolve:${prev.entityId}:${nowIso}`,
+        type: OPS_DOMAIN_EVENTS.INCIDENT_RESOLVED,
+        summary,
+        requestKey,
         entityId: prev.entityId,
         severity: prev.severity,
         kind: prev.kind,
