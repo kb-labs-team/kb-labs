@@ -18,23 +18,36 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  AudioLines,
   BarChart3,
   Bell,
+  BellOff,
   Blocks,
   BookOpen,
   Bot,
+  Box,
   Boxes,
   Braces,
   Bug,
+  Building2,
+  Cable,
   Calendar,
+  CalendarClock,
   Camera,
+  ChartNoAxesCombined,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronsUpDown,
+  Circle,
+  CircleGauge,
+  ClipboardList,
   Clock,
+  Clock3,
   Cloud,
   CloudDownload,
   CloudUpload,
@@ -46,11 +59,14 @@ import {
   Crosshair,
   Database,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   EyeOff,
   File,
   FileCode,
+  FileCode2,
+  FileDiff,
   FileImage,
   FileJson,
   FileSearch,
@@ -61,9 +77,13 @@ import {
   Flame,
   FlaskConical,
   Folder,
+  FolderKanban,
   FolderOpen,
   Gift,
   GitBranch,
+  GitCommitHorizontal,
+  GitCompare,
+  GitFork,
   Github,
   Gitlab,
   GitMerge,
@@ -78,7 +98,9 @@ import {
   Home,
   Image,
   Info,
+  Keyboard,
   KeyRound,
+  Layers,
   LayoutDashboard,
   LayoutGrid,
   LayoutTemplate,
@@ -86,50 +108,78 @@ import {
   LineChart,
   List,
   ListOrdered,
+  ListTree,
   Loader2,
   Lock,
+  LogOut,
   Mail,
+  Maximize2,
   Megaphone,
   Menu,
   MessageSquare,
   MessagesSquare,
+  Minimize2,
   Minus,
+  Monitor,
+  Moon,
   MoreHorizontal,
   MoreVertical,
+  Navigation,
   Network,
+  Package,
+  PackageCheck,
+  Palette,
+  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRight,
   PanelRightOpen,
+  PanelsTopLeft,
   PauseCircle,
   Pencil,
   PieChart,
+  Pin,
   PlayCircle,
   Plug,
   Plus,
+  Puzzle,
   Radio,
+  Redo2,
   RefreshCw,
   Rocket,
+  RotateCcw,
+  RotateCw,
   Save,
   ScatterChart,
+  ScrollText,
   Search,
   Server,
   Settings,
+  Settings2,
   Shield,
+  ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Star,
   Store,
+  Sun,
   Table,
   Tag,
   Terminal,
   Timer,
   Trash2,
   Trophy,
+  Undo2,
   Unlock,
   Upload,
   User,
+  UserCheck,
   UserPlus,
   Users,
   Video,
+  Webhook,
   Wifi,
   Workflow,
   Wrench,
@@ -317,15 +367,65 @@ export const DownOutlined = createUnifiedIcon(ChevronDown, 'DownOutlined');
 
 // Extra Lucide canonical icons
 const ActivityIcon = createUnifiedIcon(Activity, 'ActivityIcon');
+const AudioLinesIcon = createUnifiedIcon(AudioLines, 'AudioLinesIcon');
+const BellOffIcon = createUnifiedIcon(BellOff, 'BellOffIcon');
 const BlocksIcon = createUnifiedIcon(Blocks, 'BlocksIcon');
+const BoxIcon = createUnifiedIcon(Box, 'BoxIcon');
+const Building2Icon = createUnifiedIcon(Building2, 'Building2Icon');
+const CableIcon = createUnifiedIcon(Cable, 'CableIcon');
+const CalendarClockIcon = createUnifiedIcon(CalendarClock, 'CalendarClockIcon');
+const ChartNoAxesCombinedIcon = createUnifiedIcon(ChartNoAxesCombined, 'ChartNoAxesCombinedIcon');
+const CheckCheckIcon = createUnifiedIcon(CheckCheck, 'CheckCheckIcon');
+const ChevronsUpDownIcon = createUnifiedIcon(ChevronsUpDown, 'ChevronsUpDownIcon');
+const CircleIcon = createUnifiedIcon(Circle, 'CircleIcon');
+const CircleGaugeIcon = createUnifiedIcon(CircleGauge, 'CircleGaugeIcon');
+const ClipboardListIcon = createUnifiedIcon(ClipboardList, 'ClipboardListIcon');
+const Clock3Icon = createUnifiedIcon(Clock3, 'Clock3Icon');
+const Edit3Icon = createUnifiedIcon(Edit3, 'Edit3Icon');
+const FileCode2Icon = createUnifiedIcon(FileCode2, 'FileCode2Icon');
+const FileDiffIcon = createUnifiedIcon(FileDiff, 'FileDiffIcon');
+const FolderKanbanIcon = createUnifiedIcon(FolderKanban, 'FolderKanbanIcon');
+const GitCommitHorizontalIcon = createUnifiedIcon(GitCommitHorizontal, 'GitCommitHorizontalIcon');
+const GitCompareIcon = createUnifiedIcon(GitCompare, 'GitCompareIcon');
+const GitForkIcon = createUnifiedIcon(GitFork, 'GitForkIcon');
+const KeyboardIcon = createUnifiedIcon(Keyboard, 'KeyboardIcon');
+const LayersIcon = createUnifiedIcon(Layers, 'LayersIcon');
+const ListTreeIcon = createUnifiedIcon(ListTree, 'ListTreeIcon');
+const LogOutIcon = createUnifiedIcon(LogOut, 'LogOutIcon');
+const Maximize2Icon = createUnifiedIcon(Maximize2, 'Maximize2Icon');
+const Minimize2Icon = createUnifiedIcon(Minimize2, 'Minimize2Icon');
+const MonitorIcon = createUnifiedIcon(Monitor, 'MonitorIcon');
+const MoonIcon = createUnifiedIcon(Moon, 'MoonIcon');
+const NavigationIcon = createUnifiedIcon(Navigation, 'NavigationIcon');
+const PackageIcon = createUnifiedIcon(Package, 'PackageIcon');
+const PackageCheckIcon = createUnifiedIcon(PackageCheck, 'PackageCheckIcon');
+const PaletteIcon = createUnifiedIcon(Palette, 'PaletteIcon');
+const PanelLeftIcon = createUnifiedIcon(PanelLeft, 'PanelLeftIcon');
+const PanelLeftCloseIcon = createUnifiedIcon(PanelLeftClose, 'PanelLeftCloseIcon');
+const PanelLeftOpenIcon = createUnifiedIcon(PanelLeftOpen, 'PanelLeftOpenIcon');
+const PanelRightIcon = createUnifiedIcon(PanelRight, 'PanelRightIcon');
+const PanelsTopLeftIcon = createUnifiedIcon(PanelsTopLeft, 'PanelsTopLeftIcon');
+const PinIcon = createUnifiedIcon(Pin, 'PinIcon');
+const PuzzleIcon = createUnifiedIcon(Puzzle, 'PuzzleIcon');
+const Redo2Icon = createUnifiedIcon(Redo2, 'Redo2Icon');
+const RotateCcwIcon = createUnifiedIcon(RotateCcw, 'RotateCcwIcon');
+const RotateCwIcon = createUnifiedIcon(RotateCw, 'RotateCwIcon');
+const ScrollTextIcon = createUnifiedIcon(ScrollText, 'ScrollTextIcon');
+const ShieldAlertIcon = createUnifiedIcon(ShieldAlert, 'ShieldAlertIcon');
+const SlidersHorizontalIcon = createUnifiedIcon(SlidersHorizontal, 'SlidersHorizontalIcon');
 const StoreIcon = createUnifiedIcon(Store, 'StoreIcon');
+const SunIcon = createUnifiedIcon(Sun, 'SunIcon');
 const PanelRightOpenIcon = createUnifiedIcon(PanelRightOpen, 'PanelRightOpenIcon');
+const Undo2Icon = createUnifiedIcon(Undo2, 'Undo2Icon');
+const UserCheckIcon = createUnifiedIcon(UserCheck, 'UserCheckIcon');
+const WebhookIcon = createUnifiedIcon(Webhook, 'WebhookIcon');
 const WorkflowIcon = createUnifiedIcon(Workflow, 'WorkflowIcon');
 const FileCodeIcon = createUnifiedIcon(FileCode, 'FileCodeIcon');
 const FileJsonIcon = createUnifiedIcon(FileJson, 'FileJsonIcon');
 const CpuIcon = createUnifiedIcon(Cpu, 'CpuIcon');
 const HardDriveIcon = createUnifiedIcon(HardDrive, 'HardDriveIcon');
 const ServerIcon = createUnifiedIcon(Server, 'ServerIcon');
+const Settings2Icon = createUnifiedIcon(Settings2, 'Settings2Icon');
 const RadioIcon = createUnifiedIcon(Radio, 'RadioIcon');
 const CompassIcon = createUnifiedIcon(Compass, 'CompassIcon');
 const SparklesIcon = createUnifiedIcon(Sparkles, 'SparklesIcon');
@@ -482,6 +582,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   download: DownloadOutlined,
   upload: UploadOutlined,
   export: ExportOutlined,
+  'external-link': ExportOutlined,
   copy: CopyOutlined,
   search: SearchOutlined,
   filter: FilterOutlined,
@@ -521,6 +622,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   'line-chart': LineChartOutlined,
   'pie-chart': PieChartOutlined,
   activity: ActivityIcon,
+  'audio-lines': AudioLinesIcon,
   mail: MailOutlined,
   message: MessageOutlined,
   bell: BellOutlined,
@@ -535,6 +637,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   cloud: CloudOutlined,
   globe: GlobalOutlined,
   lock: LockOutlined,
+  'log-out': LogOutIcon,
   unlock: UnlockOutlined,
   shield: SafetyOutlined,
   'shield-check': SafetyCertificateOutlined,
@@ -559,9 +662,57 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<IconComponentPr
   'chevron-up': UpOutlined,
   'chevron-down': DownOutlined,
   'panel-right-open': PanelRightOpenIcon,
+  'panel-left': PanelLeftIcon,
+  'panel-left-close': PanelLeftCloseIcon,
+  'panel-left-open': PanelLeftOpenIcon,
+  'panel-right': PanelRightIcon,
+  'panels-top-left': PanelsTopLeftIcon,
+  'bell-off': BellOffIcon,
+  box: BoxIcon,
+  'building-2': Building2Icon,
+  cable: CableIcon,
+  'calendar-clock': CalendarClockIcon,
+  'chart-no-axes-combined': ChartNoAxesCombinedIcon,
+  'check-check': CheckCheckIcon,
+  'chevrons-up-down': ChevronsUpDownIcon,
+  circle: CircleIcon,
+  'circle-gauge': CircleGaugeIcon,
+  'clipboard-list': ClipboardListIcon,
+  'clock-3': Clock3Icon,
+  'edit-3': Edit3Icon,
+  'file-code-2': FileCode2Icon,
+  'file-diff': FileDiffIcon,
+  'folder-kanban': FolderKanbanIcon,
+  'git-commit-horizontal': GitCommitHorizontalIcon,
+  'git-compare': GitCompareIcon,
+  'git-fork': GitForkIcon,
+  keyboard: KeyboardIcon,
+  layers: LayersIcon,
+  'list-tree': ListTreeIcon,
+  'maximize-2': Maximize2Icon,
+  'minimize-2': Minimize2Icon,
+  monitor: MonitorIcon,
+  moon: MoonIcon,
+  navigation: NavigationIcon,
+  package: PackageIcon,
+  'package-check': PackageCheckIcon,
+  palette: PaletteIcon,
+  pin: PinIcon,
+  puzzle: PuzzleIcon,
+  'redo-2': Redo2Icon,
+  'rotate-ccw': RotateCcwIcon,
+  'rotate-cw': RotateCwIcon,
+  'scroll-text': ScrollTextIcon,
+  'shield-alert': ShieldAlertIcon,
+  'sliders-horizontal': SlidersHorizontalIcon,
+  sun: SunIcon,
+  'undo-2': Undo2Icon,
+  'user-check': UserCheckIcon,
+  webhook: WebhookIcon,
   cpu: CpuIcon,
   'hard-drive': HardDriveIcon,
   server: ServerIcon,
+  'settings-2': Settings2Icon,
   radio: RadioIcon,
   compass: CompassIcon,
   sparkles: SparklesIcon,

@@ -1,6 +1,10 @@
 package remote
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/kb-labs/kb-deploy/internal/shell"
+)
 
 // ConfigDeliverer delivers the rendered runtime config (and resolved host env)
 // to a target, atomically, with the ability to roll back to the prior version.
@@ -34,7 +38,7 @@ const (
 // permissions before any byte lands.
 func (h *Host) DeliverConfig(jsonc, env string) error {
 	kbDir := h.kbDir()
-	if out, err := h.Runner.Run(fmt.Sprintf("mkdir -p %s", shellQuote(kbDir))); err != nil {
+	if out, err := h.Runner.Run(fmt.Sprintf("mkdir -p %s", shell.QuotePath(kbDir))); err != nil {
 		return fmt.Errorf("mkdir %s on %s: %w (output: %s)", kbDir, h.Name, err, out)
 	}
 	if err := h.atomicWrite(kbDir+"/"+configFileName, jsonc); err != nil {
@@ -50,7 +54,7 @@ func (h *Host) DeliverConfig(jsonc, env string) error {
 	// cannot resurrect a .env from an earlier apply. The live .env (if any) is
 	// left untouched — this run did not change it.
 	envPrev := kbDir + "/" + envFileName + ".prev"
-	if out, err := h.Runner.Run(fmt.Sprintf("rm -f %s", shellQuote(envPrev))); err != nil {
+	if out, err := h.Runner.Run(fmt.Sprintf("rm -f %s", shell.QuotePath(envPrev))); err != nil {
 		return fmt.Errorf("clear stale env backup on %s: %w (output: %s)", h.Name, err, out)
 	}
 	return nil
@@ -67,7 +71,7 @@ func (h *Host) RestoreConfig() error {
 		path := kbDir + "/" + name
 		prev := path + ".prev"
 		cmd := fmt.Sprintf("if test -f %s; then mv -f %s %s; fi",
-			shellQuote(prev), shellQuote(prev), shellQuote(path))
+			shell.QuotePath(prev), shell.QuotePath(prev), shell.QuotePath(path))
 		if out, err := h.Runner.Run(cmd); err != nil {
 			return fmt.Errorf("restore %s on %s: %w (output: %s)", path, h.Name, err, out)
 		}
@@ -79,25 +83,25 @@ func (h *Host) RestoreConfig() error {
 // tight permissions, verifies it is non-empty, then atomically renames it.
 func (h *Host) atomicWrite(path, content string) error {
 	backup := fmt.Sprintf("cp -f %s %s 2>/dev/null || true",
-		shellQuote(path), shellQuote(path+".prev"))
+		shell.QuotePath(path), shell.QuotePath(path+".prev"))
 	if out, err := h.Runner.Run(backup); err != nil {
 		return fmt.Errorf("backup %s on %s: %w (output: %s)", path, h.Name, err, out)
 	}
 
 	tmp := path + ".tmp"
-	write := fmt.Sprintf("(umask 077; cat > %s)", shellQuote(tmp))
+	write := fmt.Sprintf("(umask 077; cat > %s)", shell.QuotePath(tmp))
 	if out, err := h.Runner.RunWithInput(write, content); err != nil {
 		return fmt.Errorf("write %s on %s: %w (output: %s)", tmp, h.Name, err, out)
 	}
 
 	// Verify the temp file is non-empty before swapping — guards against a
 	// truncated write from a dropped connection or full disk.
-	if out, err := h.Runner.Run(fmt.Sprintf("test -s %s", shellQuote(tmp))); err != nil {
+	if out, err := h.Runner.Run(fmt.Sprintf("test -s %s", shell.QuotePath(tmp))); err != nil {
 		return fmt.Errorf("verify %s on %s failed (empty/truncated write): %w (output: %s)",
 			tmp, h.Name, err, out)
 	}
 
-	if out, err := h.Runner.Run(fmt.Sprintf("mv -f %s %s", shellQuote(tmp), shellQuote(path))); err != nil {
+	if out, err := h.Runner.Run(fmt.Sprintf("mv -f %s %s", shell.QuotePath(tmp), shell.QuotePath(path))); err != nil {
 		return fmt.Errorf("swap %s on %s: %w (output: %s)", path, h.Name, err, out)
 	}
 	return nil

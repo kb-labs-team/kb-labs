@@ -9,6 +9,7 @@ import { BaselineDiffCard } from './BaselineDiffCard';
 import { ErrorGroupsPanel } from './ErrorGroupsPanel';
 import type { RunSnapshot, StatsSnapshot, BaselineData } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
+import styles from './OverviewTab.module.css';
 
 type SummaryResponse = {
   latestRun: RunSnapshot | null;
@@ -68,26 +69,18 @@ export function OverviewTab() {
     <div>
       {/* Monochrome hairline status header bar */}
       <div
+        className={styles.statusBar}
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '8px 16px',
-          padding: '12px 16px',
           marginBottom: token.marginLG,
           borderRadius: token.borderRadius,
           border: `1px solid ${overallOk === false ? 'var(--error)' : token.colorBorderSecondary}`,
           background: overallOk === false ? 'var(--error-bg, transparent)' : 'var(--bg-secondary)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className={styles.statusLead}>
           <span
+            className={styles.statusDot}
             style={{
-              width: 8,
-              height: 8,
-              borderRadius: '999px',
-              flexShrink: 0,
               background: overallOk === true
                 ? 'var(--success)'
                 : overallOk === false
@@ -95,7 +88,7 @@ export function OverviewTab() {
                   : 'var(--text-tertiary)',
             }}
           />
-          <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
+          <span className={styles.statusLabel}>
             {overallOk === true
               ? t('overview.status.passing', undefined, 'Passing')
               : overallOk === false
@@ -103,7 +96,7 @@ export function OverviewTab() {
                 : t('overview.status.noData', undefined, 'No data')}
           </span>
           {(grade || score !== null) && (
-            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+            <span className={styles.statusSummary}>
               {[
                 grade ? t('overview.grade', { grade }, `Grade ${grade}`) : '',
                 score !== null ? t('overview.score', { score }, `Score ${score}`) : '',
@@ -113,9 +106,9 @@ export function OverviewTab() {
         </div>
 
         {latestRun && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+          <div className={styles.runMeta}>
             {latestRun.git && (
-              <span style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)' }}>
+              <span className={styles.runCommit}>
                 {latestRun.git.branch} ({latestRun.git.commit.slice(0, 7)})
               </span>
             )}
@@ -140,14 +133,10 @@ export function OverviewTab() {
               <div
                 key={task}
                 onClick={() => setDrawerOpen(true)}
+                className={styles.taskPill}
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '8px 12px',
                   borderRadius: token.borderRadius,
                   border: `1px solid ${token.colorBorderSecondary}`,
-                  cursor: 'pointer',
                 }}
               >
                 <UIIcon

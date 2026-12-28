@@ -6,10 +6,11 @@ import {
   ActivityService,
   type ActivityContext,
   type ActivityRecord,
-} from '../../../../core/platform/src/activity.js';
-import { ActivityHost, issueActivityScope } from '../../../../core/platform/src/activity-host.js';
-import { createConfiguredActivityService } from '../../../../core/platform/src/activity-runtime.js';
-import type { IConfig } from '../../../../core/platform/src/adapters/config.js';
+  ActivityHost,
+  issueActivityScope,
+  createConfiguredActivityService,
+} from '@kb-labs/sdk/testing';
+import type { IConfig } from '@kb-labs/sdk/adapters';
 import { SqliteDocumentDatabase } from '../document-database.js';
 
 const DAY_MS = 86_400_000;

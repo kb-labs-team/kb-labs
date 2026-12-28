@@ -4,7 +4,7 @@ import { useWorkflowStudioI18n } from '../../i18n/messages';
  */
 
 import { useFormatters } from '@kb-labs/sdk/studio';
-import { UITag } from '@kb-labs/sdk/studio';
+import { UIButton, UITag } from '@kb-labs/sdk/studio';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { StatusDot } from '../pipeline/shared';
 import { formatWorkflowDate } from '../shared/format-date';
@@ -78,7 +78,7 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
   const error = effectiveStatus === 'failed' ? run.result?.error?.message : undefined;
 
   return (
-    <button type="button" className={`${styles.runRow} ${variant === 'board' ? styles.boardCard : ''}`}
+    <UIButton variant="text" htmlType="button" className={`${styles.runRow} ${variant === 'board' ? styles.boardCard : ''}`}
       aria-label={t('workflow.runs.cardAria', { name: identity.title, status: statusLabel, id: run.id }, `Open ${identity.title}, ${statusLabel}, run ${run.id}`)} onClick={onClick}>
       <span className={styles.runSummary}>
         <span className={styles.runNameRow}>
@@ -104,6 +104,6 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
         {duration && <span className={styles.runDuration}>{duration}</span>}
       </span>
       {error && <span className={styles.runError}>{error}</span>}
-    </button>
+    </UIButton>
   );
 }

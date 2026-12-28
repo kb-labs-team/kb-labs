@@ -4,6 +4,7 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { useCan } from '@/auth/auth-provider';
 import {
+  UIBox,
   UIButton,
   UICodeBlock,
   UICopyButton,
@@ -268,13 +269,14 @@ export function LogInspectorDrawer({
       <div className={styles.sectionHeading}>
         {t('observability.inspector.allFieldsHeading', { count: Object.keys(log).length }, 'All Fields ({count})')}
       </div>
-      <UIInput
-        placeholder={t('observability.inspector.searchFieldsPlaceholder', undefined, 'Search fields...')}
-        value={fieldSearch}
-        onChange={(value: string) => setFieldSearch(value)}
-        allowClear
-        style={{ marginBottom: 8 }}
-      />
+      <UIBox mb={2}>
+        <UIInput
+          placeholder={t('observability.inspector.searchFieldsPlaceholder', undefined, 'Search fields...')}
+          value={fieldSearch}
+          onChange={(value: string) => setFieldSearch(value)}
+          allowClear
+        />
+      </UIBox>
       <div className={styles.fieldList}>
         {allEntries.map(([k, v]) => {
           const strVal = typeof v === 'object' && v !== null ? safeJsonStringify(v, 0) : String(v);
@@ -434,13 +436,13 @@ export function LogInspectorDrawer({
           {errorDetails?.message && <div className={styles.errorMessage}>{errorDetails.message}</div>}
           {errorDetails?.stack && (
             <>
-              <div style={{ marginTop: 8 }}>
+              <UIBox mt={2}>
                 <UIButton size="small" variant="text" onClick={() => setStackOpen((v) => !v)}>
                   {stackOpen
                     ? t('observability.inspector.hideStackTrace', undefined, 'Hide stack trace')
                     : t('observability.inspector.showStackTrace', undefined, 'Show stack trace')}
                 </UIButton>
-              </div>
+              </UIBox>
               {stackOpen && <pre className={styles.stackPre}>{errorDetails.stack}</pre>}
             </>
           )}

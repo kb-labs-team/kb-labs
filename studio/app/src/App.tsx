@@ -4,8 +4,7 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { RouterProvider } from 'react-router-dom';
 import { KBConfigProvider } from '@/components/ui/kb-config-provider';
 import { DataSourcesProvider } from './providers/data-sources-provider';
-// Real auth provider (ADR-0020) replaces old localStorage-based fake.
-// The old providers/auth-provider.tsx is kept for backward-compat during migration.
+// Real auth provider (ADR-0020).
 import { AuthProvider, useAuth } from './auth/auth-provider';
 import { SettingsProvider } from './providers/settings-provider';
 import { StudioAppLocaleProvider } from './providers/locale-provider';

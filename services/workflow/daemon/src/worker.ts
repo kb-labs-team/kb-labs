@@ -456,7 +456,7 @@ export async function createWorkflowWorker(
 
   const isCredentialStillActive = async (ref: InitiatingPrincipalRef): Promise<boolean> => {
     if (!rbac) {
-      return true;
+      return !isWorkflowSecuredMode();
     }
     const isSecuredMode = isWorkflowSecuredMode();
     if (ref.principalKind === 'pat') {
@@ -688,7 +688,26 @@ export async function createWorkflowWorker(
       precheckedSandboxRequired = true;
     }
 
-    if (!rbac || (!isSecured && initiatingRef?.principalKind !== 'pat')) {
+    if (!rbac) {
+      if (isSecured) {
+        return {
+          allow: false,
+          code: 'KB_AUTH_FORBIDDEN',
+          message: 'Workflow step denied: RBAC store (documentDatabase) is unavailable in secured mode.',
+        };
+      }
+      if (initiatingRef?.principalKind === 'pat') {
+        return {
+          allow: false,
+          code: 'KB_AUTH_FORBIDDEN',
+          message: 'Workflow step denied: RBAC store (documentDatabase) is unavailable to verify PAT authority.',
+        };
+      }
+      return precheckedSandboxRequired
+        ? { allow: true, sandboxRequired: true }
+        : { allow: true };
+    }
+    if (!isSecured && initiatingRef?.principalKind !== 'pat') {
       return precheckedSandboxRequired
         ? { allow: true, sandboxRequired: true }
         : { allow: true };
@@ -834,11 +853,13 @@ export async function createWorkflowWorker(
     }
 
     // 3. Unverified provenance (e.g. `_system` without AutomationGrant or InitiatingPrincipalRef)
-    if (stepTarget.kind === 'plugin') {
+    if (stepTarget.kind === 'plugin' || isShellStep) {
       return {
         allow: false,
         code: 'KB_AUTH_FORBIDDEN',
-        message: 'Workflow plugin step denied: missing verified InitiatingPrincipalRef or AutomationGrant.',
+        message: isShellStep
+          ? 'Workflow shell step denied: missing verified InitiatingPrincipalRef or AutomationGrant.'
+          : 'Workflow plugin step denied: missing verified InitiatingPrincipalRef or AutomationGrant.',
       };
     }
     return { allow: true };

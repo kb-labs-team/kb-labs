@@ -209,6 +209,29 @@ jobs:
           verifyMarketplaceBundleBinding('.kb/release/bundle', '.kb/release/marketplace-artifacts');
           NODE
 
+      - name: Sign release index
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          EXPECTED_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_INDEX_SIGNING_KEY" ]]; then
+            if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+              echo "RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured." >&2
+              exit 1
+            fi
+            echo "RELEASE_INDEX_SIGNING_KEY is unset; publishing the release index without an Ed25519 signature. Configure the secret to enable signed index delivery."
+            exit 0
+          fi
+          public_key="$(node tools/kb-create/scripts/sign-release-index.mjs .kb/release/bundle/release-index.json .kb/release/release-index.json.sig)"
+          if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" && "$public_key" != "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+            echo 'RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY.' >&2
+            exit 1
+          fi
+          echo "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+          test -s .kb/release/release-index.json.sig
+
       - name: Deliver exact candidate tarballs
         env:
           KB_PLATFORM_ADAPTERS: builtin
@@ -314,6 +337,10 @@ jobs:
           if (!fs.existsSync(indexSource)) throw new Error('candidate bundle is missing release-index.json');
           const indexDest = path.join(outputDir, 'release-index.json');
           fs.copyFileSync(indexSource, indexDest);
+          const signatureSource = '.kb/release/release-index.json.sig';
+          if (process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY) {
+            fs.copyFileSync(signatureSource, `${indexDest}.sig`);
+          }
           const indexDigest = crypto.createHash('sha256').update(fs.readFileSync(indexDest)).digest('hex');
           fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${indexDigest}  release-index.json\n`);
           NODE
@@ -356,7 +383,7 @@ jobs:
         if: inputs.flow == 'platform'
         working-directory: tools/kb-create
         env:
-          KB_CREATE_RELEASE_INDEX: ${{ github.workspace }}/.kb/release/bundle/release-index.json
+          KB_CREATE_RELEASE_INDEX: ${{ github.workspace }}/.kb/release/upload-assets/release-index.json
           KB_CREATE_PACKAGE_TAG: candidate-${{ inputs.candidate_id }}
           KB_REGISTRY_URL: ${{ inputs.channel == 'canary' && steps.delivery-target.outputs.registry || '' }}
         run: |
@@ -368,6 +395,7 @@ jobs:
           # propagation lag right after publish) — the minimum-release-age
           # rejection is fixed above, not by retrying.
           for attempt in 1 2 3 4 5; do
+            rm -f "$(dirname "$binary")/kb"
             KB_CREATE_BINARY="$binary" go test -v -race -count=1 -timeout 12m \
               -run '^TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost$' ./v2/e2e/...
             status=$?

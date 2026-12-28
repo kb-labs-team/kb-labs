@@ -38,4 +38,20 @@ export default defineConfig([
       await execFileAsync(process.execPath, ['scripts/emit-adapter-roles.mjs'])
     },
   },
+  {
+    ...nodePreset,
+    tsconfig: 'tsconfig.build.json',
+    clean: false,
+    splitting: false,
+    dts: true,
+    format: ['esm'],
+    entry: {
+      'sandbox/esm-loader-hooks': 'src/sandbox/esm-loader-hooks.ts',
+    },
+    // Loader hooks run inside Node's module loader worker thread and must be
+    // fully self-contained without workspace dependencies at runtime.
+    external: nodeBuiltins,
+    noExternal: [/.*/],
+    onSuccess: undefined,
+  },
 ])

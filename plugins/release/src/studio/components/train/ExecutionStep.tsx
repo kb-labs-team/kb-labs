@@ -47,6 +47,7 @@ import {
   type ImmutableVersionRow,
   type RollbackPointerPreviewRow,
 } from './train-logic';
+import styles from './ExecutionStep.module.css';
 
 export interface ExecutionStepProps {
   activeTrainId: string;
@@ -216,10 +217,10 @@ export function ExecutionStep({
       dataIndex: 'summary',
       render: (summary: string, record) => (
         <div>
-          <UITypographyText style={{ fontSize: 12 }}>{summary}</UITypographyText>
+          <UITypographyText className={styles.metaSm}>{summary}</UITypographyText>
           {record.error && (
             <div>
-              <UITypographyText type="danger" style={{ fontSize: 12 }}>
+              <UITypographyText type="danger" className={styles.metaSm}>
                 {record.error}
               </UITypographyText>
             </div>
@@ -235,7 +236,7 @@ export function ExecutionStep({
       render: (digest?: string) => (
         digest ? (
           <UISpace size={4}>
-            <UITypographyText code style={{ fontSize: 12 }} title={digest}>
+            <UITypographyText code className={styles.metaSm} title={digest}>
               {formatShortSha(digest, 10)}
             </UITypographyText>
             <UICopyButton value={digest} aria-label={`Copy digest ${digest}`} />
@@ -252,7 +253,7 @@ export function ExecutionStep({
       key: 'pointer',
       title: t('train.execution.colPointer', undefined, 'Pointer'),
       dataIndex: 'pointer',
-      render: (val: string) => <UITypographyText code style={{ fontSize: 12 }}>{val}</UITypographyText>,
+      render: (val: string) => <UITypographyText code className={styles.metaSm}>{val}</UITypographyText>,
     },
     {
       key: 'currentVersion',
@@ -277,7 +278,7 @@ export function ExecutionStep({
       render: (val: string, record) => (
         <UISpace size={6}>
           <UITag>{t(`train.track.${record.track}`, undefined, record.track)}</UITag>
-          <UITypographyText strong style={{ fontSize: 12 }}>{val}</UITypographyText>
+          <UITypographyText strong className={styles.metaSm}>{val}</UITypographyText>
         </UISpace>
       ),
     },
@@ -286,13 +287,13 @@ export function ExecutionStep({
       title: t('train.execution.colPreserved', undefined, 'Preserved version / tag'),
       dataIndex: 'version',
       width: 200,
-      render: (val: string) => <UITypographyText code style={{ fontSize: 12 }}>{val}</UITypographyText>,
+      render: (val: string) => <UITypographyText code className={styles.metaSm}>{val}</UITypographyText>,
     },
     {
       key: 'reason',
       title: t('train.execution.colPolicy', undefined, 'Policy'),
       dataIndex: 'reason',
-      render: (val: string) => <UITypographyText type="secondary" style={{ fontSize: 12 }}>{val}</UITypographyText>,
+      render: (val: string) => <UITypographyText type="secondary" className={styles.metaSm}>{val}</UITypographyText>,
     },
   ];
 
@@ -344,7 +345,7 @@ export function ExecutionStep({
         title={
           <UISpace wrap size={8}>
             <span>{t('train.execution.cardTitle', undefined, 'Track execution status')}</span>
-            <UITypographyText code style={{ fontSize: 12 }}>{trainId}</UITypographyText>
+            <UITypographyText code className={styles.metaSm}>{trainId}</UITypographyText>
           </UISpace>
         }
         extra={
@@ -384,7 +385,7 @@ export function ExecutionStep({
           )}
 
           {status?.updatedAt && (
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.metaSm}>
               {t('train.execution.lastUpdated', undefined, 'Last updated')} <UITimestamp value={status.updatedAt} mode="relative" />
             </UITypographyText>
           )}
@@ -398,22 +399,14 @@ export function ExecutionStep({
             pagination={false}
             scroll={{ x: 'max-content' }}
             mobileCardRender={(record) => (
-              <div
-                style={{
-                  padding: '12px 14px',
-                  borderBottom: '1px solid var(--border-hairline, var(--border-primary))',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className={styles.mobileCard}>
+                <div className={styles.mobileHeader}>
                   <UITypographyText strong>{t(`train.track.${record.track}`, undefined, TRACK_DISPLAY_LABELS[record.track] ?? record.track)}</UITypographyText>
                   <UIStatusBadge status={record.status} variant={TRACK_STATUS_VARIANT[record.status] ?? 'default'} />
                 </div>
-                <UITypographyText type="secondary" style={{ fontSize: 12 }}>{record.summary}</UITypographyText>
+                <UITypographyText type="secondary" className={styles.metaSm}>{record.summary}</UITypographyText>
                 {record.error && (
-                  <UITypographyText type="danger" style={{ fontSize: 12 }}>{record.error}</UITypographyText>
+                  <UITypographyText type="danger" className={styles.metaSm}>{record.error}</UITypographyText>
                 )}
               </div>
             )}
@@ -460,16 +453,16 @@ export function ExecutionStep({
               pagination={false}
               scroll={{ x: 'max-content' }}
               mobileCardRender={(record) => (
-                <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border-hairline, var(--border-primary))' }}>
-                  <UITypographyText code style={{ fontSize: 12 }}>{record.pointer}</UITypographyText>
-                  <div style={{ marginTop: 4 }}>
+                <div className={styles.mobileCompactCard}>
+                  <UITypographyText code className={styles.metaSm}>{record.pointer}</UITypographyText>
+                  <div className={styles.mobileSubRow}>
                     <UITag variant="info">{record.currentVersion}</UITag> → <UITag variant="success">{record.restoreTo}</UITag>
                   </div>
                 </div>
               )}
             />
           ) : (
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.metaSm}>
               {plan
                 ? t('train.execution.noPointers', undefined, 'No previous pointers were recorded on this plan.')
                 : t('train.execution.loadPlanForPointers', undefined, 'Load the full release plan in Step 1 to preview previous pointers.')}
@@ -486,15 +479,15 @@ export function ExecutionStep({
               pagination={false}
               scroll={{ x: 'max-content' }}
               mobileCardRender={(record) => (
-                <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border-hairline, var(--border-primary))' }}>
+                <div className={styles.mobileCompactCard}>
                   <UISpace size={6}>
                     <UITag>{t(`train.track.${record.track}`, undefined, record.track)}</UITag>
                     <UITypographyText strong>{record.target}</UITypographyText>
                   </UISpace>
-                  <div style={{ marginTop: 4 }}>
-                    <UITypographyText code style={{ fontSize: 12 }}>{record.version}</UITypographyText>
+                  <div className={styles.mobileSubRow}>
+                    <UITypographyText code className={styles.metaSm}>{record.version}</UITypographyText>
                   </div>
-                  <UITypographyText type="secondary" style={{ fontSize: 12 }}>{record.reason}</UITypographyText>
+                  <UITypographyText type="secondary" className={styles.metaSm}>{record.reason}</UITypographyText>
                 </div>
               )}
             />
@@ -532,7 +525,7 @@ export function ExecutionStep({
         onConfirm={() => void rollbackAction.run()}
         description={
           <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
-            <UITypographyText type="secondary" style={{ fontSize: 13 }}>
+            <UITypographyText type="secondary" className={styles.modalIntro}>
               {t(
                 'train.execution.rollbackModalDesc',
                 undefined,

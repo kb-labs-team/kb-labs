@@ -24,6 +24,7 @@ import {
   type TurnReducerState,
 } from '../turn-reducer';
 import type { AgentSessionInfo, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
+import styles from './AgentsPage.module.css';
 
 
 type RunRequest = import('../../contracts/index.js').RunRequest;
@@ -71,20 +72,20 @@ function ConnectionBadge({
 
   if (status === 'connecting') {
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-        <UIIcon name="LoadingOutlined" style={{ fontSize: 12, color: token.colorTextTertiary }} />
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{t('page.connecting', undefined, 'Connecting...')}</UITypographyText>
+      <span className={styles.connBadge}>
+        <UIIcon name="LoadingOutlined" className={styles.connIcon} style={{ color: token.colorTextTertiary }} />
+        <UITypographyText type="secondary" className={styles.connText}>{t('page.connecting', undefined, 'Connecting...')}</UITypographyText>
       </span>
     );
   }
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <UIIcon name="DisconnectOutlined" style={{ fontSize: 12, color: token.colorError }} />
+    <span className={styles.connBadge}>
+      <UIIcon name="x-circle" className={styles.connIcon} style={{ color: token.colorError }} />
       <UIButton
         variant="link"
         size="small"
-        style={{ padding: 0, fontSize: 12, height: 'auto' }}
+        className={styles.connButton}
         onClick={onReconnect}
       >
         {t('page.reconnect', undefined, 'Reconnect')}
@@ -114,18 +115,18 @@ function ComposerSettings({
   const responseLabel = t('page.responseLabel', undefined, 'Response');
   const autoEscalateLabel = t('page.autoEscalate', undefined, 'Auto escalate');
   return (
-    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8,
-      borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 8 }}>
+    <div className={styles.composerSettings} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
       <div>
-        <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{responseLabel}</UITypographyText>
+        <UITypographyText type="secondary" className={styles.composerSettingsLabel}>{responseLabel}</UITypographyText>
         <UISegmented
           block
           size="small"
+          name={responseLabel}
           aria-label={responseLabel}
           value={responseMode}
           onChange={(v) => setResponseMode(v as AgentResponseMode)}
           disabled={disabled}
-          style={{ marginTop: 6 }}
+          className={styles.composerSegmented}
           options={[
             { value: 'auto', label: t('page.responseAuto', undefined, 'Auto') },
             { value: 'brief', label: t('page.responseBrief', undefined, 'Brief') },
@@ -133,8 +134,8 @@ function ComposerSettings({
           ]}
         />
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <UITypographyText style={{ fontSize: 13 }}>{autoEscalateLabel}</UITypographyText>
+      <div className={styles.switchRow}>
+        <UITypographyText className={styles.switchLabel}>{autoEscalateLabel}</UITypographyText>
         <UISwitch
           aria-label={autoEscalateLabel}
           checked={enableEscalation}
@@ -829,59 +830,52 @@ function AgentsPage() {
   const jumpToLatestLabel = t('page.jumpToLatest', undefined, 'Jump to latest');
 
   return (
-    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--bg-primary)' }}>
+    <div className={styles.pageRoot}>
       {contextHolder}
-      <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      <main style={{ display: 'flex', flexDirection: 'column', flex: '1 1 420px', minWidth: 'min(420px, 100%)',
-        minHeight: 0, overflowY: 'auto', justifyContent: currentSessionId || settingsView ? undefined : 'safe center' }}>
+      <div className={styles.pageRow}>
+      <main className={`${styles.mainPane} ${currentSessionId || settingsView ? '' : styles.mainCentered}`}>
       {settingsView ? <AgentProjectSettings onBack={returnToChat}
         section={searchParams.get('section') ?? 'skills'} onSection={section => {
           const next = new URLSearchParams(searchParams);
           next.set('section', section);
           setSearchParams(next, { replace: true });
         }} /> : <>
-      {currentSessionId && <header style={{ width: '100%', maxWidth: 840, margin: '0 auto', padding: '12px 20px',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexShrink: 0, boxSizing: 'border-box',
-        borderBottom: '1px solid var(--border-hairline, var(--border-primary))' }}>
-        <h1 style={{ margin: 0, minWidth: 0, flex: '1 1 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          color: 'var(--text-primary)', fontSize: 15, lineHeight: '22px', fontWeight: 600, letterSpacing: '-0.015em' }}>{chatTitle}</h1>
-        <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 4 }}>
+      {currentSessionId && <header className={styles.chatHeader}>
+        <h1 className={styles.chatTitle}>{chatTitle}</h1>
+        <div className={styles.chatHeaderActions}>
           <PlanReview key={'plan-' + currentSessionId} sessionId={currentSessionId} disabled={isRunning} access={toolAccess} model={modelSettings} onStarted={runId => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })} />
           <RunActivity key={currentSessionId} sessionId={currentSessionId} />
         </div>
       </header>}
-      {currentSessionId || turnsWithThinkingLoader.length > 0 ? <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-        <div ref={scrollContainerRef} onScroll={handleTranscriptScroll} style={{ height: '100%', overflow: 'auto' }}>
-        <div ref={transcriptContentRef} style={{ maxWidth: 860, margin: '0 auto', width: '100%' }}>
+      {currentSessionId || turnsWithThinkingLoader.length > 0 ? <div className={styles.transcriptOuter}>
+        <div ref={scrollContainerRef} onScroll={handleTranscriptScroll} className={styles.transcriptScroll}>
+        <div ref={transcriptContentRef} className={styles.transcriptInner}>
           <ConversationView turns={turnsWithThinkingLoader} isLoading={!!currentSessionId && isLoading} isError={!!currentSessionId && turnsError}
             onRetry={() => void refetchTurns()} sessionId={currentSessionId} onBranch={handleSessionChange} />
         </div>
         </div>
-        {showJumpToLatest && <div style={{ position: 'absolute', bottom: 12, right: 20 }}>
+        {showJumpToLatest && <div className={styles.jumpWrap}>
           <UITooltip title={jumpToLatestLabel}>
             <UIButton shape="circle" aria-label={jumpToLatestLabel} icon={<UIIcon name="ArrowDownOutlined" />} onClick={jumpToLatest} />
           </UITooltip>
         </div>}
-      </div> : <section aria-label={t('page.newConversationAria', undefined, 'New conversation')} style={{ width: '100%', maxWidth: 720,
-        margin: '0 auto', padding: '24px 20px 16px', boxSizing: 'border-box', flexShrink: 0 }}>
-        <div style={{ fontSize: 11, fontWeight: 600, lineHeight: '14px', letterSpacing: '0.06em',
-          textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: 8 }}>
+      </div> : <section aria-label={t('page.newConversationAria', undefined, 'New conversation')} className={styles.heroSection}>
+        <div className={styles.heroEyebrow}>
           {t('page.eyebrow', undefined, 'Agent workspace')}
         </div>
-        <h1 style={{ margin: 0, color: 'var(--text-primary)', fontSize: 24, lineHeight: '30px', fontWeight: 600,
-          letterSpacing: '-0.025em', fontFamily: 'var(--font-heading)' }}>
+        <h1 className={styles.heroTitle}>
           {t('page.heroTitle', undefined, 'What are we working on?')}
         </h1>
-        <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: '19px', color: 'var(--text-secondary)' }}>
+        <p className={styles.heroSubtitle}>
           {t('page.heroSubtitle', undefined, 'Inspect code, plan changes, or run tasks in the selected project.')}
         </p>
       </section>}
 
       {queue.pendingMessages.length > 0 && (
-        <section aria-label={t('page.pendingMessages', undefined, 'Pending messages')} style={{ maxWidth: 860, margin: '0 auto', width: '100%', padding: '8px 20px' }}>
+        <section aria-label={t('page.pendingMessages', undefined, 'Pending messages')} className={styles.queueSection}>
           <UITypographyText type="secondary">{t('page.pendingMessages', undefined, 'Pending messages')}</UITypographyText>
           {queue.pendingMessages.map(item => (
-            <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0' }}>
+            <div key={item.id} className={styles.queueItem}>
               {editingId === item.id ? (
                 <>
                   <UIInput aria-label={t('page.editPendingAria', undefined, 'Edit pending message')} value={editingText} onChange={setEditingText} />
@@ -891,7 +885,7 @@ function AgentsPage() {
                 </>
               ) : (
                 <>
-                  <UITypographyText style={{ flex: 1 }}>{item.text}</UITypographyText>
+                  <UITypographyText className={styles.queueText}>{item.text}</UITypographyText>
                   <UIButton size="small" aria-label={t('page.editPendingAria', undefined, 'Edit pending message')} onClick={() => { setEditingId(item.id); setEditingText(item.text); }}>{t('common.edit', undefined, 'Edit')}</UIButton>
                   <UIButton size="small" aria-label={t('page.deletePendingAria', undefined, 'Delete pending message')} disabled={deleteQueueMutation.isLoading}
                     onClick={() => void handleEditQueue(item.id, true)}>{t('common.delete', undefined, 'Delete')}</UIButton>
@@ -901,7 +895,7 @@ function AgentsPage() {
           ))}
         </section>
       )}
-      <div role="status" style={{ maxWidth: 860, margin: '0 auto', width: '100%', padding: '0 20px' }}>
+      <div role="status" className={styles.statusBar}>
         {runStatus === 'interrupted' && <UITypographyText type="secondary">{t('page.runInterrupted', undefined, 'Run interrupted')}</UITypographyText>}
         {runStatus === 'stopping' && <UITypographyText type="secondary">{t('page.runStopping', undefined, 'Stopping after current work settles')}</UITypographyText>}
         {runStatus === 'stopped' && <UITypographyText type="secondary">{t('page.runStopped', undefined, 'Run stopped')}</UITypographyText>}
@@ -911,7 +905,7 @@ function AgentsPage() {
       </div>
       <McpProposals sessionId={currentSessionId} />
       <UIModal open={helpOpen} title={t('page.composerCommandsTitle', undefined, 'Composer commands')} footer={null} onCancel={() => setHelpOpen(false)}>
-        <div style={{ display: 'grid', gap: 8 }}>
+        <div className={styles.modalGrid}>
           {commands.filter(command => (command.target ?? command.name) !== 'worktree' || !currentSessionId).map(command =>
             <div key={command.name}><strong>/{command.name}</strong> {slashHint(command)} · {slashDescription(command)}</div>)}
         </div>
@@ -919,22 +913,21 @@ function AgentsPage() {
       {currentSessionId && branchOpen && <BranchPicker sessionId={currentSessionId} turns={turns}
         onClose={() => setBranchOpen(false)} onBranch={id => { setBranchOpen(false); handleSessionChange(id); }} />}
       {/* Composer */}
-      <div ref={composerRef} style={{ flexShrink: 0,
-        padding: currentSessionId ? `0 clamp(12px, 2vw, 20px) ${compactViewport ? 52 : 18}px` : '0 clamp(12px, 2vw, 20px)' }}>
-        <div style={{ maxWidth: currentSessionId ? 840 : 720, margin: '0 auto', width: '100%' }}>
+      <div
+        ref={composerRef}
+        className={`${styles.composerOuter} ${currentSessionId ? (compactViewport ? styles.composerOuterCompact : styles.composerOuterSession) : styles.composerOuterNew}`}
+      >
+        <div className={`${styles.composerInner} ${currentSessionId ? styles.composerInnerSession : styles.composerInnerNew}`}>
           <UIDropzone label={t('page.dropzoneLabel', undefined, 'Drop files to attach')} disabled={runStatus === 'stopping'}
             accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
             onFiles={files => void addFiles(files)}>
           {({ openFilePicker }) => <div
             onFocus={() => setInputFocused(true)}
             onBlur={() => setInputFocused(false)}
+            className={styles.composerShell}
             style={{
               border: `1px solid ${inputFocused ? 'var(--border-control, var(--border-secondary))' : 'var(--border-hairline-strong, var(--border-primary))'}`,
-              borderRadius: 12,
-              background: 'var(--bg-secondary)',
               boxShadow: inputFocused ? '0 0 0 3px var(--accent-pill-bg, rgba(148,163,184,0.12))' : 'none',
-              transition: 'border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)',
-              overflow: 'hidden',
             }}
           >
             {runStatus === 'running' && currentRunId && (
@@ -942,10 +935,10 @@ function AgentsPage() {
                 turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])} />
             )}
             {attachments.length > 0 && (
-              <div aria-label={t('page.draftAttachmentsAria', undefined, 'Draft attachments')} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 10 }}>
+              <div aria-label={t('page.draftAttachmentsAria', undefined, 'Draft attachments')} className={styles.attachmentsRow}>
                 {attachments.map(file => (
-                  <div key={file.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {attachmentKind(file.mimeType) === 'image' && <img src={file.dataUrl} alt="" style={{ width: 40, height: 32, objectFit: 'cover' }} />}
+                  <div key={file.id} className={styles.attachmentItem}>
+                    {attachmentKind(file.mimeType) === 'image' && <img src={file.dataUrl} alt="" className={styles.attachmentThumb} />}
                     <UITypographyText>{file.name}</UITypographyText>
                     <UIButton size="small" variant="text" aria-label={t('page.removeFileAria', { name: file.name }, `Remove ${file.name}`)}
                       onClick={() => setAttachments(prev => prev.filter(item => item.id !== file.id))}>{t('page.remove', undefined, 'Remove')}</UIButton>
@@ -972,16 +965,16 @@ function AgentsPage() {
               autoSize={{ minRows: 1, maxRows: 8 }}
               disabled={runStatus === 'stopping'}
               variant="borderless"
-              style={{ resize: 'none', padding: '14px 16px 6px', border: 'none', boxShadow: 'none', outline: 'none', fontSize: 14 }}
+              className={styles.composerInput}
             />
             {suggestionsOpen && <div role="listbox" id="agent-composer-options" aria-label={t('page.suggestionsAria', undefined, 'Composer suggestions')}
-              style={{ margin: '0 10px 8px', maxHeight: 'min(240px, 35dvh)', overflowY: 'auto',
-                border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, padding: 4 }}>
+              className={styles.suggestionsBox}
+              style={{ border: `1px solid ${token.colorBorderSecondary}` }}>
               {([
                 { key: 'commands', label: commandsGroupLabel, items: commandChoices.map(item => ({ name: '/' + item.name, description: slashDescription(item) })) },
                 { key: 'skills', label: skillsGroupLabel, items: skillChoices.map(item => ({ name: '$' + item.name, description: item.description })) },
               ]).map(group => group.items.length > 0 && <div key={group.key} role="group" aria-label={group.label}>
-                <div style={{ padding: '5px 8px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>{group.label}</div>
+                <div className={styles.suggestionsGroupLabel} style={{ color: token.colorTextSecondary }}>{group.label}</div>
                 {group.items.map(item => {
                   const index = group.key === 'commands'
                     ? commandChoices.findIndex(command => '/' + command.name === item.name)
@@ -989,18 +982,16 @@ function AgentsPage() {
                   return <div key={item.name} id={'agent-suggestion-' + index} role="option"
                     aria-selected={index === suggestionIndex % suggestionCount}
                     onMouseDown={event => event.preventDefault()} onClick={() => selectSuggestion(index)}
-                    style={{ display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', padding: '6px 8px', borderRadius: 5,
-                      background: index === suggestionIndex % suggestionCount ? token.colorFillSecondary : undefined }}>
-                    <span style={{ fontWeight: 600, flexShrink: 0 }}>{item.name}</span>
-                    <span style={{ color: token.colorTextSecondary, fontSize: 12, overflowWrap: 'anywhere' }}>{item.description}</span>
+                    className={styles.suggestionItem}
+                    style={{ background: index === suggestionIndex % suggestionCount ? token.colorFillSecondary : undefined }}>
+                    <span className={styles.suggestionName}>{item.name}</span>
+                    <span className={styles.suggestionDesc} style={{ color: token.colorTextSecondary }}>{item.description}</span>
                   </div>;
                 })}
               </div>)}
             </div>}
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '8px 10px',
-              borderTop: '1px solid var(--border-hairline, var(--border-primary))' }}>
-              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
-                flex: '1 1 140px', minWidth: 0, maxWidth: '100%' }}>
+            <div className={styles.composerToolbar}>
+              <div className={styles.toolbarLeft}>
                 <UIPopover
                   trigger="click"
                   placement="topLeft"
@@ -1010,13 +1001,14 @@ function AgentsPage() {
                     <div
                       role="menu"
                       aria-label={t('page.addToConversationAria', undefined, 'Add to conversation')}
-                      style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 180 }}
+                      className={styles.addMenu}
                     >
                       <UIButton
                         size="small"
                         variant="text"
-                        icon={<UIIcon name="PaperClipOutlined" size="sm" />}
-                        style={{ justifyContent: 'flex-start' }}
+                        role="menuitem"
+                        icon={<UIIcon name="file" size="sm" />}
+                        className={styles.addMenuItem}
                         onClick={() => {
                           setAddMenuOpen(false);
                           openFilePicker();
@@ -1027,8 +1019,9 @@ function AgentsPage() {
                       <UIButton
                         size="small"
                         variant="text"
+                        role="menuitem"
                         icon={<UIIcon name="CodeOutlined" size="sm" />}
-                        style={{ justifyContent: 'flex-start' }}
+                        className={styles.addMenuItem}
                         onClick={() => {
                           setAddMenuOpen(false);
                           setTask(previous => previous ? previous + ' /' : '/');
@@ -1042,8 +1035,9 @@ function AgentsPage() {
                       <UIButton
                         size="small"
                         variant="text"
+                        role="menuitem"
                         icon={<UIIcon name="ThunderboltOutlined" size="sm" />}
-                        style={{ justifyContent: 'flex-start' }}
+                        className={styles.addMenuItem}
                         onClick={() => {
                           setAddMenuOpen(false);
                           setTask(previous => previous ? previous + ' $' : '$');
@@ -1065,7 +1059,6 @@ function AgentsPage() {
                     aria-expanded={addMenuOpen}
                     title={t('page.addToConversationAria', undefined, 'Add to conversation')}
                     disabled={runStatus === 'stopping'}
-                    onClick={() => setAddMenuOpen(prev => !prev)}
                     icon={<UIIcon name="PlusOutlined" size="sm" />}
                   />
                 </UIPopover>
@@ -1078,22 +1071,23 @@ function AgentsPage() {
                 <ModelControls key={currentSessionId ?? 'new'} sessionId={currentSessionId} value={modelSettings}
                   onChange={setModelSettings} disabled={isRunning} open={modelOpen} onOpenChange={setModelOpen}>
                   {availableRunners.length > 1 && (
-                    <div style={{ width: '100%', borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 8 }}>
-                      <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>
+                    <div className={styles.runnerSection} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
+                      <UITypographyText type="secondary" className={styles.composerSettingsLabel}>
                         {t('page.runnerLabel', undefined, 'Runner')}
                       </UITypographyText>
                       <UISegmented
                         block
                         size="small"
+                        name={t('page.runnerLabel', undefined, 'Runner')}
                         aria-label={t('page.runnerLabel', undefined, 'Runner')}
                         value={backendId}
                         onChange={(v) => setBackendId(String(v))}
                         disabled={isRunning || !!currentSessionId}
-                        style={{ marginTop: 6 }}
+                        className={styles.composerSegmented}
                         options={availableRunners.map((runner) => ({ value: runner.id, label: runner.label }))}
                       />
                       {backendId !== 'native' && (
-                        <UITypographyText type="secondary" style={{ fontSize: 11.5, display: 'block', marginTop: 6 }}>
+                        <UITypographyText type="secondary" className={styles.cliRunnerHint}>
                           {t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
                         </UITypographyText>
                       )}
@@ -1109,14 +1103,13 @@ function AgentsPage() {
                   onReconnect={() => ws.connect()}
                 />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginInlineStart: 'auto',
-                justifyContent: 'flex-end', flex: '0 0 auto', maxWidth: '100%' }}>
+              <div className={styles.toolbarRight}>
                 {runStatus === 'running' && currentRunId && !!task.trim() && !attachments.length && (
-                  <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                  <div className={styles.correctionGroup}>
                     <UIButton size="small" variant="primary" aria-label={t('page.sendCorrectionAria', undefined, 'Send correction')} disabled={correctMutation.isLoading || enqueueMutation.isLoading}
                       onClick={() => void handleCorrection()}>{t('page.correct', undefined, 'Correct')}</UIButton>
                     <UIDropdown trigger={['click']} placement="topRight" menu={{
-                      items: [{ key: 'queue', label: <span>{t('page.queueMessage', undefined, 'Queue message')} <span aria-hidden="true" style={{ opacity: 0.65 }}>· Enter</span></span> }],
+                      items: [{ key: 'queue', label: <span>{t('page.queueMessage', undefined, 'Queue message')} <span aria-hidden="true" className={styles.enterHint}>· Enter</span></span> }],
                       onClick: () => void handleQueue(),
                     }}>
                       <UIButton size="small" variant="text" aria-label={t('page.moreMessageActionsAria', undefined, 'More message actions')}
@@ -1125,7 +1118,7 @@ function AgentsPage() {
                     </UIDropdown>
                   </div>
                 )}
-                <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'nowrap', flexShrink: 0, gap: 4 }}>
+                <div className={styles.actionGroup}>
                 {currentSessionId && <ContextInspector key={currentSessionId} sessionId={currentSessionId}
                   onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning} />}
                 {isRunning ? (
@@ -1152,8 +1145,8 @@ function AgentsPage() {
             </div>
           </div>}
           </UIDropzone>
-          {!currentSessionId && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingTop: 12 }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+          {!currentSessionId && <div className={styles.newChatFooter}>
+            <div className={styles.newChatControls}>
               <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
                 open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
               <AccessProfileChoice value={accessProfile} onChange={setAccessProfile} disabled={isRunning} />
@@ -1162,13 +1155,13 @@ function AgentsPage() {
                 {t('page.connectExternalMcp', undefined, 'Connect external agent')}
               </UIButton>
             </div>
-            <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{t('page.composerHint', undefined, 'Enter to send · / commands · $ skills')}</span>
+            <span className={styles.composerHint}>{t('page.composerHint', undefined, 'Enter to send · / commands · $ skills')}</span>
           </div>}
         </div>
       </div>
       {!currentSessionId && turnsWithThinkingLoader.length === 0 && <section aria-label={t('page.starterPromptsAria', undefined, 'Suggested starting prompts')}
-        style={{ width: '100%', maxWidth: 720, margin: '0 auto', padding: '14px 20px 24px', boxSizing: 'border-box' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        className={styles.starterSection}>
+        <div className={styles.starterList}>
           {([
             {
               key: 'review',
@@ -1189,18 +1182,7 @@ function AgentsPage() {
               prompt: t('page.starter.test.prompt', undefined, 'Investigate a failing test in this project and suggest a fix.'),
             },
           ] as const).map(item => <UIButton key={item.key} variant="default" size="small"
-            style={{
-              height: 30,
-              padding: '0 10px',
-              borderRadius: 8,
-              border: '1px solid var(--border-hairline-strong, var(--border-primary))',
-              background: 'var(--bg-secondary)',
-              color: 'var(--text-secondary)',
-              fontSize: 12.5,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
+            className={styles.starterButton}
             onClick={() => startWith(item.prompt)}>
             <UIIcon name={item.icon} size="xs" color="tertiary" />{item.label}
           </UIButton>)}

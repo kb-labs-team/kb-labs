@@ -1,0 +1,65 @@
+.card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.alertBody {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.headerIcon {
+  font-size: 17px;
+}
+
+.commandCode {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+.prompt {
+  white-space: pre-wrap;
+}
+
+.status {
+  font-size: 12px;
+}
+
+.actionsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.container {
+  max-height: 40dvh;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.containerVisible {
+  display: grid;
+}
+
+.containerHidden {
+  display: none;
+}

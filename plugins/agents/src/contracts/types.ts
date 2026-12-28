@@ -349,6 +349,8 @@ export interface AgentConfig {
   allowedTools?: string[];
   /** Additional permitted tools to expose on the first model request. */
   eagerToolNames?: readonly string[];
+  /** Active caller RBAC permission context (`ManifestV3.rbac`), inherited by delegated agents. */
+  rbac?: import('../core/tools/tool-manager.js').ToolRbacContext;
 }
 
 /**

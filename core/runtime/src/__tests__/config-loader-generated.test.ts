@@ -4,7 +4,6 @@ import path from 'node:path'
 import os from 'node:os'
 
 import { createProjectRegistry } from '@kb-labs/core-project-registry'
-import { PlatformConfigError } from '@kb-labs/core-platform'
 import { loadEffectiveConfig } from '@kb-labs/core-config'
 import { loadPlatformConfig } from '../config-loader.js'
 import { writeTestPlatformReceipt } from './platform-version-fixture.js'

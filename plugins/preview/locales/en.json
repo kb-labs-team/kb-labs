@@ -39,6 +39,7 @@
     "empty": "No preview URLs yet",
     "emptyDescription": "Start a tunnel here or ask an Agent via MCP to expose a local dev server port.",
     "errorTitle": "Failed to load preview tunnels",
+    "reservedPort": "This port is reserved for an internal platform or database service.",
     "invalidPort": "Port must be an integer between 1 and 65535.",
     "invalidTtl": "TTL must be between 5 and 1440 minutes.",
     "stop": "Stop",

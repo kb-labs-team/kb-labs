@@ -2,13 +2,12 @@
  * Platform module — adapter pipeline and governance.
  */
 
-export { createGovernedPlatformServices, applyPluginGovernance } from './governed.js';
 export {
   computeAllowedIpcAdapters,
   createHostGovernedIpcPlatform,
   type HostGovernedIpcPlatform,
 } from './host-ipc-governance.js';
-export { assemblePlatform, applyPluginGovernance as applyGovernance } from './pipeline.js';
+export { assemblePlatform, applyPluginGovernance, applyPluginGovernance as applyGovernance } from './pipeline.js';
 export { makeAssemblyHook } from './assembly-hook.js';
 export type { PlatformConfig, LoadedMiddleware } from './pipeline.js';
 export { ADAPTER_REGISTRY, ADAPTER_REGISTRY_KEYS } from './adapter-registry.js';

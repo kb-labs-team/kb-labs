@@ -281,6 +281,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     {
       schema: { tags: ['Auth'], summary: 'Begin a redirect/OAuth/SAML login flow' },
       preHandler: rateLimitGate('start'),
+      config: { authScope: 'public' },
     },
     async (request, reply) => {
       const { id } = request.params;
@@ -986,6 +987,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     {
       schema: { tags: ['Auth'], summary: 'Complete a GET redirect/OAuth login flow' },
       preHandler: rateLimitGate('cb'),
+      config: { authScope: 'public' },
     },
     async (request, reply) => {
       const { id } = request.params;
@@ -1073,6 +1075,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
       }>(
         '/auth/oauth/:id/callback',
         {
+          config: { authScope: 'public' },
           bodyLimit: MAX_CROSS_SITE_CALLBACK_POST_BYTES,
           schema: { tags: ['Auth'], summary: 'Complete a cross-site form POST SAML/OIDC login flow' },
           preHandler: rateLimitGate('cb-post'),

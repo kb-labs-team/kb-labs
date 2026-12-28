@@ -6,21 +6,27 @@
  */
 
 import { PermissionError } from '@kb-labs/plugin-contracts';
+import {
+  PLATFORM_SECRET_ENV_KEYS,
+  HOST_SECRET_ENV_KEYS,
+  SENSITIVE_HOST_ENV_KEYS,
+  PLATFORM_SECRET_ENV_PREFIXES,
+  SENSITIVE_HOST_ENV_SUFFIXES,
+  isPlatformSecretEnvKey,
+  isSensitiveHostEnvKey,
+  filterSensitiveHostEnv,
+} from '@kb-labs/core-platform';
 
-export const PLATFORM_SECRET_ENV_KEYS: readonly string[] = Object.freeze([
-  'GATEWAY_INTERNAL_SECRET',
-  'GATEWAY_JWT_SECRET',
-  'KB_STATE_DAEMON_SECRET',
-  'KB_HOST_CONTROL_TOKEN',
-  'KB_REGISTRY_SIGNING_KEY',
-  'KB_INTERNAL_SECRET',
-  'KB_PLATFORM_SOCKET_TOKEN',
-  'KB_PLATFORM_SOCKET_PATH',
-  'KB_AUTH_SECRET',
-  'KB_PROJECT_RUNTIME_TOKEN',
-  'KB_RUNTIME_TOKEN',
-  'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
-]);
+export {
+  PLATFORM_SECRET_ENV_KEYS,
+  HOST_SECRET_ENV_KEYS,
+  SENSITIVE_HOST_ENV_KEYS,
+  PLATFORM_SECRET_ENV_PREFIXES,
+  SENSITIVE_HOST_ENV_SUFFIXES,
+  isPlatformSecretEnvKey,
+  isSensitiveHostEnvKey,
+  filterSensitiveHostEnv,
+};
 
 export const DANGEROUS_INJECTION_ENV_KEYS: readonly string[] = Object.freeze([
   'NODE_OPTIONS',
@@ -58,18 +64,8 @@ export const DANGEROUS_OVERRIDE_ONLY_ENV_KEYS: readonly string[] = Object.freeze
   'LESSCLOSE',
 ]);
 
-const PLATFORM_SECRET_ENV_SET = new Set(PLATFORM_SECRET_ENV_KEYS.map((key) => key.toUpperCase()));
 const DANGEROUS_INJECTION_ENV_SET = new Set(DANGEROUS_INJECTION_ENV_KEYS.map((key) => key.toUpperCase()));
 const DANGEROUS_OVERRIDE_ONLY_ENV_SET = new Set(DANGEROUS_OVERRIDE_ONLY_ENV_KEYS.map((key) => key.toUpperCase()));
-
-function isPlatformSecretEnvKey(key: string): boolean {
-  const upper = key.toUpperCase();
-  return (
-    PLATFORM_SECRET_ENV_SET.has(upper) ||
-    upper.endsWith('_INTERNAL_SECRET') ||
-    upper.startsWith('SOPS_AGE_KEY')
-  );
-}
 
 function isDangerousInjectionEnvKey(key: string): boolean {
   return DANGEROUS_INJECTION_ENV_SET.has(key.toUpperCase());
@@ -140,7 +136,7 @@ export function sanitizeChildEnv(
     if (value === undefined) {
       continue;
     }
-    if (isPlatformSecretEnvKey(key) || isDangerousInjectionEnvKey(key)) {
+    if (isSensitiveHostEnvKey(key) || isDangerousInjectionEnvKey(key)) {
       continue;
     }
     sanitized[key] = value;

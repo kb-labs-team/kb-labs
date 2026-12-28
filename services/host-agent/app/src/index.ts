@@ -9,7 +9,13 @@
  * pulls in types) must not trigger daemon startup as a side effect.
  */
 
-export { startDaemon, executeClaimedCloudLeaseTask } from './daemon.js';
+export {
+  startDaemon,
+  executeClaimedCloudLeaseTask,
+  resolveAdvertisedCapabilities,
+  registerHostAgentCapabilityHandlers,
+} from './daemon.js';
+export type { RegisterHostAgentCapabilityHandlersOptions } from './daemon.js';
 export {
   computeWorkspaceRevision,
   createGatewaySnapshotRemoteStore,

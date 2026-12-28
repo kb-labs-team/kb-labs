@@ -1,33 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock clickup-core before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  updateTask: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error {
-    constructor(public override message: string, public status: number, public code: string) {
-      super(message);
-    }
-  },
-}));
-
-import { requireApiKey, updateTask } from '../../../src/core/index.js';
 import taskUpdateCommand from '../../../src/commands/task-update.js';
-import { mockTask } from '../helpers/fixtures.js';
+import type { ClickUpTask } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
 
-// Variant with updated name for update tests
-const mockUpdatedTask = { ...mockTask, name: 'Updated Task' };
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:task.update', () => {
   it('TU-01: updates a task and prints success', async () => {
-    vi.mocked(updateTask).mockResolvedValue(mockUpdatedTask);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskUpdateCommand.execute(
@@ -38,12 +30,16 @@ describe('clickup:task.update', () => {
     expect(result).not.toHaveProperty('ok');
     expect(captured.success.length).toBeGreaterThan(0);
     expect(captured.success[0]?.message).toContain('Task updated');
+    expect(server.requests[0]).toMatchObject({
+      method: 'PUT',
+      pathname: '/api/v2/task/task-001',
+      authorization: 'test-api-key',
+      body: { name: 'Updated Task' },
+    });
   });
 
   it('TU-02: --json outputs slim updated task', async () => {
-    vi.mocked(updateTask).mockResolvedValue(mockUpdatedTask);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskUpdateCommand.execute(
       ctx,
@@ -59,9 +55,7 @@ describe('clickup:task.update', () => {
   });
 
   it('TU-02b: --json --full outputs raw updated task', async () => {
-    vi.mocked(updateTask).mockResolvedValue(mockUpdatedTask);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskUpdateCommand.execute(
       ctx,
@@ -69,13 +63,13 @@ describe('clickup:task.update', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    const raw = result as typeof mockUpdatedTask;
+    const raw = result as ClickUpTask;
     expect(typeof raw.status).toBe('object');
     expect(raw.date_created).toBeDefined();
   });
 
   it('TU-03: missing taskId returns exitCode 1', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskUpdateCommand.execute(
       ctx,
@@ -84,9 +78,10 @@ describe('clickup:task.update', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('TU-05: --dry-run shows intent, updateTask is NOT called', async () => {
+  it('TU-05: --dry-run shows intent, HTTP is NOT called', async () => {
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskUpdateCommand.execute(
@@ -95,15 +90,15 @@ describe('clickup:task.update', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(vi.mocked(updateTask)).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(0);
     expect(captured.infos[0]?.message).toContain('Dry-run');
     expect(captured.infos[0]?.message).toContain('task-001');
   });
 
-  it('TU-04: core error returns exitCode 1', async () => {
-    vi.mocked(updateTask).mockRejectedValue(new Error('Forbidden'));
+  it('TU-04: API error returns exitCode 1', async () => {
+    server.failNext(403, 'Forbidden', 'OAUTH_027');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskUpdateCommand.execute(
       ctx,

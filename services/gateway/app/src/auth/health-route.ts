@@ -24,7 +24,26 @@ import { GatewayAuthHealthResponseSchema } from '@kb-labs/gateway-contracts';
 import type { AuthReadiness } from '@kb-labs/gateway-auth';
 import { sendGatewayNotFound } from '../ux-boundary.js';
 
-const FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'x-forwarded-host', 'x-forwarded-proto'] as const;
+const FORWARDING_HEADERS = [
+  'x-forwarded-for',
+  'x-real-ip',
+  'forwarded',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-forwarded-port',
+  'x-forwarded-server',
+  'x-original-forwarded-for',
+  'x-cluster-client-ip',
+  'via',
+  'cf-connecting-ip',
+  'true-client-ip',
+  'fly-client-ip',
+  'x-proxy-user',
+  'x-remote-user',
+  'x-auth-request-user',
+] as const;
+
+const LOCAL_STUDIO_DEV_PORTS = new Set(['3000', '5173']);
 
 /** A complete IPv4 literal in 127.0.0.0/8 — a prefix match would accept `127.0.0.1.evil.example`. */
 const LOOPBACK_IPV4 = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -36,22 +55,101 @@ const isLoopbackIp = (ip: string): boolean => {
 
 const isLoopbackAddress = (address: string | undefined): boolean => address !== undefined && isLoopbackIp(address);
 
-const hostnameOf = (hostHeader: string): string => {
-  const h = hostHeader.trim().toLowerCase();
-  // "[::1]:4000" → "::1"; "localhost:4000" → "localhost"; "127.0.0.1" → "127.0.0.1"
-  if (h.startsWith('[')) {return h.slice(1, h.indexOf(']'));}
-  const colon = h.indexOf(':');
-  return colon === -1 ? h : h.slice(0, colon);
+const isLoopbackHostname = (hostname: string): boolean => hostname === 'localhost' || isLoopbackIp(hostname);
+
+const hasForwardingHeader = (headers: FastifyRequest['headers']): boolean => {
+  for (const name of FORWARDING_HEADERS) {
+    if (headers[name] !== undefined) {
+      return true;
+    }
+  }
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase().startsWith('x-forwarded-') && headers[key] !== undefined) {
+      return true;
+    }
+  }
+  return false;
 };
 
-const isLoopbackHostname = (hostname: string): boolean => hostname === 'localhost' || isLoopbackIp(hostname);
+const hasDuplicateHostHeader = (rawHeaders: readonly string[] | undefined): boolean => {
+  if (!Array.isArray(rawHeaders)) {
+    return false;
+  }
+  let count = 0;
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    if (rawHeaders[i]?.toLowerCase() === 'host') {
+      count += 1;
+      if (count > 1) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const parseStrictLoopbackHost = (hostHeader: unknown): URL | undefined => {
+  if (typeof hostHeader !== 'string' || !hostHeader || hostHeader.trim() !== hostHeader) {
+    return undefined;
+  }
+  if (/[\s/?#@\\]/.test(hostHeader)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(`http://${hostHeader}`);
+    if (parsed.pathname !== '/' || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      return undefined;
+    }
+    const rawHostname = parsed.hostname.toLowerCase();
+    const unbracketed = rawHostname.startsWith('[') && rawHostname.endsWith(']')
+      ? rawHostname.slice(1, -1)
+      : rawHostname;
+    if (!isLoopbackHostname(unbracketed)) {
+      return undefined;
+    }
+    return parsed;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Matches direct loopback split-port local Studio origins (`UX-01`):
+ * `http://localhost:3000`, `http://localhost:5173`, `http://127.0.0.1:3000`,
+ * `http://127.0.0.1:5173`, `http://[::1]:3000`, `http://[::1]:5173`.
+ */
+export const isSplitPortLocalStudioOrigin = (originHeader: string): boolean => {
+  if (!originHeader || originHeader === 'null' || originHeader.trim() !== originHeader) {
+    return false;
+  }
+  try {
+    const parsed = new URL(originHeader);
+    if (
+      parsed.protocol !== 'http:' ||
+      parsed.origin !== originHeader ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return false;
+    }
+    const rawHostname = parsed.hostname.toLowerCase();
+    const unbracketed = rawHostname.startsWith('[') && rawHostname.endsWith(']')
+      ? rawHostname.slice(1, -1)
+      : rawHostname;
+    return isLoopbackHostname(unbracketed) && LOCAL_STUDIO_DEV_PORTS.has(parsed.port);
+  } catch {
+    return false;
+  }
+};
 
 /** True only for a request that originates on this machine and was not proxied. */
 export const isLocalOperatorRequest = (request: FastifyRequest): boolean => {
   if (!isLoopbackAddress(request.socket.remoteAddress)) {return false;}
-  if (FORWARDING_HEADERS.some((name) => request.headers[name] !== undefined)) {return false;}
-  const host = request.headers.host;
-  return typeof host === 'string' && isLoopbackHostname(hostnameOf(host));
+  if (hasForwardingHeader(request.headers)) {return false;}
+  if (hasDuplicateHostHeader(request.raw?.rawHeaders)) {return false;}
+  return parseStrictLoopbackHost(request.headers.host) !== undefined;
 };
 
 /**
@@ -60,10 +158,13 @@ export const isLocalOperatorRequest = (request: FastifyRequest): boolean => {
  *
  * Defends against cross-origin browser CSRF and DNS rebinding when no auth
  * cookie exists:
- *  - Loopback socket peer + zero forwarding headers + strict loopback Host.
- *  - If `Origin` is supplied, it must be non-null and match the exact `Host:port`.
- *  - If `Sec-Fetch-Site` is supplied, reject `cross-site` and `same-site`
- *    (mutations require `same-origin` when Fetch Metadata is present).
+ *  - Loopback socket peer + zero forwarding headers + single strict loopback Host.
+ *  - If `Origin` is supplied, it must be non-null and either match the exact
+ *    `Host:port` origin or be a direct split-port local Studio origin (`UX-01`:
+ *    `http://localhost:3000`, `http://localhost:5173`, `http://127.0.0.1:3000/5173`,
+ *    `http://[::1]:3000/5173` on `http:`).
+ *  - If `Sec-Fetch-Site` is supplied, reject `cross-site` (exact-origin mutations
+ *    require `same-origin`; split-port loopback Studio allows `same-origin`/`same-site`).
  */
 export const isVerifiedLocalOperatorRequest = (
   request: FastifyRequest,
@@ -73,9 +174,10 @@ export const isVerifiedLocalOperatorRequest = (
     return false;
   }
   const hostHeader = typeof request.headers.host === 'string' ? request.headers.host.trim() : '';
-  if (!hostHeader) {
+  if (!parseStrictLoopbackHost(hostHeader)) {
     return false;
   }
+  let isSplitPortOrigin = false;
   const originHeader = request.headers.origin;
   if (originHeader !== undefined) {
     if (typeof originHeader !== 'string' || originHeader === 'null' || !originHeader.trim()) {
@@ -84,7 +186,11 @@ export const isVerifiedLocalOperatorRequest = (
     try {
       const parsedOrigin = new URL(originHeader);
       const expected = new URL(`${request.protocol}://${hostHeader}`);
-      if (parsedOrigin.origin !== expected.origin) {
+      if (parsedOrigin.origin === expected.origin && originHeader === parsedOrigin.origin) {
+        isSplitPortOrigin = false;
+      } else if (request.protocol === 'http' && isSplitPortLocalStudioOrigin(originHeader)) {
+        isSplitPortOrigin = true;
+      } else {
         return false;
       }
     } catch {
@@ -97,7 +203,11 @@ export const isVerifiedLocalOperatorRequest = (
       return false;
     }
     const normalized = secFetchSite.toLowerCase();
-    if (options.mutating) {
+    if (isSplitPortOrigin) {
+      if (normalized !== 'same-origin' && normalized !== 'same-site') {
+        return false;
+      }
+    } else if (options.mutating) {
       if (normalized !== 'same-origin') {
         return false;
       }
@@ -114,7 +224,7 @@ export const registerAuthHealthRoute = (
 ): void => {
   app.get(
     '/health/auth',
-    { schema: { tags: ['System'], summary: 'Auth readiness (local operator only)' } },
+    { schema: { tags: ['System'], summary: 'Auth readiness (local operator only)' }, config: { authScope: 'internal-service' } },
     async (request, reply) => {
       if (!isLocalOperatorRequest(request)) {
         return sendGatewayNotFound(reply, String(request.id));

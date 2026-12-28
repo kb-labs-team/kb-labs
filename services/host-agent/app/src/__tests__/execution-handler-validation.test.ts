@@ -14,6 +14,7 @@ import { LocalPluginResolver } from '../handlers/local-plugin-resolver.js';
 import {
   cleanupImmutableStagedDir,
   computeFullDirectoryIntegrity,
+  computeRuntimeBootstrapIntegrity,
   computeStorePluginRuntimeIntegrity,
   signMarketplaceLockEntry,
   signPluginRuntimeProvenance,
@@ -23,9 +24,10 @@ import {
 } from '../provenance.js';
 
 const PINNED_TEST_IMAGE = `ghcr.io/kb-labs/runtime@sha256:${'a'.repeat(64)}`;
-const BOOTSTRAP_TEST_INTEGRITY = `sha256-${createHash('sha256')
-  .update(readFileSync(createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/bootstrap')))
-  .digest('base64')}`;
+const BOOTSTRAP_TEST_INTEGRITY = computeRuntimeBootstrapIntegrity(
+  readFileSync(createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/bootstrap')),
+  readFileSync(createRequire(import.meta.url).resolve('@kb-labs/plugin-runtime/sandbox/esm-loader-hooks')),
+);
 
 const TEST_PROVENANCE_KEYS = generateKeyPairSync('ed25519');
 const TEST_PUBLIC_KEY_PEM = TEST_PROVENANCE_KEYS.publicKey.export({ type: 'spki', format: 'pem' }).toString();
@@ -1644,8 +1646,25 @@ describe('ExecutionHandler — cloud container isolation', () => {
       expect(runtimePackageManifest(pathToFileURL(join(stagedBoot.stagedBootstrapDir, 'bootstrap.js')))).toBe(
         stagedManifestPath,
       );
+      const stagedHooksPath = join(stagedBoot.stagedBootstrapDir, 'esm-loader-hooks.js');
+      const stagedHooksStat = await lstat(stagedHooksPath);
+      expect(stagedHooksStat.isFile()).toBe(true);
+      expect(stagedHooksStat.isSymbolicLink()).toBe(false);
+      expect(stagedHooksStat.mode & 0o777).toBe(0o444);
     } finally {
       await cleanupImmutableStagedDir(stagedBoot.stagingHolderDir);
+    }
+
+    // Missing companion esm-loader-hooks.js must fail closed during staging.
+    const incompleteBootDir = await mkdtemp(join(tmpdir(), 'kb-incomplete-boot-'));
+    try {
+      const incompleteBootPath = join(incompleteBootDir, 'bootstrap.js');
+      await writeFile(incompleteBootPath, 'export {};\n', 'utf-8');
+      await expect(stageImmutableBootstrapDir(incompleteBootPath)).rejects.toThrow(
+        /esm-loader-hooks\.js/i,
+      );
+    } finally {
+      await rm(incompleteBootDir, { recursive: true, force: true });
     }
   }, 60_000);
 });

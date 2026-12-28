@@ -24,12 +24,12 @@ import {
   type BackupsPayload,
 } from './types';
 import {
-  MONO_FONT,
   MetricBand,
   StatusDot,
   Surface,
   type StatusTone,
 } from './ui-primitives';
+import styles from './backups-page.module.css';
 
 export default function BackupsPage() {
   const { t, locale } = usePluginI18n('@kb-labs/ops');
@@ -90,16 +90,16 @@ export default function BackupsPage() {
                 <Surface
                   key={bucket.bucketId}
                   title={
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span className={styles.inlineRow}>
                       <span>{bucket.label ?? bucket.bucketId}</span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 400, color: tone === 'ok' ? 'var(--text-secondary)' : tone === 'error' ? 'var(--error)' : 'var(--warning)' }}>
+                      <span className={styles.statusMeta} style={{ color: tone === 'ok' ? 'var(--text-secondary)' : tone === 'error' ? 'var(--error)' : 'var(--warning)' }}>
                         <StatusDot tone={tone} label={thresholdLabel} />
                         {thresholdLabel}
                       </span>
                     </span>
                   }
                   extra={
-                    <span title={bucket.collectedAt} style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                    <span title={bucket.collectedAt} className={styles.updatedMeta}>
                       {t('common.updatedAt', { time: formatRelativeTime(bucket.collectedAt, t) }, 'Updated {time}')}
                     </span>
                   }
@@ -160,17 +160,17 @@ export default function BackupsPage() {
                       ]}
                     />
                     {bucket.quotaPct !== undefined && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <div style={{ flex: 1 }}>
+                      <div className={styles.quotaBar}>
+                        <div className={styles.quotaTrack}>
                           <UIProgress
                             size="small"
                             showInfo={false}
-                            style={{ margin: 0 }}
+                            className={styles.zeroMargin}
                             percent={Math.min(100, Math.round(bucket.quotaPct))}
                             status={bucket.thresholdState === 'critical' ? 'exception' : 'normal'}
                           />
                         </div>
-                        <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)', flexShrink: 0 }}>
+                        <span className={styles.quotaPct}>
                           {bucket.quotaPct.toFixed(1)}%
                         </span>
                       </div>
@@ -188,17 +188,10 @@ export default function BackupsPage() {
               <Surface
                 key={host.hostId}
                 title={
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <span className={styles.inlineRow}>
                     <span>{host.label ?? host.hostId}</span>
                     {backup && (
-                      <span
-                        style={{
-                          fontFamily: MONO_FONT,
-                          fontSize: 12,
-                          fontWeight: 400,
-                          color: 'var(--text-tertiary)',
-                        }}
-                      >
+                      <span className={styles.serviceName}>
                         {backup.service}
                       </span>
                     )}
@@ -207,13 +200,8 @@ export default function BackupsPage() {
                 extra={
                   backup ? (
                     <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontSize: 12,
-                        color: backupOk ? 'var(--text-secondary)' : 'var(--error)',
-                      }}
+                      className={styles.backupStatus}
+                      style={{ color: backupOk ? 'var(--text-secondary)' : 'var(--error)' }}
                     >
                       <StatusDot tone={backupOk ? 'ok' : 'error'} label={backup.result ?? backup.activeState} />
                       {backup.result ?? backup.activeState}
@@ -258,8 +246,8 @@ export default function BackupsPage() {
                     />
 
                     {backup.resticSnapshots.length > 0 && (
-                      <div style={{ borderTop: '1px solid var(--border-primary)', paddingTop: 14 }}>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 8 }}>
+                      <div className={styles.sectionDivider}>
+                        <div className={styles.sectionHeading}>
                           {t('backups.resticSnapshots', { count: backup.resticSnapshots.length }, 'Restic snapshots ({count})')}
                         </div>
                         <UITable
@@ -271,10 +259,10 @@ export default function BackupsPage() {
                           mobileCardRender={(row) => (
                             <div className="kb-ops-mobile-card">
                               <div className="kb-ops-mobile-card-row">
-                                <span style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                                <span className={styles.monoCell}>
                                   {row.shortId}
                                 </span>
-                                <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                                <span className={styles.mutedSm}>
                                   {formatRelativeTime(row.time, t)}
                                 </span>
                               </div>
@@ -293,7 +281,7 @@ export default function BackupsPage() {
                               dataIndex: 'shortId',
                               width: 140,
                               render: (val: unknown) => (
-                                <span style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                                <span className={styles.monoCell}>
                                   {String(val)}
                                 </span>
                               ),
@@ -305,9 +293,9 @@ export default function BackupsPage() {
                               render: (val: unknown) => {
                                 const iso = String(val);
                                 return (
-                                  <span title={iso} style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
+                                  <span title={iso} className={styles.createdText}>
                                     {formatShortDateTime(iso, locale)}{' '}
-                                    <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso, t)})</span>
+                                    <span className={styles.mutedInline}>({formatRelativeTime(iso, t)})</span>
                                   </span>
                                 );
                               },
@@ -317,13 +305,13 @@ export default function BackupsPage() {
                               title: t('backups.colTags', undefined, 'Tags'),
                               render: (_, row) =>
                                 row.tags && row.tags.length > 0 ? (
-                                  <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
+                                  <span className={styles.tagsWrap}>
                                     {row.tags.map((tag) => (
                                       <UITag key={tag}>{tag}</UITag>
                                     ))}
                                   </span>
                                 ) : (
-                                  <span style={{ color: 'var(--text-tertiary)' }}>—</span>
+                                  <span className={styles.mutedInline}>—</span>
                                 ),
                             },
                           ]}
@@ -332,30 +320,14 @@ export default function BackupsPage() {
                     )}
 
                     {backup.journalTail.length > 0 && (
-                      <div style={{ borderTop: '1px solid var(--border-primary)', paddingTop: 14 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                          <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                      <div className={styles.sectionDivider}>
+                        <div className={styles.journalHeader}>
+                          <span className={styles.journalTitle}>
                             {t('backups.journalTitle', undefined, 'Recent journal output')}
                           </span>
                           <UICopyButton value={backup.journalTail.join('\n')} label={t('common.copy', undefined, 'Copy')} size="small" />
                         </div>
-                        <pre
-                          style={{
-                            margin: 0,
-                            padding: 12,
-                            background: 'var(--bg-tertiary)',
-                            border: '1px solid var(--border-primary)',
-                            borderRadius: 6,
-                            color: 'var(--text-primary)',
-                            fontFamily: MONO_FONT,
-                            fontSize: 12,
-                            lineHeight: 1.55,
-                            whiteSpace: 'pre-wrap',
-                            overflowWrap: 'anywhere',
-                            maxHeight: 260,
-                            overflow: 'auto',
-                          }}
-                        >
+                        <pre className={styles.journalPre}>
                           {backup.journalTail.join('\n')}
                         </pre>
                       </div>

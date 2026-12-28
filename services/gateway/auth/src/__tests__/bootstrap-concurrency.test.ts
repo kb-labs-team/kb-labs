@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import bcrypt from 'bcryptjs';
-import { createSqliteDocumentDatabase } from '../../../../../adapters/sqlite/src/index.js';
+import { createSqliteDocumentDatabase } from '@kb-labs/adapters-sqlite';
 import { createEmailPasswordProvider } from '../providers/email-password.js';
 import { evaluateAuthReadiness } from '../auth-readiness.js';
 import { BootstrapCredentialConflictError, ensureBootstrapAdmin } from '../bootstrap-admin.js';

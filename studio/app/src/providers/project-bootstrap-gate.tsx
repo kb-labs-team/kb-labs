@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIAuthShell, UIButton, UIErrorState, UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIAuthShell, UIBox, UIButton, UIErrorState, UISkeleton } from '@kb-labs/studio-ui-kit';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { AddProjectModal } from '@/modules/projects/components/add-project-modal';
@@ -42,9 +42,9 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
         <p className={styles.loadingStatus}>
           {t('shell.projectGate.loading', undefined, 'Loading registered projects…')}
         </p>
-        <div style={{ marginTop: 16 }}>
+        <UIBox mt={4}>
           <UISkeleton active lines={3} />
-        </div>
+        </UIBox>
       </UIAuthShell>
     );
   }
@@ -91,9 +91,9 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
         <p className={styles.loadingStatus}>
           {t('shell.projectGate.preparing', undefined, 'Preparing your project…')}
         </p>
-        <div style={{ marginTop: 16 }}>
+        <UIBox mt={4}>
           <UISkeleton active lines={2} />
-        </div>
+        </UIBox>
       </UIAuthShell>
     );
   }

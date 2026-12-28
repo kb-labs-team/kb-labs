@@ -2,7 +2,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useHealthStatus, usePlatformConfig } from '@kb-labs/studio-data-client';
 import {
-  UIAlert, UIIcon, UIPage, UIPageHeader, UISkeleton, UITypographyText,
+  UIAccordion, UIAlert, UIIcon, UIPage, UIPageHeader, UISkeleton, UITypographyText,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { getConfigurationRows } from './platform-view-data';
@@ -34,7 +34,7 @@ function PlatformOverview({ mode, adapters, pendingRestart }: {
         <UIAlert
           variant="warning"
           showIcon
-          style={{ marginBottom: 16 }}
+          className={styles.alertSpaced}
           message={t('admin.platform.pendingRestartTitle', undefined, 'Pending restart')}
           description={
             <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS}>
@@ -137,38 +137,39 @@ function Configuration({ options, redacted }: { options: Record<string, unknown>
       )}
 
       {withheldRows.length > 0 && (
-        <details className={styles.disclosure}>
-          <summary>
-            <span>
-              {t(
-                'admin.platform.withheldParamsTitle',
-                { count: withheldRows.length },
-                'Withheld parameters ({count})',
-              )}
-            </span>
-            <UIIcon name="chevron-right" size="sm" color="tertiary" className={styles.disclosureChevron} />
-          </summary>
-          <div className={styles.disclosureBody}>
-            <p className={styles.mutedNote}>
-              {t(
-                'admin.platform.withheldParamsDesc',
-                undefined,
-                'Sensitive paths and internal connection settings are withheld from this read-only view. Manage active providers on the Adapters page.',
-              )}{' '}
-              <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.inlineLink}>
-                {t('admin.platform.configureAdaptersLink', undefined, 'Open Adapters →')}
-              </Link>
-            </p>
-            <ul className={styles.withheldList}>
-              {withheldRows.map(row => (
-                <li key={row.path}>
-                  <span>{humanizeConfigPath(row.path, locale)}</span>
-                  <code>{row.path}</code>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </details>
+        <UIAccordion
+          className={styles.accordionDisclosure}
+          items={[{
+            key: 'withheld',
+            label: t(
+              'admin.platform.withheldParamsTitle',
+              { count: withheldRows.length },
+              'Withheld parameters ({count})',
+            ),
+            children: (
+              <div className={styles.disclosureBody}>
+                <p className={styles.mutedNote}>
+                  {t(
+                    'admin.platform.withheldParamsDesc',
+                    undefined,
+                    'Sensitive paths and internal connection settings are withheld from this read-only view. Manage active providers on the Adapters page.',
+                  )}{' '}
+                  <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.inlineLink}>
+                    {t('admin.platform.configureAdaptersLink', undefined, 'Open Adapters →')}
+                  </Link>
+                </p>
+                <ul className={styles.withheldList}>
+                  {withheldRows.map(row => (
+                    <li key={row.path}>
+                      <span>{humanizeConfigPath(row.path, locale)}</span>
+                      <code>{row.path}</code>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+          }]}
+        />
       )}
     </section>
   );

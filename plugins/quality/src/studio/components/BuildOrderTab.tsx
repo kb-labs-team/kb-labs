@@ -6,6 +6,7 @@ import * as React from 'react';
 import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISelect, UISpace, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { BuildOrderResponse, CyclesResponse } from '../../contracts/index.js';
+import styles from './BuildOrderTab.module.css';
 
 export function BuildOrderTab() {
   const { t } = usePluginI18n('@kb-labs/quality');
@@ -19,7 +20,7 @@ export function BuildOrderTab() {
   const { data: cyclesData } = useData<CyclesResponse>('/v1/plugins/quality/cycles');
 
   if (isLoading) {
-    return <UISkeleton active lines={6} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
   }
 
   if (isError) {
@@ -70,14 +71,14 @@ export function BuildOrderTab() {
           )}
           variant="error"
           showIcon
-          style={{ marginBottom: 24 }}
+          className={styles.sectionSpacing}
         />
       )}
 
       {/* Package Filter */}
-      <UICard title={t('buildOrder.filter', undefined, 'Filter')} style={{ marginBottom: 24 }}>
+      <UICard title={t('buildOrder.filter', undefined, 'Filter')} className={styles.sectionSpacing}>
         <UISelect
-          style={{ width: 400 }}
+          className={styles.packageSelect}
           placeholder={t('buildOrder.selectPackagePlaceholder', undefined, 'Select package to see its build dependencies')}
           value={selectedPackage}
           onChange={(val) => setSelectedPackage(val as string | undefined)}
@@ -97,7 +98,7 @@ export function BuildOrderTab() {
           { layerCount, packageCount },
           `Build Layers (${layerCount} layers, ${packageCount} packages)`,
         )}
-        style={{ marginBottom: 24 }}
+        className={styles.sectionSpacing}
       >
         <UITable
           dataSource={layersData ?? []}
@@ -105,11 +106,11 @@ export function BuildOrderTab() {
           pagination={false}
           expandable={{
             expandedRowRender: (record) => (
-              <div style={{ padding: '8px 0' }}>
+              <div className={styles.expandedRow}>
                 <strong>{t('buildOrder.packagesInLayer', undefined, 'Packages in this layer:')}</strong>
-                <div style={{ marginTop: 8 }}>
+                <div className={styles.tagList}>
                   {record.packages.map((pkg) => (
-                    <UITag key={pkg} style={{ marginBottom: 4 }}>
+                    <UITag key={pkg} className={styles.tagItem}>
                       {pkg}
                     </UITag>
                   ))}
@@ -136,7 +137,7 @@ export function BuildOrderTab() {
               description={cycle.join(' → ')}
               variant="warning"
               showIcon
-              style={{ marginBottom: 12 }}
+              className={styles.cycleAlert}
             />
           ))}
         </UICard>

@@ -1,0 +1,39 @@
+.trendsCard {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mobileCardTitle {
+  font-weight: 600;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.mobileCardStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobileCardStrong {
+  color: var(--text-primary);
+}
+
+.wrapAnywhere {
+  overflow-wrap: anywhere;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

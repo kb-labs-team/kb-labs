@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kb-labs/kb-deploy/internal/config"
+	"github.com/kb-labs/kb-deploy/internal/shell"
 	"github.com/kb-labs/kb-deploy/internal/ssh"
 )
 
@@ -17,10 +18,23 @@ type Status struct {
 	State   string `json:"state"` // running / stopped / absent / unknown
 }
 
+func validateNoLeadingDash(label, value string) error {
+	if strings.HasPrefix(value, "-") {
+		return fmt.Errorf("invalid %s %q: must not start with '-'", label, value)
+	}
+	return nil
+}
+
 // Up ensures the named service is running on the remote host.
 // Idempotent: if the container is already running, does nothing.
 // If stopped, starts it. If absent, creates and starts it.
 func Up(client *ssh.Client, name string, svc config.InfraService) error {
+	if err := validateNoLeadingDash("container name", name); err != nil {
+		return err
+	}
+	if err := validateNoLeadingDash("image", svc.Image); err != nil {
+		return err
+	}
 	// Check current container state.
 	state, err := containerState(client, name)
 	if err != nil {
@@ -31,7 +45,7 @@ func Up(client *ssh.Client, name string, svc config.InfraService) error {
 	case "running":
 		return nil // already up
 	case "stopped":
-		_, err := client.Run("docker start " + name)
+		_, err := client.Run("docker start -- " + shell.Quote(name))
 		return err
 	default:
 		// absent — create and start
@@ -41,6 +55,9 @@ func Up(client *ssh.Client, name string, svc config.InfraService) error {
 
 // Down stops and removes the named container. Idempotent if already absent.
 func Down(client *ssh.Client, name string) error {
+	if err := validateNoLeadingDash("container name", name); err != nil {
+		return err
+	}
 	state, err := containerState(client, name)
 	if err != nil {
 		return err
@@ -48,7 +65,8 @@ func Down(client *ssh.Client, name string) error {
 	if state == "absent" {
 		return nil
 	}
-	script := fmt.Sprintf("docker stop %s 2>/dev/null; docker rm %s 2>/dev/null", name, name)
+	quotedName := shell.Quote(name)
+	script := fmt.Sprintf("docker stop -- %s 2>/dev/null; docker rm -- %s 2>/dev/null", quotedName, quotedName)
 	_, err = client.Run(script)
 	return err
 }
@@ -77,7 +95,7 @@ func GetStatusAll(client *ssh.Client, names []string, svcs []config.InfraService
 	parts := make([]string, 0, len(names)*2)
 	for _, n := range names {
 		parts = append(parts,
-			fmt.Sprintf("docker inspect %s --format {{.State.Running}} 2>/dev/null || echo absent", n),
+			fmt.Sprintf("docker inspect %s --format '{{.State.Running}}' 2>/dev/null || echo absent", shell.Quote(n)),
 			"echo "+sep,
 		)
 	}
@@ -109,7 +127,7 @@ func GetStatusAll(client *ssh.Client, names []string, svcs []config.InfraService
 // containerState returns "running", "stopped", or "absent".
 func containerState(client *ssh.Client, name string) (string, error) {
 	out, _ := client.Run(
-		fmt.Sprintf("docker inspect %s --format {{.State.Running}} 2>/dev/null || echo absent", name),
+		fmt.Sprintf("docker inspect %s --format '{{.State.Running}}' 2>/dev/null || echo absent", shell.Quote(name)),
 	)
 	switch strings.TrimSpace(out) {
 	case "true":
@@ -125,37 +143,32 @@ func containerState(client *ssh.Client, name string) (string, error) {
 
 // dockerRun builds and executes a `docker run` command for an InfraService.
 func dockerRun(client *ssh.Client, name string, svc config.InfraService) error {
-	args := []string{"docker", "run", "-d", "--name", name}
+	args := []string{"docker", "run", "-d", "--name", shell.Quote(name)}
 
 	restart := svc.Restart
 	if restart == "" {
 		restart = "unless-stopped"
 	}
-	args = append(args, "--restart", restart)
+	args = append(args, "--restart", shell.Quote(restart))
 
 	for _, v := range svc.Volumes {
-		args = append(args, "-v", v)
+		args = append(args, "-v", shell.QuotePath(v))
 	}
 	for _, p := range svc.Ports {
-		args = append(args, "-p", p)
+		args = append(args, "-p", shell.Quote(p))
 	}
 	for k, v := range svc.Env {
-		args = append(args, "-e", shellQuote(k+"="+v))
+		args = append(args, "-e", shell.Quote(k+"="+v))
 	}
 
-	args = append(args, svc.Image)
+	args = append(args, shell.Quote(svc.Image))
 
 	cmd := strings.Join(args, " ")
-	if _, err := client.Run("docker pull " + svc.Image); err != nil {
+	if _, err := client.Run("docker pull " + shell.Quote(svc.Image)); err != nil {
 		return fmt.Errorf("pull %s: %w", svc.Image, err)
 	}
 	if _, err := client.Run(cmd); err != nil {
 		return fmt.Errorf("docker run %s: %w", name, err)
 	}
 	return nil
-}
-
-// shellQuote wraps s in single quotes, escaping any single quotes within.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }

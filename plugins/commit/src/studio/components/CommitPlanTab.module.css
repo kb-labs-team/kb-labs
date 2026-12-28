@@ -1,0 +1,214 @@
+.root {
+  display: flex;
+  flex-direction: column;
+}
+
+.secretsAlert {
+  margin-bottom: 16px;
+}
+
+.secretsList {
+  max-height: 300px;
+  overflow: auto;
+  margin-top: 8px;
+}
+
+.secretCard {
+  margin-bottom: 8px;
+}
+
+.secretPath {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.toolbarRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.toolbarMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.countText {
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.gitStatusBadges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tabularTag {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.branchBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  font-size: 12px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  max-width: min(480px, 100%);
+  min-width: 0;
+}
+
+.branchIcon {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.branchText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbarActions {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.allowSecretsLabel {
+  font-size: 13px;
+}
+
+.generatingCard {
+  padding: 20px 24px;
+}
+
+.generatingStatus {
+  text-align: center;
+  padding-top: 18px;
+}
+
+.generatingElapsed {
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.emptyPlaceholder {
+  text-align: center;
+  padding: 28px 0;
+  font-size: 13px;
+}
+
+.expandIcon {
+  font-size: 11px;
+  cursor: pointer;
+  transition: transform var(--motion-normal) var(--ease-out);
+}
+
+.zeroMargin {
+  margin: 0;
+}
+
+.commitTitleArea {
+  flex: 1;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.editRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.editInput {
+  flex: 1;
+}
+
+.metaText {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.confidenceText {
+  font-size: 12px;
+}
+
+.expandedBody {
+  font-size: 13px;
+}
+
+.regeneratingText {
+  margin-left: 8px;
+  font-size: 13px;
+}
+
+.commitBody {
+  white-space: pre-wrap;
+  display: block;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-bottom: 10px;
+}
+
+.filesSection {
+  margin-bottom: 10px;
+}
+
+.filesLabel {
+  font-size: 12px;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.filesList {
+  padding: 6px 10px;
+}
+
+.fileItem {
+  padding: 2px 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.reasoningBox {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.reasoningText {
+  font-size: 12px;
+  line-height: 1.6;
+}

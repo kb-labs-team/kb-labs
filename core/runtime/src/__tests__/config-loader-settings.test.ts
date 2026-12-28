@@ -47,7 +47,7 @@ describe('loadPlatformConfig project plugin settings', () => {
   let temporaryRoot: string | undefined
 
   afterEach(() => {
-    if (temporaryRoot) rmSync(temporaryRoot, { recursive: true, force: true })
+    if (temporaryRoot) {rmSync(temporaryRoot, { recursive: true, force: true })}
     temporaryRoot = undefined
     discoveryResult.plugins = []
     discoveryResult.manifests = new Map()

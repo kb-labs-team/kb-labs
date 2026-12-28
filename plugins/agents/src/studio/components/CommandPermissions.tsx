@@ -5,6 +5,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { ProjectToolApproval } from '../../contracts/index.js';
 import { SettingsPanel, inlineCodeStyle, settingsPanelHeaderStyle, settingsPanelTitleStyle } from './SettingsPanel';
+import styles from './CommandPermissions.module.css';
 
 const endpoint = '/v1/plugins/agents/settings/tool-approvals';
 
@@ -46,19 +47,19 @@ export function CommandPermissions() {
             </UITypographyText>
           </div>
           <UIForm layout="vertical">
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
-              <div style={{ flex: '2 1 260px', minWidth: 0 }}>
+            <div className={styles.formRow}>
+              <div className={styles.commandCol}>
                 <UIFormItem label={t('commands.exactCommand', undefined, 'Exact command')} htmlFor="agent-command">
                   <UIInput id="agent-command" value={command} onChange={setCommand} disabled={busy} placeholder="git status --short" />
                 </UIFormItem>
               </div>
-              <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+              <div className={styles.cwdCol}>
                 <UIFormItem label={t('commands.workingDirectory', undefined, 'Working directory')} htmlFor="agent-command-directory">
                   <UIInput id="agent-command-directory" value={directory} onChange={setDirectory} disabled={busy} placeholder="." />
                 </UIFormItem>
               </div>
             </div>
-            <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            <UITypographyText type="secondary" className={styles.hintText}>
               {t('commands.hintBefore', undefined, 'Use a project-relative directory or ')}
               <code style={inlineCodeStyle}>.</code>
               {t('commands.hintAfter', undefined, ' for the project root. Wildcards and risky commands cannot be saved.')}
@@ -80,16 +81,16 @@ export function CommandPermissions() {
               <UIEmptyState
                 title={t('commands.empty', undefined, 'No saved command permissions yet')}
                 description={t('commands.emptyDescription', undefined, 'Saved permissions let the agent run routine exact commands in this project without asking in every chat. Add one above or choose Allow for project during a run.')}
-                style={{ padding: '24px 16px' }}
+                className={styles.emptyState}
               />
             ) : <UIList dataSource={list.data.approvals} renderItem={item =>
               <UIListItem actions={[<UIButton key="revoke" size="small" danger disabled={busy}
                 aria-label={t('commands.revokeAria', { command: item.command, cwd: item.cwd }, 'Revoke ' + item.command + ' in ' + item.cwd)}
                 onClick={() => void update(item.id)}>{t('commands.revoke', undefined, 'Revoke')}</UIButton>]}>
-                <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                  <code style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>{item.command}</code>
-                  <div style={{ marginTop: 2 }}>
-                    <UITypographyText type="secondary" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12 }}>{item.cwd}</UITypographyText>
+                <div className={styles.itemBody}>
+                  <code className={styles.commandCode}>{item.command}</code>
+                  <div className={styles.cwdWrap}>
+                    <UITypographyText type="secondary" className={styles.cwdText}>{item.cwd}</UITypographyText>
                   </div>
                 </div>
               </UIListItem>} />}

@@ -343,7 +343,8 @@ for (const item of stage) {
 }
 
 const sdkPackageJSON = packageJSONFor(sdk);
-const sdkPlatformRange = sdkPackageJSON.dependencies?.[platformPackage];
+const sdkPlatformRange = sdkPackageJSON.dependencies?.[platformPackage]
+  ?? sdkPackageJSON.dependencies?.['@kb-labs/core-platform'];
 if (!sdkPlatformRange) throw new Error(`${sdkPackage} does not declare a dependency on ${platformPackage}`);
 // The SDK package owns its runtime dependencies; the package manager resolves
 // those from the SDK package manifest. Platform members are only explicit roots.

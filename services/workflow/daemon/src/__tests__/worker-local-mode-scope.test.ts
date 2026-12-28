@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
+import { InMemoryEventBus, createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import type { StateStore, WorkflowEngine, WorkflowOperationResult } from '@kb-labs/workflow-engine';
 import type { JobRun, StepRun, StepSpec, WorkflowRun } from '@kb-labs/workflow-contracts';
 import { createWorkflowExecutionBackendFixture } from '../../test-fixtures/execution-backend-fixture.js';
+import { createWorkflowDaemonRbacDeps } from '../rbac-deps.js';
 
 const mockRunnerExecute = vi.fn();
 
@@ -19,15 +21,45 @@ vi.mock('@kb-labs/workflow-runtime', async (importOriginal) => {
 
 import { createWorkflowWorker } from '../worker.js';
 
-async function runSingleStep(options: { tenantId?: string; activityTenantId?: string }) {
+async function runSingleStep(options: {
+  tenantId?: string;
+  activityTenantId?: string;
+  securedRbac?: boolean;
+}) {
   const runId = `run-scope-${Math.random().toString(36).slice(2, 8)}`;
   const jobId = `${runId}:job`;
+  let rbac: ReturnType<typeof createWorkflowDaemonRbacDeps> | undefined;
+  let metadata: Record<string, unknown> = {};
+  if (options.securedRbac) {
+    const rbacTenant = options.tenantId ?? 'tenant-ops';
+    rbac = createWorkflowDaemonRbacDeps(createInMemoryDocumentDatabase(), new InMemoryEventBus(), {
+      defaultTenantId: rbacTenant,
+      localMode: false,
+    });
+    await rbac.users.create({
+      userId: 'usr-scope',
+      tenantId: rbacTenant,
+      email: 'scope@corp.test',
+      status: 'active',
+    });
+    metadata = {
+      initiatingPrincipal: {
+        tenantId: rbacTenant,
+        projectId: 'project-ops',
+        principalKind: 'human',
+        principalId: 'usr-scope',
+        credentialId: 'user:usr-scope',
+        initiatorUserId: 'usr-scope',
+        authorityValidUntil: Date.now() + 60_000,
+      },
+    };
+  }
   const run: Record<string, unknown> = {
     id: runId,
     ...(options.tenantId ? { tenantId: options.tenantId } : {}),
     ...(options.activityTenantId ? { activityTenantId: options.activityTenantId } : {}),
     env: {},
-    metadata: {},
+    metadata,
     jobs: [{
       id: jobId,
       jobName: 'ops-fast-collect',
@@ -112,6 +144,7 @@ async function runSingleStep(options: { tenantId?: string; activityTenantId?: st
     workspaceRoot: process.cwd(),
     projectId: 'project-ops',
     concurrency: 1,
+    ...(rbac ? { rbac } : {}),
   });
 
   const startPromise = worker.start();
@@ -150,14 +183,14 @@ describe('workflow worker ExecutionScope mode and tenant propagation', () => {
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', 'workflow-secured-secret');
     vi.stubEnv('KB_SECURED_MODE', '');
 
-    const withRunTenant = await runSingleStep({ tenantId: 'tenant-ops' });
+    const withRunTenant = await runSingleStep({ tenantId: 'tenant-ops', securedRbac: true });
     expect(withRunTenant).toMatchObject({
       projectId: 'project-ops',
       mode: 'secured',
       tenantId: 'tenant-ops',
     });
 
-    const withoutTenant = await runSingleStep({});
+    const withoutTenant = await runSingleStep({ securedRbac: true });
     expect(withoutTenant).toMatchObject({
       projectId: 'project-ops',
       mode: 'secured',
@@ -186,7 +219,7 @@ describe('workflow worker ExecutionScope mode and tenant propagation', () => {
     vi.stubEnv('KB_SECURED_MODE', '');
     vi.stubEnv('KB_TOPOLOGY', 'secured');
 
-    const context = await runSingleStep({});
+    const context = await runSingleStep({ securedRbac: true });
     expect(context).toMatchObject({
       projectId: 'project-ops',
       mode: 'secured',

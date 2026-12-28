@@ -8,6 +8,9 @@ LDFLAGS  := -s -w \
 	-X main.version=$(VERSION) \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
+ifneq ($(strip $(KB_CREATE_RELEASE_INDEX_PUBLIC_KEY)),)
+LDFLAGS += -X github.com/kb-labs/create/v2/catalog.pinnedReleaseIndexKey=$(KB_CREATE_RELEASE_INDEX_PUBLIC_KEY)
+endif
 
 ## build: compile binary for current platform
 build:

@@ -17,7 +17,8 @@ import {
   type EndpointSummary,
   type HostCertRow,
 } from './types';
-import { MONO_FONT, StatusDot, Surface, type StatusTone } from './ui-primitives';
+import { StatusDot, Surface, type StatusTone } from './ui-primitives';
+import styles from './endpoints-page.module.css';
 
 interface EndpointsPayload {
   endpoints: EndpointSummary[];
@@ -88,17 +89,17 @@ export default function EndpointsPage() {
                 return (
                   <div className="kb-ops-mobile-card">
                     <div className="kb-ops-mobile-card-row">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <div className={styles.nameRow}>
                         <StatusDot tone={row.ok ? 'ok' : 'error'} label={row.ok ? t('status.reachable', undefined, 'reachable') : t('status.error', undefined, 'error')} />
-                        <span className="kb-ops-table-ellipsis" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                        <span className={`kb-ops-table-ellipsis ${styles.endpointTitle}`}>
                           {row.label ?? row.endpointId}
                         </span>
                       </div>
-                      <span style={{ fontFamily: MONO_FONT, fontSize: 12, color: row.ok ? 'var(--text-secondary)' : 'var(--error)', flexShrink: 0 }}>
+                      <span className={styles.statusMono} style={{ color: row.ok ? 'var(--text-secondary)' : 'var(--error)' }}>
                         {statusLabel}
                       </span>
                     </div>
-                    <div className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 11.5, color: 'var(--text-tertiary)' }} title={row.url}>
+                    <div className={`kb-ops-table-ellipsis ${styles.urlText}`} title={row.url}>
                       {row.url}
                     </div>
                     <div className="kb-ops-mobile-card-meta">
@@ -117,8 +118,8 @@ export default function EndpointsPage() {
                   title: t('endpoints.colEndpoint', undefined, 'Endpoint'),
                   ellipsis: true,
                   render: (_, row) => (
-                    <div style={{ minWidth: 0 }}>
-                      <div className="kb-ops-table-ellipsis" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                    <div className={styles.minWidth0}>
+                      <div className={`kb-ops-table-ellipsis ${styles.endpointTitle}`}>
                         {row.label ?? row.endpointId}
                       </div>
                       {row.url.startsWith('http://') || row.url.startsWith('https://') ? (
@@ -127,25 +128,14 @@ export default function EndpointsPage() {
                           target="_blank"
                           rel="noreferrer"
                           title={row.url}
-                          className="kb-ops-table-ellipsis"
-                          style={{
-                            fontFamily: MONO_FONT,
-                            fontSize: 11.5,
-                            color: 'var(--text-tertiary)',
-                            textDecoration: 'none',
-                          }}
+                          className={`kb-ops-table-ellipsis ${styles.urlText}`}
                         >
                           {row.url}
                         </a>
                       ) : (
                         <span
                           title={row.url}
-                          className="kb-ops-table-ellipsis"
-                          style={{
-                            fontFamily: MONO_FONT,
-                            fontSize: 11.5,
-                            color: 'var(--text-tertiary)',
-                          }}
+                          className={`kb-ops-table-ellipsis ${styles.urlText}`}
                         >
                           {row.url}
                         </span>
@@ -159,15 +149,8 @@ export default function EndpointsPage() {
                   width: 108,
                   render: (_, row) => (
                     <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontFamily: MONO_FONT,
-                        fontSize: 12,
-                        color: row.ok ? 'var(--text-secondary)' : 'var(--error)',
-                        whiteSpace: 'nowrap',
-                      }}
+                      className={styles.statusCell}
+                      style={{ color: row.ok ? 'var(--text-secondary)' : 'var(--error)' }}
                     >
                       <StatusDot
                         tone={row.ok ? 'ok' : 'error'}
@@ -185,7 +168,7 @@ export default function EndpointsPage() {
                   width: 82,
                   align: 'right',
                   render: (_, row) => (
-                    <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                    <span className={styles.latencyText}>
                       {row.latencyMs !== undefined ? t('common.ms', { value: row.latencyMs }, '{value} ms') : '—'}
                     </span>
                   ),
@@ -199,26 +182,24 @@ export default function EndpointsPage() {
                       const tone = tlsTone(row.tlsDaysRemaining);
                       return (
                         <span
-                          className="kb-ops-table-ellipsis"
+                          className={`kb-ops-table-ellipsis ${styles.tlsText}`}
                           style={{
-                            fontSize: 12.5,
-                            fontVariantNumeric: 'tabular-nums',
                             color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)',
                           }}
                         >
                           {t('common.daysShort', { count: row.tlsDaysRemaining }, '{count}d')}
                           {row.tlsNotAfter ? (
-                            <span style={{ color: 'var(--text-tertiary)' }}> · {formatShortDate(row.tlsNotAfter, locale)}</span>
+                            <span className={styles.mutedInline}> · {formatShortDate(row.tlsNotAfter, locale)}</span>
                           ) : null}
                         </span>
                       );
                     }
                     return row.tlsError ? (
-                      <span title={row.tlsError} style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                      <span title={row.tlsError} className={styles.tlsUnavailable}>
                         {t('common.unavailable', undefined, 'unavailable')}
                       </span>
                     ) : (
-                      <span style={{ color: 'var(--text-tertiary)' }}>—</span>
+                      <span className={styles.mutedInline}>—</span>
                     );
                   },
                 },
@@ -232,7 +213,7 @@ export default function EndpointsPage() {
                   render: (val: unknown) => {
                     const iso = String(val);
                     return (
-                      <span title={iso} style={{ fontSize: 12, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                      <span title={iso} className={styles.checkedText}>
                         {formatRelativeTime(iso, t)}
                       </span>
                     );
@@ -259,10 +240,10 @@ export default function EndpointsPage() {
                   return (
                     <div className="kb-ops-mobile-card">
                       <div className="kb-ops-mobile-card-row">
-                        <span className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                        <span className={`kb-ops-table-ellipsis ${styles.certName}`}>
                           {row.name}
                         </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontVariantNumeric: 'tabular-nums', color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)', flexShrink: 0 }}>
+                        <span className={styles.certDaysMobile} style={{ color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)' }}>
                           <StatusDot tone={tone} label={t('endpoints.daysLeftAria', { days: row.daysRemaining }, '{days, plural, one {# day left} other {# days left}}')} />
                           {t('common.daysShort', { count: row.daysRemaining }, '{count}d')}
                         </span>
@@ -282,7 +263,7 @@ export default function EndpointsPage() {
                     responsive: ['md'],
                     ellipsis: true,
                     render: (_, row) => (
-                      <span className="kb-ops-table-ellipsis" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                      <span className={`kb-ops-table-ellipsis ${styles.hostText}`}>
                         {row.hostLabel}
                       </span>
                     ),
@@ -293,7 +274,7 @@ export default function EndpointsPage() {
                     dataIndex: 'name',
                     ellipsis: true,
                     render: (val: unknown) => (
-                      <span className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }} title={String(val)}>
+                      <span className={`kb-ops-table-ellipsis ${styles.certName}`} title={String(val)}>
                         {String(val)}
                       </span>
                     ),
@@ -303,7 +284,7 @@ export default function EndpointsPage() {
                     title: t('endpoints.colExpires', undefined, 'Expires'),
                     width: 132,
                     render: (_, row) => (
-                      <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                      <span className={styles.expiresText}>
                         {formatShortDate(row.notAfter, locale)}
                       </span>
                     ),
@@ -317,12 +298,8 @@ export default function EndpointsPage() {
                       const tone = tlsTone(row.daysRemaining);
                       return (
                         <span
+                          className={styles.certDaysCell}
                           style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            fontSize: 12.5,
-                            fontVariantNumeric: 'tabular-nums',
                             color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)',
                           }}
                         >

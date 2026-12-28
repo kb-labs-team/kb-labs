@@ -52,7 +52,7 @@
     }
   },
   "peerDependencies": {
-    "@kb-labs/sdk": ">=2.0.0"
+    "@kb-labs/sdk": "workspace:*"
   },
   "sideEffects": false,
   "repository": {

@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createGovernedPlatformServices } from '../governed';
+import { applyPluginGovernance } from '../pipeline.js';
 import type { PlatformServices, PermissionSpec } from '@kb-labs/plugin-contracts';
 import { PermissionError } from '@kb-labs/plugin-contracts';
 
@@ -133,7 +133,7 @@ function createMockPlatformServices(): PlatformServices {
   };
 }
 
-describe('createGovernedPlatformServices', () => {
+describe('applyPluginGovernance', () => {
   let rawPlatform: { -readonly [K in keyof PlatformServices]: PlatformServices[K] };
 
   beforeEach(() => {
@@ -144,7 +144,7 @@ describe('createGovernedPlatformServices', () => {
   describe('Logger', () => {
     it('should always allow logger and create child with plugin context', () => {
       const permissions: PermissionSpec = { platform: {} };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(rawPlatform.logger.child).toHaveBeenCalledWith({ plugin: 'test-plugin' });
       expect(governed.logger).toBeDefined();
@@ -156,7 +156,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { llm: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       const result = await governed.llm.complete('test prompt', { model: 'gpt-4' });
 
@@ -168,7 +168,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { llm: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       const chunks: string[] = [];
       for await (const chunk of governed.llm.stream('test prompt')) {
@@ -183,7 +183,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { llm: { models: ['gpt-4o-mini'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       // Allowed model
       await governed.llm.complete('test', { model: 'gpt-4o-mini' });
@@ -199,7 +199,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.llm.complete('test')).toThrow(PermissionError);
     });
@@ -210,7 +210,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { embeddings: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       const result = await governed.embeddings.embed('test text');
 
@@ -222,7 +222,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { embeddings: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       const result = await governed.embeddings.embedBatch(['text1', 'text2']);
 
@@ -234,7 +234,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { embeddings: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(governed.embeddings.dimensions).toBe(1536);
     });
@@ -243,7 +243,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { embeddings: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       const result = await governed.embeddings.getDimensions();
 
@@ -255,7 +255,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.embeddings.embed('test')).toThrow(PermissionError);
     });
@@ -266,7 +266,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['test:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.cache.set('test:key', 'value', 1000);
       await governed.cache.get('test:key');
@@ -281,7 +281,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['test:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       // Allowed namespace
       await governed.cache.set('test:key', 'value');
@@ -295,7 +295,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['queue:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.cache.zadd('queue:jobs', 12345, 'job-1');
       await governed.cache.zrangebyscore('queue:jobs', 0, 99999);
@@ -310,7 +310,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['lock:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       const result = await governed.cache.setIfNotExists('lock:resource', 'owner-123', 5000);
 
@@ -322,7 +322,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['test:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await expect(governed.cache.clear()).rejects.toThrow(PermissionError);
 
@@ -330,7 +330,7 @@ describe('createGovernedPlatformServices', () => {
       const fullPermissions: PermissionSpec = {
         platform: { cache: true },
       };
-      const fullGoverned = createGovernedPlatformServices(rawPlatform, fullPermissions, 'test-plugin');
+      const fullGoverned = applyPluginGovernance(rawPlatform, fullPermissions, 'test-plugin');
 
       await fullGoverned.cache.clear();
       expect(rawPlatform.cache.clear).toHaveBeenCalled();
@@ -340,7 +340,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.cache.clear('test:*');
       expect(rawPlatform.cache.clear).toHaveBeenCalledWith('test:*');
@@ -350,7 +350,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['commit:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.cache.set('commit:plan', 'value', 1000);
       await governed.cache.get('commit:plan');
@@ -365,7 +365,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { cache: { namespaces: ['commit:'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       // Allowed namespace
       await governed.cache.set('commit:files-list:root', 'value');
@@ -379,7 +379,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.cache.get('key')).toThrow(PermissionError);
     });
@@ -390,7 +390,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { storage: { paths: ['.kb/data/'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.storage.write('.kb/data/test.json', Buffer.from('test'));
       await governed.storage.read('.kb/data/test.json');
@@ -409,7 +409,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { storage: { paths: ['.kb/data/'] } },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       // Allowed path
       await governed.storage.read('.kb/data/file.json');
@@ -423,7 +423,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.storage.read('test.json')).toThrow(PermissionError);
     });
@@ -434,7 +434,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { vectorStore: true },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.vectorStore.search([0.1, 0.2], 10);
       expect(rawPlatform.vectorStore.search).toHaveBeenCalled();
@@ -444,7 +444,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.vectorStore.search([0.1], 10)).toThrow(PermissionError);
     });
@@ -455,7 +455,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.analytics.track('test.event', { data: 123 });
       expect(rawPlatform.analytics.track).toHaveBeenCalledWith('test.event', { data: 123 });
@@ -467,7 +467,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await governed.eventBus.publish('test.event', { data: 123 });
       expect(rawPlatform.eventBus.publish).toHaveBeenCalledWith('test.event', { data: 123 });
@@ -482,7 +482,7 @@ describe('createGovernedPlatformServices', () => {
           storage: true,
         },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       // Cache: any namespace allowed
       await governed.cache.set('any:key', 'value');
@@ -500,7 +500,7 @@ describe('createGovernedPlatformServices', () => {
           storage: false,
         },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.cache.get('key')).toThrow(PermissionError);
       expect(() => governed.storage.read('file')).toThrow(PermissionError);
@@ -510,7 +510,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: {},
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       expect(() => governed.cache.get('key')).toThrow(PermissionError);
       expect(() => governed.storage.read('file')).toThrow(PermissionError);
@@ -524,7 +524,7 @@ describe('createGovernedPlatformServices', () => {
           storage: { paths: [] },
         },
       };
-      const governed = createGovernedPlatformServices(rawPlatform, permissions, 'test-plugin');
+      const governed = applyPluginGovernance(rawPlatform, permissions, 'test-plugin');
 
       await expect(governed.cache.get('key')).rejects.toThrow(PermissionError);
       await expect(governed.storage.read('file')).rejects.toThrow(PermissionError);
@@ -546,14 +546,14 @@ describe('createGovernedPlatformServices', () => {
     it('is undefined when notifier adapter not configured', () => {
       const platform = { ...rawPlatform, notifier: undefined };
       const permissions: PermissionSpec = { platform: { notifier: { emit: true } } };
-      const governed = createGovernedPlatformServices(platform as any, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform as any, permissions, 'plugin');
       expect(governed.notifier).toBeUndefined();
     });
 
     it('denies access when no permission declared', () => {
       const platform = { ...rawPlatform, notifier: mockNotifier() as any };
       const permissions: PermissionSpec = { platform: {} };
-      const governed = createGovernedPlatformServices(platform, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'plugin');
       expect(() => governed.notifier!.notify({ title: 'T', body: 'B' })).toThrow(PermissionError);
     });
 
@@ -561,7 +561,7 @@ describe('createGovernedPlatformServices', () => {
       const notifier = mockNotifier();
       const platform = { ...rawPlatform, notifier: notifier as any };
       const permissions: PermissionSpec = { platform: { notifier: { emit: true } } };
-      const governed = createGovernedPlatformServices(platform, permissions, 'my-plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'my-plugin');
 
       await governed.notifier!.notify({ title: 'T', body: 'B', severity: 'info' });
       expect(notifier.notify).toHaveBeenCalledOnce();
@@ -571,7 +571,7 @@ describe('createGovernedPlatformServices', () => {
       const notifier = mockNotifier();
       const platform = { ...rawPlatform, notifier: notifier as any };
       const permissions: PermissionSpec = { platform: { notifier: { emit: true } } };
-      const governed = createGovernedPlatformServices(platform, permissions, 'my-plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'my-plugin');
 
       await governed.notifier!.notify({ title: 'T', body: 'B', source: 'evil-plugin' });
       expect(notifier.notify).toHaveBeenCalledWith(
@@ -584,14 +584,14 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { notifier: { subscribe: { sources: ['*'] } } },
       };
-      const governed = createGovernedPlatformServices(platform, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'plugin');
       await expect(governed.notifier!.notify({ title: 'T', body: 'B' })).rejects.toThrow(PermissionError);
     });
 
     it('subscribe denied when subscribe not declared', () => {
       const platform = { ...rawPlatform, notifier: mockNotifier() as any };
       const permissions: PermissionSpec = { platform: { notifier: { emit: true } } };
-      const governed = createGovernedPlatformServices(platform, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'plugin');
       expect(() => governed.notifier!.subscribe({}, vi.fn())).toThrow(PermissionError);
     });
 
@@ -607,7 +607,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { notifier: { subscribe: { sources: ['*'] } } },
       };
-      const governed = createGovernedPlatformServices(platform, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'plugin');
       const handler = vi.fn(async () => {});
       governed.notifier!.subscribe({}, handler);
 
@@ -627,7 +627,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { notifier: { subscribe: { sources: ['workflow-engine'] } } },
       };
-      const governed = createGovernedPlatformServices(platform, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'plugin');
       const handler = vi.fn(async () => {});
       governed.notifier!.subscribe({}, handler);
 
@@ -650,7 +650,7 @@ describe('createGovernedPlatformServices', () => {
       const permissions: PermissionSpec = {
         platform: { notifier: { subscribe: { sources: ['*'], severity: ['critical'] } } },
       };
-      const governed = createGovernedPlatformServices(platform, permissions, 'plugin');
+      const governed = applyPluginGovernance(platform, permissions, 'plugin');
       const handler = vi.fn(async () => {});
       governed.notifier!.subscribe({}, handler);
 

@@ -12,6 +12,7 @@
     "@kb-labs/core-registry": "workspace:*",
     "@kb-labs/core-resource-broker": "workspace:*",
     "@kb-labs/core-runtime": "workspace:*",
+    "@kb-labs/e2e-marketplace-registry": "workspace:*",
     "@kb-labs/e2e-shared": "workspace:*",
     "@kb-labs/llm-router": "workspace:*",
     "@kb-labs/marketplace-app": "workspace:*",

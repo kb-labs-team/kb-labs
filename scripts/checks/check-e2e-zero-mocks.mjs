@@ -16,8 +16,16 @@ const ROUTE_MOCK_PATTERNS = [
 
 const UI_EVAL_FETCH_MUTATION_RE = /\bpage\.evaluate\s*\([\s\S]{0,600}?\bfetch\s*\([\s\S]{0,400}?method\s*:\s*['"`](?:POST|PUT|PATCH|DELETE)['"`]/gi;
 const GLOBAL_PATCH_PATTERNS = [
-  { rule: 'no-global-transport-patch', regex: /\b(?:window|globalThis)\s*\.\s*(?:EventSource|WebSocket)\s*=/g, label: 'global EventSource/WebSocket override' },
-  { rule: 'no-clipboard-patch', regex: /\bObject\.defineProperty\s*\(\s*navigator\s*,\s*['"]clipboard['"]/g, label: 'navigator.clipboard override' },
+  {
+    rule: 'no-global-transport-patch',
+    regex: /\b(?:window|globalThis)\s*(?:\.\s*(?:EventSource|WebSocket)|\[\s*['"](?:EventSource|WebSocket)['"]\s*\])\s*=(?!=)|\bObject\.defineProperty\s*\(\s*(?:window|globalThis)\s*,\s*['"](?:EventSource|WebSocket)['"]/g,
+    label: 'global EventSource/WebSocket override',
+  },
+  {
+    rule: 'no-clipboard-patch',
+    regex: /\bnavigator\s*(?:\.\s*clipboard|\[\s*['"]clipboard['"]\s*\])(?:\s*\.\s*\w+)?\s*=(?!=)|\bObject\.defineProperty\s*\(\s*(?:(?:window|globalThis)\s*\.\s*)?navigator\s*(?:,\s*['"]clipboard['"]|\.\s*clipboard\s*,)/g,
+    label: 'navigator.clipboard override',
+  },
 ];
 const TRIVIAL_ASSERTION_RE = /\bexpect\s*\(\s*(true|false|0|1)\s*\)\s*\.toBe\s*\(\s*\1\s*\)/g;
 

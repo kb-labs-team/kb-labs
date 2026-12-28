@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { renderHelp } from '../../utils/help-generator';
+import { renderHelp } from '../../presentation';
 import type { RegisteredCommand } from '../types';
 
 describe('renderHelp', () => {

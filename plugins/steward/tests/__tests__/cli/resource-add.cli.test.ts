@@ -1,31 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  addResource: vi.fn(),
-}));
-
-import { addResource } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { listResources } from '../../../src/core/index.js';
 import command from '../../../src/commands/resource-add.js';
 
-const mockedAddResource = vi.mocked(addResource);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedAddResource.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:resource.add', () => {
   it('attaches a resource to a project', async () => {
-    mockedAddResource.mockResolvedValue({
-      id: 'res_1',
-      projectId: 'prj_1',
-      type: 'repo',
-      label: 'Repo',
-      url: 'https://example.com',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
@@ -34,31 +28,34 @@ describe('steward:resource.add', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(mockedAddResource).toHaveBeenCalledWith({
+    expect(result).toMatchObject({
       projectId: 'prj_1',
       type: 'repo',
       label: 'Repo',
       url: 'https://example.com',
-      content: undefined,
     });
     expect(captured.infos[0]?.message).toContain('Repo');
+
+    const stored = await listResources('prj_1');
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ type: 'repo', label: 'Repo', url: 'https://example.com' });
   });
 
   it('missing projectId/type/label is a validation error', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ argv: [] }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedAddResource).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
+    expect(await listResources('prj_1')).toEqual([]);
   });
 
   it('requires at least one of --url/--content', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
       ctx,
@@ -68,8 +65,8 @@ describe('steward:resource.add', () => {
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedAddResource).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
+    expect(await listResources('prj_1')).toEqual([]);
   });
 });

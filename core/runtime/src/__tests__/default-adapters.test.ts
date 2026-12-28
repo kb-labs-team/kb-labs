@@ -290,7 +290,7 @@ describe('resolveDiscoveredAdapterDefaults', () => {
         usage: { prompt_tokens: 1, total_tokens: 1 },
       }));
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
     const address = server.address();
     if (!address || typeof address === 'string') {throw new Error('test server did not bind a TCP port');}
     const embeddingsOptions = resolved.adapterOptions.embeddings;
@@ -311,7 +311,7 @@ describe('resolveDiscoveredAdapterDefaults', () => {
       await embeddings.embed('slot-scoped default');
       expect(requestModels).toEqual(['text-embedding-3-small']);
     } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); });
     }
   });
 
@@ -354,8 +354,8 @@ describe('resolveDiscoveredAdapterDefaults', () => {
         logRingBuffer: { maxSize: 100 },
       });
     } finally {
-      if (previousHome === undefined) delete process.env.KB_HOME;
-      else process.env.KB_HOME = previousHome;
+      if (previousHome === undefined) {delete process.env.KB_HOME;}
+      else {process.env.KB_HOME = previousHome;}
     }
   });
 

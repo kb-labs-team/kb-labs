@@ -51,13 +51,13 @@ export function RunInputs({
 }) {
   if (!inputs || Object.keys(inputs).length === 0) {return null}
   return (
-    <section aria-label={ariaLabel} style={{ margin: '12px 0 20px' }}>
+    <section aria-label={ariaLabel} className={styles.inputsSection}>
       <Title level={4}>{title}</Title>
-      <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 12px', margin: 0 }}>
+      <dl className={styles.inputsList}>
         {Object.entries(inputs).map(([name, value]) => (
           <React.Fragment key={name}>
-            <dt style={{ fontWeight: 600 }}>{`${name}:`}</dt>
-            <dd style={{ margin: 0 }}>{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
+            <dt className={styles.inputsTerm}>{`${name}:`}</dt>
+            <dd className={styles.inputsDesc}>{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
           </React.Fragment>
         ))}
       </dl>
@@ -325,35 +325,24 @@ function StepPanel({ step, onApprove }: { step: StepLogGroup; onApprove?: () => 
   const hasTabs = hasData || hasInputs || hasError
 
   const logContent = (
-    <div style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 13 }}>
+    <div className={styles.stepLogRoot}>
       {step.command && (
-        <div style={{ padding: '4px 12px', color: 'var(--text-secondary)', fontSize: 12 }}>
+        <div className={styles.stepCommand}>
           $ {step.command}
         </div>
       )}
       {lines.length > 0 ? (
-        <pre ref={logRef} style={{
-          margin: 0,
-          padding: '10px 14px',
-          background: 'var(--bg-tertiary)',
-          color: 'var(--text-primary)',
-          border: '1px solid var(--border-hairline, var(--border-primary))',
-          borderRadius: 'var(--radius-md, 8px)',
-          overflow: 'auto',
-          maxHeight: 400,
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-          lineHeight: 1.6 }}>
+        <pre ref={logRef} className={styles.stepLogPre}>
           {lines.map((l, i) => (
             <span key={i}>
-              {l.time && <span style={{ color: 'var(--text-tertiary)', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
-              <span style={l.stream === 'stderr' ? { color: 'var(--error)' } : undefined}>{l.text}</span>
+              {l.time && <span className={styles.stepLogTime}>{l.time}</span>}
+              <span className={l.stream === 'stderr' ? styles.stepLogStderr : undefined}>{l.text}</span>
               {'\n'}
             </span>
           ))}
         </pre>
       ) : (
-        <Text type="secondary" style={{ fontSize: 12, padding: '4px 12px', display: 'block' }}>
+        <Text type="secondary" className={styles.stepLogEmpty}>
           {step.status === 'running' ? t('workflow.runDetail.stepPanel.waitingForOutput', undefined, 'Waiting for output...') :
            step.status === 'queued' ? t('workflow.status.queued', undefined, 'Queued') :
            isWaiting ? t('workflow.status.waitingForApproval', undefined, 'Waiting for approval') :
@@ -361,7 +350,7 @@ function StepPanel({ step, onApprove }: { step: StepLogGroup; onApprove?: () => 
         </Text>
       )}
       {isWaiting && onApprove && (
-        <div style={{ padding: '8px 12px' }}>
+        <div className={styles.stepApproveWrap}>
           <UIButton size="small" variant="primary" onClick={onApprove}>
             {t('workflow.actions.reviewAndDecide', undefined, 'Review & Decide')}
           </UIButton>
@@ -437,9 +426,9 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
         key: step.stepId,
         label: step.stepName,
         extra: (
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            {sDuration && <span style={{ color: 'var(--text-tertiary)' }}>{sDuration}</span>}
-            <span style={{ color: sColor, fontWeight: 600, fontSize: 14 }}>{sIcon}</span>
+          <span className={styles.accordionExtra}>
+            {sDuration && <span className={styles.accordionDuration}>{sDuration}</span>}
+            <span className={styles.accordionGlyph} style={{ color: sColor }}>{sIcon}</span>
           </span>
         ),
         children: (
@@ -461,9 +450,9 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
       key: group.jobId,
       label: group.jobName,
       extra: (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-          {duration && <span style={{ color: 'var(--text-tertiary)' }}>{duration}</span>}
-          <span style={{ color, fontWeight: 600, fontSize: 14 }}>{icon}</span>
+        <span className={styles.accordionExtra}>
+          {duration && <span className={styles.accordionDuration}>{duration}</span>}
+          <span className={styles.accordionGlyph} style={{ color }}>{icon}</span>
         </span>
       ),
       children: (
@@ -478,7 +467,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
                   : JSON.stringify(group.error, null, 2)
               }
               showIcon
-              style={{ marginBottom: 8 }}
+              className={styles.jobAlert}
             />
           )}
           {stepItems.length > 0 ? (
@@ -487,10 +476,10 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
               defaultActiveKey={defaultStepKeys}
               size="small"
               ghost
-              style={{ background: 'transparent' }}
+              className={styles.nestedAccordion}
             />
           ) : (
-            <Text type="secondary" style={{ fontSize: 12 }}>{t('workflow.runDetail.noSteps', undefined, 'No steps.')}</Text>
+            <Text type="secondary" className={styles.emptySteps}>{t('workflow.runDetail.noSteps', undefined, 'No steps.')}</Text>
           )}
         </>
       ) }
@@ -501,7 +490,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
       items={jobItems}
       defaultActiveKey={defaultJobKeys}
       size="small"
-      style={{ background: 'var(--bg-secondary)' }}
+      className={styles.jobsAccordion}
     />
   )
 }
@@ -547,22 +536,22 @@ function RunProgress({ run }: { run: WorkflowRun }) {
 
 // ─── Skeleton ──────────────────────────────────────────────────────
 
-function SkeletonBlock({ width, height, style }: { width: number | string; height: number; style?: React.CSSProperties }) {
-  return <UISkeletonText width={width} height={height} style={style} />
+function SkeletonBlock({ width, height, className }: { width: number | string; height: number; className?: string }) {
+  return <UISkeletonText width={width} height={height} className={className} />
 }
 function RunDetailSkeleton() {
   return (
     <>
-      <div style={{ display: 'flex', gap: 12, padding: '12px 16px', background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)', borderRadius: 8, marginBottom: 24 }}>
-        <SkeletonBlock width={60} height={20} /><SkeletonBlock width={120} height={20} /><SkeletonBlock width={80} height={20} /><SkeletonBlock width={140} height={20} style={{ marginLeft: 'auto' }} />
+      <div className={styles.skelBar}>
+        <SkeletonBlock width={60} height={20} /><SkeletonBlock width={120} height={20} /><SkeletonBlock width={80} height={20} /><SkeletonBlock width={140} height={20} className={styles.skelBarEnd} />
       </div>
-      <SkeletonBlock width="100%" height={32} style={{ marginBottom: 16, borderRadius: 8 }} />
-      <div style={{ padding: '20px 24px', background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)', borderRadius: 10, marginBottom: 16 }}>
-        <SkeletonBlock width={200} height={16} style={{ marginBottom: 12 }} /><SkeletonBlock width="60%" height={12} />
+      <SkeletonBlock width="100%" height={32} className={styles.skelTabs} />
+      <div className={styles.skelCard}>
+        <SkeletonBlock width={200} height={16} className={styles.skelHeading} /><SkeletonBlock width="60%" height={12} />
       </div>
       {[1, 2, 3].map(i => (
-        <div key={i} style={{ display: 'flex', gap: 8, padding: '8px 12px', border: '1px solid var(--border-primary)', borderRadius: 6, marginBottom: 6 }}>
-          <SkeletonBlock width={14} height={14} style={{ borderRadius: '50%', flexShrink: 0 }} /><SkeletonBlock width={`${50 + i * 15}%`} height={14} />
+        <div key={i} className={styles.skelRow}>
+          <SkeletonBlock width={14} height={14} className={styles.skelDot} /><SkeletonBlock width={`${50 + i * 15}%`} height={14} />
         </div>
       ))}
     </>
@@ -879,7 +868,7 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
             </div>
           }
           showIcon
-          style={{ marginBottom: 16 }}
+          className={styles.approvalAlert}
         />
       )}
 
@@ -897,9 +886,9 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
             activeKey={viewMode}
             onChange={(key) => setViewMode(key as typeof viewMode)}
             items={[
-              { key: 'overview', label: t('workflow.views.overview', undefined, 'Overview'), children: <>{showOverviewSummary && <Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 12 }}>{run.result!.summary}</Text>}<DashboardView run={run} events={events} onApprove={setApprovalStep} /></> },
+              { key: 'overview', label: t('workflow.views.overview', undefined, 'Overview'), children: <>{showOverviewSummary && <Text type="secondary" className={styles.overviewSummary}>{run.result!.summary}</Text>}<DashboardView run={run} events={events} onApprove={setApprovalStep} /></> },
               { key: 'execution', label: t('workflow.views.execution', undefined, 'Execution'), children: <div><ViewModeSelector views={EXECUTION_MODES} current={executionMode} onChange={setExecutionMode} />{executionMode === 'pipeline' ? <PipelineView run={run} events={events} onApprove={setApprovalStep} /> : <GraphView run={run} events={events} onApprove={setApprovalStep} />}</div> },
-              { key: 'artifacts', label: t('workflow.views.artifacts', undefined, 'Artifacts'), children: <RunArtifacts run={run} onOpenLogs={() => setViewMode('logs')} /> },
+              { key: 'artifacts', label: t('workflow.views.artifacts', undefined, 'Artifacts'), children: <RunArtifacts run={run} projectId={projectId} onOpenLogs={() => setViewMode('logs')} /> },
               { key: 'logs', label: t('workflow.views.logs', undefined, 'Logs'), children: <JobStepLog events={events} run={run} onApprove={setApprovalStep} /> },
             ]}
           />
@@ -907,7 +896,7 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
       )}
 
       {run?.result?.metrics && Object.keys(run.result.metrics).length > 0 && (
-        <UIPageSection><Title level={4}>{t('workflow.runDetail.resultMetrics', undefined, 'Result Metrics')}</Title><UIList bordered size="small" dataSource={Object.entries(run.result.metrics).map(([key, value]) => ({ key, value }))} renderItem={({ key, value }) => <UIListItem><Text strong>{key}</Text><span style={{ marginLeft: 8 }}>{String(value)}</span></UIListItem>} /></UIPageSection>
+        <UIPageSection><Title level={4}>{t('workflow.runDetail.resultMetrics', undefined, 'Result Metrics')}</Title><UIList bordered size="small" dataSource={Object.entries(run.result.metrics).map(([key, value]) => ({ key, value }))} renderItem={({ key, value }) => <UIListItem><Text strong>{key}</Text><span className={styles.metricValue}>{String(value)}</span></UIListItem>} /></UIPageSection>
       )}
 
       {run && <UIDrawer title={drawerTitle} aria-label={drawerTitle} open={detailsOpen} onClose={() => setDetailsOpen(false)} placement="right" width={440}>

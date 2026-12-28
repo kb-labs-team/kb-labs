@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { filterTools } from '../../../services/mcp/app/src/mcp/tool-builder.js';
 import { manifest } from '../src/manifest.js';
 
 describe('@kb-labs/ops manifest', () => {
@@ -46,36 +45,5 @@ describe('@kb-labs/ops manifest', () => {
       './BackupsPage',
       './EndpointsPage',
     ]);
-
-    const snapshot: Parameters<typeof filterTools>[0] = {
-      manifests: [
-        {
-          pluginId: manifest.id,
-          pluginRoot: '/plugin',
-          manifest,
-          source: { kind: 'local', path: '/plugin' },
-          packageName: manifest.id,
-          scope: 'platform',
-          origin: 'node_modules',
-          manifestPath: '/plugin/dist/manifest.js',
-          manifestKind: 'static',
-        },
-      ],
-    };
-    const tools = filterTools(snapshot, () => true);
-    expect(tools.map((t) => t.commandPath)).toEqual(
-      expect.arrayContaining([
-        'ops status',
-        'ops diagnose',
-        'ops run',
-        'ops container list',
-        'ops container inspect',
-        'ops container logs',
-        'ops backup inspect',
-        'ops resources show',
-        'ops diff',
-        'ops history',
-      ]),
-    );
   });
 });

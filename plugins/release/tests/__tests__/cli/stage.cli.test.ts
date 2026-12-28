@@ -1,12 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../../../src/core/index.js', () => ({
-  discoverCurrentPackages: vi.fn(),
-  mergeConfigWithFlow: vi.fn((config: unknown, flow: string) => ({ ...(config as object), __flow: flow })),
-  verifyExtractedTarball: vi.fn(() => []),
-}));
-
-vi.mock('../../../src/core/verifier.js', () => ({ verifyPackageTarball: vi.fn(() => []) }));
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -18,98 +12,125 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
       succeed: vi.fn(),
       fail: vi.fn(),
     })),
-    useConfig: vi.fn().mockResolvedValue({}),
+    useConfig: vi.fn(),
   };
 });
-
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn().mockResolvedValue('/project'),
-}));
 
 vi.mock('../../../src/shared/dep-rewrite.js', () => ({
   rewriteWorkspaceDeps: vi.fn(() => () => {}),
 }));
 
-vi.mock('node:child_process', async (importOriginal) => ({
-  ...await importOriginal<typeof import('node:child_process')>(),
-  spawnSync: vi.fn((cmd: string, args: string[], opts: { cwd?: string }) => {
-    if (cmd === 'npm') {
-      return { status: 0, stdout: JSON.stringify([{ filename: 'kb-labs-sdk-2.115.0.tgz' }]), stderr: '' };
-    }
-    if (cmd === 'pnpm') {
-      // pnpm pack has no --json output — it prints the absolute tarball
-      // path as its last stdout line (confirmed against real pnpm 9.11.0).
-      // Filename derived from cwd so multi-package batching tests can tell
-      // artifacts apart.
-      const slug = (opts.cwd ?? 'pkg').split('/').pop();
-      return { status: 0, stdout: `/tmp/artifacts/kb-labs-${slug}.tgz\n`, stderr: '' };
-    }
-    return { status: 0, stdout: '', stderr: '' }; // tar extract
-  }),
-}));
-
-vi.mock('node:fs', async (importOriginal) => ({
-  ...await importOriginal<typeof import('node:fs')>(),
-  mkdirSync: vi.fn(),
-  mkdtempSync: vi.fn(() => '/tmp/kb-stage-verify'),
-  readFileSync: vi.fn(() => Buffer.from('fake-tarball-bytes')),
-  rmSync: vi.fn(),
-  writeFileSync: vi.fn(),
-}));
-
-import { discoverCurrentPackages } from '../../../src/core/index.js';
 import { useConfig } from '@kb-labs/sdk';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
-import { spawnSync } from 'node:child_process';
 import { rewriteWorkspaceDeps } from '../../../src/shared/dep-rewrite.js';
 import stageCommand from '../../../src/cli/commands/stage.js';
+import {
+  createFixtureTarball,
+  initTempGitRepo,
+  installPathShim,
+  type TempGitRepo,
+  type TempPackageSpec,
+} from '../helpers/fixture-helpers.js';
+
+let repo: TempGitRepo;
+let restorePnpm: () => void;
+let restoreNpm: () => void;
+let packLogPath: string;
+
+function setupRepo(packages: TempPackageSpec[]): void {
+  restoreNpm?.();
+  restorePnpm?.();
+  repo?.cleanup();
+
+  repo = initTempGitRepo('kb-stage-cli-', {
+    workspaceGlobs: ['sdk/*', 'core/*', 'pkgs/*'],
+    packages,
+  });
+  packLogPath = join(repo.root, 'pack-calls.jsonl');
+  const fixtureMap: Record<string, string> = {};
+  for (const pkg of packages) {
+    const slug = pkg.dir.split('/').pop() ?? 'pkg';
+    const tgzName = `kb-labs-${slug}.tgz`;
+    const tgzPath = join(repo.root, '.fixture-tarballs', tgzName);
+    createFixtureTarball(tgzPath, { name: pkg.name, version: pkg.version });
+    fixtureMap[pkg.name] = tgzPath;
+  }
+
+  const binDir = join(repo.root, '.test-bin');
+  const commonScript = (tool: 'pnpm' | 'npm') => `
+const { appendFileSync, copyFileSync, readFileSync } = require('node:fs');
+const { basename, join } = require('node:path');
+const args = process.argv.slice(2);
+const fixtureMap = ${JSON.stringify(fixtureMap)};
+if (args[0] === 'pack') {
+  appendFileSync(${JSON.stringify(packLogPath)}, JSON.stringify({ tool: ${JSON.stringify(tool)}, args, cwd: process.cwd() }) + '\\n');
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf-8'));
+  const srcTgz = fixtureMap[manifest.name];
+  if (!srcTgz) {
+    process.stderr.write('No fixture tarball for ' + manifest.name);
+    process.exit(1);
+  }
+  const destIdx = args.indexOf('--pack-destination');
+  const destDir = destIdx >= 0 ? args[destIdx + 1] : process.cwd();
+  const filename = basename(srcTgz);
+  copyFileSync(srcTgz, join(destDir, filename));
+  if (${JSON.stringify(tool)} === 'pnpm') {
+    process.stdout.write(join(destDir, filename) + '\\n');
+  } else {
+    process.stdout.write(JSON.stringify([{ filename }]));
+  }
+  process.exit(0);
+}
+process.exit(1);
+`;
+  restorePnpm = installPathShim(binDir, 'pnpm', commonScript('pnpm'));
+  restoreNpm = installPathShim(binDir, 'npm', commonScript('npm'));
+}
+
+function readPackCalls(): Array<{ tool: string; args: string[]; cwd: string }> {
+  try {
+    return readFileSync(packLogPath, 'utf-8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as { tool: string; args: string[]; cwd: string });
+  } catch {
+    return [];
+  }
+}
+
+const defaultPackages: TempPackageSpec[] = [
+  { dir: 'sdk/sdk', name: '@kb-labs/sdk', version: '2.115.0' },
+  { dir: 'core/retry', name: '@kb-labs/core-retry', version: '2.114.0' },
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(useConfig).mockResolvedValue({} as never);
   vi.mocked(rewriteWorkspaceDeps).mockReturnValue(() => {});
-
-  vi.mocked(discoverCurrentPackages).mockImplementation(async (_cwd, _scope, config) => {
-    const flow = (config as { __flow?: string }).__flow;
-    if (flow === 'many') {
-      // Synthetic flow with more packages than CONCURRENCY (default 6), to
-      // exercise the batching loop across multiple batches.
-      return Array.from({ length: 8 }, (_, i) => ({
-        name: `@scope/pkg-${i}`,
-        currentVersion: '1.0.0',
-        nextVersion: '1.0.0',
-        path: `/project/pkgs/pkg-${i}`,
-        gitRoot: '/project',
-        bump: 'auto',
-        isPublished: false,
-      })) as never;
-    }
-    if (flow !== undefined) {
-      // Only sdk's own flow package — its dependency on core-retry (owned by
-      // the `platform` flow) is deliberately NOT in this list.
-      return [
-        { name: '@kb-labs/sdk', currentVersion: '2.115.0', nextVersion: '2.115.0', path: '/project/sdk/sdk', gitRoot: '/project', bump: 'auto', isPublished: false },
-      ] as never;
-    }
-    // Whole-workspace discovery (no flow scoping) — includes the cross-flow dep.
-    return [
-      { name: '@kb-labs/sdk', currentVersion: '2.115.0', nextVersion: '2.115.0', path: '/project/sdk/sdk', gitRoot: '/project', bump: 'auto', isPublished: false },
-      { name: '@kb-labs/core-retry', currentVersion: '2.114.0', nextVersion: '2.114.0', path: '/project/core/retry', gitRoot: '/project', bump: 'auto', isPublished: false },
-    ] as never;
-  });
+  setupRepo(defaultPackages);
+  vi.mocked(useConfig).mockResolvedValue({
+    flows: {
+      sdk: { packages: { include: ['@kb-labs/sdk'] } },
+      empty: { packages: { include: ['@kb-labs/nonexistent'] } },
+      many: { packages: { include: ['@scope/*'] } },
+    },
+  } as never);
 });
 
-// Default path: pnpm. Packing and static artifact verification use pnpm.
+afterEach(() => {
+  restoreNpm?.();
+  restorePnpm?.();
+  repo?.cleanup();
+});
+
 describe('release:stage — default packageManager (pnpm)', () => {
   // case: S-203.1
   it('returns the same no-packages failure in human and JSON modes', async () => {
-    vi.mocked(discoverCurrentPackages).mockResolvedValueOnce([] as never);
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
-    const humanResult = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'sdk' } }));
-    vi.mocked(discoverCurrentPackages).mockResolvedValueOnce([] as never);
-    const jsonResult = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'sdk', json: true } }));
+    const humanResult = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'empty' } }));
+    const jsonResult = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'empty', json: true } }));
 
     expect(humanResult).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
     expect(jsonResult).toEqual(humanResult);
@@ -117,23 +138,24 @@ describe('release:stage — default packageManager (pnpm)', () => {
 
   it('packs and verifies via pnpm while leaving workspace resolution to pnpm', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'sdk' } }));
 
     expect(result).not.toHaveProperty('result');
     expect(vi.mocked(rewriteWorkspaceDeps)).toHaveBeenCalledOnce();
     expect(vi.mocked(rewriteWorkspaceDeps).mock.calls[0]![2]).toBe('pnpm');
-    expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(
-      'pnpm',
-      ['pack', '--pack-destination', expect.any(String)],
-      expect.objectContaining({ cwd: '/project/sdk/sdk' }),
-    );
+    const calls = readPackCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      tool: 'pnpm',
+      cwd: repo.packagePaths['@kb-labs/sdk'],
+    });
   });
 
   it('parses the tarball filename from pnpm pack\'s last stdout line', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'sdk', json: true } }));
 
@@ -142,11 +164,16 @@ describe('release:stage — default packageManager (pnpm)', () => {
     expect(payload.artifacts[0]!.tarball).toBe('kb-labs-sdk.tgz');
   });
 
-  // Bounded batching proves the stage loop doesn't drop or duplicate a
-  // package across batch boundaries.
   it('stages every package exactly once when there are more packages than the concurrency limit', async () => {
+    const manyPackages: TempPackageSpec[] = Array.from({ length: 8 }, (_, i) => ({
+      dir: `pkgs/pkg-${i}`,
+      name: `@scope/pkg-${i}`,
+      version: '1.0.0',
+    }));
+    setupRepo(manyPackages);
+
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'many', json: true } }));
 
@@ -157,24 +184,19 @@ describe('release:stage — default packageManager (pnpm)', () => {
   });
 });
 
-// Opt-in path: npm/yarn (config.publish.packageManager). Neither tool
-// resolves workspace: protocols on its own, so rewriteWorkspaceDeps still
-// runs a manual pre-pass — and it needs a versionMap covering the WHOLE
-// workspace, not just this flow's packages, because a flow package can
-// depend on a package owned by a DIFFERENT flow (e.g. sdk depends on
-// @kb-labs/core-retry, which is platform-flow-scoped). Building the map from
-// `discovered` (flow-scoped) alone used to leave such cross-flow deps out of
-// versionMap, so rewriteWorkspaceDeps silently skipped them (no pinned
-// version to substitute) and the literal "workspace:*" shipped straight to
-// the published npm tarball.
 describe('release:stage — packageManager: npm (opt-in)', () => {
   beforeEach(() => {
-    vi.mocked(useConfig).mockResolvedValue({ publish: { packageManager: 'npm' } } as never);
+    vi.mocked(useConfig).mockResolvedValue({
+      publish: { packageManager: 'npm' },
+      flows: {
+        sdk: { packages: { include: ['@kb-labs/sdk'] } },
+      },
+    } as never);
   });
 
   it('includes a dependency owned by a different flow in the versionMap passed to rewriteWorkspaceDeps', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'sdk' } }));
 
@@ -188,12 +210,12 @@ describe('release:stage — packageManager: npm (opt-in)', () => {
 
   it('still only packs the flow-scoped packages, not the whole workspace', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     await stageCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'sdk' } }));
 
     expect(vi.mocked(rewriteWorkspaceDeps)).toHaveBeenCalledTimes(1);
     const pkgArg = vi.mocked(rewriteWorkspaceDeps).mock.calls[0]![0] as { path: string; version: string };
-    expect(pkgArg.path).toBe('/project/sdk/sdk');
+    expect(pkgArg.path).toBe(repo.packagePaths['@kb-labs/sdk']);
   });
 });

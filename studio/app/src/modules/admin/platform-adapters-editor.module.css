@@ -339,3 +339,15 @@
     min-height: 44px;
   }
 }
+
+.fieldError {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--error);
+}
+
+.compactList {
+  margin: 0;
+  padding-left: 18px;
+}

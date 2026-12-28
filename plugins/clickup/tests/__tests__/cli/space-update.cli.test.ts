@@ -1,42 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock ../../../src/core/index.js before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  requireTeamId: vi.fn().mockReturnValue('team-123'),
-  getWorkspaceHierarchy: vi.fn(),
-  createFolder: vi.fn(),
-  updateFolder: vi.fn(),
-  deleteFolder: vi.fn(),
-  createListInFolder: vi.fn(),
-  createListInSpace: vi.fn(),
-  updateList: vi.fn(),
-  deleteList: vi.fn(),
-  getListTasks: vi.fn(),
-  getListStatuses: vi.fn(),
-  createSpace: vi.fn(),
-  updateSpace: vi.fn(),
-  deleteSpace: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error { status = 0; code = ''; },
-}));
-
-import { requireApiKey, updateSpace } from '../../../src/core/index.js';
 import spaceUpdateCommand from '../../../src/commands/space-update.js';
-import { mockSpaceDetail } from '../helpers/fixtures.js';
+import type { ClickUpSpaceDetail } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
 
-// Variant with updated name for update tests
-const mockUpdatedSpace = { ...mockSpaceDetail, name: 'Updated Space' };
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:space.update', () => {
   it('SU-01: updates space — exitCode 0, success message', async () => {
-    vi.mocked(updateSpace).mockResolvedValue(mockUpdatedSpace);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await spaceUpdateCommand.execute(
@@ -47,13 +30,15 @@ describe('clickup:space.update', () => {
     expect(result).not.toHaveProperty('ok');
     expect(captured.success.length).toBeGreaterThan(0);
     expect(captured.success[0]?.message).toContain('Space updated');
-    expect(vi.mocked(updateSpace)).toHaveBeenCalledWith('test-api-key', 'space-1', expect.any(Object));
+    expect(server.requests[0]).toMatchObject({
+      method: 'PUT',
+      pathname: '/api/v2/space/space-1',
+      authorization: 'test-api-key',
+    });
   });
 
   it('SU-02: --json outputs slim updated space', async () => {
-    vi.mocked(updateSpace).mockResolvedValue(mockUpdatedSpace);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await spaceUpdateCommand.execute(
       ctx,
@@ -66,9 +51,7 @@ describe('clickup:space.update', () => {
   });
 
   it('SU-02b: --json --full outputs raw updated space', async () => {
-    vi.mocked(updateSpace).mockResolvedValue(mockUpdatedSpace);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await spaceUpdateCommand.execute(
       ctx,
@@ -76,13 +59,13 @@ describe('clickup:space.update', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    const raw = result as typeof mockUpdatedSpace;
+    const raw = result as ClickUpSpaceDetail;
     expect(raw.folders).toBeDefined();
     expect(raw.statuses).toBeDefined();
   });
 
   it('SU-03: missing spaceId argv — exitCode 1, error shown', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await spaceUpdateCommand.execute(
       ctx,
@@ -91,12 +74,13 @@ describe('clickup:space.update', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('SU-04: core function throws — exitCode 1, error shown', async () => {
-    vi.mocked(updateSpace).mockRejectedValue(new Error('API error'));
+  it('SU-04: API error response — exitCode 1, error shown', async () => {
+    server.failNext(500, 'API error', 'ERR_INTERNAL');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await spaceUpdateCommand.execute(
       ctx,
@@ -107,7 +91,7 @@ describe('clickup:space.update', () => {
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
   });
 
-  it('SU-05: --dry-run shows intent, updateSpace is NOT called', async () => {
+  it('SU-05: --dry-run shows intent, HTTP is NOT called', async () => {
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await spaceUpdateCommand.execute(
@@ -116,7 +100,7 @@ describe('clickup:space.update', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(vi.mocked(updateSpace)).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(0);
     expect(captured.infos[0]?.message).toContain('Dry-run');
     expect(captured.infos[0]?.message).toContain('space-1');
   });

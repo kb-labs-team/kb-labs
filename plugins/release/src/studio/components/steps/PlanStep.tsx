@@ -29,6 +29,7 @@ import type {
   GeneratePlanRequest,
   GeneratePlanResponse,
 } from '../../../contracts/index.js';
+import styles from './PlanStep.module.css';
 
 interface PlanStepProps {
   selectedScope: string;
@@ -137,7 +138,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
             >
               {t('plan.generate', undefined, 'Generate Release Plan')}
             </UIButton>
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.hintText}>
               {useLLM
                 ? t('plan.hint.ai', undefined, 'AI will analyze git history and provide intelligent reasoning for version bumps')
                 : t('plan.hint.simple', undefined, 'Generate plan using conventional commits analysis')}
@@ -162,7 +163,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.hintText}>
               {t('plan.emptyPackagesHint', undefined, 'This may happen if there are no changes to release or the scope has no packages.')}
             </UITypographyText>
             <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>
@@ -238,7 +239,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       key: 'reason',
       ellipsis: true,
       render: (reason: string) => (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{reason || '-'}</UITypographyText>
+        <UITypographyText type="secondary" className={styles.reasonText}>{reason || '-'}</UITypographyText>
       ),
     },
   ];
@@ -268,7 +269,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       {gitTimelineData?.hasUnreleasedChanges && (
         <UIAccordion
           size="small"
-          style={{ marginBottom: 16 }}
+          className={styles.timelineAccordion}
           defaultActiveKey={['timeline']}
           items={[
             {
@@ -280,7 +281,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                   {gitTimelineData.suggestedVersion && (
                     <UIAlert
                       variant="info"
-                      style={{ marginBottom: 16 }}
+                      className={styles.suggestedAlert}
                       message={
                         <UISpace wrap>
                           <UITypographyText type="secondary" style={{ fontSize: 12 }}>
@@ -312,13 +313,13 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                         children: (
                           <div>
                             <UISpace size="small">
-                              <UITag variant={commit.type === 'feat' ? 'success' : commit.type === 'fix' ? 'error' : commit.type === 'BREAKING' ? 'warning' : 'default'} style={{ fontSize: 10 }}>
+                              <UITag variant={commit.type === 'feat' ? 'success' : commit.type === 'fix' ? 'error' : commit.type === 'BREAKING' ? 'warning' : 'default'} className={styles.commitTypeTag}>
                                 {commit.type}
                               </UITag>
-                              <UITypographyText code style={{ fontSize: 10 }}>{commit.shortSha}</UITypographyText>
+                              <UITypographyText code className={styles.commitSha}>{commit.shortSha}</UITypographyText>
                             </UISpace>
-                            <div style={{ marginTop: 2 }}>
-                              <UITypographyText style={{ fontSize: 12 }}>{commit.message}</UITypographyText>
+                            <div className={styles.commitMessageWrap}>
+                              <UITypographyText className={styles.commitMessage}>{commit.message}</UITypographyText>
                             </div>
                           </div>
                         ),

@@ -45,7 +45,7 @@ export function JobSelector({
             onKeyDown={(event) => handleKeyDown(event, '__all__')}
           >
             <span className={styles.mark} aria-hidden="true">
-              <UIIcon name="AppstoreOutlined" style={{ fontSize: 13 }} />
+              <UIIcon name="AppstoreOutlined" size="sm" />
             </span>
             <span className={styles.copy}>
               <span className={styles.name}>{allLabel ?? t('workflow.jobs.selector.allJobs', undefined, 'All jobs')}</span>

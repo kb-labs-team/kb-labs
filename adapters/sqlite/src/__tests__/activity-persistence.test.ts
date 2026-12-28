@@ -2,7 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { ActivityService, type ActivityContext } from '../../../../core/platform/src/activity.js';
+import {
+  ActivityService,
+  type ActivityContext,
+} from '@kb-labs/sdk/testing';
 import { SqliteDocumentDatabase } from '../document-database.js';
 
 const context: ActivityContext = { tenantId: 'tenant', projectId: 'project', actorId: 'owner', actorType: 'machine', permissions: ['*'] };

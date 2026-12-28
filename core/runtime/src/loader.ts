@@ -34,7 +34,16 @@ import {
   getAdapterStatusRegistry,
   resetAdapterStatus,
 } from './adapter-status.js';
-import { ADAPTER_DEFAULTS, AdapterConfigError, AdapterUnavailableError, type AdapterSlot, type HostServiceEnvironment, type ReservedEnvironment } from '@kb-labs/core-platform';
+import {
+  ADAPTER_DEFAULTS,
+  AdapterConfigError,
+  AdapterUnavailableError,
+  filterPlatformSecretEnv,
+  filterSensitiveHostEnv,
+  type AdapterSlot,
+  type HostServiceEnvironment,
+  type ReservedEnvironment,
+} from '@kb-labs/core-platform';
 import { inmemoryFactories } from '@kb-labs/core-platform/inmemory';
 import { noopFactories } from '@kb-labs/core-platform/noop';
 import { WorkflowEngine } from './core/workflow-engine.js';
@@ -42,6 +51,8 @@ import { getHostGatewayAddresses } from './host-gateway-address.js';
 import type { ExecutionRequest } from '@kb-labs/plugin-execution-factory';
 
 const OPTIONAL_ADAPTER_SLOTS = new Set(['logPersistence', 'logRingBuffer']);
+
+export { filterPlatformSecretEnv, filterSensitiveHostEnv };
 
 interface AdapterLoadFailureRecord {
   packageName: string;
@@ -888,7 +899,7 @@ export async function initPlatform(
           });
         }
       } catch (error) {
-        if (error instanceof AdapterConfigError) throw error;
+        if (error instanceof AdapterConfigError) {throw error;}
         if (OPTIONAL_ADAPTER_SLOTS.has(name)) {
           platform.logger.warn('Optional platform adapter unavailable; capability disabled', {
             adapterSlot: name,
@@ -1040,7 +1051,7 @@ export async function initPlatform(
               await attachedProvider.start(reservation.environmentId, {
                 workspacePath: workspaceRootPath ?? cwd,
                 executionPolicy: createContainerExecutionSpec(request.descriptor.permissions, {
-                  environment: { ...process.env, ...request.env },
+                  environment: { ...filterSensitiveHostEnv(process.env), ...filterPlatformSecretEnv(request.env ?? {}) },
                 }),
                 metadata: {
                   source: 'auto-provision',
@@ -1117,8 +1128,7 @@ export async function initPlatform(
       } else if (execution.workspaceAgent?.enabled) {
         // ── Standard mode + Workspace Agent routing ──
         // Local backend (in-process/worker-pool) with workspace-agent dispatch via Gateway.
-        const { createIsolatedExecutionBackend } = await import('@kb-labs/plugin-execution-factory/construct');
-        const { GatewayHostResolver, GatewayDispatchTransport } = await import('@kb-labs/gateway-core');
+        const { createIsolatedExecutionBackend, GatewayHostResolver, GatewayDispatchTransport } = await import('@kb-labs/plugin-execution-factory/construct');
 
         const agentCfg = execution.workspaceAgent;
         const { gatewayUrl, dispatchEndpoint } = getHostGatewayAddresses();

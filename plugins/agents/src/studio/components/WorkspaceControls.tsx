@@ -1,5 +1,6 @@
 import React, { forwardRef, type ReactNode } from 'react';
 import { UIButton, UIIcon, UIInput, UIPopover, UISegmented, UITypographyText, usePluginI18n } from '@kb-labs/sdk/studio';
+import styles from './WorkspaceControls.module.css';
 
 export interface WorkspaceOptions {
   mode: 'local' | 'worktree';
@@ -13,34 +14,28 @@ export const ControlTrigger = forwardRef<HTMLButtonElement, React.ComponentProps
 }>(function ControlTrigger({ label, icon, children, ...props }, ref) {
   return <UIButton {...props} ref={ref} size="small" variant="text" aria-label={label}
     title={typeof children === 'string' ? children : undefined}
-    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, paddingInline: 7, borderRadius: 6,
-      minWidth: 0, maxWidth: '100%' }}>
+    className={styles.trigger}>
     <UIIcon name={icon} size="sm" />
-    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{children}</span>
+    <span className={styles.triggerLabel}>{children}</span>
     <UIIcon name="DownOutlined" size="xs" color="secondary" />
   </UIButton>;
 });
 
 /** Keep popovers inside the viewport when the composer sits near the center. */
 export function ControlMenu({ children }: { children: ReactNode }) {
-  return <div style={{
-    width: 'min(300px, calc(100vw - 48px))', maxHeight: 'min(40dvh, 360px)',
-    overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex',
-    flexDirection: 'column', gap: 12, padding: 4,
-  }}>{children}</div>;
+  return <div className={styles.menu}>{children}</div>;
 }
 
 /** Labelled kit segments keep the current selection and keyboard focus visible. */
 export function ControlChoices({ label, value, options, onChange }: {
   label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
 }) {
-  return <div style={{ display: 'grid', gap: 4 }}>
-    <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{label}</UITypographyText>
-    <UISegmented block size="small" aria-label={label} value={value} onChange={next => onChange(String(next))}
+  return <div className={styles.choices}>
+    <UITypographyText type="secondary" className={styles.choicesLabel}>{label}</UITypographyText>
+    <UISegmented block size="small" name={label} aria-label={label} value={value} onChange={next => onChange(String(next))}
       options={options.map(option => ({
         value: option.value,
-        label: <span style={{ whiteSpace: 'normal', lineHeight: 1.3, display: 'flex',
-          alignItems: 'center', justifyContent: 'center', minHeight: 24 }}>{option.label}</span>,
+        label: <span className={styles.segmentLabel}>{option.label}</span>,
       }))} />
   </div>;
 }
@@ -118,7 +113,7 @@ export function AccessProfileChoice({ value, onChange, disabled, locked }: {
   };
   if (locked) {
     return (
-      <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+      <UITypographyText type="secondary" className={styles.lockedText}>
         {label}: {labels[value]}
       </UITypographyText>
     );

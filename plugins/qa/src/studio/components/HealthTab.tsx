@@ -6,6 +6,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { StatsSnapshot, BaselineCheckDiff } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
+import styles from './HealthTab.module.css';
 
 type SummaryResponse = {
   latestStats: StatsSnapshot | null;
@@ -123,16 +124,12 @@ export function HealthTab() {
 
       {/* Score strip — single row, not four separate cards */}
       <UICard styles={{ body: { padding: '18px 24px' } }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-            <span style={{
-              fontSize: 28, fontWeight: 700, fontFamily: 'var(--font-heading)',
-              fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em',
-              color: gradeValueColor(stats.grade, token),
-            }}>
+        <div className={styles.scoreStrip}>
+          <div className={styles.scorePrimary}>
+            <span className={styles.scoreValue} style={{ color: gradeValueColor(stats.grade, token) }}>
               {stats.score}
             </span>
-            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{t('health.scoreSuffix', undefined, '/ 100 health score')}</span>
+            <span className={styles.scoreSuffix}>{t('health.scoreSuffix', undefined, '/ 100 health score')}</span>
             <UITag color={gradeTagColor(stats.grade)}>{stats.grade}</UITag>
           </div>
           {[
@@ -140,17 +137,13 @@ export function HealthTab() {
             { key: 'warning', label: t('health.metric.warning', undefined, 'Warning'), value: stats.summary.warning, color: token.colorWarning },
             { key: 'error', label: t('health.metric.error', undefined, 'Error'), value: stats.summary.error, color: token.colorError },
           ].map((metric) => (
-            <div key={metric.key} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
-              <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                <span style={{
-                  fontSize: 20, fontWeight: 700, fontFamily: 'var(--font-heading)',
-                  fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em',
-                  color: metric.color,
-                }}>
+            <div key={metric.key} className={styles.metricItem}>
+              <span className={styles.divider} />
+              <div className={styles.metricContent}>
+                <span className={styles.metricValue} style={{ color: metric.color }}>
                   {metric.value}
                 </span>
-                <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{metric.label}</span>
+                <span className={styles.metricLabel}>{metric.label}</span>
               </div>
             </div>
           ))}

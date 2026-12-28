@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { useData, UICard, UISelect, UISkeleton, UIAlert, UITree, usePluginI18n, type UITreeDataNode } from '@kb-labs/sdk/studio';
 import type { GraphResponse, BuildOrderResponse, GraphMode, GraphNode } from '../../contracts/index.js';
+import styles from './GraphTab.module.css';
 
 export function GraphTab() {
   const { t } = usePluginI18n('@kb-labs/quality');
@@ -27,7 +28,7 @@ export function GraphTab() {
   const { data, isLoading, isError } = useData<GraphResponse>(graphUrl);
 
   if (isLoading) {
-    return <UISkeleton active lines={6} style={{ padding: '24px 0' }} />;
+    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
   }
 
   if (isError) {
@@ -75,23 +76,20 @@ export function GraphTab() {
     }
     return (
       <div>
-        <UICard styles={{ body: { padding: '18px 24px' } }} style={{ marginBottom: 24 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
+        <UICard styles={{ body: { padding: '18px 24px' } }} className={styles.summaryCard}>
+          <div className={styles.metricStrip}>
             {[
               { key: 'totalPackages', label: t('graph.totalPackages', undefined, 'Total Packages'), value: data.stats.totalPackages },
               { key: 'maxDepth', label: t('graph.maxDepth', undefined, 'Max Depth'), value: data.stats.maxDepth },
               { key: 'avgDependencies', label: t('graph.avgDependencies', undefined, 'Avg Dependencies'), value: data.stats.avgDependencies.toFixed(1) },
             ].map((metric, i) => (
-              <div key={metric.key} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
-                {i > 0 && <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />}
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                  <span style={{
-                    fontSize: 20, fontWeight: 700, fontFamily: 'var(--font-heading)',
-                    fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em',
-                  }}>
+              <div key={metric.key} className={styles.metricItem}>
+                {i > 0 && <span className={styles.metricDivider} />}
+                <div className={styles.metricBody}>
+                  <span className={styles.metricValue}>
                     {metric.value}
                   </span>
-                  <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{metric.label}</span>
+                  <span className={styles.metricLabel}>{metric.label}</span>
                 </div>
               </div>
             ))}
@@ -123,9 +121,9 @@ export function GraphTab() {
   return (
     <div>
       {/* Toolbar — one row, no labels, placeholders do the talking */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 24 }}>
+      <div className={styles.toolbar}>
         <UISelect
-          style={{ width: 200 }}
+          className={styles.modeSelect}
           value={mode}
           onChange={(val) => setMode(val as GraphMode)}
           options={[
@@ -137,7 +135,7 @@ export function GraphTab() {
         />
         {mode !== 'stats' && (
           <UISelect
-            style={{ width: 260 }}
+            className={styles.packageSelect}
             placeholder={
               mode === 'tree'
                 ? t('graph.allPackages', undefined, 'All packages')

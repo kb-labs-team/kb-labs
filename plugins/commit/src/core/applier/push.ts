@@ -52,6 +52,19 @@ export async function pushCommits(cwd: string, options?: PushCommitsOptions): Pr
     // Get current branch
     const branch = await getCurrentBranch(cwd);
 
+    // Keep remote and ref names out of Git's option namespace. `git push --`
+    // separates options from positional arguments, and rejecting leading `-`
+    // also keeps those values safe for fetch and rev-list operations below.
+    if (remote.startsWith('-') || branch.startsWith('-')) {
+      return {
+        success: false,
+        remote,
+        branch,
+        commitsPushed: 0,
+        error: `Refusing git push because remote and branch names cannot start with '-'.`,
+      };
+    }
+
     // Warn about protected branches with force push
     if (options?.force && isProtectedBranch(branch, options?.protectedBranches)) {
       return {
@@ -106,7 +119,7 @@ export async function pushCommits(cwd: string, options?: PushCommitsOptions): Pr
 
     // Push to remote
     const pushOptions = options?.force ? ['--force'] : [];
-    await git.push(remote, branch, pushOptions);
+    await git.raw(['push', ...pushOptions, '--', remote, branch]);
 
     return {
       success: true,
@@ -156,14 +169,16 @@ async function countCommitsToPush(
   try {
     if (!options?.skipFetch) {
       // First fetch to ensure we have latest remote refs
-      await git.fetch(remote, branch);
+      await git.raw(['fetch', '--', remote, branch]);
     }
 
     // Count commits between remote and local
     const result = await git.raw([
       'rev-list',
       '--count',
+      '--end-of-options',
       `${remote}/${branch}..HEAD`,
+      '--',
     ]);
 
     return parseInt(result.trim(), 10) || 0;

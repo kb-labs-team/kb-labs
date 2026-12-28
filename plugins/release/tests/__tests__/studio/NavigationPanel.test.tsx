@@ -67,6 +67,8 @@ describe('NavigationPanel (S-466.4)', () => {
     const html = renderToStaticMarkup(
       React.createElement(NavigationPanel, {
         pathname: '/p/release/prepare',
+        projectId: null,
+        search: '',
         destinations: DESTINATIONS,
         navigate: () => undefined,
       }),

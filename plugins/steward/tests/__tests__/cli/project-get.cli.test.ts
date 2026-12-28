@@ -1,67 +1,67 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  getProject: vi.fn(),
-}));
-
-import { getProject } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { addProject } from '../../../src/core/index.js';
 import command from '../../../src/commands/project-get.js';
 
-const mockedGetProject = vi.mocked(getProject);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedGetProject.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:project.get', () => {
   it('returns the project card', async () => {
-    const project = { id: 'prj_1', name: 'Acme API', status: 'active' as const, createdAt: 1, updatedAt: 1 };
-    mockedGetProject.mockResolvedValue({ project, resources: [], members: [] });
+    const project = await addProject({ name: 'Acme API', status: 'active' });
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
-    const result = await command.execute(ctx, mockCLIInput({ argv: ['prj_1'] }));
+    const result = await command.execute(ctx, mockCLIInput({ argv: [project.id] }));
 
     expect(result).not.toHaveProperty('ok');
+    expect(result).toMatchObject({ project: { id: project.id, name: 'Acme API' }, resources: [], members: [] });
     expect(captured.infos[0]?.message).toContain('Acme API');
   });
 
   it('--json emits the full card', async () => {
-    const project = { id: 'prj_1', name: 'Acme API', status: 'active' as const, createdAt: 1, updatedAt: 1 };
-    mockedGetProject.mockResolvedValue({ project, resources: [], members: [] });
+    const project = await addProject({ name: 'Acme API', status: 'active' });
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
-    const result = await command.execute(ctx, mockCLIInput({ argv: ['prj_1'], flags: { json: true } }));
+    const result = await command.execute(ctx, mockCLIInput({ argv: [project.id], flags: { json: true } }));
 
-    expect(result).toMatchObject({ project: { id: 'prj_1' } });
+    expect(result).toMatchObject({ project: { id: project.id } });
   });
 
   it('not found — NOT_FOUND, exitOk false', async () => {
-    mockedGetProject.mockResolvedValue(null);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ argv: ['missing'] }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
+      expect(result.error.hint).toBeTruthy();
     }
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
   });
 
   it('missing idOrName is a validation error', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ argv: [] }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedGetProject).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
   });
 });

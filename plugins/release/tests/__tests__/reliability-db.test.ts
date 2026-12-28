@@ -216,17 +216,17 @@ describe('reliability-db canonical ledger (S-465.1, S-465.2)', () => {
     let findCalls = 0;
     let updateCalls = 0;
     let insertCalls = 0;
-    const db = {
+    const db: typeof rawDb = {
       ...rawDb,
-      find: async (...args: Parameters<typeof rawDb.find>) => {
+      find: async (...args) => {
         findCalls += 1;
         return rawDb.find(...args);
       },
-      updateById: async (...args: Parameters<typeof rawDb.updateById>) => {
+      updateById: async (...args) => {
         updateCalls += 1;
         return rawDb.updateById(...args);
       },
-      insertOne: async (...args: Parameters<typeof rawDb.insertOne>) => {
+      insertOne: async (...args) => {
         insertCalls += 1;
         return rawDb.insertOne(...args);
       },

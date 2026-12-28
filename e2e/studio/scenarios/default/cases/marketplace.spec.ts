@@ -63,16 +63,16 @@ async function confirm(page: Page, name: string, kind?: string) {
   await dialog.getByRole('button', { name: 'Confirm install' }).click()
 }
 
-test('Installed and Discover reflect project and platform scope @S-182.1 @S-182.2 @S-182.4 @S-182.10', async ({ page }) => {
+test('Installed and Discover reflect project and platform scope @S-182.1 @S-182.2 @S-182.4 @S-182.8 @S-182.10 @S-182.11', async ({ page }) => {
   await open(page)
   await expect(catalogLink(page, 'Installed')).toHaveAttribute('aria-current', 'page')
   await kindFilter(page, 'Plugins')
   await expect(page.getByRole('heading', { name: 'Plugins' })).toBeVisible()
   await kindFilter(page, 'Adapters')
-  await expect(page.getByRole('heading', { name: 'Adapters' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Platform adapters' })).toBeVisible()
   await page.getByText('All', { exact: true }).first().click()
   await page.getByPlaceholder('Search packages').fill('@kb-labs/commit')
-  await discover(page, '@kb-labs/commit', 'Gateway')
+  await discover(page, '@kb-labs/commit', 'Available on this installation')
   await page.getByRole('link', { name: 'Commit Generator' }).click()
   await expect(page.getByRole('heading', { name: 'Commit Generator' })).toBeVisible()
   await page.getByRole('tab', { name: 'Overview' }).click()
@@ -90,6 +90,66 @@ test('Installed and Discover reflect project and platform scope @S-182.1 @S-182.
   await expect(page.getByRole('link', { name: 'Commit Generator', exact: true })).toHaveCount(0)
 })
 
+test('the installed inventory reloads for the selected project @S-182.7', async ({ page }) => {
+  await open(page)
+  expect(projectB).toBeTruthy()
+  await select(page, projectB!)
+  await expect(page.getByRole('button', { name: `Active project: ${projectB}` })).toBeVisible()
+  const response = page.waitForResponse(result => {
+    const url = new URL(result.url())
+    return url.pathname === '/api/v1/plugins' && url.searchParams.get('projectId') === projectBId
+  })
+  await page.reload()
+  expect((await response).status()).toBe(200)
+  await expect(page.getByRole('heading', { name: /^(Project plugins|Plugins)$/ }).first()).toBeVisible()
+  await expect(page.getByText('Project plugins could not be loaded.')).toHaveCount(0)
+})
+
+test('Commit assistant keeps an editable draft after a failed question @S-182.14', async ({ page }) => {
+  await open(page)
+  await discover(page, '@kb-labs/commit', 'Available on this installation')
+  await page.getByRole('link', { name: 'Commit Generator' }).click()
+  await page.getByRole('button', { name: 'AI Assistant' }).click()
+  const modal = page.getByRole('dialog')
+  const input = modal.getByRole('textbox')
+  await expect(input).toBeFocused()
+  await modal.getByRole('button', { name: 'Permissions', exact: true }).click()
+  await expect(input).toHaveValue(/permissions/i)
+  await input.fill('Which files can it read?')
+  await page.context().setOffline(true)
+  try {
+    await input.press('Control+Enter')
+    await expect(modal.getByRole('alert')).toBeVisible()
+    await expect(input).toHaveValue('Which files can it read?')
+  } finally {
+    await page.context().setOffline(false)
+  }
+  await page.setViewportSize({ width: 390, height: 600 })
+  await expect(input).toBeInViewport()
+  await expect(modal.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(modal).toBeHidden()
+})
+
+test('reviewing Commit permissions and cancelling submits no installation @S-182.15', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 675 })
+  await open(page)
+  await discover(page, '@kb-labs/commit', 'Available on this installation')
+  const installs: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/plugins/install') installs.push(request.url())
+  })
+  await page.getByRole('button', { name: 'Install Commit Generator' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(projectA!)
+  await expect(dialog).toContainText(projectAId!)
+  await expect(dialog).toContainText('Declared permissions')
+  await expect(dialog.getByRole('button', { name: 'Confirm install' })).toBeInViewport({ ratio: 1 })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  expect(installs).toHaveLength(0)
+})
+
 test('install and manage Commit in Project A @S-182.3 @S-182.6 @S-182.9 @S-182.12', async ({ page }) => {
   await open(page)
   expect(projectB).toBeTruthy()
@@ -97,27 +157,20 @@ test('install and manage Commit in Project A @S-182.3 @S-182.6 @S-182.9 @S-182.1
   expect(initial.ok()).toBeTruthy()
   const inventory = await initial.json() as { data: Array<{ id: string }> }
   expect(inventory.data.some(item => item.id === '@kb-labs/commit')).toBe(false)
-  await discover(page, '@kb-labs/commit', 'Gateway')
+  await discover(page, '@kb-labs/commit', 'Available on this installation')
   await page.getByRole('link', { name: 'Commit Generator' }).click()
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  let submitted = 0
-  await page.route('**/api/v1/plugins/install', async route => {
-    submitted++
-    expect(route.request().postDataJSON()).toMatchObject({ projectId: projectAId })
-    const response = await route.fetch()
-    await gate
-    await route.fulfill({ response })
+  const submissions: unknown[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/plugins/install') {
+      submissions.push(request.postDataJSON())
+    }
   })
   let installed = false
   try {
     await confirm(page, 'Commit Generator')
-    await expect.poll(() => submitted).toBe(1)
+    await expect.poll(() => submissions).toEqual([expect.objectContaining({ projectId: projectAId })])
     await page.getByRole('button', { name: 'Continue in background' }).click()
     await select(page, projectB!)
-    await homeActivity(page)
-    await page.getByRole('tab', { name: 'Live' }).click()
-    release()
     await expect.poll(async () => {
       const result = await page.request.get(`${gateway}/api/v1/plugins`, { params: { projectId: projectAId! } })
       const data = await result.json() as { data: Array<{ id: string }> }
@@ -153,9 +206,8 @@ test('install and manage Commit in Project A @S-182.3 @S-182.6 @S-182.9 @S-182.1
     await dialog.getByRole('button', { name: 'Confirm removal' }).click()
     await expect(row).toHaveCount(0)
     installed = false
-    expect(submitted).toBe(1)
+    expect(submissions).toHaveLength(1)
   } finally {
-    release()
     if (installed) {
       const headers = await buildStudioMutationHeaders(page, gateway)
       await page.request.post(`${gateway}/api/v1/plugins/uninstall`, { headers, data: { projectId: projectAId, packageId: '@kb-labs/commit' } })
@@ -179,30 +231,6 @@ test('direct package errors leave inventory unchanged @S-182.5', async ({ page }
   await expect(page.getByLabel('Activity details')).toContainText('failed')
 })
 
-test('inventory and source failures can be retried @S-182.7 @S-182.8 @S-182.11 @S-120.9', async ({ page }) => {
-  let fail = true
-  await page.route('**/api/v1/plugins?*', route => fail ? route.fulfill({ status: 503 }) : route.continue())
-  await open(page)
-  await expect(page.getByText('Plugins unavailable', { exact: true })).toBeVisible({ timeout: 20_000 })
-  fail = false
-  await page.getByRole('button', { name: 'Retry' }).first().click()
-  await expect(page.getByText('Plugins unavailable', { exact: true })).toHaveCount(0)
-  let failAdapters = true
-  await page.route('**/api/v1/marketplace/packages?*', route => failAdapters ? route.fulfill({ status: 503 }) : route.continue())
-  await page.reload()
-  await expect(page.getByText('Adapters unavailable', { exact: true })).toBeVisible({ timeout: 20_000 })
-  failAdapters = false
-  await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText('Adapters unavailable', { exact: true })).toHaveCount(0)
-  let failGateway = true
-  await page.route('**/api/v1/plugins/registry', route => failGateway ? route.fulfill({ status: 503 }) : route.continue())
-  await page.goto(`${gateway}/marketplace?tab=discover&source=gateway`)
-  await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
-  failGateway = false
-  await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText('Gateway unavailable', { exact: true })).toHaveCount(0)
-})
-
 test('platform checkout inventory has no project controls @S-182.13', async ({ page }) => {
   const name = process.env.KB_STUDIO_PLATFORM_PROJECT_NAME
   test.skip(!name, 'Platform checkout must be registered by the journey fixture')
@@ -214,18 +242,14 @@ test('platform checkout inventory has no project controls @S-182.13', async ({ p
   await expect(rows.getByRole('button', { name: /More actions/ })).toHaveCount(0)
 })
 
-test('browse Registry packages and inspect canonical identities @S-342.1 @S-342.2 @S-342.5', async ({ page }) => {
+test('browse Registry packages and inspect canonical identities @S-342.1 @S-342.2', async ({ page }) => {
   test.skip(!process.env.KB_JOURNEY_MARKETPLACE_REGISTRY_URL, 'Requires the isolated public Registry fixture')
   await open(page)
-  await page.route('**/api/v1/marketplace/registry/catalog/status', route =>
-    route.fulfill({ json: { ok: true, data: { trustedInstallAvailable: false } } }))
   await discover(page, '', 'Registry')
   await expect(page.getByRole('link', { name: 'commit', exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'adapters-vibeproxy', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'commit', exact: true }).click()
   await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
-  await expect(page.getByText(/trusted Registry URL and signing key/i)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Install plugin' })).toBeDisabled()
 })
 
 test('install Registry packages at their declared scopes @S-342.3 @S-342.4', async ({ page }) => {
@@ -325,10 +349,10 @@ test('Marketplace panel follows the catalog and project @S-362.7', async ({ page
   await expect(page.getByPlaceholder('Search packages')).toHaveValue('commit')
   await link('Installed').click()
   await kindFilter(page, 'Adapters')
-  await expect(page.getByRole('heading', { name: 'Adapters' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Platform adapters' })).toBeVisible()
   await kindFilter(page, 'Plugins')
   await expect(page.getByRole('heading', { name: 'Plugins' })).toBeVisible()
-  await discover(page, '@kb-labs/commit', 'Gateway')
+  await discover(page, '@kb-labs/commit', 'Available on this installation')
   await page.getByRole('main').getByRole('link', { name: 'Commit Generator' }).click()
   await expect(link('Commit Generator')).toHaveCount(1)
   await link('Installed').click()

@@ -193,6 +193,7 @@ jobs:
       - name: Build selected release flow
         env:
           MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         uses: ./.github/actions/release-build-preflight
         with:
           commit-sha: ${{ inputs.commit_sha }}

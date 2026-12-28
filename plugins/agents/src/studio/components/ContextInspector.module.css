@@ -1,0 +1,110 @@
+.summaryRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.summaryMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metaSm {
+  font-size: 12px;
+}
+
+.popoverBody {
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.triggerWrap {
+  position: relative;
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+.triggerButton {
+  position: absolute;
+  inset: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.triggerOverlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.infoIcon {
+  font-size: 16px;
+}
+
+.modalBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
+}
+
+.errorBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section {
+  padding-top: 10px;
+}
+
+.settingsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.thresholdLabel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.thresholdInput {
+  width: 120px;
+}
+
+.proposalSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.proposalSummary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.proposalActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

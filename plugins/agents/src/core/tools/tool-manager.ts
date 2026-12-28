@@ -20,11 +20,62 @@ import type {
   ToolResult,
 } from '../../contracts/index.js';
 
+/**
+ * audit: F-PL-02 — Canonical Tier-2 RBAC permissions matching `ManifestV3.rbac.permissions`
+ * in `plugins/agents/src/manifest.ts`.
+ */
+export const AGENTS_PLUGIN_RBAC_PERMISSIONS = {
+  SHELL_EXEC: 'plugin:@kb-labs/agents:shell-exec',
+  FS_WRITE: 'plugin:@kb-labs/agents:fs-write',
+  MCP_MANAGE: 'plugin:@kb-labs/agents:mcp-manage',
+} as const;
+
+export const TOOL_REQUIRED_RBAC_PERMISSIONS: Readonly<Record<string, string>> = {
+  shell_exec: AGENTS_PLUGIN_RBAC_PERMISSIONS.SHELL_EXEC,
+  fs_write: AGENTS_PLUGIN_RBAC_PERMISSIONS.FS_WRITE,
+  fs_patch: AGENTS_PLUGIN_RBAC_PERMISSIONS.FS_WRITE,
+  fs_replace: AGENTS_PLUGIN_RBAC_PERMISSIONS.FS_WRITE,
+  mass_replace: AGENTS_PLUGIN_RBAC_PERMISSIONS.FS_WRITE,
+  mcp_add: AGENTS_PLUGIN_RBAC_PERMISSIONS.MCP_MANAGE,
+  mcp_update: AGENTS_PLUGIN_RBAC_PERMISSIONS.MCP_MANAGE,
+  mcp_remove: AGENTS_PLUGIN_RBAC_PERMISSIONS.MCP_MANAGE,
+  plugin_propose_enable: AGENTS_PLUGIN_RBAC_PERMISSIONS.MCP_MANAGE,
+};
+
+export function resolveRequiredToolRbacPermission(
+  tool: Pick<ResolvedTool, 'shortName' | 'capability' | 'readOnly'>,
+): string | undefined {
+  const direct = TOOL_REQUIRED_RBAC_PERMISSIONS[tool.shortName];
+  if (direct) {
+    return direct;
+  }
+  if (tool.readOnly) {
+    return undefined;
+  }
+  if (tool.capability === 'shell') {
+    return AGENTS_PLUGIN_RBAC_PERMISSIONS.SHELL_EXEC;
+  }
+  if (tool.capability === 'mcp_settings') {
+    return AGENTS_PLUGIN_RBAC_PERMISSIONS.MCP_MANAGE;
+  }
+  return undefined;
+}
+
+export interface ToolRbacContext {
+  readonly permissions: ReadonlySet<string> | readonly string[];
+}
+
 export interface ToolManagerOptions {
   /** Called before each tool execution when pack has auditTrail: true */
   onAudit?: (toolName: string, packId: string, input: Record<string, unknown>) => void;
   /** Enforce execution authority after pack restrictions and before the tool runs. */
   authorize?: (tool: ResolvedTool, input: Record<string, unknown>) => Promise<{ allowed: boolean; reason: string }>;
+  /**
+   * Active caller RBAC permission context (`ManifestV3.rbac`).
+   * When provided, privileged tools require the matching declared Tier-2 permission
+   * (or wildcard `*`). When omitted, non-RBAC local/CLI behavior is preserved.
+   */
+  rbac?: ToolRbacContext;
   /** Called on registration errors (for logging) */
   onError?: (message: string) => void;
 }
@@ -252,11 +303,19 @@ export class ToolManager {
       return permissionError;
     }
 
+    // audit: F-PL-02 — enforce declared Tier-2 RBAC permissions when RBAC context is active.
+    const rbacError = this.checkRbacPermissions(tool);
+    if (rbacError) {
+      return rbacError;
+    }
+
     if (this.options.authorize) {
       const decision = await this.options.authorize(tool, input);
       if (!decision.allowed) { return { success: false, error: 'Tool policy: ' + decision.reason }; }
       const recheck = this.checkPermissions(pack, name, input);
       if (recheck) { return recheck; }
+      const rbacRecheck = this.checkRbacPermissions(tool);
+      if (rbacRecheck) { return rbacRecheck; }
     }
 
     // Audit trail
@@ -266,6 +325,31 @@ export class ToolManager {
 
     // Delegate
     return tool.execute(input);
+  }
+
+  private checkRbacPermissions(tool: ResolvedTool): ToolResult | null {
+    const rbac = this.options.rbac;
+    if (!rbac) {
+      return null;
+    }
+    const required = resolveRequiredToolRbacPermission(tool);
+    if (!required) {
+      return null;
+    }
+    const permissionSet = new Set(rbac.permissions);
+    const hasPermission = permissionSet.has('*') || permissionSet.has(required);
+    if (hasPermission) {
+      return null;
+    }
+    return {
+      success: false,
+      error: `Permission denied: tool "${tool.shortName}" requires RBAC permission "${required}"`,
+      errorDetails: {
+        code: 'RBAC_DENIED',
+        message: `Missing required RBAC permission "${required}"`,
+        retryable: false,
+      },
+    };
   }
 
   private checkPermissions(

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'nod
 import path from 'node:path'
 import os from 'node:os'
 
-import { AdapterProjectScopeError, PlatformConfigError } from '@kb-labs/core-platform'
+import { AdapterProjectScopeError } from '@kb-labs/core-platform'
 import { createProjectRegistry } from '@kb-labs/core-project-registry'
 import { loadPlatformConfig } from '../config-loader.js'
 import { writeTestPlatformReceipt } from './platform-version-fixture.js'
@@ -53,7 +53,7 @@ describe('loadPlatformConfig: overlays', () => {
 
   async function loadConfig(options: Parameters<typeof loadPlatformConfig>[0]) {
     const env: NodeJS.ProcessEnv = { ...options?.env, KB_HOME: path.join(tmpDir, 'kb-home') }
-    if (env.KB_PLATFORM_ROOT) env.KB_PLATFORM_ROOT = realpathSync(env.KB_PLATFORM_ROOT)
+    if (env.KB_PLATFORM_ROOT) {env.KB_PLATFORM_ROOT = realpathSync(env.KB_PLATFORM_ROOT)}
     const startDir = realpathSync(options?.startDir ?? process.cwd())
     const registration = await projectRegistration(startDir)
     return loadPlatformConfig({ ...options, startDir, env, projectId: registration.projectId })

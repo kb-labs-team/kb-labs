@@ -4,6 +4,7 @@ export const COLLECTIONS = {
   snapshots: 'snapshots',
   bucketSamples: 'bucket_samples',
   incidents: 'incidents',
+  eventOutbox: 'domain_event_outbox',
 } as const;
 
 export type OverallStatus = 'ok' | 'degraded' | 'critical';

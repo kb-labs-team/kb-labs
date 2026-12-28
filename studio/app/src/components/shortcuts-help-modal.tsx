@@ -1,6 +1,7 @@
 import { UIKbd, UIModal } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { formatShortcut, isMacPlatform, STUDIO_SHORTCUTS, type StudioShortcutGroup } from '@/utils/hotkeys';
+import styles from './shortcuts-help-modal.module.css';
 
 export interface ShortcutsHelpModalProps {
   open: boolean;
@@ -30,37 +31,17 @@ export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
       width={460}
       title={t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts')}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 4 }}>
+      <div className={styles.container}>
         {GROUPS.map((group) => {
           const items = STUDIO_SHORTCUTS.filter((s) => s.group === group.key);
           return (
             <section key={group.key}>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 500,
-                  letterSpacing: '0.06em',
-                  textTransform: 'uppercase',
-                  color: 'var(--text-tertiary)',
-                  marginBottom: 8,
-                }}
-              >
-                {groupLabels[group.key]}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <div className={styles.groupLabel}>{groupLabels[group.key]}</div>
+              <div className={styles.list}>
                 {items.map((item, idx) => (
                   <div
                     key={item.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      padding: '7px 0',
-                      borderTop: idx > 0 ? '1px solid var(--border-hairline, var(--border-primary))' : undefined,
-                      fontSize: 13,
-                      color: 'var(--text-primary)',
-                    }}
+                    className={idx > 0 ? `${styles.row} ${styles.rowDivider}` : styles.row}
                   >
                     <span>{t(`shell.shortcuts.items.${item.id}`, undefined, item.label)}</span>
                     <UIKbd size="sm" isMac={mac}>
@@ -73,7 +54,7 @@ export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
           );
         })}
 
-        <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>
+        <p className={styles.notice}>
           {t(
             'shell.shortcuts.pauseNotice',
             undefined,

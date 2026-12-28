@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { useData, useMutateData, useNotification, usePluginI18n, useTheme, useAsyncAction, UICard, UIButton, UIEmptyState, UISkeleton, UIAlert, UITag, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
+import styles from './CommitFilesTab.module.css';
 
 const Text = UITypographyText;
 
@@ -79,8 +80,8 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
 
   if (files.length === 0) {
     return (
-      <UICard style={{ textAlign: 'center', padding: '48px 0' }}>
-        <UIIcon name="FileOutlined" style={{ fontSize: 48, color: semantic.disabled, display: 'block', marginBottom: 16 }} />
+      <UICard className={styles.emptyCard}>
+        <UIIcon name="FileOutlined" className={styles.emptyIcon} style={{ color: semantic.disabled }} />
         <Text type="secondary">{t('files.noFiles', undefined, 'No files changed')}</Text>
       </UICard>
     );
@@ -111,16 +112,16 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
   return (
     <div>
       {/* Toolbar */}
-      <UICard size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: '8px 14px' } }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <div style={{ display: 'flex', gap: '6px 10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
-            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+      <UICard size="small" className={styles.toolbarCard} styles={{ body: { padding: '8px 14px' } }}>
+        <div className={styles.toolbarRow}>
+          <div className={styles.toolbarMeta}>
+            <Text type="secondary" className={styles.countText}>
               {t('files.changedCount', { count: files.length }, '{count, plural, one {# file changed} other {# files changed}}')}
             </Text>
-            <span style={{ fontSize: 13, color: semantic.textTertiary }}>&middot;</span>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className={styles.dotSeparator} style={{ color: semantic.textTertiary }}>&middot;</span>
+            <div className={styles.tagGroup}>
               {groups.map((g) => (
-                <UITag key={g.key} color={g.tagColor} style={{ margin: 0 }}>{g.label}: {g.files.length}</UITag>
+                <UITag key={g.key} color={g.tagColor} className={styles.zeroMargin}>{g.label}: {g.files.length}</UITag>
               ))}
             </div>
           </div>
@@ -138,7 +139,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
           variant="info"
           closable
           onClose={() => setOverallSummary(null)}
-          style={{ marginBottom: 16, whiteSpace: 'pre-wrap' }}
+          className={styles.overallAlert}
           icon={<UIIcon name="RobotOutlined" />}
         />
       )}
@@ -148,13 +149,14 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
         const isCollapsed = collapsedGroups.has(group.key);
 
         return (
-          <div key={group.key} style={{ marginBottom: 16 }}>
+          <div key={group.key} className={styles.groupContainer}>
             {/* Group header */}
             <div
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer', borderBottom: `2px solid ${group.color}`, marginBottom: 4 }}
+              className={styles.groupHeader}
+              style={{ borderBottom: `2px solid ${group.color}` }}
               onClick={() => setCollapsedGroups(toggle(collapsedGroups, group.key))}
             >
-              <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isCollapsed ? undefined : 'rotate(90deg)', transition: 'transform var(--motion-normal) var(--ease-out)' }} />
+              <UIIcon name="RightOutlined" className={styles.groupArrow} style={{ color: semantic.disabled, transform: isCollapsed ? undefined : 'rotate(90deg)' }} />
               <UIIcon name={group.iconName} style={{ color: group.color }} />
               <Text strong>{group.label}</Text>
               <UIBadge count={group.files.length} style={{ backgroundColor: group.color }} size="small" />
@@ -169,13 +171,14 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
               return (
                 <div key={file.path}>
                   <div
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', cursor: 'pointer', borderBottom: `1px solid ${semantic.borderPrimary}` }}
+                    className={styles.fileRow}
+                    style={{ borderBottom: `1px solid ${semantic.borderPrimary}` }}
                     onClick={() => setExpandedFiles(toggle(expandedFiles, file.path))}
                   >
-                    <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform var(--motion-normal) var(--ease-out)' }} />
-                    <UIIcon name="FileOutlined" style={{ fontSize: 13, color: semantic.disabled }} />
-                    <Text style={{ flex: 1, fontFamily: 'monospace', fontSize: 13 }} ellipsis>{file.path}</Text>
-                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                    <UIIcon name="RightOutlined" className={styles.groupArrow} style={{ color: semantic.disabled, transform: isExpanded ? 'rotate(90deg)' : undefined }} />
+                    <UIIcon name="FileOutlined" className={styles.fileIcon} style={{ color: semantic.disabled }} />
+                    <Text className={styles.filePath} ellipsis>{file.path}</Text>
+                    <div className={styles.fileActions} onClick={(e) => e.stopPropagation()}>
                       <UIButton
                         variant="text"
                         size="small"
@@ -205,7 +208,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                           variant="success"
                           closable
                           onClose={() => setFileSummaries((prev) => { const n = { ...prev }; delete n[file.path]; return n; })}
-                          style={{ margin: '8px 12px', whiteSpace: 'pre-wrap' }}
+                          className={styles.fileSummaryAlert}
                           icon={<UIIcon name="RobotOutlined" />}
                         />
                       )}
@@ -240,22 +243,16 @@ function FileDiff({
     '/v1/plugins/commit/diff', { params: { scope, file }, enabled: !!scope && !!file },
   );
 
-  if (isLoading) {return <div style={{ padding: 16 }}><UISkeleton active lines={8} /></div>;}
-  if (!diffData?.diff) {return <div style={{ padding: 16 }}><Text type="secondary">{t('files.noDiff', undefined, 'No changes to display')}</Text></div>;}
+  if (isLoading) {return <div className={styles.diffContainer}><UISkeleton active lines={8} /></div>;}
+  if (!diffData?.diff) {return <div className={styles.diffContainer}><Text type="secondary">{t('files.noDiff', undefined, 'No changes to display')}</Text></div>;}
 
   const isNew = status === 'untracked' || status === 'added';
 
   if (isNew) {
     return (
-      <div style={{ padding: 16 }}>
-        <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>{t('files.newFileContent', undefined, 'New file content')}</Text>
-        <pre style={{
-          margin: 0, maxHeight: 700, overflow: 'auto',
-          fontFamily: 'Monaco, Menlo, monospace', fontSize: 12, lineHeight: 1.5,
-          padding: 12, borderRadius: 8,
-          background: 'var(--bg-tertiary)', border: '1px solid var(--border-primary)',
-          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        }}>
+      <div className={styles.diffContainer}>
+        <Text type="secondary" className={styles.newFileLabel}>{t('files.newFileContent', undefined, 'New file content')}</Text>
+        <pre className={styles.newFilePre}>
           {diffData.diff}
         </pre>
       </div>
@@ -263,7 +260,7 @@ function FileDiff({
   }
 
   return (
-    <div style={{ padding: 16 }}>
+    <div className={styles.diffContainer}>
       <UIDiffViewer diff={diffData.diff} maxHeight={700} />
     </div>
   );

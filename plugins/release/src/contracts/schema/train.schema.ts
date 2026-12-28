@@ -270,6 +270,9 @@ export const ReleaseTrainCheckpointSchema = z.object({
 });
 export type ReleaseTrainCheckpoint = z.infer<typeof ReleaseTrainCheckpointSchema>;
 
+export const RollbackConfirmationStatusSchema = z.enum(['confirmed', 'partial', 'unconfirmed']);
+export type RollbackConfirmationStatus = z.infer<typeof RollbackConfirmationStatusSchema>;
+
 export const ReleaseTrainRollbackReceiptSchema = z.object({
   schema: z.literal(TRAIN_ROLLBACK_SCHEMA),
   receiptId: z.string().min(1),
@@ -286,6 +289,7 @@ export const ReleaseTrainRollbackReceiptSchema = z.object({
       restored: z.boolean(),
     }),
   ),
+  confirmationStatus: RollbackConfirmationStatusSchema.optional(),
   preservedImmutableVersions: z.array(
     z.object({
       track: TrainTrackKindSchema,

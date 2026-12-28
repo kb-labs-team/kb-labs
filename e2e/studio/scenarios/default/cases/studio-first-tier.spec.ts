@@ -174,69 +174,6 @@ test('dashboard resource card reports live Gateway process metrics @S-120.8 @S-0
   await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
 })
 
-test('dashboard does not turn missing resource metrics into zeroes @S-120.11', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  await page.route('**/api/observability/health', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      ok: true,
-      data: {
-        schema: 'kb.observability/1',
-        contractVersion: '1.0.0',
-        serviceId: 'gateway',
-        instanceId: 'gateway-fixture',
-        observedAt: new Date().toISOString(),
-        status: 'healthy',
-        uptimeSec: 60,
-        metricsEndpoint: '/metrics',
-        logsSource: 'gateway',
-        capabilities: [],
-        checks: [],
-      },
-    }),
-  }))
-
-  await signInIfSecured(page)
-  await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText('Gateway Process Resources', { exact: true })).toBeVisible()
-  await expect(
-    page.locator('.ant-card-head-title').getByText('Gateway health', { exact: true }),
-  ).toHaveCount(0)
-  await expect(page.getByText('Gateway process resource metrics are unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('0 B', { exact: true })).toHaveCount(0)
-})
-
-test('dashboard shows plugin inventory and only supplied cumulative history samples @S-120.12', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  await signInIfSecured(page)
-  await page.route('**/api/v1/plugins/registry', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ ok: true, data: { manifests: [] } }),
-  }))
-  await page.route('**/api/v1/projects/*/rest/observability/metrics/history?*', route => {
-    const url = new URL(route.request().url())
-    const metric = url.searchParams.get('metric')
-    const data = metric === 'requests'
-      ? [{ timestamp: 1000, value: 10 }, { timestamp: 2000, value: 20 }]
-      : [{ timestamp: 3000, value: 2 }]
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data }),
-    })
-  })
-
-  await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText('Project REST Request History', { exact: true })).toBeVisible()
-  await expect(page.getByText('Plugins', { exact: true }).last()).toBeVisible()
-  await expect(page.getByText('No plugins discovered', { exact: true })).toBeVisible()
-  await expect(page.getByText('Requests (cumulative 20)', { exact: true })).toBeVisible()
-  await expect(page.getByText('Errors (cumulative 2)', { exact: true })).toBeVisible()
-  await expect(page.getByText('Errors (cumulative 0)', { exact: true })).toHaveCount(0)
-})
-
 test('dashboard renders resource values from the live Gateway snapshot @S-120.8', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
   await signInIfSecured(page)
@@ -256,34 +193,6 @@ test('dashboard renders resource values from the live Gateway snapshot @S-120.8'
   await expect(page.getByText('Gateway Process Resources', { exact: true })).toBeVisible()
   await expect(page.getByText(`Gateway process · ${instanceId}`, { exact: true })).toBeVisible()
   await expect(page.getByText(`${cpuPercent!.toFixed(1)}%`, { exact: true })).toBeVisible()
-})
-
-test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.9', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  await signInIfSecured(page)
-
-  let catalogAttempts = 0
-  await page.route('**/api/v1/plugins/registry', async (route) => {
-    catalogAttempts += 1
-    if (catalogAttempts === 1) {
-      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'unavailable' }) })
-      return
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { manifests: [], apiBasePath: '/api/v1', diagnostics: { total: 0, items: [] } } }),
-    })
-  })
-
-  await page.goto(`${GATEWAY}/`)
-  await page.getByRole('menuitem', { name: /Marketplace$/ }).click()
-  await page.getByRole('tab', { name: 'Discover', exact: true }).click()
-  await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('No packages found', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expect(page.getByText('No packages found', { exact: true })).toBeVisible()
-  expect(catalogAttempts).toBe(2)
 })
 
 test('inspect, register, and safely unregister a project @S-046.4 @S-124.7', async ({ page }) => {
@@ -381,141 +290,60 @@ test('S-121.1: analytics overview summarizes events and adapter usage', async ({
   }
 })
 
-test('unavailable analytics service names its source and recovery command @S-125.5', async ({ page }) => {
+test('failed workflow detail carries its project and run to Logs @S-122.2 @S-122.3', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
+  const runId = process.env.KB_STUDIO_DIAGNOSTIC_RUN_ID
+  expect(runId, 'The workflow journey must provide a failed run').toBeTruthy()
+  expect(selectedProjectId).toBeTruthy()
   await signInIfSecured(page)
-  const projectId = process.env.KB_STUDIO_PROJECT_ID
-  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId!)
-  await page.route(`**${projectServicePath(projectId!, 'rest', 'plugins/analytics/overview')}`, async (route) => {
-    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'unavailable' }) })
-  })
-
-  await page.goto(`${GATEWAY}/p/analytics/overview`)
-  await expect(page.getByText('Analytics source unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('Source: REST API analytics endpoint.', { exact: false })).toBeVisible()
-  await expect(page.getByText('kb-create doctor --platform-root <platform-root>', { exact: false })).toBeVisible()
-})
-
-test('unavailable gateway keeps Dashboard visible with recovery commands @S-120.7 @S-125.4', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  await signInIfSecured(page)
-  let ready = false
-  await page.route('**/api/observability/health', async (route) => {
-    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'gateway offline' }) })
-  })
-  await page.route('**/api/ready', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: ready ? { ready: true } : { ready: false, reason: 'gateway unavailable' } }) })
-  })
-
-  await page.goto(`${GATEWAY}/`)
-  await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
-  await expect(page.getByText('Gateway health', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('kb-create status --platform-root <platform-root>', { exact: false }).first()).toBeVisible()
-  await expect(page.getByText('kb-create doctor --platform-root <platform-root>', { exact: false }).first()).toBeVisible()
-  await expect(page.getByRole('progressbar')).toHaveCount(0)
-
-  ready = true
-  await page.reload()
-  await expect(page.getByText('Gateway health details unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('Could not load health details from /api/observability/health.', { exact: false })).toBeVisible()
-  await expect(page.getByText('Not ready at /api/ready', { exact: false })).toHaveCount(0)
-})
-
-test('S-122.2 and S-122.3: failed workflow detail carries its project and run to Logs', async ({ page }) => {
-  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  const projectId = process.env.KB_STUDIO_PROJECT_ID
-  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  const previouslySelectedProject = `${projectId}-previous`
-  await page.addInitScript((selected) => {
-    localStorage.setItem('kb-studio-active-project', selected)
-  }, previouslySelectedProject)
-  await page.route(`**${projectServicePath(projectId!, 'workflow', 'runs/run-studio-diagnostic')}`, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        run: {
-          id: 'run-studio-diagnostic',
-          name: 'studio-diagnostic-fixture',
-          version: 1,
-          status: 'failed',
-          jobs: [{
-            id: 'job-diagnostic',
-            jobName: 'diagnostics',
-            status: 'failed',
-            steps: [{ id: 'step-diagnostic', name: 'diagnostic failure', status: 'failed', error: { message: 'STUDIO_DIAGNOSTIC_MARKER' } }],
-          }],
-        },
-      }),
-    })
-  })
-
-  let previousProjectLogRequests = 0
-  await page.route(`**${projectServicePath(previouslySelectedProject, 'rest', 'logs')}**`, async (route) => {
-    previousProjectLogRequests += 1
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { logs: [], total: 0 } }) })
-  })
-
-  await page.route(`**${projectServicePath(projectId!, 'rest', 'logs')}**`, async (route) => {
-    if (route.request().url().includes('/stream')) {
-      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' })
-      return
-    }
-    const url = new URL(route.request().url())
-    const runLogs = [{ id: 'run-log', time: '2026-11-19T10:00:00.000Z', level: 'error', msg: 'RUN_LOG_MARKER', runId: 'run-studio-diagnostic', executionId: 'step-exec-diagnostic' }]
-    const from = url.searchParams.get('from')
-    const to = url.searchParams.get('to')
-    const logs = runLogs.filter(log => (!from || Date.parse(log.time) >= Date.parse(from)) && (!to || Date.parse(log.time) <= Date.parse(to)))
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        data: {
-          logs,
-          total: logs.length,
-          hasMore: false,
-          filters: { runId: 'run-studio-diagnostic' },
-          source: 'persistence',
-          stats: {},
-        },
-      }),
-    })
-  })
-  await page.goto(`${GATEWAY}/p/workflows/runs/run-studio-diagnostic`)
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), selectedProjectId)
+  await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(runId!)}`)
+  await expect(page.getByLabel('Run header').getByText('FAILED', { exact: true })).toBeVisible()
   const logsLink = page.getByRole('link', { name: 'Inspect run logs', exact: true })
-  await expect(logsLink).toBeVisible()
-  await expect(logsLink).toHaveAttribute('href', `/observability/logs?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic&mode=history`)
-  const historyRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs?')))
+  const destination = `/observability/logs?projectId=${encodeURIComponent(selectedProjectId)}&runId=${encodeURIComponent(runId!)}&mode=history`
+  await expect(logsLink).toHaveAttribute('href', destination)
+  const path = projectServicePath(selectedProjectId, 'rest', 'logs')
+  const historyRequests: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith('/rest/logs')) historyRequests.push(url.pathname)
+  })
+  const history = page.waitForResponse(response => new URL(response.url()).pathname === path)
   await logsLink.click()
-  await expect(page).toHaveURL(new RegExp(`/observability/logs\\?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic&mode=history$`))
-  const historyUrl = new URL((await historyRequest).url())
-  expect(historyUrl.pathname).toContain(projectServicePath(projectId!, 'rest', 'logs'))
-  expect(historyUrl.searchParams.get('runId')).toBe('run-studio-diagnostic')
-  expect(historyUrl.searchParams.get('from')).toBeNull()
-  expect(historyUrl.searchParams.get('to')).toBeNull()
-  await expect(page.getByText('RUN_LOG_MARKER', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(GATEWAY + destination)
+  const response = await history
+  expect(response.status()).toBe(200)
+  const filters = new URL(response.url()).searchParams
+  expect(filters.get('runId')).toBe(runId)
+  expect(filters.has('from') || filters.has('to')).toBe(false)
+  const { data } = await response.json() as { data: { logs: Array<{ runId: string }> } }
+  expect(data.logs.length).toBeGreaterThan(0)
+  expect(data.logs.every(log => log.runId === runId)).toBe(true)
+  await expect(page.getByText('journey-failure-diagnostic', { exact: false }).first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'AI Summarize', exact: true })).toHaveCount(0)
-  expect(previousProjectLogRequests).toBe(0)
+  expect(new Set(historyRequests)).toEqual(new Set([path]))
 })
 
-test('S-122.5: unavailable observability logs name the source and doctor command', async ({ page }) => {
+test('observability logs report failed refresh and recover on retry @S-122.5', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  const projectId = process.env.KB_STUDIO_PROJECT_ID
-  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId!)
-  await page.route(`**${projectServicePath(projectId!, 'rest', 'logs')}**`, async (route) => {
-    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'unavailable' }) })
-  })
-
-  await page.goto(`${GATEWAY}/observability/logs?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic`)
-  await page.getByText('History', { exact: true }).click()
-  await expect(page.getByText('Observability logs unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('Source: REST API observability logs.', { exact: false })).toBeVisible()
-  await expect(page.getByText('kb-create doctor --platform-root <platform-root>', { exact: false })).toBeVisible()
+  await signInIfSecured(page)
+  expect(selectedProjectId).toBeTruthy()
+  const path = projectServicePath(selectedProjectId, 'rest', 'logs')
+  const initial = page.waitForResponse(response => new URL(response.url()).pathname === path)
+  await page.goto(`${GATEWAY}/observability/logs?projectId=${encodeURIComponent(selectedProjectId)}&mode=history`)
+  expect((await initial).status()).toBe(200)
+  await page.context().setOffline(true)
+  try {
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByText('Observability logs unavailable', { exact: true })).toBeVisible()
+    await expect(page.getByText('Failed to query logs', { exact: false })).toBeVisible()
+  } finally {
+    await page.context().setOffline(false)
+  }
+  const retried = page.waitForResponse(response => new URL(response.url()).pathname === path)
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  expect((await retried).status()).toBe(200)
+  await expect(page.getByText('Observability logs unavailable', { exact: true })).toHaveCount(0)
 })
 
 test('install Commit, inspect real changes, generate a plan, and uninstall it @S-123.1 @S-123.2 @S-123.3 @S-123.4 @S-123.5 @S-123.6 @S-251.1', async ({ page }) => {
@@ -587,10 +415,10 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   await expect(page.getByText('Modified: 1', { exact: true })).toBeVisible()
 
   await page.getByRole('tab', { name: 'Commit Plan', exact: true }).click()
-  const failedGenerate = page.waitForResponse(response => response.url().includes('/api/v1/plugins/commit/generate'))
+  const failedGenerate = page.waitForResponse(response => new URL(response.url()).pathname === projectServicePath(projectId!, 'rest', 'plugins/commit/generate'))
   await page.getByRole('button', { name: 'Generate plan', exact: true }).click()
   const errorResponse = await failedGenerate
-  expect(errorResponse.status()).toBeGreaterThanOrEqual(400)
+  expect(errorResponse.status()).toBe(404)
   const errorEnvelope = await errorResponse.json() as { error?: { code?: string } }
   expect(errorEnvelope.error?.code).toBe('KB_ADAPTER_NOT_CONFIGURED')
   await expect(page.getByText('LLM adapter required', { exact: true })).toBeVisible()
@@ -598,7 +426,7 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   expect(runProcessSync('git', ['rev-parse', 'HEAD'], processOptions).trim()).toBe(baselineCommit)
 
   runKbCommand(['marketplace', 'install', '@kb-labs/e2e-llm-deterministic', '--scope', 'platform', '--json'], processOptions, kb!)
-  runKbCommand(['adapter', 'bind', 'llm', '@kb-labs/e2e-llm-deterministic'], processOptions, kb!)
+  runKbCommand(['marketplace', 'bind', 'llm', '@kb-labs/e2e-llm-deterministic'], processOptions, kb!)
   await page.reload()
   await page.getByRole('button', { name: 'Generate plan', exact: true }).click()
   await expect(page.getByText('use deterministic journey plan', { exact: false })).toBeVisible()

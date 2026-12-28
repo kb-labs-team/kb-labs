@@ -182,6 +182,8 @@ export type {
   ExecResult,
   ExecOptions,
   EventsAPI,
+  PublishDomainEventInput,
+  PublishDomainEventResult,
   LifecycleAPI,
   CleanupFn,
 } from "./api.js";
@@ -324,7 +326,6 @@ export type {
   JobHandlerDecl,
   JobsConfig,
   CronDecl,
-  JobDecl,
   SetupSpec,
   ErrorSpec,
   PluginRbacDefaultGrant,
@@ -332,7 +333,38 @@ export type {
   PluginRbacConfig,
   ManifestRbacValidationResult,
   HandlerWorkspaceMode,
+  EventJsonValue,
+  EventPayloadSchema,
+  PluginEventSampleVariant,
+  PluginEventGranularity,
+  PluginEventDeprecation,
+  PluginEventExport,
 } from "./manifest.js";
+export {
+  RESERVED_PLATFORM_EVENT_PREFIXES,
+  RESERVED_SYSTEM_EVENT_PREFIXES,
+  BUILTIN_PLUGIN_NAMESPACE_OWNERS,
+  EVENT_TYPE_PATTERN,
+  MAX_EVENT_TYPE_LENGTH,
+  MAX_EVENT_DECLARATIONS_PER_PLUGIN,
+  MAX_EVENT_PAYLOAD_BYTES,
+  MAX_EVENT_SCHEMA_BYTES,
+  MAX_EVENT_SAMPLE_BYTES,
+  MAX_EVENT_REQUEST_KEY_LENGTH,
+  derivePluginEventNamespace,
+  validateEventType,
+  matchesEventTopic,
+  isReservedEventNamespace,
+  isReservedSystemEventType,
+  isNamespaceOwnedByPlugin,
+  isEventPublishPermitted,
+  validatePluginEventExports,
+} from "./events-policy.js";
+export type {
+  EventTypeValidationResult,
+  EventPublishPermissionOptions,
+  PluginEventValidationIssue,
+} from "./events-policy.js";
 export { normalizeServiceCommandInput } from './service-command-invocation.js';
 export type { ServiceCommandInputSources, ServiceCommandInputResult } from './service-command-invocation.js';
 export {
@@ -406,3 +438,14 @@ export * from './catalog.js';
 export { mergeOpenAPISpecs } from './openapi-merge.js';
 export { captureProcessIdentity, captureProcessIdentitySync, isProcessIdentityAlive, isProcessIdentity, sameProcessIdentity } from './process-identity.js';
 export type { ProcessIdentity } from './process-identity.js';
+
+// Pure UIKit REST response data contracts (shared by @kb-labs/sdk and @kb-labs/studio-ui-kit)
+export type {
+  TableRow,
+  TableData,
+  SelectOptionItem,
+  SelectData,
+  MetricData,
+  ListItem,
+  ListData,
+} from './ui-data-contracts.js';

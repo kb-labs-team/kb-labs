@@ -41,10 +41,12 @@ export const inlineCodeStyle: React.CSSProperties = {
 
 export function SettingsPanel({
   children,
+  className,
   style,
 }: {
   children: React.ReactNode;
+  className?: string;
   style?: React.CSSProperties;
 }) {
-  return <section style={{ ...settingsPanelStyle, ...style }}>{children}</section>;
+  return <section className={className} style={{ ...settingsPanelStyle, ...style }}>{children}</section>;
 }

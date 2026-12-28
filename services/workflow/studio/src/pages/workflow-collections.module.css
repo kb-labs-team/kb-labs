@@ -306,3 +306,49 @@
   min-width: 140px;
   max-width: 220px;
 }
+
+.runIdLink {
+  cursor: pointer;
+  color: var(--color-link);
+  font-family: var(--font-mono, monospace);
+  white-space: nowrap;
+}
+
+.headerActionsRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.defIdWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sectionHeadingSm {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sectionHeadingInline {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inputNameGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.metaDivider {
+  width: 1px;
+  height: 14px;
+  background: var(--border-hairline, var(--border-primary));
+}

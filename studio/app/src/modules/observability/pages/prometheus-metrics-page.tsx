@@ -14,6 +14,7 @@ import {
   UIStatusMark,
   type UIStatusMarkTone,
   UITabs,
+  UITable,
   useChartColors,
 } from '@kb-labs/studio-ui-kit';
 import {
@@ -851,50 +852,79 @@ export function PrometheusMetricsPage() {
           </div>
         ) : (
           <div className={styles.tableWrap}>
-            <table className={styles.flatTable}>
-              <thead>
-                <tr>
-                  <th>{t('observability.metrics.colPlugin', undefined, 'Plugin')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colRequests', undefined, 'Requests')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colErrors', undefined, 'Errors')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colErrorRate', undefined, 'Error rate')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colAvgLatency', undefined, 'Avg latency')}</th>
-                  <th className={styles.num} />
-                </tr>
-              </thead>
-              <tbody>
-                {data.perPlugin.map((record) => {
-                  const rate = record.requests > 0 ? (record.errors / record.requests) * 100 : 0;
-                  return (
-                    <tr key={record.pluginId}>
-                      <td className={`${styles.mono} ${styles.noBreakId}`}>{record.pluginId}</td>
-                      <td className={styles.num}>{record.requests.toLocaleString()}</td>
-                      <td className={`${styles.num} ${record.errors > 0 ? styles.toneError : ''}`}>
-                        {record.errors.toLocaleString()}
-                      </td>
-                      <td className={`${styles.num} ${rate > 5 ? styles.toneError : record.errors > 0 ? styles.toneWarning : ''}`}>
+            <UITable
+              className={styles.flatTable}
+              size="small"
+              pagination={false}
+              rowKey="pluginId"
+              dataSource={data.perPlugin}
+              columns={[
+                {
+                  key: 'pluginId',
+                  title: t('observability.metrics.colPlugin', undefined, 'Plugin'),
+                  dataIndex: 'pluginId',
+                  render: (value: string) => <span className={`${styles.mono} ${styles.noBreakId}`}>{value}</span>,
+                },
+                {
+                  key: 'requests',
+                  title: t('observability.metrics.colRequests', undefined, 'Requests'),
+                  dataIndex: 'requests',
+                  align: 'right',
+                  render: (value: number) => <span className={styles.num}>{value.toLocaleString()}</span>,
+                },
+                {
+                  key: 'errors',
+                  title: t('observability.metrics.colErrors', undefined, 'Errors'),
+                  dataIndex: 'errors',
+                  align: 'right',
+                  render: (value: number) => (
+                    <span className={`${styles.num} ${value > 0 ? styles.toneError : ''}`}>
+                      {value.toLocaleString()}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'errorRate',
+                  title: t('observability.metrics.colErrorRate', undefined, 'Error rate'),
+                  align: 'right',
+                  render: (_: unknown, record: (typeof data.perPlugin)[number]) => {
+                    const rate = record.requests > 0 ? (record.errors / record.requests) * 100 : 0;
+                    return (
+                      <span className={`${styles.num} ${rate > 5 ? styles.toneError : record.errors > 0 ? styles.toneWarning : ''}`}>
                         {record.errors > 0 && rate < 0.1 ? '<0.1%' : `${rate.toFixed(1)}%`}
-                      </td>
-                      <td className={styles.num}>{formatMsLocalized(record.latency?.average)}</td>
-                      <td className={styles.num}>
-                        <UIButton
-                          size="small"
-                          variant="text"
-                          onClick={() =>
-                            openLogs({
-                              plugin: record.pluginId,
-                              ...(record.errors > 0 ? { level: 'error,fatal' } : {}),
-                            })
-                          }
-                        >
-                          {t('observability.metrics.logsArrow', undefined, 'Logs →')}
-                        </UIButton>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </span>
+                    );
+                  },
+                },
+                {
+                  key: 'avgLatency',
+                  title: t('observability.metrics.colAvgLatency', undefined, 'Avg latency'),
+                  align: 'right',
+                  render: (_: unknown, record: (typeof data.perPlugin)[number]) => (
+                    <span className={styles.num}>{formatMsLocalized(record.latency?.average)}</span>
+                  ),
+                },
+                {
+                  key: 'actions',
+                  title: '',
+                  align: 'right',
+                  render: (_: unknown, record: (typeof data.perPlugin)[number]) => (
+                    <UIButton
+                      size="small"
+                      variant="text"
+                      onClick={() =>
+                        openLogs({
+                          plugin: record.pluginId,
+                          ...(record.errors > 0 ? { level: 'error,fatal' } : {}),
+                        })
+                      }
+                    >
+                      {t('observability.metrics.logsArrow', undefined, 'Logs →')}
+                    </UIButton>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </section>
@@ -919,40 +949,66 @@ export function PrometheusMetricsPage() {
           </div>
         ) : (
           <div className={styles.tableWrap}>
-            <table className={styles.flatTable}>
-              <thead>
-                <tr>
-                  <th>{t('observability.metrics.colOperation', undefined, 'Operation')}</th>
-                  <th>{t('observability.metrics.colSource', undefined, 'Source')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colRequests', undefined, 'Requests')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colErrors', undefined, 'Errors')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colAvgLatency', undefined, 'Avg latency')}</th>
-                  <th className={styles.num} />
-                </tr>
-              </thead>
-              <tbody>
-                {operations.slice(0, 20).map((row) => (
-                  <tr key={row.key}>
-                    <td className={styles.mono}>{row.operation}</td>
-                    <td><span className={styles.sourcePill}>{row.source}</span></td>
-                    <td className={styles.num}>{row.count.toLocaleString()}</td>
-                    <td className={`${styles.num} ${row.errors > 0 ? styles.toneError : ''}`}>
-                      {row.errors.toLocaleString()}
-                    </td>
-                    <td className={styles.num}>{formatMsLocalized(row.avgDurationMs)}</td>
-                    <td className={styles.num}>
-                      <UIButton
-                        size="small"
-                        variant="text"
-                        onClick={() => openLogs({ search: cleanOperationForSearch(row.operation) })}
-                      >
-                        {t('observability.metrics.logsArrow', undefined, 'Logs →')}
-                      </UIButton>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <UITable
+              className={styles.flatTable}
+              size="small"
+              pagination={false}
+              rowKey="key"
+              dataSource={operations.slice(0, 20)}
+              columns={[
+                {
+                  key: 'operation',
+                  title: t('observability.metrics.colOperation', undefined, 'Operation'),
+                  dataIndex: 'operation',
+                  render: (value: string) => <span className={styles.mono}>{value}</span>,
+                },
+                {
+                  key: 'source',
+                  title: t('observability.metrics.colSource', undefined, 'Source'),
+                  dataIndex: 'source',
+                  render: (value: string) => <span className={styles.sourcePill}>{value}</span>,
+                },
+                {
+                  key: 'count',
+                  title: t('observability.metrics.colRequests', undefined, 'Requests'),
+                  dataIndex: 'count',
+                  align: 'right',
+                  render: (value: number) => <span className={styles.num}>{value.toLocaleString()}</span>,
+                },
+                {
+                  key: 'errors',
+                  title: t('observability.metrics.colErrors', undefined, 'Errors'),
+                  dataIndex: 'errors',
+                  align: 'right',
+                  render: (value: number) => (
+                    <span className={`${styles.num} ${value > 0 ? styles.toneError : ''}`}>
+                      {value.toLocaleString()}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'avgDurationMs',
+                  title: t('observability.metrics.colAvgLatency', undefined, 'Avg latency'),
+                  dataIndex: 'avgDurationMs',
+                  align: 'right',
+                  render: (value: number) => <span className={styles.num}>{formatMsLocalized(value)}</span>,
+                },
+                {
+                  key: 'actions',
+                  title: '',
+                  align: 'right',
+                  render: (_: unknown, row: (typeof operations)[number]) => (
+                    <UIButton
+                      size="small"
+                      variant="text"
+                      onClick={() => openLogs({ search: cleanOperationForSearch(row.operation) })}
+                    >
+                      {t('observability.metrics.logsArrow', undefined, 'Logs →')}
+                    </UIButton>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </section>
@@ -1019,26 +1075,43 @@ export function PrometheusMetricsPage() {
             <h2 className={styles.surfaceTitle}>{t('observability.metrics.perTenantMetrics', undefined, 'Per-Tenant Metrics')}</h2>
           </div>
           <div className={styles.tableWrap}>
-            <table className={styles.flatTable}>
-              <thead>
-                <tr>
-                  <th>{t('observability.metrics.colTenant', undefined, 'Tenant')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colRequests', undefined, 'Requests')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colErrors', undefined, 'Errors')}</th>
-                  <th className={styles.num}>{t('observability.metrics.colAvgLatency', undefined, 'Avg latency')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.perTenant.map((item) => (
-                  <tr key={item.tenantId}>
-                    <td className={styles.mono}>{item.tenantId}</td>
-                    <td className={styles.num}>{item.requests.toLocaleString()}</td>
-                    <td className={styles.num}>{item.errors.toLocaleString()}</td>
-                    <td className={styles.num}>{formatMsLocalized(item.latency?.average)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <UITable
+              className={styles.flatTable}
+              size="small"
+              pagination={false}
+              rowKey="tenantId"
+              dataSource={data.perTenant}
+              columns={[
+                {
+                  key: 'tenantId',
+                  title: t('observability.metrics.colTenant', undefined, 'Tenant'),
+                  dataIndex: 'tenantId',
+                  render: (value: string) => <span className={styles.mono}>{value}</span>,
+                },
+                {
+                  key: 'requests',
+                  title: t('observability.metrics.colRequests', undefined, 'Requests'),
+                  dataIndex: 'requests',
+                  align: 'right',
+                  render: (value: number) => <span className={styles.num}>{value.toLocaleString()}</span>,
+                },
+                {
+                  key: 'errors',
+                  title: t('observability.metrics.colErrors', undefined, 'Errors'),
+                  dataIndex: 'errors',
+                  align: 'right',
+                  render: (value: number) => <span className={styles.num}>{value.toLocaleString()}</span>,
+                },
+                {
+                  key: 'avgLatency',
+                  title: t('observability.metrics.colAvgLatency', undefined, 'Avg latency'),
+                  align: 'right',
+                  render: (_: unknown, item: NonNullable<typeof data.perTenant>[number]) => (
+                    <span className={styles.num}>{formatMsLocalized(item.latency?.average)}</span>
+                  ),
+                },
+              ]}
+            />
           </div>
         </section>
       )}

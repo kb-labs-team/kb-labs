@@ -27,6 +27,7 @@ import type {
   SaveChangelogRequest,
   SaveChangelogResponse,
 } from '../../../contracts/index.js';
+import styles from './ChangelogStep.module.css';
 
 interface ChangelogStepProps {
   selectedScope: string;
@@ -150,7 +151,7 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
             >
               {t('changelog.generate', undefined, 'Generate Changelog')}
             </UIButton>
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.emptyHint}>
               {useLLM
                 ? t('changelog.hint.ai', undefined, 'AI will analyze git commits and generate a detailed changelog')
                 : t('changelog.hint.simple', undefined, 'Generate a simple changelog from package versions')}
@@ -214,14 +215,14 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
           placeholder={t('changelog.editorPlaceholder', undefined, 'Write your changelog in Markdown...')}
         />
       ) : (
-        <div style={{ maxHeight: 500, overflow: 'auto' }}>
+        <div className={styles.previewContainer}>
           <UIMarkdownViewer content={markdown} />
         </div>
       )}
 
       {hasUnsavedChanges && (
-        <div style={{ marginTop: 16, textAlign: 'center' }}>
-          <UITypographyText type="warning" style={{ fontSize: 12 }}>
+        <div className={styles.unsavedNotice}>
+          <UITypographyText type="warning" className={styles.unsavedText}>
             {t('changelog.saveToProceed', undefined, 'Save changelog to proceed to the next step')}
           </UITypographyText>
         </div>

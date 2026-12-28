@@ -18,3 +18,8 @@ Optional trailing task tag: [TASK-123].
 ## Reference
 
 <!-- Plan, issue, ADR, or KB Labs Studio workflow run reference. -->
+
+## Assurance Card
+
+<!-- kb-labs-assurance-card -->
+<!-- Optional: populated automatically by KB Labs Assurance workflow (do not paste raw test logs). -->

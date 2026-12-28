@@ -175,6 +175,13 @@ export async function setup({
     pluginIds: plugins.map((p) => `${p.id}@${p.version}`),
   });
 
+  const isSecuredMode = isWorkflowSecuredMode();
+  if (isSecuredMode && !platform.documentDatabase) {
+    throw new Error(
+      "Workflow daemon cannot start in secured mode without platform.documentDatabase.",
+    );
+  }
+
   bootstrapLogger.info("Creating WorkflowEngine");
   const secretProvider = createDefaultSecretProvider();
   const activityService = await createConfiguredActivityService(platform.documentDatabase, platform.config);
@@ -315,7 +322,6 @@ export async function setup({
   });
 
   bootstrapLogger.info("Creating HTTP server");
-  const isSecuredMode = isWorkflowSecuredMode();
   const rbacDeps = (isSecuredMode || Boolean(process.env.GATEWAY_INTERNAL_SECRET)) && platform.documentDatabase
     ? createWorkflowDaemonRbacDeps(platform.documentDatabase, platform.eventBus, {
         localMode: !isSecuredMode,

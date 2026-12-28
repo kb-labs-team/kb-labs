@@ -217,6 +217,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: AdminR
         ],
       } },
     },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     const denied = authorize(request, reply);
     if (denied) { return denied; }
@@ -241,6 +242,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: AdminR
         required: ['schema', 'ts', 'count', 'routes'],
       } },
     },
+    config: { authScope: 'organization' },
   }, async (request, reply) => {
     const denied = authorize(request, reply);
     if (denied) { return denied; }

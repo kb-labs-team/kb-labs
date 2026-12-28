@@ -1,36 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock clickup-core before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  getTaskComments: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error {
-    constructor(public override message: string, public status: number, public code: string) {
-      super(message);
-    }
-  },
-}));
-
-import { requireApiKey, getTaskComments } from '../../../src/core/index.js';
 import taskCommentListCommand from '../../../src/commands/task-comment-list.js';
-import { mockComment } from '../helpers/fixtures.js';
+import type { ClickUpComment } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
 
-const mockComments = [
-  { ...mockComment, id: 'comment-1', comment_text: 'First comment' },
-  { ...mockComment, id: 'comment-2', comment_text: 'Second comment', date: '1700001000000' },
-];
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:task comments list', () => {
   it('TCL-01: lists comments and renders chain', async () => {
-    vi.mocked(getTaskComments).mockResolvedValue(mockComments);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskCommentListCommand.execute(
       ctx,
@@ -38,12 +28,15 @@ describe('clickup:task comments list', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
+    expect(server.requests[0]).toMatchObject({
+      method: 'GET',
+      pathname: '/api/v2/task/task-001/comment',
+      authorization: 'test-api-key',
+    });
   });
 
   it('TCL-02: --json outputs slim comments array', async () => {
-    vi.mocked(getTaskComments).mockResolvedValue(mockComments);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskCommentListCommand.execute(
       ctx,
@@ -60,9 +53,7 @@ describe('clickup:task comments list', () => {
   });
 
   it('TCL-02b: --json --full outputs raw comments array', async () => {
-    vi.mocked(getTaskComments).mockResolvedValue(mockComments);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskCommentListCommand.execute(
       ctx,
@@ -70,13 +61,13 @@ describe('clickup:task comments list', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    const raw = (result as typeof mockComments)[0]!;
+    const raw = (result as ClickUpComment[])[0]!;
     expect(typeof raw.user).toBe('object');
     expect(raw.resolved).toBeDefined();
   });
 
   it('TCL-03: empty comments prints info message', async () => {
-    vi.mocked(getTaskComments).mockResolvedValue([]);
+    server.respondWith(() => ({ body: { comments: [] } }));
 
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
@@ -90,7 +81,7 @@ describe('clickup:task comments list', () => {
   });
 
   it('TCL-04: missing taskId returns exitCode 1', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskCommentListCommand.execute(
       ctx,
@@ -99,12 +90,13 @@ describe('clickup:task comments list', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('TCL-05: core error returns exitCode 1', async () => {
-    vi.mocked(getTaskComments).mockRejectedValue(new Error('Unauthorized'));
+  it('TCL-05: API error returns exitCode 1', async () => {
+    server.failNext(401, 'Unauthorized', 'OAUTH_019');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await taskCommentListCommand.execute(
       ctx,

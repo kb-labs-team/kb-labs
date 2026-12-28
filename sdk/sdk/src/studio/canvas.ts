@@ -1,1 +1,1 @@
-export * from '@kb-labs/studio-ui-kit/canvas';
+export * from '@kb-labs/studio-sdk/canvas';

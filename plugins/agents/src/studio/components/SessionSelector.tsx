@@ -5,6 +5,7 @@
 import React from 'react';
 import { useData, usePluginI18n, UIDropdown, UIButton, UITypographyText, UISpin, UITooltip, UIIcon, useUITheme } from '@kb-labs/sdk/studio';
 import type { AgentSessionInfo } from '../../contracts/index.js';
+import styles from './SessionSelector.module.css';
 
 interface SessionSelectorProps {
   currentSessionId: string | null;
@@ -54,11 +55,11 @@ export function SessionSelector({
     : sessions.map((session) => ({
         key: session.id,
         label: (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minWidth: 220 }}>
-            <UITypographyText ellipsis style={{ maxWidth: 190 }}>
+          <div className={styles.menuRow}>
+            <UITypographyText ellipsis className={styles.sessionTitle}>
               {session.name || session.task || untitled}
             </UITypographyText>
-            <UITypographyText type="secondary" style={{ fontSize: 11, flexShrink: 0 }}>
+            <UITypographyText type="secondary" className={styles.timeText}>
               {formatRelativeTime(session.lastActivityAt, t, locale)}
             </UITypographyText>
           </div>
@@ -67,13 +68,12 @@ export function SessionSelector({
       }));
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+    <div className={styles.root}>
       <UIDropdown menu={{ items }} trigger={['click']} placement="bottomRight">
-        <UIButton variant="default" size="small" shape="round"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 220 }}>
-          <UIIcon name="HistoryOutlined" style={{ fontSize: 12, color: token.colorTextTertiary, flexShrink: 0 }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-          <UIIcon name="DownOutlined" style={{ fontSize: 9, color: token.colorTextTertiary, flexShrink: 0 }} />
+        <UIButton variant="default" size="small" shape="round" className={styles.trigger}>
+          <UIIcon name="HistoryOutlined" className={styles.historyIcon} style={{ color: token.colorTextTertiary }} />
+          <span className={styles.triggerLabel}>{label}</span>
+          <UIIcon name="DownOutlined" className={styles.downIcon} style={{ color: token.colorTextTertiary }} />
         </UIButton>
       </UIDropdown>
 
@@ -83,7 +83,7 @@ export function SessionSelector({
           shape="circle"
           size="small"
           variant="primary"
-          icon={<UIIcon name="PlusOutlined" style={{ fontSize: 12 }} />}
+          icon={<UIIcon name="PlusOutlined" className={styles.plusIcon} />}
           onClick={onNewChat}
         />
       </UITooltip>

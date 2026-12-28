@@ -10,6 +10,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { TrendAnalysis, TaskTrend, TaskTrendChangelog } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
+import styles from './TrendsTab.module.css';
 
 type AntToken = ReturnType<typeof useTheme>['antdToken'];
 
@@ -235,7 +236,7 @@ export function TrendsTab() {
                     <div key={task} style={{ marginBottom: token.marginXXS }}>
                       <span style={{ fontWeight: 500 }}>{task}:</span>
                       {entry.newFailures.length > 0 && (
-                        <span style={{ marginLeft: 8 }}>
+                        <span className={styles.changeGroup}>
                           <UITag variant="error" style={{ fontSize: token.fontSizeSM }}>
                             {t('trends.newTag', { count: entry.newFailures.length }, `+${entry.newFailures.length} new`)}
                           </UITag>
@@ -245,7 +246,7 @@ export function TrendsTab() {
                         </span>
                       )}
                       {entry.fixed.length > 0 && (
-                        <span style={{ marginLeft: 8 }}>
+                        <span className={styles.changeGroup}>
                           <UITag variant="success" style={{ fontSize: token.fontSizeSM }}>
                             {t('trends.fixedTag', { count: entry.fixed.length }, `-${entry.fixed.length} fixed`)}
                           </UITag>

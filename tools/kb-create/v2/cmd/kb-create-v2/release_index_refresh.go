@@ -148,11 +148,29 @@ func refreshSavedReleaseIndex(indexPath, binarySource string, selector contracts
 	if actualSum != expectedSum {
 		return catalog.Catalog{}, fmt.Errorf("release-index.json checksum mismatch for %s: expected %s, got %s", tag, expectedSum, actualSum)
 	}
+	signature, _, err := artifacts.FetchURLWithFallback(client, winningTagBase+"/release-index.json.sig", fallbackBaseURL)
+	if err != nil {
+		return catalog.Catalog{}, fmt.Errorf("fetch release-index.json signature: %w", err)
+	}
+	if err := catalog.VerifyIndexSignature(indexBytes, signature); err != nil {
+		return catalog.Catalog{}, err
+	}
 	decoded, err := catalog.Decode(indexBytes)
 	if err != nil {
 		return catalog.Catalog{}, fmt.Errorf("verify refreshed release-index.json for %s: %w", tag, err)
 	}
+	sigPath := indexPath + ".sig"
+	prevSig, prevSigErr := os.ReadFile(sigPath)
+	hadPrevSig := prevSigErr == nil
+	if err := writeFileAtomically(sigPath, signature, 0o600); err != nil {
+		return catalog.Catalog{}, fmt.Errorf("save release index signature: %w", err)
+	}
 	if err := writeFileAtomically(indexPath, indexBytes, 0o600); err != nil {
+		if hadPrevSig {
+			_ = writeFileAtomically(sigPath, prevSig, 0o600)
+		} else {
+			_ = os.Remove(sigPath)
+		}
 		return catalog.Catalog{}, fmt.Errorf("save refreshed release-index.json: %w", err)
 	}
 	return decoded, nil

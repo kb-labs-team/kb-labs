@@ -1,5 +1,5 @@
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UICard, UIIcon, UILineChart } from '@kb-labs/studio-ui-kit';
+import { UIBox, UICard, UIIcon, UILineChart, UIText } from '@kb-labs/studio-ui-kit';
 import { useHealthStatus } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 
@@ -52,9 +52,11 @@ export function DashboardRequestsWidget() {
       {chartData.length > 0 ? (
         <UILineChart {...config} />
       ) : (
-        <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-tertiary)' }}>
-          {t('dashboard.topOperations.empty', undefined, 'No operation data available')}
-        </div>
+        <UIBox p={10} style={{ textAlign: 'center' }}>
+          <UIText color="tertiary">
+            {t('dashboard.topOperations.empty', undefined, 'No operation data available')}
+          </UIText>
+        </UIBox>
       )}
     </UICard>
   );

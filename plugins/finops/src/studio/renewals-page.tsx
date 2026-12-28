@@ -27,6 +27,7 @@ import {
   type RenewalItemView,
   type RenewalsSummary,
 } from './types';
+import styles from './renewals-page.module.css';
 
 export default function RenewalsPage() {
   const { t } = usePluginI18n('@kb-labs/finops');
@@ -119,7 +120,7 @@ export default function RenewalsPage() {
         description={t('renewals.subtitle', undefined, 'Recurring VPS, domain, cloud, AI, and SaaS payments with local payment history.')}
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className={styles.pageStack}>
         <UIFilterBar
           search={
             <UIInput
@@ -156,15 +157,15 @@ export default function RenewalsPage() {
             scroll={{ x: 'max-content' }}
             pagination={false}
             mobileCardRender={(item) => (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>{item.name}</span>
+              <div className={styles.mobileCard}>
+                <div className={styles.mobileHeader}>
+                  <span className={styles.mobileTitle}>{item.name}</span>
                   <UITag color={statusTagColor(item.status)}>{statusLabel(item)}</UITag>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                <div className={styles.mobileMeta}>
                   {formatMoney(item.amount, item.currency)} / {item.cycle} · {item.nextDueDate} ({formatDueDelta(item.daysUntilDue, t)})
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className={styles.mobileActions}>
                   <UIButton variant="default" size="small" onClick={() => openMarkPaid(item)}>
                     {t('common.markPaid', undefined, 'Mark paid')}
                   </UIButton>
@@ -177,8 +178,8 @@ export default function RenewalsPage() {
                 key: 'name',
                 render: (_, item) => (
                   <div>
-                    <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{item.name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                    <div className={styles.primaryCell}>{item.name}</div>
+                    <div className={styles.secondaryCell}>
                       {[item.provider, item.paymentHint].filter(Boolean).join(' · ') || item.id}
                     </div>
                   </div>
@@ -194,9 +195,9 @@ export default function RenewalsPage() {
                 key: 'cost',
                 align: 'right',
                 render: (_, item) => (
-                  <div style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{formatMoney(item.amount, item.currency)}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  <div className={styles.tabular}>
+                    <div className={styles.primaryCell}>{formatMoney(item.amount, item.currency)}</div>
+                    <div className={styles.secondaryCell}>
                       {formatMoney(item.monthlyBaseAmount, data.baseCurrency)}/mo
                     </div>
                   </div>
@@ -208,7 +209,7 @@ export default function RenewalsPage() {
                 render: (_, item) => (
                   <div>
                     <div>{item.cycle}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                    <div className={styles.secondaryCell}>
                       {item.autoRenew
                         ? t('renewals.autoRenew', undefined, 'Auto-renew')
                         : t('renewals.manualRenew', undefined, 'Manual')}
@@ -220,9 +221,9 @@ export default function RenewalsPage() {
                 title: t('renewals.colDue', undefined, 'Next due'),
                 key: 'due',
                 render: (_, item) => (
-                  <div style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    <div style={{ color: 'var(--text-primary)' }}>{item.nextDueDate}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatDueDelta(item.daysUntilDue, t)}</div>
+                  <div className={styles.tabular}>
+                    <div className={styles.primaryCell}>{item.nextDueDate}</div>
+                    <div className={styles.dueSub}>{formatDueDelta(item.daysUntilDue, t)}</div>
                   </div>
                 ),
               },
@@ -236,7 +237,7 @@ export default function RenewalsPage() {
                 key: 'actions',
                 align: 'right',
                 render: (_, item) => (
-                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                  <div className={styles.inlineActions}>
                     {item.billingUrl && (
                       <UIButton variant="text" size="small" onClick={() => window.open(item.billingUrl, '_blank', 'noopener,noreferrer')}>
                         {t('common.openBilling', undefined, 'Billing')}
@@ -252,47 +253,33 @@ export default function RenewalsPage() {
           />
         )}
 
-        <section
-          style={{
-            border: '1px solid var(--border-primary)',
-            borderRadius: 10,
-            background: 'var(--bg-secondary)',
-            padding: '12px 16px',
-          }}
-        >
-          <h2 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+        <section className={styles.historySection}>
+          <h2 className={styles.historyHeading}>
             {t('renewals.historyTitle', undefined, 'Recent payments')}
           </h2>
           {data.recentPayments.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            <div className={styles.historyEmpty}>
               {t('renewals.historyEmpty', undefined, 'No payments recorded yet.')}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <div className={styles.historyList}>
               {data.recentPayments.slice(0, 10).map((record, idx) => (
                 <div
                   key={record.id ?? `${record.itemId}-${record.paidAt}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '8px 0',
-                    borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)',
-                    fontSize: 12,
-                  }}
+                  className={styles.historyRow}
+                  style={{ borderTop: idx === 0 ? 0 : '1px solid var(--border-primary)' }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{record.itemId}</span>
-                    <span style={{ color: 'var(--text-tertiary)', marginLeft: 8 }}>
+                  <div className={styles.historyMain}>
+                    <span className={styles.historyItemId}>{record.itemId}</span>
+                    <span className={styles.historyDates}>
                       {record.previousDueDate} → {record.nextDueDate}
                     </span>
                     {record.note && (
-                      <span style={{ color: 'var(--text-secondary)', marginLeft: 8 }}>· {record.note}</span>
+                      <span className={styles.historyNote}>· {record.note}</span>
                     )}
                   </div>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                    <span style={{ color: 'var(--text-primary)' }}>{formatMoney(record.amount, record.currency)}</span>
+                  <div className={styles.historyRight}>
+                    <span className={styles.historyAmount}>{formatMoney(record.amount, record.currency)}</span>
                     <UITimestamp value={record.paidAt} mode="compact" />
                   </div>
                 </div>
@@ -315,7 +302,7 @@ export default function RenewalsPage() {
         }}
         onOk={() => void paidAction.run()}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className={styles.modalFields}>
           <UIField
             label={`${t('renewals.amountLabel', undefined, 'Amount paid')} (${activeItem?.currency ?? 'USD'})`}
             htmlFor="finops-paid-amount"

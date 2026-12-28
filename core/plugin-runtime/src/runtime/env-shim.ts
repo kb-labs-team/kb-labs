@@ -4,6 +4,7 @@
 
 import { matchesPermissionPattern } from '@kb-labs/plugin-contracts';
 import type { PermissionSpec, EnvShim } from '@kb-labs/plugin-contracts';
+import { isPlatformSecretEnvKey, isSensitiveHostEnvKey } from '../sandbox/sanitize-env.js';
 
 /**
  * Environment variables that are always allowed (safe)
@@ -26,6 +27,8 @@ export interface CreateEnvShimOptions {
  * Create a sandboxed env access function
  *
  * Non-whitelisted vars return undefined (no error thrown).
+ * Platform secrets are never exposed; sensitive host credentials are blocked
+ * from wildcard grants (e.g. `*` or `OPENAI_*`).
  */
 export function createEnvShim(options: CreateEnvShimOptions): EnvShim {
   const { permissions, environment } = options;
@@ -37,11 +40,22 @@ export function createEnvShim(options: CreateEnvShimOptions): EnvShim {
       return environment?.[key] ?? process.env[key];
     }
 
-    // Check whitelist patterns
-    const isAllowed = allowedPatterns.some(pattern => matchesPermissionPattern(key, pattern));
+    // Never expose platform secrets even when explicitly requested
+    if (isPlatformSecretEnvKey(key)) {
+      return undefined;
+    }
 
-    if (!isAllowed) {
+    // Check whitelist patterns
+    const matchingPatterns = allowedPatterns.filter(pattern => matchesPermissionPattern(key, pattern));
+
+    if (matchingPatterns.length === 0) {
       // Return undefined for non-allowed vars (no error)
+      return undefined;
+    }
+
+    // Block sensitive host credentials from wildcard grants
+    const hasExplicitGrant = matchingPatterns.some(pattern => !pattern.endsWith('*'));
+    if (!hasExplicitGrant && isSensitiveHostEnvKey(key)) {
       return undefined;
     }
 

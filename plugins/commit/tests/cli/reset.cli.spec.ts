@@ -1,59 +1,85 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../../src/core/index.js', () => ({
-  clearPlan: vi.fn(),
-  hasPlan: vi.fn(),
-}));
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return {
-    ...actual,
-    findRepoRoot: vi.fn().mockResolvedValue('/project'),
-  };
-});
-
-import { clearPlan, hasPlan } from '../../src/core/index.js';
-import { createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { simpleGit } from 'simple-git';
+import { createCapturedUI, createTestContext } from '@kb-labs/sdk/testing';
+import { hasPlan, savePlan } from '../../src/core/index.js';
+import type { CommitPlan } from '../../src/contracts/index.js';
 import resetCommand from '../../src/cli/commands/reset.js';
 
 interface ResetInput {
   scope?: string;
 }
 
-beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(hasPlan).mockResolvedValue(true);
-  vi.mocked(clearPlan).mockResolvedValue(undefined);
+const cleanups: Array<() => void> = [];
+let repo: string;
+
+async function initTempRepo(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'kb-commit-reset-cli-'));
+  const git = simpleGit(dir);
+  await git.init();
+  await git.addConfig('user.name', 'Test User');
+  await git.addConfig('user.email', 'test@example.com');
+  await writeFile(join(dir, 'README.md'), '# fixture\n');
+  await git.add('README.md');
+  await git.commit('chore: initial commit');
+  return dir;
+}
+
+function makePlan(repoRoot: string): CommitPlan {
+  return {
+    schemaVersion: '1.0',
+    createdAt: new Date().toISOString(),
+    repoRoot,
+    gitStatus: { staged: [], unstaged: [], untracked: ['a.ts'] },
+    commits: [
+      { id: 'c1', type: 'feat', message: 'add file', files: ['a.ts'], releaseHint: 'minor', breaking: false },
+    ],
+    metadata: { totalFiles: 1, totalCommits: 1, llmUsed: false, tokensUsed: 0, escalated: false },
+  };
+}
+
+function makeCtx(cwd: string) {
+  const { ui, captured } = createCapturedUI();
+  const { ctx, cleanup } = createTestContext({ ui, cwd, host: 'cli' });
+  cleanups.push(cleanup);
+  return { ctx, captured };
+}
+
+beforeEach(async () => {
+  repo = await initTempRepo();
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  await rm(repo, { recursive: true, force: true });
 });
 
 describe('commit:reset', () => {
-  it('RESET-01: clears existing plan and prints success', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+  it('RESET-01: clears existing plan on disk and prints success', async () => {
+    await savePlan(repo, makePlan(repo), 'root');
+    expect(await hasPlan(repo, 'root')).toBe(true);
 
+    const { ctx, captured } = makeCtx(repo);
     const result = await resetCommand.execute(ctx as never, {} as ResetInput);
 
     expect(result).toMatchObject({ success: true, message: 'Commit plan cleared successfully.' });
-    expect(clearPlan).toHaveBeenCalledOnce();
+    expect(await hasPlan(repo, 'root')).toBe(false);
     expect(captured.success.length).toBeGreaterThan(0);
   });
 
   it('RESET-02: no plan exits 0 with info message', async () => {
-    vi.mocked(hasPlan).mockResolvedValue(false);
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-
+    const { ctx, captured } = makeCtx(repo);
     const result = await resetCommand.execute(ctx as never, {} as ResetInput);
 
     expect(result).toMatchObject({ success: true, message: 'No commit plan to clear.' });
-    expect(clearPlan).not.toHaveBeenCalled();
     expect(captured.infos.length).toBeGreaterThan(0);
   });
 
-  it('RESET-03: --dry-run shows intent without clearing', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+  it('RESET-03: --dry-run shows intent without clearing plan', async () => {
+    await savePlan(repo, makePlan(repo), 'root');
+    const { ctx, captured } = makeCtx(repo);
 
     const result = await resetCommand.execute(ctx as never, {
       flags: { 'dry-run': true, scope: 'root' },
@@ -61,16 +87,18 @@ describe('commit:reset', () => {
     } as never);
 
     expect(result).toMatchObject({ summary: expect.stringContaining('Clear commit plan'), operations: expect.any(Array) });
-    expect(clearPlan).not.toHaveBeenCalled();
     expect(captured.infos[0]?.message).toContain('Dry-run');
+    expect(await hasPlan(repo, 'root')).toBe(true);
   });
 
-  it('RESET-04: scope is passed to clearPlan', async () => {
-    const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+  it('RESET-04: clears only the requested scope plan', async () => {
+    await savePlan(repo, makePlan(repo), 'root');
+    await savePlan(repo, makePlan(repo), 'backend');
 
+    const { ctx } = makeCtx(repo);
     await resetCommand.execute(ctx as never, { scope: 'backend' } as ResetInput);
 
-    expect(clearPlan).toHaveBeenCalledWith(expect.any(String), 'backend');
+    expect(await hasPlan(repo, 'backend')).toBe(false);
+    expect(await hasPlan(repo, 'root')).toBe(true);
   });
 });

@@ -1,0 +1,19 @@
+.previewHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.previewLabel {
+  font-size: 12px;
+}
+
+.markdownBox {
+  max-height: 460px;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  background: var(--bg-secondary);
+}

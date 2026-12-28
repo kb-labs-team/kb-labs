@@ -1,28 +1,18 @@
 import * as React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UICopyButton } from '@kb-labs/studio-ui-kit';
-import {
-  ArrowLeft,
-  Blocks,
-  Folder,
-  Home,
-  LayoutDashboard,
-  LineChart,
-  ScrollText,
-  Search,
-} from 'lucide-react';
+import { UIButton, UICopyButton, UIIcon } from '@kb-labs/studio-ui-kit';
 import { useOptionalCommandPalette } from '../providers/command-palette-provider';
 import { useAuth } from '../auth/auth-provider';
 import { getStudioAccess } from '../auth/studio-access';
 import styles from './not-found-page.module.css';
 
 const QUICK_DESTINATIONS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/projects', label: 'Projects', icon: Folder },
-  { to: '/marketplace', label: 'Marketplace', icon: Blocks },
-  { to: '/observability/prometheus-metrics', label: 'Metrics', icon: LineChart },
-  { to: '/observability/logs', label: 'Logs', icon: ScrollText },
+  { to: '/', label: 'Dashboard', icon: 'dashboard' },
+  { to: '/projects', label: 'Projects', icon: 'folder' },
+  { to: '/marketplace', label: 'Marketplace', icon: 'blocks' },
+  { to: '/observability/prometheus-metrics', label: 'Metrics', icon: 'line-chart' },
+  { to: '/observability/logs', label: 'Logs', icon: 'scroll-text' },
 ] as const;
 
 function getShortcutLabel(): string {
@@ -102,7 +92,7 @@ export function NotFoundPage() {
           {isPluginRoute && canViewMarketplace ? (
             <UIButton
               variant="primary"
-              icon={<Blocks size={14} />}
+              icon={<UIIcon name="blocks" size="sm" />}
               onClick={() => navigate('/marketplace')}
             >
               {t('shell.installPlugin', undefined, 'Install a plugin')}
@@ -110,14 +100,14 @@ export function NotFoundPage() {
           ) : (
             <UIButton
               variant="primary"
-              icon={<Home size={14} />}
+              icon={<UIIcon name="home" size="sm" />}
               onClick={() => navigate('/')}
             >
               {t('auth.notFound.goToDashboard', undefined, 'Go to Dashboard')}
             </UIButton>
           )}
           <UIButton
-            icon={<ArrowLeft size={14} />}
+            icon={<UIIcon name="arrow-left" size="sm" />}
             onClick={() => navigate(-1)}
           >
             {t('auth.notFound.goBack', undefined, 'Go back')}
@@ -126,7 +116,7 @@ export function NotFoundPage() {
             <UIButton
               className={styles.searchBtn}
               variant="text"
-              icon={<Search size={14} />}
+              icon={<UIIcon name="search" size="sm" />}
               onClick={() => commandPalette.open()}
             >
               {t('auth.notFound.search', undefined, 'Search')}
@@ -138,9 +128,9 @@ export function NotFoundPage() {
         <nav className={styles.destinations} aria-label={t('auth.notFound.quickNavigation', undefined, 'Quick navigation')}>
           <p className={styles.destinationsLabel}>{t('auth.notFound.jumpTo', undefined, 'Jump to')}</p>
           <div className={styles.destinationList}>
-            {destinations.map(({ to, label, icon: Icon }) => (
+            {destinations.map(({ to, label, icon }) => (
               <Link key={to} to={to} className={styles.destinationLink}>
-                <Icon size={14} aria-hidden="true" />
+                <UIIcon name={icon} size="sm" />
                 <span>{label}</span>
               </Link>
             ))}

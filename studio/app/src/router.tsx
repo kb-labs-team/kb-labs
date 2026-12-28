@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createBrowserRouter, matchPath, Navigate, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom';
-// Use real auth provider (ADR-0020); old providers/auth-provider kept for migration.
+// Real auth provider (ADR-0020).
 import { useAuth } from './auth/auth-provider';
 import { RequireAuth, RequirePermission } from './auth/guards';
 import { getStudioAccess } from './auth/studio-access';
@@ -68,6 +68,7 @@ import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
 import { useProjectContext } from './providers/project-context-provider';
 import { AVAILABLE_ICONS, KBPageLayout, PluginMonogram, type NavigationItem } from '@/components/ui';
 import { ShellBackProvider, useHostBridge, useLocale, useViewport } from '@kb-labs/studio-hooks';
+import { UIButton, UIIcon } from '@kb-labs/studio-ui-kit';
 import sidebarStyles from '@/components/ui/kb-sidebar.module.css';
 
 // Module routes
@@ -79,9 +80,7 @@ import { observabilityRoutes, observabilityNavigation } from './modules/observab
 import { OBSERVABILITY_PATHS } from './modules/observability/paths';
 import { adminNavigation } from './modules/admin/admin-navigation';
 import { buildSettingsNavigation } from './modules/settings/settings-navigation';
-import { Cpu, Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
-// authRoutes removed — the old fake role-select login was replaced by the real LoginPage above.
 
 // Helper function to render icon from available icons registry, falling back to a letter monogram
 function renderPluginIcon(iconName: string | undefined, label: string): React.ReactElement {
@@ -102,16 +101,16 @@ const settingsSection: NavigationItem = {
   ...settingsNavigation,
   path: undefined,
   children: [
-    { key: 'general', path: '/settings', label: 'General', icon: <Palette size={16} /> },
-    { key: 'navigation', path: '/settings/navigation', label: 'Navigation', icon: <ListTree size={16} /> },
+    { key: 'general', path: '/settings', label: 'General', icon: <UIIcon name="palette" size="base" /> },
+    { key: 'navigation', path: '/settings/navigation', label: 'Navigation', icon: <UIIcon name="list-tree" size="base" /> },
   ],
 };
 
 const systemNavigation: NavigationItem[] = [
   { key: 'home', label: 'Home', children: [
-    { ...dashboardNavigation, icon: <PanelsTopLeft size={16} /> },
-    { ...activityNavigationItem, icon: <Activity size={16} /> },
-    { ...projectsNavigation, icon: <Folder size={16} /> },
+    { ...dashboardNavigation, icon: <UIIcon name="panels-top-left" size="base" /> },
+    { ...activityNavigationItem, icon: <UIIcon name="activity" size="base" /> },
+    { ...projectsNavigation, icon: <UIIcon name="folder" size="base" /> },
   ] },
   observabilityNavigation,
   pluginsNavigation,
@@ -146,9 +145,9 @@ function LayoutContent() {
       key: 'home',
       label: t('nav.home', undefined, 'Home'),
       children: [
-        { ...dashboardNavigation, label: t('nav.dashboard', undefined, 'Dashboard'), icon: <PanelsTopLeft size={16} /> },
-        { ...activityNavigationItem, label: t('nav.activity', undefined, 'Activity'), icon: <Activity size={16} /> },
-        { ...projectsNavigation, label: t('nav.projects', undefined, 'Projects'), icon: <Folder size={16} /> },
+        { ...dashboardNavigation, label: t('nav.dashboard', undefined, 'Dashboard'), icon: <UIIcon name="panels-top-left" size="base" /> },
+        { ...activityNavigationItem, label: t('nav.activity', undefined, 'Activity'), icon: <UIIcon name="activity" size="base" /> },
+        { ...projectsNavigation, label: t('nav.projects', undefined, 'Projects'), icon: <UIIcon name="folder" size="base" /> },
       ],
     },
     {
@@ -297,7 +296,7 @@ function LayoutContent() {
             ...orderedSections.map((sec) => ({
               key: `move-${sec.id}`,
               label: BUILTIN_SECTION_LABELS.has(sec.id) ? t(`nav.sections.${sec.id}`, undefined, sec.label) : sec.label,
-              icon: sec.id === effectiveSection ? <Check size={14} strokeWidth={2} aria-hidden="true" /> : undefined,
+              icon: sec.id === effectiveSection ? <UIIcon name="check" size="sm" /> : undefined,
               onClick: () => setPlacement(sec.id),
             })),
             { type: 'divider' as const, key: 'move-divider' },
@@ -528,18 +527,18 @@ function LayoutContent() {
   const appsPanelFooter = (
     <>
       {access.canViewMarketplace && (
-        <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
-          <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
+        <UIButton variant="text" htmlType="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
+          <span className={sidebarStyles.panelLinkIcon}><UIIcon name="plus" size="sm" /></span>
           <span className={sidebarStyles.panelLinkLabel}>{t('shell.manageApps', undefined, 'Manage apps')}</span>
-        </button>
+        </UIButton>
       )}
       {hiddenAvailableCount > 0 && (
-        <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
-          <span className={sidebarStyles.panelLinkIcon}><EyeOff size={15} strokeWidth={1.6} aria-hidden="true" /></span>
+        <UIButton variant="text" htmlType="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
+          <span className={sidebarStyles.panelLinkIcon}><UIIcon name="eye-off" size="sm" /></span>
           <span className={sidebarStyles.panelLinkLabel}>
             {t('shell.hiddenAppsCount', { count: hiddenAvailableCount }, `Hidden apps (${hiddenAvailableCount})`)}
           </span>
-        </button>
+        </UIButton>
       )}
     </>
   );

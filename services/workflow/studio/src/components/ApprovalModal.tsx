@@ -3,6 +3,7 @@ import { useState } from 'react'
 import {
   UIModal, UIButton, UIAlert, UITypographyText, UITypographyParagraph, UITitle, UIInputTextArea } from '@kb-labs/sdk/studio';
 import type { StepRun } from '@kb-labs/workflow-contracts'
+import styles from './ApprovalModal.module.css'
 
 const Text = UITypographyText
 const Paragraph = UITypographyParagraph
@@ -57,18 +58,18 @@ export function ApprovalModal({
       footer={null}
     >
       {instructions && (
-        <Paragraph style={{ marginBottom: 16 }}>
+        <Paragraph className={styles.paragraph}>
           <Text type="secondary">{instructions}</Text>
         </Paragraph>
       )}
 
       {contextData && Object.keys(contextData).length > 0 ? (
-        <div style={{ marginBottom: 16 }}>
-          <Title level={5} style={{ marginBottom: 8 }}>{t('workflow.approval.context', undefined, 'Context')}</Title>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className={styles.section}>
+          <Title level={5} className={styles.sectionTitle}>{t('workflow.approval.context', undefined, 'Context')}</Title>
+          <div className={styles.contextList}>
             {Object.entries(contextData).map(([key, value]) => (
-              <div key={key} style={{ display: 'flex', gap: 8 }}>
-                <Text strong style={{ minWidth: 100, textTransform: 'capitalize' }}>
+              <div key={key} className={styles.contextRow}>
+                <Text strong className={styles.contextKey}>
                   {key.replace(/([A-Z])/g, ' $1').trim()}:
                 </Text>
                 <Text>{String(value ?? '—')}</Text>
@@ -77,8 +78,8 @@ export function ApprovalModal({
           </div>
         </div>
       ) : step && (
-        <div style={{ marginBottom: 16, padding: '10px 12px', borderRadius: 6, background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}>
-          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 2 }}>
+        <div className={styles.stepCard}>
+          <Text type="secondary" className={styles.stepLabel}>
             {t('workflow.approval.stepLabel', undefined, 'Approval step')}
           </Text>
           <Text strong>{step.spec?.summary ?? step.name}</Text>
@@ -89,13 +90,13 @@ export function ApprovalModal({
         <UIAlert
           variant="error"
           message={error.message}
-          style={{ marginBottom: 16 }}
+          className={styles.alert}
           showIcon
         />
       )}
 
-      <div style={{ marginBottom: 16 }}>
-        <Title level={5} style={{ marginBottom: 8 }}>{t('workflow.approval.commentLabel', undefined, 'Comment (optional)')}</Title>
+      <div className={styles.section}>
+        <Title level={5} className={styles.sectionTitle}>{t('workflow.approval.commentLabel', undefined, 'Comment (optional)')}</Title>
         <TextArea
           rows={3}
           placeholder={t('workflow.approval.commentPlaceholder', undefined, 'Add a comment for the record...')}
@@ -105,7 +106,7 @@ export function ApprovalModal({
         />
       </div>
 
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+      <div className={styles.actions}>
         <UIButton
           onClick={onClose}
           disabled={isLoading}

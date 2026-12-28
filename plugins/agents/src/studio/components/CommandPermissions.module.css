@@ -1,0 +1,46 @@
+.formRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.commandCol {
+  flex: 2 1 260px;
+  min-width: 0;
+}
+
+.cwdCol {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.hintText {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.emptyState {
+  padding: 24px 16px;
+}
+
+.itemBody {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.commandCode {
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.cwdWrap {
+  margin-top: 2px;
+}
+
+.cwdText {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}

@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/mail"
 	"os"
 	"os/signal"
 	"regexp"
 	"strings"
 	"syscall"
+	"unicode"
 
 	clikitcommand "github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
@@ -119,6 +121,38 @@ func sanitizeRecoveryToolOutput(raw string) string {
 	return strings.Join(outLines, "\n")
 }
 
+// Validate before root discovery, confirmation or reading password input.
+func (in doctorCommandInput) validateRecovery() *diag.Diag {
+	invalid := func(hint string) *diag.Diag {
+		return contracts.NewDiag(contracts.CodeInputRequired, "Invalid administrator recovery options.", hint, nil)
+	}
+	r := in.Recover
+	if in.Fix || in.InputFile != "" {
+		return invalid("Run --recover separately from --fix or --doctor-input.")
+	}
+	if r.Generate && r.PasswordStdin {
+		return invalid("Choose one password source, --generate or --password-stdin.")
+	}
+	if r.SelectOwner != "" && (r.Email != "" || r.PasswordStdin || r.Generate) {
+		return invalid("Use --select-owner without an email or password source.")
+	}
+	for _, arg := range []struct{ name, value string }{{"tenant", r.Tenant}, {"select-owner", r.SelectOwner}, {"email", r.Email}} {
+		if arg.value == "" && (in.Command == nil || !in.Command.Flags().Changed(arg.name)) {
+			continue
+		}
+		if arg.value == "" || strings.HasPrefix(arg.value, "-") || strings.IndexFunc(arg.value, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) >= 0 {
+			return invalid("Supply a non-empty value without whitespace or leading dashes for --" + arg.name + ".")
+		}
+	}
+	if r.Email != "" {
+		addr, err := mail.ParseAddress(r.Email)
+		if err != nil || addr.Address != r.Email {
+			return invalid("Supply a single administrator address with --email.")
+		}
+	}
+	return nil
+}
+
 func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
 	root, resolveDiag := resolvePlatformRoot(inv.PlatformRoot, inv.Executable)
 	if resolveDiag != nil {
@@ -128,6 +162,9 @@ func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
 	if strings.TrimSpace(inv.Recover.Email) == "" && strings.TrimSpace(inv.Recover.SelectOwner) == "" {
 		if email := resolveBootstrapAdminEmail(inv.PlatformRoot); email != "" {
 			inv.Recover.Email = email
+			if failure := inv.validateRecovery(); failure != nil {
+				return doctorRecoveryResult{}, failure
+			}
 		}
 	}
 	command := hostCommand{PlatformRoot: inv.PlatformRoot, Foreground: inv.Foreground, Executable: inv.Executable, Version: buildVersion}

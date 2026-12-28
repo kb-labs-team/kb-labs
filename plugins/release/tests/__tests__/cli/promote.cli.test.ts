@@ -1,10 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../../../src/core/index.js', () => ({
-  discoverCurrentPackages: vi.fn(),
-  resolvePublishTag: vi.fn((_config: unknown, channel: string) => (channel === 'canary' ? 'canary' : 'latest')),
-  resolvePublishRegistry: vi.fn(() => 'https://registry.npmjs.org'),
-}));
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -21,10 +15,6 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
   };
 });
 
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn().mockResolvedValue('/project'),
-}));
-
 vi.mock('../../../src/shared/publish-programmatic.js', () => ({
   publishPackagesProgrammatic: vi.fn(),
 }));
@@ -33,20 +23,22 @@ vi.mock('../../../src/shared/publish-with-otp.js', () => ({
   publishPackagesWithOTP: vi.fn(),
 }));
 
-import { discoverCurrentPackages } from '../../../src/core/index.js';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
 import { publishPackagesProgrammatic } from '../../../src/shared/publish-programmatic.js';
 import { publishPackagesWithOTP } from '../../../src/shared/publish-with-otp.js';
 import promoteCommand from '../../../src/cli/commands/promote.js';
+import { initTempGitRepo, type TempGitRepo } from '../helpers/fixture-helpers.js';
 
-const mockDiscovered = [
-  { name: '@kb-labs/sdk', currentVersion: '1.1.0', nextVersion: '1.1.0', path: '/project/sdk', gitRoot: '/project', bump: 'auto', isPublished: false },
-  { name: '@kb-labs/core', currentVersion: '2.1.0', nextVersion: '2.1.0', path: '/project/core', gitRoot: '/project', bump: 'auto', isPublished: false },
-];
+let repo: TempGitRepo;
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(discoverCurrentPackages).mockResolvedValue(mockDiscovered as never);
+  repo = initTempGitRepo('kb-promote-cli-', {
+    packages: [
+      { dir: 'packages/sdk', name: '@kb-labs/sdk', version: '1.1.0' },
+      { dir: 'packages/core', name: '@kb-labs/core', version: '2.1.0' },
+    ],
+  });
   vi.mocked(publishPackagesWithOTP).mockResolvedValue({
     results: [
       { name: '@kb-labs/sdk', version: '1.1.0', success: true },
@@ -60,26 +52,30 @@ beforeEach(() => {
   } as never);
 });
 
+afterEach(() => {
+  repo.cleanup();
+});
+
 describe('release:promote', () => {
   it('PR-01: promotes CURRENT on-disk versions — never re-bumps or replans', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await promoteCommand.execute(ctx as never, mockCLIInput({ flags: {} }));
 
     expect(result).not.toHaveProperty('result');
     expect(vi.mocked(publishPackagesWithOTP)).toHaveBeenCalledOnce();
-    const call = vi.mocked(publishPackagesWithOTP).mock.calls[0]![0] as { packages: Array<{ name: string; version: string }> };
-    // Promoted at currentVersion, not some recomputed nextVersion.
-    expect(call.packages).toEqual([
-      { name: '@kb-labs/sdk', version: '1.1.0', path: '/project/sdk' },
-      { name: '@kb-labs/core', version: '2.1.0', path: '/project/core' },
-    ]);
+    const call = vi.mocked(publishPackagesWithOTP).mock.calls[0]![0] as { packages: Array<{ name: string; version: string; path: string }> };
+    expect(call.packages).toEqual(expect.arrayContaining([
+      { name: '@kb-labs/sdk', version: '1.1.0', path: repo.packagePaths['@kb-labs/sdk'] },
+      { name: '@kb-labs/core', version: '2.1.0', path: repo.packagePaths['@kb-labs/core'] },
+    ]));
+    expect(call.packages).toHaveLength(2);
   });
 
   it('PR-02: defaults tag to resolvePublishTag(config, "stable") = latest', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     await promoteCommand.execute(ctx as never, mockCLIInput({ flags: {} }));
 
@@ -89,7 +85,7 @@ describe('release:promote', () => {
 
   it('PR-03: --tag overrides the config-resolved dist-tag', async () => {
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     await promoteCommand.execute(ctx as never, mockCLIInput({ flags: { tag: 'next' } }));
 
@@ -98,10 +94,11 @@ describe('release:promote', () => {
   });
 
   it('PR-04: no packages found — exitCode 1, publish never called', async () => {
-    vi.mocked(discoverCurrentPackages).mockResolvedValue([] as never);
+    repo.cleanup();
+    repo = initTempGitRepo('kb-promote-cli-empty-');
 
     const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await promoteCommand.execute(ctx as never, mockCLIInput({ flags: {} }));
 
@@ -111,8 +108,8 @@ describe('release:promote', () => {
   });
 
   it('PR-05: --json outputs promoted/failed summary', async () => {
-    const { ui, captured } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd: repo.root });
 
     const result = await promoteCommand.execute(ctx as never, mockCLIInput({ flags: { json: true } }));
 

@@ -1,0 +1,42 @@
+.empty {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  padding: 12px;
+}
+
+.blocked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  font-family: monospace;
+}
+
+.blockedHint {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--link);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.arrow {
+  font-size: 11px;
+  opacity: 0.6;
+}

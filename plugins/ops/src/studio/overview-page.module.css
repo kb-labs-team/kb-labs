@@ -1,0 +1,350 @@
+.headerDescription {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hostTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hostName {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.hostStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.uptimeText {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.systemdStrip {
+  border-top: 1px solid var(--border-primary);
+  margin-top: 14px;
+  padding-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+
+.systemdLabel {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-right: 2px;
+}
+
+.systemdUnit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.systemdName {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--text-primary);
+}
+
+.surfaceLink {
+  padding-inline: 0;
+  height: auto;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.workloadsHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 80px;
+  gap: 12px;
+  padding-bottom: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+
+.workloadsRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 80px;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-primary);
+  font-size: 13px;
+}
+
+.workloadIdentity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workloadName {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rootlessTag {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.rightMetric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.rightHeader {
+  text-align: right;
+}
+
+.chartSection {
+  border-top: 1px solid var(--border-primary);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.mutedHint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.sectionHeaderTight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.sectionTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.bucketStack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bucketSummaryRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bucketLabel {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.bucketUsage {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.bucketQuota {
+  color: var(--text-tertiary);
+}
+
+.bucketPct {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.zeroMargin {
+  margin: 0;
+}
+
+.bucketMeta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 18px;
+}
+
+.chartWrap {
+  margin-top: 4px;
+}
+
+.sectionRule {
+  border-top: 1px solid var(--border-primary);
+  margin: 16px 0;
+}
+
+.endpointRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 64px 48px;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-primary);
+  font-size: 13px;
+}
+
+.endpointIdentity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.endpointLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.endpointCode {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-align: right;
+}
+
+.endpointMetric {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.endpointTls {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.resolvedSeverity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.resolvedStatus {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.mobileEntity {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.incidentSummaryText {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.entityCell {
+  min-width: 0;
+}
+
+.entityName {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.entityScope {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.inspectButton {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+}
+
+.incidentSummaryLight {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.openedText {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.mutedInline {
+  color: var(--text-tertiary);
+}
+
+.drawerBadges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drawerEntity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.drawerMonoWrap {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.drawerMono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.drawerPreWrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -164,6 +164,58 @@
   gap: 8px;
 }
 
+.automationsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.automationsEmpty {
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.automationMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.automationEvent {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.connectWorkflowLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.connectWorkflowLink:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.08));
+}
+
 @media (max-width: 640px) {
   .row {
     flex-direction: column;
@@ -178,5 +230,10 @@
 
   .saveBarActions {
     justify-content: flex-end;
+  }
+
+  .connectWorkflowLink {
+    min-height: 44px;
+    width: 100%;
   }
 }

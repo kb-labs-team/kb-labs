@@ -91,3 +91,10 @@
     transition: none;
   }
 }
+
+.recoverLink {
+  margin-top: 16px;
+  margin-bottom: 0;
+  text-align: center;
+  font-size: 13px;
+}

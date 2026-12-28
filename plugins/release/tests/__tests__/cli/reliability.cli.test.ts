@@ -68,6 +68,9 @@ describe('release:reliability CLI command (S-465.2, S-465.3)', () => {
       mockCLIInput({ flags: { window: '30d', json: true } }),
     );
 
+    if (!('storageStatus' in human)) {
+      throw new Error('Command failed');
+    }
     expect(human.storageStatus).toBe('unavailable');
     expect(human.healthState).toBe('degraded');
     expect(human.metrics).toBeNull();
@@ -134,6 +137,9 @@ describe('release:reliability CLI command (S-465.2, S-465.3)', () => {
       mockCLIInput({ flags: { window: '30d', channel: 'stable', json: true } }),
     );
 
+    if (!('storageStatus' in res)) {
+      throw new Error('Command failed');
+    }
     expect(res.storageStatus).toBe('available');
     expect(res.healthState).toBe('insufficient-data');
     expect(res.sampleSize).toBe(2);

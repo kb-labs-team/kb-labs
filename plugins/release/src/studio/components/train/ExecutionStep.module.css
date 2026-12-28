@@ -1,0 +1,30 @@
+.metaSm {
+  font-size: 12px;
+}
+
+.mobileCard {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobileHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mobileCompactCard {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.mobileSubRow {
+  margin-top: 4px;
+}
+
+.modalIntro {
+  font-size: 13px;
+}

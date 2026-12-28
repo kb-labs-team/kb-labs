@@ -22,3 +22,4 @@
 @media (max-width: 720px) { .overview { grid-template-columns: minmax(0, 1fr); gap: 16px; } .timeline { max-height: 240px; overflow-y: auto; } }
 .stepResult + .stepResult { border-top: 1px solid var(--border-primary); margin-top: 18px; padding-top: 18px; }
 .timelineHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-bottom: 4px; flex-wrap: wrap; }
+.stepAlert { margin: 8px 0 16px; }

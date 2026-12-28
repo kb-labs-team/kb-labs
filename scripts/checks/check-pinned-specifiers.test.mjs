@@ -74,6 +74,73 @@ test('workspace package check rejects a dist-tag and wildcard dependency specifi
   }
 });
 
+test('workspace package check rejects link:, file:, and semver ranges on internal @kb-labs/* packages', async () => {
+  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'kb-pinned-internal-'));
+  try {
+    const packageDir = path.join(workspaceRoot, 'adapters', 'sample');
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(path.join(workspaceRoot, 'package.json'), JSON.stringify({ name: 'fixture-root' }));
+    await writeFile(path.join(packageDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/sample',
+      dependencies: {
+        '@kb-labs/core': '^2.0.0',
+        '@kb-labs/util': '~1.4.0',
+        '@kb-labs/ok': 'workspace:*',
+        'ext-link': 'link:../ext',
+        'ext-file': 'file:../ext',
+      },
+      devDependencies: {
+        '@kb-labs/devkit': '2.123.0',
+        '@kb-labs/linked': 'link:../../linked',
+      },
+      peerDependencies: {
+        '@kb-labs/sdk': '>=2.0.0',
+        '@kb-labs/filed': 'file:../../filed',
+      },
+    }));
+    const result = runCheck(workspaceRoot, [{ name: '@kb-labs/sample', dir: packageDir }]);
+
+    assert.equal(result.exitCode, 0, result.stderr);
+    const issues = result.result.issues;
+    assert.deepEqual(issues.map(({ message, fix }) => ({ message, fix })), [
+      {
+        message: 'package "@kb-labs/sample" field "dependencies": internal dependency "@kb-labs/core" must use "workspace:*", got "^2.0.0"',
+        fix: 'Use workspace:* for internal workspace dependencies.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "dependencies": internal dependency "@kb-labs/util" must use "workspace:*", got "~1.4.0"',
+        fix: 'Use workspace:* for internal workspace dependencies.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "dependencies": dependency "ext-link" uses forbidden local specifier "link:../ext"',
+        fix: 'Replace link:/file: with an explicit published version range that satisfies pnpm-lock.yaml.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "dependencies": dependency "ext-file" uses forbidden local specifier "file:../ext"',
+        fix: 'Replace link:/file: with an explicit published version range that satisfies pnpm-lock.yaml.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "devDependencies": internal dependency "@kb-labs/devkit" must use "workspace:*", got "2.123.0"',
+        fix: 'Use workspace:* for internal workspace dependencies.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "devDependencies": internal dependency "@kb-labs/linked" must use "workspace:*", got "link:../../linked"',
+        fix: 'Use workspace:* for internal workspace dependencies.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "peerDependencies": internal dependency "@kb-labs/sdk" must use "workspace:*", got ">=2.0.0"',
+        fix: 'Use workspace:* for internal workspace dependencies.',
+      },
+      {
+        message: 'package "@kb-labs/sample" field "peerDependencies": internal dependency "@kb-labs/filed" must use "workspace:*", got "file:../../filed"',
+        fix: 'Use workspace:* for internal workspace dependencies.',
+      },
+    ]);
+  } finally {
+    await rm(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
 function runCheck(workspaceRoot, packages) {
   return runExternalCheck(checker, [], {
     cwd: root,

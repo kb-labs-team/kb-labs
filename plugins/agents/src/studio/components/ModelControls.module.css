@@ -1,0 +1,15 @@
+.defaultRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.defaultLabel {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.defaultValue {
+  font-size: 13px;
+}

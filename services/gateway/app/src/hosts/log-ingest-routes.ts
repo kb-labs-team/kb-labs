@@ -395,7 +395,7 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
     '/hosts/:hostId/logs',
     {
       bodyLimit: HOST_LOG_INGEST_MAX_BODY_BYTES,
-      config: { ux: 'raw' },
+      config: { authScope: 'internal-service', ux: 'raw' },
       schema: {
         tags: ['Hosts'],
         summary: 'Ingest closed-schema lifecycle and verified execution logs from a host agent',
@@ -769,7 +769,7 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
   }>(
     '/hosts/:hostId/logs',
     {
-      config: { ux: 'raw' },
+      config: { authScope: 'organization', ux: 'raw' },
       schema: {
         tags: ['Hosts'],
         summary: 'Query structured logs for a specific execution node',
@@ -987,7 +987,7 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
   }>(
     '/hosts/:hostId/logs/stream',
     {
-      config: { ux: 'raw' },
+      config: { authScope: 'organization', ux: 'raw' },
       schema: {
         tags: ['Hosts'],
         summary: 'Stream live logs for a specific execution node over SSE',

@@ -330,7 +330,7 @@ export class PinoLoggerAdapter implements ILogger {
     while (this.pendingDeliveries.size > 0) {
       await Promise.all([...this.pendingDeliveries]);
     }
-    await new Promise<void>((resolve) => this.pino.flush(() => resolve()));
+    await new Promise<void>((resolve) => { this.pino.flush(() => resolve()); });
   }
 
   /**

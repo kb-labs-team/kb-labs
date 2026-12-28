@@ -11,7 +11,6 @@ import {
   resolvePlatformRoot,
   resolveProjectRoot,
   resolveRoots,
-  resolveWorkspaceRoot,
 } from '../root-resolver'
 
 function createDeclaredLauncherCheckout(): { checkout: string; moduleUrl: string } {
@@ -206,20 +205,6 @@ describe('resolveProjectRoot', () => {
 
     await expect(resolveProjectRoot({ startDir: project, env: { KB_HOME: path.join(tmpDir, 'empty-home') } }))
       .rejects.toMatchObject({ envelope: { code: 'KB_PROJECT_UNKNOWN' } })
-  })
-})
-
-describe('resolveWorkspaceRoot (deprecated alias)', () => {
-  it('behaves identically to resolveProjectRoot', async () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), 'kb-alias-home-'))
-    const project = mkdtempSync(path.join(os.tmpdir(), 'kb-alias-project-'))
-    await createProjectRegistry({ root: home }).add(project)
-    const options = { cwd: project, env: { KB_HOME: home } }
-    const legacy = await resolveWorkspaceRoot(options)
-    const current = await resolveProjectRoot(options)
-    expect(legacy).toEqual(current)
-    rmSync(home, { recursive: true, force: true })
-    rmSync(project, { recursive: true, force: true })
   })
 })
 

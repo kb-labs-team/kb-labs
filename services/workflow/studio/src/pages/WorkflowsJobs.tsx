@@ -18,6 +18,7 @@ import {
   UISpace,
   UIStatusMark,
   UITable,
+  UIText,
   UITypographyText,
   type UIKeyValueItem,
   type UIStatusMarkTone,
@@ -291,7 +292,7 @@ export default function WorkflowsJobs() {
         mobileBottomSheet
         title={selectedJob && selectedIdentity ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 14, fontWeight: 600 }}>{selectedIdentity.title}</span>
+            <UIText size="sm" weight="semibold">{selectedIdentity.title}</UIText>
             <UIStatusMark tone={statusTone(selectedJob.status)} label={translateStatus(selectedJob.status)} />
           </div>
         ) : undefined}

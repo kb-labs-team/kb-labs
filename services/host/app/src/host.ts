@@ -12,8 +12,10 @@
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
+import { join } from "node:path";
 import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import {
   loadEffectiveConfig,
@@ -1008,6 +1010,68 @@ export async function createHostConfig(
         verifyProjectRuntimeToken: (projectId, token) => manager.verifyRuntimeToken(projectId, token),
       });
 
+      const pluginEventLocalesCache = new Map<
+        string,
+        Record<string, Record<string, string>> | undefined
+      >();
+
+      function loadPluginEventLocales(
+        pluginRoot: string | undefined,
+        version: string | undefined,
+        localeIds: readonly string[] | undefined,
+      ): Record<string, Record<string, string>> | undefined {
+        if (!pluginRoot) {
+          return undefined;
+        }
+        const cacheKey = `${pluginRoot}:${version ?? ""}`;
+        if (pluginEventLocalesCache.has(cacheKey)) {
+          return pluginEventLocalesCache.get(cacheKey);
+        }
+        const candidates = localeIds && localeIds.length > 0 ? localeIds : ["en", "ru"];
+        const result: Record<string, Record<string, string>> = {};
+        for (const locale of candidates) {
+          const paths = [
+            join(pluginRoot, "locales", `${locale}.json`),
+            join(pluginRoot, "dist", "locales", `${locale}.json`),
+          ];
+          for (const filePath of paths) {
+            if (!existsSync(filePath)) {
+              continue;
+            }
+            try {
+              const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+              if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                continue;
+              }
+              const record = parsed as Record<string, unknown>;
+              const merged: Record<string, string> = {};
+              for (const [key, value] of Object.entries(record)) {
+                if (typeof value === "string") {
+                  merged[key] = value;
+                }
+              }
+              const ui = record.ui;
+              if (typeof ui === "object" && ui !== null && !Array.isArray(ui)) {
+                for (const [key, value] of Object.entries(ui as Record<string, unknown>)) {
+                  if (typeof value === "string") {
+                    merged[key] = value;
+                  }
+                }
+              }
+              if (Object.keys(merged).length > 0) {
+                result[locale] = merged;
+              }
+              break;
+            } catch {
+              continue;
+            }
+          }
+        }
+        const value = Object.keys(result).length > 0 ? result : undefined;
+        pluginEventLocalesCache.set(cacheKey, value);
+        return value;
+      }
+
       const stopGateway = await startGateway(
         { ...ctx, logger: ctx.logger.forComponent("gateway") },
         {
@@ -1039,6 +1103,25 @@ export async function createHostConfig(
               return undefined;
             }
           },
+          projectEventManifests: () =>
+            ctx.runtime.catalog.snapshot().manifests.map((entry) => {
+              const hasEvents = (entry.manifest.exports?.events?.length ?? 0) > 0;
+              const locales = hasEvents
+                ? loadPluginEventLocales(
+                    entry.pluginRoot,
+                    entry.manifest.version,
+                    entry.manifest.i18n?.locales,
+                  )
+                : undefined;
+              return {
+                id: entry.manifest.id ?? entry.pluginId,
+                displayName: entry.manifest.display?.name,
+                version: entry.manifest.version,
+                exports: entry.manifest.exports,
+                permissions: entry.manifest.permissions,
+                ...(locales ? { locales } : {}),
+              };
+            }),
           resolveProjectResidency: async (projectId) => {
             try {
               const found = await registry.getById(projectId);

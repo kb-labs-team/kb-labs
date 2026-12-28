@@ -1,0 +1,41 @@
+.versionText {
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.actionsRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.headerControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.searchInput {
+  width: 240px;
+}
+
+.alertGap {
+  margin-bottom: 16px;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobileCardTitle {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mobileCardVersion {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}

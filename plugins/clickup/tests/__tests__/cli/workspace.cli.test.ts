@@ -1,40 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock ../../../src/core/index.js before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  requireTeamId: vi.fn().mockReturnValue('team-123'),
-  getWorkspaceHierarchy: vi.fn(),
-  createFolder: vi.fn(),
-  updateFolder: vi.fn(),
-  deleteFolder: vi.fn(),
-  createListInFolder: vi.fn(),
-  createListInSpace: vi.fn(),
-  updateList: vi.fn(),
-  deleteList: vi.fn(),
-  getListTasks: vi.fn(),
-  getListStatuses: vi.fn(),
-  createSpace: vi.fn(),
-  updateSpace: vi.fn(),
-  deleteSpace: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error { status = 0; code = ''; },
-}));
-
-import { requireApiKey, requireTeamId, getWorkspaceHierarchy } from '../../../src/core/index.js';
 import workspaceCommand from '../../../src/commands/workspace.js';
-import { mockWorkspace } from '../helpers/fixtures.js';
+import type { ClickUpWorkspace } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
+
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
-  vi.mocked(requireTeamId).mockReturnValue('team-123');
+  server.reset();
 });
 
 describe('clickup:workspace', () => {
   it('W-01: shows workspace hierarchy — exitCode 0, info rendered', async () => {
-    vi.mocked(getWorkspaceHierarchy).mockResolvedValue(mockWorkspace);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await workspaceCommand.execute(
@@ -44,13 +29,20 @@ describe('clickup:workspace', () => {
 
     expect(result).not.toHaveProperty('ok');
     expect(captured.infos.length).toBeGreaterThan(0);
-    expect(vi.mocked(getWorkspaceHierarchy)).toHaveBeenCalledWith('test-api-key', 'team-123');
+    expect(server.requests.map((r) => `${r.method} ${r.pathname}`)).toEqual(
+      expect.arrayContaining([
+        'GET /api/v2/team',
+        'GET /api/v2/team/team-123/space',
+        'GET /api/v2/space/space-1/folder',
+        'GET /api/v2/space/space-1/list',
+        'GET /api/v2/folder/folder-1/list',
+      ]),
+    );
+    expect(server.requests.every((r) => r.authorization === 'test-api-key')).toBe(true);
   });
 
   it('W-02: --json outputs compact workspace object', async () => {
-    vi.mocked(getWorkspaceHierarchy).mockResolvedValue(mockWorkspace);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await workspaceCommand.execute(
       ctx,
@@ -58,15 +50,12 @@ describe('clickup:workspace', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(result).toMatchObject({ id: 'ws-1', name: 'My Workspace' });
-    // Compact format: spaces array should be present
-    expect((result as typeof mockWorkspace).spaces).toBeDefined();
+    expect(result).toMatchObject({ id: 'team-123', name: 'My Workspace' });
+    expect((result as ClickUpWorkspace).spaces).toBeDefined();
   });
 
   it('W-03: --json --full outputs full workspace object', async () => {
-    vi.mocked(getWorkspaceHierarchy).mockResolvedValue(mockWorkspace);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await workspaceCommand.execute(
       ctx,
@@ -74,14 +63,13 @@ describe('clickup:workspace', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    // Full mode returns the raw workspace object
-    expect(result).toMatchObject({ id: 'ws-1', name: 'My Workspace' });
+    expect(result).toMatchObject({ id: 'team-123', name: 'My Workspace' });
   });
 
-  it('W-04: core function throws — exitCode 1, error shown', async () => {
-    vi.mocked(getWorkspaceHierarchy).mockRejectedValue(new Error('API error'));
+  it('W-04: API error response — exitCode 1, error shown', async () => {
+    server.failNext(500, 'API error', 'ERR_INTERNAL');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await workspaceCommand.execute(
       ctx,

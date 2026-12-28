@@ -71,4 +71,57 @@ describe('viewer import validation', () => {
       await rm(cwd, { recursive: true, force: true });
     }
   });
+
+  // audit: F-PL-03 — compression ratio bomb, symlink entry, traversal entry, and entry count limit
+  it('rejects high compression ratio bombs, traversal entries, Unix symlink entries, and excessive entry counts', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'viewer-zip-guard-'));
+    try {
+      const ctx = { cwd } as unknown as PluginContextV3;
+
+      // 1. High compression ratio bomb (5 MB of zeros under MAX_FILE_BYTES, ratio >> 100)
+      const bombZip = zipSync({ 'bomb.md': new Uint8Array(5 * 1024 * 1024) }, { level: 9 });
+      await expect(
+        handler.execute(ctx, {
+          body: { fileName: 'ratio.zip', data: Buffer.from(bombZip).toString('base64') },
+        } as RestInput<never, { fileName: string; data: string }>),
+      ).rejects.toThrow(/compression ratio/i);
+
+      // 2. Path traversal entry
+      const traversalZip = zipSync({ '../escape.md': strToU8('bad') });
+      await expect(
+        handler.execute(ctx, {
+          body: { fileName: 'traversal.zip', data: Buffer.from(traversalZip).toString('base64') },
+        } as RestInput<never, { fileName: string; data: string }>),
+      ).rejects.toThrow(/unsafe path/i);
+
+      // 3. Unix symlink entry (patch Central Directory versionMadeBy=Unix & mode=0o120777)
+      const symlinkZip = new Uint8Array(zipSync({ 'link.md': strToU8('/etc/passwd') }));
+      const view = new DataView(symlinkZip.buffer, symlinkZip.byteOffset, symlinkZip.byteLength);
+      for (let i = 0; i <= symlinkZip.length - 46; i++) {
+        if (view.getUint32(i, true) === 0x02014b50) {
+          view.setUint16(i + 4, (3 << 8) | 20, true); // Unix
+          view.setUint32(i + 38, (0o120777 << 16) >>> 0, true); // S_IFLNK
+        }
+      }
+      await expect(
+        handler.execute(ctx, {
+          body: { fileName: 'symlink.zip', data: Buffer.from(symlinkZip).toString('base64') },
+        } as RestInput<never, { fileName: string; data: string }>),
+      ).rejects.toThrow(/symlink/i);
+
+      // 4. Excessive entry count (> 2000 entries)
+      const manyEntries: Record<string, Uint8Array> = {};
+      for (let i = 0; i < 2001; i++) {
+        manyEntries[`d/${i}.md`] = strToU8('x');
+      }
+      const floodZip = zipSync(manyEntries);
+      await expect(
+        handler.execute(ctx, {
+          body: { fileName: 'flood.zip', data: Buffer.from(floodZip).toString('base64') },
+        } as RestInput<never, { fileName: string; data: string }>),
+      ).rejects.toThrow(/maximum entry count/i);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
 });

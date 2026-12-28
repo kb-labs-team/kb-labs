@@ -8,7 +8,6 @@
 
 import * as React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Building2 } from 'lucide-react';
 import type { AuthCredentialFieldSchema, ProviderPublicDescriptor } from '@kb-labs/core-contracts';
 import { decodeUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import {
@@ -17,6 +16,7 @@ import {
   UIButton,
   UIForm,
   UIFormItem,
+  UIIcon,
   UIInput,
   UIInputPassword,
   UISegmented,
@@ -482,12 +482,12 @@ export function LoginPage() {
           href={`/api/auth/oauth/${encodeURIComponent(provider.id)}/start${returnToQuery}`}
           className={styles.providerLink}
         >
-          <Building2 size={16} aria-hidden="true" />
+          <UIIcon name="building-2" size="base" />
           {t('auth.continueWith', { provider: getProviderTitle(provider) }, 'Continue with {provider}')}
         </a>
       ))}
 
-      <p style={{ marginTop: 16, marginBottom: 0, textAlign: 'center', fontSize: 13 }}>
+      <p className={styles.recoverLink}>
         <Link to="/recover">{t('auth.recoverOwnerLink', undefined, 'Owner break-glass recovery')}</Link>
       </p>
     </UIAuthShell>

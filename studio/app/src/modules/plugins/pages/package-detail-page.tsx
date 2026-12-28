@@ -12,6 +12,7 @@ import {
   UIPageHeader,
   UISkeleton,
   UISwitch,
+  UITable,
   UITabs,
   UITag,
   type UITabItem,
@@ -114,27 +115,38 @@ function AdapterContents({
             {t('plugins.adapters.configTitle', undefined, 'Configuration & environment variables')}
           </h3>
           <div className={styles.configTableWrap}>
-            <table className={styles.configTable}>
-              <thead>
-                <tr>
-                  <th>{t('plugins.common.id', undefined, 'Key')}</th>
-                  <th>{t('plugins.adapters.envVar', undefined, 'Env')}</th>
-                  <th>{t('plugins.common.description', undefined, 'Description')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {configHints.map((hint) => (
-                  <tr key={hint.key}>
-                    <td>
-                      <code>{hint.key}</code>
+            <UITable
+              className={styles.configTable}
+              size="small"
+              pagination={false}
+              rowKey="key"
+              dataSource={configHints}
+              columns={[
+                {
+                  key: 'key',
+                  title: t('plugins.common.id', undefined, 'Key'),
+                  dataIndex: 'key',
+                  render: (value: string, hint: (typeof configHints)[number]) => (
+                    <>
+                      <code>{value}</code>
                       {hint.required && <div className={styles.configFlags}><UITag variant="warning">{t('plugins.common.required', undefined, 'Required')}</UITag></div>}
-                    </td>
-                    <td>{hint.env ? <code>{hint.env}</code> : '—'}</td>
-                    <td>{hint.description || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </>
+                  ),
+                },
+                {
+                  key: 'env',
+                  title: t('plugins.adapters.envVar', undefined, 'Env'),
+                  dataIndex: 'env',
+                  render: (value?: string) => (value ? <code>{value}</code> : '—'),
+                },
+                {
+                  key: 'description',
+                  title: t('plugins.common.description', undefined, 'Description'),
+                  dataIndex: 'description',
+                  render: (value?: string) => value || '—',
+                },
+              ]}
+            />
           </div>
         </div>
       )}
@@ -353,7 +365,7 @@ export function PackageDetailPage() {
             ? registryPkg.error.message
             : t('plugins.detail.registryNotFound', undefined, 'Registry package not found.')}
         />
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+        <div className={styles.actionRow}>
           {!isNotFound && (
             <UIButton variant="primary" onClick={() => { void registryPkg.refetch(); }}>
               {t('plugins.common.retry', undefined, 'Retry')}
@@ -376,7 +388,7 @@ export function PackageDetailPage() {
           title={t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable')}
           description={t('plugins.detail.retryBeforeInstalling', undefined, 'Retry before installing.')}
         />
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+        <div className={styles.actionRow}>
           <UIButton
             variant="primary"
             onClick={() => {
@@ -402,7 +414,7 @@ export function PackageDetailPage() {
           title={t('plugins.detail.packageNotFound', undefined, 'Package not found')}
           description={t('plugins.detail.packageNotFoundDesc', undefined, 'This package is not available in the selected scope or catalog.')}
         />
-        <div style={{ marginTop: 12 }}>
+        <div className={styles.sectionTopGap}>
           <UIButton onClick={() => navigate('/marketplace')}>
             {t('plugins.marketplace.backToMarketplace', undefined, 'Back to Marketplace')}
           </UIButton>
@@ -750,14 +762,14 @@ export function PackageDetailPage() {
         )}
       />
 
-      {actionError && <UIAlert variant="error" message={actionError} showIcon style={{ marginBottom: 16 }} />}
+      {actionError && <UIAlert variant="error" message={actionError} showIcon className={styles.alertGap} />}
       {inventoryError && (
         <UIAlert
           variant="warning"
           message={t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable')}
           description={t('plugins.detail.retryBeforeInstalling', undefined, 'Retry before installing.')}
           showIcon
-          style={{ marginBottom: 16 }}
+          className={styles.alertGap}
           action={(
             <UIButton
               size="small"
@@ -833,7 +845,7 @@ export function PackageDetailPage() {
                   : (permissionsDrifted ? 'permissions' : undefined))));
         const effectiveTier = matchingGrant && !driftReason ? 'trusted-local' : 'untrusted';
         return (
-          <div style={{ marginBottom: 16 }}>
+          <div className={styles.alertGap}>
             <MarketplaceTrustGate
               id={targetIdentity}
               kind={packageKind}
@@ -919,7 +931,7 @@ export function PackageDetailPage() {
                   </span>
                 </span>
                 {shadowsPlatform && (
-                  <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                  <div className={styles.factSubtleNote}>
                     {t('plugins.installed.overridesPlatform', undefined, 'Overrides platform')}
                   </div>
                 )}
@@ -928,7 +940,7 @@ export function PackageDetailPage() {
 
             <div className={styles.fact}>
               <dt>{t('plugins.detail.packageIdentity', undefined, 'Package ID')}</dt>
-              <dd style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <dd className={styles.factValueRow}>
                 <code>{targetIdentity}</code>
                 <UICopyButton value={targetIdentity} size="small" aria-label={t('plugins.detail.copyPluginId', undefined, 'Copy Package ID')} />
               </dd>
@@ -937,7 +949,7 @@ export function PackageDetailPage() {
             {version && (
               <div className={styles.fact}>
                 <dt>{t('plugins.common.version', undefined, 'Version')}</dt>
-                <dd style={{ fontVariantNumeric: 'tabular-nums' }}>{`v${version}`}</dd>
+                <dd className={styles.tabularValue}>{`v${version}`}</dd>
               </div>
             )}
 
@@ -1014,7 +1026,7 @@ export function PackageDetailPage() {
                 size="small"
                 icon={<UIIcon name="CodeOutlined" size="sm" />}
                 onClick={() => setRawOpen(true)}
-                style={{ paddingInline: 0, color: 'var(--text-secondary)' }}
+                className={styles.manifestJsonButton}
               >
                 {t('plugins.detail.viewManifestJson', undefined, 'View manifest JSON')}
               </UIButton>

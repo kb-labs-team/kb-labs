@@ -72,7 +72,7 @@ User Code
     ▼
 loadBundle({ product, profileId, ... })
     │
-    ├──► resolveWorkspaceRoot() → cwd
+    ├──► resolveProjectRoot() → cwd
     ├──► readWorkspaceConfig() → workspace config
     ├──► resolveProfileV2() → profile
     ├──► getProductConfig() → merged config (6 layers)

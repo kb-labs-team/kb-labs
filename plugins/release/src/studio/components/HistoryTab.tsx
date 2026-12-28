@@ -24,6 +24,7 @@ import {
 import { useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { HistoryResponse, HistoryReportResponse, HistoryPlanResponse, HistoryChangelogResponse } from '../../contracts/index.js';
 import { formatReleaseDuration } from './release-ui-logic';
+import styles from './HistoryTab.module.css';
 
 interface HistoryTabProps {
   selectedScope: string;
@@ -96,7 +97,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
       key: 'reason',
       ellipsis: true,
       render: (reason: string) => (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{reason || '-'}</UITypographyText>
+        <UITypographyText type="secondary" className={styles.reasonText}>{reason || '-'}</UITypographyText>
       ),
     },
   ];
@@ -136,7 +137,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
       label: t('history.tab.plan', undefined, 'Plan'),
       children: planData?.plan ? (
         <div>
-          <UIDescriptions bordered column={2} size="small" style={{ marginBottom: 16 }}>
+          <UIDescriptions bordered column={2} size="small" className={styles.planDescriptions}>
             <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{planData.plan.scope || releaseScope || '—'}</UIDescriptionsItem>
             <UIDescriptionsItem label={t('history.plan.strategy', undefined, 'Strategy')}>{planData.plan.strategy}</UIDescriptionsItem>
             <UIDescriptionsItem label={t('history.plan.packages', undefined, 'Packages')}>{planData.plan.packages.length}</UIDescriptionsItem>
@@ -236,7 +237,7 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
       ? <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
       : <UIIcon name="CloseCircleOutlined" style={{ color: token.colorError }} />,
     children: (
-      <UICard size="small" style={{ marginBottom: 16 }}>
+      <UICard size="small" className={styles.timelineCard}>
         <UISpace direction="vertical" style={{ width: '100%' }}>
           <UISpace wrap>
             <UITag variant="info">{release.scope}</UITag>

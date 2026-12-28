@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useState, useMemo, useCallback } from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UITag, UIBadge, UIFlex, UIInput, UITypographyText } from '@kb-labs/studio-ui-kit';
+import { UIButton, UITag, UIBadge, UIFlex, UIInput, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { DevToolsChannel, MFEvent, EventBusEvent } from '@kb-labs/studio-devtools';
 import { useDevToolsStore } from '@/hooks/use-devtools-store';
 import styles from './devtools-log-feed.module.css';
@@ -110,7 +110,7 @@ function ExpandedDetail({ entry }: { entry: LogEntry }) {
     return (
       <div className={styles.detail}>
         {mf.isDefaultUndefined && (
-          <UITag variant="warning" style={{ marginBottom: 8 }}>
+          <UITag variant="warning" className={styles.warningTag}>
             {t('shell.devtools.missingDefaultExport', undefined, 'Missing default export — add export default to the component')}
           </UITag>
         )}
@@ -121,7 +121,7 @@ function ExpandedDetail({ entry }: { entry: LogEntry }) {
           </pre>
         )}
         {!mf.isDefaultUndefined && !mf.error && (
-          <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+          <UITypographyText type="secondary" className={styles.detailText}>
             {t('shell.devtools.attempt', { count: mf.attempt }, 'attempt {count}')}
           </UITypographyText>
         )}
@@ -176,27 +176,27 @@ function LogRow({ entry }: { entry: LogEntry }) {
         onClick={hasDetail ? () => setExpanded((v) => !v) : undefined}
       >
         <UIFlex align="center" gap={8}>
-          <span style={{ fontSize: 10, width: 8, color: 'var(--text-secondary)', flexShrink: 0 }}>
+          <span className={styles.chevron}>
             {hasDetail ? (expanded ? '▼' : '▶') : ''}
           </span>
-          <span style={{ fontSize: 11, color: 'var(--text-secondary)', width: 64, flexShrink: 0 }}>
+          <span className={styles.timestamp}>
             {time}
           </span>
           <UITag
             variant={entry.channelId === 'mf-events' ? 'info' : 'neutral'}
-            style={{ fontSize: 10, lineHeight: '16px', padding: '0 4px', flexShrink: 0 }}
+            className={styles.channelTag}
           >
             {entry.channelLabel}
           </UITag>
           <StatusBadge status={entry.status} />
-          <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-primary)' }}>
+          <span className={styles.summary}>
             {entry.summary}
             {(entry.raw as MFEvent).isDefaultUndefined && (
-              <UITag variant="warning" style={{ marginLeft: 6, fontSize: 10 }}>default=undefined</UITag>
+              <UITag variant="warning" className={styles.inlineTag}>default=undefined</UITag>
             )}
           </span>
           {entry.meta && (
-            <span style={{ fontSize: 11, color: 'var(--text-secondary)', flexShrink: 0 }}>
+            <span className={styles.meta}>
               {entry.meta}
             </span>
           )}
@@ -249,7 +249,7 @@ export function DevToolsLogFeed() {
     <div className={styles.container}>
       <div className={styles.toolbar}>
         <UIFlex align="center" gap={4} className={styles.toolbarTitle}>
-          <UITypographyText strong style={{ fontSize: 12 }}>DevTools</UITypographyText>
+          <UITypographyText strong className={styles.toolbarLabel}>DevTools</UITypographyText>
           {errorCount > 0 && <UIBadge count={errorCount} size="small" />}
         </UIFlex>
 
@@ -282,13 +282,13 @@ export function DevToolsLogFeed() {
           ))}
         </div>
 
-        <button className={styles.clearBtn} onClick={clear}>{t('common.clear', undefined, 'Clear')}</button>
+        <UIButton variant="text" htmlType="button" size="small" className={styles.clearBtn} onClick={clear}>{t('common.clear', undefined, 'Clear')}</UIButton>
       </div>
 
       <div className={styles.logList}>
         {filtered.length === 0 ? (
           <div className={styles.empty}>
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary" className={styles.detailText}>
               {allEntries.length === 0
                 ? t('shell.devtools.emptyNoEvents', undefined, 'No events captured yet. Navigate to a plugin page to see MF events.')
                 : t('shell.devtools.emptyNoMatch', undefined, 'No events match the current filter.')}

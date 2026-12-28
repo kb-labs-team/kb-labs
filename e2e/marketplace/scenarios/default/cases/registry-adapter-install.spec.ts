@@ -6,8 +6,8 @@ import { promisify } from 'node:util'
 import { resolve } from 'node:path'
 import { GATEWAY, REGISTRY, REST } from '@kb-labs/e2e-shared/urls.js'
 import { csrfHeadersFromContext, loginAdmin } from '@kb-labs/e2e-shared/auth.js'
-import { createRegistryIdentity } from '../../../../marketplace-registry/fixtures/identity.js'
-import { createTestAdapterTarball } from '../../../../marketplace-registry/fixtures/create-test-tarball.js'
+import { createRegistryIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/identity.js'
+import { createTestAdapterTarball } from '@kb-labs/e2e-marketplace-registry/fixtures/create-test-tarball.js'
 
 const REGISTRY_HANDLE = 'e2e-mi-author'
 const WORKSPACE_ROOT = resolve(process.cwd(), '../..')

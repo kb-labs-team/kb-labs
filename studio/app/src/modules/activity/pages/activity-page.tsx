@@ -4,8 +4,7 @@ import { controlReceiptState } from '../control-receipt'
 import { useFormatters, useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText, RotateCw } from 'lucide-react'
-import { UIBadge, UIButton, UICopyButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs, UITooltip } from '@kb-labs/studio-ui-kit'
+import { UIBadge, UIButton, UICopyButton, UIIcon, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs, UITooltip } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
 import { useDataSources } from '@/providers/data-sources-provider'
@@ -108,9 +107,9 @@ function ActivityRow({ item, selected, onSelect, depth = 0, source, revision, vi
               ? t('activity.row.collapse', { title: item.title }, `Collapse ${item.title}`)
               : t('activity.row.expand', { title: item.title }, `Expand ${item.title}`)}
             aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
-            icon={expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />} />
-        : <span className={styles.expand}>{item.recordType === 'event' ? <Clock3 size={15} /> : <Bell size={15} />}</span>}
-      <button className={styles.rowButton} data-selected={selected === item.id} onClick={() => onSelect(item)}>
+            icon={<UIIcon name={expanded ? 'chevron-down' : 'chevron-right'} size="sm" />} />
+        : <span className={styles.expand}><UIIcon name={item.recordType === 'event' ? 'clock-3' : 'bell'} size="sm" /></span>}
+      <UIButton variant="text" htmlType="button" className={styles.rowButton} data-selected={selected === item.id} onClick={() => onSelect(item)}>
         <span className={styles.rowTitle}>{label(item)}</span>
         <UITooltip title={timestamp(item) ? formatDateValue(timestamp(item)!) : undefined}>
           <span className={styles.rowMeta}>
@@ -118,7 +117,7 @@ function ActivityRow({ item, selected, onSelect, depth = 0, source, revision, vi
             {item.recordType === 'activity' && item.progress?.message && ' · ' + item.progress.message}
           </span>
         </UITooltip>
-      </button>
+      </UIButton>
       <Status item={item} />
     </div>
     {expanded && <div>
@@ -314,7 +313,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
       <div className={styles.detailBlock}>
         <h3>{t('activity.inspector.actions', undefined, 'Actions')}</h3>
         <div className={styles.actions}>
-          <UIButton disabled={busy} icon={subscribed ? <BellOff size={15} /> : <Bell size={15} />}
+          <UIButton disabled={busy} icon={<UIIcon name={subscribed ? 'bell-off' : 'bell'} size="sm" />}
             onClick={() => {
               void run(async () => {
                 if (subscribed) { await source.unsubscribe(record.id, key()) }
@@ -330,7 +329,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
           </UIButton>
           {actions.map(action => {
             const actionLabel = formatActionLabel(action.action, t)
-            const actionIcon = action.action.trim().toLowerCase() === 'retry' ? <RotateCw size={15} /> : undefined
+            const actionIcon = action.action.trim().toLowerCase() === 'retry' ? <UIIcon name="rotate-cw" size="sm" /> : undefined
             return <UIButton key={action.action} disabled={busy || !action.enabled || !!pendingControl} title={action.reason}
               icon={actionIcon}
               onClick={() => {
@@ -382,7 +381,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
     </dl>
     {references.length > 0 && <div className={styles.detailBlock}>
       <h3>{t('activity.inspector.references', undefined, 'References')}</h3>
-      {references.map((reference, index) => <UIButton key={index} variant="text" icon={<FileText size={15} />}
+      {references.map((reference, index) => <UIButton key={index} variant="text" icon={<UIIcon name="file-text" size="sm" />}
         onClick={() => { void resolve(reference) }}>{reference.label}</UIButton>)}
     </div>}
     {notice && <p role="status" className={styles.notice}>{notice}</p>}

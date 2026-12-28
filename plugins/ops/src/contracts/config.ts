@@ -10,7 +10,6 @@ export const SshConfigSchema = z.object({
   keyPathEnv: z.string().min(1).optional(),
   connectTimeoutSec: z.number().int().min(1).max(120).default(10),
   forceCommand: z.boolean().default(false),
-  extraArgs: z.array(z.string()).optional(),
 });
 
 export const RootlessDockerSchema = z.object({

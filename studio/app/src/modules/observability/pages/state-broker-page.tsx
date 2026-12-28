@@ -14,6 +14,7 @@ import { useStateBrokerStats } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { NamespaceStats } from '@kb-labs/studio-data-client';
 import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
+import styles from './state-broker-page.module.css';
 import {
   cacheToneColor,
   formatCacheHitRate,
@@ -104,7 +105,7 @@ export function StateBrokerPage() {
       dataIndex: 'name',
       key: 'name',
       render: (name: string) => (
-        <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{name}</span>
+        <span className={styles.nsName}>{name}</span>
       ),
     },
     {
@@ -176,7 +177,7 @@ export function StateBrokerPage() {
         actions={headerActions}
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className={styles.stack}>
         <AnalyticsSummaryStrip
           metrics={[
             {
@@ -198,7 +199,7 @@ export function StateBrokerPage() {
         <UICard
           title={t('observability.stateBroker.namespaces', undefined, 'Namespaces')}
           extra={
-            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+            <span className={styles.extraCount}>
               {t(
                 'observability.stateBroker.namespaceCount',
                 { count: namespaceCount },
@@ -216,10 +217,10 @@ export function StateBrokerPage() {
             size="small"
             scroll={{ x: 'max-content' }}
             mobileCardRender={(ns) => (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{ns.name}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+              <div className={styles.mobileRow}>
+                <div className={styles.mobileBody}>
+                  <div className={styles.nsName}>{ns.name}</div>
+                  <div className={styles.mobileMeta}>
                     {t(
                       'observability.stateBroker.mobileEntries',
                       { count: formatInteger(ns.entries ?? 0) },
@@ -234,14 +235,14 @@ export function StateBrokerPage() {
                       : ''}
                   </div>
                 </div>
-                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                <span className={styles.mobileSize}>
                   {formatCacheSize(ns.size ?? 0)}
                 </span>
               </div>
             )}
           />
           {!hasNamespaceHitMetrics && namespaceCount > 0 && (
-            <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border-primary)', fontSize: 12, color: 'var(--text-tertiary)' }}>
+            <div className={styles.footnote}>
               {t(
                 'observability.stateBroker.namespaceHitMetricsUnavailable',
                 undefined,

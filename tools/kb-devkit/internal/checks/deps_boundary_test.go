@@ -237,6 +237,37 @@ func TestDepsRuleRejectsRelativeImportIntoWorkspacePackage(t *testing.T) {
 	}
 }
 
+func TestDepsRuleResolvesDottedExtensionlessRelativeImport(t *testing.T) {
+	root := t.TempDir()
+	writePkgFile(t, root, "pnpm-workspace.yaml", "packages:\n  - packages/*\n")
+	writePkgFile(t, root, "packages/core/package.json", `{"name":"@kb-labs/core"}`)
+	writePkgFile(t, root, "packages/core/src/foo.schema.ts", `export const schema = {};`)
+	writePkgFile(t, root, "packages/app/package.json", `{"name":"@kb-labs/app"}`)
+	writePkgFile(t, root, "packages/app/src/index.ts", `import { schema } from '../../core/src/foo.schema';`)
+	cfg := &config.DevkitConfig{Workspace: config.WorkspaceConfig{Categories: []config.NamedCategory{{
+		Name: "packages", Category: config.CategoryConfig{Match: []string{"packages/*"}},
+	}}}}
+	ws, err := workspace.New(root, cfg)
+	if err != nil {
+		t.Fatalf("discover workspace: %v", err)
+	}
+	var pkg workspace.Package
+	for _, candidate := range ws.Packages {
+		if candidate.Name == "@kb-labs/app" {
+			pkg = candidate
+		}
+	}
+	if pkg.Name == "" {
+		t.Fatal("workspace package @kb-labs/app was not discovered")
+	}
+	rule := &DepsRule{}
+	rule.SetWorkspace(ws)
+	issues := rule.Check(pkg, config.Preset{})
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, "@kb-labs/core") {
+		t.Fatalf("issues = %#v, want cross-package relative import for dotted basename", issues)
+	}
+}
+
 func TestDepsRuleIgnoresRelativeImportIntoNonPnpmFixturePackage(t *testing.T) {
 	root := t.TempDir()
 	writePkgFile(t, root, "pnpm-workspace.yaml", "packages:\n  - packages/*\n")
@@ -362,5 +393,27 @@ func TestMatchPatternHandlesGlobAndPrefix(t *testing.T) {
 		if got != c.want {
 			t.Errorf("matchPattern(%q, %q) = %v, want %v", c.s, c.pattern, got, c.want)
 		}
+	}
+}
+
+// audit: F-ARCH-02
+func TestResolveRelativeImportEmittedExtensions(t *testing.T) {
+	root := t.TempDir()
+	from := filepath.Join(root, "test", "case.ts")
+	for _, pair := range [][2]string{{".js", ".ts"}, {".js", ".tsx"}, {".jsx", ".ts"}, {".jsx", ".tsx"}, {".mjs", ".mts"}, {".cjs", ".cts"}} {
+		name := strings.TrimPrefix(pair[1], ".") + "/module"
+		writePkgFile(t, root, name+pair[1], "export {}")
+		got, ok := resolveRelativeImport(from, "../"+name+pair[0])
+		if !ok || got != filepath.Join(root, name+pair[1]) {
+			t.Errorf("%s to %s: got %q, resolved=%v", pair[0], pair[1], got, ok)
+		}
+	}
+	if path, ok := resolveRelativeImport(from, "../ts/module.mjs"); ok {
+		t.Fatalf("an ESM-only .mjs reference should not resolve to %q", path)
+	}
+	writePkgFile(t, root, "actual.js", "export {}")
+	writePkgFile(t, root, "actual.ts", "export {}")
+	if got, ok := resolveRelativeImport(from, "../actual.js"); !ok || got != filepath.Join(root, "actual.js") {
+		t.Errorf("exact match should take precedence, got %q", got)
 	}
 }

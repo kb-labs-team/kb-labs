@@ -37,7 +37,7 @@ import {
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import type { ReadinessState } from "./readiness";
-import { resolveWorkspaceRoot } from "@kb-labs/core-workspace";
+import { resolveProjectRoot } from "@kb-labs/core-workspace";
 import {
   metricsCollector,
   restDomainOperationMetrics,
@@ -171,7 +171,7 @@ export async function registerPluginRoutes(
   const mountStart = performance.now();
 
   try {
-    const workspaceResolution = await resolveWorkspaceRoot({
+    const workspaceResolution = await resolveProjectRoot({
       startDir: repoRoot,
       env: {
         // KB_PROJECT_ROOT is the canonical var injected by kb-dev into service processes.

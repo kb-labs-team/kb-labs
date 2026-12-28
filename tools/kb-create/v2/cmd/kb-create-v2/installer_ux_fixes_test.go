@@ -88,11 +88,14 @@ func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 		fresh := sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable)
+		signature := signTestIndex(t, fresh)
 		sum := fmt.Sprintf("%x", sha256.Sum256(fresh))
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/v2.122.0-binaries/checksums.txt":
 				_, _ = fmt.Fprintf(w, "%s  release-index.json\n", sum)
+			case "/v2.122.0-binaries/release-index.json.sig":
+				_, _ = w.Write(signature)
 			case "/v2.122.0-binaries/release-index.json":
 				_, _ = w.Write(fresh)
 			default:
@@ -135,11 +138,14 @@ func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 		fresh := sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable)
+		signature := signTestIndex(t, fresh)
 		sum := fmt.Sprintf("%x", sha256.Sum256(fresh))
 		fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/v2.122.0-binaries/checksums.txt":
 				_, _ = fmt.Fprintf(w, "%s  release-index.json\n", sum)
+			case "/v2.122.0-binaries/release-index.json.sig":
+				_, _ = w.Write(signature)
 			case "/v2.122.0-binaries/release-index.json":
 				_, _ = w.Write(fresh)
 			default:
@@ -285,9 +291,7 @@ func TestUpdateDropsStaleLoopbackMarketplaceURL(t *testing.T) {
 
 	t.Run("switching to stable drops stale loopback npmUrl and registry", func(t *testing.T) {
 		stableIndex := filepath.Join(t.TempDir(), "stable.json")
-		if err := os.WriteFile(stableIndex, sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeSignedTestIndex(t, stableIndex, sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable))
 		root := writeActive(t, contracts.ChannelCanary)
 		resolved, failure := resolvePlan(planInput{
 			Operation: "update",

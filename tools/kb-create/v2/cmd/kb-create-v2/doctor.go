@@ -26,8 +26,7 @@ import (
 )
 
 // recoverRequest is `doctor --recover`: the flags the launcher hands to the
-// platform's recovery tool. The launcher validates none of them; the tool owns
-// what an administrator account is.
+// platform's recovery tool. The tool owns account and tenant lookup.
 type recoverRequest struct {
 	Enabled       bool
 	Email, Tenant string

@@ -7,14 +7,40 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"time"
 
 	gossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // Client wraps an active SSH connection.
 type Client struct {
 	conn *gossh.Client
+}
+
+func knownHostsCallback() (gossh.HostKeyCallback, error) {
+	path := os.Getenv("KB_SSH_KNOWN_HOSTS")
+	if path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("resolve home for known_hosts: %w", err)
+		}
+		path = filepath.Join(home, ".ssh", "known_hosts")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read known_hosts %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, fmt.Errorf("known_hosts %q is empty or not a regular file", path)
+	}
+	callback, err := knownhosts.New(path)
+	if err != nil {
+		return nil, fmt.Errorf("load known_hosts %q: %w", path, err)
+	}
+	return callback, nil
 }
 
 // New dials host:22 using the given private key PEM and returns a connected Client.
@@ -24,10 +50,15 @@ func New(host, user, keyPEM string) (*Client, error) {
 		return nil, fmt.Errorf("parse private key: %w", err)
 	}
 
+	callback, err := knownHostsCallback()
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &gossh.ClientConfig{
-		User: user,
-		Auth: []gossh.AuthMethod{gossh.PublicKeys(signer)},
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		User:            user,
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
+		HostKeyCallback: callback,
 		Timeout:         15 * time.Second,
 	}
 

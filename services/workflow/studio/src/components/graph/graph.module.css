@@ -19,3 +19,54 @@
   .canvas { height: min(56vh, 460px); min-height: 340px; }
   .canvasCompact { height: 280px; min-height: 240px; }
 }
+
+.empty {
+  padding: 24px 0;
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.container {
+  position: relative;
+  margin-top: 14px;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-bottom: 8px;
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legendLineNormal {
+  width: 16px;
+  height: 0;
+  border-top: 1.5px solid var(--border-primary);
+}
+
+.legendLineRework {
+  width: 16px;
+  height: 0;
+  border-top: 2px dashed var(--warning);
+}
+
+.legendLineSkip {
+  width: 16px;
+  height: 0;
+  border-top: 1.5px dotted var(--text-tertiary);
+}
+
+.canvasFrame {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-primary);
+}

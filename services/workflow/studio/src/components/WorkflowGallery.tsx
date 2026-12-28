@@ -4,19 +4,10 @@ import {
   UIButton,
   UICard,
   UIEmptyState,
+  UIIcon,
   UIPageHeader,
   UITag,
 } from '@kb-labs/sdk/studio';
-import {
-  AlertCircle,
-  ArrowRight,
-  FileCode2,
-  GitBranch,
-  Layers,
-  Plus,
-  Shield,
-  Zap,
-} from 'lucide-react';
 import type { AuthoringWorkflowSummaryWire } from '../api/authoring-client';
 import { formatPlural, type StudioLocale, type TranslateFn } from '../i18n/messages';
 import styles from '../styles/studio.module.css';
@@ -62,7 +53,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
         actions={
           <UIButton
             variant="primary"
-            icon={<Plus size={14} aria-hidden="true" />}
+            icon={<UIIcon name="plus" size="sm" />}
             onClick={onCreateWorkflow}
             data-testid="new-workflow-btn"
           >
@@ -91,12 +82,12 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
       ) : error && workflows.length === 0 ? null : workflows.length === 0 ? (
         <div data-testid="gallery-empty">
           <UIEmptyState
-            icon={<FileCode2 size={28} aria-hidden="true" />}
+            icon={<UIIcon name="file-code-2" size="xl" />}
             title={t('gallery.emptyTitle')}
             description={t('gallery.emptyBody')}
             action={
               <UIButton
-                icon={<Plus size={14} aria-hidden="true" />}
+                icon={<UIIcon name="plus" size="sm" />}
                 onClick={onCreateWorkflow}
                 data-testid="gallery-empty-create-btn"
               >
@@ -135,7 +126,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                       <span className={styles.galleryCardTitle}>{wf.name}</span>
                       <span className={styles.galleryCardPath}>{wf.filePath}</span>
                     </div>
-                    <ArrowRight size={14} aria-hidden="true" className={styles.galleryCardArrow} />
+                    <UIIcon name="arrow-right" size="sm" className={styles.galleryCardArrow} />
                   </div>
 
                   {wf.description && (
@@ -143,16 +134,16 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                   )}
 
                   <div className={styles.galleryBadges}>
-                    <UITag icon={<Layers size={11} aria-hidden="true" />} className={styles.compactTag}>
+                    <UITag icon={<UIIcon name="layers" size="xs" />} className={styles.compactTag}>
                       {`${formatPlural(t, locale, 'gallery.jobs', wf.jobCount)} · ${formatPlural(t, locale, 'gallery.steps', wf.stepCount)}`}
                     </UITag>
                     {wf.manualEnabled && (
-                      <UITag icon={<Zap size={11} aria-hidden="true" />} className={styles.compactTag}>
+                      <UITag icon={<UIIcon name="zap" size="xs" />} className={styles.compactTag}>
                         {t('gallery.triggerManual')}
                       </UITag>
                     )}
                     {hasEvents && (
-                      <UITag icon={<GitBranch size={11} aria-hidden="true" />} className={styles.compactTag}>
+                      <UITag icon={<UIIcon name="git-branch" size="xs" />} className={styles.compactTag}>
                         {formatPlural(t, locale, 'gallery.triggerEvent', 0)}
                       </UITag>
                     )}
@@ -161,7 +152,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                         {t('gallery.triggerInactive')}
                       </UITag>
                     )}
-                    <UITag icon={<Shield size={11} aria-hidden="true" />} className={styles.compactTag}>
+                    <UITag icon={<UIIcon name="shield" size="xs" />} className={styles.compactTag}>
                       {formatPlural(t, locale, 'gallery.permissions', permCount)}
                     </UITag>
                   </div>
@@ -170,7 +161,7 @@ export const WorkflowGallery: React.FC<WorkflowGalleryProps> = ({
                     <div className={styles.galleryCardWarn}>
                       <UITag
                         variant="warning"
-                        icon={<AlertCircle size={11} aria-hidden="true" />}
+                        icon={<UIIcon name="alert-circle" size="xs" />}
                         className={styles.compactTag}
                       >
                         {wf.parseStatus === 'invalid'

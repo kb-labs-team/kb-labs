@@ -56,14 +56,14 @@ export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
       <div className={styles.timelineHeader}><UITypographyText className="typo-label text-secondary">{t('workflow.dashboard.steps', undefined, 'Steps')} <span aria-label={t('workflow.dashboard.stepCountAria', undefined, 'step count')}>({steps.length})</span></UITypographyText>
         {live && !following && <UIButton size="small" onClick={() => { setSelectedId(null); setFollowing(true); }}>{t('workflow.actions.followLive', undefined, 'Follow live')}</UIButton>}
       </div>
-      {canShowAll && <button type="button" className={`${styles.timelineStep} ${selectedId === '__all__' ? styles.selected : ''}`} onClick={() => selectStep('__all__')}><span className={styles.stepMarker} aria-hidden="true">Σ</span><span className={styles.stepCopy}><span className={styles.stepName}>{t('workflow.dashboard.allSteps', undefined, 'All steps')}</span><span className={styles.stepMeta}>{t('workflow.dashboard.resultsSummary', undefined, 'Results summary')}</span></span></button>}
+      {canShowAll && <UIButton variant="text" htmlType="button" className={`${styles.timelineStep} ${selectedId === '__all__' ? styles.selected : ''}`} onClick={() => selectStep('__all__')}><span className={styles.stepMarker} aria-hidden="true">Σ</span><span className={styles.stepCopy}><span className={styles.stepName}>{t('workflow.dashboard.allSteps', undefined, 'All steps')}</span><span className={styles.stepMeta}>{t('workflow.dashboard.resultsSummary', undefined, 'Results summary')}</span></span></UIButton>}
       {steps.map((step, index) => {
         const active = selected?.id === step.id;
         const effectiveStatus = deriveEffectiveStepStatus(step, run.status);
-        return <button key={step.id} type="button" className={`${styles.timelineStep} ${active ? styles.selected : ''} ${effectiveStatus === 'failed' ? styles.failed : ''}`} aria-current={active ? 'step' : undefined} onClick={() => selectStep(step.id)}>
+        return <UIButton key={step.id} variant="text" htmlType="button" className={`${styles.timelineStep} ${active ? styles.selected : ''} ${effectiveStatus === 'failed' ? styles.failed : ''}`} aria-current={active ? 'step' : undefined} onClick={() => selectStep(step.id)}>
           <span className={styles.stepMarker} aria-hidden="true">{effectiveStatus === 'success' ? '✓' : effectiveStatus === 'failed' ? '!' : effectiveStatus === 'running' ? '●' : effectiveStatus === 'cancelled' || effectiveStatus === 'skipped' ? '—' : effectiveStatus === 'waiting_approval' ? 'Ⅱ' : String(index + 1)}</span>
           <span className={styles.stepCopy}><span className={styles.stepName}>{step.spec?.summary ?? step.name}</span><span className={styles.stepMeta}>{translateWorkflowStatus(effectiveStatus, t)}{step.durationMs ? ` · ${formatWorkflowDuration(step.durationMs, locale, { decimals: true })}` : ''}</span></span>
-        </button>;
+        </UIButton>;
       })}
     </nav>
     <UICard size="sm" status={isFailed ? 'error' : isWaiting ? 'warning' : 'default'} className={`${styles.result} ${isFailed ? styles.resultFailed : ''} ${isWaiting ? styles.resultWaiting : ''}`} aria-label={t('workflow.dashboard.selectedStepResultAria', undefined, 'Selected step result')}>
@@ -96,7 +96,7 @@ function StepResult({ step, runStatus, events, onApprove }: { step: StepRun; run
   const showActionRow = Boolean(step.activityId || (waiting && onApprove));
   return <div className={styles.stepResult}>
     <header className={styles.resultHeader}><h2>{step.spec?.summary ?? step.name}</h2><UITag>{translateWorkflowStatus(effectiveStatus, t)}</UITag></header>
-    {failed && step.error?.message && <UIAlert variant="error" showIcon message={step.error.message} style={{ margin: '8px 0 16px' }} />}
+    {failed && step.error?.message && <UIAlert variant="error" showIcon message={step.error.message} className={styles.stepAlert} />}
     {failed && step.error && !step.error.message && <UIJsonViewer data={step.error} />}
     {showActionRow && (
       <div className={styles.actionRow}>

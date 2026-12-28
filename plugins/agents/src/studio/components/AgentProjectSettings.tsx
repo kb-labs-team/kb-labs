@@ -14,6 +14,7 @@ import {
   settingsPanelHeaderStyle,
   settingsPanelTitleStyle,
 } from './SettingsPanel';
+import styles from './AgentProjectSettings.module.css';
 
 const base = '/v1/plugins/agents/settings';
 
@@ -49,7 +50,7 @@ export function AgentProjectSettings({ onBack, section, onSection }: {
           ]} />
         }
       />
-      <SettingsPanel style={{ marginTop: 16 }}>
+      <SettingsPanel className={styles.platformPanel}>
         <UIStack spacing={2}>
           <div style={settingsPanelHeaderStyle}>
             <h2 style={settingsPanelTitleStyle}>
@@ -105,9 +106,9 @@ function SkillsSettings() {
         {!skills.isLoading && !skills.isError && !skills.data?.skills?.length && (
           <UIEmptyState
             title={t('settings.skillsEmpty', undefined, 'No project skills yet')}
-            style={{ padding: '24px 16px' }}
+            className={styles.emptyState}
           >
-            <UITypographyText type="secondary" style={{ display: 'block', maxWidth: 480, margin: '0 auto', textWrap: 'pretty' }}>
+            <UITypographyText type="secondary" className={styles.emptyDescription}>
               {t('settings.skillsEmptyBefore', undefined, 'Add reusable instructions in ')}
               <code style={inlineCodeStyle}>.agents/skills/&lt;name&gt;/SKILL.md</code>
               {t('settings.skillsEmptyAfter', undefined, ' in this project, then enable them here to invoke with ')}
@@ -177,9 +178,9 @@ function InstructionsSettings() {
           {!files.isLoading && !files.isError && !files.data?.files.length && (
             <UIEmptyState
               title={t('settings.instructionsEmpty', undefined, 'No AGENTS.md files found')}
-              style={{ padding: '24px 16px' }}
+              className={styles.emptyState}
             >
-              <UITypographyText type="secondary" style={{ display: 'block', maxWidth: 480, margin: '0 auto', textWrap: 'pretty' }}>
+              <UITypographyText type="secondary" className={styles.emptyDescription}>
                 {t('settings.instructionsEmptyBefore', undefined, 'Create an ')}
                 <code style={inlineCodeStyle}>AGENTS.md</code>
                 {t('settings.instructionsEmptyAfter', undefined, ' file in the project root or any subdirectory to give the agent standing rules for that area.')}
@@ -219,7 +220,7 @@ function InstructionsSettings() {
             </UITypographyText>
           </div>
           <UIForm layout="vertical">
-            <UIFormItem label={t('settings.instructionsDirLabel', undefined, 'Directory within project')} htmlFor="agent-instruction-directory" style={{ marginBottom: 12 }}>
+            <UIFormItem label={t('settings.instructionsDirLabel', undefined, 'Directory within project')} htmlFor="agent-instruction-directory" className={styles.dirField}>
               <UIInput id="agent-instruction-directory" disabled={editing} value={directory} onChange={setDirectory} placeholder={t('settings.instructionsDirPlaceholder', undefined, 'Project root')} />
             </UIFormItem>
             <UIButton disabled={editing} onClick={() => setEffectivePath(directory)}>{t('settings.effectiveInstructions', undefined, 'Effective instructions')}</UIButton>

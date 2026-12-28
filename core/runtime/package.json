@@ -62,9 +62,6 @@
     "platform",
     "runtime"
   ],
-  "optionalDependencies": {
-    "@kb-labs/gateway-core": "workspace:*"
-  },
   "publishConfig": {
     "access": "public"
   },

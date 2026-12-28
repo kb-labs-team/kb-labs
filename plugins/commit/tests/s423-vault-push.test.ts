@@ -148,6 +148,23 @@ describe('S-423.2 independent @kb-labs/commit with vault push delegate', () => {
   });
 
   // case: S-423.2
+  it('rejects remote and branch names that could be parsed as Git options', async () => {
+    const remoteResult = await pushCommits(repoDir, { remote: '-c', force: false });
+    expect(remoteResult.success).toBe(false);
+    expect(remoteResult.commitsPushed).toBe(0);
+    expect(remoteResult.error).toMatch(/remote and branch names cannot start with '-'/i);
+
+    const git = simpleGit(repoDir);
+    await git.raw(['update-ref', 'refs/heads/-option-like-branch', 'HEAD']);
+    await git.raw(['symbolic-ref', 'HEAD', 'refs/heads/-option-like-branch']);
+    const branchResult = await pushCommits(repoDir, { remote: 'origin', force: false });
+    expect(branchResult.success).toBe(false);
+    expect(branchResult.branch).toBe('-option-like-branch');
+    expect(branchResult.commitsPushed).toBe(0);
+    expect(branchResult.error).toMatch(/remote and branch names cannot start with '-'/i);
+  });
+
+  // case: S-423.2
   it('redacts tokens from vaultPush errors and thrown errors', async () => {
     const leakedToken = ['ghp', '1234567890abcdefghijklmnop'].join('_');
 

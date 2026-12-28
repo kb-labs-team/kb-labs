@@ -30,6 +30,7 @@ import type {
 } from '../../../contracts/index.js';
 import { CompatibilityMatrixTable } from './CompatibilityMatrixTable';
 import { buildChangelogQueryString, type LiveCompatibilityState } from './train-logic';
+import styles from './ChangelogCompatStep.module.css';
 
 type ChangelogViewMode = 'markdown' | 'json';
 
@@ -198,8 +199,8 @@ export function ChangelogCompatStep({
             <UISkeleton active lines={8} />
           ) : activeChangelog ? (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+              <div className={styles.previewHeader}>
+                <UITypographyText type="secondary" className={styles.previewLabel}>
                   {activeChangelog.llmFallbackReason
                     ? t('train.changelog.fallback', { reason: activeChangelog.llmFallbackReason }, `Standard notes used: ${activeChangelog.llmFallbackReason}`)
                     : t('train.changelog.previewLabel', undefined, 'Generated release notes')}
@@ -216,16 +217,7 @@ export function ChangelogCompatStep({
               </div>
 
               {viewMode === 'markdown' ? (
-                <div
-                  style={{
-                    maxHeight: 460,
-                    overflow: 'auto',
-                    padding: 16,
-                    borderRadius: 8,
-                    border: '1px solid var(--border-hairline, var(--border-primary))',
-                    background: 'var(--bg-secondary)',
-                  }}
-                >
+                <div className={styles.markdownBox}>
                   <UIMarkdownViewer content={activeChangelog.markdown} />
                 </div>
               ) : (

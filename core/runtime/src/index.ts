@@ -50,16 +50,6 @@ export {
   getPlatformRuntime,
   resetPlatformRuntime,
 } from "./platform-launch.js";
-
-// Legacy service bootstrap compatibility for installed packages during rollout.
-export {
-  createServiceBootstrap,
-  resetServiceBootstrap,
-  getPlatformRoot,
-  getProjectRoot,
-  loadEnvFromRoot,
-} from "./service-bootstrap-compat.js";
-export type { ServiceBootstrapOptions } from "./service-bootstrap-compat.js";
 export type {
   PlatformApplicationKind,
   PlatformFailurePolicy,
@@ -232,7 +222,7 @@ export type {
   WorkflowStepContext,
 } from "./core/index.js";
 
-// Monitoring helpers
+// Monitoring helpers (canonical definitions live in @kb-labs/core-platform)
 export {
   getMonitoringSnapshot,
   getDegradedStatus,
@@ -241,7 +231,7 @@ export {
   type DegradedLevel,
   type DegradedStatus,
   type DegradedOptions,
-} from "./monitoring.js";
+} from "@kb-labs/core-platform";
 
 // Adapter status registry — what's actually wired into each slot
 export {

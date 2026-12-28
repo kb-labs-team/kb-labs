@@ -454,7 +454,7 @@ export function registerExecuteRoutes(
   app.post(
     '/api/v1/execute',
     {
-      config: { ux: 'raw' },
+      config: { ux: 'raw', authScope: 'execution' },
       schema: { tags: ['Execute'], summary: 'Execute a plugin handler', hide: true },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -1316,7 +1316,7 @@ export function registerExecuteRoutes(
   app.get<{ Params: { taskId: string } }>(
     '/api/v1/execute/queue/:taskId',
     {
-      config: { ux: 'raw' },
+      config: { ux: 'raw', authScope: 'execution' },
       schema: {
         tags: ['Execute'],
         summary: 'Get status of a queued offline execution task',
@@ -1450,7 +1450,7 @@ export function registerExecuteRoutes(
   app.post(
     '/api/v1/execute/:executionId/cancel',
     {
-      config: { uxFixture: { validResult: 'error-envelope' } },
+      config: { uxFixture: { validResult: 'error-envelope' }, authScope: 'execution' },
       schema: {
         tags: ['Execute'],
         summary: 'Cancel an active execution',

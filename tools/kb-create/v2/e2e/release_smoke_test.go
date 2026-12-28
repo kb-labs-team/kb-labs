@@ -136,6 +136,22 @@ func TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost(t *testing.T) {
 		}
 	} else if info, err := os.Stat(launcher); err != nil || info.Mode()&0o111 == 0 {
 		t.Fatalf("published kb-create binary is not executable: %s (%v)", launcher, err)
+	} else {
+		// Copy the published binary into a per-test temp directory so `kb-create apply`
+		// installs its `kb` shim inside t.TempDir() instead of colliding across retries
+		// or mutating the shared artifact upload directory.
+		isolated := filepath.Join(t.TempDir(), "bin", filepath.Base(launcher))
+		if err := os.MkdirAll(filepath.Dir(isolated), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bytes, err := os.ReadFile(launcher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(isolated, bytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		launcher = isolated
 	}
 	runReleaseJourney(t, index, launcher)
 }
@@ -164,7 +180,7 @@ func runReleaseJourney(t *testing.T, index, launcher string) {
 	if output, code := run(t, launcher, args...); code != 0 {
 		t.Fatalf("V2 apply exited %d:\n%s", code, output)
 	}
-	for _, path := range []string{filepath.Join(platform, ".kb", "v2", "receipt.json"), filepath.Join(platform, contracts.GeneratedRuntimeConfigPath()), filepath.Join(project, ".kb", "kb.config.jsonc")} {
+	for _, path := range []string{filepath.Join(platform, "current", ".kb", "v2", "receipt.json"), filepath.Join(platform, "current", contracts.GeneratedRuntimeConfigPath()), filepath.Join(project, ".kb", "kb.config.jsonc")} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("V2 install artifact %s is missing: %v", path, err)
 		}

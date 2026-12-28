@@ -78,7 +78,6 @@ import {
 import { resolveAccess } from "./access.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
 import { sendAuthError } from "./auth/error-response.js";
-import { isLocalOperatorRequest } from "./auth/health-route.js";
 import { authContextToPrincipal } from "./auth/session-assurance.js";
 import { authRejectionEnvelope, extractBearerToken, gatewayRequestUrl } from "./auth/tokens.js";
 import { registerAuthHealthRoute } from "./auth/health-route.js";
@@ -134,6 +133,7 @@ import {
 } from "@kb-labs/gateway-core";
 import { registerConnectionRoutes } from "./connections/routes.js";
 import { registerEventEmitRoutes } from "./events/routes.js";
+import type { ProjectEventManifest } from "./events/catalog.js";
 import { registerTriggerRoutes } from "./triggers/routes.js";
 import {
   TriggerDispatcher,
@@ -286,6 +286,10 @@ export interface DistributedExecutionServerOptions {
     namespaceId: string,
   ) => Promise<'local-only' | 'prefer-local' | 'prefer-cloud' | undefined>;
   readonly resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
+  readonly projectEventManifests?: (
+    projectId: string,
+    tenantId: string,
+  ) => Promise<readonly ProjectEventManifest[]> | readonly ProjectEventManifest[];
   readonly containerIsolationVerified?: boolean;
 }
 
@@ -942,7 +946,7 @@ export async function createServer(
 
     scope.get(
       "/health/identity",
-      { config: { kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway installation identity", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { installationId: { type: 'string' } }, additionalProperties: false } } } },
+      { config: { authScope: 'public', kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway installation identity", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { installationId: { type: 'string' } }, additionalProperties: false } } } },
       async () => ({
         ...(installationIdentity?.installationId ? { installationId: installationIdentity.installationId } : {}),
       }),
@@ -950,7 +954,7 @@ export async function createServer(
 
     scope.get<{ Querystring: { fresh?: string } }>(
       "/health",
-      { config: { kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
+      { config: { authScope: 'public', kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
       async (request, reply) => {
         if (readinessControlAddress) {reply.header("x-kb-host-active-work-address", readinessControlAddress);}
         const bypassCache = request.query?.fresh === '1' || request.query?.fresh === 'true';
@@ -968,7 +972,7 @@ export async function createServer(
     scope.get(
       "/health/adapters",
       {
-        config: { kbRequestKind: "probe" },
+        config: { authScope: 'public', kbRequestKind: "probe" },
         schema: {
           tags: ["System"],
           summary:
@@ -1013,7 +1017,7 @@ export async function createServer(
     scope.get(
       "/ready",
       {
-        config: { kbRequestKind: "probe", uxFixture: { validResult: "error-envelope" } },
+        config: { authScope: 'public', kbRequestKind: "probe", uxFixture: { validResult: "error-envelope" } },
         schema: {
           tags: ["System"],
           summary: "Gateway readiness check",
@@ -1083,7 +1087,7 @@ export async function createServer(
 
     scope.get(
       "/.well-known/security.txt",
-      { config: { ux: 'raw', kbRequestKind: "probe" }, schema: { hide: true } },
+      { config: { authScope: 'public', ux: 'raw', kbRequestKind: "probe" }, schema: { hide: true } },
       async (_request, reply) => {
         reply.header("Content-Type", "text/plain; charset=utf-8");
         const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
@@ -1095,7 +1099,7 @@ export async function createServer(
       "/metrics",
       {
         // Prometheus text exposition is consumed by scrapers, not UX JSON clients.
-        config: { ux: 'raw', kbRequestKind: "probe" },
+        config: { authScope: 'organization', ux: 'raw', kbRequestKind: "probe" },
         schema: {
           tags: ["Observability"],
           summary: "Gateway metrics in Prometheus format",
@@ -1126,7 +1130,7 @@ export async function createServer(
     scope.get(
       "/observability/describe",
       {
-        config: { kbRequestKind: "probe" },
+        config: { authScope: 'organization', kbRequestKind: "probe" },
         schema: {
           tags: ["Observability"],
           summary: "Gateway observability contract descriptor",
@@ -1140,7 +1144,7 @@ export async function createServer(
     scope.get(
       "/observability/health",
       {
-        config: { kbRequestKind: "probe" },
+        config: { authScope: 'organization', kbRequestKind: "probe" },
         schema: {
           tags: ["Observability"],
           summary: "Gateway observability health snapshot",
@@ -1214,7 +1218,7 @@ export async function createServer(
     };
     scope.post(
       "/hosts/enrollments",
-      { schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { namespaceId: { type: 'string', minLength: 1 }, ttlMs: { type: 'integer', minimum: 1, maximum: 24 * 60 * 60 * 1000 }, projectIds: { type: 'array', items: { type: 'string', minLength: 1 } } }, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
+      { config: { authScope: 'organization' }, schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { namespaceId: { type: 'string', minLength: 1 }, ttlMs: { type: 'integer', minimum: 1, maximum: 24 * 60 * 60 * 1000 }, projectIds: { type: 'array', items: { type: 'string', minLength: 1 } } }, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1263,7 +1267,7 @@ export async function createServer(
 
     scope.post(
       "/hosts/register",
-      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] }, projectId: { type: 'string' }, projectIds: { type: 'array', items: { type: 'string' } }, hardware: { type: 'object', additionalProperties: true }, drainingAt: { type: 'number' }, leaseEpoch: { type: 'integer', minimum: 0 } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
+      { config: { authScope: 'organization' }, schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] }, projectId: { type: 'string' }, projectIds: { type: 'array', items: { type: 'string' } }, hardware: { type: 'object', additionalProperties: true }, drainingAt: { type: 'number' }, leaseEpoch: { type: 'integer', minimum: 0 } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
       async (request, reply) => {
         const parsed = HostRegistrationSchema.safeParse(request.body);
         if (!parsed.success) {
@@ -1331,14 +1335,8 @@ export async function createServer(
             });
           }
         } else {
-          const localBootstrapAllowed =
-            !access.authEnabled ||
-            (isLocalOperatorRequest(request) &&
-              request.headers.origin === undefined &&
-              request.headers['sec-fetch-site'] === undefined &&
-              request.headers['sec-fetch-mode'] === undefined &&
-              request.headers.referer === undefined &&
-              process.env.KB_REQUIRE_HOST_ENROLLMENT !== 'true');
+          // audit: F-GW-06 — secured mode never permits unauthenticated loopback host registration.
+          const localBootstrapAllowed = !access.authEnabled;
           if (!localBootstrapAllowed) {
             return reply.code(401).send({
               ok: false,
@@ -1359,7 +1357,7 @@ export async function createServer(
     // List hosts (auth required)
     scope.get(
       "/hosts",
-      { serializerCompiler: ({ httpStatus }) => httpStatus === '200' ? (value) => JSON.stringify(HostListResponseSchema.parse(value)) : JSON.stringify, schema: { tags: ["Hosts"], summary: "List registered hosts", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: HostListResponseSchema, 401: { type: 'object' } } } },
+      { config: { authScope: 'organization' }, serializerCompiler: ({ httpStatus }) => httpStatus === '200' ? (value) => JSON.stringify(HostListResponseSchema.parse(value)) : JSON.stringify, schema: { tags: ["Hosts"], summary: "List registered hosts", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: HostListResponseSchema, 401: { type: 'object' } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1377,7 +1375,7 @@ export async function createServer(
     // Admin onboarding bundle (S-421.1): secret-free copy-paste instructions
     scope.get(
       "/hosts/onboarding",
-      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Get secret-free node onboarding bundle", hide: true } },
+      { config: { authScope: 'organization', ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Get secret-free node onboarding bundle", hide: true } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1413,7 +1411,7 @@ export async function createServer(
     // Get host by ID (auth required)
     scope.get<{ Params: { hostId: string } }>(
       "/hosts/:hostId",
-      { serializerCompiler: ({ httpStatus }) => httpStatus === '200' ? (value) => JSON.stringify(HostDescriptorSchema.parse(value)) : JSON.stringify, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Hosts"], summary: "Get host by ID", params: { type: 'object', properties: { hostId: { type: 'string' } }, required: ['hostId'], additionalProperties: false }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: HostDescriptorSchema, 401: { type: 'object' }, 404: { type: 'object' } } } },
+      { serializerCompiler: ({ httpStatus }) => httpStatus === '200' ? (value) => JSON.stringify(HostDescriptorSchema.parse(value)) : JSON.stringify, config: { authScope: 'organization', uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Hosts"], summary: "Get host by ID", params: { type: 'object', properties: { hostId: { type: 'string' } }, required: ['hostId'], additionalProperties: false }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: HostDescriptorSchema, 401: { type: 'object' }, 404: { type: 'object' } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1431,7 +1429,7 @@ export async function createServer(
     // Deregister host (auth required)
     scope.delete<{ Params: { hostId: string } }>(
       "/hosts/:hostId",
-      { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Hosts"], summary: "Deregister a host", params: { type: 'object', properties: { hostId: { type: 'string' } }, required: ['hostId'], additionalProperties: false }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 204: { type: 'null' }, 401: { type: 'object' }, 403: { type: 'object' }, 404: { type: 'object' } } } },
+      { config: { authScope: 'organization', uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Hosts"], summary: "Deregister a host", params: { type: 'object', properties: { hostId: { type: 'string' } }, required: ['hostId'], additionalProperties: false }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 204: { type: 'null' }, 401: { type: 'object' }, 403: { type: 'object' }, 404: { type: 'object' } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1475,7 +1473,7 @@ export async function createServer(
     // Replace project assignments for a host (S-421.2)
     scope.patch<{ Params: { hostId: string } }>(
       "/hosts/:hostId/projects",
-      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Assign projects to a host", hide: true } },
+      { config: { authScope: 'organization', ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Assign projects to a host", hide: true } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1548,7 +1546,7 @@ export async function createServer(
     // Drain a host and fail over sticky interactive leases (S-421.3)
     scope.post<{ Params: { hostId: string } }>(
       "/hosts/:hostId/drain",
-      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Drain an active execution host", hide: true } },
+      { config: { authScope: 'organization', ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Drain an active execution host", hide: true } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -1680,7 +1678,7 @@ export async function createServer(
     // Pull-lease claim for an assigned execution node (S-421.2)
     scope.post<{ Params: { hostId: string } }>(
       "/hosts/:hostId/leases/claim",
-      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Claim next queued execution lease for host", hide: true } },
+      { config: { authScope: 'execution', ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Claim next queued execution lease for host", hide: true } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -2036,7 +2034,7 @@ export async function createServer(
     // Pull-lease heartbeat renewal (S-421.2)
     scope.post<{ Params: { hostId: string; leaseId: string } }>(
       "/hosts/:hostId/leases/:leaseId/renew",
-      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Renew an active execution lease", hide: true } },
+      { config: { authScope: 'execution', ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Renew an active execution lease", hide: true } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -2210,7 +2208,7 @@ export async function createServer(
     // Pull-lease completion with monotonic epoch fencing (S-421.2, S-421.3)
     scope.post<{ Params: { hostId: string; leaseId: string } }>(
       "/hosts/:hostId/leases/:leaseId/complete",
-      { config: { ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Complete a claimed execution lease", hide: true } },
+      { config: { authScope: 'execution', ux: 'raw' }, schema: { tags: ["Hosts"], summary: "Complete a claimed execution lease", hide: true } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
@@ -2549,7 +2547,7 @@ export async function createServer(
       "/hosts/:hostId/snapshots/:projectId/:revision",
       {
         bodyLimit: 50 * 1024 * 1024,
-        config: { ux: 'raw' },
+        config: { authScope: 'project', ux: 'raw' },
         schema: {
           tags: ["Hosts"],
           summary: "Upload a shared workspace snapshot manifest for a project revision",
@@ -2701,7 +2699,7 @@ export async function createServer(
     scope.put<{ Params: { projectId: string }; Body: { revision?: unknown } }>(
       "/api/v1/projects/:projectId/clean-source",
       {
-        config: { ux: 'raw' },
+        config: { authScope: 'project', ux: 'raw' },
         schema: {
           tags: ["Projects"],
           summary: "Promote a verified snapshot revision as the project's immutable clean-source baseline",
@@ -2834,7 +2832,7 @@ export async function createServer(
     scope.get<{ Params: { hostId: string; projectId: string; revision: string } }>(
       "/hosts/:hostId/snapshots/:projectId/:revision",
       {
-        config: { ux: 'raw' },
+        config: { authScope: 'project', ux: 'raw' },
         schema: {
           tags: ["Hosts"],
           summary: "Download a shared workspace snapshot manifest for a project revision",
@@ -3031,6 +3029,7 @@ export async function createServer(
           {
             eventInboxStore,
             platformApps: userAuth?.platformApps,
+            projectEventManifests: distributedExecution?.projectEventManifests ?? (() => []),
             securedMode: access.authEnabled,
             logger,
           },
@@ -3081,6 +3080,7 @@ export async function createServer(
             subscriptionStore,
             eventInbox: eventInboxStore,
             correlationRollup: correlationRollupStore,
+            projectEventManifests: distributedExecution?.projectEventManifests ?? (() => []),
             resolveAllowedProjectIds: async (auth, correlationId) => {
               if (auth.patAllowedProjectIds !== undefined) {
                 return auth.projectId !== undefined
@@ -3315,7 +3315,7 @@ export async function createServer(
         sinceMs?: unknown;
         limit?: unknown;
       };
-    }>("/api/v1/internal/events/query", { config: { ux: "raw" } }, async (request, reply) => {
+    }>("/api/v1/internal/events/query", { config: { ux: "raw", authScope: 'internal-service' } }, async (request, reply) => {
       const provided = request.headers[INTERNAL_SECRET_HEADER];
       if (!provided) {
         return sendAuthError(

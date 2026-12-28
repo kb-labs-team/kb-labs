@@ -324,4 +324,78 @@ describe('PluginSettingsPage (ADR-0065)', () => {
     await waitFor(() => expect(screen.getByText('Settings unavailable')).toBeDefined());
     expect(screen.getByText('Access denied.')).toBeDefined();
   });
+
+  // cases: S-461.1, S-464.7
+  it('renders Automations block with connected triggers and + Connect workflow link when plugin has dependent triggers', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          triggers: [
+            {
+              subscriptionId: 'sub_1',
+              name: 'Deploy production',
+              event: 'release.promoted',
+              enabled: true,
+              workflowRef: 'deploy-prod',
+            },
+          ],
+          count: 1,
+          hasEvents: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const getPluginSettings = vi.fn().mockResolvedValue({
+      pluginId: '@kb-labs/release',
+      projectId: 'prj_1',
+      configSection: 'release',
+      scope: 'project',
+      schemaMode: 'json-schema',
+      schema: {
+        type: 'object',
+        properties: {
+          general: {
+            type: 'object',
+            properties: {
+              dryRun: { type: 'boolean', title: 'Dry run' },
+            },
+          },
+        },
+      },
+      values: {},
+      effectiveValues: { general: { dryRun: false } },
+      provenance: { 'general.dryRun': { layer: 'manifest' } },
+      revision: 'rev-rel-1',
+      userOverridable: [],
+    } satisfies PluginSettingsDocument);
+
+    try {
+      renderSettings(
+        '/marketplace/settings?pluginId=%40kb-labs%2Frelease',
+        [
+          {
+            id: '@kb-labs/release',
+            version: '1.0.0',
+            source: 'workspace',
+            enabled: true,
+            scope: 'project',
+            settingsMeta: { mode: 'schema', canEditProject: true, canEditUser: false },
+          },
+        ],
+        getPluginSettings,
+        vi.fn(),
+      );
+
+      await waitFor(() => expect(screen.getByText('Automations')).toBeDefined());
+      expect(screen.getByText('Deploy production')).toBeDefined();
+      expect(screen.getByText('release.promoted')).toBeDefined();
+      const connectLink = screen.getByRole('link', { name: '+ Connect workflow' });
+      expect(connectLink.getAttribute('href')).toBe(
+        '/p/workflows/triggers?source=plugin:%40kb-labs%2Frelease&create=1',
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

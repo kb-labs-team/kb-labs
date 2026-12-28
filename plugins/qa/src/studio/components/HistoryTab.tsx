@@ -6,6 +6,7 @@ import * as React from 'react';
 import { UITable, UITag, UISkeleton, UIAlert, UISpace, UIIcon, UIFlex, useData, useTheme, usePluginI18n, type UITableColumn } from '@kb-labs/sdk/studio';
 import type { QAHistoryResponse, RunSnapshot } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
+import styles from './HistoryTab.module.css';
 
 function renderTaskColumn(
   snapshot: RunSnapshot,
@@ -136,9 +137,9 @@ export function HistoryTab() {
       mobileCardRender={(record) => {
         const ok = record.raw.ok;
         return (
-          <div style={{ padding: '12px 14px', border: '1px solid var(--border-primary)', borderRadius: 12, background: 'var(--bg-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+          <div className={styles.mobileCard}>
+            <div className={styles.mobileHeader}>
+              <span className={styles.mobileTimestamp}>
                 {new Date(record.timestamp).toLocaleString(locale)}
               </span>
               <UITag
@@ -150,24 +151,24 @@ export function HistoryTab() {
               </UITag>
             </div>
             {record.git && (
-              <div style={{ fontSize: 13, fontWeight: 500, overflowWrap: 'anywhere' }}>
+              <div className={styles.mobileGit}>
                 <UIIcon name="BranchesOutlined" /> {record.git.branch}{' '}
-                <span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-tertiary)' }}>
+                <span className={styles.mobileCommit}>
                   {record.git.commit.slice(0, 7)}
                 </span>
               </div>
             )}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-              <span style={{ color: 'var(--text-secondary)' }}>
+            <div className={styles.mobileMeta}>
+              <span className={styles.mobileMetaLabel}>
                 {t('history.totalLabel', undefined, 'Total:')}{' '}
-                <strong style={{ color: 'var(--text-primary)' }}>{record.raw.summary.passed}/{record.raw.summary.total}</strong>
+                <strong className={styles.mobileMetaStrong}>{record.raw.summary.passed}/{record.raw.summary.total}</strong>
               </span>
               {allTasks.map((task) => {
                 const results = (record.raw.results ?? []).filter(r => r.Task === task);
                 if (results.length === 0) return null;
                 return (
-                  <span key={task} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <span style={{ color: 'var(--text-tertiary)' }}>{task}:</span>
+                  <span key={task} className={styles.mobileTask}>
+                    <span className={styles.mobileTaskName}>{task}:</span>
                     {renderTaskColumn(record, task, t)}
                   </span>
                 );

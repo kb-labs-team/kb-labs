@@ -30,9 +30,7 @@ func installCanaryIndex(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, target, data)
 	return home
 }
 
@@ -53,9 +51,7 @@ func TestMarketplaceScenarioPlanDoesNotRequirePluginInReleaseIndex(t *testing.T)
 		t.Fatal(err)
 	}
 	indexPath := filepath.Join(home, ".local", "share", "kb-create", "release-index.json")
-	if err := os.WriteFile(indexPath, index, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedTestIndex(t, indexPath, index)
 
 	args := []string{"plan", "--index", indexPath, "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--scenario", "commit", "--gateway-url", fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPort(t)), "--json"}
 	var out, stderr bytes.Buffer

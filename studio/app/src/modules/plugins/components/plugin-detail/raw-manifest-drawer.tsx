@@ -1,5 +1,6 @@
 import { UIDrawer, UITypographyText } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
+import styles from './raw-manifest-drawer.module.css';
 
 export interface RawManifestDrawerProps {
   open: boolean;
@@ -12,11 +13,11 @@ export function RawManifestDrawer({ open, onClose, pluginRoot, manifest }: RawMa
   const { t } = useLocale();
   return (
     <UIDrawer title={t('plugins.detail.rawManifestTitle', undefined, 'Raw Manifest (JSON)')} open={open} onClose={onClose} width={640} height="85dvh" mobileBottomSheet>
-      <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6 }}>
-        <UITypographyText type="secondary" style={{ fontSize: 12, flexShrink: 0 }}>{t('plugins.detail.pluginRoot', undefined, 'Plugin root: ')}</UITypographyText>
-        <UITypographyText code copyable style={{ fontSize: 12, wordBreak: 'break-all', overflowWrap: 'anywhere', minWidth: 0 }}>{pluginRoot}</UITypographyText>
+      <div className={styles.rootRow}>
+        <UITypographyText type="secondary" className={styles.rootLabel}>{t('plugins.detail.pluginRoot', undefined, 'Plugin root: ')}</UITypographyText>
+        <UITypographyText code copyable className={styles.rootCode}>{pluginRoot}</UITypographyText>
       </div>
-      <pre style={{ overflow: 'auto', maxHeight: 'calc(100vh - 160px)', margin: 0 }}>
+      <pre className={styles.pre}>
         {JSON.stringify(manifest, null, 2)}
       </pre>
     </UIDrawer>

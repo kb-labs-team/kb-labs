@@ -7,15 +7,47 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 import { resolveSourceRoot, resolveInside, ViewerInputError } from '../../core/index.js';
+import { inspectZipSecurity } from '../zip-guard.js';
 
 const execFileAsync = promisify(execFile);
 
 const OLE_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 const MAX_OFFICE_BYTES = 30 * 1024 * 1024;
+const MAX_DOCX_ENTRIES = 1000;
+const MAX_DOCX_TOTAL_BYTES = 100 * 1024 * 1024;
+const MAX_XML_ENTRIES = 500;
 const MAX_XML_TOTAL_BYTES = 10 * 1024 * 1024;
+const MAX_COMPRESSION_RATIO = 100;
+export const LIBREOFFICE_TIMEOUT_MS = 60_000;
+
+/**
+ * audit: F-PL-03 — Build hardened LibreOffice headless conversion arguments
+ * with an isolated UserInstallation profile directory.
+ */
+export function buildLibreOfficeArgs(
+  profileDir: string,
+  outDir: string,
+  sourcePath: string,
+): string[] {
+  return [
+    '--headless',
+    '--norestore',
+    '--nolockcheck',
+    '--nodefault',
+    '--nofirststartwizard',
+    '--nologo',
+    `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+    '--convert-to',
+    'pdf',
+    '--outdir',
+    outDir,
+    sourcePath,
+  ];
+}
 const UNSAFE_XML_PATTERN =
   /<!DOCTYPE\b|<!ENTITY\b|xi:include\b|TargetMode\s*=\s*["']External["']|\b(?:INCLUDETEXT|INCLUDEPICTURE|DDEAUTO|DDE)\b/i;
 
@@ -49,7 +81,15 @@ export function validateOfficeDocumentBytes(extension: string, bytes: Buffer): v
   if (bytes.length < ZIP_MAGIC.length || !bytes.subarray(0, ZIP_MAGIC.length).equals(ZIP_MAGIC)) {
     throw new ViewerInputError('Invalid .docx file header');
   }
+  inspectZipSecurity(bytes, {
+    maxEntries: MAX_DOCX_ENTRIES,
+    maxFileBytes: MAX_OFFICE_BYTES,
+    maxTotalBytes: MAX_DOCX_TOTAL_BYTES,
+    maxCompressionRatio: MAX_COMPRESSION_RATIO,
+    rejectDuplicates: true,
+  });
   let xmlTotalBytes = 0;
+  let xmlEntryCount = 0;
   let xmlFiles: Record<string, Uint8Array>;
   try {
     xmlFiles = unzipSync(bytes, {
@@ -57,6 +97,10 @@ export function validateOfficeDocumentBytes(extension: string, bytes: Buffer): v
         const lowerName = info.name.toLowerCase();
         if (!lowerName.endsWith('.rels') && !lowerName.endsWith('.xml')) {
           return false;
+        }
+        xmlEntryCount += 1;
+        if (xmlEntryCount > MAX_XML_ENTRIES) {
+          throw new ViewerInputError('Office document XML metadata exceeds limits');
         }
         xmlTotalBytes += info.originalSize;
         if (xmlTotalBytes > MAX_XML_TOTAL_BYTES) {
@@ -102,7 +146,7 @@ export default defineHandler({
     const sourceBytes = await readFile(source);
     validateOfficeDocumentBytes(ext, sourceBytes);
     const temp = await mkdtemp(path.join(os.tmpdir(), 'kb-viewer-'));
-    const profile = `file://${path.join(temp, `profile-${randomUUID()}`)}`;
+    const profileDir = path.join(temp, `profile-${randomUUID()}`);
     const sanitizedEnv: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
       HOME: temp,
@@ -112,20 +156,13 @@ export default defineHandler({
     try {
       await execFileAsync(
         'soffice',
-        [
-          '--headless',
-          '--norestore',
-          '--nolockcheck',
-          '--nodefault',
-          '--nofirststartwizard',
-          `-env:UserInstallation=${profile}`,
-          '--convert-to',
-          'pdf',
-          '--outdir',
-          temp,
-          source,
-        ],
-        { timeout: 90_000, maxBuffer: 4 * 1024 * 1024, env: sanitizedEnv },
+        buildLibreOfficeArgs(profileDir, temp, source),
+        {
+          timeout: LIBREOFFICE_TIMEOUT_MS,
+          killSignal: 'SIGKILL',
+          maxBuffer: 4 * 1024 * 1024,
+          env: sanitizedEnv,
+        },
       );
       const pdfPath = path.join(temp, `${path.basename(source, path.extname(source))}.pdf`);
       const pdfStat = await stat(pdfPath);

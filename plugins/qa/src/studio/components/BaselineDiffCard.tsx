@@ -17,6 +17,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { QABaselineDiffResponse, BaselineCheckDiff, CheckIssueDiff } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
+import styles from './BaselineDiffCard.module.css';
 
 function isError(data: QABaselineDiffResponse): data is { error: 'no-baseline' | 'no-check' | 'no-stats' } {
   return 'error' in data;
@@ -65,7 +66,7 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
           <span>{t('baselineDiff.title', undefined, 'Baseline Diff')}</span>
           {hasNewIssues && <UITag variant="error">{t('common.newIssuesCount', { count: diff.newIssueCount }, `+${diff.newIssueCount} new issues`)}</UITag>}
           {hasFixed && <UITag variant="success">{t('common.fixedCount', { count: diff.fixedIssueCount }, `${diff.fixedIssueCount} fixed`)}</UITag>}
-          <span style={{ color: scoreDeltaColor, fontWeight: 600, fontSize: 13 }}>
+          <span className={styles.scoreDelta} style={{ color: scoreDeltaColor }}>
             {diff.scoreDelta > 0 ? '▲' : diff.scoreDelta < 0 ? '▼' : '–'}{' '}
             {t('baselineDiff.score', { value: Math.abs(diff.scoreDelta) }, `${Math.abs(diff.scoreDelta)} score`)}
             {diff.gradeDelta ? ` (${diff.gradeDelta})` : ''}

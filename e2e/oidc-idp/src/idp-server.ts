@@ -22,7 +22,7 @@
  * actually exercised, not assumed):
  *   - `client_id` / `client_secret` are validated at the token endpoint.
  *   - `redirect_uri` at /token must match the one bound to the code.
- *   - PKCE: when a `code_challenge` was sent to /authorize, /token requires a
+ *   - PKCE: /authorize requires an S256 challenge and /token requires a
  *     matching `code_verifier` (S256).
  *   - Authorization codes are single-use (consumed on exchange).
  *   - ID tokens are RS256-signed; the alg is fixed (never `none`).
@@ -61,6 +61,8 @@ export interface IdpServerOptions {
    * the gateway does (split-horizon DNS in the E2E network).
    */
   authorizationEndpoint?: string;
+  /** Require S256 even for the plain HTTP loopback unit-test issuer. */
+  requirePkce?: boolean;
   /** Registered OAuth client id. */
   clientId: string;
   /** Registered OAuth client secret. */
@@ -130,6 +132,10 @@ interface PendingCode {
  */
 export async function createIdpServer(options: IdpServerOptions): Promise<IdpServerHandle> {
   const issuer = options.issuer.replace(/\/$/, '');
+  // The direct IdP tests also exercise non-PKCE clients on HTTP loopback.
+  // Installed and split-horizon providers require PKCE on both form hops.
+  const loopback = /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(issuer) && !options.authorizationEndpoint;
+  const requirePkce = !loopback || (options.requirePkce ?? false);
   const authorizationEndpoint = options.authorizationEndpoint ?? `${issuer}/authorize`;
   const tokenEndpoint = `${issuer}/token`;
   const jwksUri = `${issuer}/jwks`;
@@ -253,6 +259,14 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
       return;
     }
 
+    const challenge = q.get('code_challenge');
+    if ((requirePkce || challenge !== null || q.has('code_challenge_method')) &&
+        (q.getAll('code_challenge').length !== 1 || q.getAll('code_challenge_method').length !== 1 ||
+         !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || q.get('code_challenge_method') !== 'S256')) {
+      sendJson(res, 400, { error: 'invalid_request', error_description: 'S256 code_challenge required' });
+      return;
+    }
+
     const email = q.get('email');
     if (!email) {
       // First hop: show the login form.
@@ -269,7 +283,7 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
       sub: `oidc|${base64url(createHash('sha256').update(email.trim().toLowerCase()).digest()).slice(0, 24)}`,
       nonce: q.get('nonce') ?? undefined,
       redirectUri,
-      codeChallenge: q.get('code_challenge') ?? undefined,
+      codeChallenge: challenge ?? undefined,
     });
 
     const back = new URL(redirectUri);

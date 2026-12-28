@@ -648,3 +648,63 @@
   text-align: center;
   margin-top: 24px;
 }
+
+.trustAlert {
+  margin-top: 10px;
+}
+
+.actionRow {
+  margin-top: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.sectionTopGap {
+  margin-top: 12px;
+}
+
+.alertGap {
+  margin-bottom: 16px;
+}
+
+.factValueRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.factSubtleNote {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+.tabularValue {
+  font-variant-numeric: tabular-nums;
+}
+
+.tagListCentered {
+  align-items: center;
+}
+
+.manifestJsonButton {
+  padding-inline: 0;
+  color: var(--text-secondary);
+}
+
+.validationList {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.validationItem {
+  margin-bottom: 4px;
+}
+
+.validationCode {
+  font-size: 12px;
+}
+
+.validationAlert {
+  margin-bottom: 20px;
+}

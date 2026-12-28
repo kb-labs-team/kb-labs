@@ -1,10 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-vi.mock('../../../src/core/index.js', () => ({
-  planRelease: vi.fn(),
-  buildPackages: vi.fn(),
-  mergeConfigWithFlow: vi.fn((config: unknown) => config),
-}));
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -16,44 +10,50 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
       succeed: vi.fn(),
       fail: vi.fn(),
     })),
-    useConfig: vi.fn().mockResolvedValue({}),
-    findRepoRoot: vi.fn().mockResolvedValue('/project'),
+    useConfig: vi.fn(),
   };
 });
 
-vi.mock('../../../src/shared/utils.js', () => ({
-  findRepoRoot: vi.fn().mockResolvedValue('/project'),
-}));
-
-import { planRelease, buildPackages } from '../../../src/core/index.js';
 import { useConfig } from '@kb-labs/sdk';
 import { createCapturedUI, createMockContext, mockCLIInput } from '@kb-labs/sdk/testing';
 import buildCommand from '../../../src/cli/commands/build.js';
+import { initTempGitRepo, type TempGitRepo } from '../helpers/fixture-helpers.js';
 
-const mockPlan = {
-  packages: [{ name: '@kb-labs/sdk', currentVersion: '1.0.0', nextVersion: '1.1.0' }],
-};
+let repo: TempGitRepo;
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(planRelease).mockResolvedValue(mockPlan as never);
-  vi.mocked(buildPackages).mockResolvedValue([{ name: '@kb-labs/sdk', success: true, durationMs: 10 }] as never);
+  repo = initTempGitRepo('kb-build-cli-', {
+    packages: [{ dir: 'packages/sdk', name: '@kb-labs/sdk', version: '1.0.0', scripts: { build: 'echo ok' } }],
+  });
+  vi.mocked(useConfig).mockResolvedValue({
+    registry: 'http://127.0.0.1:1',
+    bump: 'patch',
+    flows: { platform: {} },
+  } as never);
 });
 
+afterEach(() => {
+  repo.cleanup();
+});
+
+function createContextWithShell(shellExec: ReturnType<typeof vi.fn>) {
+  const { ui } = createCapturedUI();
+  const ctx = createMockContext({ ui, cwd: repo.root });
+  (ctx as unknown as { api: { shell: { exec: typeof shellExec } } }).api.shell.exec = shellExec;
+  return ctx;
+}
+
 describe('release:build', () => {
-  // Regression: Module Federation dts type generation in Studio rspack
-  // configs (createStudioRemoteConfig, studio/plugin-tools) is gated on
-  // NODE_ENV !== 'production' — a dev-only convenience of no value to a
-  // release build run, and a reproducible source of indefinite native-threadpool
-  // hangs (rspack stuck in __psynch_cvwait) under concurrent builds. The
-  // configured `build.script` path must always run with NODE_ENV=production
-  // to skip that code path entirely.
   it('BB-01: runs the configured build.script with NODE_ENV=production', async () => {
-    vi.mocked(useConfig).mockResolvedValue({ build: { script: 'build:affected' } });
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      build: { script: 'build:affected' },
+      flows: { platform: {} },
+    } as never);
     const shellExec = vi.fn().mockResolvedValue({ code: 0, stdout: '', stderr: '', ok: true });
-    const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-    (ctx as unknown as { api: { shell: { exec: typeof shellExec } } }).api.shell.exec = shellExec;
+    const ctx = createContextWithShell(shellExec);
 
     const result = await buildCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'platform' } }));
 
@@ -66,16 +66,19 @@ describe('release:build', () => {
   });
 
   it('keeps stdout diagnostics when a configured build fails with stderr warnings', async () => {
-    vi.mocked(useConfig).mockResolvedValue({ build: { script: 'build:affected' } });
+    vi.mocked(useConfig).mockResolvedValue({
+      registry: 'http://127.0.0.1:1',
+      bump: 'patch',
+      build: { script: 'build:affected' },
+      flows: { platform: {} },
+    } as never);
     const shellExec = vi.fn().mockResolvedValue({
       code: 1,
       stdout: 'ERROR in ./src/main.tsx\nModule not found',
       stderr: 'Warning: optional manifest metadata unavailable',
       ok: false,
     });
-    const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
-    (ctx as unknown as { api: { shell: { exec: typeof shellExec } } }).api.shell.exec = shellExec;
+    const ctx = createContextWithShell(shellExec);
 
     const result = await buildCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'platform', json: true } }));
 
@@ -89,27 +92,28 @@ describe('release:build', () => {
   });
 
   it('BB-02: falls back to buildPackages (per-package strategy) when no build.script is configured', async () => {
-    vi.mocked(useConfig).mockResolvedValue({});
-    const { ui } = createCapturedUI();
-    const ctx = createMockContext({ ui, cwd: '/project' });
+    const shellExec = vi.fn().mockResolvedValue({ code: 0, stdout: '', stderr: '', ok: true });
+    const ctx = createContextWithShell(shellExec);
 
     const result = await buildCommand.execute(ctx as never, mockCLIInput({ flags: { flow: 'platform' } }));
 
     expect(result).toMatchObject({ ok: true });
-    expect(vi.mocked(buildPackages)).toHaveBeenCalledOnce();
+    expect(shellExec).toHaveBeenCalledWith(
+      'pnpm',
+      ['run', 'build'],
+      expect.objectContaining({ cwd: repo.packagePaths['@kb-labs/sdk'] }),
+    );
   });
 
   it('BB-03: returns the same typed build failure in human and JSON modes', async () => {
-    vi.mocked(buildPackages).mockResolvedValue([
-      { name: '@kb-labs/sdk', success: false, durationMs: 10 },
-    ] as never);
+    const shellExec = vi.fn().mockResolvedValue({ code: 1, stdout: '', stderr: 'compile failed', ok: false });
 
     const jsonResult = await buildCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithShell(shellExec) as never,
       mockCLIInput({ flags: { flow: 'platform', json: true } }),
     );
     const textResult = await buildCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithShell(shellExec) as never,
       mockCLIInput({ flags: { flow: 'platform' } }),
     );
 
@@ -118,13 +122,33 @@ describe('release:build', () => {
   });
 
   it('carries the failed package build output in the failure cause', async () => {
-    vi.mocked(buildPackages).mockResolvedValue([
-      { name: '@kb-labs/sdk', success: true, durationMs: 10 },
-      { name: '@kb-labs/studio-app', success: false, durationMs: 10, error: 'ERROR in ./src/main.tsx\nModule not found' },
-    ] as never);
+    repo.cleanup();
+    repo = initTempGitRepo('kb-build-cli-multi-', {
+      packages: [
+        { dir: 'packages/sdk', name: '@kb-labs/sdk', version: '1.0.0', scripts: { build: 'echo ok' } },
+        {
+          dir: 'packages/studio-app',
+          name: '@kb-labs/studio-app',
+          version: '1.0.0',
+          scripts: { build: 'echo fail' },
+          extraPackageJson: { dependencies: { '@kb-labs/sdk': 'workspace:*' } },
+        },
+      ],
+    });
+    const shellExec = vi.fn(async (_cmd: string, _args: string[], options?: { cwd?: string }) => {
+      if (options?.cwd === repo.packagePaths['@kb-labs/studio-app']) {
+        return {
+          code: 1,
+          stdout: 'ERROR in ./src/main.tsx\nModule not found',
+          stderr: '',
+          ok: false,
+        };
+      }
+      return { code: 0, stdout: '', stderr: '', ok: true };
+    });
 
     const result = await buildCommand.execute(
-      createMockContext({ ui: createCapturedUI().ui, cwd: '/project' }) as never,
+      createContextWithShell(shellExec) as never,
       mockCLIInput({ flags: { flow: 'platform', json: true } }),
     );
 

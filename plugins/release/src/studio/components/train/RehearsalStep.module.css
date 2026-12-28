@@ -1,0 +1,16 @@
+.digestText {
+  font-size: 11px;
+}
+
+.actionsList {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.actionItem {
+  margin-bottom: 4px;
+}
+
+.actionCode {
+  font-size: 12px;
+}

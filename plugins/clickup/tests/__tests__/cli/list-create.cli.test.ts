@@ -1,39 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-// Mock ../../../src/core/index.js before importing the command
-vi.mock('../../../src/core/index.js', () => ({
-  requireApiKey: vi.fn().mockReturnValue('test-api-key'),
-  requireTeamId: vi.fn().mockReturnValue('team-123'),
-  getWorkspaceHierarchy: vi.fn(),
-  createFolder: vi.fn(),
-  updateFolder: vi.fn(),
-  deleteFolder: vi.fn(),
-  createListInFolder: vi.fn(),
-  createListInSpace: vi.fn(),
-  updateList: vi.fn(),
-  deleteList: vi.fn(),
-  getListTasks: vi.fn(),
-  getListStatuses: vi.fn(),
-  createSpace: vi.fn(),
-  updateSpace: vi.fn(),
-  deleteSpace: vi.fn(),
-  ClickUpApiError: class ClickUpApiError extends Error { status = 0; code = ''; },
-}));
-
-import { requireApiKey, createListInFolder, createListInSpace } from '../../../src/core/index.js';
 import listCreateCommand from '../../../src/commands/list-create.js';
-import { mockList } from '../helpers/fixtures.js';
+import type { ClickUpList } from '@kb-labs/clickup/contracts';
+import { startClickUpLoopbackServer, type LoopbackClickUpServer } from '../helpers/loopback-server.js';
+
+let server: LoopbackClickUpServer;
+
+beforeAll(async () => {
+  server = await startClickUpLoopbackServer();
+});
+
+afterAll(async () => {
+  await server.stop();
+});
 
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.mocked(requireApiKey).mockReturnValue('test-api-key');
+  server.reset();
 });
 
 describe('clickup:list.create', () => {
   it('LC-01: creates list in folder — exitCode 0, success message', async () => {
-    vi.mocked(createListInFolder).mockResolvedValue(mockList);
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
@@ -44,13 +30,16 @@ describe('clickup:list.create', () => {
     expect(result).not.toHaveProperty('ok');
     expect(captured.success.length).toBeGreaterThan(0);
     expect(captured.success[0]?.message).toContain('List created');
-    expect(vi.mocked(createListInFolder)).toHaveBeenCalledWith('test-api-key', 'folder-1', { name: 'My List' });
+    expect(server.requests[0]).toMatchObject({
+      method: 'POST',
+      pathname: '/api/v2/folder/folder-1/list',
+      authorization: 'test-api-key',
+      body: { name: 'My List' },
+    });
   });
 
   it('LC-02: creates list in space when --space provided', async () => {
-    vi.mocked(createListInSpace).mockResolvedValue(mockList);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
       ctx,
@@ -58,13 +47,16 @@ describe('clickup:list.create', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(vi.mocked(createListInSpace)).toHaveBeenCalledWith('test-api-key', 'space-1', { name: 'My List' });
+    expect(server.requests[0]).toMatchObject({
+      method: 'POST',
+      pathname: '/api/v2/space/space-1/list',
+      authorization: 'test-api-key',
+      body: { name: 'My List' },
+    });
   });
 
   it('LC-03: --json outputs slim list object', async () => {
-    vi.mocked(createListInFolder).mockResolvedValue(mockList);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
       ctx,
@@ -77,9 +69,7 @@ describe('clickup:list.create', () => {
   });
 
   it('LC-03b: --json --full outputs raw list object', async () => {
-    vi.mocked(createListInFolder).mockResolvedValue(mockList);
-
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
       ctx,
@@ -87,13 +77,13 @@ describe('clickup:list.create', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    const raw = result as typeof mockList;
+    const raw = result as ClickUpList;
     expect(raw.orderindex).toBeDefined();
     expect(raw.taskCount).toBeDefined();
   });
 
   it('LC-04: missing --name — exitCode 1, error shown', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
       ctx,
@@ -102,10 +92,11 @@ describe('clickup:list.create', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
   it('LC-05: missing --folder and --space — exitCode 1, error shown', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
       ctx,
@@ -114,12 +105,13 @@ describe('clickup:list.create', () => {
 
     expect(result).toHaveProperty('ok', false);
     expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/), message: expect.any(String), hint: expect.any(String) } });
+    expect(server.requests).toHaveLength(0);
   });
 
-  it('LC-06: core function throws — exitCode 1, error shown', async () => {
-    vi.mocked(createListInFolder).mockRejectedValue(new Error('API error'));
+  it('LC-06: API error response — exitCode 1, error shown', async () => {
+    server.failNext(500, 'API error', 'ERR_INTERNAL');
 
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await listCreateCommand.execute(
       ctx,
@@ -139,7 +131,7 @@ describe('clickup:list.create', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(vi.mocked(createListInFolder)).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(0);
     expect(captured.infos[0]?.message).toContain('Dry-run');
     expect(captured.infos[0]?.message).toContain('My List');
   });

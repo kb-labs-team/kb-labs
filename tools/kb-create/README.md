@@ -84,6 +84,37 @@ versions and their explicit compatibility relations in the matrix, then seals
 the canonical payload with a digest. `kb-create` verifies the digest and uses
 the matrix as its compatibility gate.
 
+For distribution, sign the exact bytes of the final `release-index.json`
+with Ed25519, including any trailing newline. Publish the standard-base64
+encoding of the 64-byte signature as `release-index.json.sig` beside the
+index. The installer saves both files. The launcher checks the signature
+before using the cached index or accepting a network refresh.
+
+Obtain the standard-base64 encoding of the raw 32-byte public key independently
+from the release owner. For an unpinned launcher, save it in
+`$HOME/.config/kb-create/release-index.pub` and set it for each invocation.
+
+```sh
+export KB_CREATE_RELEASE_INDEX_PUBLIC_KEY="$(cat "$HOME/.config/kb-create/release-index.pub")"
+kb-create plan --platform-root "$HOME/kb-platform" --json
+```
+
+A build pin (`-X github.com/kb-labs/create/v2/catalog.pinnedReleaseIndexKey=...`)
+takes precedence over the environment. Without either key, cached and remote
+indexes are refused. An explicit local `--index` can still be used for
+unpublished builds when no key is set. With a key, it also requires a
+matching `.sig` file.
+
+Release delivery can set the `RELEASE_INDEX_SIGNING_KEY` GitHub Actions secret
+to the standard-base64 PKCS#8 DER encoding of an Ed25519 private key. The
+workflow derives the raw public key, signs the exact index bytes, and compares
+it with the optional `KB_CREATE_RELEASE_INDEX_PUBLIC_KEY` repository variable
+when that variable is configured. Setting the variable requires a matching
+signing secret. To pin a standalone launcher build, set
+`KB_CREATE_RELEASE_INDEX_PUBLIC_KEY` in the build environment. The standalone
+GoReleaser config and `make build` pass that value through the linker, while an
+unset value keeps local builds usable without a signing key.
+
 Secret input uses `--secret-env requirement.id=ENV_VAR`, so CI/agents pass a
 reference to process environment rather than secret text through argv/JSON.
 V2 stores secret values and bootstrap lifecycle facts together in

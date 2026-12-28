@@ -10,7 +10,7 @@ import type {
   UIFacade,
   PlatformServices,
 } from "@kb-labs/plugin-contracts";
-import { wrapCliResult } from "@kb-labs/plugin-runtime";
+import { filterSensitiveHostEnv, wrapCliResult } from "@kb-labs/plugin-runtime";
 import { decodeErrorEnvelope, type ErrorEnvelope, type ValidatedErrorEnvelope } from "@kb-labs/core-platform/error-envelope";
 import type { PlatformContainer } from "@kb-labs/core-runtime";
 import type { ExecutionRequest } from "@kb-labs/plugin-execution-factory";
@@ -186,7 +186,7 @@ export async function executeCommandV3(
     quotas,
     configSection,
   } = options;
-  const env = options.env ?? process.env;
+  const env = options.env ?? filterSensitiveHostEnv(process.env);
 
   // Create plugin context descriptor
   const requestId = `cli-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;

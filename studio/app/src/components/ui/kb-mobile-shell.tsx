@@ -1,27 +1,7 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import type { MenuProps } from 'antd';
 import { useActiveShellBack, useHostBridge, useLocale } from '@kb-labs/studio-hooks';
-import { UIDrawer, UIInput, UISegmented, UITooltip } from '@kb-labs/studio-ui-kit';
-import {
-  Activity,
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  Blocks,
-  ChevronDown,
-  ChevronRight,
-  CircleHelp,
-  GripVertical,
-  LogOut,
-  Menu,
-  MoreHorizontal,
-  PanelLeft,
-  PanelsTopLeft,
-  Search,
-  Settings2,
-  User,
-} from 'lucide-react';
+import { UIDrawer, UIIcon, UIInput, UISegmented, UITooltip, type UIMenuProps } from '@kb-labs/studio-ui-kit';
 import { KBNotificationBell } from './kb-notification-bell';
 import {
   containsItem,
@@ -46,7 +26,7 @@ interface BottomTabSpec {
   onPress: () => void;
 }
 
-type AntMenuItem = NonNullable<MenuProps['items']>[number];
+type AntMenuItem = NonNullable<UIMenuProps['items']>[number];
 
 interface ActionMenuEntryObject {
   key?: React.Key;
@@ -359,7 +339,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
             setActionTarget(item);
           }}
         >
-          <MoreHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
+          <UIIcon name="more-horizontal" size="base" />
         </button>
       </UITooltip>
     );
@@ -399,7 +379,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                   {item.icon && <span className={isSubNested ? styles.linkIcon : styles.linkIconWell}>{item.icon}</span>}
                   <span className={styles.linkLabel}>{item.label}</span>
                   <span className={styles.chevron} aria-hidden="true">
-                    {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    <UIIcon name={isExpanded ? 'chevron-down' : 'chevron-right'} size="sm" />
                   </span>
                 </button>
                 {renderActionsButton(item)}
@@ -507,7 +487,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     {
       key: 'home',
       label: t('nav.short.home', undefined, 'Home'),
-      icon: <PanelsTopLeft size={19} strokeWidth={1.7} aria-hidden="true" />,
+      icon: <UIIcon name="panels-top-left" size="lg" />,
       active: isHomeActive && !appsOpen && !menuOpen,
       onPress: () => {
         if (isHomeActive && hasContextDrawer) {
@@ -547,7 +527,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     tabs.push({
       key: 'activity',
       label: t('nav.short.activity', undefined, 'Activity'),
-      icon: <Activity size={19} strokeWidth={1.7} aria-hidden="true" />,
+      icon: <UIIcon name="activity" size="lg" />,
       active: isActive,
       onPress: () => navigateAndClose(activityPath),
     });
@@ -585,7 +565,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   tabs.push({
     key: 'apps',
     label: t('nav.short.apps', undefined, 'Apps'),
-    icon: <Blocks size={19} strokeWidth={1.7} aria-hidden="true" />,
+    icon: <UIIcon name="blocks" size="lg" />,
     active: appsOpen || (!menuOpen && isUnpinnedAppRoute),
     attention: appsItem?.attentionLabel,
     onPress: () => {
@@ -612,7 +592,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   tabs.push({
     key: 'menu',
     label: t('nav.short.menu', undefined, 'Menu'),
-    icon: <Menu size={19} strokeWidth={1.7} aria-hidden="true" />,
+    icon: <UIIcon name="menu" size="lg" />,
     active: menuOpen || (!appsOpen && !contextOpen && isMenuRouteActive),
     onPress: () => {
       if (menuOpen) {
@@ -669,7 +649,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     [items],
   );
 
-  const profileItems: MenuProps['items'] = profileMenuItems || [
+  const profileItems: UIMenuProps['items'] = profileMenuItems || [
     { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigateAndClose('/settings') },
     ...(onLogout ? [{ key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: onLogout }] : []),
   ];
@@ -752,7 +732,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                   >
                     <span className={styles.linkLabel}>{entry.label}</span>
                     <span className={styles.chevron} aria-hidden="true">
-                      {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      <UIIcon name={isExpanded ? 'chevron-down' : 'chevron-right'} size="sm" />
                     </span>
                   </button>
                   {isExpanded && (
@@ -864,7 +844,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                   data-testid="studio-shell-back"
                   onClick={shellBack.onBack}
                 >
-                  <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
+                  <UIIcon name="arrow-left" size="base" />
                 </button>
               </UITooltip>
             ) : shellBack.to ? (
@@ -875,7 +855,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                   aria-label={shellBack.label}
                   data-testid="studio-shell-back"
                 >
-                  <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
+                  <UIIcon name="arrow-left" size="base" />
                 </Link>
               </UITooltip>
             ) : null
@@ -888,7 +868,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               onClick={() => setContextOpen(true)}
               data-testid="studio-context-trigger"
             >
-              <PanelLeft size={16} strokeWidth={1.75} className={styles.contextTriggerIcon} aria-hidden="true" />
+              <UIIcon name="panel-left" size="base" className={styles.contextTriggerIcon} />
               <span className={styles.contextTriggerLabel}>{topbarTitle}</span>
               {section?.attentionLabel && <span className={styles.attentionDot} aria-hidden="true" />}
             </button>
@@ -910,7 +890,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               aria-label={t('common.search', undefined, 'Search')}
               onClick={onOpenSearch}
             >
-              <Search size={17} strokeWidth={1.75} aria-hidden="true" />
+              <UIIcon name="search" size="base" />
             </button>
           )}
           {hasNotifications && (
@@ -1000,7 +980,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                     aria-label={t('shell.filterApps', undefined, 'Filter apps')}
                     placeholder={t('shell.filterApps', undefined, 'Filter apps')}
                     allowClear
-                    prefix={<Search size={15} strokeWidth={1.7} aria-hidden="true" />}
+                    prefix={<UIIcon name="search" size="sm" />}
                     value={filterQuery}
                     onChange={(value) => setFilterQuery(value)}
                   />
@@ -1049,7 +1029,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                               className={styles.pinDragHandle}
                               onPointerDown={(event) => handlePinDragStart(event, item.key, idx)}
                             >
-                              <GripVertical size={14} strokeWidth={1.8} aria-hidden="true" />
+                              <UIIcon name="grip-vertical" size="sm" />
                             </button>
                           )}
                           <button
@@ -1123,7 +1103,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                       </span>
                       <span className={styles.linkLabel}>{item.label}</span>
                       <span className={styles.chevron} aria-hidden="true">
-                        <ChevronRight size={15} />
+                        <UIIcon name="chevron-right" size="sm" />
                       </span>
                     </button>
                   </div>
@@ -1181,7 +1161,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                         </span>
                         <span className={styles.linkLabel}>{item.label}</span>
                         <span className={styles.chevron} aria-hidden="true">
-                          <ChevronRight size={15} />
+                          <UIIcon name="chevron-right" size="sm" />
                         </span>
                       </button>
                     </div>
@@ -1199,11 +1179,11 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 onClick={() => navigateAndClose('/settings')}
               >
                 <span className={styles.linkIconWell}>
-                  <Settings2 size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <UIIcon name="settings-2" size="sm" />
                 </span>
                 <span className={styles.linkLabel}>{t('shell.appearanceAndSettings', undefined, 'Appearance & Settings')}</span>
                 <span className={styles.chevron} aria-hidden="true">
-                  <ChevronRight size={15} />
+                  <UIIcon name="chevron-right" size="sm" />
                 </span>
               </button>
             </div>
@@ -1214,11 +1194,11 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 onClick={() => navigateAndClose('/settings/navigation')}
               >
                 <span className={styles.linkIconWell}>
-                  <PanelsTopLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <UIIcon name="panels-top-left" size="sm" />
                 </span>
                 <span className={styles.linkLabel}>{t('shell.customizeNavigation', undefined, 'Customize navigation')}</span>
                 <span className={styles.chevron} aria-hidden="true">
-                  <ChevronRight size={15} />
+                  <UIIcon name="chevron-right" size="sm" />
                 </span>
               </button>
             </div>
@@ -1253,7 +1233,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                     onClick={handleClick}
                   >
                     <span className={styles.linkIconWell}>
-                      {isDanger ? <LogOut size={15} strokeWidth={1.75} aria-hidden="true" /> : <User size={15} strokeWidth={1.75} aria-hidden="true" />}
+                      <UIIcon name={isDanger ? 'log-out' : 'user'} size="sm" />
                     </span>
                     <span className={styles.linkLabel}>{entry.label}</span>
                   </button>
@@ -1274,7 +1254,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 }}
               >
                 <span className={styles.linkIconWell}>
-                  <CircleHelp size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <UIIcon name="help-circle" size="sm" />
                 </span>
                 <span>{t('shell.help', undefined, 'Help')}</span>
               </a>
@@ -1314,7 +1294,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                     }}
                   >
                     <span className={styles.linkIconWell}>
-                      <ArrowUp size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <UIIcon name="arrow-up" size="sm" />
                     </span>
                     <span className={styles.linkLabel}>{t('shell.moveEarlier', undefined, 'Move earlier')}</span>
                   </button>
@@ -1332,7 +1312,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                     }}
                   >
                     <span className={styles.linkIconWell}>
-                      <ArrowDown size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <UIIcon name="arrow-down" size="sm" />
                     </span>
                     <span className={styles.linkLabel}>{t('shell.moveLater', undefined, 'Move later')}</span>
                   </button>

@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@floating-ui/react-dom": "^2.1.8",
+    "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/studio-ui-core": "workspace:*",
     "@xyflow/react": "^12.12.1",
     "clsx": "^2.1.1",

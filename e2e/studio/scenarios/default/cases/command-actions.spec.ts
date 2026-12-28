@@ -16,23 +16,18 @@ async function runCommand(page: Page, label: string) {
 
 test('registry actions use the selected project @S-120.16', async ({ page }) => {
   test.skip(!enabled, 'Requires the local Studio journey with a selected project')
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async (value: string) => { Reflect.set(window, 'copiedRegistryUrl', value) } },
-      configurable: true,
-    })
-  })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: gateway })
   await page.goto(`${gateway}/`)
   await expect(page.getByRole('button', { name: 'Search ⌘K' })).toBeVisible({ timeout: 20_000 })
   const projectId = await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))
   expect(projectId).toBeTruthy()
   await runCommand(page, 'Copy Registry URL')
-  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'copiedRegistryUrl')))
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe(`${gateway}/api/v1/projects/${encodeURIComponent(projectId!)}/rest/studio/registry`)
-  const registry = page.waitForRequest(request => new URL(request.url()).pathname ===
+  const registry = page.waitForResponse(response => new URL(response.url()).pathname ===
     `/api/v1/projects/${encodeURIComponent(projectId!)}/rest/studio/registry`)
   await runCommand(page, 'Refresh Registry')
-  await registry
+  expect((await registry).status()).toBe(200)
   const invalidateResponsePromise = page.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === `/api/v1/projects/${encodeURIComponent(projectId!)}/rest/cache/invalidate`,
@@ -55,12 +50,7 @@ test('registry URL follows project selection @S-120.16', async ({ page }) => {
   const nameB = process.env.KB_STUDIO_PROJECT_B_NAME
   test.skip(process.env.KB_STUDIO_FRESH_HOST_JOURNEY !== '1' || !projectA || !projectB || !nameB ||
     (process.env.KB_ACCESS_MODE ?? 'local') !== 'local', 'Requires two registered local projects')
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async (value: string) => { Reflect.set(window, 'copiedRegistryUrl', value) } },
-      configurable: true,
-    })
-  })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: gateway })
   await page.goto(`${gateway}/`)
   await page.evaluate(id => localStorage.setItem('kb-studio-active-project', id!), projectA)
   await page.reload()
@@ -71,43 +61,6 @@ test('registry URL follows project selection @S-120.16', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: 'Search Studio' })
   await dialog.getByRole('combobox').fill('Copy Registry URL')
   await dialog.getByRole('option', { name: /Copy Registry URL/i }).click()
-  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'copiedRegistryUrl')))
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe(`${gateway}/api/v1/projects/${encodeURIComponent(projectB!)}/rest/studio/registry`)
-})
-
-test('registry actions report clipboard and refresh failures separately @S-120.16', async ({ page }) => {
-  test.skip(!enabled, 'Requires the local Studio journey with a selected project')
-  test.setTimeout(60_000)
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async () => { throw new Error('Clipboard denied') } },
-      configurable: true,
-    })
-  })
-  await page.goto(`${gateway}/`)
-  await expect(page.getByRole('button', { name: 'Search ⌘K' })).toBeVisible({ timeout: 20_000 })
-  const projectId = await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))
-  expect(projectId).toBeTruthy()
-  await runCommand(page, 'Copy Registry URL')
-  await expect(page.getByText(/Failed to copy registry URL: Clipboard denied/)).toBeVisible()
-  await page.route('**/rest/studio/registry', route => route.fulfill({ status: 500, body: 'Registry unavailable' }))
-  await runCommand(page, 'Refresh Registry')
-  await expect(page.getByText(/Failed to refresh registry:/)).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(/Failed to refresh registry:/)).toBeHidden({ timeout: 15_000 })
-  const invalidateResponsePromise = page.waitForResponse(response =>
-    response.request().method() === 'POST' &&
-    new URL(response.url()).pathname === `/api/v1/projects/${encodeURIComponent(projectId!)}/rest/cache/invalidate`,
-  )
-  await runCommand(page, 'Invalidate Cache')
-  const invalidateResponse = await invalidateResponsePromise
-  expect(invalidateResponse.status()).toBe(200)
-  const invalidateBody = await invalidateResponse.json() as {
-    ok?: boolean
-    data?: { invalidated?: boolean; previousRev?: number; newRev?: number }
-  }
-  expect(invalidateBody.ok).toBe(true)
-  expect(invalidateBody.data?.invalidated).toBe(true)
-  await expect(page.getByText(`Cache invalidated! Rev: ${invalidateBody.data?.previousRev ?? 'N/A'} → ${invalidateBody.data?.newRev}`)).toBeVisible()
-  await expect(page.getByText(/Failed to refresh registry:/)).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(/Failed to invalidate cache:/)).toHaveCount(0)
 })

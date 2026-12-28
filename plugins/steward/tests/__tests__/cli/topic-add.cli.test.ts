@@ -1,29 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
-
-vi.mock('../../../src/core/index.js', () => ({
-  addTopic: vi.fn(),
-}));
-
-import { addTopic } from '../../../src/core/index.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  setupTestPlatform,
+  mockCLIInput,
+  createCapturedUI,
+  createMockContext,
+} from '@kb-labs/sdk/testing';
+import { listTopics } from '../../../src/core/index.js';
 import command from '../../../src/commands/topic-add.js';
 
-const mockedAddTopic = vi.mocked(addTopic);
+let cleanup: () => void;
 
 beforeEach(() => {
-  mockedAddTopic.mockReset();
+  cleanup = setupTestPlatform().cleanup;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 describe('steward:topic.add', () => {
   it('registers a topic with parsed aliases', async () => {
-    mockedAddTopic.mockResolvedValue({
-      id: 'top_1',
-      name: 'frontend',
-      aliases: ['фронт', 'фронтенд', 'front-end'],
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(
@@ -32,20 +28,30 @@ describe('steward:topic.add', () => {
     );
 
     expect(result).not.toHaveProperty('ok');
-    expect(mockedAddTopic).toHaveBeenCalledWith({ name: 'frontend', aliases: ['фронт', 'фронтенд', 'front-end'] });
+    expect(result).toMatchObject({
+      name: 'frontend',
+      aliases: ['фронт', 'фронтенд', 'front-end'],
+    });
     expect(captured.infos[0]?.message).toContain('frontend');
+
+    const topics = await listTopics();
+    expect(topics).toHaveLength(1);
+    expect(topics[0]).toMatchObject({
+      name: 'frontend',
+      aliases: ['фронт', 'фронтенд', 'front-end'],
+    });
   });
 
   it('missing --name is a validation error', async () => {
-    const { ui, captured } = createCapturedUI();
+    const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui });
     const result = await command.execute(ctx, mockCLIInput({ flags: {} }));
 
     expect(result).toHaveProperty('ok', false);
     if ('error' in result) {
       expect(result.error.code).toBe('KB_RUNTIME_INPUT_INVALID');
+      expect(result.error.hint).toBeTruthy();
     }
-    expect(mockedAddTopic).not.toHaveBeenCalled();
-    if ('error' in result) { expect(result.error.hint).toBeTruthy(); }
+    expect(await listTopics()).toEqual([]);
   });
 });

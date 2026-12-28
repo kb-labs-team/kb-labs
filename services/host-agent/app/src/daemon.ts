@@ -279,6 +279,55 @@ export interface StartDaemonOptions {
   readonly socketPath?: string;
 }
 
+export interface RegisterHostAgentCapabilityHandlersOptions {
+  readonly hostType: 'local' | 'cloud';
+  readonly workspacePaths: string[];
+  readonly gatewayClient: Pick<GatewayClient, 'registerHandler'>;
+  readonly executionHandler: Pick<ExecutionHandler, 'handle'>;
+}
+
+/**
+ * Return the capabilities advertised to Gateway on connect.
+ * Cloud nodes run untrusted tenant workloads and must not advertise host OS
+ * filesystem, git, or loopback preview capabilities (F-SV-02).
+ */
+export function resolveAdvertisedCapabilities(hostType: 'local' | 'cloud'): string[] {
+  if (hostType === 'cloud') {
+    return ['execution'];
+  }
+  return ['filesystem', 'git', 'execution', 'preview'];
+}
+
+/**
+ * Register Gateway capability handlers according to hostType.
+ * Cloud nodes only register container-isolated `execution`; host OS handlers
+ * (`filesystem`, `search`, `shell`, loopback `preview`) are restricted to
+ * non-cloud workspace agents (F-SV-02).
+ */
+export function registerHostAgentCapabilityHandlers(
+  options: RegisterHostAgentCapabilityHandlersOptions,
+): void {
+  const { hostType, workspacePaths, gatewayClient, executionHandler } = options;
+
+  if (hostType !== 'cloud') {
+    const fsHandler = new FilesystemHandler({ allowedPaths: workspacePaths });
+    gatewayClient.registerHandler('filesystem', (call) => fsHandler.handle(call));
+
+    const searchHandler = new SearchHandler({ allowedPaths: workspacePaths });
+    gatewayClient.registerHandler('search', (call) => searchHandler.handle(call));
+
+    const shellHandler = new ShellHandler({ allowedPaths: workspacePaths });
+    gatewayClient.registerHandler('shell', (call) => shellHandler.handle(call));
+  }
+
+  gatewayClient.registerHandler('execution', (call) => executionHandler.handle(call));
+
+  if (hostType !== 'cloud') {
+    const previewHandler = new PreviewHandler();
+    gatewayClient.registerHandler('preview', (call) => previewHandler.handle(call));
+  }
+}
+
 export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
   // 1. Load config
   const configPath = options?.configPath?.trim() || AGENT_CONFIG_PATH;
@@ -420,7 +469,7 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
   const gatewayClient = new GatewayClient({
     gatewayUrl: config.gatewayUrl,
     agentVersion: AGENT_VERSION,
-    capabilities: ['filesystem', 'git', 'execution', 'preview'],
+    capabilities: resolveAdvertisedCapabilities(config.hostType),
     hostType: config.hostType,
     hardware,
     ...(config.projectId ? { projectId: config.projectId } : {}),
@@ -460,19 +509,7 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
     void gatewayClient.connect();
   };
 
-  // 4. Register capability handlers (restricted to declared workspacePaths only)
-  const fsHandler = new FilesystemHandler({
-    allowedPaths: config.workspacePaths,
-  });
-  gatewayClient.registerHandler('filesystem', (call) => fsHandler.handle(call));
-
-  const searchHandler = new SearchHandler({ allowedPaths: config.workspacePaths });
-  gatewayClient.registerHandler('search', (call) => searchHandler.handle(call));
-
-  const shellHandler = new ShellHandler({ allowedPaths: config.workspacePaths });
-  gatewayClient.registerHandler('shell', (call) => shellHandler.handle(call));
-
-  // 5. Execution capability — Workspace Agent can execute plugins locally
+  // 4. Execution capability — Workspace Agent and Cloud Node can execute plugins
   const gatewayTransport = new GatewayTransport(gatewayClient, {
     namespaceId: config.namespaceId,
     hostId: config.hostId,
@@ -524,10 +561,13 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<void> {
     getActiveSecrets,
   });
 
-  gatewayClient.registerHandler('execution', (call) => executionHandler.handle(call));
-
-  const previewHandler = new PreviewHandler();
-  gatewayClient.registerHandler('preview', (call) => previewHandler.handle(call));
+  // 5. Register capability handlers (cloud nodes omit host OS handlers, F-SV-02).
+  registerHostAgentCapabilityHandlers({
+    hostType: config.hostType,
+    workspacePaths: config.workspacePaths,
+    gatewayClient,
+    executionHandler,
+  });
 
   const remoteSnapshotStore =
     config.hostType === 'cloud'
