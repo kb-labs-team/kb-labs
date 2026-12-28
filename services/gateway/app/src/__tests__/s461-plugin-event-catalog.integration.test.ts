@@ -156,11 +156,12 @@ function makeLegacyBoolManifest(): ProjectEventManifest {
 
 function operatorAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   return {
-    type: 'session',
+    type: 'user',
     source: 'browser-session',
     userId: 'user-op-1',
     namespaceId: overrides.namespaceId ?? 'tenant-a',
     projectId: overrides.projectId,
+    tier: 'pro',
     permissions: [PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE],
     ...overrides,
   };
@@ -811,6 +812,7 @@ describe('Plugin Domain Events integration (SQLite + Fastify)', () => {
       appId: appRec.appId,
       namespaceId: 'tenant-a',
       projectId: 'proj-a',
+      tier: 'pro',
       permissions: [],
     });
 

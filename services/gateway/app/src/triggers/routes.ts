@@ -538,7 +538,7 @@ function toSubscriptionRecord(sub: TriggerSubscription): SubscriptionRecord {
     ...(sub.match !== undefined ? { match: sub.match } : {}),
     workflowRef: sub.workflowRef,
     grantId: sub.grantId,
-    ...(sub.inputMap !== undefined ? { inputs: sub.inputMap } : sub.inputs !== undefined ? { inputs: sub.inputs } : {}),
+    ...(sub.inputMap !== undefined ? { inputMap: sub.inputMap } : sub.inputs !== undefined ? { inputs: sub.inputs } : {}),
     ...(sub.idempotencyKeyTemplate !== undefined ? { idempotencyKeyTemplate: sub.idempotencyKeyTemplate } : {}),
     ...(sub.concurrencyGroupTemplate !== undefined ? { concurrencyGroupTemplate: sub.concurrencyGroupTemplate } : {}),
     ...(sub.concurrencyPolicy !== undefined ? { concurrencyPolicy: sub.concurrencyPolicy } : {}),
