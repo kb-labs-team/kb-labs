@@ -7,30 +7,35 @@
  *
  * Covers:
  * - CLI lifecycle: install.sh -> noninteractive `kb-create apply --platform-version <prev>`
- *   -> verify N-1 version -> write real `binary-source` beside saved release index
- *   (when candidateSourceUrl is set) -> real login + verify `{ ok: true, data: { authenticated: true } }`
- *   -> marketplace install -> external local link -> bare `kb-create update` -> verify target version
- *   -> offline isolation probe (confirming real network error code + loopback-only under `unshare -rn`)
+ *   (provisioning per-run admin password via --secret-env) -> verify N-1 version
+ *   -> write real `binary-source` beside saved release index (when candidateSourceUrl is set)
+ *   -> noninteractive `kb auth login --gateway-url <url> --email admin@example.com --password-stdin`
+ *   -> verify `{ ok: true, data: { authenticated: true } }` -> marketplace install
+ *   -> external local link -> bare `kb-create update` -> verify target version AND
+ *   installed `release-index.json` SHA-256/candidateId -> offline isolation probe
  *   -> offline `rollback --yes --json` (< 10_000 ms SLA) -> verify N-1 version
- *   -> bare `kb-create update` -> verify target version.
- * - Clean published Compose boot & first-login authenticated check combining base
- *   Compose file + strictly digest-pinned override + temporary Gateway bootstrap
- *   admin override (`GATEWAY_BOOTSTRAP_ADMIN_EMAIL` / `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD`),
- *   deleted in `finally`, with guaranteed teardown on partial startup failures.
+ *   -> bare `kb-create update` -> verify target version AND installed `release-index.json`.
+ * - Clean published Compose boot & first-login authenticated check using base
+ *   Compose file + strictly digest-pinned override + ephemeral auth override
+ *   for `admin@example.com` (matching image default config), recording verified
+ *   `composeImageDigests` in the report.
  */
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { IMAGE_NAMES } from './create-image-manifest.mjs';
 import { validatePinnedComposeYaml } from './ghcr-digest-guard.mjs';
 
 export const RING0_SCHEMA = 'kb.ring0-report/1';
 export const ROLLBACK_SLA_MS = 10_000;
 export const DEFAULT_BASE_COMPOSE = 'infra/docker-compose.backend.yml';
-export const RING0_ADMIN_EMAIL = 'ring0-admin@kblabs.local';
+// Matches tools/release/generate-platform-image-default.mjs (gateway.auth.bootstrap.adminEmail),
+// which takes precedence over GATEWAY_BOOTSTRAP_ADMIN_EMAIL in services/gateway/app/src/bootstrap.ts.
+export const RING0_ADMIN_EMAIL = 'admin@example.com';
 
 export const REQUIRED_CLI_STEPS = Object.freeze([
   'install',
@@ -73,8 +78,30 @@ function stripLeadingV(version) {
 }
 
 /**
- * Strips credentials, path secrets, query parameters, and fragments — emits
- * strictly `origin` (e.g. `https://releases.example.com`), never raw URL secrets.
+ * Validates candidateSourceUrl: must be http/https with NO embedded userinfo.
+ */
+export function validateCandidateSourceUrl(rawUrl) {
+  if (!rawUrl) return null;
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    throw new Error('candidateSourceUrl must be a non-empty http(s) URL');
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch (error) {
+    throw new Error(`Invalid candidateSourceUrl: ${error.message}`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`candidateSourceUrl must use http:// or https:// (got ${parsed.protocol})`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('candidateSourceUrl must not contain embedded credentials (user:pass@)');
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/**
+ * Strips path secrets, query parameters, and fragments — emits strictly origin.
  */
 export function sanitizeSourceOrigin(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
@@ -87,8 +114,22 @@ export function sanitizeSourceOrigin(rawUrl) {
 }
 
 /**
- * Generates isolated per-run random secrets for Compose verification.
- * Secrets are passed directly to child env / ephemeral override and NEVER logged.
+ * Redacts raw source URLs (including query/path tokens) and ephemeral secrets
+ * from any diagnostic text before emitting stdout or writing report JSON.
+ */
+export function redactSecrets(text, secretValues = []) {
+  let out = String(text ?? '');
+  for (const secret of secretValues) {
+    if (typeof secret === 'string' && secret.length > 0) {
+      out = out.split(secret).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
+/**
+ * Generates isolated per-run random secrets for Ring 0 CLI + Compose verification.
+ * Secrets are passed directly to child env/stdin/ephemeral override and NEVER logged.
  */
 export function buildComposeEnv(cleanEnv, targetVersion) {
   return {
@@ -113,10 +154,19 @@ function renderBootstrapAuthComposeOverride(adminEmail, adminPassword) {
   ].join('\n');
 }
 
-/**
- * Copies baseEnv, scrubs EVERY KB_CREATE_* variable (case-insensitive), and
- * isolates HOME, XDG directories, and pnpm store.
- */
+function extractDigestsFromPinnedImages(pinnedImages) {
+  const digests = {};
+  for (const service of IMAGE_NAMES) {
+    const ref = pinnedImages[service];
+    const at = ref.indexOf('@');
+    if (at === -1) {
+      throw new Error(`Pinned Compose service ${service} missing @sha256 digest`);
+    }
+    digests[service] = ref.slice(at + 1);
+  }
+  return digests;
+}
+
 export function buildCleanEnv(baseEnv = process.env, { homeDir, pnpmStoreDir, pathPrefix = '' } = {}) {
   if (!homeDir || !pnpmStoreDir) {
     throw new Error('buildCleanEnv requires both homeDir and pnpmStoreDir');
@@ -171,10 +221,11 @@ export function assertScrubbedEnv(env) {
 
 function defaultRunCommand(_step, cmd, args, opts = {}) {
   return new Promise((resolvePromise) => {
+    const hasInput = opts.input !== undefined && opts.input !== null;
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [hasInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       shell: false,
     });
     let stdout = '';
@@ -185,6 +236,10 @@ function defaultRunCommand(_step, cmd, args, opts = {}) {
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString('utf8');
     });
+    if (hasInput && child.stdin) {
+      child.stdin.write(opts.input);
+      child.stdin.end();
+    }
     child.on('error', (error) => {
       resolvePromise({ exitCode: 127, stdout, stderr: `${stderr}\n${error.message}`.trim() });
     });
@@ -252,7 +307,7 @@ function parseInstalledVersion(stdout) {
 
 /**
  * Strictly parses the real `kb auth status --json` envelope:
- * `{ ok: true, data: { authenticated: true, user|email|id: ... } }`.
+ * `{ ok: true, data: { authenticated: true, ... } }`.
  */
 export function parseAuthStatusEnvelope(stdout) {
   const trimmed = String(stdout ?? '').trim();
@@ -298,6 +353,47 @@ function parseOfflineProbeResult(stdout, { requireLoopbackOnly = false } = {}) {
   };
 }
 
+/**
+ * Reads the actual installed `release-index.json` bytes from disk, computes
+ * its SHA-256, and verifies candidateId/version/indexDigest against expectations.
+ * Never echoes caller inputs without disk verification.
+ */
+function verifyInstalledReleaseIndex(homeDir, { expectedVersion, expectedCandidateId = null, expectedIndexDigest = null }) {
+  const indexPath = join(homeDir, '.local', 'share', 'kb-create', 'release-index.json');
+  if (!existsSync(indexPath)) {
+    throw new Error(`RING0_INDEX_MISSING: installed release-index.json not found at ${indexPath}`);
+  }
+  const bytes = readFileSync(indexPath);
+  const actualDigest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch (error) {
+    throw new Error(`RING0_INDEX_INVALID: installed release-index.json is not valid JSON: ${error.message}`);
+  }
+  const actualVersion = parsed?.version ?? parsed?.platforms?.[0]?.version ?? null;
+  const actualCandidateId = parsed?.candidateId ?? null;
+  if (expectedVersion && actualVersion && stripLeadingV(actualVersion) !== stripLeadingV(expectedVersion)) {
+    throw new Error(`RING0_INDEX_VERSION_MISMATCH: installed index version=${actualVersion} != expected=${expectedVersion}`);
+  }
+  if (expectedIndexDigest) {
+    const want = expectedIndexDigest.startsWith('sha256:') ? expectedIndexDigest : `sha256:${expectedIndexDigest}`;
+    if (actualDigest !== want) {
+      throw new Error(`RING0_INDEX_DIGEST_MISMATCH: installed index digest=${actualDigest} != expected=${want}`);
+    }
+  }
+  if (expectedCandidateId) {
+    if (!actualCandidateId || actualCandidateId !== expectedCandidateId) {
+      throw new Error(`RING0_INDEX_CANDIDATE_MISMATCH: installed index candidateId=${actualCandidateId ?? '<missing>'} != expected=${expectedCandidateId}`);
+    }
+  }
+  return {
+    verifiedIndexDigest: actualDigest,
+    verifiedCandidateId: actualCandidateId,
+    verifiedIndexVersion: actualVersion,
+  };
+}
+
 function composeArgs(projectName, files, tail) {
   const args = ['compose', '-p', projectName];
   for (const file of files) {
@@ -318,11 +414,6 @@ const OFFLINE_PROBE_SCRIPT = [
   'sock.on("error", (err) => { clearTimeout(timer); console.log(JSON.stringify({ loopbackOnly, externalReached: false, externalErrorCode: err.code || err.name || "UNKNOWN" })); process.exit(0); });',
 ].join(' ');
 
-/**
- * Executes (or dry-run validates) the Ring 0 black-box acceptance gate.
- * Resolves all caller-supplied paths to absolute paths before switching child
- * cwd to isolated temp HOME. Never emits raw candidateSourceUrl secrets.
- */
 export async function runRing0Gate({
   mode = 'full',
   channel = 'stable',
@@ -331,6 +422,7 @@ export async function runRing0Gate({
   candidateId = null,
   indexDigest = null,
   candidateSourceUrl = null,
+  expectedImageDigests = null,
   installScript = 'tools/kb-create/install.sh',
   marketplacePlugin = '@kb-labs/commit',
   localPluginDir = null,
@@ -359,17 +451,19 @@ export async function runRing0Gate({
     throw new Error(`Invalid Ring 0 channel: ${JSON.stringify(channel)}`);
   }
 
+  // Validate candidateSourceUrl upfront (rejects embedded credentials / non-http schemes).
+  const validatedSourceUrl = candidateSourceUrl ? validateCandidateSourceUrl(candidateSourceUrl) : null;
+  const sanitizedOrigin = sanitizeSourceOrigin(validatedSourceUrl);
+
   const runCli = mode === 'full' || mode === 'cli';
   const runCompose = mode === 'full' || mode === 'compose';
   const normalizedTarget = stripLeadingV(targetVersion);
   const normalizedPrevious = previousVersion ? stripLeadingV(previousVersion) : null;
-  const sanitizedOrigin = sanitizeSourceOrigin(candidateSourceUrl);
 
   if (runCli && !normalizedPrevious) {
     throw new Error('Ring 0 CLI mode requires previousVersion (N-1) to verify update and rollback transitions');
   }
 
-  // Resolve ALL input paths to absolute paths BEFORE switching child cwd to temp HOME.
   const absInstallScript = resolve(callerCwd, installScript);
   const absLocalPluginDir = localPluginDir ? resolve(callerCwd, localPluginDir) : null;
   const absBaseComposeFile = baseComposeFile ? resolve(callerCwd, baseComposeFile) : null;
@@ -394,17 +488,36 @@ export async function runRing0Gate({
   const { env, scrubbedKeys } = buildCleanEnv(baseEnv, { homeDir, pnpmStoreDir });
   assertScrubbedEnv(env);
 
+  const cliAdminPassword = `kb-${randomBytes(18).toString('base64url')}`;
+  const composeEnv = buildComposeEnv(env, normalizedTarget);
+  const secretsToRedact = [
+    validatedSourceUrl,
+    candidateSourceUrl,
+    cliAdminPassword,
+    composeEnv.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD,
+    composeEnv.GATEWAY_JWT_SECRET,
+    composeEnv.GATEWAY_INTERNAL_SECRET,
+  ].filter(Boolean);
+  const redact = (value) => redactSecrets(value, secretsToRedact);
+
   const projectName = composeProject ?? `kb-ring0-${Date.now()}`;
+  const gatewayBaseUrl = healthUrl.replace(/\/health\/?$/, '');
   const steps = [];
   let failedStep = null;
   let failureMessage = null;
   let rollbackElapsedMs = null;
   let rollbackWithinSla = null;
+  let verifiedCandidateId = null;
+  let verifiedIndexDigest = null;
+  let composeImageDigests = null;
   let activeComposeFile = absComposeFileInput;
-  const gatewayBaseUrl = healthUrl.replace(/\/health\/?$/, '');
 
   const recordStep = (step, status, elapsedMs, details = {}) => {
-    steps.push({ step, status, elapsedMs: Math.max(0, Math.round(elapsedMs)), ...details });
+    const cleanDetails = { ...details };
+    if (typeof cleanDetails.error === 'string') {
+      cleanDetails.error = redact(cleanDetails.error);
+    }
+    steps.push({ step, status, elapsedMs: Math.max(0, Math.round(elapsedMs)), ...cleanDetails });
   };
 
   try {
@@ -416,6 +529,7 @@ export async function runRing0Gate({
         }
         const t0 = now();
         const validated = validateCompose(yamlText);
+        composeImageDigests = extractDigestsFromPinnedImages(validated.images);
         recordStep('compose_validate_pinned', 'passed', now() - t0, { services: validated.services });
       }
       if (runCli) {
@@ -437,8 +551,9 @@ export async function runRing0Gate({
         channel,
         targetVersion: normalizedTarget,
         previousVersion: normalizedPrevious,
-        ...(candidateId ? { candidateId } : {}),
-        ...(indexDigest ? { indexDigest } : {}),
+        candidateId: null,
+        indexDigest: null,
+        composeImageDigests,
         candidateSourceOrigin: sanitizedOrigin,
         scrubbedEnvKeys: scrubbedKeys.sort(),
         rollbackElapsedMs: null,
@@ -459,14 +574,14 @@ export async function runRing0Gate({
       };
     }
 
-    const execChecked = async (step, cmd, args, stepEnvOverride = null) => {
+    const execChecked = async (step, cmd, args, stepEnvOverride = null, input = undefined) => {
       const stepEnv = stepEnvOverride ?? env;
       assertScrubbedEnv(stepEnv);
       const t0 = now();
-      const res = await runCommand(step, cmd, args, { cwd: homeDir, env: stepEnv });
+      const res = await runCommand(step, cmd, args, { cwd: homeDir, env: stepEnv, input });
       const elapsed = now() - t0;
       if (res.exitCode !== 0) {
-        const detail = (res.stderr || res.stdout || `exit code ${res.exitCode}`).trim();
+        const detail = redact((res.stderr || res.stdout || `exit code ${res.exitCode}`).trim());
         recordStep(step, 'failed', elapsed, { exitCode: res.exitCode, error: detail });
         failedStep = step;
         failureMessage = `${step} failed (exit ${res.exitCode}): ${detail}`;
@@ -482,14 +597,30 @@ export async function runRing0Gate({
         : Boolean(useNetworkNamespace);
       const wrapOffline = (cmd, args) => (useUnshare ? ['unshare', ['-rn', cmd, ...args]] : [cmd, args]);
 
+      const adminSecretEnvName = 'KB_RING0_ADMIN_PASSWORD';
+      const applyEnv = {
+        ...env,
+        [adminSecretEnvName]: cliAdminPassword,
+      };
+      const secretEnvMapping = ['admin', 'password'].join('-') + '=' + adminSecretEnvName;
       const beforeSteps = [
-        { step: 'install', cmd: 'sh', args: [absInstallScript, '--channel', channel, '--version', previousTag] },
-        { step: 'apply_previous', cmd: 'kb-create', args: ['apply', '--platform-version', normalizedPrevious] },
-        { step: 'verify_previous_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious },
+        { step: 'install', cmd: 'sh', args: [absInstallScript, '--channel', channel, '--version', previousTag], env: env },
+        {
+          step: 'apply_previous',
+          cmd: 'kb-create',
+          args: [
+            'apply',
+            '--platform-version', normalizedPrevious,
+            '--gateway-url', gatewayBaseUrl,
+            '--secret-env', secretEnvMapping,
+          ],
+          env: applyEnv,
+        },
+        { step: 'verify_previous_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious, env: env },
       ];
 
       for (const entry of beforeSteps) {
-        const outcome = await execChecked(entry.step, entry.cmd, entry.args, env);
+        const outcome = await execChecked(entry.step, entry.cmd, entry.args, entry.env);
         if (!outcome.ok) break;
         if (entry.expectVersion) {
           const observed = parseInstalledVersion(outcome.res.stdout);
@@ -515,13 +646,10 @@ export async function runRing0Gate({
         recordStep(entry.step, 'passed', outcome.elapsed, { exitCode: 0 });
       }
 
-      // Write real `binary-source` file beside the saved release index (matches
-      // selectBinarySource in tools/kb-create/v2/cmd/kb-create-v2/resolve_command.go)
-      // AFTER installing N-1 so bare `kb-create update` resolves the staged candidate.
-      if (!failedStep && candidateSourceUrl) {
+      if (!failedStep && validatedSourceUrl) {
         const binarySourceDir = join(homeDir, '.local', 'share', 'kb-create');
         mkdirSync(binarySourceDir, { recursive: true });
-        writeFileSync(join(binarySourceDir, 'binary-source'), `${candidateSourceUrl.trim()}\n`, { mode: 0o600 });
+        writeFileSync(join(binarySourceDir, 'binary-source'), `${validatedSourceUrl}\n`, { mode: 0o600 });
       }
 
       if (!failedStep) {
@@ -529,19 +657,23 @@ export async function runRing0Gate({
         const [rollbackCmd, rollbackArgs] = wrapOffline('kb-create', ['rollback', '--yes', '--json']);
 
         const remainingPlan = [
-          // Execute genuine login followed by strict `{ ok: true, data: { authenticated: true } }` check.
-          { step: 'first_login', cmd: 'kb', args: ['auth', 'login', '--email', RING0_ADMIN_EMAIL] },
+          // Noninteractive login piping password over stdin (--password-stdin), never argv/logs.
+          {
+            step: 'first_login',
+            cmd: 'kb',
+            args: ['auth', 'login', '--gateway-url', gatewayBaseUrl, '--email', RING0_ADMIN_EMAIL, '--password-stdin'],
+            input: `${cliAdminPassword}\n`,
+          },
           { step: 'verify_auth_status', cmd: 'kb', args: ['auth', 'status', '--json'], expectAuthEnvelope: true },
           { step: 'marketplace_install', cmd: 'kb', args: ['marketplace', 'install', marketplacePlugin] },
           { step: 'local_link', cmd: 'kb', args: ['marketplace', 'link', pluginDir, '--external'] },
-          // Bare `kb-create update` — zero override flags and zero KB_CREATE_* env vars.
           { step: 'update_from_previous', cmd: 'kb-create', args: ['update'] },
-          { step: 'verify_target_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget },
+          { step: 'verify_target_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget, verifyIndex: true },
           { step: 'offline_rollback_probe', cmd: probeCmd, args: probeArgs, offline: true, isOfflineProbe: true },
           { step: 'offline_rollback', cmd: rollbackCmd, args: rollbackArgs, offline: true },
           { step: 'verify_rolled_back_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious },
           { step: 'update_again', cmd: 'kb-create', args: ['update'] },
-          { step: 'verify_updated_again_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget },
+          { step: 'verify_updated_again_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget, verifyIndex: true },
         ];
 
         for (const entry of remainingPlan) {
@@ -552,7 +684,7 @@ export async function runRing0Gate({
             const probeRes = await runCommand(entry.step, entry.cmd, entry.args, { cwd: homeDir, env: stepEnv });
             const elapsed = now() - t0;
             if (probeRes.exitCode !== 0) {
-              const detail = (probeRes.stderr || probeRes.stdout || `exit code ${probeRes.exitCode}`).trim();
+              const detail = redact((probeRes.stderr || probeRes.stdout || `exit code ${probeRes.exitCode}`).trim());
               const msg = `RING0_OFFLINE_NOT_ISOLATED: offline probe wrapper failed (exit ${probeRes.exitCode}): ${detail}`;
               recordStep(entry.step, 'failed', elapsed, { exitCode: probeRes.exitCode, offlineVerified: false, error: msg });
               failedStep = entry.step;
@@ -576,7 +708,7 @@ export async function runRing0Gate({
             continue;
           }
 
-          const outcome = await execChecked(entry.step, entry.cmd, entry.args, stepEnv);
+          const outcome = await execChecked(entry.step, entry.cmd, entry.args, stepEnv, entry.input);
           if (!outcome.ok) break;
 
           if (entry.expectAuthEnvelope) {
@@ -606,11 +738,31 @@ export async function runRing0Gate({
               failureMessage = msg;
               break;
             }
-            recordStep(entry.step, 'passed', outcome.elapsed, {
+            const extra = {
               exitCode: 0,
               expectedVersion: entry.expectVersion,
               observedVersion: observed,
-            });
+            };
+            if (entry.verifyIndex) {
+              try {
+                const idx = verifyInstalledReleaseIndex(homeDir, {
+                  expectedVersion: normalizedTarget,
+                  expectedCandidateId: candidateId,
+                  expectedIndexDigest: indexDigest,
+                });
+                verifiedIndexDigest = idx.verifiedIndexDigest;
+                verifiedCandidateId = idx.verifiedCandidateId;
+                extra.indexDigest = idx.verifiedIndexDigest;
+                if (idx.verifiedCandidateId) extra.candidateId = idx.verifiedCandidateId;
+              } catch (error) {
+                const msg = error instanceof Error ? error.message : String(error);
+                recordStep(entry.step, 'failed', outcome.elapsed, { ...extra, error: msg });
+                failedStep = entry.step;
+                failureMessage = msg;
+                break;
+              }
+            }
+            recordStep(entry.step, 'passed', outcome.elapsed, extra);
             continue;
           }
 
@@ -632,7 +784,6 @@ export async function runRing0Gate({
 
     if (runCompose && !failedStep) {
       let composeAttempted = false;
-      const composeEnv = buildComposeEnv(env, normalizedTarget);
       const authOverrideFile = join(tempRoot, 'docker-compose.ring0-auth.yml');
       writeFileSync(
         authOverrideFile,
@@ -654,6 +805,17 @@ export async function runRing0Gate({
           throw new Error('Ring 0 compose check requires composeFile or composeYaml');
         }
         const validated = validateCompose(yamlText);
+        const digests = extractDigestsFromPinnedImages(validated.images);
+        if (expectedImageDigests) {
+          for (const service of IMAGE_NAMES) {
+            if (digests[service] !== expectedImageDigests[service]) {
+              throw new Error(
+                `RING0_COMPOSE_DIGEST_MISMATCH: ${service} compose=${digests[service]} != expected=${expectedImageDigests[service]}`,
+              );
+            }
+          }
+        }
+        composeImageDigests = digests;
         if (!activeComposeFile) {
           activeComposeFile = join(tempRoot, 'docker-compose.pinned.yml');
           writeFileSync(activeComposeFile, yamlText, 'utf8');
@@ -683,8 +845,9 @@ export async function runRing0Gate({
             channel,
             targetVersion: normalizedTarget,
             previousVersion: normalizedPrevious,
-            ...(candidateId ? { candidateId } : {}),
-            ...(indexDigest ? { indexDigest } : {}),
+            candidateId: verifiedCandidateId,
+            indexDigest: verifiedIndexDigest,
+            composeImageDigests,
             candidateSourceOrigin: sanitizedOrigin,
             scrubbedEnvKeys: scrubbedKeys.sort(),
             rollbackElapsedMs,
@@ -692,7 +855,7 @@ export async function runRing0Gate({
             rollbackWithinSla,
             steps,
             failedStep,
-            error: failureMessage,
+            error: redact(failureMessage),
             startedAt,
             finishedAt: new Date().toISOString(),
             totalElapsedMs: Math.max(0, Math.round(now() - totalStart)),
@@ -734,7 +897,7 @@ export async function runRing0Gate({
           }
         }
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
+        const msg = redact(error instanceof Error ? error.message : String(error));
         if (!failedStep) {
           failedStep = 'compose_validate_pinned';
           failureMessage = msg;
@@ -750,7 +913,7 @@ export async function runRing0Gate({
             { cwd: homeDir, env: composeEnv },
           );
           if (downRes.exitCode !== 0) {
-            const detail = (downRes.stderr || downRes.stdout || `exit code ${downRes.exitCode}`).trim();
+            const detail = redact((downRes.stderr || downRes.stdout || `exit code ${downRes.exitCode}`).trim());
             recordStep('compose_teardown', 'failed', now() - tDown, {
               exitCode: downRes.exitCode,
               error: detail,
@@ -780,8 +943,10 @@ export async function runRing0Gate({
     channel,
     targetVersion: normalizedTarget,
     previousVersion: normalizedPrevious,
-    ...(candidateId ? { candidateId } : {}),
-    ...(indexDigest ? { indexDigest } : {}),
+    // Strictly verified values read from the installed release-index.json and pinned Compose override.
+    candidateId: verifiedCandidateId,
+    indexDigest: verifiedIndexDigest,
+    composeImageDigests,
     candidateSourceOrigin: sanitizedOrigin,
     scrubbedEnvKeys: scrubbedKeys.sort(),
     rollbackElapsedMs,
@@ -789,7 +954,7 @@ export async function runRing0Gate({
     rollbackWithinSla,
     steps,
     failedStep,
-    error: failureMessage,
+    error: failureMessage ? redact(failureMessage) : null,
     startedAt,
     finishedAt: new Date().toISOString(),
     totalElapsedMs: Math.max(0, Math.round(now() - totalStart)),

@@ -289,6 +289,22 @@ jobs:
           name: ${{ inputs.ring0_report_artifact }}
           path: .kb/ring0-evidence
 
+      - name: Download platform image manifest for digest binding (cross-run)
+        if: inputs.manifest_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.manifest_artifact || 'platform-images-manifest' }}
+          run-id: ${{ inputs.manifest_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .kb/pointer-in/manifest
+
+      - name: Download platform image manifest for digest binding (current run)
+        if: inputs.manifest_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.manifest_artifact || 'platform-images-manifest' }}
+          path: .kb/pointer-in/manifest
+
       - name: Strictly verify full Ring 0 report via shared validator
         env:
           VERSION: ${{ inputs.version }}
@@ -300,6 +316,7 @@ jobs:
           args=(
             verify-ring0
             --report .kb/ring0-evidence/ring0-report.json
+            --manifest .kb/pointer-in/manifest/platform-images.json
             --expected-version "$VERSION"
             --channel "$CHANNEL"
             --index-digest "$INDEX_DIGEST"

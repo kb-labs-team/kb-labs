@@ -93,14 +93,16 @@ export function normalizeSha256Digest(raw, label = 'digest') {
 
 /**
  * Strict Ring 0 acceptance evidence validator shared by workflow AND live CLI.
- * Rejects partial modes (cli/compose only), missing/false rollbackWithinSla,
- * missing mandatory steps, and target/candidate/digest mismatches.
+ * Rejects partial modes, duplicated/out-of-order steps, missing/invalid
+ * rollbackElapsedMs, unverified auth/offline/version transitions, and
+ * candidate/index/compose digest mismatches.
  */
 export function verifyRing0Report(report, {
   expectedVersion,
   expectedChannel,
   expectedCandidateId = null,
   expectedIndexDigest = null,
+  expectedImageDigests = null,
 } = {}) {
   const errors = [];
   if (!report || typeof report !== 'object') {
@@ -118,6 +120,14 @@ export function verifyRing0Report(report, {
   if (report.rollbackWithinSla !== true) {
     errors.push(`Ring 0 rollbackWithinSla must be true (got ${JSON.stringify(report.rollbackWithinSla)})`);
   }
+  if (
+    typeof report.rollbackElapsedMs !== 'number' ||
+    !Number.isFinite(report.rollbackElapsedMs) ||
+    report.rollbackElapsedMs < 0 ||
+    report.rollbackElapsedMs >= 10_000
+  ) {
+    errors.push(`Ring 0 rollbackElapsedMs must be a finite number in [0, 10000), got ${JSON.stringify(report.rollbackElapsedMs)}`);
+  }
   if (expectedVersion && report.targetVersion !== expectedVersion) {
     errors.push(`Ring 0 report targetVersion=${report.targetVersion} != expected=${expectedVersion}`);
   }
@@ -134,15 +144,74 @@ export function verifyRing0Report(report, {
       errors.push(`Ring 0 report indexDigest=${got ?? '<missing>'} != expected=${want}`);
     }
   }
-  const stepsByName = new Map(
-    Array.isArray(report.steps) ? report.steps.map((s) => [s?.step, s]) : [],
-  );
-  for (const requiredStep of [...REQUIRED_CLI_STEPS, ...COMPOSE_STEPS]) {
-    const entry = stepsByName.get(requiredStep);
-    if (!entry || entry.status !== 'passed') {
-      errors.push(`Ring 0 mandatory step "${requiredStep}" missing or not passed (status=${entry?.status ?? 'missing'})`);
+  if (expectedImageDigests) {
+    if (!report.composeImageDigests || typeof report.composeImageDigests !== 'object') {
+      errors.push('Ring 0 report is missing verified composeImageDigests');
+    } else {
+      for (const svc of IMAGE_NAMES) {
+        const got = report.composeImageDigests[svc];
+        const want = expectedImageDigests[svc];
+        if (got !== want) {
+          errors.push(`Ring 0 composeImageDigests.${svc}=${got ?? '<missing>'} != expected=${want}`);
+        }
+      }
     }
   }
+
+  const expectedOrder = [...REQUIRED_CLI_STEPS, ...COMPOSE_STEPS];
+  const actualSteps = Array.isArray(report.steps) ? report.steps : [];
+  if (actualSteps.length !== expectedOrder.length) {
+    errors.push(`Ring 0 steps count=${actualSteps.length} != expected=${expectedOrder.length} (no missing or duplicate steps allowed)`);
+  }
+  const seen = new Set();
+  for (let i = 0; i < expectedOrder.length; i += 1) {
+    const expectedName = expectedOrder[i];
+    const entry = actualSteps[i];
+    if (!entry) {
+      errors.push(`Ring 0 mandatory step "${expectedName}" missing at position ${i}`);
+      continue;
+    }
+    if (seen.has(entry.step)) {
+      errors.push(`Ring 0 duplicate step "${entry.step}"`);
+    }
+    seen.add(entry.step);
+    if (entry.step !== expectedName) {
+      errors.push(`Ring 0 step order mismatch at position ${i}: got "${entry.step}", expected "${expectedName}"`);
+    }
+    if (entry.status !== 'passed') {
+      errors.push(`Ring 0 mandatory step "${expectedName}" did not pass (status=${entry.status})`);
+    }
+  }
+
+  const byName = new Map(actualSteps.map((s) => [s?.step, s]));
+  if (byName.get('verify_auth_status')?.authenticated !== true) {
+    errors.push('Ring 0 verify_auth_status must record authenticated: true');
+  }
+  if (byName.get('compose_first_login_auth')?.authenticated !== true) {
+    errors.push('Ring 0 compose_first_login_auth must record authenticated: true');
+  }
+  if (byName.get('offline_rollback_probe')?.offlineVerified !== true) {
+    errors.push('Ring 0 offline_rollback_probe must record offlineVerified: true');
+  }
+  if (report.previousVersion && report.targetVersion) {
+    const prevCheck = byName.get('verify_previous_version');
+    const targetCheck = byName.get('verify_target_version');
+    const rbCheck = byName.get('verify_rolled_back_version');
+    const againCheck = byName.get('verify_updated_again_version');
+    if (prevCheck?.observedVersion !== report.previousVersion) {
+      errors.push(`Ring 0 verify_previous_version observedVersion=${prevCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
+    }
+    if (targetCheck?.observedVersion !== report.targetVersion) {
+      errors.push(`Ring 0 verify_target_version observedVersion=${targetCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+    }
+    if (rbCheck?.observedVersion !== report.previousVersion) {
+      errors.push(`Ring 0 verify_rolled_back_version observedVersion=${rbCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
+    }
+    if (againCheck?.observedVersion !== report.targetVersion) {
+      errors.push(`Ring 0 verify_updated_again_version observedVersion=${againCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+    }
+  }
+
   return { valid: errors.length === 0, errors };
 }
 
@@ -345,8 +414,8 @@ function pointerMatches(name, livePointer, expected) {
     if (expectedIndexDigest && livePointer.indexDigest !== expectedIndexDigest) {
       reasons.push(`binaries.indexDigest=${livePointer.indexDigest} != ${expectedIndexDigest}`);
     }
-    if (expected.candidateId && livePointer.candidateId && livePointer.candidateId !== expected.candidateId) {
-      reasons.push(`binaries.candidateId=${livePointer.candidateId} != ${expected.candidateId}`);
+    if (expected.candidateId && livePointer.candidateId !== expected.candidateId) {
+      reasons.push(`binaries.candidateId=${livePointer.candidateId ?? '<missing>'} != ${expected.candidateId}`);
     }
     return { ok: reasons.length === 0, reason: reasons.join('; ') };
   }
@@ -378,8 +447,8 @@ function pointerMatches(name, livePointer, expected) {
     if (expectedIndexDigest && livePointer.indexDigest !== expectedIndexDigest) {
       reasons.push(`api.indexDigest=${livePointer.indexDigest} != ${expectedIndexDigest}`);
     }
-    if (expected.candidateId && livePointer.candidateId && livePointer.candidateId !== expected.candidateId) {
-      reasons.push(`api.candidateId=${livePointer.candidateId} != ${expected.candidateId}`);
+    if (expected.candidateId && livePointer.candidateId !== expected.candidateId) {
+      reasons.push(`api.candidateId=${livePointer.candidateId ?? '<missing>'} != ${expected.candidateId}`);
     }
     return { ok: reasons.length === 0, reason: reasons.join('; ') };
   }
@@ -735,36 +804,34 @@ export async function promoteAtomically({
   snapshotPath = null,
   preCapturedSnapshot = null,
   ring0Report = null,
-  requireRing0 = true,
   onSnapshotSaved = null,
   slaMs = ROLLBACK_SLA_MS,
   now = () => performance.now(),
 } = {}) {
   const validTarget = validateTarget(target);
 
-  // Enforce strict Ring 0 acceptance evidence at the shared live promotion boundary.
-  if (requireRing0) {
-    const ring0Check = verifyRing0Report(ring0Report, {
-      expectedVersion: validTarget.version,
-      expectedChannel: validTarget.channel,
-      expectedCandidateId: validTarget.candidateId ?? null,
-      expectedIndexDigest: validTarget.indexDigest,
-    });
-    if (!ring0Check.valid) {
-      return {
-        schema: PROMOTION_RESULT_SCHEMA,
-        status: 'aborted-ring0-missing-or-invalid',
-        promoted: false,
-        mutated: false,
-        phase: 1,
-        errors: ring0Check.errors,
-        snapshot: null,
-        snapshotPath,
-        updatedPointers: [],
-        parity: null,
-        rollback: null,
-      };
-    }
+  // Live promotion ALWAYS requires verified full Ring 0 evidence (no bypass toggle).
+  const ring0Check = verifyRing0Report(ring0Report, {
+    expectedVersion: validTarget.version,
+    expectedChannel: validTarget.channel,
+    expectedCandidateId: validTarget.candidateId ?? null,
+    expectedIndexDigest: validTarget.indexDigest,
+    expectedImageDigests: validTarget.imageDigests,
+  });
+  if (!ring0Check.valid) {
+    return {
+      schema: PROMOTION_RESULT_SCHEMA,
+      status: 'aborted-ring0-missing-or-invalid',
+      promoted: false,
+      mutated: false,
+      phase: 1,
+      errors: ring0Check.errors,
+      snapshot: null,
+      snapshotPath,
+      updatedPointers: [],
+      parity: null,
+      rollback: null,
+    };
   }
 
   let snapshot = null;
@@ -1112,8 +1179,8 @@ export function createProductionPointerAdapter({
           if (indexVersion && indexVersion !== target.version) {
             throw new Error(`${target.releaseTag}/release-index.json version=${indexVersion} != expected=${target.version}`);
           }
-          if (target.candidateId && parsedIndex?.candidateId && parsedIndex.candidateId !== target.candidateId) {
-            throw new Error(`${target.releaseTag}/release-index.json candidateId=${parsedIndex.candidateId} != expected=${target.candidateId}`);
+          if (target.candidateId && parsedIndex?.candidateId !== target.candidateId) {
+            throw new Error(`${target.releaseTag}/release-index.json candidateId=${parsedIndex?.candidateId ?? '<missing>'} != expected=${target.candidateId}`);
           }
           verified.push('binaries');
         } finally {
@@ -1160,8 +1227,8 @@ export function createProductionPointerAdapter({
         if (apiDigest !== target.indexDigest) {
           throw new Error(`API candidate indexDigest=${apiDigest} != expected=${target.indexDigest}`);
         }
-        if (target.candidateId && body.candidateId && body.candidateId !== target.candidateId) {
-          throw new Error(`API candidateId=${body.candidateId} != expected=${target.candidateId}`);
+        if (target.candidateId && body.candidateId !== target.candidateId) {
+          throw new Error(`API candidateId=${body.candidateId ?? '<missing>'} != expected=${target.candidateId}`);
         }
         verified.push('api');
       } catch (error) {
@@ -1482,6 +1549,7 @@ async function main(argv) {
       rest,
       new Map([
         ['--report', 'report'],
+        ['--manifest', 'manifest'],
         ['--expected-version', 'version'],
         ['--channel', 'channel'],
         ['--candidate-id', 'candidateId'],
@@ -1489,14 +1557,18 @@ async function main(argv) {
       ]),
     );
     if (!flags.report || !flags.version || !flags.channel) {
-      throw new Error('Usage: atomic-promote-pointers.mjs verify-ring0 --report <ring0-report.json> --expected-version <ver> --channel <stable|canary> [--candidate-id <id>] [--index-digest <sha256:...>]');
+      throw new Error('Usage: atomic-promote-pointers.mjs verify-ring0 --report <ring0-report.json> --expected-version <ver> --channel <stable|canary> [--manifest <platform-images.json>] [--candidate-id <id>] [--index-digest <sha256:...>]');
     }
     const report = JSON.parse(readFileSync(resolve(flags.report), 'utf8'));
+    const expectedImageDigests = flags.manifest
+      ? extractDigestMapFromManifest(JSON.parse(readFileSync(resolve(flags.manifest), 'utf8')))
+      : null;
     const check = verifyRing0Report(report, {
       expectedVersion: flags.version,
       expectedChannel: flags.channel,
       expectedCandidateId: flags.candidateId ?? null,
       expectedIndexDigest: flags.indexDigest ?? null,
+      expectedImageDigests,
     });
     process.stdout.write(`${JSON.stringify(check, null, 2)}\n`);
     if (!check.valid) process.exitCode = 1;
@@ -1605,7 +1677,6 @@ async function main(argv) {
       snapshotPath: flags.snapshotOut ?? flags.snapshot,
       preCapturedSnapshot,
       ring0Report,
-      requireRing0: true,
     });
     writeJsonIfRequested(flags.reportOut, result);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
