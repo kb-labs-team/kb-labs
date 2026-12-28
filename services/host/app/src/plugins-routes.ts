@@ -240,6 +240,7 @@ function installResultContainsAuthProvider(result: unknown): boolean {
 export async function syncHostPluginRbacCatalog(
   getRbac: (() => PluginsRbacDeps | undefined) | undefined,
   tenantId: string,
+  options?: { throwOnError?: boolean },
 ): Promise<void> {
   const rbac = getRbac?.();
   if (!rbac?.rbacPluginCatalog || !rbac.getCatalogManifests) {
@@ -265,11 +266,13 @@ export async function syncHostPluginRbacCatalog(
         rbacPermissions,
       };
     });
-    if (plugins.length > 0) {
-      await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
-    }
+    // Always sync authoritative plugin list (including empty) so removed plugins clear stale rows.
+    await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
     rbac.pdp?.clearCaches();
-  } catch {
+  } catch (error) {
+    if (options?.throwOnError) {
+      throw error;
+    }
     // Non-fatal catalog sync
   }
 }

@@ -952,6 +952,53 @@ describe('registerPluginSnapshotRoutes', () => {
     });
   });
 
+  // case: S-426.7
+  it('signals routesRequireRestart when a linked plugin changes REST, SSE, or WS declarations at the same version', async () => {
+    let manifest = createMockManifest({
+      id: '@kb-labs/linked-plugin',
+      version: '1.0.0',
+      rest: {
+        basePath: '/v1/plugins/linked',
+        routes: [{ method: 'GET', path: '/v1/status', handler: './dist/status.js' }],
+      },
+    });
+    const cliApi = {
+      refresh: vi.fn(async () => undefined),
+      snapshot: vi.fn(() => createMockSnapshot([
+        { pluginId: '@kb-labs/linked-plugin', manifest, pluginRoot: '/plugins/linked', source: 'local' },
+      ])),
+    } as unknown as IEntityRegistry;
+
+    await registerPluginSnapshotRoutes(app, BASE_CONFIG, cliApi);
+
+    const initial = await app.inject({ method: 'POST', url: '/api/v1/plugins/refresh' });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.json().data).toMatchObject({
+      routesRequireRestart: false,
+      reloadRequired: false,
+    });
+
+    // Same id and version, changed WS/SSE/REST route surface.
+    manifest = createMockManifest({
+      id: '@kb-labs/linked-plugin',
+      version: '1.0.0',
+      rest: {
+        basePath: '/v1/plugins/linked',
+        routes: [{ method: 'POST', path: '/v1/status', handler: './dist/status.js' }],
+      },
+      ws: {
+        channels: [{ path: '/v1/stream', handler: './dist/ws.js' }],
+      },
+    });
+
+    const changed = await app.inject({ method: 'POST', url: '/api/v1/plugins/refresh' });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().data).toMatchObject({
+      routesRequireRestart: true,
+      reloadRequired: true,
+    });
+  });
+
   it('returns plugin registry from legacy endpoint', async () => {
     const manifest1 = createMockManifest({
       id: '@kb-labs/plugin-1',

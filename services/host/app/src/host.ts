@@ -792,11 +792,24 @@ export async function createHostConfig(
             await syncHostPluginRbacCatalog(
               getPluginsRbac,
               hostRbacDeps.bootstrapTenantId,
+              { throwOnError: true },
             );
           }
         },
       });
+      const bootDiscoveryFingerprint = ctx.runtime.catalog.snapshot().inputFingerprint;
       await catalogRefresher.captureBaseline();
+      const postBootDiscoveryFingerprint = await fingerprintDiscoveryObservations([
+        ctx.platformRoot,
+        ctx.platformRoot,
+      ]).catch(() => undefined);
+      if (
+        bootDiscoveryFingerprint &&
+        postBootDiscoveryFingerprint &&
+        postBootDiscoveryFingerprint !== bootDiscoveryFingerprint
+      ) {
+        await catalogRefresher.refreshIfChanged(true);
+      }
       const pluginEnableProposals = pluginMarketplace
         ? createPluginEnableProposalService({
             activity: pluginActivity,

@@ -34,6 +34,7 @@ import {
   pluginAccessPermissionId,
   type DiagnosticReasonCode,
 } from "@kb-labs/core-contracts";
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import type { ReadinessState } from "./readiness";
@@ -898,15 +899,86 @@ export async function registerPluginSnapshotRoutes(
     validateManifest,
   });
 
-  // Capture the plugin set whose routes were mounted at boot; Fastify does not
-  // allow post-ready route re-registration, so refresh must advertise restarts.
-  let mountedPluginVersions: Map<string, string> | undefined;
+  // Capture a deterministic fingerprint of mounted REST, SSE, and WebSocket route
+  // declarations at boot; Fastify forbids post-ready route re-registration.
+  const canonicalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(canonicalize);
+    }
+    if (value !== null && typeof value === "object") {
+      const sorted: Record<string, unknown> = {};
+      for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+        const entry = (value as Record<string, unknown>)[key];
+        if (entry !== undefined) {
+          sorted[key] = canonicalize(entry);
+        }
+      }
+      return sorted;
+    }
+    return value;
+  };
+  const computeRouteSurfaceFingerprint = (snapshot: RegistrySnapshot): string => {
+    const plugins = [...(snapshot.plugins ?? [])]
+      .map((plugin) => ({ id: plugin.id, version: plugin.version }))
+      .sort((a, b) => a.id.localeCompare(b.id) || a.version.localeCompare(b.version));
+    const surfaces = [...(snapshot.manifests ?? [])]
+      .map(({ pluginId, manifest }) => ({
+        pluginId,
+        version: manifest.version,
+        rest: manifest.rest
+          ? {
+              basePath: manifest.rest.basePath,
+              routes: [...(manifest.rest.routes ?? [])]
+                .map((route) => canonicalize({
+                  method: route.method,
+                  path: route.path,
+                  handler: route.handler,
+                  security: route.security,
+                  permissions: (route as { permissions?: unknown }).permissions,
+                  requiredPermissions: (route as { requiredPermissions?: unknown }).requiredPermissions,
+                }))
+                .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+            }
+          : null,
+        sse: manifest.sse
+          ? {
+              basePath: manifest.sse.basePath,
+              streams: [...(manifest.sse.streams ?? [])]
+                .map((stream) => canonicalize({
+                  path: stream.path,
+                  handler: stream.handler,
+                  security: stream.security,
+                  permissions: (stream as { permissions?: unknown }).permissions,
+                  requiredPermissions: (stream as { requiredPermissions?: unknown }).requiredPermissions,
+                }))
+                .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+            }
+          : null,
+        ws: manifest.ws
+          ? {
+              basePath: manifest.ws.basePath,
+              channels: [...(manifest.ws.channels ?? [])]
+                .map((channel) => canonicalize({
+                  path: channel.path,
+                  handler: channel.handler,
+                  security: (channel as { security?: unknown }).security,
+                  permissions: (channel as { permissions?: unknown }).permissions,
+                  requiredPermissions: (channel as { requiredPermissions?: unknown }).requiredPermissions,
+                }))
+                .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+            }
+          : null,
+      }))
+      .sort((a, b) => a.pluginId.localeCompare(b.pluginId) || a.version.localeCompare(b.version));
+    return createHash("sha256")
+      .update(JSON.stringify({ plugins, surfaces }))
+      .digest("hex");
+  };
+  let mountedRouteFingerprint: string | undefined;
   try {
-    mountedPluginVersions = new Map(
-      registry.snapshot().plugins.map((plugin) => [plugin.id, plugin.version]),
-    );
+    mountedRouteFingerprint = computeRouteSurfaceFingerprint(registry.snapshot());
   } catch {
-    mountedPluginVersions = undefined;
+    mountedRouteFingerprint = undefined;
   }
 
   server.post(`${basePath}/plugins/refresh`, { preHandler: requireRestOperatorWhenSecured, schema: { querystring: { type: 'object', additionalProperties: false }, body: noBodySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { rev: { type: 'integer' }, total: { type: 'integer' }, generatedAt: { type: 'string', format: 'date-time' }, partial: { type: 'boolean' }, stale: { type: 'boolean' }, routesRequireRestart: { type: 'boolean' }, reloadRequired: { type: 'boolean' } }, required: ['rev', 'total', 'generatedAt', 'partial', 'stale', 'routesRequireRestart', 'reloadRequired'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } }, async (_request, reply) => {
@@ -923,11 +995,8 @@ export async function registerPluginSnapshotRoutes(
       );
       emitRegistrySnapshotDiagnostics(snapshot);
       const routesRequireRestart =
-        !mountedPluginVersions ||
-        mountedPluginVersions.size !== snapshot.plugins.length ||
-        snapshot.plugins.some(
-          (plugin) => mountedPluginVersions.get(plugin.id) !== plugin.version,
-        );
+        !mountedRouteFingerprint ||
+        computeRouteSurfaceFingerprint(snapshot) !== mountedRouteFingerprint;
 
       reply.type("application/json");
       return {

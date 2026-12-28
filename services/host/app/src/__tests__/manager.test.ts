@@ -300,6 +300,82 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     expect(subject.status().runtimes[0]?.inflight).toBe(0);
   });
 
+  // case: S-426.6
+  it("resets lease accounting and rotates revokeController across crash recovery so idle eviction works", async () => {
+    const a = await project();
+    const subject = manager({
+      idleTimeoutMs: 250,
+      sweepIntervalMs: 50,
+      restart: { baseDelayMs: 20, maxDelayMs: 40 },
+    });
+    const crashedLease = await subject.acquire(a);
+    const firstPid = pidOf(subject, a.id);
+
+    await callRuntime(crashedLease, "/rest/api/v1/__crash").catch(() => undefined);
+    await waitFor(
+      () =>
+        subject.status().runtimes[0]?.state === "ready" &&
+        subject.status().runtimes[0]?.pid !== firstPid,
+      "replacement runtime after crash",
+    );
+
+    expect(crashedLease.signal?.aborted).toBe(true);
+    expect(subject.status().runtimes[0]?.inflight).toBe(0);
+
+    const replacementLease = await subject.acquire(a);
+    expect(replacementLease.signal?.aborted).toBe(false);
+    expect(subject.status().runtimes[0]?.inflight).toBe(1);
+
+    // Late release from the dead generation must not decrement replacement inflight.
+    crashedLease.release();
+    expect(subject.status().runtimes[0]?.inflight).toBe(1);
+
+    const replacementPid = pidOf(subject, a.id);
+    replacementLease.release();
+    await waitFor(
+      () => !isAlive(replacementPid) && subject.status().runtimes.length === 0,
+      "replacement runtime to be evicted when idle",
+    );
+  });
+
+  // case: S-426.6
+  it("bounds registration replacement drain when stopEntry takes over an active reload with a stuck lease", async () => {
+    const a = await project();
+    const registry = createProjectRegistry({ root: join(a.root, ".registry-reload-stop") });
+    const { project: first } = await registry.add(a.root);
+    const oldProject = { ...a, registrationId: first.registrationId };
+    let digest = "lock-a";
+    const subject = manager({
+      bindRegistration: registry.openRegistration,
+      withActiveRegistration: registry.withActiveRegistration,
+      getPluginSetDigest: async () => digest,
+      reloadDrainTimeoutMs: 120,
+    });
+
+    const stuckLease = await subject.acquire(oldProject);
+    const oldPid = pidOf(subject, a.id);
+
+    digest = "lock-b";
+    const reloadingAcquire = subject.acquire(oldProject).catch(() => undefined);
+    await waitFor(() => subject.status().runtimes[0]?.state === "reloading", "reload to begin");
+
+    await registry.remove(a.id);
+    const { project: replacement } = await registry.add(a.root);
+    const startedAt = Date.now();
+    const nextLease = await subject.acquire({ ...a, registrationId: replacement.registrationId });
+    const elapsedMs = Date.now() - startedAt;
+
+    await reloadingAcquire;
+    expect(elapsedMs).toBeLessThan(2_000);
+    expect(isAlive(oldPid)).toBe(false);
+    expect(subject.status().runtimes[0]?.inflight).toBe(1);
+
+    stuckLease.release();
+    expect(subject.status().runtimes[0]?.inflight).toBe(1);
+    nextLease.release();
+    expect(subject.status().runtimes[0]?.inflight).toBe(0);
+  });
+
   // case: S-198.11
   it("drains a removed registration and rejects delayed requests before leasing its replacement", async () => {
     const a = await project();

@@ -754,4 +754,39 @@ describe("createPluginsRoutes", () => {
     expect(syncInstalledPlugins).toHaveBeenCalledTimes(1);
     expect(order).toEqual(["refresh", "sync", "clearCaches"]);
   });
+
+  // case: S-426.7
+  it("syncs an empty plugin catalog to clear stale RBAC permissions when the last plugin is removed", async () => {
+    const syncInstalledPlugins = vi.fn(async () => undefined);
+    const clearCaches = vi.fn();
+    const marketplace = stubMarketplace({ uninstallPackages: vi.fn().mockResolvedValue(undefined) });
+    app = Fastify();
+    await app.register(
+      createPluginsRoutes({
+        registry,
+        marketplace,
+        getRbac: (): PluginsRbacDeps => ({
+          rbacPluginCatalog: { syncInstalledPlugins } as unknown as PluginsRbacDeps["rbacPluginCatalog"],
+          pdp: {
+            authorize: vi.fn(async () => ({ allow: true })),
+            enumerateScopedPermissions: vi.fn(async () => ({ permissions: ["*"], policyRevision: 1 })),
+            clearCaches,
+          } as unknown as PluginsRbacDeps["pdp"],
+          getCatalogManifests: () => [],
+          bootstrapTenantId: "default",
+        }),
+      }),
+    );
+    await app.ready();
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/plugins/uninstall",
+      payload: { projectId, packageId: "@acme/last-plugin" },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(syncInstalledPlugins).toHaveBeenCalledWith("default", []);
+    expect(clearCaches).toHaveBeenCalledTimes(1);
+  });
 });
