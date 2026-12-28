@@ -1,0 +1,248 @@
+name: Release — atomic pointer promotion and fast rollback
+run-name: pointer-${{ inputs.operation || 'promote' }}-${{ inputs.version }}
+
+# Coordinates 2-phase atomic promotion across the 4 public release pointers
+# (binaries, npm, api, ghcr) with automatic rollback on failure or parity
+# mismatch, plus a standalone < 2 min reversible pointer rollback command.
+# Defaults to dry_run: true and requires zero new GitHub Secrets or Variables.
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation to execute (promote, rollback, or verify-parity)
+        type: choice
+        options:
+          - promote
+          - rollback
+          - verify-parity
+        default: promote
+      version:
+        description: Target SemVer version (e.g. 1.8.0)
+        type: string
+        required: true
+      channel:
+        description: Target release channel
+        type: choice
+        options:
+          - stable
+          - canary
+        default: stable
+      release_tag:
+        description: Binary release tag (defaults to v<version>-binaries)
+        type: string
+        required: false
+        default: ''
+      index_digest:
+        description: Expected sha256:<64-hex> digest of release-index.json
+        type: string
+        required: false
+        default: ''
+      manifest_artifact:
+        description: Artifact containing platform-images.json
+        type: string
+        required: false
+        default: platform-images-manifest
+      manifest_run_id:
+        description: Optional workflow run ID that produced manifest_artifact
+        type: string
+        required: false
+        default: ''
+      snapshot_artifact:
+        description: Snapshot artifact name for rollback operation
+        type: string
+        required: false
+        default: ''
+      snapshot_run_id:
+        description: Optional workflow run ID that produced snapshot_artifact
+        type: string
+        required: false
+        default: ''
+      reason:
+        description: Operator reason for rollback receipt
+        type: string
+        required: false
+        default: 'Operator-initiated pointer rollback'
+      dry_run:
+        description: Validate contract and emit snapshot/receipt without mutating public pointers
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      operation:
+        description: Operation to execute (promote, rollback, or verify-parity)
+        type: string
+        required: false
+        default: promote
+      version:
+        description: Target SemVer version
+        type: string
+        required: true
+      channel:
+        description: Target release channel (stable or canary)
+        type: string
+        required: false
+        default: stable
+      release_tag:
+        description: Binary release tag
+        type: string
+        required: false
+        default: ''
+      index_digest:
+        description: Expected sha256:<64-hex> digest of release-index.json
+        type: string
+        required: false
+        default: ''
+      manifest_artifact:
+        description: Artifact containing platform-images.json
+        type: string
+        required: false
+        default: platform-images-manifest
+      manifest_run_id:
+        description: Optional workflow run ID that produced manifest_artifact
+        type: string
+        required: false
+        default: ''
+      snapshot_artifact:
+        description: Snapshot artifact name for rollback operation
+        type: string
+        required: false
+        default: ''
+      snapshot_run_id:
+        description: Optional workflow run ID that produced snapshot_artifact
+        type: string
+        required: false
+        default: ''
+      reason:
+        description: Operator reason for rollback receipt
+        type: string
+        required: false
+        default: 'Operator-initiated pointer rollback'
+      dry_run:
+        description: Validate contract without mutating public pointers
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+concurrency:
+  group: release-pointer-${{ inputs.channel || 'stable' }}
+  cancel-in-progress: false
+
+jobs:
+  coordinate:
+    name: Coordinate 4-way pointers (${{ inputs.operation || 'promote' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted promotion tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Download platform image manifest (cross-run)
+        if: (inputs.operation == 'promote' || inputs.operation == 'verify-parity') && inputs.manifest_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.manifest_artifact || 'platform-images-manifest' }}
+          run-id: ${{ inputs.manifest_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .kb/pointer-in/manifest
+
+      - name: Download platform image manifest (current run)
+        if: (inputs.operation == 'promote' || inputs.operation == 'verify-parity') && inputs.manifest_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.manifest_artifact || 'platform-images-manifest' }}
+          path: .kb/pointer-in/manifest
+
+      - name: Download rollback snapshot (cross-run)
+        if: inputs.operation == 'rollback' && inputs.snapshot_artifact != '' && inputs.snapshot_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.snapshot_artifact }}
+          run-id: ${{ inputs.snapshot_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .kb/pointer-in/snapshot
+
+      - name: Download rollback snapshot (current run)
+        if: inputs.operation == 'rollback' && inputs.snapshot_artifact != '' && inputs.snapshot_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.snapshot_artifact }}
+          path: .kb/pointer-in/snapshot
+
+      - name: Execute atomic promotion or rollback coordinator
+        env:
+          OPERATION: ${{ inputs.operation || 'promote' }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel || 'stable' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          INDEX_DIGEST: ${{ inputs.index_digest }}
+          REASON: ${{ inputs.reason || 'Operator-initiated pointer rollback' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p .kb/pointer-out
+          release_tag="${RELEASE_TAG:-v${VERSION}-binaries}"
+
+          if [ "$OPERATION" = "promote" ]; then
+            args=(
+              promote
+              --manifest .kb/pointer-in/manifest/platform-images.json
+              --version "$VERSION"
+              --channel "$CHANNEL"
+              --release-tag "$release_tag"
+              --index-digest "$INDEX_DIGEST"
+              --snapshot-out .kb/pointer-out/pointer-snapshot.json
+              --report-out .kb/pointer-out/promotion-report.json
+            )
+            if [ "$DRY_RUN" != "false" ]; then
+              args+=(--dry-run)
+            fi
+            node tools/release/atomic-promote-pointers.mjs "${args[@]}"
+          elif [ "$OPERATION" = "rollback" ]; then
+            args=(
+              rollback
+              --snapshot .kb/pointer-in/snapshot/pointer-snapshot.json
+              --reason "$REASON"
+              --receipt-out .kb/pointer-out/rollback-receipt.json
+              --report-out .kb/pointer-out/rollback-report.json
+            )
+            if [ "$DRY_RUN" != "false" ]; then
+              args+=(--dry-run)
+            fi
+            node tools/release/atomic-promote-pointers.mjs "${args[@]}"
+          elif [ "$OPERATION" = "verify-parity" ]; then
+            node tools/release/atomic-promote-pointers.mjs verify-parity \
+              --pointers .kb/pointer-in/manifest/pointers.json \
+              --manifest .kb/pointer-in/manifest/platform-images.json \
+              --expected-version "$VERSION" \
+              --expected-tag "$release_tag" \
+              --expected-index-digest "$INDEX_DIGEST" \
+              > .kb/pointer-out/parity-report.json
+          else
+            echo "Unknown operation: $OPERATION" >&2
+            exit 1
+          fi
+
+      - name: Upload pointer snapshot and coordinator reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-pointer-snapshot-${{ inputs.version }}
+          path: .kb/pointer-out/
+          retention-days: 90
+          if-no-files-found: warn

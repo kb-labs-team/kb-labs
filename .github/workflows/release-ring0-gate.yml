@@ -1,0 +1,182 @@
+name: Release — Ring 0 black-box acceptance gate
+run-name: ring0-gate-${{ inputs.channel || 'stable' }}-${{ inputs.version }}
+
+# Runs Ring 0 black-box verification with a clean isolated HOME, empty pnpm
+# store, and zero KB_CREATE_* environment overrides (explicitly scrubbed by
+# tools/release/ring0-blackbox-gate.mjs). Uses zero new GitHub Secrets or
+# Variables beyond the default GITHUB_TOKEN.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Target platform release version (e.g. 1.8.0)
+        type: string
+        required: true
+      previous_version:
+        description: Previous N-1 release version for update/rollback verification
+        type: string
+        required: false
+        default: ''
+      channel:
+        description: Release channel
+        type: choice
+        options:
+          - stable
+          - canary
+        default: stable
+      mode:
+        description: Gate mode (full, cli, or compose)
+        type: choice
+        options:
+          - full
+          - cli
+          - compose
+        default: full
+      pinned_compose_artifact:
+        description: Artifact containing docker-compose.pinned.yml (e.g. platform-images-manifest)
+        type: string
+        required: false
+        default: ''
+      compose_run_id:
+        description: Optional workflow run ID that produced pinned_compose_artifact
+        type: string
+        required: false
+        default: ''
+      marketplace_plugin:
+        description: Marketplace plugin to install during black-box CLI lifecycle
+        type: string
+        required: false
+        default: '@kb-labs/commit'
+      dry_run:
+        description: Validate contract and pinned Compose without mutating host or booting containers
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      version:
+        description: Target platform release version
+        type: string
+        required: true
+      previous_version:
+        description: Previous N-1 release version
+        type: string
+        required: false
+        default: ''
+      channel:
+        description: Release channel (stable or canary)
+        type: string
+        required: false
+        default: stable
+      mode:
+        description: Gate mode (full, cli, or compose)
+        type: string
+        required: false
+        default: full
+      pinned_compose_artifact:
+        description: Artifact containing docker-compose.pinned.yml
+        type: string
+        required: false
+        default: ''
+      compose_run_id:
+        description: Optional workflow run ID that produced pinned_compose_artifact
+        type: string
+        required: false
+        default: ''
+      marketplace_plugin:
+        description: Marketplace plugin to install during CLI lifecycle
+        type: string
+        required: false
+        default: '@kb-labs/commit'
+      dry_run:
+        description: Validate contract and pinned Compose without booting containers
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ring0-gate-${{ inputs.channel || 'stable' }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  ring0:
+    name: Ring 0 black-box gate (${{ inputs.mode || 'full' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout trusted Ring 0 harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Download digest-pinned Compose artifact (cross-run)
+        if: inputs.pinned_compose_artifact != '' && inputs.compose_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.pinned_compose_artifact }}
+          run-id: ${{ inputs.compose_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .kb/ring0-in
+
+      - name: Download digest-pinned Compose artifact (current run)
+        if: inputs.pinned_compose_artifact != '' && inputs.compose_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.pinned_compose_artifact }}
+          path: .kb/ring0-in
+
+      - name: Run Ring 0 black-box gate with scrubbed KB_CREATE_* env
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+          PREVIOUS_VERSION: ${{ inputs.previous_version }}
+          CHANNEL: ${{ inputs.channel || 'stable' }}
+          MODE: ${{ inputs.mode || 'full' }}
+          MARKETPLACE_PLUGIN: ${{ inputs.marketplace_plugin || '@kb-labs/commit' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          COMPOSE_ARTIFACT: ${{ inputs.pinned_compose_artifact }}
+        run: |
+          set -euo pipefail
+          # Explicitly clear any KB_CREATE_* overrides in shell as defense in depth;
+          # ring0-blackbox-gate.mjs also scrubs and asserts zero leaks.
+          for var in $(env | awk -F= '/^KB_CREATE_/ { print $1 }'); do
+            unset "$var"
+          done
+          args=(
+            --mode "$MODE"
+            --channel "$CHANNEL"
+            --version "$TARGET_VERSION"
+            --marketplace-plugin "$MARKETPLACE_PLUGIN"
+            --report .kb/ring0-out/ring0-report.json
+          )
+          if [ -n "$PREVIOUS_VERSION" ]; then
+            args+=(--previous-version "$PREVIOUS_VERSION")
+          fi
+          if [ -n "$COMPOSE_ARTIFACT" ] && [ -f ".kb/ring0-in/docker-compose.pinned.yml" ]; then
+            args+=(--compose-file .kb/ring0-in/docker-compose.pinned.yml)
+          fi
+          if [ "$DRY_RUN" != "false" ]; then
+            args+=(--dry-run)
+          fi
+          mkdir -p .kb/ring0-out
+          node tools/release/ring0-blackbox-gate.mjs "${args[@]}"
+
+      - name: Upload Ring 0 gate report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ring0-gate-report-${{ inputs.version }}
+          path: .kb/ring0-out/ring0-report.json
+          retention-days: 30
+          if-no-files-found: warn
