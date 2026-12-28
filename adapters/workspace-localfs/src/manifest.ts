@@ -5,7 +5,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'localfs-workspace-provider',
   name: 'LocalFS Workspace Provider',
-  version: '0.1.0',
+  version: '2.123.0',
   description: 'Workspace provider on local filesystem',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',

@@ -27,8 +27,13 @@ type JournalRecord =
   | { version: 1; operation: 'clear'; pattern?: string };
 
 const DEFAULT_TTL_MS = 300_000;
+const DEFAULT_SORTED_SET_TTL_MS = 24 * 60 * 60 * 1000;
 const COMPACT_AFTER_RECORDS = 1_000;
 const processKernelWriterLocks = new Set<string>();
+
+export interface AppendOnlyJournalOptions {
+  sortedSetTtlMs?: number;
+}
 
 /** StateBroker backend that syncs every resolved mutation to a local journal. */
 export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
@@ -36,6 +41,8 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private readonly lockPath: string;
   private readonly kernelLockPath: string;
   private readonly ownerToken: string;
+  private readonly sortedSetTtlMs: number;
+  private readonly keyExpiries = new Map<string, number>();
   private writeQueue: Promise<void> = Promise.resolve();
   private journalRecords = 0;
   private corrupted = false;
@@ -45,16 +52,25 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private kernelLockIdentity: string | null = null;
   private journalWriteFailure: unknown;
 
-  private constructor(dataRoot: string, cleanupIntervalMs: number) {
+  private constructor(dataRoot: string, cleanupIntervalMs: number, options?: AppendOnlyJournalOptions) {
     super(cleanupIntervalMs);
     this.journalPath = path.join(dataRoot, 'state-broker', 'journal.jsonl');
     this.lockPath = `${this.journalPath}.lock`;
     this.kernelLockPath = `${this.journalPath}.flock`;
     this.ownerToken = randomUUID();
+    const configuredSortedSetTtl = options?.sortedSetTtlMs;
+    this.sortedSetTtlMs =
+      typeof configuredSortedSetTtl === 'number' && Number.isFinite(configuredSortedSetTtl) && configuredSortedSetTtl > 0
+        ? configuredSortedSetTtl
+        : DEFAULT_SORTED_SET_TTL_MS;
   }
 
-  static async open(dataRoot: string, cleanupIntervalMs = 30_000): Promise<AppendOnlyJournalStateBroker> {
-    const broker = new AppendOnlyJournalStateBroker(dataRoot, cleanupIntervalMs);
+  static async open(
+    dataRoot: string,
+    cleanupIntervalMs = 30_000,
+    options?: AppendOnlyJournalOptions,
+  ): Promise<AppendOnlyJournalStateBroker> {
+    const broker = new AppendOnlyJournalStateBroker(dataRoot, cleanupIntervalMs, options);
     try {
       const stateDirectory = path.dirname(broker.journalPath);
       await mkdir(stateDirectory, { recursive: true });
@@ -81,6 +97,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     const record: JournalRecord = { version: 1, operation: 'set', key, value, expiresAt };
     await this.enqueue(async () => {
       await this.append(record);
+      this.keyExpiries.set(key, expiresAt);
       await super.set(key, value, Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
     });
@@ -89,6 +106,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   override async delete(key: string): Promise<void> {
     await this.enqueue(async () => {
       await this.append({ version: 1, operation: 'delete', key });
+      this.keyExpiries.delete(key);
       await super.delete(key);
       await this.compactIfNeeded();
     });
@@ -99,6 +117,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       await this.append(pattern === undefined
         ? { version: 1, operation: 'clear' }
         : { version: 1, operation: 'clear', pattern });
+      this.clearTrackedExpiries(pattern);
       await super.clear(pattern);
       await this.compactIfNeeded();
     });
@@ -109,6 +128,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       if (this.hasLiveEntry(key)) {return false;}
       const expiresAt = Date.now() + ttl;
       await this.append({ version: 1, operation: 'set', key, value, expiresAt });
+      this.keyExpiries.set(key, expiresAt);
       await super.set(key, value, Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
       return true;
@@ -310,12 +330,32 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     await this.enqueue(async () => {
       const entries = (await super.get<Array<{ score: number; member: string }>>(key)) ?? [];
       const next = update(entries);
-      const expiresAt = Date.now() + DEFAULT_TTL_MS;
+      const now = Date.now();
+      const existingExpiresAt = this.keyExpiries.get(key);
+      const minExpiresAt = now + this.sortedSetTtlMs;
+      const expiresAt =
+        existingExpiresAt !== undefined && existingExpiresAt > now
+          ? Math.max(existingExpiresAt, minExpiresAt)
+          : minExpiresAt;
       await this.append({ version: 1, operation: 'set', key, value: next, expiresAt });
+      this.keyExpiries.set(key, expiresAt);
       // This mutation already runs inside writeQueue; bypass the public set override.
       await super.set(key, next, Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
     });
+  }
+
+  private clearTrackedExpiries(pattern?: string): void {
+    if (!pattern) {
+      this.keyExpiries.clear();
+      return;
+    }
+    const prefix = pattern.replace('*', '');
+    for (const key of this.keyExpiries.keys()) {
+      if (key.startsWith(prefix)) {
+        this.keyExpiries.delete(key);
+      }
+    }
   }
 
   private async append(record: JournalRecord): Promise<void> {
@@ -410,13 +450,18 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     switch (record.operation) {
       case 'set': {
         const ttl = record.expiresAt - Date.now();
-        if (ttl > 0) {await super.set(record.key, record.value, ttl);}
+        if (ttl > 0) {
+          this.keyExpiries.set(record.key, record.expiresAt);
+          await super.set(record.key, record.value, ttl);
+        }
         return;
       }
       case 'delete':
+        this.keyExpiries.delete(record.key);
         await super.delete(record.key);
         return;
       case 'clear':
+        this.clearTrackedExpiries(record.pattern);
         await super.clear(record.pattern);
         return;
     }
@@ -425,6 +470,10 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private async compactIfNeeded(): Promise<void> {
     if (this.journalRecords < COMPACT_AFTER_RECORDS) {return;}
     const entries = this.snapshotEntries();
+    this.keyExpiries.clear();
+    for (const entry of entries) {
+      this.keyExpiries.set(entry.key, entry.expiresAt);
+    }
     const temporaryPath = `${this.journalPath}.${process.pid}.${Date.now()}.tmp`;
     const handle = await open(temporaryPath, 'w');
     try {

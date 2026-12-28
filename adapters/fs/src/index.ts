@@ -201,18 +201,112 @@ export class FilesystemStorageAdapter implements IStorage {
       await fs.rename(temporaryPath, absolutePath);
       ownsTemporary = false;
 
-      // Sync the rename and any newly-created nested directory entries.
-      let currentDirectory = directory;
-      while (true) {
-        const directoryHandle = await open(currentDirectory, "r");
-        try {
-          await directoryHandle.sync();
-        } finally {
-          await directoryHandle.close();
-        }
-        if (currentDirectory === this.baseDir) { break; }
-        currentDirectory = path.dirname(currentDirectory);
+      // Best-effort sync of the rename and any newly-created nested directory entries.
+      await this.syncDirectoryChain(directory);
+    } finally {
+      try {
+        await fileHandle?.close();
+      } finally {
+        if (ownsTemporary) { await fs.remove(temporaryPath); }
       }
+    }
+  }
+
+  private async syncDirectoryChain(startDirectory: string): Promise<void> {
+    let currentDirectory = startDirectory;
+    while (true) {
+      let directoryHandle: Awaited<ReturnType<typeof open>> | undefined;
+      try {
+        directoryHandle = await open(currentDirectory, "r");
+        await directoryHandle.sync();
+      } catch {
+        break;
+      } finally {
+        await directoryHandle?.close().catch(() => undefined);
+      }
+      if (currentDirectory === this.baseDir) { break; }
+      const parentDirectory = path.dirname(currentDirectory);
+      if (parentDirectory === currentDirectory) { break; }
+      currentDirectory = parentDirectory;
+    }
+  }
+
+  async readStream(filepath: string): Promise<NodeJS.ReadableStream | null> {
+    const absolutePath = this.resolvePath(filepath);
+    await this.assertRealpathContained(absolutePath, filepath);
+
+    try {
+      await fs.access(absolutePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return null;
+      }
+      throw error;
+    }
+
+    return fs.createReadStream(absolutePath);
+  }
+
+  async writeStream(filepath: string, stream: NodeJS.ReadableStream): Promise<void> {
+    const absolutePath = this.resolvePath(filepath);
+    await this.assertRealpathContained(absolutePath, filepath);
+    const directory = path.dirname(absolutePath);
+    const temporaryPath = path.join(directory, `.kb-${randomUUID()}.tmp`);
+
+    await fs.ensureDir(directory);
+    await this.assertRealpathContained(absolutePath, filepath);
+
+    let existingStats: Stats | undefined;
+    try {
+      existingStats = await fs.lstat(absolutePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { throw error; }
+    }
+
+    // Preserve the existing follow-through behavior for links and special files.
+    if (existingStats && !existingStats.isFile()) {
+      const targetStream = fs.createWriteStream(absolutePath);
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: Error) => {
+          targetStream.destroy();
+          reject(err);
+        };
+        stream.once("error", onError);
+        targetStream.once("error", reject);
+        targetStream.once("finish", () => {
+          stream.off("error", onError);
+          resolve();
+        });
+        stream.pipe(targetStream);
+      });
+      return;
+    }
+
+    const mode = existingStats ? existingStats.mode & 0o777 : 0o666;
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let ownsTemporary = false;
+    try {
+      fileHandle = await open(temporaryPath, "wx", mode);
+      ownsTemporary = true;
+      if (existingStats) { await fileHandle.chmod(mode); }
+
+      for await (const chunk of stream) {
+        const buffer = Buffer.isBuffer(chunk)
+          ? chunk
+          : typeof chunk === "string"
+            ? Buffer.from(chunk, "utf8")
+            : Buffer.from(chunk as Uint8Array);
+        await fileHandle.write(buffer);
+      }
+
+      await fileHandle.sync();
+      await fileHandle.close();
+      fileHandle = undefined;
+
+      await fs.rename(temporaryPath, absolutePath);
+      ownsTemporary = false;
+
+      await this.syncDirectoryChain(directory);
     } finally {
       try {
         await fileHandle?.close();
@@ -263,22 +357,7 @@ export class FilesystemStorageAdapter implements IStorage {
       }
 
       // Best-effort fsync of the parent directory chain after successful link.
-      let currentDirectory = directory;
-      while (true) {
-        let directoryHandle: Awaited<ReturnType<typeof open>> | undefined;
-        try {
-          directoryHandle = await open(currentDirectory, "r");
-          await directoryHandle.sync();
-        } catch {
-          break;
-        } finally {
-          await directoryHandle?.close().catch(() => undefined);
-        }
-        if (currentDirectory === this.baseDir) { break; }
-        const parentDirectory = path.dirname(currentDirectory);
-        if (parentDirectory === currentDirectory) { break; }
-        currentDirectory = parentDirectory;
-      }
+      await this.syncDirectoryChain(directory);
       return true;
     } finally {
       try {
@@ -406,7 +485,7 @@ export class FilesystemStorageAdapter implements IStorage {
     const absolutePrefix = this.resolvePath(prefix);
     await this.assertRealpathContained(absolutePrefix, prefix);
     // List files with a given prefix in their name
-    const pattern = `${fg.escapePath(prefix)}*`;
+    const pattern = `${fg.escapePath(prefix)}**`;
     const files = await fg(pattern, {
       onlyFiles: true,
       absolute: true,

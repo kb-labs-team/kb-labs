@@ -15,7 +15,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "@kb-labs/adapters-vibeproxy",
   name: "VibeProxy LLM",
-  version: "2.120.1",
+  version: "2.123.0",
   description:
     "VibeProxy local adapter supporting multiple LLM providers",
   author: "KB Labs Team",
@@ -24,7 +24,7 @@ export const manifest: AdapterManifest = {
   implements: "ILLM",
   networkRequired: true,
   capabilities: {
-    streaming: false, // TODO: implement SSE streaming
+    streaming: true,
     custom: {
       functionCalling: true,
       multiProvider: true,

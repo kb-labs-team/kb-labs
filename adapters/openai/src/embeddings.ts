@@ -28,9 +28,13 @@ export interface OpenAIEmbeddingsConfig {
   baseURL?: string;
   /** Embedding model to use */
   model?: EmbeddingModel;
+  /** Optional output vector dimensions (for v3 models) */
+  dimensions?: number;
   /** Organization ID (optional) */
   organization?: string;
 }
+
+const MAX_EMBEDDING_BATCH_SIZE = 512;
 
 /**
  * OpenAI implementation of IEmbeddings interface.
@@ -38,24 +42,35 @@ export interface OpenAIEmbeddingsConfig {
 export class OpenAIEmbeddings implements IEmbeddings {
   private client: OpenAI;
   private model: EmbeddingModel;
+  private readonly configuredDimensions?: number;
   private readonly hasApiKey: boolean;
   readonly dimensions: number;
 
   constructor(config: OpenAIEmbeddingsConfig = {}) {
     const apiKey = config.apiKey ?? process.env.OPENAI_API_KEY;
-    this.hasApiKey = typeof apiKey === "string" && apiKey.length > 0;
+    const trimmedKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    this.hasApiKey = trimmedKey.length > 0;
     this.client = new OpenAI({
-      apiKey: apiKey ?? "missing-openai-api-key",
+      apiKey: trimmedKey || "missing-openai-api-key",
       baseURL: config.baseURL,
       organization: config.organization,
     });
     this.model = config.model ?? "text-embedding-3-small";
-    this.dimensions = EMBEDDING_MODELS[this.model];
+    this.configuredDimensions = config.dimensions;
+    this.dimensions = config.dimensions ?? EMBEDDING_MODELS[this.model];
+  }
+
+  private buildRequestParams(input: string | string[]) {
+    return {
+      model: this.model,
+      input,
+      ...(this.configuredDimensions !== undefined ? { dimensions: this.configuredDimensions } : {}),
+    };
   }
 
   async embedWithUsage(text: string): Promise<EmbeddingUsageResult> {
     this.assertCredentials();
-    const response = await this.client.embeddings.create({ model: this.model, input: text });
+    const response = await this.client.embeddings.create(this.buildRequestParams(text));
     if (!response.data[0]) { throw new Error("OpenAI embeddings API returned empty response"); }
     return { vectors: [response.data[0].embedding], model: response.model, totalTokens: response.usage?.total_tokens };
   }
@@ -63,9 +78,36 @@ export class OpenAIEmbeddings implements IEmbeddings {
   async embedBatchWithUsage(texts: string[]): Promise<EmbeddingUsageResult> {
     if (texts.length === 0) { return { vectors: [], model: this.model, totalTokens: 0 }; }
     this.assertCredentials();
-    const response = await this.client.embeddings.create({ model: this.model, input: texts });
-    return { vectors: response.data.sort((a, b) => a.index - b.index).map(item => item.embedding),
-      model: response.model, totalTokens: response.usage?.total_tokens };
+
+    const vectors: number[][] = [];
+    let model = this.model as string;
+    let totalTokens = 0;
+    let hasUsage = false;
+
+    for (let offset = 0; offset < texts.length; offset += MAX_EMBEDDING_BATCH_SIZE) {
+      const chunk = texts.slice(offset, offset + MAX_EMBEDDING_BATCH_SIZE);
+      const response = await this.client.embeddings.create(this.buildRequestParams(chunk));
+      if (response.data.length !== chunk.length) {
+        throw new Error(
+          `OpenAI embeddings API returned ${response.data.length} vectors for ${chunk.length} inputs`,
+        );
+      }
+      const sorted = [...response.data].sort((a, b) => a.index - b.index);
+      for (const item of sorted) {
+        vectors.push(item.embedding);
+      }
+      model = response.model;
+      if (typeof response.usage?.total_tokens === "number") {
+        totalTokens += response.usage.total_tokens;
+        hasUsage = true;
+      }
+    }
+
+    return {
+      vectors,
+      model,
+      totalTokens: hasUsage ? totalTokens : undefined,
+    };
   }
 
   async embed(text: string): Promise<number[]> {

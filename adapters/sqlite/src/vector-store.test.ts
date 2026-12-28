@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -114,5 +115,46 @@ describe('SQLite vector store', () => {
       { id: 'new-dimension-3', vector: [1, 0, 0] },
     ], 'existing')).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'vector' } });
     expect(await store.count('existing')).toBe(1);
+  });
+
+  it('returns an empty array for non-positive or NaN search limits', async () => {
+    const store = await createStore();
+    await store.upsert([{ id: 'doc-1', vector: [1, 0] }]);
+
+    expect(await store.search([1, 0], 0)).toEqual([]);
+    expect(await store.search([1, 0], -5)).toEqual([]);
+    expect(await store.search([1, 0], Number.NaN)).toEqual([]);
+  });
+
+  it('checks namespace dimension without full-scanning stored vectors on upsert', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'kb-sqlite-vectors-dim-'));
+    directories.push(directory);
+    const filename = join(directory, 'vectors.sqlite');
+    const first = new SqliteVectorStore({ filename });
+    stores.push(first);
+
+    await first.upsert([{ id: 'seed', vector: [1, 0] }], 'ns');
+    first.close();
+    stores.splice(stores.indexOf(first), 1);
+
+    // Inject a corrupt vector row as a second row in the same namespace.
+    // A full-scan JSON.parse would throw; a LIMIT 1 / cached check succeeds.
+    const raw = new Database(filename);
+    raw.prepare(
+      'INSERT INTO _kb_vectors (namespace, id, vector, metadata) VALUES (?, ?, ?, ?)',
+    ).run('ns', 'zzz-corrupt', '{not-json', null);
+    raw.close();
+
+    const reopened = new SqliteVectorStore({ filename });
+    stores.push(reopened);
+
+    await expect(reopened.upsert([{ id: 'next', vector: [0, 1] }], 'ns')).resolves.toBeUndefined();
+    await expect(reopened.upsert([{ id: 'bad-dim', vector: [1, 0, 0] }], 'ns')).rejects.toMatchObject({
+      code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'vector' },
+    });
+
+    // Clearing the namespace resets cached dimension so a new dimension is accepted.
+    await reopened.delete(['seed', 'zzz-corrupt', 'next'], 'ns');
+    await expect(reopened.upsert([{ id: 'fresh-3d', vector: [1, 0, 0] }], 'ns')).resolves.toBeUndefined();
   });
 });

@@ -21,27 +21,35 @@ export class LogRingBuffer implements ILogBuffer {
   private readonly maxAge: number;
 
   constructor(maxSize: number = 1000, maxAge: number = 3600000) {
-    this.maxSize = maxSize;
-    this.maxAge = maxAge; // milliseconds
+    this.maxSize =
+      typeof maxSize === "number" && Number.isFinite(maxSize)
+        ? Math.max(0, Math.floor(maxSize))
+        : 1000;
+    this.maxAge =
+      typeof maxAge === "number" && Number.isFinite(maxAge) && maxAge >= 0
+        ? maxAge
+        : 3600000; // milliseconds
   }
 
   /**
    * Append log record to buffer
    */
   append(record: LogRecord): void {
-    // Add to buffer
-    this.buffer.push(record);
+    if (this.maxSize > 0) {
+      // Add to buffer
+      this.buffer.push(record);
 
-    // Evict old entries by size
-    if (this.buffer.length > this.maxSize) {
-      this.buffer.shift();
-    }
+      // Evict old entries by size
+      while (this.buffer.length > this.maxSize) {
+        this.buffer.shift();
+      }
 
-    // Evict old entries by age
-    const now = Date.now();
-    const cutoff = now - this.maxAge;
-    while (this.buffer.length > 0 && this.buffer[0]!.timestamp < cutoff) {
-      this.buffer.shift();
+      // Evict old entries by age
+      const now = Date.now();
+      const cutoff = now - this.maxAge;
+      while (this.buffer.length > 0 && this.buffer[0]!.timestamp < cutoff) {
+        this.buffer.shift();
+      }
     }
 
     // Notify subscribers
@@ -92,10 +100,15 @@ export class LogRingBuffer implements ILogBuffer {
         "fatal",
       ];
       const minLevelIndex = levels.indexOf(query.level);
-      results = results.filter((r) => {
-        const recordLevelIndex = levels.indexOf(r.level);
-        return recordLevelIndex >= minLevelIndex;
-      });
+      if (minLevelIndex === -1) {
+        // Fail closed on unknown level strings.
+        results = [];
+      } else {
+        results = results.filter((r) => {
+          const recordLevelIndex = levels.indexOf(r.level);
+          return recordLevelIndex >= minLevelIndex;
+        });
+      }
     }
 
     if (query.reasonCode !== undefined) {

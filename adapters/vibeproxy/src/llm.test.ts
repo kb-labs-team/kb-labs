@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createErrorEnvelope } from '@kb-labs/sdk/errors';
 import { manifest, VIBEPROXY_MODEL_CONFIG_KEY } from './manifest.js';
 import { VibeProxyLLM } from './llm.js';
+import { partialToolText } from './tool-text-stream.js';
 
 describe('VibeProxy provider errors', () => {
   afterEach(() => {
@@ -159,5 +160,73 @@ describe('VibeProxy provider errors', () => {
     });
     expect(chunks.join('')).toBe('Line\nTwo');
     expect(response.toolCalls?.[0]?.input).toEqual({ text: 'Line\nTwo' });
+  });
+
+  it('parses 100KB partialToolText linearly including trailing incomplete unicode escape', () => {
+    const body = 'a'.repeat(100_000) + '\\n' + 'b'.repeat(1000) + '\\u00';
+    const start = performance.now();
+    const result = partialToolText(`{"answer":"${body}`, 'answer');
+    const elapsedMs = performance.now() - start;
+
+    expect(result.length).toBe(100_000 + 1 + 1000);
+    expect(result.endsWith('\n' + 'b'.repeat(1000))).toBe(true);
+    expect(elapsedMs).toBeLessThan(100);
+  });
+
+  it('combines options.systemPrompt with multiple system messages and merges consecutive tool results', async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
+      id: 'msg_2', type: 'message', role: 'assistant', model: 'fixture-model',
+      content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', stop_sequence: null,
+      usage: { input_tokens: 2, output_tokens: 1 },
+    })));
+    vi.stubGlobal('fetch', fetchMock);
+    const adapter = new VibeProxyLLM({ model: 'fixture-model' });
+
+    await adapter.chatWithTools(
+      [
+        { role: 'system', content: 'sys-1' },
+        { role: 'system', content: 'sys-2' },
+        { role: 'user', content: 'run tools' },
+        { role: 'assistant', content: '', toolCalls: [{ id: 't1', name: 'a', input: {} }, { id: 't2', name: 'b', input: {} }] },
+        { role: 'tool', toolCallId: 't1', content: 'res-1' },
+        { role: 'tool', toolCallId: 't2', content: 'res-2' },
+      ],
+      { tools: [], systemPrompt: 'opt-sys' },
+    );
+
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(payload.system).toBe('opt-sys\n\nsys-1\n\nsys-2');
+    expect(payload.messages).toHaveLength(3);
+    expect(payload.messages[2]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 't1', content: 'res-1' },
+        { type: 'tool_result', tool_use_id: 't2', content: 'res-2' },
+      ],
+    });
+  });
+
+  it('rejects truncated stream() without message_stop and accepts data: without space and trailing EOF frame', async () => {
+    const adapter = new VibeProxyLLM({ model: 'fixture-model' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      'event:content_block_delta\ndata:{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    )));
+    const chunks: string[] = [];
+    await expect(async () => {
+      for await (const c of adapter.stream('hello')) { chunks.push(c); }
+    }).rejects.toThrow('message_stop');
+    expect(chunks).toEqual(['hi']);
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      'event:content_block_delta\ndata:{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}\n\nevent:message_stop\ndata:{"type":"message_stop"}',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    )));
+    const okChunks: string[] = [];
+    for await (const c of adapter.stream('hello')) { okChunks.push(c); }
+    expect(okChunks).toEqual(['ok']);
+    expect(manifest.capabilities?.streaming).toBe(true);
+    expect(manifest.version).toBe('2.123.0');
   });
 });

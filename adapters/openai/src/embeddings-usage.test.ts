@@ -28,4 +28,40 @@ describe('OpenAI embedding usage', () => {
     expect(await adapter.embedBatchWithUsage([])).toEqual({ vectors: [], model: 'text-embedding-3-small', totalTokens: 0 });
     expect(create).toHaveBeenCalledTimes(4);
   });
+
+  it('forwards configured dimensions, chunks batches over 512, validates length, and does not mutate response.data', async () => {
+    const adapter = new OpenAIEmbeddings({ apiKey: '  fixture-key  ', model: 'text-embedding-3-small', dimensions: 256 });
+    expect(adapter.dimensions).toBe(256);
+
+    const client = Reflect.get(adapter, 'client') as {
+      embeddings: { create: (...args: unknown[]) => Promise<unknown> };
+    };
+    const batch1 = Array.from({ length: 512 }, (_, i) => ({ index: 511 - i, embedding: [511 - i] }));
+    const batch1OrderBefore = batch1.map((item) => item.index);
+    const batch2 = [{ index: 0, embedding: [512] }, { index: 1, embedding: [513] }];
+
+    const create = vi.spyOn(client.embeddings, 'create')
+      .mockResolvedValueOnce({ model: 'text-embedding-3-small', usage: { total_tokens: 100 }, data: batch1 })
+      .mockResolvedValueOnce({ model: 'text-embedding-3-small', usage: { total_tokens: 10 }, data: batch2 });
+
+    const inputs = Array.from({ length: 514 }, (_, i) => `t-${i}`);
+    const result = await adapter.embedBatchWithUsage(inputs);
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenNthCalledWith(1, { model: 'text-embedding-3-small', input: inputs.slice(0, 512), dimensions: 256 });
+    expect(create).toHaveBeenNthCalledWith(2, { model: 'text-embedding-3-small', input: inputs.slice(512), dimensions: 256 });
+    expect(batch1.map((item) => item.index)).toEqual(batch1OrderBefore);
+    expect(result.vectors).toHaveLength(514);
+    expect(result.vectors[0]).toEqual([0]);
+    expect(result.vectors[513]).toEqual([513]);
+    expect(result.totalTokens).toBe(110);
+
+    create.mockResolvedValueOnce({ model: 'text-embedding-3-small', usage: { total_tokens: 1 }, data: [{ index: 0, embedding: [1] }] });
+    await expect(adapter.embedBatchWithUsage(['a', 'b'])).rejects.toThrow('returned 1 vectors for 2 inputs');
+  });
+
+  it('rejects whitespace-only API keys', async () => {
+    const adapter = new OpenAIEmbeddings({ apiKey: '   ' });
+    await expect(adapter.embed('hello')).rejects.toMatchObject({ code: 'KB_ADAPTER_CREDENTIALS_MISSING' });
+  });
 });

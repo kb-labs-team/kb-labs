@@ -46,6 +46,26 @@ export type { CacheEventBusConfig, StoredEvent, CacheEventBusDeps } from './type
  * - Automatic cleanup of old events via TTL
  * - Polling-based subscription mechanism
  */
+const DEFAULT_MAX_SEEN_IDS = 10_000;
+const CLEANUP_BATCH_SIZE = 50;
+const MAX_DELIVERY_ATTEMPTS = 3;
+
+function boundSet(set: Set<string>, maxSize: number): void {
+  while (set.size > maxSize) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) {break;}
+    set.delete(oldest);
+  }
+}
+
+function boundMap<K, V>(map: Map<K, V>, maxSize: number): void {
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) {break;}
+    map.delete(oldest);
+  }
+}
+
 export class CacheEventBusAdapter implements IEventBus {
   private readonly cache: ICache;
   private readonly config: Required<CacheEventBusConfig>;
@@ -53,10 +73,18 @@ export class CacheEventBusAdapter implements IEventBus {
   private publishSequence = 0;
 
   constructor(cache: ICache, config: CacheEventBusConfig = {}) {
+    const pollIntervalMs = config.pollIntervalMs ?? 1000;
+    const eventTtlMs = config.eventTtlMs ?? 86400000; // 24 hours
+    if (typeof pollIntervalMs !== 'number' || !Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
+      throw new RangeError(`pollIntervalMs must be a finite number > 0 (received ${String(pollIntervalMs)})`);
+    }
+    if (typeof eventTtlMs !== 'number' || !Number.isFinite(eventTtlMs) || eventTtlMs < 0) {
+      throw new RangeError(`eventTtlMs must be a finite number >= 0 (received ${String(eventTtlMs)})`);
+    }
     this.cache = cache;
     this.config = {
-      pollIntervalMs: config.pollIntervalMs ?? 1000,
-      eventTtlMs: config.eventTtlMs ?? 86400000, // 24 hours
+      pollIntervalMs,
+      eventTtlMs,
       keyPrefix: config.keyPrefix ?? 'eventbus:',
     };
   }
@@ -98,10 +126,17 @@ export class CacheEventBusAdapter implements IEventBus {
       subscriberId,
       lastTimestamp: Date.now(),
       seenIds: new Set(),
+      failedAttempts: new Map(),
+      inFlight: false,
+      active: true,
     };
 
     // Polling function
     const poll = async (): Promise<void> => {
+      if (!subscription.active || subscription.inFlight) {
+        return;
+      }
+      subscription.inFlight = true;
       try {
         const now = Date.now();
 
@@ -112,24 +147,66 @@ export class CacheEventBusAdapter implements IEventBus {
           now
         );
 
+        if (!subscription.active) {
+          return;
+        }
+
         let maxTimestamp = subscription.lastTimestamp;
+        let blockedByFailure = false;
 
         // Process events sequentially to preserve order.
         for (const eventJson of events) {
+          if (!subscription.active) {
+            return;
+          }
+
+          let storedEvent: StoredEvent<T>;
           try {
-            const storedEvent = JSON.parse(eventJson) as StoredEvent<T>;
+            storedEvent = JSON.parse(eventJson) as StoredEvent<T>;
+          } catch (err) {
+            console.error(`[CacheEventBus] Parse error for topic "${topic}":`, err);
+            continue;
+          }
 
-            // Skip already-delivered events (dedup by ID)
-            if (subscription.seenIds.has(storedEvent.id)) {continue;}
+          // Skip already-delivered events (dedup by ID)
+          if (subscription.seenIds.has(storedEvent.id)) {
+            if (!blockedByFailure && storedEvent.timestamp > maxTimestamp) {
+              maxTimestamp = storedEvent.timestamp;
+            }
+            continue;
+          }
 
-            subscription.seenIds.add(storedEvent.id);
+          try {
             await handler(storedEvent.data);
+            if (!subscription.active) {
+              return;
+            }
+            subscription.failedAttempts.delete(storedEvent.id);
+            subscription.seenIds.add(storedEvent.id);
+            boundSet(subscription.seenIds, DEFAULT_MAX_SEEN_IDS);
 
-            if (storedEvent.timestamp > maxTimestamp) {
+            if (!blockedByFailure && storedEvent.timestamp > maxTimestamp) {
               maxTimestamp = storedEvent.timestamp;
             }
           } catch (err) {
-            console.error(`[CacheEventBus] Handler error for topic "${topic}":`, err);
+            const attempts = (subscription.failedAttempts.get(storedEvent.id) ?? 0) + 1;
+            subscription.failedAttempts.set(storedEvent.id, attempts);
+            boundMap(subscription.failedAttempts, DEFAULT_MAX_SEEN_IDS);
+            console.error(
+              `[CacheEventBus] Handler error for topic "${topic}" (attempt ${attempts}/${MAX_DELIVERY_ATTEMPTS}):`,
+              err,
+            );
+            if (attempts >= MAX_DELIVERY_ATTEMPTS) {
+              subscription.failedAttempts.delete(storedEvent.id);
+              subscription.seenIds.add(storedEvent.id);
+              boundSet(subscription.seenIds, DEFAULT_MAX_SEEN_IDS);
+              if (!blockedByFailure && storedEvent.timestamp > maxTimestamp) {
+                maxTimestamp = storedEvent.timestamp;
+              }
+            } else {
+              // Hold cursor before this event so a subsequent poll can retry it.
+              blockedByFailure = true;
+            }
           }
         }
 
@@ -140,44 +217,64 @@ export class CacheEventBusAdapter implements IEventBus {
           for (const eventJson of events) {
             try {
               const ev = JSON.parse(eventJson) as StoredEvent<T>;
-              if (ev.timestamp === maxTimestamp) {
+              if (ev.timestamp === maxTimestamp && !subscription.failedAttempts.has(ev.id)) {
                 subscription.seenIds.add(ev.id);
+                boundSet(subscription.seenIds, DEFAULT_MAX_SEEN_IDS);
               }
             } catch { /* ignore parse errors */ }
           }
           subscription.lastTimestamp = maxTimestamp;
         }
 
+        if (!subscription.active) {
+          return;
+        }
+
         // Cleanup old events (older than TTL)
-        await this.cleanupOldEvents(key);
+        await this.cleanupOldEvents(key, () => subscription.active);
       } catch (err) {
         console.error(`[CacheEventBus] Poll error for topic "${topic}":`, err);
+      } finally {
+        subscription.inFlight = false;
       }
     };
 
     // Start polling timer
     subscription.timer = setInterval(() => void poll(), this.config.pollIntervalMs);
+    subscription.timer.unref?.();
     this.subscriptions.set(subscriberId, subscription);
 
     // Return unsubscribe function
     return () => {
       const sub = this.subscriptions.get(subscriberId);
-      if (sub?.timer) {
-        clearInterval(sub.timer);
+      if (sub) {
+        sub.active = false;
+        if (sub.timer) {
+          clearInterval(sub.timer);
+          sub.timer = null;
+        }
       }
       this.subscriptions.delete(subscriberId);
     };
   }
 
   /**
-   * Remove events older than TTL from a topic.
+   * Remove events older than TTL from a topic in bounded batches.
    */
-  private async cleanupOldEvents(key: string): Promise<void> {
+  private async cleanupOldEvents(key: string, isActive: () => boolean): Promise<void> {
+    if (!isActive()) {
+      return;
+    }
     const cutoff = Date.now() - this.config.eventTtlMs;
     const oldEvents = await this.cache.zrangebyscore(key, 0, cutoff);
 
-    // Cleanup old events
-    await Promise.all(oldEvents.map(oldEvent => this.cache.zrem(key, oldEvent)));
+    for (let i = 0; i < oldEvents.length; i += CLEANUP_BATCH_SIZE) {
+      if (!isActive()) {
+        return;
+      }
+      const batch = oldEvents.slice(i, i + CLEANUP_BATCH_SIZE);
+      await Promise.all(batch.map(oldEvent => this.cache.zrem(key, oldEvent)));
+    }
   }
 
   /**
@@ -186,11 +283,18 @@ export class CacheEventBusAdapter implements IEventBus {
    */
   disconnect(): void {
     for (const sub of this.subscriptions.values()) {
+      sub.active = false;
       if (sub.timer) {
         clearInterval(sub.timer);
+        sub.timer = null;
       }
     }
     this.subscriptions.clear();
+  }
+
+  /** Alias for disconnect(). */
+  dispose(): void {
+    this.disconnect();
   }
 
   /**

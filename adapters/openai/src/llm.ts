@@ -53,10 +53,11 @@ export class OpenAILLM implements ILLM {
 
   constructor(config: OpenAILLMConfig = {}) {
     const apiKey = config.apiKey ?? process.env.OPENAI_API_KEY;
-    this.hasApiKey = typeof apiKey === "string" && apiKey.length > 0;
+    const trimmedKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    this.hasApiKey = trimmedKey.length > 0;
     this.reasoningEffortSupported = config.reasoningEffortSupported === true;
     this.client = new OpenAI({
-      apiKey: apiKey ?? "missing-openai-api-key",
+      apiKey: trimmedKey || "missing-openai-api-key",
       baseURL: config.baseURL,
       organization: config.organization,
     });
@@ -272,8 +273,7 @@ export class OpenAILLM implements ILLM {
       model,
       messages: openaiMessages,
       ...this.reasoningPatch(options),
-      tools,
-      tool_choice,
+      ...(tools.length > 0 ? { tools, tool_choice } : {}),
       temperature: options?.temperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
@@ -291,18 +291,14 @@ export class OpenAILLM implements ILLM {
           continue;
         }
         try {
-          const input = JSON.parse(tc.function.arguments);
+          const input: unknown = JSON.parse(tc.function.arguments);
           toolCalls.push({
             id: tc.id,
             name: tc.function.name,
             input,
           });
-        } catch (error) {
-          // Failed to parse tool arguments - skip this tool call
-          console.warn("Failed to parse tool arguments", {
-            toolName: tc.function.name,
-            error: error instanceof Error ? error.message : String(error),
-          });
+        } catch {
+          // Malformed tool-call arguments from provider — skip cleanly without stderr noise.
         }
       }
     }

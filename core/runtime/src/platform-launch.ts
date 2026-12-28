@@ -295,6 +295,9 @@ async function launchRuntime(
 
     status = "degraded";
     startupError = error instanceof Error ? error.message : String(error);
+    // Clear any partial state from the failed initialization attempt before retrying.
+    resetPlatform();
+    registerLifecycleLogging(applicationId, serviceId, kind, instanceId);
     effectivePlatformConfig = { adapters: {} };
     await initPlatform(
       effectivePlatformConfig,

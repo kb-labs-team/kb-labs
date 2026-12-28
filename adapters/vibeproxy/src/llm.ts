@@ -41,6 +41,7 @@ export interface VibeProxyLLMConfig {
 
 /** Default max output tokens — avoids hitting the 4096 hardcoded limit mid-response. */
 const DEFAULT_MAX_TOKENS = 16_384;
+const MAX_SSE_PENDING_BYTES = 4 * 1024 * 1024;
 
 /**
  * VibeProxy Messages API request format.
@@ -256,24 +257,35 @@ export class VibeProxyLLM implements ILLM {
     systemPrompt?: string;
   } {
     const vibeProxyMessages: VibeProxyMessagesRequest["messages"] = [];
-    let systemPrompt: string | undefined;
+    const systemParts: string[] = [];
 
     for (const msg of messages) {
       if (msg.role === "system") {
-        systemPrompt = msg.content;
+        if (msg.content) {
+          systemParts.push(msg.content);
+        }
         continue;
       }
       if (msg.role === "tool") {
-        vibeProxyMessages.push({
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: msg.toolCallId || "",
-              content: msg.content,
-            },
-          ],
-        });
+        const block = {
+          type: "tool_result" as const,
+          tool_use_id: msg.toolCallId || "",
+          content: msg.content,
+        };
+        const previous = vibeProxyMessages[vibeProxyMessages.length - 1];
+        if (
+          previous
+          && previous.role === "user"
+          && Array.isArray(previous.content)
+          && previous.content.every((part) => part.type === "tool_result")
+        ) {
+          previous.content.push(block);
+        } else {
+          vibeProxyMessages.push({
+            role: "user",
+            content: [block],
+          });
+        }
         continue;
       }
       if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
@@ -289,7 +301,10 @@ export class VibeProxyLLM implements ILLM {
       });
     }
 
-    return { messages: vibeProxyMessages, systemPrompt };
+    return {
+      messages: vibeProxyMessages,
+      systemPrompt: systemParts.length > 0 ? systemParts.join("\n\n") : undefined,
+    };
   }
 
   private toAssistantToolContent(
@@ -400,6 +415,25 @@ export class VibeProxyLLM implements ILLM {
     };
   }
 
+  private parseSseFrame(rawFrame: string): { event?: string; data: string } {
+    const lines = rawFrame.replace(/\r\n/g, "\n").split("\n");
+    const eventLine = lines.find((line) => line.startsWith("event:"));
+    const event = eventLine ? eventLine.slice(6).trimStart() : undefined;
+    const data = lines
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart())
+      .join("\n");
+    return { event, data };
+  }
+
+  private parseSseJson<T>(data: string): T {
+    try {
+      return JSON.parse(data) as T;
+    } catch (cause) {
+      throw new Error("Invalid JSON in VibeProxy SSE stream.", { cause });
+    }
+  }
+
   async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
     const requestBody: VibeProxyMessagesRequest = {
       model: options?.model ?? this.configuredModel,
@@ -416,6 +450,7 @@ export class VibeProxyLLM implements ILLM {
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
     const requestSignal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let streamCompleted = false;
     try {
       const response = await fetch(`${this.baseURL}/v1/messages`, {
         method: "POST",
@@ -436,37 +471,61 @@ export class VibeProxyLLM implements ILLM {
       reader = response.body.getReader();
       const decoder = new TextDecoder();
       let pending = "";
+      let stopped = false;
+
+      const processFrame = (rawFrame: string): string | undefined => {
+        const { event, data } = this.parseSseFrame(rawFrame);
+        if (!data) { return undefined; }
+        const payload = this.parseSseJson<{
+          type?: string;
+          delta?: { type?: string; text?: string };
+          error?: { message?: string };
+        }>(data);
+        if (event === "error" || payload.type === "error") {
+          throw new Error(payload.error?.message ?? "VibeProxy stream failed.");
+        }
+        if (event === "message_stop" || payload.type === "message_stop") {
+          stopped = true;
+        }
+        if (payload.type === "content_block_delta" && payload.delta?.type === "text_delta"
+          && typeof payload.delta.text === "string") {
+          return payload.delta.text;
+        }
+        return undefined;
+      };
+
       while (true) {
         const result = await reader.read();
         pending += decoder.decode(result.value, { stream: !result.done });
+        if (pending.length > MAX_SSE_PENDING_BYTES) {
+          throw new Error(`VibeProxy SSE buffer exceeded ${MAX_SSE_PENDING_BYTES} bytes.`);
+        }
         let boundary = /\r?\n\r?\n/.exec(pending);
         while (boundary) {
-          const frame = pending.slice(0, boundary.index).replace(/\r\n/g, "\n");
+          const frame = pending.slice(0, boundary.index);
           pending = pending.slice(boundary.index + boundary[0].length);
-          const event = frame.split("\n").find((line) => line.startsWith("event: "))?.slice(7);
-          const data = frame.split("\n").filter((line) => line.startsWith("data: "))
-            .map((line) => line.slice(6)).join("\n");
-          if (data) {
-            const payload = JSON.parse(data) as {
-              type?: string;
-              delta?: { type?: string; text?: string };
-              error?: { message?: string };
-            };
-            if (event === "error" || payload.type === "error") {
-              throw new Error(payload.error?.message ?? "VibeProxy stream failed.");
-            }
-            if (payload.type === "content_block_delta" && payload.delta?.type === "text_delta"
-              && typeof payload.delta.text === "string") {
-              yield payload.delta.text;
-            }
-          }
+          const text = processFrame(frame);
+          if (text !== undefined) { yield text; }
           boundary = /\r?\n\r?\n/.exec(pending);
         }
-        if (result.done) {break;}
+        if (result.done) {
+          if (pending.trim()) {
+            const text = processFrame(pending);
+            if (text !== undefined) { yield text; }
+          }
+          break;
+        }
       }
+      if (!stopped) {
+        throw new Error("VibeProxy stream ended before message_stop.");
+      }
+      streamCompleted = true;
     } finally {
+      if (!streamCompleted) {
+        await reader?.cancel().catch(() => undefined);
+        controller.abort();
+      }
       reader?.releaseLock();
-      controller.abort();
       clearTimeout(timeoutId);
     }
   }
@@ -476,6 +535,7 @@ export class VibeProxyLLM implements ILLM {
     const timeout = setTimeout(() => controller.abort(), this.timeout);
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let streamCompleted = false;
     try {
       const response = await fetch(`${this.baseURL}/v1/messages`, {
         method: 'POST',
@@ -485,6 +545,7 @@ export class VibeProxyLLM implements ILLM {
       });
       if (!response.ok) { throw await this.providerHttpError(response); }
       if (response.headers.get('content-type')?.includes('application/json')) {
+        streamCompleted = true;
         return await response.json() as VibeProxyMessagesResponse;
       }
       if (!response.body) { throw new Error('VibeProxy stream response did not contain a body.'); }
@@ -495,14 +556,14 @@ export class VibeProxyLLM implements ILLM {
       let stopped = false;
       const blocks = new Map<number, { type: 'text' | 'tool_use'; text: string; id: string; name: string; json: string; emitted: string; input: unknown }>();
       const accept = (data: string) => {
-        const event = JSON.parse(data) as {
+        const event = this.parseSseJson<{
           type: string; index?: number;
           message?: { id?: string; model?: string; usage?: Partial<VibeProxyMessagesResponse['usage']> };
           content_block?: { type: string; text?: string; id?: string; name?: string; input?: unknown };
           delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: VibeProxyMessagesResponse['stop_reason'] };
           usage?: Partial<VibeProxyMessagesResponse['usage']>;
           error?: { message?: string };
-        };
+        }>(data);
         if (event.type === 'error') { throw new Error(event.error?.message ?? 'VibeProxy stream failed.'); }
         if (event.type === 'message_stop') { stopped = true; }
         if (event.type === 'message_start') {
@@ -546,26 +607,39 @@ export class VibeProxyLLM implements ILLM {
       for (;;) {
         const read = await reader.read();
         pending += decoder.decode(read.value, { stream: !read.done });
+        if (pending.length > MAX_SSE_PENDING_BYTES) {
+          throw new Error(`VibeProxy SSE buffer exceeded ${MAX_SSE_PENDING_BYTES} bytes.`);
+        }
         let boundary = /\r?\n\r?\n/.exec(pending);
         while (boundary) {
-          const frame = pending.slice(0, boundary.index).replace(/\r\n/g, '\n');
+          const frame = pending.slice(0, boundary.index);
           pending = pending.slice(boundary.index + boundary[0].length);
-          const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+          const { data } = this.parseSseFrame(frame);
           if (data) { accept(data); }
           boundary = /\r?\n\r?\n/.exec(pending);
         }
-        if (read.done) { break; }
+        if (read.done) {
+          if (pending.trim()) {
+            const { data } = this.parseSseFrame(pending);
+            if (data) { accept(data); }
+          }
+          break;
+        }
       }
       if (!stopped) { throw new Error('VibeProxy stream ended before message_stop.'); }
       for (const block of blocks.values()) {
         if (block.type === 'text') { result.content.push({ type: 'text', text: block.text }); }
         else { result.content.push({ type: 'tool_use', id: block.id, name: block.name,
-          input: block.json ? JSON.parse(block.json) : block.input }); }
+          input: block.json ? this.parseSseJson(block.json) : block.input }); }
       }
+      streamCompleted = true;
       return result;
     } finally {
+      if (!streamCompleted) {
+        await reader?.cancel().catch(() => undefined);
+        controller.abort();
+      }
       reader?.releaseLock();
-      controller.abort();
       clearTimeout(timeout);
     }
   }
@@ -598,8 +672,11 @@ export class VibeProxyLLM implements ILLM {
       tool_choice: options.toolChoice !== "none" ? toolChoice : undefined,
     };
 
-    if (converted.systemPrompt || options?.systemPrompt) {
-      requestBody.system = converted.systemPrompt ?? options.systemPrompt;
+    const combinedSystem = [options?.systemPrompt, converted.systemPrompt]
+      .filter((part): part is string => Boolean(part))
+      .join("\n\n");
+    if (combinedSystem) {
+      requestBody.system = combinedSystem;
     }
     if (options?.temperature !== undefined) {
       requestBody.temperature = options.temperature;

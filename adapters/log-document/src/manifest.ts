@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "log-document",
   name: "Document-backed Log Persistence",
-  version: "1.0.0",
+  version: "2.123.0",
   description:
     "ILogPersistence implementation storing log entries in any IDocumentDatabase. Driver-agnostic.",
   author: "KB Labs Team",

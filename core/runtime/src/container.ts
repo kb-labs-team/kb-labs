@@ -143,6 +143,9 @@ export class PlatformContainer {
   private lifecycleHooks = new Map<string, PlatformLifecycleHooks>();
   private initialized = false;
   private assembled = false;
+  private shutdownPromise?: Promise<void>;
+
+  private static readonly DEFAULT_SHUTDOWN_TIMEOUT_MS = 5000;
 
   constructor() {
     // Bootstrap logger: callers (including `initPlatform()` itself) start
@@ -649,12 +652,23 @@ export class PlatformContainer {
     workflows: IWorkflowEngine,
     jobs: IJobScheduler,
     cron: ICronManager,
-    resources: IResourceManager
+    resources: IResourceManager,
+    options?: { markInitialized?: boolean }
   ): void {
     this._workflows = workflows;
     this._jobs = jobs;
     this._cron = cron;
     this._resources = resources;
+    if (options?.markInitialized !== false) {
+      this.initialized = true;
+    }
+  }
+
+  /**
+   * Mark platform as fully initialized (called by initPlatform after assembly completes).
+   * @internal
+   */
+  markInitialized(): void {
     this.initialized = true;
   }
 
@@ -823,15 +837,46 @@ export class PlatformContainer {
     this._snapshotManager = undefined;
     this._runExecutor = undefined;
     this._runOrchestrator = undefined;
+    this._logQueryService = undefined;
     this.initialized = false;
     this.assembled = false;
+    this.shutdownPromise = undefined;
+  }
+
+  private async runWithTimeout(
+    work: () => Promise<void> | void,
+    timeoutMs: number,
+    label: string,
+  ): Promise<void> {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const workPromise = Promise.resolve().then(work);
+      // Prevent unhandled rejection if the underlying operation fails after timeout wins.
+      workPromise.catch(() => {});
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(
+          () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+      });
+      await Promise.race([workPromise, timeoutPromise]);
+    } finally {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
+    }
   }
 
   /**
-   * Shutdown platform gracefully.
-   * Closes all resources, stops workers, cleanup.
+   * Shutdown platform gracefully (idempotent).
+   * Closes all resources, stops workers, cleanup with bounded per-step timeouts.
    */
-  async shutdown(): Promise<void> {
+  shutdown(timeoutMs = PlatformContainer.DEFAULT_SHUTDOWN_TIMEOUT_MS): Promise<void> {
+    this.shutdownPromise ??= this.runShutdown(timeoutMs);
+    return this.shutdownPromise;
+  }
+
+  private async runShutdown(timeoutMs: number): Promise<void> {
     await this.emitLifecyclePhase('beforeShutdown', {
       reason: 'platform.shutdown',
       metadata: {
@@ -842,8 +887,9 @@ export class PlatformContainer {
 
     // Shutdown execution backend (closes worker pool)
     if (this._executionBackend) {
+      const backend = this._executionBackend;
       try {
-        await this._executionBackend.shutdown();
+        await this.runWithTimeout(() => backend.shutdown(), timeoutMs, 'ExecutionBackend shutdown');
       } catch (error) {
         this.logger.warn('ExecutionBackend shutdown failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -852,8 +898,9 @@ export class PlatformContainer {
     }
 
     if (this._environmentManager) {
+      const manager = this._environmentManager;
       try {
-        await this._environmentManager.shutdown();
+        await this.runWithTimeout(() => manager.shutdown(), timeoutMs, 'EnvironmentManager shutdown');
       } catch (error) {
         this.logger.warn('EnvironmentManager shutdown failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -862,8 +909,9 @@ export class PlatformContainer {
     }
 
     if (this._workspaceManager) {
+      const manager = this._workspaceManager;
       try {
-        await this._workspaceManager.shutdown();
+        await this.runWithTimeout(() => manager.shutdown(), timeoutMs, 'WorkspaceManager shutdown');
       } catch (error) {
         this.logger.warn('WorkspaceManager shutdown failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -872,8 +920,9 @@ export class PlatformContainer {
     }
 
     if (this._snapshotManager) {
+      const manager = this._snapshotManager;
       try {
-        await this._snapshotManager.shutdown();
+        await this.runWithTimeout(() => manager.shutdown(), timeoutMs, 'SnapshotManager shutdown');
       } catch (error) {
         this.logger.warn('SnapshotManager shutdown failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -882,7 +931,17 @@ export class PlatformContainer {
     }
 
     // Drain fire-and-forget logger extensions before closing their adapters.
-    await this.logger.flush();
+    try {
+      await this.runWithTimeout(() => this.logger.flush(), timeoutMs, 'Logger flush');
+    } catch (error) {
+      try {
+        this.logger.warn('Logger flush failed during shutdown', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } catch {
+        // Never let a hung/failing logger block adapter teardown.
+      }
+    }
 
     // Gracefully close adapters in reverse load order so dependents are closed before dependencies.
     const adaptersInReverseLoadOrder = Array.from(this.adapters.entries()).reverse();
@@ -899,17 +958,33 @@ export class PlatformContainer {
 
       try {
         if (typeof candidate.close === 'function') {
-          await candidate.close.call(adapter);
+          await this.runWithTimeout(
+            () => candidate.close!.call(adapter),
+            timeoutMs,
+            `Adapter ${adapterId} close`,
+          );
         } else if (typeof candidate.dispose === 'function') {
-          await candidate.dispose.call(adapter);
+          await this.runWithTimeout(
+            () => candidate.dispose!.call(adapter),
+            timeoutMs,
+            `Adapter ${adapterId} dispose`,
+          );
         } else if (typeof candidate.shutdown === 'function') {
-          await candidate.shutdown.call(adapter);
+          await this.runWithTimeout(
+            () => candidate.shutdown!.call(adapter),
+            timeoutMs,
+            `Adapter ${adapterId} shutdown`,
+          );
         }
       } catch (error) {
-        this.logger.warn('Adapter shutdown failed', {
-          adapterId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        try {
+          this.logger.warn('Adapter shutdown failed', {
+            adapterId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        } catch {
+          // Best-effort logging during shutdown.
+        }
       }
     }
 

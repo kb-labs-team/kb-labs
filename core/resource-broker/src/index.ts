@@ -55,6 +55,7 @@ export type {
   ResourceResponse,
   QueueItem,
   // Broker
+  ResourceBrokerOptions,
   ResourceConfig,
   ResourceExecutor,
   ResourceBrokerStats,

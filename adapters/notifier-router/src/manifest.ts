@@ -5,7 +5,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'notifier-router',
   name: 'Notifier Router',
-  version: '1.0.0',
+  version: '2.123.0',
   description: 'Routes platform notifications to configured channels',
   type: 'core',
   implements: 'INotifier',

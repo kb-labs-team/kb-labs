@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NotifierImpl, NOTIFICATION_TOPIC, DELIVERY_SUCCESS_TOPIC, DELIVERY_FAILED_TOPIC } from './notifier-impl.js';
+import { createAdapter } from './factory.js';
+import { manifest } from './manifest.js';
 import type { IEventBus, ILogger, INotifierChannel, NotificationEvent } from '@kb-labs/sdk/adapters';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -249,5 +251,33 @@ describe('NotifierImpl', () => {
     // bus.publish called for notify(), but channel.send must not be called
     // because the internal handler was unsubscribed
     expect(ch.send).not.toHaveBeenCalled();
+  });
+
+  it('skips external channel routing for ui-only events', async () => {
+    const ch = makeChannel('ch1');
+    const impl = new NotifierImpl({
+      eventBus: bus,
+      logger,
+      channels: { ch1: ch },
+      routing: [{ match: {}, channels: ['ch1'] }],
+    });
+
+    await impl.notify({ title: 'UI', body: 'Only UI', audience: 'ui-only' });
+    expect(ch.send).not.toHaveBeenCalled();
+
+    await impl.notify({ title: 'All', body: 'Everyone', audience: 'all' });
+    expect(ch.send).toHaveBeenCalledOnce();
+  });
+
+  it('guards undefined config in createAdapter factory and syncs manifest version', () => {
+    const broker = { register: vi.fn(), execute: vi.fn() };
+    const notifier = createAdapter(undefined, {
+      eventBus: bus,
+      logger,
+      broker: broker as unknown as Parameters<typeof createAdapter>[1]['broker'],
+      channels: {},
+    });
+    expect(notifier).toBeDefined();
+    expect(manifest.version).toBe('2.123.0');
   });
 });

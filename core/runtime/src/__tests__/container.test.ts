@@ -13,10 +13,11 @@
  * - Platform reset
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { platform, PlatformContainer } from '../container.js';
-import type { ILLM, IVectorStore } from '@kb-labs/core-platform';
+import type { ILLM, ILogger, IVectorStore } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 
 describe('PlatformContainer', () => {
   beforeEach(() => {
@@ -386,6 +387,78 @@ describe('PlatformContainer', () => {
 
       expect(access1).toBe(access2);
       expect(access1).toBe(platform);
+    });
+  });
+
+  describe('Shutdown and lifecycle hardening', () => {
+    it('makes shutdown() idempotent across concurrent and repeated calls', async () => {
+      const close = vi.fn(async () => {
+        await new Promise<void>(resolve => { setTimeout(resolve, 20); });
+      });
+      platform.setAdapter('slowClose', { close });
+
+      const p1 = platform.shutdown(200);
+      const p2 = platform.shutdown(200);
+      expect(p1).toBe(p2);
+
+      await Promise.all([p1, p2]);
+      await platform.shutdown(200);
+
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds hung logger.flush() and hung adapter close(), without calling destroy()', async () => {
+      const hungLogger: ILogger = Object.assign(new NoOpLogger(), {
+        flush: () => new Promise<void>(() => {}),
+      });
+      const hungClose = vi.fn(() => new Promise<void>(() => {}));
+      const healthyClose = vi.fn(async () => {});
+      const destroySpy = vi.fn(async () => {});
+
+      platform.setAdapter('logger', hungLogger);
+      platform.setAdapter('healthy', { close: healthyClose });
+      platform.setAdapter('hung', { close: hungClose });
+      platform.setAdapter('withDestroyOnly', { destroy: destroySpy });
+
+      const start = Date.now();
+      await platform.shutdown(40);
+      const elapsed = Date.now() - start;
+
+      expect(elapsed).toBeLessThan(500);
+      expect(hungClose).toHaveBeenCalledTimes(1);
+      expect(healthyClose).toHaveBeenCalledTimes(1);
+      expect(destroySpy).not.toHaveBeenCalled();
+    });
+
+    it('clears cached logQueryService and shutdown guard on reset()', async () => {
+      const logsBeforeReset = platform.logs;
+      const close = vi.fn(async () => {});
+      platform.setAdapter('closable', { close });
+
+      await platform.shutdown(200);
+      expect(close).toHaveBeenCalledTimes(1);
+
+      platform.reset();
+      const logsAfterReset = platform.logs;
+      expect(logsAfterReset).not.toBe(logsBeforeReset);
+
+      const closeAfterReset = vi.fn(async () => {});
+      platform.setAdapter('closableAfterReset', { close: closeAfterReset });
+      await platform.shutdown(200);
+      expect(closeAfterReset).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports deferring isInitialized until markInitialized() is called', () => {
+      const mockWorkflows = { execute: async () => {} } as unknown as Parameters<typeof platform.initCoreFeatures>[0];
+      const mockJobs = { schedule: async () => {} } as unknown as Parameters<typeof platform.initCoreFeatures>[1];
+      const mockCron = { schedule: () => {} } as unknown as Parameters<typeof platform.initCoreFeatures>[2];
+      const mockResources = { acquire: async () => {} } as unknown as Parameters<typeof platform.initCoreFeatures>[3];
+
+      platform.initCoreFeatures(mockWorkflows, mockJobs, mockCron, mockResources, { markInitialized: false });
+      expect(platform.isInitialized).toBe(false);
+
+      platform.markInitialized();
+      expect(platform.isInitialized).toBe(true);
     });
   });
 });

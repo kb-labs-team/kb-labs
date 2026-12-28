@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PinoLoggerAdapter } from './index.js';
+import { LogRingBuffer, manifest, PinoLoggerAdapter } from './index.js';
+import type { LogLevel } from '@kb-labs/sdk/adapters';
 
 describe('PinoLoggerAdapter', () => {
   it('includes child bindings in onLog records', () => {
@@ -65,6 +66,69 @@ describe('PinoLoggerAdapter', () => {
     finishDelivery();
     await flushing;
     expect(completed).toBe(true);
+  });
+
+  it('syncs manifest version to 2.123.0', () => {
+    expect(manifest.version).toBe('2.123.0');
+  });
+
+  it('bounds flush() with a timeout when an onLog sink stalls', async () => {
+    const logger = new PinoLoggerAdapter({ level: 'info', flushTimeoutMs: 50 });
+    logger.onLog(() => new Promise<void>(() => { /* never resolves */ }));
+
+    logger.info('stalled');
+    const started = Date.now();
+    await logger.flush();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('caps pendingDeliveries when an onLog sink never resolves', async () => {
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const logger = new PinoLoggerAdapter({
+        level: 'info',
+        maxPendingDeliveries: 2,
+        flushTimeoutMs: 20,
+      });
+      let calls = 0;
+      logger.onLog(() => {
+        calls += 1;
+        return new Promise<void>(() => { /* never resolves */ });
+      });
+
+      logger.info('one');
+      logger.info('two');
+      logger.info('three');
+      expect(calls).toBe(2);
+      expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('exceeded cap (2)'));
+      await logger.flush();
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it('handles maxSize <= 0 and unknown query.level as fail-closed in LogRingBuffer', () => {
+    const zeroBuffer = new LogRingBuffer(0, 60_000);
+    zeroBuffer.append({
+      id: 'z1',
+      timestamp: Date.now(),
+      level: 'info',
+      message: 'dropped',
+      fields: {},
+      source: 'test',
+    });
+    expect(zeroBuffer.query()).toEqual([]);
+
+    const buffer = new LogRingBuffer(10, 60_000);
+    buffer.append({
+      id: 'e1',
+      timestamp: Date.now(),
+      level: 'error',
+      message: 'boom',
+      fields: {},
+      source: 'test',
+    });
+    expect(buffer.query({ level: 'not-a-level' as LogLevel })).toEqual([]);
   });
 });
 

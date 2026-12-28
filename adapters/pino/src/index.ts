@@ -42,6 +42,41 @@ export interface StreamingConfig {
   bufferMaxAge?: number;
 }
 
+const DEFAULT_REDACT_PATHS = [
+  "password",
+  "token",
+  "apiKey",
+  "secret",
+  "authorization",
+  "*.password",
+  "*.token",
+  "*.apiKey",
+  "*.secret",
+  "*.authorization",
+];
+
+const DEFAULT_MAX_PENDING_DELIVERIES = 1000;
+const DEFAULT_FLUSH_TIMEOUT_MS = 5000;
+
+function resolveRedactOption(
+  userRedact: pino.LoggerOptions["redact"],
+): NonNullable<pino.LoggerOptions["redact"]> {
+  if (!userRedact) {
+    return { paths: [...DEFAULT_REDACT_PATHS], censor: "[REDACTED]" };
+  }
+  if (Array.isArray(userRedact)) {
+    return {
+      paths: [...new Set([...DEFAULT_REDACT_PATHS, ...userRedact])],
+      censor: "[REDACTED]",
+    };
+  }
+  return {
+    ...userRedact,
+    paths: [...new Set([...DEFAULT_REDACT_PATHS, ...userRedact.paths])],
+    censor: userRedact.censor ?? "[REDACTED]",
+  };
+}
+
 /**
  * Configuration for Pino logger adapter.
  */
@@ -54,6 +89,10 @@ export interface PinoLoggerConfig {
   streaming?: StreamingConfig;
   /** Additional pino options */
   options?: pino.LoggerOptions;
+  /** Maximum concurrent pending async onLog deliveries before dropping (default: 1000) */
+  maxPendingDeliveries?: number;
+  /** Bounded timeout for flush() in milliseconds (default: 5000) */
+  flushTimeoutMs?: number;
 }
 
 /**
@@ -61,12 +100,29 @@ export interface PinoLoggerConfig {
  */
 export class PinoLoggerAdapter implements ILogger {
   private pino: PinoLoggerInstance;
+  private fileSink?: BoundedFileSink;
   private logBuffer?: LogRingBuffer;
   private logCallbacks = new Set<(record: LogRecord) => void | Promise<void>>();
   private pendingDeliveries = new Set<Promise<void>>();
+  private maxPendingDeliveries: number;
+  private flushTimeoutMs: number;
+  private droppedDeliveriesWarned = false;
   private bindings: Record<string, unknown> = {};
 
   constructor(config: PinoLoggerConfig = {}) {
+    this.maxPendingDeliveries =
+      typeof config.maxPendingDeliveries === "number" &&
+      Number.isFinite(config.maxPendingDeliveries) &&
+      config.maxPendingDeliveries > 0
+        ? Math.floor(config.maxPendingDeliveries)
+        : DEFAULT_MAX_PENDING_DELIVERIES;
+    this.flushTimeoutMs =
+      typeof config.flushTimeoutMs === "number" &&
+      Number.isFinite(config.flushTimeoutMs) &&
+      config.flushTimeoutMs > 0
+        ? config.flushTimeoutMs
+        : DEFAULT_FLUSH_TIMEOUT_MS;
+
     // Resolve log level with priority: ENV var > config.level > 'info'
     // This allows overriding via KB_LOG_LEVEL or LOG_LEVEL environment variables
     const resolvedLevel =
@@ -107,14 +163,18 @@ export class PinoLoggerAdapter implements ILogger {
 
     // Always use single pino instance (no multistream). The CLI sets the
     // stream explicitly so diagnostics cannot contaminate command stdout.
-    const destination = logFile
-      ? new BoundedFileSink({ path: logFile })
+    if (logFile) {
+      this.fileSink = new BoundedFileSink({ path: logFile });
+    }
+    const destination = this.fileSink
+      ? this.fileSink
       : process.env.KB_LOG_STREAM === "stderr"
         ? process.stderr
         : undefined;
-    const pinoOptions = {
+    const pinoOptions: pino.LoggerOptions = {
       level: resolvedLevel,
       ...config.options,
+      redact: resolveRedactOption(config.options?.redact),
       transport: finalTransport,
     };
     this.pino = destination
@@ -132,6 +192,15 @@ export class PinoLoggerAdapter implements ILogger {
     }
 
     for (const callback of this.logCallbacks) {
+      if (this.pendingDeliveries.size >= this.maxPendingDeliveries) {
+        if (!this.droppedDeliveriesWarned) {
+          this.droppedDeliveriesWarned = true;
+          process.stderr.write(
+            `[kb-logs] pending onLog deliveries exceeded cap (${this.maxPendingDeliveries}); dropping records until drained\n`,
+          );
+        }
+        continue;
+      }
       try {
         const delivery = Promise.resolve(callback(record)).catch((error: unknown) => {
           // Delivery extensions are optional. A failed durable sink must not
@@ -141,7 +210,12 @@ export class PinoLoggerAdapter implements ILogger {
           );
         }).then(() => undefined);
         this.pendingDeliveries.add(delivery);
-        void delivery.finally(() => this.pendingDeliveries.delete(delivery));
+        void delivery.finally(() => {
+          this.pendingDeliveries.delete(delivery);
+          if (this.pendingDeliveries.size < this.maxPendingDeliveries) {
+            this.droppedDeliveriesWarned = false;
+          }
+        });
       } catch (error) {
         console.error("[PinoLogger] Error in onLog callback:", error);
       }
@@ -157,8 +231,12 @@ export class PinoLoggerAdapter implements ILogger {
   ) {
     const instance = Object.create(PinoLoggerAdapter.prototype);
     instance.pino = pinoInstance;
+    instance.fileSink = undefined;
     instance.logCallbacks = this.logCallbacks; // Share callbacks with parent
     instance.pendingDeliveries = this.pendingDeliveries;
+    instance.maxPendingDeliveries = this.maxPendingDeliveries;
+    instance.flushTimeoutMs = this.flushTimeoutMs;
+    instance.droppedDeliveriesWarned = false;
     instance.logBuffer = this.logBuffer; // Share buffer with parent
     instance.bindings = bindings;
     return instance;
@@ -222,19 +300,20 @@ export class PinoLoggerAdapter implements ILogger {
     const logId = generateLogId();
     const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
+    const errorPayload = error
+      ? {
+          error: {
+            message: error.message,
+            stack: error.stack,
+            name: error.name,
+          },
+        }
+      : undefined;
 
-    const enrichedMeta = {
-      ...mergedMeta,
-      ...(error && {
-        error: {
-          message: error.message,
-          stack: error.stack,
-          name: error.name,
-        },
-      }),
-    };
+    const pinoMeta = errorPayload ? { ...(meta ?? {}), ...errorPayload } : (meta ?? {});
+    const enrichedMeta = errorPayload ? { ...mergedMeta, ...errorPayload } : mergedMeta;
 
-    this.pino.error(enrichedMeta, message);
+    this.pino.error(pinoMeta, message);
 
     const record: LogRecord = {
       id: logId,
@@ -253,19 +332,20 @@ export class PinoLoggerAdapter implements ILogger {
     const logId = generateLogId();
     const timestamp = Date.now();
     const mergedMeta = this.mergeBindings(meta);
+    const errorPayload = error
+      ? {
+          error: {
+            message: error.message,
+            stack: error.stack,
+            name: error.name,
+          },
+        }
+      : undefined;
 
-    const enrichedMeta = {
-      ...mergedMeta,
-      ...(error && {
-        error: {
-          message: error.message,
-          stack: error.stack,
-          name: error.name,
-        },
-      }),
-    };
+    const pinoMeta = errorPayload ? { ...(meta ?? {}), ...errorPayload } : (meta ?? {});
+    const enrichedMeta = errorPayload ? { ...mergedMeta, ...errorPayload } : mergedMeta;
 
-    this.pino.fatal(enrichedMeta, message);
+    this.pino.fatal(pinoMeta, message);
 
     const record: LogRecord = {
       id: logId,
@@ -326,11 +406,49 @@ export class PinoLoggerAdapter implements ILogger {
     return this.constructor_child(childPino, mergedBindings);
   }
 
-  async flush(): Promise<void> {
-    while (this.pendingDeliveries.size > 0) {
-      await Promise.all([...this.pendingDeliveries]);
+  async flush(timeoutMs: number = this.flushTimeoutMs): Promise<void> {
+    const effectiveTimeout =
+      typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
+        : this.flushTimeoutMs;
+    const drain = async (): Promise<void> => {
+      while (this.pendingDeliveries.size > 0) {
+        await Promise.all([...this.pendingDeliveries]);
+      }
+      await new Promise<void>((resolve) => { this.pino.flush(() => resolve()); });
+    };
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        drain(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            if (this.pendingDeliveries.size > 0) {
+              process.stderr.write(
+                `[kb-logs] flush timed out after ${effectiveTimeout}ms with ${this.pendingDeliveries.size} pending delivery(ies)\n`,
+              );
+            }
+            resolve();
+          }, effectiveTimeout);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
     }
-    await new Promise<void>((resolve) => { this.pino.flush(() => resolve()); });
+  }
+
+  /** Close the underlying bounded file sink descriptor, if any. */
+  close(): void {
+    this.fileSink?.close();
+  }
+
+  /** Alias for close(). */
+  dispose(): void {
+    this.close();
   }
 
   /**

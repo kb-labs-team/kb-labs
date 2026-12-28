@@ -5,7 +5,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'service-transport-http',
   name: 'HTTP Service Transport',
-  version: '1.0.0',
+  version: '2.123.0',
   description: 'HTTP/unix-socket transport for gateway → service communication',
   type: 'core',
   implements: 'IServiceTransport',

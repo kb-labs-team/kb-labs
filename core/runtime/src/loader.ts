@@ -14,7 +14,7 @@ import { platform } from './container.js';
 import { createAnalyticsContext } from './analytics-context.js';
 import { AdapterLoader } from './adapter-loader.js';
 import type { AdapterConfig, LoadedAdapterModule } from './adapter-loader.js';
-import { configuredAdapterLoadError, loadCatalogAdapterEntries, loadDiscoveredAdapterModule } from './adapter-module-loader.js';
+import { configuredAdapterLoadError, loadCatalogAdapterEntries, loadDiscoveredAdapterModule, resolvePackageMainEntry } from './adapter-module-loader.js';
 import { EnvironmentManager } from './environment-manager.js';
 import { WorkspaceManager } from './workspace-manager.js';
 import { SnapshotManager } from './snapshot-manager.js';
@@ -544,6 +544,8 @@ function initializeResourceBroker(
  * });
  * ```
  */
+let activeInitPromise: Promise<PlatformContainer> | undefined;
+
 export async function initPlatform(
   config: PlatformConfig = {},
   cwd: string = process.cwd(),
@@ -584,6 +586,12 @@ export async function initPlatform(
     return platform;
   }
 
+  if (activeInitPromise) {
+    platform.logger.debug(`initPlatform awaiting in-flight initialization pid=${process.pid}`);
+    return activeInitPromise;
+  }
+
+  const runInit = async (): Promise<PlatformContainer> => {
   platform.logger.debug(`initPlatform initializing NEW platform pid=${process.pid}`);
   const { core = {}, execution = {} } = config;
   const adapterRoot = platformRoot ?? cwd;
@@ -598,8 +606,11 @@ export async function initPlatform(
           slot,
         })),
       );
+  const hasNotifierChannels = Boolean(
+    (config.adapterOptions?.notifier as { channels?: Record<string, unknown> } | undefined)?.channels,
+  );
   const workspaceAdapters: CatalogOpenOptions['workspaceAdapters'] = workspaceDevelopment && !builtinAdapters
-    ? { development: true, workspaceRoot: workspaceRoot!, configuredPackages }
+    ? { development: true, workspaceRoot: workspaceRoot!, configuredPackages, ...(hasNotifierChannels ? { discoverAll: true } : {}) }
     : { development: false, configuredPackages };
   const catalog = suppliedCatalog ?? await openCatalog({ platformRoot: adapterRoot, projectRoot: cwd }, {
     resolvePlatformVersion: () => resolvePlatformVersion(adapterRoot, {
@@ -677,12 +688,9 @@ export async function initPlatform(
         if (adapter && subpath) {
           return await loadDiscoveredAdapterModule(adapter, modulePath);
         } else if (adapter) {
-          // Load base package (no subpath)
-          const module = await import(
-            pathToFileURL(
-              path.join(adapter.pkgRoot, 'dist', 'index.js')
-            ).href
-          );
+          // Load base package (no subpath) via package.json#main or dist/index.js
+          const mainEntry = await resolvePackageMainEntry(adapter.pkgRoot);
+          const module = await import(pathToFileURL(mainEntry).href);
 
           const factory = module.createAdapter || module.default;
           const manifest = module.manifest;
@@ -775,7 +783,7 @@ export async function initPlatform(
       const channels: Record<string, unknown> = {};
       for (const [id, channelConfig] of Object.entries(options.channels ?? {})) {
         try {
-          const matches = [...discoveredAdapters.values()].filter(({ module }) => {
+          const matches = [...new Set(discoveredAdapters.values())].filter(({ module }) => {
             const implementsValue = module.manifest.implements;
             const interfaces = Array.isArray(implementsValue) ? implementsValue : [implementsValue];
             return module.manifest.channelType === channelConfig.type && interfaces.includes('INotifierChannel');
@@ -1230,16 +1238,11 @@ export async function initPlatform(
     }
 
     // Initialize capability services (workspace/snapshot managers)
+    // Shutdown is owned directly by PlatformContainer.shutdown() (no duplicate lifecycle hook).
     try {
       const workspaceManager = new WorkspaceManager(platform);
       const snapshotManager = new SnapshotManager(platform);
       platform.initCapabilityServices(workspaceManager, snapshotManager);
-      platform.registerLifecycleHooks('capability-managers', {
-        onShutdown: async () => {
-          await workspaceManager.shutdown();
-          await snapshotManager.shutdown();
-        },
-      });
 
       platform.logger.debug('initPlatform initialized capability services', {
         hasWorkspaceProvider: workspaceManager.hasProvider(),
@@ -1252,6 +1255,7 @@ export async function initPlatform(
     }
 
     // Initialize orchestration services (environment manager + run executor/orchestrator)
+    // Shutdown is owned directly by PlatformContainer.shutdown() (no duplicate lifecycle hook).
     try {
       if (platform.hasExecutionBackend) {
         const environmentOptions = (adapterOptions.environment ?? {}) as Record<string, unknown>;
@@ -1276,11 +1280,6 @@ export async function initPlatform(
           runOrchestrator
         );
         environmentManager.startJanitor();
-        platform.registerLifecycleHooks('environment-manager', {
-          onShutdown: async () => {
-            await environmentManager.shutdown();
-          },
-        });
 
         platform.logger.debug('initPlatform initialized orchestration services', {
           hasEnvironmentProvider: environmentManager.hasProvider(),
@@ -1293,13 +1292,15 @@ export async function initPlatform(
     }
 
     // Initialize core features (gracefully degrade if workflow unavailable)
+    // Defer marking platform initialized until after full assembly succeeds.
     try {
       const coreFeatures = initializeCoreFeatures(platform, core);
       platform.initCoreFeatures(
         coreFeatures.workflows,
         coreFeatures.jobs,
         coreFeatures.cron,
-        coreFeatures.resources
+        coreFeatures.resources,
+        { markInitialized: false },
       );
       platform.logger.debug('initPlatform initialized core features');
     } catch (error) {
@@ -1419,6 +1420,9 @@ export async function initPlatform(
       });
     }
 
+    // Mark platform initialized only after full assembly has succeeded.
+    platform.markInitialized();
+
     platform.logger.debug('initPlatform platform initialization complete');
 
     await platform.emitLifecyclePhase('ready', {
@@ -1442,6 +1446,14 @@ export async function initPlatform(
     });
     throw error;
   }
+  };
+
+  activeInitPromise = runInit();
+  try {
+    return await activeInitPromise;
+  } finally {
+    activeInitPromise = undefined;
+  }
 }
 
 /**
@@ -1460,6 +1472,7 @@ export async function initPlatform(
  * ```
  */
 export function resetPlatform(): void {
+  activeInitPromise = undefined;
   platform.reset();
   resetAdapterStatus();
   // Re-seed InMemory/NoOp fallbacks so the container is usable immediately

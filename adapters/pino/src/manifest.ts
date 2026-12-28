@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "pino-logger",
   name: "Pino Logger",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "Production-ready structured logger based on Pino",
   author: "KB Labs Team",
   license: "KBPL-1.1",

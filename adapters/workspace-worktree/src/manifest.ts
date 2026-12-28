@@ -5,7 +5,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'worktree-workspace-provider',
   name: 'Git Worktree Workspace Provider',
-  version: '0.1.0',
+  version: '2.123.0',
   description: 'Creates isolated git worktrees for pipeline execution',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',

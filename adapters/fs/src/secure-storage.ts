@@ -180,7 +180,7 @@ export class SecureStorageAdapter implements IStorage {
     const matchesPrefix = (candidateRaw: string, prefixRaw: string): boolean => {
       const norm = prefixRaw.replace(/^\/+|\/+$/g, "");
       if (!norm) {
-        return true;
+        return false;
       }
       const candidate = candidateRaw.replace(/^\/+|\/+$/g, "");
       return candidate === norm || candidate.startsWith(`${norm}/`);

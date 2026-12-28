@@ -278,15 +278,28 @@ export class HybridLogReader implements ILogReader {
   async getStats(): Promise<LogStats> {
     const stats: LogStats = {};
 
-    // Get buffer stats if available
+    // Get buffer stats if available (normalize both ILogBuffer and ILogRingBuffer shapes)
     if (this.buffer) {
-      const raw = this.buffer.getStats();
-      stats.buffer = {
-        size: raw.total,
-        maxSize: raw.bufferSize,
-        oldestTimestamp: raw.oldestTimestamp,
-        newestTimestamp: raw.newestTimestamp,
+      const raw: {
+        total?: number;
+        bufferSize?: number;
+        size?: number;
+        maxSize?: number;
+        oldestTimestamp: number | null;
+        newestTimestamp: number | null;
+        evictions?: number;
+      } = this.buffer.getStats();
+
+      const bufferStats: NonNullable<LogStats['buffer']> & { evictions?: number } = {
+        size: typeof raw.size === 'number' ? raw.size : (raw.total ?? 0),
+        maxSize: typeof raw.maxSize === 'number' ? raw.maxSize : (raw.bufferSize ?? 0),
+        oldestTimestamp: raw.oldestTimestamp ?? null,
+        newestTimestamp: raw.newestTimestamp ?? null,
       };
+      if (typeof raw.evictions === 'number') {
+        bufferStats.evictions = raw.evictions;
+      }
+      stats.buffer = bufferStats;
     }
 
     // Get persistence stats if available

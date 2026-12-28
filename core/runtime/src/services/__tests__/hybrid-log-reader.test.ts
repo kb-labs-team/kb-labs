@@ -501,6 +501,36 @@ describe('HybridLogReader', () => {
       expect(stats.persistence).toBeUndefined();
     });
 
+    it('should normalize ILogRingBuffer stats shape (size, maxSize, evictions)', async () => {
+      const ringBufferLike = {
+        getStats: vi.fn().mockReturnValue({
+          size: 42,
+          maxSize: 500,
+          oldestTimestamp: 1000,
+          newestTimestamp: 2000,
+          evictions: 7,
+        }),
+        query: vi.fn(),
+        subscribe: vi.fn(),
+        append: vi.fn(),
+      };
+
+      const service = new HybridLogReader(
+        undefined,
+        ringBufferLike as unknown as ILogBuffer,
+      );
+
+      const stats = await service.getStats();
+
+      expect(stats.buffer).toEqual({
+        size: 42,
+        maxSize: 500,
+        oldestTimestamp: 1000,
+        newestTimestamp: 2000,
+        evictions: 7,
+      });
+    });
+
     it('should return empty stats when no backend available', async () => {
       const service = new HybridLogReader(undefined, undefined);
       const stats = await service.getStats();
