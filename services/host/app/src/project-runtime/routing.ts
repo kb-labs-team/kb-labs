@@ -75,6 +75,7 @@ export function createProjectRouting(
             [RUNTIME_TOKEN_HEADER]: lease.token,
             [RUNTIME_PROJECT_HEADER]: lease.projectId,
           },
+          ...(lease.signal ? { signal: lease.signal } : {}),
           release: lease.release,
         };
       } catch (error) {
