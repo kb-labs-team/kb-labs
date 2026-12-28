@@ -128,38 +128,43 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
         return validationError('Specify a package ID to trust', 'Usage: kb marketplace trust grant <package-id> [--dev-path]');
       }
 
-      let scopeCtx;
-      try {
-        scopeCtx = await resolveCliScope(ctx.cwd, flags.scope);
-      } catch (err) {
-        return err instanceof CliScopeError ? validationError(err.message) : handleError(err);
+      const explicitProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
+      let scopeCtx: { scope: 'platform' | 'project'; projectRoot?: string };
+      let effectiveProjectId = explicitProjectId;
+      let effectiveProjectRoot: string | undefined;
+
+      if (flags.scope === 'project' && explicitProjectId) {
+        scopeCtx = { scope: 'project' };
+      } else {
+        try {
+          scopeCtx = await resolveCliScope(ctx.cwd, flags.scope);
+        } catch (err) {
+          return err instanceof CliScopeError ? validationError(err.message) : handleError(err);
+        }
+        effectiveProjectRoot = scopeCtx.projectRoot;
+      }
+
+      if (scopeCtx.scope === 'project') {
+        try {
+          const registry = createProjectRegistry();
+          if (effectiveProjectId) {
+            const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
+            effectiveProjectRoot = projectContext.projectRoot;
+          } else if (effectiveProjectRoot) {
+            const matched = await findProjectContainingPath(registry, effectiveProjectRoot);
+            if (matched) {
+              effectiveProjectId = matched.project.id;
+              effectiveProjectRoot = matched.project.path;
+            }
+          }
+        } catch {
+          // Let the Marketplace API fail closed with 409 if an explicit projectId is unregistered,
+          // or continue with scopeCtx.projectRoot when the registry is unavailable.
+        }
       }
 
       try {
         const mode = flags['dev-path'] ? 'live-dev-path' : 'pinned';
-        let effectiveProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
-        let effectiveProjectRoot = scopeCtx.projectRoot;
-        if (scopeCtx.scope === 'project') {
-          const registry = createProjectRegistry();
-          if (effectiveProjectId) {
-            try {
-              const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
-              effectiveProjectRoot = projectContext.projectRoot;
-            } catch {
-              // Let the Marketplace API fail closed with 409 if the explicit projectId is unregistered.
-            }
-          } else if (effectiveProjectRoot) {
-            try {
-              const matched = await findProjectContainingPath(registry, effectiveProjectRoot);
-              if (matched) {
-                effectiveProjectId = matched.project.id;
-                effectiveProjectRoot = matched.project.path;
-              }
-            } catch {
-              // Continue with scopeCtx.projectRoot when registry is unavailable.
-            }
-          }
-        }
         const query: Record<string, string> = { scope: scopeCtx.scope };
         if (scopeCtx.scope === 'project' && effectiveProjectRoot) {
           query.projectRoot = effectiveProjectRoot;

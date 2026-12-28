@@ -644,6 +644,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           source: 'local',
           link: adapterEntry.link,
           enabled: adapterEntry.enabled ?? true,
+          ...(adapterEntry.package ? { package: adapterEntry.package } : {}),
           ...(adapterEntry.artifactSha256 ? { artifactSha256: adapterEntry.artifactSha256 } : {}),
           ...(adapterEntry.version ? { version: adapterEntry.version } : {}),
           ...(adapterEntry.integrity ? { integrity: adapterEntry.integrity } : {}),
